@@ -117,6 +117,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   // A preview deletes itself: the facet (its SQLite) and every table.
   async alarm(): Promise<void> {
+    await this.disposePreview();
+  }
+
+  // `alarm` cannot be called over RPC, so the test route calls this.
+  async disposePreview(): Promise<void> {
     if (!this.#preview()) return;
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAll();

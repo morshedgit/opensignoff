@@ -58,7 +58,8 @@ function requestOutcome(r: RequestResult, ctx: ToolContext, extra: Record<string
     approvalId: r.ticket.approvalId,
     status: r.ticket.status,
     inbox: inboxLink(ctx),
-    ...(r.report ? { report: r.report } : {}),
+    // Host and credential names come from the bundle.
+    ...(r.report ? { report: untrustedData(r.report, "plugin") } : {}),
     ...extra,
     note: "Nothing was installed or changed. An Owner must approve this ticket in the opensignoff approval inbox.",
   };
@@ -317,7 +318,7 @@ export const MCP_TOOLS: McpTool[] = [
       if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors) };
       const r = validateUpgrade(installed.bundle, bundle);
       const { ok, errors, manifest: _m, ...report } = r;
-      return { ok, mode: "upgrade", installedVersion: installed.version, errors: bundleErrors(errors), report };
+      return { ok, mode: "upgrade", installedVersion: installed.version, errors: bundleErrors(errors), report: untrustedData(report, "plugin") };
     },
   },
   {

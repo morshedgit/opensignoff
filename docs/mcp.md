@@ -17,7 +17,7 @@ Tests: `scripts/mcp.test.ts` (an MCP client session with the official SDK client
 
 `createMcpHandler` from `@modelcontextprotocol/server` 2.4.0, mounted at `/mcp` in `worker/index.ts`, outside `/api`. It is stateless: every HTTP request builds a fresh server for the authenticated user. It serves the 2026-07-28 protocol and, through its stateless fallback, the 2025 streamable HTTP protocol (`initialize`, then `tools/list` and `tools/call` without a session). The test drives both.
 
-Why not the Agents SDK (`agents`, `McpAgent`): `createMcpHandler` in the Agents SDK wraps the same function from `@modelcontextprotocol/server`, and the server package alone has everything a stateless Worker needs. `agents` would add about a dozen packages and a Durable Object for nothing this server uses.
+Why not the Agents SDK (`agents`): the Cloudflare docs show its stateless `createMcpHandler` taking a server built with `@modelcontextprotocol/server`, which is needed either way. The server package alone already exports a fetch-shaped `createMcpHandler` that runs in workerd (tested), and `agents` would add about a dozen more dependencies. `McpAgent` (a Durable Object per session) is deprecated in the Cloudflare docs and not needed here.
 
 The server uses the low-level `Server` class with `tools/list` and `tools/call` handlers, so tool input schemas are plain JSON Schema and inputs are checked with the contract's own interpreter (`contract/v0/jsonschema.ts`). No zod schemas are written here. On workerd the SDK picks its `cfWorker` JSON Schema validator, which does not use `new Function`.
 
@@ -82,7 +82,9 @@ A preview must run the plugin's real code against its real migrations without to
 3. **Not registered.** A preview install is not written to the D1 registry, so it is never listed or installed and gets no events or crons.
 4. **Its own loader id.** The Worker Loader id is `preview:<uuid>:<hash>` instead of `plugin:<name>:<hash>`, so a later real install of the same bundle never reuses the preview's Worker and its preview stubs. The test previews salon-walkin, then installs it for real and checks that a check-in writes the real CRM.
 
-The facet (the plugin's own database) belongs to the preview supervisor. An alarm deletes the facet and all storage an hour after creation. Only the preview's creator or an Owner can call its actions.
+The facet (the plugin's own database) belongs to the preview supervisor. An alarm deletes the facet and all storage an hour after creation (`disposePreview`; the test runs it at once through `POST /test/previews/:id/expire`). Only the preview's creator or an Owner can call its actions.
+
+Cost: every preview is a new Dynamic Worker (its own loader id), and Dynamic Workers are billed per unique Worker per day (CLAUDE.md section 6). There is no cap on previews per user yet.
 
 `preview_plugin` returns the preview id, the applied migrations, a summary of each `ui.json` page (component types, ids, labels, fields, and for every source the first rows the query action returns in the preview) and the effects so far. `preview_call_action` runs one action and returns its result and the new effects.
 
@@ -90,31 +92,39 @@ The facet (the plugin's own database) belongs to the preview supervisor. An alar
 
 Every supervisor now keeps every installed bundle in `_os_versions` (backfilled from the current install). `get_plugin` lists them.
 
-A rollback cannot be an ordinary upgrade to the old bundle: `validateUpgrade` refuses a lower version and removed migrations, and the old code's data has moved on. So `rollback_plugin` rolls forward: it builds a bundle from the earlier version's `manifest.json`, `ui.json` and `worker.ts`, with the version set to the next patch of the installed one (only the version string in the manifest text changes), and every applied migration kept. That bundle goes through `requestUpgrade` as a normal `kernel.upgrade` ticket, so the inbox shows the real diff and the consent changes, and the supervisor's checks apply. **Data is not rolled back.** The restored code runs against the newer tables. If an earlier version's migration differs from the applied one, the tool refuses.
+A rollback cannot be an ordinary upgrade to the old bundle: `validateUpgrade` refuses a lower version and removed migrations, and the data now has the newer migrations applied. So `rollback_plugin` rolls forward: it builds a bundle from the earlier version's `manifest.json`, `ui.json` and `worker.ts`, with the version set to the next patch of the installed one (only the version string in the manifest text changes), and every applied migration kept. That bundle goes through `requestUpgrade` as a normal `kernel.upgrade` ticket, so the inbox shows the real diff and the consent changes, and the supervisor's checks apply. **Data is not rolled back.** The restored code runs against the newer tables. If an earlier version's migration differs from the applied one, the tool refuses. In the shell inbox the ticket looks like any update (for example 2.0.0 to 2.0.1, with the diff back to the old code); it carries no rollback label.
 
 ## 6. Connect Claude
 
-1. Run the kernel locally (`npm run dev`, which serves `http://localhost:8787`) or deploy it.
-2. Sign in as an Owner and create a token for the user Claude should act as. There is no shell screen for this yet, so call the API with your session cookie (the `Origin` header must be the kernel's own origin):
+Steps 1 to 3 were run once against a local kernel on 2026-12-02 with Claude Code: `claude mcp list` showed the server as connected and a `whoami` call through `claude -p` returned the owner. Step 4 was not run.
+
+1. Run the kernel locally. The two Worker secrets have no value in the repo, so pass your own on the command line (or in a `.dev.vars` file, which git ignores):
 
    ```sh
-   curl -s -c jar -H 'content-type: application/json' -H 'origin: http://localhost:8787' \
-     -d '{"email":"<owner email>","password":"<password>"}' http://localhost:8787/api/login
-   curl -s -b jar -H 'content-type: application/json' -H 'origin: http://localhost:8787' \
-     -d '{"userId":"<user id from /api/me or /api/users>","label":"Claude"}' http://localhost:8787/api/mcp/tokens
+   npm run build
+   npx wrangler dev --port 8787 --var SETUP_TOKEN:<any long random string>      --var VAULT_KEY:$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")
+   ```
+
+2. Create the first Owner (only once per database), then a token for the user Claude should act as. There is no shell screen for tokens yet, so call the API. Every POST needs `content-type: application/json` and an `Origin` equal to the kernel's own origin. curl keeps the `__Host-` session cookie for `http://localhost`:
+
+   ```sh
+   B=http://localhost:8787
+   curl -s -c jar -H 'content-type: application/json' -H "origin: $B"      -d '{"token":"<SETUP_TOKEN>","email":"<owner email>","name":"Owner","password":"<12+ characters>"}' $B/api/setup
+   # later sessions: same body without token, sent to $B/api/login
+   curl -s -b jar -H 'content-type: application/json' -H "origin: $B"      -d '{"userId":"<user id from the answer above or GET /api/users>","label":"Claude"}' $B/api/mcp/tokens
    ```
 
    Copy `token` from the answer. It is shown once.
-3. Claude Code: `claude mcp add --transport http opensignoff http://localhost:8787/mcp --header "Authorization: Bearer <token>"`, then `claude mcp list`.
-4. Claude (claude.ai or the desktop app): add a custom connector with the URL `https://<your domain>/mcp`, choose a fixed credential sent as a request header, and set `Authorization` to `Bearer <token>`. Claude connects from Anthropic's servers, so this needs a deployed kernel on a public HTTPS hostname; `localhost` does not work there. `wrangler.jsonc` keeps `workers_dev` and `preview_urls` off, so a deploy needs a custom domain or route.
+3. Claude Code: `claude mcp add --transport http opensignoff $B/mcp --header "Authorization: Bearer <token>"`, then `claude mcp list`.
+4. Claude (claude.ai or the desktop app): add a custom connector with the URL `https://<your domain>/mcp`, choose a fixed credential sent as a request header, and set `Authorization` to `Bearer <token>`. Claude connects from Anthropic's servers, so this needs a deployed kernel on a public HTTPS hostname; `localhost` does not work there. `wrangler.jsonc` keeps `workers_dev` and `preview_urls` off, so a deploy needs a custom domain or route, a D1 `database_id`, and both secrets set with `wrangler secret put`. Not verified.
 5. Ask: "Read the opensignoff contract and build me a plugin to check in walk-in nail clients." Claude calls `get_contract`, `validate_plugin`, `preview_plugin` and `request_install`. Open the inbox link it returns and approve.
-6. To stop access, `POST /api/mcp/tokens/<id>/revoke`.
+6. To stop access: `POST /api/mcp/tokens/<id>/revoke` (ids from `GET /api/mcp/tokens`).
 
 ## 7. Untrusted text
 
-Text a person, a plugin or an outside system wrote reaches the AI only inside the contract's wrappers, `{ "kind": "untrusted_text", "text", "source" }` or `{ "kind": "untrusted_data", "value", "source" }` (contract section 8). Tool results are JSON text, so wrapped text is JSON-escaped and cannot close a wrapper or fake one. Wrapped: contact names, notes and tags; timeline summaries and data; deal titles; plugin display names, descriptions, action titles, descriptions and input schemas; bundle files; validator messages (they quote bundle text); action results and thrown errors; preview effects and UI labels; approval titles, requests, results and approver comments; workspace user names; plugin log data. Every tool description ends with the same sentence telling the client to treat those values as data, and the server instructions say no tool can approve.
+Text a person, a plugin or an outside system wrote reaches the AI only inside the contract's wrappers, `{ "kind": "untrusted_text", "text", "source" }` or `{ "kind": "untrusted_data", "value", "source" }` (contract section 8). Tool results are JSON text, so wrapped text is JSON-escaped and cannot close a wrapper or fake one. Wrapped: contact names, notes and tags; timeline summaries and data; deal titles; plugin display names, descriptions, action titles, descriptions and input schemas; bundle files; validator messages (they quote bundle text); action results and thrown errors; preview effects and UI labels; approval titles, requests, results and approver comments; workspace user names; plugin log data; the consent report of an upgrade. Every tool description ends with the same sentence telling the client to treat those values as data, and the server instructions say no tool can approve.
 
-The test seeds one marker string into every one of those channels and checks that, across the output of every tool that returns them, the marker never appears outside a wrapper.
+The test seeds one marker string into contact names, notes and tags, a timeline summary and its data, a deal title, plugin display name, description, action title, description and input schema, page, table and column labels, action results, a thrown error, an approval title and items, an approver comment, user names, and a manifest version (validator messages), and checks that across the output of every tool that returns them the marker never appears outside a wrapper. Plugin log data is wrapped in code but not seeded by the test.
 
 ## 8. Not done
 

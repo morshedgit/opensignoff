@@ -67,7 +67,8 @@ function buildServer(ctx: ToolContext): Server {
       name: t.name,
       description: descriptionOf(t),
       inputSchema: t.inputSchema as never,
-      annotations: { readOnlyHint: t.effect === "read", destructiveHint: false, idempotentHint: t.effect === "read", openWorldHint: false },
+      // A plugin command can change or remove the plugin's own data.
+      annotations: { readOnlyHint: t.effect === "read", destructiveHint: t.effect === "plugin_action", idempotentHint: t.effect === "read", openWorldHint: false },
     })),
   }));
   server.setRequestHandler("tools/call", async (req) => callTool(req.params.name, req.params.arguments, ctx));
