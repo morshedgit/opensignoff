@@ -19,12 +19,12 @@ import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { approvalQueue, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
-import { loadEvent, recordCut, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
+import { loadEvent, pluginLog, recordCut, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { listUsers } from "./identity.ts";
 import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
-import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration } from "./time.ts";
+import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, testSleepMs } from "./time.ts";
 
 export { isWaitTimeout };
 
@@ -113,22 +113,44 @@ async function stillAllowed(env: KernelEnv, plugin: string, workflow: string): P
   return null;
 }
 
+// The run log (CLAUDE.md risk 1): one plain-English line in the plugin's log
+// (GET /api/plugins/:name/log, Owner only) for each thing a run does. Kernel
+// text only: the workflow and action names are manifest identifiers the
+// validator checked, and the sleep is the manifest's own duration ("24
+// hours"), never the test time scale. Each line is written inside its own
+// step, so a replay of run() after a sleep does not write it twice, and a
+// failure to write it never fails the run.
+async function runLog(env: KernelEnv, plugin: string, kind: string, message: string, data: Record<string, unknown>): Promise<void> {
+  try {
+    await pluginLog(env, plugin, kind, message, data);
+  } catch (err) {
+    console.error(`could not write the run log of ${plugin}: ${errorMessage(err)}`);
+  }
+}
+
 export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParams> {
   async run(event: WorkflowEvent<PluginRunParams>, step: WorkflowStep): Promise<RunOutput> {
     const { plugin, workflow, steps, input } = event.payload;
     const cause = event.payload.cause ?? null;
     const id = event.instanceId;
+    const n = steps.length;
+    const where = (i: number) => `Workflow ${workflow}, step ${i + 1} of ${n}`;
+    const log = (name: string, kind: string, message: string, data: Record<string, unknown> = {}) =>
+      step.do(name, async () => runLog(this.env, plugin, kind, message, { instanceId: id, workflow, ...data }));
+    await log("log start", "workflow.started", `Workflow ${workflow} started with ${n} steps.`);
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i];
       const blocked = await step.do(`check ${i}`, async () => stillAllowed(this.env, plugin, workflow));
       if (blocked !== null) {
         const out = { outcome: "stopped" as const, step: i, reason: blocked };
         await step.do(`phase ${i} stopped`, async () => setPhase(this.env, id, "done", out));
+        await log(`log ${i} stopped`, "workflow.stopped", `${where(i)}: stopped, because ${blocked}.`, { step: i + 1 });
         return out;
       }
       if ("sleep" in s) {
         await step.do(`phase ${i} sleeping`, async () => setPhase(this.env, id, "sleeping"));
-        await step.sleep(`sleep ${i}`, parseDuration(s.sleep) ?? 1000);
+        await log(`log ${i} sleep`, "workflow.waiting", `${where(i)}: waiting ${s.sleep}.`, { step: i + 1 });
+        await step.sleep(`sleep ${i}`, testSleepMs(parseDuration(s.sleep) ?? 1000, this.env));
         continue;
       }
       // A call that sends gets a gated ticket and returns; the run does not
@@ -145,10 +167,15 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParam
       if (r.failed !== undefined) {
         const out = { outcome: "failed" as const, step: i, error: r.failed };
         await step.do(`phase ${i} failed`, async () => setPhase(this.env, id, "done", out));
+        // The error text can come from the plugin, so it stays in the
+        // details, not in the kernel's sentence.
+        await log(`log ${i} failed`, "workflow.failed", `${where(i)}: action ${s.call} failed, so the workflow ended. The error is in the details.`, { step: i + 1, error: r.failed });
         return out;
       }
+      await log(`log ${i} call`, "workflow.ran", `${where(i)}: ran action ${s.call}.`, { step: i + 1, action: s.call });
     }
     await step.do("phase done", async () => setPhase(this.env, id, "done", { outcome: "complete" }));
+    await log("log done", "workflow.finished", `Workflow ${workflow} finished.`);
     return { outcome: "complete" };
   }
 }
@@ -218,6 +245,7 @@ export async function cancelRun(env: KernelEnv, plugin: string, instanceId: unkn
   if (!row) throw new WorkflowInputError("no such workflow run for this plugin");
   await (await env.PLUGIN_WORKFLOWS.get(row.instance_id)).terminate();
   await setPhase(env, row.instance_id, "done", { outcome: "cancelled" });
+  await runLog(env, plugin, "workflow.cancelled", `Workflow ${row.workflow} was cancelled by the plugin.`, { instanceId: row.instance_id, workflow: row.workflow });
 }
 
 // ---------------------------------------------------------------------------

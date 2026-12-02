@@ -26,7 +26,7 @@ The kernel side of contract v0 (`docs/contract.md`): it takes a bundle, validate
 5. **Check the handlers.** The wrapper also exports a `Describe` entrypoint. The supervisor calls it and refuses the install unless `worker.ts` default-exports an object whose `actions`, `events` and `crons` keys match the manifest exactly (contract section 12 left this to the loader).
 6. **Migrate.** The facet `app` is aborted and restarted on the new class. All pending migrations (files not yet recorded in the supervisor's `_os_migrations`) run in the facet in one `transactionSync`. Only after that succeeds does the supervisor record the install row and each migration's name and SHA-256 (CRLF normalized) in its own database. On failure the facet is aborted again, the data is as it was, and nothing is recorded.
 
-**The wrapper works.** A plain-object default export can be imported by a kernel-written module in the same Worker Loader `modules` map and wrapped in a `DurableObject` subclass that runs as a facet. The salon-walkin example installs and runs this way (`checkIn`, `listVisits`, `sendAftercare`).
+**The wrapper works.** A plain-object default export can be imported by a kernel-written module in the same Worker Loader `modules` map and wrapped in a `DurableObject` subclass that runs as a facet. The salon-walkin plugin (`plugins/salon-walkin`) installs and runs this way (`checkIn`, `listVisits`, `sendAftercare`).
 
 The wrapper runs inside the plugin's isolate, so it is not a guard. Every check that matters is in the kernel: the `env` given to `LOADER.get`, the method check in each stub, input validation and action dispatch in the supervisor, and the gateway.
 

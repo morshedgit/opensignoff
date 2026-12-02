@@ -1,6 +1,20 @@
-// Example plugin for contract v0 (acceptance demo 1 in CLAUDE.md). It is the
-// valid bundle the contract tests start from. Imports are type-only, so the
+// salon-walkin: acceptance demo 1 in CLAUDE.md, written by hand on contract
+// v0. "People drop in for nails and I have no way to add them and follow up."
+// It is the loader's real fixture, the valid bundle the contract tests start
+// from, and the target the plugin builder should be able to produce. Its own
+// tests are in tests/ (not part of the bundle). Imports are type-only, so the
 // compiled module has no imports at all.
+//
+// Follow-up: checkIn starts the manifest workflow "aftercare": sleep 24
+// hours, prepare the aftercare text, sleep 17 more days, prepare the refill
+// reminder. The run never waits for a sign-off (owner decision 2026-12-02,
+// "Count from the visit"), so the reminder is prepared 18 days after the
+// visit whatever happened to the aftercare text. Each text is its own
+// notify.contact ticket and is sent only if the Owner approves it.
+//
+// Run log: every action writes a readable line on the contact's timeline
+// (crm.timeline.write); the kernel writes the workflow's steps to the plugin
+// log.
 import type { Plugin, PluginContext } from "@opensignoff/contract/v0";
 
 type Scopes = "crm.contacts.write" | "crm.timeline.write" | "events.emit" | "workflows.run" | "notify.contact";
@@ -13,6 +27,19 @@ const MESSAGES = {
   aftercare: "Thanks for visiting! Keep your nails dry for the next few hours and use cuticle oil daily.",
   refill: "It has been a little over two weeks since your visit. Reply to book your refill.",
 };
+
+// Asks for sign-off on one text and notes it on the contact's timeline. The
+// kernel adds its own "Sent via ..." entry only if the text is approved and
+// actually sent.
+async function prepare(ctx: Ctx, contactId: string, which: keyof typeof MESSAGES, label: string) {
+  const ticket = await ctx.env.NOTIFY.contact({ contactId, channel: "sms", body: MESSAGES[which] });
+  await ctx.env.CRM.appendHistory(contactId, {
+    kind: `salon.${which}_prepared`,
+    summary: `${label} prepared; it waits for approval ${ticket.approvalId} before it is sent`,
+    data: { approvalId: ticket.approvalId },
+  });
+  return { approvalId: ticket.approvalId };
+}
 
 export default {
   actions: {
@@ -54,14 +81,12 @@ export default {
       return { updated: rowsWritten > 0 };
     },
 
-    async sendAftercare(input: { contactId: string }, ctx: Ctx) {
-      const ticket = await ctx.env.NOTIFY.contact({ contactId: input.contactId, channel: "sms", body: MESSAGES.aftercare });
-      return { approvalId: ticket.approvalId };
+    sendAftercare(input: { contactId: string }, ctx: Ctx) {
+      return prepare(ctx, input.contactId, "aftercare", "Aftercare text");
     },
 
-    async sendRefillReminder(input: { contactId: string }, ctx: Ctx) {
-      const ticket = await ctx.env.NOTIFY.contact({ contactId: input.contactId, channel: "sms", body: MESSAGES.refill });
-      return { approvalId: ticket.approvalId };
+    sendRefillReminder(input: { contactId: string }, ctx: Ctx) {
+      return prepare(ctx, input.contactId, "refill", "Refill reminder");
     },
   },
 } satisfies Plugin<Scopes>;

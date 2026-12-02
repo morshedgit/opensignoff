@@ -1,5 +1,5 @@
 {
-  "$schema": "../../ui.schema.json",
+  "$schema": "../../contract/v0/ui.schema.json",
   "contractVersion": "0.1",
   "pages": [
     {

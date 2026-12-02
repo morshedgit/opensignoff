@@ -6,9 +6,9 @@
 // Worker and has no security of its own: no auth, no sandbox, no gateway.
 //
 // What it does for real:
-// - loads the contract example bundle salon-walkin, checks it with
-//   validateBundle, applies its migrations to an in-memory SQLite (node:sqlite),
-//   and runs the example's actual worker.ts handlers;
+// - loads the salon-walkin plugin bundle (plugins/salon-walkin), checks it
+//   with validateBundle, applies its migrations to an in-memory SQLite
+//   (node:sqlite), and runs the plugin's actual worker.ts handlers;
 // - checks every action input against the action's inputSchema with the
 //   contract's JSON Schema interpreter and answers 400 when it fails, so the
 //   shell cannot pass a test by sending input the kernel would reject;
@@ -17,21 +17,15 @@
 //
 // What it fakes: contacts live in a Map, workflows are recorded but never
 // run, events are recorded, approving a message only records it as sent.
-import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { validateSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { payloadDigest } from "../../src/shell/digest.ts";
+import { PLUGINS_DIR, readPluginBundle } from "../plugin-bundle.ts";
 
-const EXAMPLES = new URL("../../contract/v0/examples/", import.meta.url);
-
-export function readExampleBundle(name: string): Bundle {
-  const dir = new URL(`${name}/`, EXAMPLES);
-  const files: Bundle = {};
-  for (const f of ["manifest.json", "ui.json", "worker.ts"]) files[f] = readFileSync(new URL(f, dir), "utf8");
-  for (const f of readdirSync(new URL("migrations/", dir)).sort()) files[`migrations/${f}`] = readFileSync(new URL(`migrations/${f}`, dir), "utf8");
-  return files;
-}
+// The bundle reader skips the plugin's tests/ folder (docs/contract.md
+// section 13).
+export const readExampleBundle = (name: string): Bundle => readPluginBundle(name);
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type ApprovalRecord = {
@@ -150,8 +144,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date 
     const manifest = JSON.parse(files["manifest.json"]);
     const db = new DatabaseSync(":memory:");
     for (const f of Object.keys(files).filter((f) => f.startsWith("migrations/")).sort()) db.exec(files[f]);
-    // The example's real handlers. Node strips the type-only import.
-    const mod = await import(new URL(`${manifest.name}/worker.ts`, EXAMPLES).href);
+    // The plugin's real handlers. Node strips the type-only import.
+    const mod = await import(new URL(`${manifest.name}/worker.ts`, PLUGINS_DIR).href);
     plugins.set(manifest.name, { manifest, ui: JSON.parse(files["ui.json"]), actions: mod.default.actions, db });
   }
 

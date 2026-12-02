@@ -1,7 +1,7 @@
 // Shared test helpers: probe plugin bundles and a signed-in API client.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import type { Bundle } from "../contract/v0/validate.ts";
+import { readPluginBundle } from "./plugin-bundle.ts";
 import { TEST_SECRETS, type Reply, type Started } from "./harness.ts";
 
 export const OPEN_INPUT = {
@@ -75,9 +75,9 @@ export function bundle(o: BundleOpts): Bundle {
   return files;
 }
 
-const EXAMPLE = "contract/v0/examples/salon-walkin/";
-const EXAMPLE_FILES = ["manifest.json", "ui.json", "worker.ts", "migrations/0001_init.sql", "migrations/0002_visit_status.sql"];
-export const exampleBundle = (): Bundle => Object.fromEntries(EXAMPLE_FILES.map((f) => [f, readFileSync(new URL(`../${EXAMPLE}${f}`, import.meta.url), "utf8")]));
+// The salon-walkin plugin (plugins/salon-walkin), the contract's reference
+// bundle since issue #5.
+export const exampleBundle = (): Bundle => readPluginBundle("salon-walkin");
 
 // ---------------------------------------------------------------------------
 // Kernel API client: JSON, same-origin Origin header, session cookie.

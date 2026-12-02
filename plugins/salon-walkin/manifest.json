@@ -1,5 +1,5 @@
 {
-  "$schema": "../../manifest.schema.json",
+  "$schema": "../../contract/v0/manifest.schema.json",
   "contractVersion": "0.1",
   "name": "salon-walkin",
   "displayName": "Salon walk-ins",

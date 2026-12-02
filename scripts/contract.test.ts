@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
+import { readPluginBundle } from "./plugin-bundle.ts";
 import { unsupportedKeywords, validateSchema } from "../contract/v0/jsonschema.ts";
 import {
   bindingsFor,
@@ -19,11 +20,9 @@ import {
 } from "../contract/v0/validate.ts";
 
 const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
-const EXAMPLE = "contract/v0/examples/salon-walkin/";
-const EXAMPLE_FILES = ["manifest.json", "ui.json", "worker.ts", "migrations/0001_init.sql", "migrations/0002_visit_status.sql"];
-
+// The reference bundle is the salon-walkin plugin (issue #5).
 function example(): Bundle {
-  return Object.fromEntries(EXAMPLE_FILES.map((f) => [f, read(EXAMPLE + f)]));
+  return readPluginBundle("salon-walkin");
 }
 
 type Parts = { files: Bundle; manifest: any; ui: any };

@@ -76,7 +76,7 @@ Part 2 adds:
 | `GET /api/assets/:id` | any role | the file, with `x-content-type-options: nosniff` and `content-security-policy: default-src 'none'; sandbox` |
 | `POST /api/assets` | owner, marketer | `{ contentType, data }` (base64, at most 1 MiB) |
 | `GET /api/notifications?unread=1` | any role | the user's own |
-| `GET /api/plugins/:name/log` | owner | what the kernel did about the plugin, such as cut event chains |
+| `GET /api/plugins/:name/log` | owner | what the kernel did about the plugin in plain English: cut event chains and every workflow step (section 10) |
 | `POST /api/notifications/:id/read` | any role | the user's own only |
 
 ## 4. Vault
@@ -147,6 +147,8 @@ Tickets stay in the `ApprovalQueue` Durable Object (docs/loader.md). New:
 - `key`: the instance id is a hash of plugin, workflow and key, so a second start with the same key returns the same run, and two plugins' keys never collide.
 - `get` and `cancel` see only the plugin's own runs. `get` returns exactly the contract's `WorkflowStatus`. A run that ended `failed` or `stopped` is reported as `errored`, not `complete`. "waiting" comes from the kernel's own `phase` record, because the local runtime reports a parked instance as "running" (issue #10, which stays open). The run's outcome is kept in `workflow_runs` for the kernel and the tests (`GET /test/workflow-runs/:plugin/:id`); plugins do not see it.
 - The timeout error check accepts the deployed name `WorkflowTimeoutError` and the local shape (`Error` with message `WorkflowTimeoutError: Execution timed out after <n>ms`), as in the spike.
+- **Run log** (CLAUDE.md risk 1, issue #5). Each run writes one plain-English line per thing it does to the plugin's log (`GET /api/plugins/:name/log`, Owner only): `Workflow aftercare started with 4 steps.`, `Workflow aftercare, step 1 of 4: waiting 24 hours.`, `Workflow aftercare, step 2 of 4: ran action sendAftercare.`, `Workflow aftercare finished.`, and lines for a failed call, a stopped run and a cancelled run. The text is the kernel's: workflow and action names are manifest identifiers the validator checked, and the duration is the manifest's own. A failed call's error text may come from the plugin, so it is kept in the line's `data`, not in the sentence. Each line is written in its own step, so a replay after a sleep does not repeat it, and a failure to write it never fails the run. `data.instanceId` ties the lines to their run. Plugins cannot write to this log: contract v0 has no stub for it. A plugin's own readable notes go on the contact's timeline (`crm.timeline.write`), as salon-walkin's do.
+- **Test time scale** (issue #5). `TEST_TIME_SCALE` divides every `sleep` of a plugin workflow (`time.ts testSleepMs`), never below one second, so `"24 hours"` and `"17 days"` run in 1 and 17 seconds at `86400` with their proportions kept. It is read only when `SPIKE_ROUTES` is `"1"`, is set only by the test harness (`scripts/plugin-test-kit.ts`), and is not in `wrangler.jsonc` (a test checks that). Approval expiry and other waits are not scaled. A plain Node test checks the scale is ignored without `SPIKE_ROUTES`.
 
 ## 11. Notify
 
@@ -174,4 +176,4 @@ Tickets stay in the `ApprovalQueue` Durable Object (docs/loader.md). New:
 - `notify.team` is not gated (contract section 4).
 - Uninstalling is not built yet. Performers check the plugin and scope when they act, and runs check `workflows.run` and the workflow before every step.
 - A `call` step is not retried after a failure. If the Workflows engine restarts inside a step, the step can run again, so "at most once" is not guaranteed by the platform.
-- Not verified: multi-day waits (the tests use 2 and 3 second waits and sleeps, and 1 hour sleeps that are cancelled), behaviour across a dev server restart, deployed Workflows (status names, timeout error shape), and the per-minute cron on Cloudflare.
+- Not verified: multi-day waits (the tests use 2 and 3 second waits and sleeps, 1 hour sleeps that are cancelled, and salon-walkin's 24-hour and 17-day sleeps shortened by the test time scale), behaviour across a dev server restart, deployed Workflows (status names, timeout error shape), and the per-minute cron on Cloudflare.

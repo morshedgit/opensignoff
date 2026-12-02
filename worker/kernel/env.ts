@@ -36,6 +36,10 @@ export interface KernelEnv {
   // Test-only: lowers the per-plugin event rate limit (events.ts), only when
   // SPIKE_ROUTES is "1".
   TEST_EMIT_LIMIT?: string;
+  // Test-only: divides every plugin workflow `sleep` by this number, only
+  // when SPIKE_ROUTES is "1" (time.ts testSleepMs). "86400" makes a day one
+  // second. Never in wrangler.jsonc.
+  TEST_TIME_SCALE?: string;
 }
 
 export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";
