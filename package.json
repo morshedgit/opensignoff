@@ -6,9 +6,11 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p .",
-    "test": "tsc -p . && node --test --test-concurrency=1 \"scripts/**/*.test.ts\"",
-    "dev": "wrangler dev"
+    "build": "node scripts/build-shell.ts",
+    "typecheck": "tsc -p . && tsc -p tsconfig.shell.json",
+    "test": "node scripts/build-shell.ts && tsc -p . && tsc -p tsconfig.shell.json && node --test --test-concurrency=1 \"scripts/**/*.test.ts\"",
+    "dev": "node scripts/build-shell.ts && wrangler dev",
+    "shell:fake": "node scripts/build-shell.ts && node scripts/fixtures/serve-fake-kernel.ts"
   },
   "engines": {
     "node": ">=22.18"
@@ -19,6 +21,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261201.1",
+    "astro": "7.4.13",
     "typescript": "7.0.2",
     "wrangler": "4.170.0"
   },

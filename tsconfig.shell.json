@@ -1,0 +1,20 @@
+{
+  // Type-checks the admin shell (src/) for the browser. Kept apart from
+  // tsconfig.json, which checks the Worker with @cloudflare/workers-types;
+  // the DOM and Workers type libraries conflict.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src/**/*.ts"]
+}
