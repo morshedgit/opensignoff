@@ -36,7 +36,7 @@ import {
 } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
 import type { ApprovalState } from "../../contract/v0/types.ts";
-import { approvalQueue, decideApproval, mayDecide, toShell, visibleApprovals, type Decision } from "./approvals.ts";
+import { approvalQueue, decideApproval, mayDecide, requestedBy, toShell, visibleApprovals, type Decision } from "./approvals.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { readPluginLog } from "./events.ts";
@@ -314,7 +314,7 @@ route("GET", "/approvals", ANY_ROLE, async (c) => {
   const plugin = c.req.query("plugin");
   const rows = await visibleApprovals(c.env, c.get("user"), { ...(state !== "all" ? { state: state as ApprovalState } : {}), ...(plugin ? { plugin } : {}) });
   const out = [];
-  for (const a of rows) out.push((await toShell(c.env, a)).approval);
+  for (const a of rows) out.push((await toShell(c.env, a, c.get("user"))).approval);
   return c.json({ approvals: out });
 });
 
@@ -335,12 +335,15 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
   // existence is not revealed.
   if (!a || !mayDecide(user, a)) return apiError(404, "approval.unknown", "No such approval.");
   if (a.state !== "pending") return apiError(409, "approval.decided", "This approval was already decided.");
+  // Issue #27: whoever asked for a sign-off cannot approve it themselves,
+  // even as an Owner. They may still reject it (withdraw the request).
+  if (decision === "approved" && requestedBy(user, a)) return apiError(403, "approval.own_request", "You asked for this sign-off, so someone else must approve it.");
   if (body.shownDigest !== undefined && body.shownDigest !== (await toShell(c.env, a)).digest) {
     return apiError(409, "approval.changed", "This approval changed after it was shown. Reload and review it again.");
   }
   const r = await decideApproval(c.env, a.approvalId, decision, { userId: user.id }, comment);
   if (r.status === 409 || !r.approval) return apiError(409, "approval.decided", "This approval was already decided or has expired.");
-  return c.json({ approval: (await toShell(c.env, r.approval)).approval });
+  return c.json({ approval: (await toShell(c.env, r.approval, user)).approval });
 });
 
 // Plugin-supplied files on the shell's origin: never sniffed, never run.

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Bundle } from "../contract/v0/validate.ts";
-import { approvalProblems } from "../src/shell/approvals.ts";
+import { approvalProblems, headline } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { contractText, GENERATED } from "./gen-contract-text.ts";
 import { startKernel, type Started } from "./harness.ts";
@@ -356,23 +356,54 @@ describe("versions and rollback", () => {
     assert.equal((await ok(c, "call_plugin_action", { plugin: "rb-probe", action: "version" })).result.value, "v2");
 
     const info = await ok(c, "get_plugin", { plugin: "rb-probe" });
-    assert.equal(info.version, "2.0.0");
+    assert.deepEqual(info.version, { kind: "untrusted_text", text: "2.0.0", source: "plugin" });
     assert.equal(info.files["worker.ts"].kind, "untrusted_text");
-    assert.deepEqual(info.versions.map((v: { version: string; current: boolean }) => [v.version, v.current]).sort(), [["1.0.0", false], ["2.0.0", true]]);
+    assert.deepEqual(info.versions.map((v: { version: { text: string }; current: boolean }) => [v.version.text, v.current]).sort(), [["1.0.0", false], ["2.0.0", true]]);
+
+    // A plain upgrade carries no rollback label.
+    const upInbox = (await A.get("/approvals?state=all", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === up.approvalId);
+    assert.equal(upInbox.payload.rollback, undefined);
+    assert.match(headline(upInbox), /^Update plugin rb-probe /);
+    assert.equal((await ok(c, "get_approval", { approvalId: up.approvalId })).approval.rollback, undefined);
 
     await fails(c, "rollback_plugin", { plugin: "rb-probe", version: "9.9.9" }, "version.unknown");
     const rb = await ok(c, "rollback_plugin", { plugin: "rb-probe", version: "1.0.0" });
-    assert.deepEqual(rb.rollback, { from: "2.0.0", restoredCodeOf: "1.0.0", asVersion: "2.0.1", dataRolledBack: false });
+    // Issue #27: labelled as a rollback, versions wrapped, and the migration
+    // added after 1.0.0 is listed with a warning.
+    const w = (text: string) => ({ kind: "untrusted_text", text, source: "plugin" });
+    const { warning, ...label } = rb.rollback;
+    assert.deepEqual(label, { kind: "rollback", from: w("2.0.0"), restoredCodeOf: w("1.0.0"), asVersion: w("2.0.1"), dataRolledBack: false, newerMigrations: { kind: "untrusted_data", value: ["migrations/0002_m2.sql"], source: "plugin" } });
+    assert.match(warning, /NOT NULL/);
     assert.equal((await ok(c, "call_plugin_action", { plugin: "rb-probe", action: "version" })).result.value, "v2", "nothing changes before approval");
     const ticket = (await allTickets()).find((t) => t.approvalId === rb.approvalId)!;
     assert.equal(ticket.scope, "kernel.upgrade");
+    // MCP list and detail both say rollback.
+    const listed = (await ok(c, "list_approvals", {})).approvals.find((a: { approvalId: string }) => a.approvalId === rb.approvalId);
+    assert.equal(listed.rollback.kind, "rollback");
+    assert.deepEqual(listed.rollback.newerMigrations.value, ["migrations/0002_m2.sql"]);
+    const detail = (await ok(c, "get_approval", { approvalId: rb.approvalId })).approval;
+    assert.equal(detail.rollback.kind, "rollback");
+    assert.deepEqual(detail.request.fromVersion, w("2.0.0"));
+    // The inbox: labelled as a rollback, with the newer migration; Approve is
+    // still offered (a warning, not a block).
     const inbox = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === rb.approvalId);
-    assert.deepEqual(approvalProblems(inbox), [], "the shell shows the rollback as a normal update with Approve");
+    assert.deepEqual(inbox.payload.rollback, { restoredVersion: "1.0.0", fromVersion: "2.0.0", newerMigrations: ["migrations/0002_m2.sql"] });
+    assert.equal(headline(inbox), "Roll back plugin rb-probe: restore the code of version 1.0.0 as version 2.0.1 (installed now: 2.0.0)");
+    assert.deepEqual(approvalProblems(inbox), [], "Approve is offered");
     await approveAsPerson(owner, rb.approvalId);
     assert.equal((await ok(c, "call_plugin_action", { plugin: "rb-probe", action: "version" })).result.value, "v1");
     const state = (await k.get("/test/plugins/rb-probe/state")).body;
     assert.equal(state.installed.version, "2.0.1");
     assert.ok(state.facetTables.includes("more"), "the newer migration's table is kept");
+
+    // Back to the 2.0.0 code: it has every applied migration, so no warning.
+    const rb2 = await ok(c, "rollback_plugin", { plugin: "rb-probe", version: "2.0.0" });
+    assert.deepEqual(rb2.rollback.newerMigrations.value, []);
+    assert.equal(rb2.rollback.warning, undefined);
+    const inbox2 = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === rb2.approvalId);
+    assert.deepEqual(inbox2.payload.rollback.newerMigrations, []);
+    await approveAsPerson(owner, rb2.approvalId);
+    assert.equal((await ok(c, "call_plugin_action", { plugin: "rb-probe", action: "version" })).result.value, "v2");
   });
 });
 
@@ -421,7 +452,11 @@ describe("orchestrator: plugin actions, CRM reads, approvals", () => {
     assert.equal(asset.status, 201);
     const c = await connect(tokens.marketer);
     const amb = await fails(c, "request_approval", { title: "Holiday designs", items: [{ kind: "text", label: "Note", text: "x" }], approver: { name: "marketer" } }, "approver.ambiguous");
-    assert.ok(amb.details.candidates.length >= 2);
+    // Issue #27: a Marketer is told how many, not who (GET /api/users is
+    // Owner only).
+    assert.ok(amb.details.candidateCount >= 2);
+    assert.equal(amb.details.candidates, undefined);
+    assert.ok(!JSON.stringify(amb).includes("@example.test"), "no emails for a Marketer");
     await fails(c, "request_approval", { title: "Holiday designs", items: [{ kind: "text", label: "Note", text: "x" }], approver: { email: "nobody@example.test" } }, "approver.unknown");
     await fails(c, "request_approval", { title: "Holiday designs", items: [{ kind: "asset", label: "Banner", assetId: crypto.randomUUID() }], approver: { email: "approver1@example.test" } }, "input.invalid");
     const r = await ok(c, "request_approval", {
@@ -434,6 +469,8 @@ describe("orchestrator: plugin actions, CRM reads, approvals", () => {
       expiresIn: "7 days",
     });
     assert.equal(r.approver.userId, designer.user.id);
+    assert.equal(r.approver.email, undefined, "a Marketer does not get the approver's email");
+    assert.equal(r.approver.role, undefined, "nor the role");
     // The approver sees it in their inbox and the shell offers Approve.
     const inbox = (await A.get("/approvals", designer)).body.approvals as { approvalId: string }[];
     const item = inbox.find((a) => a.approvalId === r.approvalId);
@@ -456,6 +493,128 @@ describe("orchestrator: plugin actions, CRM reads, approvals", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Issue #27: fixes before the acceptance demos
+// ---------------------------------------------------------------------------
+
+const ASK = (approver: Record<string, unknown>, title = "Spring designs") => ({ title, items: [{ kind: "text", label: "Note", text: "Please check" }], approver });
+
+describe("issue #27: approver resolution, requester, previews, roles", () => {
+  test("request_approval takes only an exact name: part of a name returns candidates and no ticket", async () => {
+    const before = (await allTickets()).length;
+    // "own" is part of "Owner", the only match. It must not pick the Owner.
+    const e = await fails(await connect(tokens.marketer), "request_approval", ASK({ name: "own" }), "approver.inexact");
+    assert.equal(e.details.candidateCount, 1);
+    assert.equal(e.details.candidates, undefined, "a Marketer gets no names or emails");
+    // An Owner gets the candidates with their details.
+    const o = await fails(await connect(tokens.owner), "request_approval", ASK({ name: "staf" }), "approver.inexact");
+    assert.ok(o.details.candidates.length >= 1);
+    assert.ok(o.details.candidates.every((x: { email: string; role: string }) => x.email.endsWith("@example.test") && x.role === "staff"));
+    assert.equal((await allTickets()).length, before, "no ticket was created");
+    // A whole name, in any case, still resolves.
+    const r = await ok(await connect(tokens.marketer), "request_approval", ASK({ name: "  OWNER " }));
+    assert.equal(r.approver.userId, owner.user.id);
+  });
+
+  test("the requester is kernel-written, shown in the inbox heading, and cannot approve their own sign-off", async () => {
+    const mc = await connect(tokens.marketer);
+    await fails(mc, "request_approval", ASK({ userId: marketer.user.id }), "approver.self");
+    const oc = await connect(tokens.owner);
+    const r = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }));
+    const raw = (await k.get(`/test/approvals/${r.approvalId}`)).body;
+    assert.deepEqual(raw.requestedBy, { userId: owner.user.id });
+    assert.equal(raw.request.requestedBy, undefined, "not part of the request input");
+    assert.equal((await ok(oc, "get_approval", { approvalId: r.approvalId })).approval.requestedBy.userId, owner.user.id);
+
+    // The Owner, who asked, sees it marked as theirs and is not offered Approve.
+    const mine = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
+    assert.equal(mine.requestedBy.you, true);
+    assert.equal(headline(mine), "Sign-off requested by workspace user owner@example.test (you)");
+    assert.ok(approvalProblems(mine).some((p) => /You asked for this sign-off/.test(p)));
+    // The decision route refuses it, even with the right digest.
+    const own = await A.post(`/approvals/${r.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(mine.payload) }, owner);
+    assert.equal(own.status, 403, JSON.stringify(own.body));
+    assert.equal(own.body.error.code, "approval.own_request");
+    // And so does the queue itself, for any other caller.
+    const direct = await k.post(`/test/approvals/${r.approvalId}/approve`, { userId: owner.user.id });
+    assert.equal(direct.status, 409, JSON.stringify(direct.body));
+    assert.equal((await k.get(`/test/approvals/${r.approvalId}`)).body.state, "pending");
+
+    // The approver sees who asked and may approve.
+    const theirs = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
+    assert.deepEqual(theirs.requestedBy, { userId: owner.user.id, email: "owner@example.test", name: "Owner", role: "owner", you: false });
+    assert.equal(headline(theirs), "Sign-off requested by workspace user owner@example.test");
+    assert.deepEqual(approvalProblems(theirs), []);
+    assert.equal((await approveAsPerson(marketer, r.approvalId)).state, "approved");
+
+    // The requester may still withdraw (reject) their own request.
+    const r2 = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }, "Withdrawn"));
+    assert.equal((await A.post(`/approvals/${r2.approvalId}/decision`, { decision: "reject", comment: "Not needed" }, owner)).status, 200);
+
+    // A plugin-made sign-off names no requester.
+    await installViaTestRoute(bundle({ name: "ask-probe", scopes: ["approvals.request"] }));
+    const pr = await ok(mc, "call_plugin_action", { plugin: "ask-probe", action: "call", input: { o: { binding: "APPROVALS", method: "request", args: [ASK({ userId: marketer.user.id })] } } });
+    const pid = pr.result.value.value.approvalId;
+    assert.equal((await k.get(`/test/approvals/${pid}`)).body.requestedBy, undefined);
+    const card = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === pid);
+    assert.equal(card.requestedBy, undefined);
+    assert.equal(headline(card), "Sign-off requested by plugin ask-probe");
+  });
+
+  test("a preview's APPROVALS.request reads nothing real: asset and approver ids are checked for shape only", async () => {
+    const u = await A.addUser(owner, "marketer", "preview-reader@example.test");
+    const c = await connect((await token(owner, u.user.id)).token);
+    const p = await ok(c, "preview_plugin", { bundle: bundle({ name: "ask-probe", version: "1.0.1", scopes: ["approvals.request"] }) });
+    const req = { title: "t", items: [{ kind: "asset", label: "Banner", assetId: crypto.randomUUID() }], approver: { userId: "no-such-user" } };
+    const r = await ok(c, "preview_call_action", { previewId: p.previewId, action: "call", input: { o: { binding: "APPROVALS", method: "request", args: [req] } } });
+    assert.equal(r.result.value.ok, true, JSON.stringify(r.result.value));
+    assert.match(r.result.value.value.approvalId, /^preview-/);
+    const eff = r.effects.value.find((x: { method: string }) => x.method === "request");
+    assert.match(eff.args[0].notChecked, /shape only/);
+    assert.deepEqual(eff.args[0].items, [{ kind: "asset", label: "Banner", assetId: req.items[0].assetId }]);
+    // The shape is still checked.
+    const bad = await ok(c, "preview_call_action", { previewId: p.previewId, action: "call", input: { o: { binding: "APPROVALS", method: "request", args: [{ title: "t", items: [{ kind: "bogus", label: "x" }] }] } } });
+    assert.equal(bad.result.value.ok, false);
+    assert.match(bad.result.value.error, /kind must be/);
+    await k.post(`/test/previews/${p.previewId}/expire`, {});
+  });
+
+  test(`a user may hold at most 3 live previews; a deleted preview frees its slot`, async () => {
+    const u = await A.addUser(owner, "marketer", "previewer@example.test");
+    const c = await connect((await token(owner, u.user.id)).token);
+    const b = bundle({ name: "cap-probe" });
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await ok(c, "preview_plugin", { bundle: b })).previewId);
+    const e = await fails(c, "preview_plugin", { bundle: b }, "preview.limit");
+    assert.equal(e.details.limit, 3);
+    assert.deepEqual(e.details.live.map((x: { previewId: string }) => x.previewId).sort(), [...ids].sort());
+    assert.match(e.message, /preview_call_action/);
+    assert.match(e.message, /wait/);
+    // A bundle the validator rejects does not take a slot either.
+    await fails(c, "preview_plugin", { bundle: { ...b, "schema.sql": "x" } }, "bundle.invalid");
+    // Another user is not affected by this user's previews.
+    const other = await A.addUser(owner, "marketer", "previewer2@example.test");
+    const oc = await connect((await token(owner, other.user.id)).token);
+    const op = await ok(oc, "preview_plugin", { bundle: b });
+    await k.post(`/test/previews/${op.previewId}/expire`, {});
+    // Deleting one frees its slot.
+    assert.equal((await k.post(`/test/previews/${ids[0]}/expire`, {})).status, 200);
+    const again = await ok(c, "preview_plugin", { bundle: b });
+    for (const id of [...ids.slice(1), again.previewId]) await k.post(`/test/previews/${id}/expire`, {});
+  });
+
+  test("get_plugin gives the full bundle to Owners only; other roles get ui.json, as in the shell", async () => {
+    const st = await ok(await connect(tokens.staff), "get_plugin", { plugin: "salon-walkin" });
+    assert.deepEqual(Object.keys(st.files), ["ui.json"]);
+    assert.match(st.note, /Only an Owner/);
+    const mk = await ok(await connect(tokens.marketer), "get_plugin", { plugin: "salon-walkin" });
+    assert.deepEqual(Object.keys(mk.files), ["ui.json"]);
+    const ow = await ok(await connect(tokens.owner), "get_plugin", { plugin: "salon-walkin" });
+    assert.ok(ow.files["worker.ts"] && ow.files["manifest.json"]);
+    assert.equal(ow.note, undefined);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Untrusted text
 // ---------------------------------------------------------------------------
 
@@ -466,6 +625,8 @@ describe("untrusted text is always wrapped", () => {
     const b = bundle({ name, scopes: ["crm.contacts.write", "crm.timeline.write", "crm.deals.write", "approvals.request", "workflows.run"] });
     const m = JSON.parse(b["manifest.json"]);
     m.displayName = `Probe ${MARK}`;
+    // Issue #27: a prerelease part may carry words, so versions are wrapped.
+    m.version = `1.0.0-${MARK}`;
     m.description = `Says ${MARK}`;
     m.actions = [
       { name: "echo", kind: "command", title: `Echo ${MARK}`, description: `Returns ${MARK}`, inputSchema: { ...OPEN_INPUT, properties: { ...OPEN_INPUT.properties, s: { type: "string", description: MARK } } } },
@@ -522,7 +683,9 @@ export default {
       assert.equal((await A.post("/invites/accept", { token: inv.body.inviteToken, password: "staff-password-1" })).status, 200);
     }
     const amb = await run("request_approval", { title: "x", items: [{ kind: "text", label: "a", text: "b" }], approver: { name: MARK } });
-    assert.equal(amb.value.error.code, "approver.ambiguous");
+    // No one is named exactly MARK; both names contain it (issue #27).
+    assert.equal(amb.value.error.code, "approver.inexact");
+    assert.equal(amb.value.error.details.candidates.length, 2);
     // A failed workflow step logs the plugin's error text (plugin log data).
     await run("call_plugin_action", { plugin: name, action: "go" });
     let log: ToolOut | undefined;
@@ -539,13 +702,16 @@ export default {
     await run("list_plugins");
     await run("list_plugin_actions");
     await run("get_plugin", { plugin: name });
-    await run("find_contacts", { text: "mark" });
+    const fc = await run("find_contacts", { text: "mark" });
+    // Emails are lowercased, so the marker check above cannot see them.
+    assert.deepEqual(fc.value.contacts[0].email, { kind: "untrusted_text", text: "mark@example.test", source: "plugin" });
     await run("get_contact", { contactId });
     await run("find_deals", { contactId });
     await run("list_approvals", { state: "all" });
     await run("get_approval", { approvalId: ask.value.result.value.approvalId });
-    await run("validate_plugin", { bundle: { ...b, "manifest.json": b["manifest.json"].replace('"version":"1.0.0"', `"version":"${MARK}"`) } });
-    await run("request_approval", { title: MARK, items: [{ kind: "text", label: MARK, text: MARK }], approver: { userId: owner.user.id } });
+    await run("validate_plugin", { bundle: { ...b, "manifest.json": b["manifest.json"].replace(`"version":"1.0.0-${MARK}"`, `"version":"${MARK}"`) } });
+    await run("validate_plugin", { bundle: { ...b, "manifest.json": b["manifest.json"].replace(`"version":"1.0.0-${MARK}"`, `"version":"1.0.1-${MARK}"`) } });
+    await run("request_approval", { title: MARK, items: [{ kind: "text", label: MARK, text: MARK }], approver: { userId: marketer.user.id } });
     const p = await run("preview_plugin", { bundle: b });
     await run("preview_call_action", { previewId: p.value.previewId, action: "add" });
     await run("preview_call_action", { previewId: p.value.previewId, action: "boom" });

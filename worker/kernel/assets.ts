@@ -64,7 +64,11 @@ function only(o: Record<string, unknown>, keys: string[], where: string) {
   for (const k of Object.keys(o)) if (!keys.includes(k)) bad(`${where}: unknown field ${k}`);
 }
 
-async function checkItem(env: KernelEnv, item: unknown, i: number): Promise<StoredItem> {
+// The shape of one item, without looking anything up. An asset item keeps
+// only its id here; checkApprovalRequest resolves it.
+type ShapedItem = Exclude<StoredItem, { kind: "asset" }> | { kind: "asset"; label: string; assetId: string };
+
+function shapeItem(item: unknown, i: number): ShapedItem {
   const at = `items[${i}]`;
   if (typeof item !== "object" || item === null || Array.isArray(item)) return bad(`${at} must be an object`);
   const it = item as Record<string, unknown>;
@@ -88,37 +92,33 @@ async function checkItem(env: KernelEnv, item: unknown, i: number): Promise<Stor
     case "diff":
       only(it, ["kind", "label", "before", "after"], at);
       return { kind: "diff", label, before: str(it.before, `${at}.before`, 0, 100_000), after: str(it.after, `${at}.after`, 0, 100_000) };
-    case "asset": {
+    case "asset":
       only(it, ["kind", "label", "assetId"], at);
       if (typeof it.assetId !== "string" || !UUID.test(it.assetId)) return bad(`${at}.assetId is not an asset id`);
-      const db = await database(env);
-      const row = await db.prepare("SELECT content_type FROM assets WHERE id = ?").bind(it.assetId).first<{ content_type: string }>();
-      if (!row) return bad(`${at}.assetId: no such asset`);
-      return { kind: "asset", label, assetId: it.assetId, url: assetUrl(it.assetId), contentType: row.content_type };
-    }
+      return { kind: "asset", label, assetId: it.assetId };
     default:
       return bad(`${at}.kind must be text, link, diff or asset`);
   }
 }
 
-// APPROVALS.request input, checked when the ticket is created (PR #16
-// review): known item kinds, required fields, same-origin assets, and an
-// approver who is an active workspace user (PR #11 review).
-export async function checkApprovalRequest(env: KernelEnv, request: ApprovalRequest): Promise<{ title: string; items: StoredItem[]; approver: string | null; expiresInMs: number | undefined }> {
+export type ShapedRequest = { title: string; items: ShapedItem[]; approver: string | null; expiresInMs: number | undefined };
+
+// APPROVALS.request input, checked for shape only: known item kinds, required
+// fields, lengths, an approver given as { userId }, and expiresIn. It reads
+// nothing, so a preview can use it (preview.ts, issue #27): a preview never
+// looks at the real assets or users tables.
+export function checkApprovalShape(request: ApprovalRequest): ShapedRequest {
   if (typeof request !== "object" || request === null || Array.isArray(request)) return bad("the request must be an object");
   const r = request as unknown as Record<string, unknown>;
   only(r, ["title", "items", "approver", "expiresIn"], "request");
   const title = str(r.title, "title", 1, 200);
   if (!Array.isArray(r.items) || r.items.length === 0 || r.items.length > 50) bad("items must be a list of 1 to 50 items");
-  const items: StoredItem[] = [];
-  for (let i = 0; i < (r.items as unknown[]).length; i++) items.push(await checkItem(env, (r.items as unknown[])[i], i));
+  const items = (r.items as unknown[]).map((item, i) => shapeItem(item, i));
   let approver: string | null = null;
   if (r.approver !== undefined) {
     const a = r.approver as Record<string, unknown>;
     if (typeof a !== "object" || a === null || typeof a.userId !== "string") return bad("approver must be { userId }");
     only(a, ["userId"], "approver");
-    const user = await getUser(env, a.userId);
-    if (!user || !user.active) bad("approver must be an active workspace user");
     approver = a.userId;
   }
   let expiresInMs: number | undefined;
@@ -128,4 +128,28 @@ export async function checkApprovalRequest(env: KernelEnv, request: ApprovalRequ
     expiresInMs = ms!;
   }
   return { title, items, approver, expiresInMs };
+}
+
+// APPROVALS.request input, checked when the ticket is created (PR #16
+// review): the shape above, then same-origin assets that exist, and an
+// approver who is an active workspace user (PR #11 review).
+export async function checkApprovalRequest(env: KernelEnv, request: ApprovalRequest): Promise<{ title: string; items: StoredItem[]; approver: string | null; expiresInMs: number | undefined }> {
+  const shaped = checkApprovalShape(request);
+  const items: StoredItem[] = [];
+  for (let i = 0; i < shaped.items.length; i++) {
+    const it = shaped.items[i];
+    if (it.kind !== "asset") {
+      items.push(it);
+      continue;
+    }
+    const db = await database(env);
+    const row = await db.prepare("SELECT content_type FROM assets WHERE id = ?").bind(it.assetId).first<{ content_type: string }>();
+    if (!row) return bad(`items[${i}].assetId: no such asset`);
+    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: assetUrl(it.assetId), contentType: row.content_type });
+  }
+  if (shaped.approver !== null) {
+    const user = await getUser(env, shaped.approver);
+    if (!user || !user.active) bad("approver must be an active workspace user");
+  }
+  return { ...shaped, items };
 }

@@ -13,6 +13,7 @@ import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, type Cause, type StoredEvent } from "./events.ts";
 import { register } from "./registry.ts";
 import { STUB_CLASSES, type StubProps } from "./stubs.ts";
+import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
 
@@ -122,7 +123,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   // `alarm` cannot be called over RPC, so the test route calls this.
   async disposePreview(): Promise<void> {
-    if (!this.#preview()) return;
+    const p = this.#preview();
+    if (!p) return;
+    // Frees the user's preview slot (preview-cap.ts).
+    await releasePreview(this.env, p.previewId);
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAll();
     this.#schema();
