@@ -1,0 +1,83 @@
+// Install and upgrade requests. A bundle is validated in the kernel and then
+// becomes an approval ticket; nothing is compiled, loaded or migrated until
+// that ticket is approved (approvals.ts calls PluginSupervisor.install).
+// Every caller (the test routes now, the MCP server and git sync later) goes
+// through these two functions.
+import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
+import { CORE_EVENTS, effectiveScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { approvalQueue } from "./approvals.ts";
+import { plugins, type KernelEnv } from "./env.ts";
+
+export type ConsentReport = Omit<UpgradeReport, "ok" | "errors" | "manifest">;
+
+export type RequestResult =
+  | { ok: true; ticket: ApprovalTicket; report?: ConsentReport }
+  | { ok: false; status: 400 | 404 | 409 | 422; error: string; errors?: BundleError[] };
+
+export const isBundle = (b: unknown): b is Bundle => typeof b === "object" && b !== null && !Array.isArray(b) && Object.values(b).every((v) => typeof v === "string");
+
+// What the approver is told about permissions (contract section 4): the
+// consent text of every effective scope, the hosts, each credential with its
+// description and hosts, and every subscribed event type with the
+// description its emitter gives. The files themselves are in request.bundle
+// (and, for an upgrade, the installed bundle), so the approver UI shows the
+// real files and the real diff from there. They are not copied into the
+// items, so a ticket holds one copy of the bundle.
+async function consentItems(env: KernelEnv, manifest: Manifest): Promise<ApprovalItem[]> {
+  const items: ApprovalItem[] = effectiveScopes(manifest.scopes).map((name) => {
+    const s = SCOPES.find((x) => x.name === name)!;
+    return { kind: "text", label: `Permission: ${s.title}`, text: s.consent };
+  });
+  if (manifest.http) {
+    items.push({ kind: "text", label: "Websites", text: manifest.http.allowedHosts.join(", ") });
+    for (const c of (manifest.http.credentials ?? []) as { name: string; description: string; hosts: string[] }[]) {
+      items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}.` });
+    }
+  }
+  for (const type of manifest.events?.subscribes ?? []) {
+    items.push({ kind: "text", label: `Receives event: ${type}`, text: await eventDescription(env, type) });
+  }
+  return items;
+}
+
+async function eventDescription(env: KernelEnv, type: string): Promise<string> {
+  const core = CORE_EVENTS.find((e) => e.type === type);
+  if (core) return `From opensignoff: ${core.description}`;
+  const emitter = type.slice(0, type.indexOf("."));
+  const m = emitter ? await plugins(env, emitter).manifest() : null;
+  const emitted = (m?.events?.emits ?? []).find((e) => e.type === type) as { description?: string } | undefined;
+  if (!m || !emitted) return `From plugin ${emitter}, which is not installed or does not announce this event yet.`;
+  return `From plugin ${emitter}: ${emitted.description ?? ""}`;
+}
+
+export async function requestInstall(env: KernelEnv, bundle: unknown): Promise<RequestResult> {
+  if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
+  // The contract validator, running in the kernel Worker.
+  const report = validateBundle(bundle);
+  if (!report.ok || !report.manifest) return { ok: false, status: 422, error: "bundle is not valid", errors: report.errors };
+  const manifest = report.manifest as Manifest & { displayName?: string };
+  if (await plugins(env, manifest.name).installed()) return { ok: false, status: 409, error: `plugin ${manifest.name} is already installed; send an upgrade` };
+  const ticket = await approvalQueue(env).create({
+    plugin: manifest.name,
+    scope: "kernel.install",
+    title: `Install ${manifest.displayName ?? manifest.name} ${manifest.version}`,
+    request: { bundle, items: await consentItems(env, manifest) },
+  });
+  return { ok: true, ticket };
+}
+
+export async function requestUpgrade(env: KernelEnv, name: string, bundle: unknown): Promise<RequestResult> {
+  if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
+  const current = await plugins(env, name).installed();
+  if (!current) return { ok: false, status: 404, error: "plugin is not installed" };
+  const full = validateUpgrade(current.bundle, bundle);
+  if (!full.ok || !full.manifest) return { ok: false, status: 422, error: "upgrade is not valid", errors: full.errors };
+  const { ok: _ok, errors: _errors, manifest, ...report } = full;
+  const ticket = await approvalQueue(env).create({
+    plugin: current.name,
+    scope: "kernel.upgrade",
+    title: `Upgrade ${current.name} ${current.version} to ${manifest.version}${report.needsConsent ? " (new permissions)" : ""}`,
+    request: { bundle, fromHash: current.hash, fromVersion: current.version, report, items: await consentItems(env, manifest) },
+  });
+  return { ok: true, ticket, report };
+}

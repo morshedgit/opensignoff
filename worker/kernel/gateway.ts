@@ -1,0 +1,136 @@
+// The core HTTP gateway behind the HTTP stub (contract section 4, "Network").
+// Plugins have no network of their own (globalOutbound: null). This code runs
+// in the kernel, checks the host against the plugin's http.allowedHosts, adds
+// a connected credential the plugin never sees, and does not follow redirects
+// (a redirect could point at a host outside the allowlist).
+import type { Manifest } from "../../contract/v0/validate.ts";
+import { plugins, testMode, type KernelEnv } from "./env.ts";
+
+export type HttpConfig = NonNullable<Manifest["http"]>;
+
+export type GatewayRequest = {
+  url: string;
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  headers?: Record<string, string>;
+  body?: string;
+  credential?: string;
+};
+
+export type GatewayResponse = {
+  status: number;
+  headers: Record<string, string>;
+  body: { kind: "untrusted_text"; text: string; source: "http" };
+};
+
+// Headers the plugin may not set: auth is the gateway's job, and the test
+// header must not be forgeable.
+const DROPPED_HEADERS = new Set(["authorization", "proxy-authorization", "cookie", "host", "x-test-original-host"]);
+
+export const normalizeHost = (host: string) => host.toLowerCase().replace(/\.$/, "");
+
+// "*.x.test" covers a.x.test and a.b.x.test, not x.test or evilx.test.
+export function hostAllowed(host: string, patterns: readonly string[]): boolean {
+  const h = normalizeHost(host);
+  return patterns.some((p) => {
+    const pattern = normalizeHost(p);
+    if (pattern.startsWith("*.")) return h.endsWith(pattern.slice(1)) && h.length > pattern.length - 1;
+    return h === pattern;
+  });
+}
+
+// The request as it will be sent: the URL as the WHATWG parser normalizes it
+// (tabs and newlines removed, ".." resolved), only the headers that are sent,
+// lower-cased, with string values. A credential appears as a named
+// placeholder in `authorization`; the secret replaces it only when sending.
+// An http.write ticket stores exactly this, so the approver sees what runs.
+export type PreparedRequest = {
+  url: string;
+  method: GatewayRequest["method"];
+  headers: Record<string, string>;
+  body?: string;
+  credential?: string;
+};
+
+export const credentialPlaceholder = (name: string) => `Bearer <credential ${name}>`;
+
+// Checks a request and returns it normalized, without sending it. Used by
+// HTTP.get before sending, by HTTP.send before creating a ticket (so a request
+// that can never be sent does not reach the queue), and again at perform time.
+// Normalizing a prepared request gives the same request back.
+export function prepareRequest(plugin: string, http: HttpConfig | null, req: GatewayRequest): PreparedRequest & { host: string } {
+  if (!http) throw new Error(`plugin ${plugin} declares no http hosts`);
+  if (typeof req?.url !== "string") throw new Error("url must be a string");
+  let url: URL;
+  try {
+    url = new URL(req.url);
+  } catch {
+    throw new Error(`invalid url: ${req.url}`);
+  }
+  if (url.protocol !== "https:") throw new Error("only https URLs are allowed");
+  if (url.port !== "") throw new Error("only the default https port is allowed");
+  if (url.username !== "" || url.password !== "") throw new Error("URLs with user info are not allowed");
+  url.hash = "";
+  const host = normalizeHost(url.hostname);
+  if (!hostAllowed(host, http.allowedHosts)) throw new Error(`host ${host} is not in the plugin's allowed hosts`);
+  if (req.credential !== undefined) {
+    const cred = (http.credentials ?? []).find((c) => c.name === req.credential);
+    if (!cred) throw new Error(`credential ${req.credential} is not declared in the manifest`);
+    if (!hostAllowed(host, cred.hosts)) throw new Error(`credential ${req.credential} may not be sent to ${host}`);
+  }
+  if (req.headers !== undefined && (typeof req.headers !== "object" || req.headers === null || Array.isArray(req.headers))) throw new Error("headers must be an object");
+  if (req.body !== undefined && typeof req.body !== "string") throw new Error("body must be a string");
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers ?? {})) {
+    if (typeof v !== "string") throw new Error(`header ${k} must be a string`);
+    if (!DROPPED_HEADERS.has(k.toLowerCase())) headers.set(k, v);
+  }
+  if (req.credential !== undefined) headers.set("authorization", credentialPlaceholder(req.credential));
+  const out: Record<string, string> = {};
+  headers.forEach((v, k) => (out[k] = v));
+  return {
+    url: url.toString(),
+    method: req.method,
+    headers: out,
+    ...(req.body !== undefined ? { body: req.body } : {}),
+    ...(req.credential !== undefined ? { credential: req.credential } : {}),
+    host,
+  };
+}
+
+// Test-only: route a hostname to a local server. Applied after every check
+// above, so the allowlist decision is made on the plugin's own URL. Ignored
+// unless SPIKE_ROUTES is "1".
+export function testOrigin(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_HTTP_ORIGINS">, host: string): string | null {
+  if (!testMode(env) || !env.TEST_HTTP_ORIGINS) return null;
+  const map = JSON.parse(env.TEST_HTTP_ORIGINS) as Record<string, string>;
+  return Object.hasOwn(map, host) ? map[host] : null;
+}
+
+// Sends a request. It is prepared (checked and normalized) first; when
+// `expected` is given (a stored http.write request), the prepared request must
+// equal it, so what is sent is exactly what was approved.
+export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest): Promise<GatewayResponse> {
+  const { host, ...prepared } = prepareRequest(plugin, http, req);
+  if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
+  const headers = new Headers(prepared.headers);
+  if (prepared.credential !== undefined) {
+    const secret = await plugins(env, plugin).credentialSecret(prepared.credential);
+    if (secret === null) throw new Error(`credential ${prepared.credential} is not connected yet`);
+    // v0.1 sends a credential as a bearer token (owner decision 2026-12-02;
+    // a configurable header is issue #14).
+    headers.set("authorization", `Bearer ${secret}`);
+  }
+  const url = new URL(prepared.url);
+  let target = prepared.url;
+  const local = testOrigin(env, host);
+  if (local !== null) {
+    target = `${local}${url.pathname}${url.search}`;
+    headers.set("x-test-original-host", host);
+  }
+  const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual" });
+  const out: Record<string, string> = {};
+  res.headers.forEach((v, k) => {
+    if (k !== "set-cookie") out[k] = v;
+  });
+  return { status: res.status, headers: out, body: { kind: "untrusted_text", text: await res.text(), source: "http" } };
+}

@@ -1,0 +1,41 @@
+// Bindings the kernel's loader, stubs and approval queue use.
+import type { ApprovalQueue } from "./approvals.ts";
+import type { FakeCore } from "./fake-core.ts";
+import type { PluginSupervisor } from "./supervisor.ts";
+
+export interface KernelEnv {
+  LOADER: WorkerLoader;
+  PLUGINS: DurableObjectNamespace<PluginSupervisor>;
+  APPROVAL_QUEUE: DurableObjectNamespace<ApprovalQueue>;
+  // Test fake for the core CRM, events, workflows and notify delivery. See
+  // fake-core.ts. Replaced by the real modules in later issues.
+  FAKE_CORE: DurableObjectNamespace<FakeCore>;
+  // Test-only: turns on FakeCore (with SPIKE_ROUTES). See fake-core.ts.
+  FAKE_CORE_ON?: string;
+  // Test-only switch, passed by scripts/harness.ts. Absent in wrangler.jsonc.
+  // Turns on the /spike and /test routes and TEST_HTTP_ORIGINS.
+  SPIKE_ROUTES?: string;
+  // Test-only: JSON map of hostname to a local origin ("http://127.0.0.1:N").
+  // The HTTP gateway applies it after the allowlist check, and only when
+  // SPIKE_ROUTES is "1". See gateway.ts.
+  TEST_HTTP_ORIGINS?: string;
+}
+
+export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";
+
+// Workers RPC maps `unknown` in return types to `never`, so kernel code calls
+// its own Durable Objects through this plain view of their methods.
+export type Remote<T> = { [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never };
+
+export const plugins = (env: KernelEnv, name: string) => env.PLUGINS.getByName(name) as unknown as Remote<PluginSupervisor>;
+
+export async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+// Expected refusals are returned, not thrown, so their HTTP status survives
+// the RPC hop from a Durable Object.
+export type Refusal = { ok: false; status: 400 | 404 | 409 | 422; error: string; errors?: unknown[] };

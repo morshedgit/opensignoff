@@ -1,0 +1,249 @@
+// The plugin supervisor: one SQLite Durable Object per installed plugin,
+// addressed by plugin name. It holds the installed bundle, the record of
+// applied migrations and the plugin's connected credentials in its own
+// database, which the plugin cannot read (spike point 3). It runs the plugin
+// as facet "app" with only the stubs the plugin's scopes grant.
+import { DurableObject } from "cloudflare:workers";
+import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
+import { bindingsFor, migrationFiles, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { compilePlugin } from "./compile.ts";
+import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
+import { STUB_CLASSES, type StubProps } from "./stubs.ts";
+import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
+
+const FACET = "app";
+export const COMPAT_DATE = "2026-11-25";
+
+type InstalledRow = { name: string; version: string; bundle: string; hash: string; installed_at: string };
+
+export type InstalledInfo = { name: string; version: string; hash: string; installedAt: string };
+
+export type InstallOptions = {
+  mode: "install" | "upgrade";
+  // The owner agreed to what the upgrade report lists. Approving a
+  // kernel.upgrade ticket is that consent.
+  consent: boolean;
+  // For an upgrade: the installed bundle hash the report was made against.
+  // If another version was installed since, the consent does not cover it.
+  fromHash?: string;
+};
+
+export type InstallResult = { ok: true; name: string; version: string; hash: string; appliedMigrations: string[] } | Refusal;
+
+// Order-independent hash of the whole bundle. The Worker Loader id uses it,
+// so a change to the manifest alone (for example a dropped scope) also gets
+// new code with a new env.
+export async function bundleHash(bundle: Bundle): Promise<string> {
+  const entries = Object.keys(bundle)
+    .sort()
+    .map((k) => [k, bundle[k]]);
+  return sha256(JSON.stringify(entries));
+}
+
+const normalize = (s: string) => s.replace(/\r\n/g, "\n");
+
+export class PluginSupervisor extends DurableObject<KernelEnv> {
+  // Set only while install() runs, so the facet callback loads the new code.
+  #next: WorkerStub | null = null;
+
+  constructor(ctx: DurableObjectState, env: KernelEnv) {
+    super(ctx, env);
+    ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS _os_install (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, bundle TEXT NOT NULL, hash TEXT NOT NULL, installed_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS _os_migrations (name TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS _os_credentials (name TEXT PRIMARY KEY, secret TEXT NOT NULL);
+    `);
+  }
+
+  #row(): InstalledRow | null {
+    return this.ctx.storage.sql.exec<InstalledRow>("SELECT * FROM _os_install WHERE id = 1").toArray()[0] ?? null;
+  }
+
+  installed(): (InstalledInfo & { bundle: Bundle }) | null {
+    const row = this.#row();
+    if (!row) return null;
+    return { name: row.name, version: row.version, hash: row.hash, installedAt: row.installed_at, bundle: JSON.parse(row.bundle) as Bundle };
+  }
+
+  manifest(): Manifest | null {
+    const row = this.#row();
+    return row ? (JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest) : null;
+  }
+
+  async state(): Promise<{ installed: InstalledInfo | null; migrations: { name: string; sha256: string; appliedAt: string }[]; facetTables: string[] | null }> {
+    const row = this.#row();
+    const migrations = this.ctx.storage.sql
+      .exec<{ name: string; sha256: string; applied_at: string }>("SELECT * FROM _os_migrations ORDER BY name")
+      .toArray()
+      .map((m) => ({ name: m.name, sha256: m.sha256, appliedAt: m.applied_at }));
+    return {
+      installed: row ? { name: row.name, version: row.version, hash: row.hash, installedAt: row.installed_at } : null,
+      migrations,
+      facetTables: row ? await this.#facet().osTables() : null,
+    };
+  }
+
+  // The owner connects a key the manifest declares. Kernel-only: no plugin
+  // holds a stub to this Durable Object.
+  setCredential(name: string, secret: string): void {
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _os_credentials (name, secret) VALUES (?, ?)", name, secret);
+  }
+
+  credentialSecret(name: string): string | null {
+    return this.ctx.storage.sql.exec<{ secret: string }>("SELECT secret FROM _os_credentials WHERE name = ?", name).toArray()[0]?.secret ?? null;
+  }
+
+  // Installs or upgrades. Callers outside tests reach this only through an
+  // approved kernel.install or kernel.upgrade ticket (approvals.ts).
+  async install(bundle: Bundle, opts: InstallOptions): Promise<InstallResult> {
+    let result: InstallResult | undefined;
+    // No action runs while the code is being swapped.
+    await this.ctx.blockConcurrencyWhile(async () => {
+      try {
+        result = await this.#install(bundle, opts);
+      } catch (err) {
+        result = { ok: false, status: 422, error: errorMessage(err) };
+      }
+    });
+    return result!;
+  }
+
+  async #install(bundle: Bundle, opts: InstallOptions): Promise<InstallResult> {
+    const current = this.#row();
+    if (opts.mode === "install" && current) return { ok: false, status: 409, error: `plugin ${current.name} is already installed; send an upgrade` };
+    if (opts.mode === "upgrade" && !current) return { ok: false, status: 409, error: "plugin is not installed" };
+    if (current && opts.fromHash !== undefined && opts.fromHash !== current.hash) {
+      return { ok: false, status: 409, error: "the installed version changed after this upgrade was requested; request it again" };
+    }
+
+    const report = current ? validateUpgrade(JSON.parse(current.bundle) as Bundle, bundle) : validateBundle(bundle);
+    if (!report.ok || !report.manifest) return { ok: false, status: 422, error: "bundle is not valid", errors: report.errors };
+    if (current && (report as UpgradeReport).needsConsent && !opts.consent) {
+      return { ok: false, status: 409, error: "this upgrade adds scopes, hosts, credentials or subscriptions and needs the owner's consent" };
+    }
+    const manifest = report.manifest;
+
+    const hash = await bundleHash(bundle);
+    const worker = this.#worker(manifest, hash, bundle["worker.ts"]);
+    // Compiles and loads the code; a syntax error or a bad default export
+    // stops here, before anything changes.
+    const shape = (await (worker.getEntrypoint(DESCRIBE_ENTRYPOINT) as unknown as { describe(): Promise<PluginShape> }).describe()) as PluginShape;
+    const mismatch = shapeProblem(manifest, shape);
+    if (mismatch) return { ok: false, status: 422, error: mismatch };
+
+    const applied = new Set(this.ctx.storage.sql.exec<{ name: string }>("SELECT name FROM _os_migrations").toArray().map((r) => r.name));
+    const pending = migrationFiles(bundle).filter((f) => !applied.has(f));
+
+    // Swap the facet's code, migrate, and only then record the new version.
+    // On failure the facet is aborted again so the next call loads the
+    // installed (old) code; the migration transaction left the data as it was.
+    this.ctx.facets.abort(FACET, new Error("plugin code replaced"));
+    this.#next = worker;
+    try {
+      if (pending.length > 0) await this.#facet().osMigrate(pending.map((f) => bundle[f]));
+    } catch (err) {
+      this.#next = null;
+      this.ctx.facets.abort(FACET, new Error("install failed"));
+      return { ok: false, status: 422, error: `migration failed: ${errorMessage(err)}` };
+    }
+    this.#next = null;
+
+    const now = new Date().toISOString();
+    const hashes = await Promise.all(pending.map((f) => sha256(normalize(bundle[f]))));
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO _os_install (id, name, version, bundle, hash, installed_at) VALUES (1, ?, ?, ?, ?, ?)",
+        manifest.name,
+        manifest.version,
+        JSON.stringify(bundle),
+        hash,
+        now,
+      );
+      pending.forEach((f, i) => this.ctx.storage.sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", f, hashes[i], now));
+    });
+    return { ok: true, name: manifest.name, version: manifest.version, hash, appliedMigrations: pending };
+  }
+
+  // Runs one manifest action. Only names listed in the manifest reach the
+  // facet, and the input is checked against the action's inputSchema here,
+  // in the kernel, before plugin code sees it.
+  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">): Promise<{ ok: true; result: unknown } | Refusal> {
+    const row = this.#row();
+    if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
+    const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
+    const def = manifest.actions.find((a) => a.name === action);
+    if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
+    const errors = validateSchema(def.inputSchema as JsonSchema, input);
+    if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
+    const result = await this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } });
+    return { ok: true, result };
+  }
+
+  #facet(): FacetApi {
+    return this.ctx.facets.get(FACET, async () => {
+      let worker = this.#next;
+      if (!worker) {
+        const row = this.#row();
+        if (!row) throw new Error("plugin is not installed");
+        const bundle = JSON.parse(row.bundle) as Bundle;
+        worker = this.#worker(JSON.parse(bundle["manifest.json"]) as Manifest, row.hash, bundle["worker.ts"]);
+      }
+      return { class: worker.getDurableObjectClass(FACET_CLASS) };
+    }) as unknown as FacetApi;
+  }
+
+  // The Dynamic Worker for one bundle version: compiled worker.ts plus the
+  // kernel wrapper, no network, and only the granted stubs.
+  #worker(manifest: Manifest, hash: string, source: string): WorkerStub {
+    const env = this.#stubs(manifest);
+    return this.env.LOADER.get(`plugin:${manifest.name}:${hash}`, async () => {
+      const { mainModule, modules } = await compilePlugin(source);
+      if (Object.hasOwn(modules, WRAPPER_MODULE)) throw new Error(`module name ${WRAPPER_MODULE} is reserved`);
+      return {
+        compatibilityDate: COMPAT_DATE,
+        mainModule: WRAPPER_MODULE,
+        modules: { ...modules, [WRAPPER_MODULE]: wrapperSource(mainModule) },
+        env,
+        globalOutbound: null,
+      };
+    });
+  }
+
+  // One stub per granted binding, carrying the methods of the granted scopes
+  // in its props. Props are set here and never visible to the plugin.
+  #stubs(manifest: Manifest): Record<string, unknown> {
+    const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps }) => unknown>;
+    const env: Record<string, unknown> = {};
+    for (const [binding, methods] of Object.entries(bindingsFor(manifest.scopes))) {
+      const cls = STUB_CLASSES[binding];
+      if (!cls) throw new Error(`no kernel stub for binding ${binding}`);
+      env[binding] = loopback[cls]({
+        props: {
+          plugin: manifest.name,
+          methods,
+          http: manifest.http ?? null,
+          emits: (manifest.events?.emits ?? []).map((e) => e.type),
+        },
+      });
+    }
+    return env;
+  }
+}
+
+// The validator cannot see the compiled module, so the loader checks that
+// worker.ts handles exactly the manifest's actions (contract section 12).
+function shapeProblem(manifest: Manifest, shape: PluginShape): string | null {
+  if (!shape.isObject || shape.actions === null) return "worker.ts must default-export an object with an `actions` object";
+  const declared = manifest.actions.map((a) => a.name).sort();
+  const missing = declared.filter((a) => !shape.actions!.includes(a));
+  const extra = shape.actions.filter((a) => !declared.includes(a));
+  if (missing.length > 0) return `worker.ts has no handler for manifest actions: ${missing.join(", ")}`;
+  if (extra.length > 0) return `worker.ts has handlers the manifest does not declare: ${extra.join(", ")}`;
+  const subs = [...(manifest.events?.subscribes ?? [])].sort();
+  const events = shape.events ?? [];
+  if (subs.join(",") !== [...events].sort().join(",")) return `worker.ts events handlers (${events.join(", ")}) do not match events.subscribes (${subs.join(", ")})`;
+  const crons = (manifest.crons ?? []).map((c) => c.name).sort();
+  const cronHandlers = shape.crons ?? [];
+  if (crons.join(",") !== [...cronHandlers].sort().join(",")) return `worker.ts crons handlers (${cronHandlers.join(", ")}) do not match manifest crons (${crons.join(", ")})`;
+  return null;
+}

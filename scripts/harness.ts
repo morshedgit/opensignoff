@@ -17,11 +17,18 @@ export function pluginSource(name: string): string {
   return readFileSync(new URL(`../plugins/${name}/worker.ts`, import.meta.url), "utf8");
 }
 
-export async function startKernel(opts: { spikeRoutes?: boolean } = {}): Promise<Started> {
-  const { spikeRoutes = true } = opts;
+// `vars` adds plain-text bindings, for example TEST_HTTP_ORIGINS (see
+// docs/loader.md). They are test-only and never in wrangler.jsonc.
+// `fakeCore: false` leaves FakeCore off even with the test routes on.
+export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string> } = {}): Promise<Started> {
+  const { spikeRoutes = true, fakeCore = true, vars = {} } = opts;
+  const bindings: Record<string, { type: "plain_text"; value: string }> = {};
+  if (spikeRoutes) bindings.SPIKE_ROUTES = { type: "plain_text", value: "1" };
+  if (fakeCore) bindings.FAKE_CORE_ON = { type: "plain_text", value: "1" };
+  for (const [name, value] of Object.entries(vars)) bindings[name] = { type: "plain_text", value };
   const worker = await unstable_startWorker({
     config: `${root}wrangler.jsonc`,
-    bindings: spikeRoutes ? { SPIKE_ROUTES: { type: "plain_text", value: "1" } } : {},
+    bindings,
     dev: {
       server: { hostname: "127.0.0.1", port: 0 },
       inspector: false,
