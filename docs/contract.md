@@ -1,0 +1,272 @@
+# Plugin contract v0 (issue #2)
+
+Every plugin uses this contract, whether a person or the AI wrote it and whether it is first-party or from the community. The contract is the product's main API (CLAUDE.md section 8), so it is versioned and it changes only on purpose.
+
+| File | What it is |
+|------|------------|
+| `contract/v0/manifest.schema.json` | JSON Schema for `manifest.json` |
+| `contract/v0/ui.schema.json` | JSON Schema for `ui.json` (Form, DataTable, Kanban, StatCard, ApprovalCard) |
+| `contract/v0/scopes.json` | The scope list: what each scope grants, whether it needs approval, and the consent text |
+| `contract/v0/types.ts` | TypeScript declarations for the core stubs and the `worker.ts` shape. Plugins import it as `@opensignoff/contract/v0`, type-only. |
+| `contract/v0/jsonschema.ts` | A small JSON Schema interpreter for the keyword subset the contract uses |
+| `contract/v0/validate.ts` | `validateBundle(files)` and `validateUpgrade(installed, next)` |
+| `contract/v0/examples/salon-walkin/` | A complete valid bundle (acceptance demo 1). The tests mutate it to build every invalid case. |
+| `contract/v0/types-check.ts` | Compile-time checks: `tsc` fails if the types ever let a plugin call a stub its scopes do not grant |
+
+Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document) and `scripts/contract-compile.test.ts` (the example compiles inside workerd).
+
+## 1. Versioning
+
+- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.1`.
+- The major version is the directory: `contract/v0`, later `contract/v1`. A breaking change (a removed or renamed field, scope or method, or a stricter rule that rejects a bundle that used to pass) starts a new major directory. The kernel keeps loading the old major until every installed plugin has moved.
+- A minor version only adds things: new optional fields, new scopes, new components, new stub methods. A kernel that implements `0.N` accepts any `0.M` with `M <= N`, and rejects a newer minor with `manifest.contract-version` so that a plugin never relies on something the kernel does not have.
+- `ui.json` must name the same `contractVersion` as `manifest.json`.
+- The plugin's own `version` (semver) is separate. An upgrade must raise it.
+
+## 2. The bundle
+
+```
+<name>/
+├── manifest.json              name, version, author, scopes, events, crons, actions, workflows
+├── ui.json                    declarative UI layout
+├── worker.ts                  the plugin's handlers; imports types only
+└── migrations/
+    ├── 0001_init.sql          ordered, append-only schema changes for the plugin's own SQLite
+    └── 0002_<change>.sql
+```
+
+**This departs from CLAUDE.md section 3**, which has a four-file bundle with `schema.sql`. Here `schema.sql` is replaced by a `migrations/` folder. The owner needs to sign off on this change.
+
+Why: the spike showed that a facet's data survives a code swap (docs/spike.md, point 3). A single `schema.sql` describes a fresh database, but an installed plugin already has tables and rows. Version 1.1 needs to say how to get from 1.0's tables to its own, and only an ordered list of changes can say that.
+
+How migrations work:
+
+- Files are named `migrations/NNNN_lowercase_name.sql`, numbered from `0001` with no gaps or repeats. A plugin with no tables has no migrations.
+- The loader applies each migration that has not been applied yet, in order, each in its own transaction. It records each migration's name and SHA-256 in a table `_os_migrations` inside the facet's database. A migration that fails rolls back, and the new version does not go live.
+- Migrations are append-only. `validateUpgrade` rejects an upgrade that edits or removes a migration that is already applied (`upgrade.migration-changed`, `upgrade.migration-removed`). Line endings are normalized first, so a CRLF checkout is not a change. To undo something, add a new migration.
+- A migration may not use `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM` or transaction statements (`BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`), and may not name anything starting with `_os_`, `_cf_` or `sqlite_`.
+
+**Why there is no `schema.sql`.** We considered shipping `schema.sql` as the generated current state. We decided against it. A second file that must agree with the migrations is a file that can disagree with them, and the AI would edit the wrong one. The current schema can always be produced by applying the migrations to an empty database, or by reading `sqlite_master` from the live facet. The builder can show either one in the approval diff. A bundle that contains `schema.sql` fails with `bundle.schema-sql`.
+
+**No npm dependencies in v0.1.** A bundle with a `package.json`, `package-lock.json` or `node_modules/` fails with `bundle.package-json`. `worker.ts` may import only types from `@opensignoff/contract/v0` (see section 6). Everything outside the plugin goes through core stubs.
+
+Reason: `@cloudflare/worker-bundler` fetches npm packages from the registry at build time when a `package.json` lists them (docs/spike.md). That would be a build that reaches the network on behalf of code we have not reviewed. A one-off probe during this work showed the other case too: with no `package.json`, the bundler leaves a bare `import x from "lodash.chunk"` in the output unresolved rather than failing. So the validator is what stops it at build time, and the loader failing to find the module is only a backstop.
+
+Bundle size limit: 1 MiB in total (`bundle.too-large`).
+
+## 3. manifest.json
+
+Full definition: `contract/v0/manifest.schema.json`. The example is `contract/v0/examples/salon-walkin/manifest.json`.
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `contractVersion` | yes | `"0.1"` |
+| `name` | yes | Plugin id: lowercase letters, digits and hyphens, 2 to 40 characters. Every event the plugin emits starts with `<name>.`. It cannot change in an upgrade. |
+| `displayName` | yes | Name shown in the shell |
+| `version` | yes | Semver without build metadata |
+| `description` | yes | Up to 280 characters |
+| `author` | yes | `{ "name", "url"? }` |
+| `scopes` | yes | Scope names from section 4. Plain strings only. |
+| `actions` | yes | Every operation the plugin offers (section 7). It may be empty. |
+| `http` | if an http scope | `allowedHosts` (bare hostnames, `*.` for subdomains, no IP addresses) and `credentials` (keys the owner connects at install, each tied to some of those hosts) |
+| `events` | no | `emits`: events the plugin announces, each with a description and an optional `payloadSchema`. `subscribes`: event types delivered to its `events` handlers. |
+| `crons` | no | `{ name, schedule, description }`. `schedule` is a five-field numeric cron expression in UTC. Crons need no scope. |
+| `workflows` | no | Durable follow-up sequences: `steps` is a list of `{ "sleep": "24 hours" }` and `{ "call": "<command action>" }`. Started with `WORKFLOWS.start`. |
+
+`workflows` is new surface that neither the issue nor CLAUDE.md names. A plugin cannot define its own Cloudflare Workflow class, because Workflow bindings are fixed in the kernel's `wrangler.jsonc`. So the kernel runs one generic workflow that interprets these steps. Declaring the steps in the manifest makes them visible on the consent screen and in the approval diff. The step types are the minimum demo 1 needs (wait 24 hours, run an action, wait until day 18, run an action). Waiting for an approval is not a step: a step that calls a gated stub gets a ticket, and the kernel sends the message only after sign-off.
+
+## 4. Scopes
+
+A plugin declares scopes. The kernel gives it exactly the stubs those scopes grant, as properties of `ctx.env` (spike point 2), and each stub implements only the methods of the granted scopes. The text in the "Consent text" column is what the install consent screen shows, word for word. A test checks it against `contract/v0/scopes.json`.
+
+**Approval.** Any scope whose effect is to send, spend, publish or install has `requiresApproval: true` in `scopes.json`. Its methods do not do the thing. They return an `ApprovalTicket`. The kernel stores the exact request, shows the approver the real content (not a summary, risk 3), and performs the request only after sign-off. The flag belongs to the scope, not the plugin: `manifest.json` only lists scope names, and the schema rejects any attempt to attach settings to them. A test enforces that every send, spend, publish or install scope requires approval and that no scope implies a gated one.
+
+v0.1 has no publish, spend or install scopes yet. Installing a plugin is a kernel action that always goes through the approval queue; it is never a plugin scope. Paying through an outside API counts as `http.write`, which is gated. When later modules add scopes such as publishing a page or spending on ads, they must set `requiresApproval: true`, and the test above fails if they do not.
+
+| Scope | Stub (`ctx.env`) | Methods | Approval | Consent text |
+|-------|------------------|---------|----------|--------------|
+| `crm.contacts.read` | `CRM` | `getContact`, `findContacts` | no | See the names, emails, phone numbers and notes of the people in your contact list. |
+| `crm.contacts.write` | `CRM` | `upsertContact` (and read) | no | Add new people to your contact list and change details of existing contacts. It cannot delete contacts. Includes reading contacts. |
+| `crm.timeline.read` | `CRM` | `getHistory` | no | See the activity history of your contacts, such as visits, messages and notes recorded by any module. |
+| `crm.timeline.write` | `CRM` | `appendHistory` | no | Add new entries to a contact's activity history. Entries are marked with this plugin's name and cannot be edited or removed by it later. |
+| `crm.deals.read` | `CRM` | `getDeal`, `findDeals` | no | See your deals and orders, including their amounts, stages and the contacts they belong to. |
+| `crm.deals.write` | `CRM` | `upsertDeal` (and read) | no | Create deals and orders and change their stage or amount. It cannot charge anyone or delete deals. Includes reading deals. |
+| `events.emit` | `EVENTS` | `emit` | no | Announce the events listed in its manifest (for example "a walk-in checked in") so that your workflows and other plugins can react to them. |
+| `events.subscribe` | none | (delivers events to the plugin's `events` handlers) | no | Be told when the events listed in its manifest happen, and receive the details that come with each event. |
+| `workflows.run` | `WORKFLOWS` | `start`, `get`, `cancel` | no | Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval. |
+| `approvals.request` | `APPROVALS` | `request`, `get`, `list` | no | Put items in your approval queue and see whether they were approved, rejected or sent back with changes. It cannot approve anything itself. |
+| `notify.team` | `NOTIFY` | `team` | no | Send notifications to you and your staff inside opensignoff. It cannot contact your customers with this permission. |
+| `notify.contact` | `NOTIFY` | `contact` | **yes** | Prepare emails or text messages to your contacts. Nothing is sent until you approve it in your approval queue. |
+| `http.read` | `HTTP` | `get` | no | Fetch information from the websites listed below, using keys you connect. It can include details in its requests to those websites, so only allow websites you trust. It cannot reach any other website. |
+| `http.write` | `HTTP` | `send` | **yes** | Prepare changes on the websites listed below, such as posting, booking or paying, using keys you connect. Nothing is sent until you approve it in your approval queue. |
+
+For the two http scopes, the consent screen lists `http.allowedHosts` and the `credentials` descriptions under the text.
+
+Notes on specific scopes:
+
+- `crm.contacts.write` and `crm.deals.write` imply their read scope (`implies` in `scopes.json`), so the consent screen shows one line, not two.
+- `events.emit` only accepts event types listed in `events.emits`, and those must start with `<name>.` (`manifest.event-prefix`), so a plugin cannot pretend to be the core or another plugin.
+- `approvals.request` lets a plugin ask for sign-off on anything (demo 2: approval on designs). It does not need its own approval because it only adds to the queue. Every plugin is told about decisions on the tickets it caused through its `approvalDecided` handler, and that needs no scope.
+- `http.read` is not gated, but requests can still carry data out (in a query string, for example). That is why its consent text says so and why the allowlist is required.
+- There is no scope for the plugin's own database. Each plugin has its own facet SQLite (spike point 3), which is reached through `ctx.sql`.
+
+### Network: `globalOutbound` and the gateway
+
+Every plugin, with or without http scopes, is loaded with `globalOutbound: null` in v0.1, so `fetch()` and `connect()` throw (spike point 1). Outbound HTTP exists only as the `HTTP` stub. The stub is the kernel gateway: it checks the host against `http.allowedHosts`, adds the named credential from the vault (the plugin never sees the secret), runs `get` straight away and turns `send` into an approval ticket.
+
+The design brief allowed a gateway as `globalOutbound` for plugins holding an http scope. We chose the stub alone. Plain `fetch()` cannot return an approval ticket or mark the response body as untrusted. Two outbound paths would also mean two places to keep the allowlist rules in step. If plain `fetch()` turns out to be needed (for example for a library), a later minor version can set `globalOutbound` to a gateway that applies the same rules to `GET` and refuses everything else.
+
+## 5. ui.json
+
+Full definition: `contract/v0/ui.schema.json`. A plugin ships no HTML, CSS or client script. The shell renders these components with its own code:
+
+| Component | Reads from | Writes to |
+|-----------|-----------|-----------|
+| `Form` | | `action`: a command action. Field `name`s must be properties of its `inputSchema`, and every required property needs a field. `select` fields need `options`. |
+| `DataTable` | `source`: a query action returning `{ rows: [...] }`; `columns` name row fields | |
+| `Kanban` | `source`: a query action; `groupBy` field; `lanes`; `card.title` / `card.subtitle` fields | `move`: a command action called with `{ id, to }` |
+| `StatCard` | `source`: a query action returning one object; `field` | |
+| `ApprovalCard` | The approvals this plugin caused, filtered by `status` | Approvers decide in the shell's approval view, which shows the full request |
+
+`ApprovalCard` needs a scope that creates approvals (`approvals.request`, `notify.contact` or `http.write`).
+
+Risk 4 (rich editors that do not fit a declarative UI) is still open. v0 does not add a trusted tier.
+
+## 6. worker.ts
+
+```ts
+import type { Plugin, PluginContext } from "@opensignoff/contract/v0";
+
+type Scopes = "crm.contacts.write" | "notify.contact";
+
+export default {
+  actions: {
+    async checkIn(input: { name: string; phone: string }, ctx: PluginContext<Scopes>) {
+      const { contact } = await ctx.env.CRM.upsertContact({ phone: input.phone, name: input.name });
+      ctx.sql.exec("INSERT INTO visits (contact_id) VALUES (?)", contact.id);
+      return { contactId: contact.id };
+    },
+  },
+} satisfies Plugin<Scopes>;
+```
+
+- `worker.ts` default-exports a plain object. It may import only types, and only from `@opensignoff/contract/v0`, so the compiled module imports nothing (tested in workerd by `scripts/contract-compile.test.ts`).
+- The kernel wraps the object in its own Durable Object class, runs that class as the plugin's facet, and calls the handlers. So the plugin does not import `cloudflare:workers` (`DurableObject`, `WorkerEntrypoint`).
+- Handlers: `actions[name](input, ctx)` for each manifest action, `events[type](event, ctx)` for each subscribed event, `crons[name](ctx)` for each cron, and `approvalDecided(decision, ctx)`.
+- `ctx.env` has the stubs, `ctx.sql` the plugin's own SQLite, `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`), and `ctx.actor` is the signed-in user when there is one.
+- `PluginEnv<Scopes>` gives the env type for a scope list. Writing `ctx.env.NOTIFY.team(...)` when only `notify.contact` is granted is a type error, and the kernel stub rejects it at run time as well.
+- The npm scope `@opensignoff` is not registered (CLAUDE.md section 7). The name is only a path mapping in `tsconfig.json` and is erased at build time, so nothing is fetched.
+
+The import rules are a lint on the source text (comments are ignored), not a parser. It catches what an honest author or the AI writes: bare and `node:` imports, `cloudflare:*`, relative and URL imports, side-effect imports, `export ... from`, value imports from the contract, any `import()` and `require()`. Enforcement does not depend on the lint. The loader gives the plugin no network and only its granted stubs, and the build gets no `package.json`.
+
+## 7. Actions and MCP
+
+Every operation a plugin offers is a manifest action with `name`, `kind`, `description` and `inputSchema`, plus optional `title` and `destructive`. That is enough for the kernel's MCP server to list each action as a tool (name, description, input JSON Schema, and a destructive hint). The AI can then call any plugin action, as CLAUDE.md section 1 requires.
+
+- `kind: "query"` only reads. `kind: "command"` changes data or asks for something to happen. ui.json and workflows check that they use the right kind.
+- `inputSchema` has root `"type": "object"` and `"additionalProperties": false`, and uses only the keyword subset in section 9. The kernel validates every input with the same interpreter before calling the handler, whatever the origin.
+- Approval still applies. An AI calling a command that sends a message gets back the ticket the plugin got.
+
+## 8. Untrusted text
+
+Text that a person or an outside system wrote is data, never instructions (risk 2). In `types.ts`:
+
+- Stubs return such text as `UntrustedText` (`{ kind: "untrusted_text", text, source }`) or `UntrustedData` (`{ kind: "untrusted_data", value, source }`), never as a bare `string`. `source` is one of `form`, `reply`, `approver_comment`, `import`, `http`, `event`, `plugin`. Examples: contact `name` and `notes`, history `summary` and `data`, deal `title`, approver `comment`, HTTP response `body`, event `payload`.
+- The wrapper is an object, so it cannot be passed where a `string` is expected without reading `.text` on purpose. `types-check.ts` makes `tsc` prove this.
+- Fields the kernel format-checks on write (email, phone, ids, timestamps, enums) stay plain strings.
+- Action input is the exception: it arrives as plain JSON already validated against `inputSchema`. `ctx.origin` tells the handler whether a person (`ui`) or an AI client (`mcp`) typed it. It is data either way.
+- When an action result goes back to the AI over MCP, the kernel keeps these wrappers and presents them as quoted data.
+
+## 9. Validator
+
+`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedMigrations` and `needsConsent`, which the update consent screen shows.
+
+The validator has no dependencies and uses no Node or Workers APIs beyond `TextEncoder`, so the kernel can run it in workerd and the tests run it in Node.
+
+**JSON Schema.** The schemas are the single source of truth, interpreted by `contract/v0/jsonschema.ts`. It supports `$defs`, local `$ref`, `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `minProperties`, `maxProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum` and `oneOf`. Annotations (`title`, `description`, `$comment`, and so on) are ignored. Any other keyword is an error rather than being skipped, and a test runs both schemas through that check. We wrote this instead of adding Ajv because Ajv compiles schemas with `new Function`, which workerd does not allow, and the kernel must run the same check as the tests. It also means plugin-written `inputSchema`s are limited to the same subset, so the kernel can always enforce them.
+
+| Code | Rule |
+|------|------|
+| `bundle.missing-file` | `manifest.json`, `ui.json` and `worker.ts` are required |
+| `bundle.unknown-file` | No other files besides `migrations/*.sql` |
+| `bundle.package-json` | No `package.json`, lockfile or `node_modules/` |
+| `bundle.schema-sql` | No `schema.sql` |
+| `bundle.path` | Relative POSIX paths, no `..` |
+| `bundle.too-large` | 1 MiB in total |
+| `json.parse` | JSON files parse |
+| `schema.<keyword>` | JSON Schema failures, for example `schema.required`, `schema.enum`, `schema.additionalProperties` |
+| `manifest.contract-version` | `contractVersion` is not newer than the kernel |
+| `manifest.scope-missing` | `events.emits` needs `events.emit`, `events.subscribes` needs `events.subscribe`, `workflows` needs `workflows.run` |
+| `manifest.http-hosts-required` | An http scope needs `http.allowedHosts` |
+| `manifest.http-without-scope` | `http` needs an http scope |
+| `manifest.credential-host` | Credential hosts are in `allowedHosts` |
+| `manifest.event-prefix` | Emitted events start with `<name>.` |
+| `manifest.duplicate-name` | Action, cron, workflow and event names are unique |
+| `manifest.plugin-schema` | `inputSchema` and `payloadSchema` use the supported subset; `inputSchema` is a closed object |
+| `manifest.cron-schedule` | Five numeric fields within range |
+| `manifest.workflow-call` | A `call` step names a command action |
+| `ui.contract-version` | Same as the manifest |
+| `ui.duplicate-id` | Page and component ids are unique |
+| `ui.action-unknown` | Referenced actions exist |
+| `ui.action-kind` | Sources are queries; forms and Kanban moves are commands |
+| `ui.form-field-unknown` | Form fields are `inputSchema` properties |
+| `ui.form-field-missing` | Required input properties have fields |
+| `ui.form-options` | `select` fields have options; other fields do not |
+| `ui.approval-scope` | `ApprovalCard` needs a scope that creates approvals |
+| `migrations.name` | `migrations/NNNN_name.sql` |
+| `migrations.sequence` | `0001` upward with no gaps or repeats |
+| `migrations.empty` | At least one statement |
+| `migrations.reserved` | No `_os_`, `_cf_` or `sqlite_` names |
+| `migrations.statement` | No `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM` or transaction control |
+| `worker.import` | No imports except types from the contract |
+| `worker.value-import` | Imports from the contract are type-only |
+| `worker.dynamic-import` | No `import()` |
+| `worker.require` | No `require()` |
+| `worker.default-export` | `worker.ts` has a default export |
+| `upgrade.migration-changed` | Applied migrations are unchanged |
+| `upgrade.migration-removed` | Applied migrations are kept |
+| `upgrade.name-changed` | `name` is fixed |
+| `upgrade.version-not-greater` | `version` goes up |
+
+## 10. Prior art: EmDash
+
+Sources: [the plugin manifest](https://docs.emdashcms.com/plugins/creating-plugins/manifest/), [capabilities and security](https://docs.emdashcms.com/plugins/creating-plugins/capabilities/), and the [creating-plugins skill in the EmDash repo](https://github.com/emdash-cms/emdash/blob/main/skills/creating-plugins/SKILL.md). All were read on 2026-12-02.
+
+What we reuse:
+
+- **Capabilities declared as a flat list of `area:verb` strings**, with no per-capability settings in the manifest. EmDash uses `capabilities: ["content:read", ...]`; we use `scopes: ["crm.contacts.read", ...]`.
+- **Implied capabilities.** EmDash's `content:write` implies `content:read`; our write scopes imply their read scope.
+- **Gating by absence.** EmDash says the `ctx` objects for undeclared capabilities "are never created". Our env has no binding for an ungranted area, and each stub implements only the granted methods.
+- **Network through a host allowlist.** EmDash pairs `network:request` with a required, non-empty `allowedHosts` of bare hostnames, where `*.` covers subdomains. A request to an undeclared host never leaves the sandbox, and direct network primitives are blocked. We use the same host format and the same rules, plus credential injection.
+- **A consent dialog that lists the declared capabilities**, and an update that adds capabilities needing the operator to approve the difference. `validateUpgrade` returns `addedScopes` and `addedHosts` for that screen.
+- **Slug rules** (lowercase, starts with a letter) and **semver** versions.
+- **Declarative admin UI that the host renders** (EmDash Block Kit; our `ui.json` components).
+- **MCP tools with input schemas** and a `destructive` hint for irreversible operations.
+- **Crons need no capability.**
+
+What differs, and why:
+
+- **Approval is part of the scope.** The EmDash pages we read describe no human approval step tied to a capability (its `hooks.content-policy:register` lets a plugin approve or reject publication, which is the opposite direction). In opensignoff, sending, spending, publishing and installing return a ticket and wait for human sign-off (CLAUDE.md section 1).
+- **Storage is SQL with migrations.** EmDash plugins declare `storage` collections with `indexes` and `uniqueIndexes` and get document storage. Our plugins get a whole SQLite database in a Durable Object Facet, so they need migrations. The EmDash pages we read do not describe storage migrations.
+- **No trusted tier.** EmDash has sandboxed plugins and native (trusted, in-process) plugins, and custom admin UI is native-only (CLAUDE.md risk 4). v0 has only the sandboxed form, including for first-party modules. This remains an open owner decision.
+- **No npm dependencies.** EmDash plugins are packages with a `package.json` and are built by its CLI. Ours are source files compiled inside the kernel Worker with no dependencies.
+- **Unrestricted network does not exist.** EmDash has `network:request:unrestricted`. We do not: every host is listed and shown at install.
+- **No publisher identity yet.** EmDash requires `publisher` (an Atmosphere DID or handle), `license` and security contacts for its registry. The marketplace comes after v0.1, so v0 asks only for `author`. These fields can be added in a minor version.
+- **Actions are declared in the manifest.** EmDash routes and MCP tools are defined in code. We declare actions in `manifest.json` so that the MCP server, the UI checks and the consent screen can read them without running plugin code.
+- **Events and workflows are part of the contract.** EmDash has hooks keyed by event name (for example `content:afterSave`), some of which need a registration capability. Our plugins emit and subscribe to named events through scopes and declare durable workflows. We did not find EmDash documentation on hook payload trust or on durable workflows.
+- **Changing scopes.** EmDash says a broader trust contract needs a major plugin version. We only require a higher version and a fresh consent for what was added.
+
+## 11. Departures from CLAUDE.md section 3
+
+1. `schema.sql` is replaced by `migrations/NNNN_name.sql` (section 2). The bundle is no longer four files.
+2. `manifest.json` gains `contractVersion`, `displayName`, `description`, `http` (hosts and credentials), `actions` (for MCP and the UI) and `workflows` (declarative steps), in addition to name, version, author, scopes, events and crons.
+3. `ui.json` gains `contractVersion` and a `pages` structure.
+4. `worker.ts` has a fixed shape: a default-exported object of handlers that imports types only. The kernel supplies the Durable Object class.
+5. Plugins cannot use npm packages in v0.1.
+
+## 12. Not verified
+
+- The kernel side does not exist yet: the loader that wraps `worker.ts` in a facet class, applies migrations and records them in `_os_migrations`, the per-scope stubs, the HTTP gateway, the approval queue and the MCP server. This contract defines what they must do. Only the compile step is tested here (in workerd, through the spike route).
+- The validator has not been run inside workerd. It uses no Node APIs, and its JSON imports use import attributes, which wrangler's bundler is expected to handle. That still needs checking when the kernel imports it.
+- Whether the kernel can pass a plain-object default export into a wrapper class through Worker Loader modules was not tried.
+- The import lint is text-based. Unusual syntax (for example a regex literal that contains `//`) could hide or invent an import. The sandbox, not the lint, is the security boundary.

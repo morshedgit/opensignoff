@@ -8,7 +8,12 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@opensignoff/contract/v0": ["./contract/v0/types.ts"]
+    }
   },
-  "include": ["worker/**/*.ts", "plugins/**/*.ts"]
+  "include": ["worker/**/*.ts", "plugins/**/*.ts", "contract/**/*.ts"]
 }
