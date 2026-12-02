@@ -735,6 +735,47 @@ describe("event loops are cut by the kernel", () => {
     await stillResponsive();
   });
 
+  test("a workflow started by a handler carries the handler's chain: its step's emit does not come back to the plugin", async () => {
+    const p = uniqueName("wfloop");
+    const b = bundle({
+      name: p,
+      scopes: ["events.emit", "events.subscribe", "workflows.run"],
+      actions: ["sql", "pingAgain"],
+      migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
+      events: { emits: [{ type: `${p}.ping`, description: "Ping." }], subscribes: [`${p}.ping`] },
+      worker: `
+export default {
+  actions: {
+    sql(input: any, ctx: any) { return { ok: true, value: ctx.sql.exec(input.s).toArray() }; },
+    async pingAgain(_input: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO log (what) VALUES ('step')");
+      await ctx.env.EVENTS.emit(${JSON.stringify(`${p}.ping`)}, { again: true });
+      return { ok: true };
+    },
+  },
+  events: {
+    ${JSON.stringify(`${p}.ping`)}: async (_event: any, ctx: any) => {
+      ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "got:" + ${JSON.stringify(`${p}.ping`)});
+      await ctx.env.WORKFLOWS.start("again", {});
+    },
+  },
+};
+`,
+    });
+    const m = JSON.parse(b["manifest.json"]);
+    m.workflows = [{ name: "again", description: "Ping again.", steps: [{ call: "pingAgain" }] }];
+    b["manifest.json"] = JSON.stringify(m);
+    await install(b);
+    // The first ping comes from a direct call (no chain). Its handler starts
+    // a workflow whose step pings again, inside the handler's chain.
+    const first = await k.post(`/test/plugins/${p}/actions/pingAgain`, { input: {} });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    await until("the workflow step", async () => (await logOf(p)).filter((l) => l === "step").length === 2);
+    await sleep(4000);
+    assert.equal(await gotCount(p, `${p}.ping`), 1, "the step's emit was not delivered back");
+    assert.equal((await logOf(p)).filter((l) => l === "step").length, 2);
+  });
+
   test("two plugins pinging each other stop after each has handled one event", async () => {
     const a = uniqueName("pa");
     const b = uniqueName("pb");
