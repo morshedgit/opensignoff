@@ -59,3 +59,13 @@ export function cronMatches(schedule: string, at: Date): boolean {
   const dayOk = domStar && dowStar ? true : domStar ? dow.has(at.getUTCDay()) : dowStar ? dom.has(at.getUTCDate()) : dom.has(at.getUTCDate()) || dow.has(at.getUTCDay());
   return min.has(at.getUTCMinutes()) && hour.has(at.getUTCHours()) && mon.has(at.getUTCMonth() + 1) && dayOk;
 }
+
+// Local runtime (wrangler 4.170.0) throws an error named "Error" whose message
+// is "WorkflowTimeoutError: Execution timed out after <n>ms". Accept that or a
+// proper WorkflowTimeoutError name, and nothing else (issue #10 stays open).
+// Here, not in workflows.ts, so a plain Node test can import it.
+export function isWaitTimeout(err: unknown): boolean {
+  const e = err as { name?: unknown; message?: unknown } | null;
+  if (typeof e?.message !== "string") return false;
+  return e.name === "WorkflowTimeoutError" || /^WorkflowTimeoutError: Execution timed out after \d+ms$/.test(e.message);
+}

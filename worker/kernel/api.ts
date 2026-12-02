@@ -38,6 +38,7 @@ import type { ApprovalState } from "../../contract/v0/types.ts";
 import { approvalQueue, decideApproval, mayDecide, toShell, type Decision } from "./approvals.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
+import { readPluginLog } from "./events.ts";
 import { deleteSecret, listSecrets, putSecret } from "./vault.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
@@ -196,6 +197,14 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
     return apiError(400, "input.invalid", r.error, issues);
   }
   return apiError(r.status, "action.refused", r.error);
+});
+
+// What the kernel did about a plugin, in plain English (for example an
+// event chain it cut).
+route("GET", "/plugins/:name/log", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  return c.json({ log: await readPluginLog(c.env, name) });
 });
 
 // ---------------------------------------------------------------------------

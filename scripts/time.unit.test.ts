@@ -27,3 +27,20 @@ test("cronMatches: fields, lists, ranges, steps, Sunday as 0 or 7, and the day-o
   assert.ok(!cronMatches("30 9 1 * 1", at));
   for (const bad of ["61 * * * *", "* * * *", "a * * * *", "5-1 * * * *", "*/0 * * * *"]) assert.ok(!cronMatches(bad, at), bad);
 });
+
+test("isWaitTimeout accepts the deployed and the local timeout shapes, and nothing else (issue #10)", async () => {
+  const { isWaitTimeout } = await import("../worker/kernel/time.ts");
+  const named = Object.assign(new Error("Execution timed out after 2000ms"), { name: "WorkflowTimeoutError" });
+  assert.ok(isWaitTimeout(named), "deployed: the error's name");
+  assert.ok(isWaitTimeout(new Error("WorkflowTimeoutError: Execution timed out after 2000ms")), "local: name Error, message prefix");
+  for (const other of [
+    new Error("boom"),
+    new Error("WorkflowTimeoutError: something else"),
+    new Error("prefix WorkflowTimeoutError: Execution timed out after 2000ms"),
+    Object.assign(new Error("x"), { name: "TimeoutError" }),
+    { name: "WorkflowTimeoutError" },
+    "WorkflowTimeoutError: Execution timed out after 2000ms",
+    null,
+    undefined,
+  ]) assert.equal(isWaitTimeout(other), false, String((other as any)?.message ?? other));
+});

@@ -22,4 +22,5 @@ test("subscribersOf: only plugins that subscribe, hold events.subscribe and, for
   assert.deepEqual(await subscribersOf(env, "crm.contact.created"), ["reader", "writer"], "write implies read; no read scope, no core event");
   assert.deepEqual(await subscribersOf(env, "em.ping"), ["noread", "reader"]);
   assert.deepEqual(await subscribersOf(env, "em.none"), []);
+  assert.deepEqual(await subscribersOf(env, "em.ping", ["reader"]), ["noread"], "no echo: a plugin on the chain is left out");
 });

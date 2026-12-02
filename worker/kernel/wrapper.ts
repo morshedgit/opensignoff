@@ -22,8 +22,10 @@ export type PluginShape = {
 export type FacetApi = {
   osMigrate(statements: string[]): Promise<void>;
   osTables(): Promise<string[]>;
-  osAction(name: string, input: unknown, meta: ActionMeta): Promise<unknown>;
-  osEvent(type: string, event: unknown, meta: ActionMeta): Promise<void>;
+  // `env`, when given, replaces the static env for this one call: the kernel
+  // passes stubs that carry the call's causation chain (events.ts).
+  osAction(name: string, input: unknown, meta: ActionMeta, env?: Record<string, unknown>): Promise<unknown>;
+  osEvent(type: string, event: unknown, meta: ActionMeta, env?: Record<string, unknown>): Promise<void>;
   osCron(name: string, meta: ActionMeta): Promise<void>;
   // false when the plugin has no approvalDecided handler.
   osApprovalDecided(status: unknown, meta: ActionMeta): Promise<boolean>;
@@ -69,10 +71,10 @@ export class ${FACET_CLASS} extends DurableObject {
       .map((r) => r.name);
   }
 
-  osContext(meta) {
+  osContext(meta, env) {
     const sql = this.ctx.storage.sql;
     return Object.freeze({
-      env: this.env,
+      env: env ?? this.env,
       sql: Object.freeze({ exec: (query, ...bindings) => sql.exec(query, ...bindings) }),
       plugin: Object.freeze({ ...meta.plugin }),
       origin: meta.origin,
@@ -80,16 +82,16 @@ export class ${FACET_CLASS} extends DurableObject {
     });
   }
 
-  async osAction(name, input, meta) {
+  async osAction(name, input, meta, env) {
     const actions = plugin.actions;
     if (!Object.hasOwn(actions, name) || typeof actions[name] !== "function") throw new Error("no handler for action " + name);
-    return await actions[name](input, this.osContext(meta));
+    return await actions[name](input, this.osContext(meta, env));
   }
 
-  async osEvent(type, event, meta) {
+  async osEvent(type, event, meta, env) {
     const events = plugin.events ?? {};
     if (!Object.hasOwn(events, type) || typeof events[type] !== "function") throw new Error("no handler for event " + type);
-    await events[type](event, this.osContext(meta));
+    await events[type](event, this.osContext(meta, env));
   }
 
   async osCron(name, meta) {

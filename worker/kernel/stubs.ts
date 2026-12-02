@@ -21,7 +21,8 @@ import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import type { KernelEnv } from "./env.ts";
 import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
-import { emitEvent } from "./events.ts";
+import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
+import { emitEvent, type Cause } from "./events.ts";
 import { notifyTeam, prepareContactMessage } from "./notify.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
@@ -36,6 +37,11 @@ export type StubProps = {
   emits: string[];
   // The manifest's workflows, with their steps.
   workflows: { name: string; steps: Step[] }[];
+  // events.emits payloadSchema by event type, where the manifest gives one.
+  emitSchemas: Record<string, unknown>;
+  // Set on stubs handed to one event handler call, or to a workflow step
+  // whose run a handler started: what caused this call (events.ts).
+  cause: Cause | null;
 };
 
 // Binding name to the kernel class that serves it.
@@ -75,7 +81,7 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async upsertContact(input: ContactInput) {
     allow(this.ctx.props, "CRM", "upsertContact");
     await spy(this.env, this.ctx.props, "CRM", "upsertContact", [input]);
-    return crm.upsertContact(this.env, this.ctx.props.plugin, input);
+    return crm.upsertContact(this.env, this.ctx.props.plugin, input, this.ctx.props.cause);
   }
   async getHistory(contactId: string, options?: { limit?: number; before?: string }) {
     allow(this.ctx.props, "CRM", "getHistory");
@@ -85,7 +91,7 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async appendHistory(contactId: string, entry: HistoryInput) {
     allow(this.ctx.props, "CRM", "appendHistory");
     await spy(this.env, this.ctx.props, "CRM", "appendHistory", [contactId, entry]);
-    return crm.appendHistory(this.env, this.ctx.props.plugin, contactId, entry);
+    return crm.appendHistory(this.env, this.ctx.props.plugin, contactId, entry, this.ctx.props.cause);
   }
   async getDeal(id: string) {
     allow(this.ctx.props, "CRM", "getDeal");
@@ -100,7 +106,7 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async upsertDeal(input: DealInput) {
     allow(this.ctx.props, "CRM", "upsertDeal");
     await spy(this.env, this.ctx.props, "CRM", "upsertDeal", [input]);
-    return (await crm.upsertDeal(this.env, this.ctx.props.plugin, input)).deal;
+    return (await crm.upsertDeal(this.env, this.ctx.props.plugin, input, this.ctx.props.cause)).deal;
   }
 }
 
@@ -108,8 +114,16 @@ export class EventsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async emit(type: string, payload: JsonObject) {
     allow(this.ctx.props, "EVENTS", "emit");
     if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
+    const schema = this.ctx.props.emitSchemas[type];
+    if (schema !== undefined) {
+      const errors = validateSchema(schema as JsonSchema, payload);
+      if (errors.length > 0) throw new Error(`payload does not match the payloadSchema of ${type}: ${errors.map((e) => `${e.path || "/"} ${e.message}`).join("; ")}`);
+    }
     await spy(this.env, this.ctx.props, "EVENTS", "emit", [type, payload]);
-    return emitEvent(this.env, this.ctx.props.plugin, type, payload);
+    const r = await emitEvent(this.env, this.ctx.props.plugin, type, payload, this.ctx.props.plugin, this.ctx.props.cause);
+    // A cut event is stored and logged but not delivered; the plugin is told.
+    if (r.cut) throw new Error(r.cut);
+    return { eventId: r.eventId };
   }
 }
 
@@ -119,7 +133,7 @@ export class WorkflowsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async start(name: string, input: JsonObject, options?: { key?: string }) {
     allow(this.ctx.props, "WORKFLOWS", "start");
     await spy(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input, options ?? null]);
-    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options);
+    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options, this.ctx.props.cause);
   }
   // Only this plugin's own runs.
   async get(instanceId: string): Promise<WorkflowStatus | null> {

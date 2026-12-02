@@ -109,7 +109,6 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
         state TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, comment TEXT, result TEXT
       );
       CREATE INDEX IF NOT EXISTS approvals_plugin ON approvals (plugin, created_at);
-      CREATE TABLE IF NOT EXISTS waiters (approval_id TEXT NOT NULL, instance_id TEXT NOT NULL, event_type TEXT NOT NULL, PRIMARY KEY (approval_id, instance_id));
     `);
     // Columns added in issue #4 to the table issue #3 created.
     const cols = new Set(ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(approvals)").toArray().map((c) => c.name));
@@ -198,18 +197,6 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   setResult(id: string, result: NonNullable<Approval["result"]>): Approval | null {
     this.ctx.storage.sql.exec("UPDATE approvals SET result = ? WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
     return this.get(id);
-  }
-
-  // A plugin workflow run waiting for this ticket's outcome.
-  addWaiter(approvalId: string, instanceId: string, eventType: string): void {
-    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO waiters (approval_id, instance_id, event_type) VALUES (?, ?, ?)", approvalId, instanceId, eventType);
-  }
-
-  waiters(approvalId: string): { instanceId: string; eventType: string }[] {
-    return this.ctx.storage.sql
-      .exec<{ instance_id: string; event_type: string }>("SELECT instance_id, event_type FROM waiters WHERE approval_id = ? ORDER BY instance_id", approvalId)
-      .toArray()
-      .map((w) => ({ instanceId: w.instance_id, eventType: w.event_type }));
   }
 }
 

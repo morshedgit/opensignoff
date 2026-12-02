@@ -2,41 +2,35 @@
 //
 // - TicketWorkflow: one per approval ticket (instance id = approval id). It
 //   notifies the approvers, waits for the decision with waitForEvent until the
-//   ticket expires, expires it when nobody answered, then tells waiting plugin
-//   workflow runs and the plugin's approvalDecided handler.
+//   ticket expires, expires it when nobody answered, then calls the plugin's
+//   approvalDecided handler.
 // - PluginWorkflow: runs the steps a plugin's manifest declares (`sleep`,
-//   `call`). When a `call` returns the id of an approval ticket the plugin
-//   created, the run waits for that ticket's decision and continues only if
-//   it was approved.
+//   `call`). It never pauses for an approval (owner decision 2026-12-02,
+//   "Count from the visit"): a call that sends gets its own gated ticket, and
+//   the run goes on to its next step.
 // - EventWorkflow: one per event; delivers it to every subscriber.
 //
 // Local runtime notes (docs/spike.md, issue #10): a parked instance reports
 // "running", and a wait timeout arrives as a plain Error whose message is
 // "WorkflowTimeoutError: ...". The kernel keeps its own `phase` for plugin
-// runs and accepts both timeout shapes.
+// runs and accepts both timeout shapes (time.ts isWaitTimeout).
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
-import type { PluginEvent, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { WorkflowStatus } from "../../contract/v0/types.ts";
+import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { approvalQueue, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
-import { loadEvent, subscribersOf, type EventParams } from "./events.ts";
+import { loadEvent, recordCut, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { listUsers } from "./identity.ts";
 import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
-import { cronMatches, MAX_WAIT_MS, parseDuration } from "./time.ts";
+import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration } from "./time.ts";
 
-// Steps that cause effects (send a notification, run a plugin action) run at
-// most once: a retry could repeat the effect.
+export { isWaitTimeout };
+
+// Steps that cause effects (send a notification, run a plugin action) are
+// not retried after a failure: a retry could repeat the effect.
 const ONCE: WorkflowStepConfig = { retries: { limit: 0, delay: 1000 } };
-
-// Local runtime (wrangler 4.170.0) throws an error named "Error" whose message
-// is "WorkflowTimeoutError: Execution timed out after <n>ms". Accept that or a
-// proper WorkflowTimeoutError name, and nothing else (issue #10 stays open).
-export function isWaitTimeout(err: unknown): boolean {
-  const e = err as { name?: unknown; message?: unknown } | null;
-  if (typeof e?.message !== "string") return false;
-  return e.name === "WorkflowTimeoutError" || /^WorkflowTimeoutError: Execution timed out after \d+ms$/.test(e.message);
-}
 
 const waitMs = (until: string) => Math.max(1000, Math.min(MAX_WAIT_MS, Date.parse(until) - Date.now()));
 
@@ -73,18 +67,7 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
     }
 
     // The queue's state decides what happens next, never the event payload.
-    const state = await step.do("tell waiting runs", async () => {
-      const a = await queue.get(approvalId);
-      if (!a || a.state === "pending") return a?.state ?? "missing";
-      for (const w of await queue.waiters(approvalId)) {
-        try {
-          await (await this.env.PLUGIN_WORKFLOWS.get(w.instanceId)).sendEvent({ type: w.eventType, payload: { approvalId, state: a.state } });
-        } catch (err) {
-          console.error(`could not tell run ${w.instanceId} about ${approvalId}: ${errorMessage(err)}`);
-        }
-      }
-      return a.state;
-    });
+    const state = await step.do("read outcome", async () => (await queue.get(approvalId))?.state ?? "missing");
 
     await step.do("tell plugin", ONCE, async () => {
       const a = await queue.get(approvalId);
@@ -104,8 +87,10 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
 // ---------------------------------------------------------------------------
 
 export type Step = { sleep: string } | { call: string };
-export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown> };
-type Phase = "running" | "sleeping" | "waiting_approval" | "done";
+// `cause` is set when an event handler started the run: every call step then
+// carries the handler's causation chain (events.ts).
+export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown>; cause?: Cause | null };
+type Phase = "running" | "sleeping" | "done";
 
 async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unknown): Promise<void> {
   const db = await database(env);
@@ -115,75 +100,51 @@ async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unkn
     .run();
 }
 
-// The approval a `call` step's result points to: a ticket, or an object with
-// an `approvalId` string (salon-walkin returns `{ approvalId }`).
-function ticketIdOf(result: unknown): string | null {
-  if (typeof result !== "object" || result === null) return null;
-  const id = (result as { approvalId?: unknown }).approvalId;
-  return typeof id === "string" ? id : null;
-}
+export type RunOutput = { outcome: "complete" } | { outcome: "stopped"; step: number; reason: string } | { outcome: "failed"; step: number; error: string };
 
-export type RunOutput =
-  | { outcome: "complete" }
-  | { outcome: "stopped"; step: number; approvalId: string; state: string }
-  | { outcome: "failed"; step: number; error: string };
+// Before each step: the run may go on only while the installed plugin still
+// holds workflows.run and still declares this workflow. An upgrade the owner
+// approved that removes either stops old runs.
+async function stillAllowed(env: KernelEnv, plugin: string, workflow: string): Promise<string | null> {
+  const m = await plugins(env, plugin).manifest();
+  if (!m) return `plugin ${plugin} is not installed`;
+  if (!effectiveScopes(m.scopes).includes("workflows.run")) return `plugin ${plugin} no longer holds workflows.run`;
+  if (!(m.workflows ?? []).some((w) => w.name === workflow)) return `plugin ${plugin} no longer declares workflow ${workflow}`;
+  return null;
+}
 
 export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParams> {
   async run(event: WorkflowEvent<PluginRunParams>, step: WorkflowStep): Promise<RunOutput> {
-    const { plugin, steps, input } = event.payload;
+    const { plugin, workflow, steps, input } = event.payload;
+    const cause = event.payload.cause ?? null;
     const id = event.instanceId;
-    const queue = approvalQueue(this.env);
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i];
+      const blocked = await step.do(`check ${i}`, async () => stillAllowed(this.env, plugin, workflow));
+      if (blocked !== null) {
+        const out = { outcome: "stopped" as const, step: i, reason: blocked };
+        await step.do(`phase ${i} stopped`, async () => setPhase(this.env, id, "done", out));
+        return out;
+      }
       if ("sleep" in s) {
         await step.do(`phase ${i} sleeping`, async () => setPhase(this.env, id, "sleeping"));
         await step.sleep(`sleep ${i}`, parseDuration(s.sleep) ?? 1000);
         continue;
       }
-      const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string; approvalId?: string; expiresAt?: string }> => {
+      // A call that sends gets a gated ticket and returns; the run does not
+      // wait for the ticket's decision.
+      const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string }> => {
         await setPhase(this.env, id, "running");
-        let res;
         try {
-          res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" });
+          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause);
+          return res.ok ? {} : { failed: res.error };
         } catch (err) {
           return { failed: errorMessage(err) };
         }
-        if (!res.ok) return { failed: res.error };
-        const ticket = ticketIdOf(res.result);
-        if (!ticket) return {};
-        const a = await queue.get(ticket);
-        // Only a ticket this plugin's own call created is waited for.
-        if (!a || a.plugin !== plugin || isKernelScope(a.scope)) return {};
-        await queue.addWaiter(ticket, id, `approval-${i}`);
-        return { approvalId: ticket, expiresAt: a.expiresAt };
       });
       if (r.failed !== undefined) {
         const out = { outcome: "failed" as const, step: i, error: r.failed };
         await step.do(`phase ${i} failed`, async () => setPhase(this.env, id, "done", out));
-        return out;
-      }
-      if (!r.approvalId) continue;
-      const approvalId = r.approvalId;
-      const check = await step.do(`check ${i}`, async () => {
-        const a = await queue.get(approvalId);
-        if (a?.state !== "pending") return { pending: false, timeout: 0 };
-        await setPhase(this.env, id, "waiting_approval");
-        // A minute past the ticket's expiry, so the ticket's own Workflow
-        // normally expires it first.
-        return { pending: true, timeout: Math.min(MAX_WAIT_MS, waitMs(r.expiresAt!) + 60_000) };
-      });
-      if (check.pending) {
-        try {
-          await step.waitForEvent(`approval ${i}`, { type: `approval-${i}`, timeout: check.timeout });
-        } catch (err) {
-          if (!isWaitTimeout(err)) throw err;
-          await step.do(`expire ${i}`, async () => (await queue.expire(approvalId)).changed);
-        }
-      }
-      const state = await step.do(`outcome ${i}`, async () => (await queue.get(approvalId))?.state ?? "missing");
-      if (state !== "approved") {
-        const out = { outcome: "stopped" as const, step: i, approvalId, state };
-        await step.do(`phase ${i} stopped`, async () => setPhase(this.env, id, "done", out));
         return out;
       }
     }
@@ -196,7 +157,7 @@ export class WorkflowInputError extends Error {}
 
 // WORKFLOWS.start. `key` makes it idempotent: the instance id is derived from
 // plugin, workflow and key, and a second start returns the same run.
-export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }): Promise<{ instanceId: string }> {
+export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null): Promise<{ instanceId: string }> {
   const wf = declared.find((w) => w.name === name);
   if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new WorkflowInputError("input must be an object");
@@ -213,7 +174,7 @@ export async function startRun(env: KernelEnv, plugin: string, declared: { name:
     .run();
   if (ins.meta.changes === 0) return { instanceId };
   try {
-    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown> } });
+    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown>, cause } });
   } catch (err) {
     if (/already_exists|already exists/i.test(errorMessage(err))) return { instanceId };
     await db.prepare("DELETE FROM workflow_runs WHERE instance_id = ?").bind(instanceId).run();
@@ -231,14 +192,18 @@ async function ownRun(env: KernelEnv, plugin: string, instanceId: unknown): Prom
 }
 
 // WORKFLOWS.get: only the plugin's own runs. "waiting" comes from the
-// kernel's phase, because the local runtime says "running" while parked.
+// kernel's phase, because the local runtime says "running" while parked. A
+// run that ended "failed" or "stopped" is reported as "errored", not
+// "complete".
 export async function runStatus(env: KernelEnv, plugin: string, instanceId: unknown): Promise<(WorkflowStatus & { outcome?: unknown }) | null> {
   const row = await ownRun(env, plugin, instanceId);
   if (!row) return null;
   const st = (await (await env.PLUGIN_WORKFLOWS.get(row.instance_id)).status()).status;
-  const parked = row.phase === "sleeping" || row.phase === "waiting_approval";
+  const parked = row.phase === "sleeping";
+  const outcome = row.outcome === null ? null : (JSON.parse(row.outcome) as { outcome?: string });
+  const endedBadly = outcome?.outcome === "failed" || outcome?.outcome === "stopped";
   const state: WorkflowStatus["state"] =
-    st === "complete" ? "complete" : st === "errored" ? "errored" : st === "terminated" ? "cancelled" : parked ? "waiting" : "running";
+    st === "complete" ? (endedBadly ? "errored" : "complete") : st === "errored" ? "errored" : st === "terminated" ? "cancelled" : parked ? "waiting" : "running";
   return {
     instanceId: row.instance_id,
     workflow: row.workflow,
@@ -263,9 +228,16 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
   async run(event: WorkflowEvent<EventParams>, step: WorkflowStep): Promise<{ delivered: string[]; failed: string[] }> {
     // Kept as JSON text in the step result (the payload type is recursive).
     const text = await step.do("load event", async () => JSON.stringify(await loadEvent(this.env, event.payload.eventId)));
-    const ev = JSON.parse(text) as PluginEvent | null;
+    const ev = JSON.parse(text) as StoredEvent | null;
     if (!ev) return { delivered: [], failed: [] };
-    const subs = await step.do("find subscribers", async () => subscribersOf(this.env, ev.type));
+    // No echo: plugins whose handlers are already on the chain are left out,
+    // and that is written to their log.
+    const subs = await step.do("find subscribers", async () => {
+      const all = await subscribersOf(this.env, ev.event.type);
+      const echo = all.filter((n) => ev.chain.includes(n));
+      for (const n of echo) await recordCut(this.env, n, `The event ${ev.event.type} was not delivered back to plugin ${n}, whose own handler caused it.`, { eventId: ev.event.eventId, rootId: ev.rootId, chain: ev.chain });
+      return all.filter((n) => !ev.chain.includes(n));
+    });
     const delivered: string[] = [];
     const failed: string[] = [];
     for (const name of subs) {

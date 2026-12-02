@@ -860,6 +860,8 @@ describe("test routes are off unless the test harness enables them", () => {
       ["GET", "/test/fake-core/log"],
       ["POST", "/test/approvals/abc/expire"],
       ["GET", "/test/workflow-runs/x/y"],
+      ["POST", "/test/fake-core/channel-fails"],
+      ["POST", "/test/approvals/backdated"],
       ["GET", "/test/vault/rows"],
       ["GET", "/test/api-routes"],
       ["POST", "/test/identity/expire"],

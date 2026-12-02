@@ -18,7 +18,9 @@ let marketer: Session;
 let staff: Session;
 
 before(async () => {
-  k = await startKernel();
+  // The per-plugin event rate limit is lowered to 20 a minute for the rate
+  // limit test (test-only override, events.ts).
+  k = await startKernel({ vars: { TEST_EMIT_LIMIT: "20" } });
   A = api(k);
   owner = await A.setup();
   marketer = await A.addUser(owner, "marketer", "m@example.test");
@@ -94,6 +96,7 @@ function flowWorker(subscribes: string[]): string {
     .map(
       (t) => `${JSON.stringify(t)}: async (event: any, ctx: any) => {
         ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "event:" + event.type + ":" + event.source + ":" + event.payload.kind + ":" + ctx.origin);
+        if (event.payload.value?.by) ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "by:" + event.type + ":" + event.payload.value.by);
         if (event.type.endsWith(".ping")) await ctx.env.WORKFLOWS.start("flow", { s: "from-event" });
       },`,
     )
@@ -123,7 +126,6 @@ export default {
       ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "ask:" + (input.s ?? "") + ":" + ctx.origin);
       return { approvalId: t.approvalId };
     },
-    borrow(input: any) { return { approvalId: input.s }; },
     boom() { throw new Error("boom from the plugin"); },
     start(input: any, ctx: any) {
       return attempt(() => ctx.env.WORKFLOWS.start(input.o.name, { s: input.s, ...(input.o.expiresIn ? { o: { expiresIn: input.o.expiresIn } } : {}) }, input.o.key ? { key: input.o.key } : undefined));
@@ -144,12 +146,13 @@ export default {
 `;
 }
 
-function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: string[] } = {}): Bundle {
+function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: string[]; noWorkflows?: boolean } = {}): Bundle {
   const subscribes = opts.subscribes ?? [];
   const b = bundle({
     name,
-    scopes: ["workflows.run", "approvals.request", ...(subscribes.length ? ["events.subscribe"] : []), ...(opts.extraScopes ?? [])],
-    actions: ["call", "sql", "mark", "ask", "start", "borrow", "boom"],
+    version: opts.noWorkflows ? "1.0.1" : "1.0.0",
+    scopes: [...(opts.noWorkflows ? [] : ["workflows.run"]), "approvals.request", ...(subscribes.length ? ["events.subscribe"] : []), ...(opts.extraScopes ?? [])],
+    actions: ["call", "sql", "mark", "ask", "start", "boom"],
     worker: flowWorker(subscribes),
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
     ...(subscribes.length ? { events: { subscribes } } : {}),
@@ -165,8 +168,9 @@ function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: s
     { name: "flow", description: "Mark, wait, ask for sign-off, mark.", steps: [{ call: "mark" }, { sleep: "2 seconds" }, { call: "ask" }, { call: "mark" }] },
     { name: "long", description: "A long sleep.", steps: [{ sleep: "1 hour" }, { call: "mark" }] },
     { name: "broken", description: "A step that fails.", steps: [{ call: "boom" }, { call: "mark" }] },
-    { name: "borrow", description: "Returns some approval id, then marks.", steps: [{ call: "borrow" }, { call: "mark" }] },
+    { name: "slow", description: "A short sleep, then mark.", steps: [{ sleep: "3 seconds" }, { call: "mark" }] },
   ];
+  if (opts.noWorkflows) delete m.workflows;
   b["manifest.json"] = JSON.stringify(m, null, 2);
   return b;
 }
@@ -185,88 +189,38 @@ async function pendingAsk(plugin: string, s: string): Promise<string> {
     return rows.find((a) => a.scope === "approvals.request" && JSON.stringify(a.payload).includes(`Sale ${s}`))?.approvalId;
   });
 }
+const doneRun = (plugin: string, id: string) =>
+  until("the run to end", async () => {
+    const st = await runOf(plugin, id);
+    return st.outcome ? st : null;
+  });
 
 // ---------------------------------------------------------------------------
-// Durable workflows with approval waits
+// Durable workflows
 // ---------------------------------------------------------------------------
 
-describe("plugin workflows run in a Cloudflare Workflow and wait for sign-off", () => {
+describe("plugin workflows run in a Cloudflare Workflow and never pause for sign-off", () => {
   const p = uniqueName("wf");
   before(async () => {
     await install(flowBundle(p));
   });
 
-  test("approve: mark, sleep, ask, then the run is parked (reported as waiting) until approved, then continues", async () => {
+  test("mark, sleep (reported as waiting), ask, mark: the ask's ticket is gated, and the run goes on without waiting for it", async () => {
     const id = await startFlow(p, "a1");
-    const approvalId = await pendingAsk(p, "a1");
-    assert.deepEqual(await logOf(p), ["mark:a1:workflow", "ask:a1:workflow"]);
-    // Parked in waitForEvent. Locally the runtime says "running" (issue #10);
-    // the kernel reports "waiting" from its own phase record.
-    await sleep(1500);
-    const parked = await stubOk(p, "WORKFLOWS", "get", [id]);
-    assert.equal(parked.state, "waiting", JSON.stringify(parked));
+    // Sleeping. Locally the runtime says "running" (issue #10); the kernel
+    // reports "waiting" from its own phase record.
+    const parked = await until("the sleep", async () => {
+      const st = await stubOk(p, "WORKFLOWS", "get", [id]);
+      return st.state === "waiting" ? st : null;
+    });
     assert.deepEqual(Object.keys(parked).sort(), ["instanceId", "startedAt", "state", "workflow"], "exactly the contract's WorkflowStatus");
     assert.equal(parked.workflow, "flow");
-    assert.deepEqual(await logOf(p), ["mark:a1:workflow", "ask:a1:workflow"], "nothing ran while waiting");
-    const r = await decide(approvalId, "approve");
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.approval.state, "approved");
-    const done = await until("the run to complete", async () => {
-      const s = await runOf(p, id);
-      return s.state === "complete" ? s : null;
-    });
+    const done = await doneRun(p, id);
     assert.deepEqual(done.outcome, { outcome: "complete" });
-    const log = await logOf(p);
-    assert.deepEqual(log.filter((l) => l.startsWith("mark") || l.startsWith("ask")), ["mark:a1:workflow", "ask:a1:workflow", "mark:a1:workflow"]);
-    await until("approvalDecided", async () => (await logOf(p)).includes(`decided:${approvalId}:approved:approval`));
-  });
-
-  for (const [decision, state, comment] of [
-    ["reject", "rejected", undefined],
-    ["request_changes", "changes_requested", "Use the red banner."],
-  ] as const) {
-    test(`${decision}: the run stops at the approval and the last step never runs`, async () => {
-      const s = `${decision}-1`;
-      const id = await startFlow(p, s);
-      const approvalId = await pendingAsk(p, s);
-      const r = await decide(approvalId, decision, { comment });
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.equal(r.body.approval.state, state);
-      if (comment) assert.equal(r.body.approval.comment, comment);
-      const done = await until("the run to stop", async () => {
-        const st = await runOf(p, id);
-        return st.state === "complete" ? st : null;
-      });
-      assert.deepEqual(done.outcome, { outcome: "stopped", step: 2, approvalId, state });
-      assert.deepEqual((await logOf(p)).filter((l) => l.endsWith(`:${s}:workflow`)), [`mark:${s}:workflow`, `ask:${s}:workflow`]);
-      await until("approvalDecided", async () => (await logOf(p)).includes(`decided:${approvalId}:${state}:approval`));
-      const status = await stubOk(p, "APPROVALS", "get", [approvalId]);
-      assert.equal(status.state, state);
-      if (comment) assert.deepEqual(status.comment, { kind: "untrusted_text", text: comment, source: "approver_comment" });
-    });
-  }
-
-  test("no reply: the ticket expires after its wait times out (3 seconds), the run stops, and a late decision is refused", async () => {
-    const s = "noreply-1";
-    const started = Date.now();
-    const id = await startFlow(p, s, { expiresIn: "3 seconds" });
-    const approvalId = await pendingAsk(p, s);
-    const expired = await until("the ticket to expire", async () => {
-      const a = await shown(approvalId);
-      return a.state === "expired" ? a : null;
-    });
-    assert.ok(Date.now() - started >= 3000, "not before its time");
-    assert.ok(expired.decidedAt);
-    assert.equal(expired.decidedBy, undefined, "nobody decided it");
-    const done = await until("the run to stop", async () => {
-      const st = await runOf(p, id);
-      return st.state === "complete" ? st : null;
-    });
-    assert.deepEqual(done.outcome, { outcome: "stopped", step: 2, approvalId, state: "expired" });
-    const late = await decide(approvalId, "approve", { digest: await payloadDigest(expired.payload) });
-    assert.equal(late.status, 409);
-    assert.equal(late.body.error.code, "approval.decided");
-    await until("approvalDecided", async () => (await logOf(p)).includes(`decided:${approvalId}:expired:approval`));
+    assert.equal(done.state, "complete");
+    assert.deepEqual((await logOf(p)).filter((l) => l.endsWith(":a1:workflow")), ["mark:a1:workflow", "ask:a1:workflow", "mark:a1:workflow"]);
+    const approvalId = await pendingAsk(p, "a1");
+    assert.equal((await shown(approvalId)).state, "pending", "the ticket is still waiting for its own decision");
   });
 
   test("a start with the same key returns the same run; the run belongs to its plugin only", async () => {
@@ -282,29 +236,32 @@ describe("plugin workflows run in a Cloudflare Workflow and wait for sign-off", 
     const cancel = await stub(other, "WORKFLOWS", "cancel", [a.value.instanceId]);
     assert.equal(cancel.ok, false);
     assert.match(cancel.error!, /no such workflow run/);
-    assert.equal((await runOf(p, a.value.instanceId)).state === "cancelled", false);
   });
 
-  test("negative: a run waits only for a ticket its own plugin created", async () => {
-    const other = uniqueName("wf");
-    await install(flowBundle(other));
-    const foreign = (await stubOk(other, "APPROVALS", "request", [{ title: "Other", items: [{ kind: "text", label: "x", text: "y" }] }])).approvalId;
-    const r = await act(p, "start", { s: foreign, o: { name: "borrow" } });
-    await until("the run to complete without waiting", async () => (await runOf(p, r.value.instanceId)).state === "complete");
-    assert.ok((await logOf(p)).includes(`mark:${foreign}:workflow`));
-    assert.equal((await shown(foreign)).state, "pending");
-  });
-
-  test("a failing call step ends the run as failed and runs nothing after it", async () => {
+  test("a failing call step ends the run, runs nothing after it, and WORKFLOWS.get reports errored", async () => {
     const r = await act(p, "start", { s: "broken-1", o: { name: "broken" } });
-    const done = await until("the run to end", async () => {
-      const st = await runOf(p, r.value.instanceId);
-      return st.state === "complete" ? st : null;
-    });
+    const done = await doneRun(p, r.value.instanceId);
     assert.equal(done.outcome.outcome, "failed");
     assert.equal(done.outcome.step, 0);
     assert.match(done.outcome.error, /boom from the plugin/);
     assert.ok(!(await logOf(p)).includes("mark:broken-1:workflow"));
+    await until("errored", async () => (await stubOk(p, "WORKFLOWS", "get", [r.value.instanceId])).state === "errored");
+  });
+
+  test("an approved upgrade that removes the workflow and workflows.run stops a run that is already going", async () => {
+    const name = uniqueName("wfu");
+    await install(flowBundle(name));
+    const r = await act(name, "start", { s: "up-1", o: { name: "slow" } });
+    await until("sleeping", async () => (await runOf(name, r.value.instanceId)).state === "waiting");
+    const v2 = flowBundle(name, { noWorkflows: true });
+    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: v2 });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    assert.equal((await decide(up.body.ticket.approvalId, "approve")).status, 200);
+    const done = await doneRun(name, r.value.instanceId);
+    assert.equal(done.outcome.outcome, "stopped", JSON.stringify(done));
+    assert.match(done.outcome.reason, /no longer holds workflows\.run/);
+    assert.equal(done.state, "errored");
+    assert.ok(!(await logOf(name)).includes("mark:up-1:workflow"), "the step after the sleep did not run");
   });
 
   test("cancel stops a sleeping run", async () => {
@@ -324,6 +281,62 @@ describe("plugin workflows run in a Cloudflare Workflow and wait for sign-off", 
       assert.equal(r.ok, false, JSON.stringify(args));
       assert.match(r.error!, re);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The approval queue's own wait: approve, reject, request changes, no reply
+// ---------------------------------------------------------------------------
+
+describe("each ticket waits in its own Workflow: approve, reject, request changes and no reply", () => {
+  const p = uniqueName("tk");
+  before(async () => {
+    await install(flowBundle(p));
+  });
+
+  for (const [decision, state, comment] of [
+    ["approve", "approved", undefined],
+    ["reject", "rejected", undefined],
+    ["request_changes", "changes_requested", "Use the red banner."],
+  ] as const) {
+    test(`${decision}: the ticket becomes ${state} and the plugin's approvalDecided handler is told`, async () => {
+      const s = `${decision}-1`;
+      await act(p, "ask", { s });
+      const approvalId = await pendingAsk(p, s);
+      const r = await decide(approvalId, decision, { comment, ...(decision === "approve" ? {} : { digest: null }) });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.approval.state, state);
+      if (comment) assert.equal(r.body.approval.comment, comment);
+      await until("approvalDecided", async () => (await logOf(p)).includes(`decided:${approvalId}:${state}:approval`));
+      const status = await stubOk(p, "APPROVALS", "get", [approvalId]);
+      assert.equal(status.state, state);
+      if (comment) assert.deepEqual(status.comment, { kind: "untrusted_text", text: comment, source: "approver_comment" });
+    });
+  }
+
+  test("no reply: the ticket expires when its wait times out (3 seconds), and a late decision is refused", async () => {
+    const s = "noreply-1";
+    const started = Date.now();
+    await act(p, "ask", { s, o: { expiresIn: "3 seconds" } });
+    const approvalId = await pendingAsk(p, s);
+    const expired = await until("the ticket to expire", async () => {
+      const a = await shown(approvalId);
+      return a.state === "expired" ? a : null;
+    });
+    assert.ok(Date.now() - started >= 3000, "not before its time");
+    assert.ok(expired.decidedAt);
+    assert.equal(expired.decidedBy, undefined, "nobody decided it");
+    const late = await decide(approvalId, "approve", { digest: await payloadDigest(expired.payload) });
+    assert.equal(late.status, 409);
+    assert.equal(late.body.error.code, "approval.decided");
+    await until("approvalDecided", async () => (await logOf(p)).includes(`decided:${approvalId}:expired:approval`));
+  });
+
+  test("negative: the queue refuses a decision once the expiry time has passed, even before the Workflow expired the ticket", async () => {
+    const t = (await k.post("/test/approvals/backdated", { plugin: p })).body.ticket;
+    const r = await k.post(`/test/approvals/${t.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.notEqual(r.body.approval.state, "approved");
   });
 });
 
@@ -547,6 +560,21 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     assert.equal(entry.summary.text, `Sent via test-sms to 5550101010, approved in ${t.approvalId}`);
   });
 
+  test("negative: when the channel reports a failure, nothing is recorded as sent", async () => {
+    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Will fail." }]);
+    await k.post("/test/fake-core/channel-fails", { on: true });
+    try {
+      const r = await decide(t.approvalId, "approve");
+      assert.equal(r.status, 200);
+    } finally {
+      await k.post("/test/fake-core/channel-fails", { on: false });
+    }
+    const raw = (await k.get(`/test/approvals/${t.approvalId}`)).body;
+    assert.deepEqual(raw.result.value, { ok: false, error: "the test channel refused the message" });
+    const history = await stubOk(p, "CRM", "getHistory", [contactId]);
+    assert.ok(!history.some((h: any) => h.kind === "message.sent" && h.summary.text.includes(t.approvalId)), "no Sent via entry");
+  });
+
   test("negative: if the contact's phone changed after the ticket was made, nothing is sent", async () => {
     const { contact } = await stubOk(p, "CRM", "upsertContact", [{ email: "moving@example.test", phone: "5550202020" }]);
     const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: contact.id, channel: "sms", body: "Hi" }]);
@@ -622,5 +650,176 @@ describe("events trigger workflows; core events; cron", () => {
     await until("the cron for exactly that minute", async () => (await logOf(sub)).includes("cron:exact:cron"));
     await sleep(500);
     assert.ok(!(await logOf(sub)).includes("cron:never:cron"), "a cron for another minute did not run");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Event loops: causation chain, no echo, hop limit, rate limit
+// ---------------------------------------------------------------------------
+
+// A plugin that logs every event it gets and reacts: on a `.ping` it emits
+// its own ping; on crm.contact.updated it writes the contact again.
+function loopWorker(name: string, subscribes: string[]): string {
+  const handler = `async (event: any, ctx: any) => {
+    ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "got:" + event.type);
+    try {
+      if (event.type.endsWith(".ping")) await ctx.env.EVENTS.emit(${JSON.stringify(`${name}.ping`)}, { from: event.type });
+      if (event.type === "crm.contact.updated") {
+        const c = await ctx.env.CRM.getContact(event.payload.value.contactId);
+        if (c?.email) await ctx.env.CRM.upsertContact({ email: c.email, notes: "seen " + Date.now() + Math.random() });
+      }
+    } catch (err: any) {
+      ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "refused:" + String(err?.message ?? err));
+    }
+  }`;
+  return `
+export default {
+  actions: {
+    call(input: any, ctx: any) {
+      const o = input.o;
+      return (async () => { try { return { ok: true, value: await ctx.env[o.binding][o.method](...(o.args ?? [])) }; } catch (err: any) { return { ok: false, error: String(err?.message ?? err) }; } })();
+    },
+    sql(input: any, ctx: any) { return { ok: true, value: ctx.sql.exec(input.s).toArray() }; },
+  },
+  events: { ${subscribes.map((t) => `${JSON.stringify(t)}: ${handler}`).join(",\n")} },
+};
+`;
+}
+
+function loopBundle(name: string, subscribes: string[], extraScopes: string[] = []): Bundle {
+  return bundle({
+    name,
+    scopes: ["events.emit", "events.subscribe", ...extraScopes],
+    actions: ["call", "sql"],
+    worker: loopWorker(name, subscribes),
+    migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
+    events: { emits: [{ type: `${name}.ping`, description: "Ping." }], subscribes },
+  });
+}
+
+const gotCount = async (plugin: string, type: string) => (await logOf(plugin)).filter((l) => l === `got:${type}`).length;
+
+async function stillResponsive() {
+  const t = Date.now();
+  const r = await A.get("/me", owner);
+  assert.equal(r.status, 200);
+  assert.ok(Date.now() - t < 3000, `the kernel answered in ${Date.now() - t} ms`);
+}
+
+describe("event loops are cut by the kernel", () => {
+  test("a handler that re-emits its own event runs once; the echo is logged and the Owner told", async () => {
+    const p = uniqueName("self");
+    await install(loopBundle(p, [`${p}.ping`]));
+    await stubOk(p, "EVENTS", "emit", [`${p}.ping`, { n: 1 }]);
+    await until("the first delivery", async () => (await gotCount(p, `${p}.ping`)) === 1);
+    await sleep(3000);
+    assert.equal(await gotCount(p, `${p}.ping`), 1, "not delivered back to itself");
+    const log = (await A.get(`/plugins/${p}/log`, owner)).body.log as { kind: string; message: string }[];
+    assert.ok(log.some((l) => l.kind === "event.cut" && /not delivered back to plugin/.test(l.message)), JSON.stringify(log));
+    const notes = (await A.get("/notifications", owner)).body.notifications as { title: string }[];
+    assert.ok(notes.some((n) => n.title === `Stopped an event chain from plugin ${p}`));
+    await stillResponsive();
+  });
+
+  test("a crm.contact.updated handler that writes the same contact runs once per outside change", async () => {
+    const p = uniqueName("crmloop");
+    const writer = uniqueName("writer");
+    await install(loopBundle(p, ["crm.contact.updated"], ["crm.contacts.write"]));
+    await install(bundle({ name: writer, scopes: ["crm.contacts.write"] }));
+    const email = `loop-${Date.now()}@example.test`;
+    await stubOk(writer, "CRM", "upsertContact", [{ email }]);
+    await stubOk(writer, "CRM", "upsertContact", [{ email, name: "Changed" }]);
+    await until("the handler", async () => (await gotCount(p, "crm.contact.updated")) >= 1);
+    await sleep(3000);
+    assert.equal(await gotCount(p, "crm.contact.updated"), 1, "its own write did not come back to it");
+    await stillResponsive();
+  });
+
+  test("two plugins pinging each other stop after each has handled one event", async () => {
+    const a = uniqueName("pa");
+    const b = uniqueName("pb");
+    await install(loopBundle(a, [`${b}.ping`]));
+    await install(loopBundle(b, [`${a}.ping`]));
+    await stubOk(a, "EVENTS", "emit", [`${a}.ping`, {}]);
+    await until("both handled", async () => (await gotCount(a, `${b}.ping`)) === 1 && (await gotCount(b, `${a}.ping`)) === 1);
+    await sleep(3000);
+    assert.equal(await gotCount(a, `${b}.ping`), 1);
+    assert.equal(await gotCount(b, `${a}.ping`), 1);
+  });
+
+  test("a chain through many plugins is cut at the hop limit (5) and logged on the plugin that went over", async () => {
+    const names = Array.from({ length: 6 }, () => uniqueName("hop"));
+    for (let i = 0; i < names.length; i++) await install(loopBundle(names[i], i === 0 ? [] : [`${names[i - 1]}.ping`]));
+    await stubOk(names[0], "EVENTS", "emit", [`${names[0]}.ping`, {}]);
+    // names[1] .. names[5] each handle one event; names[5]'s own emit is the
+    // sixth event of the chain (depth 5) and is refused.
+    const last = names[5];
+    await until("the cut", async () => (await logOf(last)).some((l) => l.startsWith("refused:")));
+    const refused = (await logOf(last)).find((l) => l.startsWith("refused:"))!;
+    assert.match(refused, /the limit is 5/);
+    for (const n of names.slice(1)) assert.equal((await logOf(n)).filter((l) => l.startsWith("got:")).length, 1, n);
+    const log = (await A.get(`/plugins/${last}/log`, owner)).body.log as { kind: string; data: any }[];
+    const cut = log.find((l) => l.kind === "event.cut");
+    assert.equal(cut?.data.depth, 5);
+    assert.deepEqual(cut?.data.chain, names.slice(1));
+    await stillResponsive();
+  });
+
+  test("a plugin that emits too fast is cut by the rate limit (lowered to 20 a minute in this test kernel)", async () => {
+    const p = uniqueName("rate");
+    await install(loopBundle(p, []));
+    let refused = 0;
+    for (let i = 0; i < 24; i++) {
+      const r = await stub(p, "EVENTS", "emit", [`${p}.ping`, { i }]);
+      if (!r.ok) {
+        refused++;
+        assert.match(r.error!, /more than 20 events in a minute/);
+      }
+    }
+    assert.equal(refused, 4);
+    const notes = ((await A.get("/notifications", owner)).body.notifications as { title: string }[]).filter((n) => n.title === `Stopped an event chain from plugin ${p}`);
+    assert.equal(notes.length, 1, "the Owner is told once, not four times");
+  });
+
+  test("EVENTS.emit checks the payload against the manifest's payloadSchema", async () => {
+    const p = uniqueName("schema");
+    const b = loopBundle(p, []);
+    const m = JSON.parse(b["manifest.json"]);
+    m.events.emits[0].payloadSchema = { type: "object", required: ["visitId"], additionalProperties: false, properties: { visitId: { type: "integer" } } };
+    b["manifest.json"] = JSON.stringify(m);
+    await install(b);
+    await stubOk(p, "EVENTS", "emit", [`${p}.ping`, { visitId: 3 }]);
+    for (const bad of [{}, { visitId: "3" }, { visitId: 3, extra: 1 }]) {
+      const r = await stub(p, "EVENTS", "emit", [`${p}.ping`, bad]);
+      assert.equal(r.ok, false, JSON.stringify(bad));
+      assert.match(r.error!, /does not match the payloadSchema/);
+    }
+  });
+});
+
+describe("core events from CRM writes", () => {
+  test("contact created and updated, deal created, deal updated only on a stage or amount change; no event for a write that changes nothing", async () => {
+    const watcher = uniqueName("watch");
+    const writer = uniqueName("wr");
+    const types = ["crm.contact.created", "crm.contact.updated", "crm.deal.created", "crm.deal.updated"];
+    const b = flowBundle(watcher, { subscribes: types, extraScopes: ["crm.contacts.read", "crm.deals.read"] });
+    await install(b);
+    await install(bundle({ name: writer, scopes: ["crm.contacts.write", "crm.deals.write"] }));
+    const email = `core-${Date.now()}@example.test`;
+    const { contact } = await stubOk(writer, "CRM", "upsertContact", [{ email }]);
+    await stubOk(writer, "CRM", "upsertContact", [{ email }]);
+    await stubOk(writer, "CRM", "upsertContact", [{ email, name: "New name" }]);
+    const deal = await stubOk(writer, "CRM", "upsertDeal", [{ contactId: contact.id, title: "Set", stage: "new", amount: 100 }]);
+    await stubOk(writer, "CRM", "upsertDeal", [{ id: deal.id, contactId: contact.id, title: "Set renamed", stage: "new" }]);
+    await stubOk(writer, "CRM", "upsertDeal", [{ id: deal.id, contactId: contact.id, title: "Set", stage: "won" }]);
+    // Only events caused by this test's writer (other plugins installed in this
+    // kernel write contacts too).
+    const count = async (t: string) => (await logOf(watcher)).filter((l) => l === `by:${t}:${writer}`).length;
+    await until("deal updated", async () => (await count("crm.deal.updated")) === 1);
+    await sleep(2000);
+    assert.equal(await count("crm.contact.created"), 1);
+    assert.equal(await count("crm.contact.updated"), 1, "the write that changed nothing raised no event");
+    assert.equal(await count("crm.deal.created"), 1);
+    assert.equal(await count("crm.deal.updated"), 1, "a title-only change is not a stage or amount change");
   });
 });
