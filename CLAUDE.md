@@ -31,17 +31,20 @@ Standard SaaS serves the average business and fails at the hyper-specific workfl
 
 ## 3. The plugin contract
 
-Every plugin, human-written or AI-generated, is the same four-file bundle:
+Every plugin, human-written or AI-generated, is the same bundle (contract v0, defined in `contract/v0/` and explained in `docs/contract.md`):
 
 ```
 plugins/<name>/
-├── manifest.json   # name, version, author, strict permission scopes
-├── schema.sql      # isolated SQLite tables for this plugin
-├── ui.json         # declarative UI layout
-└── worker.ts       # sandboxed backend: handlers, crons, events
+├── manifest.json        # contractVersion, name, version, author, scopes, http hosts, actions, events, workflows
+├── migrations/
+│   └── 0001_init.sql    # ordered, append-only SQL for the plugin's own SQLite database
+├── ui.json              # declarative UI pages from core components
+└── worker.ts            # sandboxed handlers; imports contract types only, no npm packages
 ```
 
-- Git sync: connect a private repo once; the platform commits the four files on every AI change, and a push to main updates the live plugin.
+Changed from the original four-file design on 2026-12-02 (owner: "Yes, merge", PR #11): `schema.sql` became numbered migrations because plugin data survives a code update; the manifest declares actions (so the AI can call them over MCP), allowed web hosts and workflow steps; approvers must be workspace users in v0.1.
+
+- Git sync: connect a private repo once; the platform commits the bundle on every AI change, and a push to main updates the live plugin.
 - Marketplace: publish strips private data and opens a PR to a public registry; installs go through a permission consent screen.
 - "Fork with AI": install a community plugin, then ask the AI to adapt it.
 
@@ -104,6 +107,9 @@ Dated, with the owner's words where they were given.
 - **2026-12-02 Public repo `morshedgit/opensignoff`.** Owner: "No name beyond morshedgit github account. No keys, no tokens. no .env file." Nothing private is committed: no personal or company names, no secrets, no `.env` or `.dev.vars`.
 
 - **2026-12-02 Tooling from the spike (PR #9).** Owner: "yes to all three". Accepted: `@cloudflare/worker-bundler` (experimental, pinned) as the plugin compile path; npm `allowScripts` approves only the `workerd` postinstall; Node >=22.18 with untypechecked `node --test` scripts.
+
+- **2026-12-02 Plugin contract v0 merged (PR #11).** Owner: "Yes, merge". Section 3 updated to match.
+- **2026-12-02 Plugin event data.** Owner: "Later is fine". Plugin-emitted events may carry contact data to subscribers without a CRM read scope in v0.1; the consent text says so. Enforcement is issue #12 (contract 0.2).
 
 ### Still open
 
