@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node scripts/build-shell.ts",
     "typecheck": "tsc -p . && tsc -p tsconfig.shell.json",
-    "test": "node scripts/build-shell.ts && tsc -p . && tsc -p tsconfig.shell.json && node --test --test-concurrency=1 \"scripts/**/*.test.ts\"",
+    "test": "node scripts/build-shell.ts && tsc -p . && tsc -p tsconfig.shell.json && node --test --test-concurrency=1 \"scripts/**/*.test.ts\" \"plugins/*/tests/*.test.ts\"",
     "dev": "node scripts/build-shell.ts && wrangler dev",
     "shell:fake": "node scripts/build-shell.ts && node scripts/fixtures/serve-fake-kernel.ts"
   },

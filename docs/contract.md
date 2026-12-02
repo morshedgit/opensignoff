@@ -10,10 +10,10 @@ Every plugin uses this contract, whether a person or the AI wrote it and whether
 | `contract/v0/types.ts` | TypeScript declarations for the core stubs and the `worker.ts` shape. Plugins import it as `@opensignoff/contract/v0`, type-only. |
 | `contract/v0/jsonschema.ts` | A small JSON Schema interpreter for the keyword subset the contract uses |
 | `contract/v0/validate.ts` | `validateBundle(files)` and `validateUpgrade(installed, next)` |
-| `contract/v0/examples/salon-walkin/` | A complete valid bundle (acceptance demo 1). The tests mutate it to build every invalid case. |
+| `plugins/salon-walkin/` | The reference bundle: acceptance demo 1, a real plugin the kernel installs (issue #5). The contract tests mutate it to build every invalid case. Until issue #5 it was a copy under `contract/v0/examples/salon-walkin/`; that copy was removed so there is one source. |
 | `contract/v0/types-check.ts` | Compile-time checks: `tsc` fails if the types ever let a plugin call a stub its scopes do not grant |
 
-Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document) and `scripts/contract-compile.test.ts` (the example compiles inside workerd).
+Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document) and `scripts/contract-compile.test.ts` (salon-walkin's `worker.ts` compiles inside workerd). Each plugin's own tests are in section 13.
 
 ## 1. Versioning
 
@@ -57,7 +57,7 @@ Bundle size limit: 1 MiB in total (`bundle.too-large`).
 
 ## 3. manifest.json
 
-Full definition: `contract/v0/manifest.schema.json`. The example is `contract/v0/examples/salon-walkin/manifest.json`.
+Full definition: `contract/v0/manifest.schema.json`. The reference example is `plugins/salon-walkin/manifest.json`.
 
 | Field | Required | Meaning |
 |-------|----------|---------|
@@ -285,3 +285,20 @@ What differs, and why:
 - The validator does not check that the keys of `actions`, `events` and `crons` in `worker.ts` match the manifest. That needs the compiled module, so the loader will check it when it loads the plugin.
 - The two bundler and loader probes in section 2 were run once by hand. They are not part of `npm test`, because the bundler might try the npm registry and the tests must not need the internet.
 - The import lint is text-based. Unusual syntax (for example a regex literal that contains `//`) could hide or invent an import. The sandbox, not the lint, is the security boundary.
+
+## 13. Plugin tests
+
+Every plugin carries its own tests (CLAUDE.md risk 1). This is a repository convention for hand-written plugins and for the ones the builder generates. It is not part of the contract schema, and nothing in `contract/v0` changed for it.
+
+```
+plugins/<name>/
+├── manifest.json, ui.json, worker.ts, migrations/   the bundle (section 2)
+└── tests/
+    └── <name>.test.ts                               the plugin's own tests
+```
+
+- **`tests/` is not part of the bundle.** The bundle reader (`scripts/plugin-bundle.ts`, `readPluginBundle`) leaves `tests/` out and keeps every other file, so `validateBundle` still reports a stray file as `bundle.unknown-file`. A bundle sent to the kernel with a `tests/` file in it is refused the same way. Tests are not installed, shown on the consent screen or run by the kernel.
+- **How they run.** `npm test` runs `plugins/*/tests/*.test.ts` with `node --test`, after `scripts/**/*.test.ts`. They are plain Node test scripts like those in `scripts/`: no Vitest, and not type-checked (`tsconfig.json` excludes `plugins/*/tests/**`).
+- **What they use.** `scripts/plugin-test-kit.ts`, `pluginTestKernel(name, { timeScale? })`. It starts the real kernel in Wrangler's local runtime, signs in an Owner and a Staff user, and gives the test `install()` (install ticket, then the Owner's approval with the digest of the payload shown), `act(action, input, as?)` (the shell's action route, Staff by default), `tryAct`, `approvals(as?)`, `decide(id, decision)`, `contact(id)` (contact and timeline), `log()` (the plugin log), `sent()` (what the test outbound channel was given), `run(instanceId)` and `runId(workflow, key)` (a workflow run and its outcome), and `shellClient(as)` (the shell's own client for rendering pages against this kernel). `timeScale` sets the test-only `TEST_TIME_SCALE` (docs/kernel.md section 10), so a test can run a manifest's real sleeps in seconds.
+- **What they check.** At least: the bundle validates; the workflow steps add up to the times the owner asked for; the plugin installs through the approval queue; each action does what its description says, seen through the kernel API (contacts, timeline, the plugin's own query actions); every gated call makes a ticket with the exact content and sends nothing; and input the `inputSchema` does not allow is refused. Exact message texts are written out in the test, not read from `worker.ts`, so a changed message fails the test until it is changed on purpose.
+- **Example.** `plugins/salon-walkin/tests/salon-walkin.test.ts`. The timed end-to-end run of demo 1 (24 hours, then day 18) is `scripts/demo1.test.ts`.

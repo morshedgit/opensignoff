@@ -183,7 +183,7 @@ Asset URLs in approval payloads must be same-origin paths, normally `/api/assets
 
 ## 5. The fixture kernel
 
-`scripts/fixtures/fake-kernel.ts` is clearly marked as a test fixture and is never mounted in the Worker. It loads the contract example `salon-walkin`, validates it, applies its migrations to an in-memory SQLite database (`node:sqlite`) and runs the example's real `worker.ts` handlers. It validates every action input against the `inputSchema`, gives the plugin only the stub methods its scopes grant (`bindingsFor`), and turns `NOTIFY.contact` into a pending approval with the exact message. Contacts live in memory, workflows are recorded but never run, and approving a message only records it as sent. It seeds three approvals for the inbox: an update of `salon-walkin` to a made-up 1.2.0 (one more scope, a new migration, a changed message), a design sign-off with a banner, text, a diff and a link, and an outbound HTTP request.
+`scripts/fixtures/fake-kernel.ts` is clearly marked as a test fixture and is never mounted in the Worker. It loads the `salon-walkin` plugin (`plugins/salon-walkin`), validates it, applies its migrations to an in-memory SQLite database (`node:sqlite`) and runs the plugin's real `worker.ts` handlers. It validates every action input against the `inputSchema`, gives the plugin only the stub methods its scopes grant (`bindingsFor`), and turns `NOTIFY.contact` into a pending approval with the exact message. Contacts live in memory, workflows are recorded but never run, and approving a message only records it as sent. It seeds three approvals for the inbox: an update of `salon-walkin` to a made-up 1.2.0 (one more scope, a new migration, a changed message), a design sign-off with a banner, text, a diff and a link, and an outbound HTTP request.
 
 ## 6. Tests
 
@@ -200,6 +200,7 @@ Asset URLs in approval payloads must be same-origin paths, normally `/api/assets
 - Hidden characters: an upgrade whose `worker.ts` adds `// tidy up` + lone CR + `await ctx.sql.exec("DELETE FROM visits");`, a U+202E and a U+2028 shows the statement on its own line, marks the three lines with `!` and `<U+000D>`, `<U+202E>`, `<U+2028>`, leaves no raw hidden character in any text node, and offers no Approve. An update shows the diff and the consent text from `scopes.json`; an install folds implied scopes; an invalid bundle is flagged; `javascript:` links stay text.
 - The build: `dist/index.html` exists, every script is an external file, there are no inline styles, the built JavaScript has no HTML-parsing sinks, and `_headers` holds exactly the expected CSP (adding `'unsafe-inline'`, `'unsafe-eval'` or `https:` fails the test).
 - The Worker, started through Wrangler's local runtime, serves `dist/index.html` at `/` with exactly that CSP header, and `/spike/*` still reaches the Worker.
+- Against the real kernel (issue #5, `scripts/demo1.test.ts`): the same renderer and the real `httpClient`, signed in through the kernel API, approve the salon-walkin install from the inbox (with the shell's own digest), submit the check-in form as Staff, show the visit on the history table and the waiting texts in the ApprovalCard, and approve a contact message from the inbox. No browser was used: the node tree is driven as above.
 
 ## 7. Open points in contract v0
 

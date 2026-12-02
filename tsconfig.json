@@ -15,5 +15,8 @@
       "@opensignoff/contract/v0": ["./contract/v0/types.ts"]
     }
   },
-  "include": ["worker/**/*.ts", "plugins/**/*.ts", "contract/**/*.ts"]
+  "include": ["worker/**/*.ts", "plugins/**/*.ts", "contract/**/*.ts"],
+  // A plugin's own tests are Node test scripts, untyped like scripts/ (they
+  // import node: modules the Worker types do not have).
+  "exclude": ["plugins/*/tests/**"]
 }

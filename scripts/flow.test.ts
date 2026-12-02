@@ -189,6 +189,13 @@ async function pendingAsk(plugin: string, s: string): Promise<string> {
     return rows.find((a) => a.scope === "approvals.request" && JSON.stringify(a.payload).includes(`Sale ${s}`))?.approvalId;
   });
 }
+// The run's plain-English lines in the plugin log (Owner only), once `line`
+// is among them.
+const runLine = (plugin: string, id: string, line: RegExp) =>
+  until(`log line ${line}`, async () => {
+    const log = (await A.get(`/plugins/${plugin}/log`, owner)).body.log as { message: string; data: any }[];
+    return log.find((l) => l.data?.instanceId === id && line.test(l.message));
+  });
 const doneRun = (plugin: string, id: string) =>
   until("the run to end", async () => {
     const st = await runOf(plugin, id);
@@ -246,6 +253,10 @@ describe("plugin workflows run in a Cloudflare Workflow and never pause for sign
     assert.match(done.outcome.error, /boom from the plugin/);
     assert.ok(!(await logOf(p)).includes("mark:broken-1:workflow"));
     await until("errored", async () => (await stubOk(p, "WORKFLOWS", "get", [r.value.instanceId])).state === "errored");
+    // The run log keeps the plugin's error text out of the kernel's sentence.
+    const line = await runLine(p, r.value.instanceId, /failed/);
+    assert.equal(line.message, "Workflow broken, step 1 of 2: action boom failed, so the workflow ended. The error is in the details.");
+    assert.match(line.data.error, /boom from the plugin/);
   });
 
   test("an approved upgrade that removes the workflow and workflows.run stops a run that is already going", async () => {
@@ -262,6 +273,8 @@ describe("plugin workflows run in a Cloudflare Workflow and never pause for sign
     assert.match(done.outcome.reason, /no longer holds workflows\.run/);
     assert.equal(done.state, "errored");
     assert.ok(!(await logOf(name)).includes("mark:up-1:workflow"), "the step after the sleep did not run");
+    const line = await runLine(name, r.value.instanceId, /stopped/);
+    assert.equal(line.message, `Workflow slow, step 2 of 2: stopped, because plugin ${name} no longer holds workflows.run.`);
   });
 
   test("cancel stops a sleeping run", async () => {
@@ -269,6 +282,7 @@ describe("plugin workflows run in a Cloudflare Workflow and never pause for sign
     await until("sleeping", async () => (await runOf(p, r.value.instanceId)).state === "waiting");
     await stubOk(p, "WORKFLOWS", "cancel", [r.value.instanceId]);
     await until("cancelled", async () => (await runOf(p, r.value.instanceId)).state === "cancelled");
+    assert.equal((await runLine(p, r.value.instanceId, /cancelled/)).message, "Workflow long was cancelled by the plugin.");
   });
 
   test("negative: an undeclared workflow, a non-object input and an empty key are refused", async () => {

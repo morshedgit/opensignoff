@@ -14,6 +14,18 @@ export function parseDuration(text: unknown): number | null {
 
 export const DAY_MS = UNIT_MS.day;
 
+// How long a plugin workflow `sleep` of `ms` really sleeps. In production it
+// is `ms`. Only when the test routes are on (SPIKE_ROUTES "1") does
+// TEST_TIME_SCALE divide it, so a test can run "24 hours" and "17 days" in
+// seconds with their proportions kept. A value that is not a number above 1
+// is ignored. Never below one second, the shortest wait the kernel uses.
+export function testSleepMs(ms: number, env: { SPIKE_ROUTES?: string; TEST_TIME_SCALE?: string }): number {
+  if (env.SPIKE_ROUTES !== "1" || env.TEST_TIME_SCALE === undefined) return ms;
+  const scale = Number(env.TEST_TIME_SCALE);
+  if (!Number.isFinite(scale) || scale <= 1) return ms;
+  return Math.max(1000, Math.round(ms / scale));
+}
+
 // Workflows accept a timeout between 1 second and 365 days.
 export const MAX_WAIT_MS = 365 * DAY_MS;
 

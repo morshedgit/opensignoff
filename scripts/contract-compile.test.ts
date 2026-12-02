@@ -1,4 +1,4 @@
-// Issue #2: the example plugin's worker.ts compiles with
+// Issue #2: the salon-walkin plugin's worker.ts compiles with
 // @cloudflare/worker-bundler inside workerd, and its type-only import of the
 // contract module is erased, so the build needs no package and no network.
 // Uses the spike's /spike/compile route (test-only).
@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { startKernel, type Started } from "./harness.ts";
 
 let k: Started;
-const source = readFileSync(new URL("../contract/v0/examples/salon-walkin/worker.ts", import.meta.url), "utf8");
+const source = readFileSync(new URL("../plugins/salon-walkin/worker.ts", import.meta.url), "utf8");
 
 before(async () => {
   k = await startKernel();
