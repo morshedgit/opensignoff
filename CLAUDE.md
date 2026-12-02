@@ -111,6 +111,8 @@ Dated, with the owner's words where they were given.
 - **2026-12-02 Plugin contract v0 merged (PR #11).** Owner: "Yes, merge". Section 3 updated to match.
 - **2026-12-02 Plugin event data.** Owner: "Later is fine". Plugin-emitted events may carry contact data to subscribers without a CRM read scope in v0.1; the consent text says so. Enforcement is issue #12 (contract 0.2).
 
+- **2026-12-02 Loader rules (PR #13).** Owner chose all four recommendations: migrations are all or nothing per install or upgrade ("All together"); credentials are sent as `Authorization: Bearer` in v0.1, with a per-credential header in contract 0.2, issue #14 ("Bearer now, configurable in 0.2"); every upgrade waits for sign-off, even with no new consent ("Yes, always sign off"); plugins cannot see the kernel's install and upgrade tickets ("Hide them").
+
 ### Still open
 
 - **Trusted tier for first-party plugins** (risk 4).
