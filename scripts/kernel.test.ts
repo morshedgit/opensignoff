@@ -1,0 +1,488 @@
+// Issue #4, part 1: identity, CSRF, roles, the vault and the business graph,
+// through the kernel API (/api) and the CRM stub. Starts the kernel Worker in
+// Wrangler's local runtime with test values for the Worker secrets
+// (harness.ts TEST_SECRETS). Run with `npm test`.
+import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, describe, test } from "node:test";
+import type { Bundle } from "../contract/v0/validate.ts";
+import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
+import { api, bundle, exampleBundle, type Session } from "./kit.ts";
+
+let k: Started;
+let A: ReturnType<typeof api>;
+let owner: Session;
+let marketer: Session;
+let staff: Session;
+let target: Server;
+const hits: { host: string; authorization: string | null }[] = [];
+
+before(async () => {
+  target = createServer((req, res) => {
+    hits.push({ host: String(req.headers["x-test-original-host"] ?? ""), authorization: (req.headers.authorization as string | undefined) ?? null });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  await new Promise<void>((r) => target.listen(0, "127.0.0.1", () => r()));
+  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`;
+  k = await startKernel({ vars: { TEST_HTTP_ORIGINS: JSON.stringify({ "api.partner.test": origin }) } });
+  A = api(k);
+});
+
+after(async () => {
+  await k?.stop();
+  await new Promise((r) => target?.close(r));
+});
+
+let counter = 0;
+const uniqueName = (prefix = "k") => `${prefix}-${process.pid % 1000}-${++counter}`;
+
+async function install(b: Bundle) {
+  const res = await k.post("/test/plugins/install", { bundle: b });
+  assert.equal(res.status, 202, JSON.stringify(res.body));
+  const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+  assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+}
+
+// Calls one stub method through the probe plugin's `call` action.
+async function stub(plugin: string, binding: string, method: string, args: unknown[] = []) {
+  const res = await k.post(`/test/plugins/${plugin}/actions/call`, { input: { o: { binding, method, args } } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  return res.body.result as { ok: boolean; value?: any; error?: string };
+}
+async function stubOk(plugin: string, binding: string, method: string, args: unknown[] = []) {
+  const r = await stub(plugin, binding, method, args);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r.value;
+}
+async function stubFails(plugin: string, binding: string, method: string, args: unknown[], pattern: RegExp) {
+  const r = await stub(plugin, binding, method, args);
+  assert.equal(r.ok, false, `${method} should fail: ${JSON.stringify(r)}`);
+  assert.match(r.error!, pattern);
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+describe("identity: first Owner, login, sessions, invites", () => {
+  test("negative: setup needs the setup token and valid input", async () => {
+    const body = { token: TEST_SECRETS.SETUP_TOKEN, email: "owner@example.test", name: "Owner", password: "owner-password-1" };
+    const bad = [
+      [{ ...body, token: "wrong" }, 403, "setup.token"],
+      [{ ...body, token: undefined }, 403, "setup.token"],
+      [{ ...body, email: "not-an-email" }, 400, "input.invalid"],
+      [{ ...body, password: "short" }, 400, "input.invalid"],
+      [{ ...body, name: "" }, 400, "input.invalid"],
+    ] as const;
+    for (const [b, status, code] of bad) {
+      const r = await A.post("/setup", b);
+      assert.equal(r.status, status, JSON.stringify(r.body));
+      assert.equal(r.body.error.code, code);
+    }
+  });
+
+  test("setup creates the first Owner with a secure session cookie", async () => {
+    const r = await A.post("/setup", { token: TEST_SECRETS.SETUP_TOKEN, email: "Owner@Example.test", name: "Owner", password: "owner-password-1" });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.user.role, "owner");
+    assert.equal(r.body.user.email, "owner@example.test");
+    const cookie = r.headers.get("set-cookie")!;
+    assert.match(cookie, /^__Host-os_session=[A-Za-z0-9_-]{43};/);
+    for (const attr of ["Path=/", "HttpOnly", "Secure", "SameSite=Strict"]) assert.ok(cookie.split("; ").includes(attr), `${attr} in ${cookie}`);
+    assert.doesNotMatch(JSON.stringify(r.body), /password/i);
+    owner = A.sessionFrom(r);
+  });
+
+  test("negative: setup works only once", async () => {
+    const r = await A.post("/setup", { token: TEST_SECRETS.SETUP_TOKEN, email: "second@example.test", name: "Second", password: "second-password-1" });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error.code, "setup.done");
+  });
+
+  test("login: right password signs in; a wrong password and an unknown email get the same answer", async () => {
+    const ok = await A.post("/login", { email: "owner@example.test", password: "owner-password-1" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const s = A.sessionFrom(ok);
+    assert.equal((await A.get("/me", s)).body.user.role, "owner");
+    const wrong = await A.post("/login", { email: "owner@example.test", password: "owner-password-2" });
+    const unknown = await A.post("/login", { email: "nobody@example.test", password: "owner-password-1" });
+    for (const r of [wrong, unknown]) {
+      assert.equal(r.status, 401);
+      assert.equal(r.body.error.code, "auth.failed");
+      assert.equal(r.headers.get("set-cookie"), null);
+    }
+    assert.equal(wrong.body.error.message, unknown.body.error.message);
+  });
+
+  test("negative: no session, a made-up session and a logged-out session are refused", async () => {
+    assert.equal((await A.get("/me")).status, 401);
+    assert.equal((await A.get("/me", { cookie: "__Host-os_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", user: owner.user })).status, 401);
+    const s = A.sessionFrom(await A.post("/login", { email: "owner@example.test", password: "owner-password-1" }));
+    assert.equal((await A.get("/me", s)).status, 200);
+    const out = await A.post("/logout", {}, s);
+    assert.equal(out.status, 200);
+    assert.match(out.headers.get("set-cookie")!, /Max-Age=0/);
+    assert.equal((await A.get("/me", s)).status, 401);
+    assert.equal((await A.get("/me", owner)).status, 200, "other sessions stay valid");
+  });
+
+  test("the Owner invites a marketer and a staff member; each sets a password with a one-time token", async () => {
+    marketer = await A.addUser(owner, "marketer", "marketer@example.test");
+    staff = await A.addUser(owner, "staff", "staff@example.test");
+    assert.equal((await A.get("/me", marketer)).body.user.role, "marketer");
+    assert.equal((await A.get("/me", staff)).body.user.role, "staff");
+    const users = (await A.get("/users", owner)).body.users as { email: string; role: string; active: boolean }[];
+    assert.deepEqual(users.map((u) => [u.email, u.role, u.active]), [
+      ["owner@example.test", "owner", true],
+      ["marketer@example.test", "marketer", true],
+      ["staff@example.test", "staff", true],
+    ]);
+  });
+
+  test("negative: an invite token works once; an invited user cannot sign in before accepting", async () => {
+    const inv = await A.post("/users", { email: "late@example.test", name: "Late", role: "staff" }, owner);
+    assert.equal(inv.status, 201);
+    assert.equal((await A.post("/login", { email: "late@example.test", password: "" })).status, 401);
+    const first = await A.post("/invites/accept", { token: inv.body.inviteToken, password: "late-password-1" });
+    assert.equal(first.status, 200);
+    const again = await A.post("/invites/accept", { token: inv.body.inviteToken, password: "late-password-2" });
+    assert.equal(again.status, 403);
+    assert.equal(again.body.error.code, "invite.invalid");
+    assert.equal((await A.post("/login", { email: "late@example.test", password: "late-password-1" })).status, 200);
+    assert.equal((await A.post("/invites/accept", { token: "made-up", password: "late-password-3" })).status, 403);
+  });
+
+  test("negative: a duplicate email and a bad role are refused", async () => {
+    assert.equal((await A.post("/users", { email: "staff@example.test", name: "Dup", role: "staff" }, owner)).body.error.code, "user.exists");
+    assert.equal((await A.post("/users", { email: "x@example.test", name: "X", role: "admin" }, owner)).status, 400);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CSRF and roles
+// ---------------------------------------------------------------------------
+
+describe("CSRF: every state-changing route needs JSON and a same-origin Origin", () => {
+  test("negative: a form post, a missing Origin and a foreign Origin are refused before anything changes", async () => {
+    const before = (await A.get("/users", owner)).body.users.length;
+    const body = { email: "csrf@example.test", name: "Csrf", role: "owner" };
+    const attempts = [
+      { headers: { "content-type": "application/x-www-form-urlencoded", origin: k.url.origin }, status: 415, code: "request.content_type" },
+      { headers: { "content-type": "text/plain", origin: k.url.origin }, status: 415, code: "request.content_type" },
+      { headers: { "content-type": "application/json", origin: "" }, status: 403, code: "csrf.origin" },
+      { headers: { "content-type": "application/json", origin: "https://evil.example" }, status: 403, code: "csrf.origin" },
+      { headers: { "content-type": "application/json", origin: "null" }, status: 403, code: "csrf.origin" },
+    ];
+    for (const a of attempts) {
+      const headers: Record<string, string> = { cookie: owner.cookie, "content-type": a.headers["content-type"] };
+      if (a.headers.origin) headers.origin = a.headers.origin;
+      const r = await k.request("POST", "/api/users", { body: JSON.stringify(body), headers });
+      assert.equal(r.status, a.status, JSON.stringify([a, r.body]));
+      assert.equal(r.body.error.code, a.code);
+    }
+    assert.equal((await A.get("/users", owner)).body.users.length, before, "no user was created");
+  });
+
+  test("negative: login and setup are CSRF-checked too (no login CSRF)", async () => {
+    const r = await k.request("POST", "/api/login", { body: JSON.stringify({ email: "owner@example.test", password: "owner-password-1" }), headers: { "content-type": "application/json", origin: "https://evil.example" } });
+    assert.equal(r.status, 403);
+    assert.equal(r.headers.get("set-cookie"), null);
+  });
+
+  test("a JSON body that is not an object is refused", async () => {
+    const r = await k.request("POST", "/api/logout", { body: "[1]", headers: { "content-type": "application/json", origin: k.url.origin, cookie: staff.cookie } });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error.code, "request.json");
+  });
+});
+
+describe("roles: every route declares who may call it", () => {
+  let routes: { method: string; path: string; access: "public" | string[] }[];
+  before(async () => {
+    routes = (await k.get("/test/api-routes")).body.routes;
+  });
+  const concrete = (path: string) => path.replace(":name", "nobody-plugin").replace(":action", "x").replace(":credential", "x").replace(":id", "x");
+
+  test("only setup, login and accepting an invite are public", () => {
+    assert.deepEqual(
+      routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(),
+      ["POST /invites/accept", "POST /login", "POST /setup"],
+    );
+  });
+
+  test("negative: every other route answers 401 without a session", async () => {
+    for (const r of routes.filter((r) => r.access !== "public")) {
+      const res = await A.call(r.method, concrete(r.path));
+      assert.equal(res.status, 401, `${r.method} ${r.path}: ${JSON.stringify(res.body)}`);
+      assert.equal(res.body.error.code, "auth.required");
+    }
+  });
+
+  test("negative: Owner-only routes answer 403 to a marketer and to staff", async () => {
+    const ownerOnly = routes.filter((r) => Array.isArray(r.access) && r.access.length === 1 && r.access[0] === "owner");
+    assert.ok(ownerOnly.length >= 5, JSON.stringify(ownerOnly));
+    for (const r of ownerOnly) {
+      for (const s of [marketer, staff]) {
+        const res = await A.call(r.method, concrete(r.path), { session: s, body: {} });
+        assert.equal(res.status, 403, `${r.method} ${r.path} as ${s.user.role}`);
+        assert.equal(res.body.error.code, "auth.forbidden");
+      }
+    }
+  });
+
+  test("an unknown /api route is 404", async () => {
+    const r = await A.get("/nothing-here", owner);
+    assert.equal(r.status, 404);
+    assert.equal(r.body.error.code, "route.unknown");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Plugins through the shell API
+// ---------------------------------------------------------------------------
+
+describe("plugins: the shell API (docs/shell.md section 4)", () => {
+  const probe = uniqueName("probe");
+  before(async () => {
+    await install(exampleBundle());
+    await install(bundle({ name: probe, scopes: [] }));
+  });
+
+  test("GET /api/plugins lists installed plugins for every role", async () => {
+    for (const s of [owner, marketer, staff]) {
+      const r = await A.get("/plugins", s);
+      assert.equal(r.status, 200);
+      const salon = r.body.plugins.find((p: { name: string }) => p.name === "salon-walkin");
+      assert.deepEqual(salon, { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" });
+    }
+  });
+
+  test("GET /api/plugins/:name/ui returns the installed ui.json; unknown is 404 plugin.unknown", async () => {
+    const r = await A.get("/plugins/salon-walkin/ui", staff);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.displayName, "Salon walk-ins");
+    assert.deepEqual(r.body.ui, JSON.parse(exampleBundle()["ui.json"]));
+    for (const name of ["not-installed", "Bad_Name", "x"]) {
+      const u = await A.get(`/plugins/${name}/ui`, staff);
+      assert.equal(u.status, 404);
+      assert.equal(u.body.error.code, "plugin.unknown");
+    }
+  });
+
+  test("an action runs with origin ui and the signed-in user as actor; a body cannot set the actor", async () => {
+    const r = await A.post(`/plugins/${probe}/actions/context`, { input: {}, actor: { userId: "forged", role: "owner" } }, staff);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.result, { origin: "ui", actor: { userId: staff.user.id, role: "staff" } });
+  });
+
+  test("negative: unknown action 404 action.unknown, bad input 400 input.invalid with issues, unknown plugin 404", async () => {
+    const unknown = await A.post("/plugins/salon-walkin/actions/deleteEverything", { input: {} }, staff);
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.body.error.code, "action.unknown");
+    const bad = await A.post("/plugins/salon-walkin/actions/checkIn", { input: { name: "A", phone: "5550001111", service: "laser", shade: "red" } }, staff);
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, "input.invalid");
+    assert.equal(bad.body.error.issues[0].path, "/service");
+    const none = await A.post("/plugins/not-installed/actions/x", { input: {} }, staff);
+    assert.equal(none.status, 404);
+    assert.equal(none.body.error.code, "plugin.unknown");
+  });
+
+  test("checkIn through the API writes the contact and its timeline to the business graph", async () => {
+    const r = await A.post("/plugins/salon-walkin/actions/checkIn", { input: { name: "Walk In <b>", phone: "(555) 010-2020", service: "gel", shade: "coral" } }, staff);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const c = await A.get(`/contacts/${r.body.result.contactId}`, marketer);
+    assert.equal(c.status, 200, JSON.stringify(c.body));
+    assert.equal(c.body.contact.phone, "5550102020");
+    assert.deepEqual(c.body.contact.name, { kind: "untrusted_text", text: "Walk In <b>", source: "plugin" });
+    assert.deepEqual(c.body.contact.tags, ["walk-in"]);
+    assert.equal(c.body.history.length, 1);
+    assert.equal(c.body.history[0].source, "salon-walkin");
+    assert.equal(c.body.history[0].kind, "salon.visit");
+    assert.equal(c.body.history[0].summary.text, "Walk-in: gel, shade coral");
+    const found = await A.get("/contacts?text=Walk", staff);
+    assert.ok(found.body.contacts.some((x: { id: string }) => x.id === r.body.result.contactId));
+    assert.equal((await A.get("/contacts/does-not-exist", staff)).status, 404);
+    assert.equal((await A.get("/contacts?limit=1000", staff)).status, 400);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Vault
+// ---------------------------------------------------------------------------
+
+describe("vault: the Owner connects keys; stored encrypted; only the gateway reads them", () => {
+  const name = uniqueName("vault");
+  const SECRET = "sk_vault_secret_never_shown";
+  before(async () => {
+    await install(
+      bundle({
+        name,
+        scopes: ["http.read"],
+        http: { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Partner key.", hosts: ["api.partner.test"] }] },
+      }),
+    );
+  });
+
+  test("the Owner connects a declared key; the API never returns it", async () => {
+    const before = await A.get(`/plugins/${name}/credentials`, owner);
+    assert.deepEqual(before.body.credentials, [{ name: "partner-key", description: "Partner key.", hosts: ["api.partner.test"], connected: false }]);
+    const put = await A.post(`/plugins/${name}/credentials/partner-key`, { secret: SECRET }, owner);
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    const after = await A.get(`/plugins/${name}/credentials`, owner);
+    assert.equal(after.body.credentials[0].connected, true);
+    assert.equal(after.body.credentials[0].updatedBy, owner.user.id);
+    assert.doesNotMatch(JSON.stringify(after.body), new RegExp(SECRET));
+  });
+
+  test("at rest the secret is AES-GCM ciphertext, not the secret", async () => {
+    const rows = (await k.get("/test/vault/rows")).body.rows.filter((r: { plugin: string }) => r.plugin === name);
+    assert.equal(rows.length, 1);
+    assert.doesNotMatch(JSON.stringify(rows), /sk_vault/);
+    assert.equal(Buffer.from(rows[0].iv, "base64").length, 12);
+  });
+
+  test("the gateway adds the vault secret; the plugin never sees it", async () => {
+    const r = await stubOk(name, "HTTP", "get", [{ url: "https://api.partner.test/v", credential: "partner-key" }]);
+    assert.equal(r.status, 200);
+    assert.equal(hits.at(-1)!.authorization, `Bearer ${SECRET}`);
+    assert.doesNotMatch(JSON.stringify(r), new RegExp(SECRET));
+    const env = await k.post(`/test/plugins/${name}/actions/envKeys`, { input: {} });
+    assert.deepEqual(env.body.result, ["HTTP"]);
+  });
+
+  test("negative: an undeclared key, an unknown plugin and an empty secret are refused", async () => {
+    assert.equal((await A.post(`/plugins/${name}/credentials/other-key`, { secret: "x" }, owner)).body.error.code, "credential.unknown");
+    assert.equal((await A.post(`/plugins/not-installed/credentials/partner-key`, { secret: "x" }, owner)).body.error.code, "plugin.unknown");
+    assert.equal((await A.post(`/plugins/${name}/credentials/partner-key`, { secret: "" }, owner)).status, 400);
+  });
+
+  test("the Owner can disconnect a key; the gateway then refuses to send with it", async () => {
+    const del = await A.call("DELETE", `/plugins/${name}/credentials/partner-key`, { session: owner });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    await stubFails(name, "HTTP", "get", [{ url: "https://api.partner.test/v", credential: "partner-key" }], /not connected yet/);
+  });
+});
+
+describe("vault without VAULT_KEY fails closed", () => {
+  let nokey: Started;
+  before(async () => {
+    nokey = await startKernel({ secrets: { VAULT_KEY: null, SETUP_TOKEN: null } });
+  });
+  after(async () => {
+    await nokey?.stop();
+  });
+
+  test("negative: no setup without SETUP_TOKEN, and no key can be stored without VAULT_KEY", async () => {
+    const B = api(nokey);
+    const setup = await B.post("/setup", { token: "", email: "o@example.test", name: "O", password: "owner-password-1" });
+    assert.equal(setup.status, 503);
+    assert.equal(setup.body.error.code, "setup.unavailable");
+    const name = "nokey-plugin";
+    const res = await nokey.post("/test/plugins/install", {
+      bundle: bundle({ name, scopes: ["http.read"], http: { allowedHosts: ["api.partner.test"], credentials: [{ name: "k", description: "K.", hosts: ["api.partner.test"] }] } }),
+    });
+    await nokey.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "o" });
+    const put = await nokey.post(`/test/plugins/${name}/credentials`, { name: "k", secret: "x" });
+    assert.equal(put.status, 500);
+    assert.match(JSON.stringify(put.body), /VAULT_KEY/);
+    assert.deepEqual((await nokey.get("/test/vault/rows")).body.rows, []);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Business graph through the CRM stub
+// ---------------------------------------------------------------------------
+
+describe("business graph: the CRM stub on D1", () => {
+  const name = uniqueName("crm");
+  const reader = uniqueName("crmread");
+  before(async () => {
+    await install(bundle({ name, scopes: ["crm.contacts.write", "crm.timeline.write", "crm.timeline.read", "crm.deals.write"] }));
+    await install(bundle({ name: reader, scopes: ["crm.contacts.read"] }));
+  });
+
+  test("upsertContact creates, then matches by email first and phone second", async () => {
+    const a = await stubOk(name, "CRM", "upsertContact", [{ email: "Ann@Example.test", name: "Ann", tags: ["a"] }]);
+    assert.equal(a.created, true);
+    assert.equal(a.contact.email, "ann@example.test");
+    const byEmail = await stubOk(name, "CRM", "upsertContact", [{ email: "ann@example.test", phone: "+1 555 000 3333", tags: ["b"] }]);
+    assert.equal(byEmail.created, false);
+    assert.equal(byEmail.contact.id, a.contact.id);
+    assert.equal(byEmail.contact.phone, "+15550003333");
+    assert.deepEqual(byEmail.contact.tags, ["a", "b"]);
+    assert.deepEqual(byEmail.contact.name, { kind: "untrusted_text", text: "Ann", source: "plugin" }, "name kept when not given");
+    const byPhone = await stubOk(name, "CRM", "upsertContact", [{ phone: "+1-555-000-3333", notes: "prefers mornings" }]);
+    assert.equal(byPhone.contact.id, a.contact.id);
+    assert.equal(byPhone.contact.notes.text, "prefers mornings");
+    const read = await stubOk(reader, "CRM", "getContact", [a.contact.id]);
+    assert.equal(read.email, "ann@example.test");
+    assert.equal((await stubOk(reader, "CRM", "findContacts", [{ phone: "+15550003333" }]))[0].id, a.contact.id);
+  });
+
+  test("negative: invalid contact input is refused and stores nothing", async () => {
+    const cases: [unknown, RegExp][] = [
+      [{ name: "No key" }, /needs an email or a phone/],
+      [{ email: "not an email" }, /not a valid address/],
+      [{ phone: "12" }, /7 to 15 digits/],
+      [{ email: "x@example.test", source: "core" }, /unknown field source/],
+      [{ email: "x@example.test", tags: ["a".repeat(41)] }, /tag/],
+      [{ email: "x@example.test", name: "n".repeat(201) }, /name/],
+    ];
+    for (const [input, re] of cases) await stubFails(name, "CRM", "upsertContact", [input], re);
+    assert.deepEqual(await stubOk(reader, "CRM", "findContacts", [{ email: "x@example.test" }]), []);
+  });
+
+  test("negative: an email and a phone that belong to two different contacts are refused", async () => {
+    await stubOk(name, "CRM", "upsertContact", [{ email: "b1@example.test" }]);
+    await stubOk(name, "CRM", "upsertContact", [{ phone: "5550004444" }]);
+    await stubFails(name, "CRM", "upsertContact", [{ email: "b1@example.test", phone: "5550004444" }], /two different contacts/);
+  });
+
+  test("findContacts text search treats % and _ as text", async () => {
+    await stubOk(name, "CRM", "upsertContact", [{ email: "pct@example.test", name: "100% Nails" }]);
+    const hit = await stubOk(reader, "CRM", "findContacts", [{ text: "100%" }]);
+    assert.deepEqual(hit.map((c: { email: string }) => c.email), ["pct@example.test"]);
+    const none = await stubOk(reader, "CRM", "findContacts", [{ text: "%" }]);
+    assert.ok(none.every((c: { name: { text: string } | null }) => c.name?.text.includes("%")), JSON.stringify(none));
+  });
+
+  test("the timeline is append only, marked with the plugin's name, newest first", async () => {
+    const { contact } = await stubOk(name, "CRM", "upsertContact", [{ email: "t@example.test" }]);
+    const e1 = await stubOk(name, "CRM", "appendHistory", [contact.id, { kind: "salon.visit", summary: "first", at: "2026-01-01T10:00:00Z" }]);
+    await stubOk(name, "CRM", "appendHistory", [contact.id, { kind: "salon.visit", summary: "second", data: { n: 2 }, at: "2026-01-02T10:00:00Z" }]);
+    assert.equal(e1.source, name);
+    const h = await stubOk(name, "CRM", "getHistory", [contact.id]);
+    assert.deepEqual(h.map((e: { summary: { text: string } }) => e.summary.text), ["second", "first"]);
+    assert.deepEqual(h[0].data, { kind: "untrusted_data", value: { n: 2 }, source: "plugin" });
+    const older = await stubOk(name, "CRM", "getHistory", [contact.id, { before: "2026-01-02T00:00:00Z" }]);
+    assert.deepEqual(older.map((e: { summary: { text: string } }) => e.summary.text), ["first"]);
+    await stubFails(name, "CRM", "appendHistory", [contact.id, { kind: "x", summary: "s", source: "core" }], /unknown field source/);
+    await stubFails(name, "CRM", "appendHistory", ["no-such-contact", { kind: "x", summary: "s" }], /does not exist/);
+    await stubFails(name, "CRM", "appendHistory", [contact.id, { kind: "Bad Kind", summary: "s" }], /kind/);
+    await stubFails(name, "CRM", "appendHistory", [contact.id, { kind: "x", summary: "s", at: "yesterday" }], /ISO 8601/);
+  });
+
+  test("deals: create, update, find; invalid input is refused", async () => {
+    const { contact } = await stubOk(name, "CRM", "upsertContact", [{ email: "d@example.test" }]);
+    const d = await stubOk(name, "CRM", "upsertDeal", [{ contactId: contact.id, title: "Gel set", stage: "new", amount: 4500, currency: "CAD" }]);
+    assert.equal(d.amount, 4500);
+    assert.deepEqual(d.title, { kind: "untrusted_text", text: "Gel set", source: "plugin" });
+    const u = await stubOk(name, "CRM", "upsertDeal", [{ id: d.id, contactId: contact.id, title: "Gel set", stage: "won" }]);
+    assert.equal(u.stage, "won");
+    assert.equal(u.amount, 4500, "amount kept when not given");
+    assert.equal((await stubOk(name, "CRM", "getDeal", [d.id])).stage, "won");
+    assert.deepEqual((await stubOk(name, "CRM", "findDeals", [{ contactId: contact.id }])).map((x: { id: string }) => x.id), [d.id]);
+    await stubFails(name, "CRM", "upsertDeal", [{ id: "nope", contactId: contact.id, title: "t", stage: "new" }], /does not exist/);
+    await stubFails(name, "CRM", "upsertDeal", [{ contactId: "nope", title: "t", stage: "new" }], /does not exist/);
+    await stubFails(name, "CRM", "upsertDeal", [{ contactId: contact.id, title: "t", stage: "new", amount: 1.5 }], /minor units/);
+    await stubFails(name, "CRM", "upsertDeal", [{ contactId: contact.id, title: "t", stage: "new", currency: "cad" }], /ISO 4217/);
+  });
+
+  test("negative: a read-only plugin cannot write", async () => {
+    await stubFails(reader, "CRM", "upsertContact", [{ email: "ro@example.test" }], /not granted/);
+    await stubFails(reader, "CRM", "appendHistory", ["x", { kind: "x", summary: "s" }], /not granted/);
+  });
+});

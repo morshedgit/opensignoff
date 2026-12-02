@@ -4,7 +4,8 @@
 // a connected credential the plugin never sees, and does not follow redirects
 // (a redirect could point at a host outside the allowlist).
 import type { Manifest } from "../../contract/v0/validate.ts";
-import { plugins, testMode, type KernelEnv } from "./env.ts";
+import { testMode, type KernelEnv } from "./env.ts";
+import { readSecret } from "./vault.ts";
 
 export type HttpConfig = NonNullable<Manifest["http"]>;
 
@@ -114,7 +115,7 @@ export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpCon
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
   if (prepared.credential !== undefined) {
-    const secret = await plugins(env, plugin).credentialSecret(prepared.credential);
+    const secret = await readSecret(env, plugin, prepared.credential);
     if (secret === null) throw new Error(`credential ${prepared.credential} is not connected yet`);
     // v0.1 sends a credential as a bearer token (owner decision 2026-12-02;
     // a configurable header is issue #14).

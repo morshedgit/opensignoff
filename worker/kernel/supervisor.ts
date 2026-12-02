@@ -1,13 +1,15 @@
 // The plugin supervisor: one SQLite Durable Object per installed plugin,
-// addressed by plugin name. It holds the installed bundle, the record of
-// applied migrations and the plugin's connected credentials in its own
-// database, which the plugin cannot read (spike point 3). It runs the plugin
-// as facet "app" with only the stubs the plugin's scopes grant.
+// addressed by plugin name. It holds the installed bundle and the record of
+// applied migrations in its own database, which the plugin cannot read
+// (spike point 3). Connected credentials are in the vault (vault.ts). It
+// runs the plugin as facet "app" with only the stubs the plugin's scopes
+// grant.
 import { DurableObject } from "cloudflare:workers";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, migrationFiles, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
+import { register } from "./registry.ts";
 import { STUB_CLASSES, type StubProps } from "./stubs.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
 
@@ -51,7 +53,6 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS _os_install (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, bundle TEXT NOT NULL, hash TEXT NOT NULL, installed_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS _os_migrations (name TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS _os_credentials (name TEXT PRIMARY KEY, secret TEXT NOT NULL);
     `);
   }
 
@@ -81,16 +82,6 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       migrations,
       facetTables: row ? await this.#facet().osTables() : null,
     };
-  }
-
-  // The owner connects a key the manifest declares. Kernel-only: no plugin
-  // holds a stub to this Durable Object.
-  setCredential(name: string, secret: string): void {
-    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _os_credentials (name, secret) VALUES (?, ?)", name, secret);
-  }
-
-  credentialSecret(name: string): string | null {
-    return this.ctx.storage.sql.exec<{ secret: string }>("SELECT secret FROM _os_credentials WHERE name = ?", name).toArray()[0]?.secret ?? null;
   }
 
   // Installs or upgrades. Callers outside tests reach this only through an
@@ -161,6 +152,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       );
       pending.forEach((f, i) => this.ctx.storage.sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", f, hashes[i], now));
     });
+    // The D1 read copy. If this write fails the install stands (the
+    // supervisor is the source of truth); the next install or upgrade
+    // rewrites the entry.
+    try {
+      await register(this.env, manifest, now);
+    } catch (err) {
+      console.error(`plugin registry update failed for ${manifest.name}: ${errorMessage(err)}`);
+    }
     return { ok: true, name: manifest.name, version: manifest.version, hash, appliedMigrations: pending };
   }
 

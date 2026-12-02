@@ -1,0 +1,146 @@
+// The kernel's D1 schema: identity, vault, the business graph and the plugin
+// registry. One source for tests and production: the kernel applies these
+// migrations itself, in order, the first time an isolate touches the
+// database. Each statement is idempotent (IF NOT EXISTS), and the record in
+// _kernel_migrations is written with INSERT OR IGNORE, so two isolates
+// starting at once cannot apply a migration twice or fail on each other.
+//
+// Append only: never edit a migration that has shipped, add a new one.
+import type { KernelEnv } from "./env.ts";
+
+export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
+  {
+    name: "0001_identity",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'marketer', 'staff')),
+        pw_hash TEXT,
+        pw_salt TEXT,
+        pw_iterations INTEGER,
+        invite_hash TEXT UNIQUE,
+        invite_expires_at TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id),
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id)`,
+    ],
+  },
+  {
+    name: "0002_vault",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS vault (
+        plugin TEXT NOT NULL,
+        name TEXT NOT NULL,
+        iv TEXT NOT NULL,
+        ciphertext TEXT NOT NULL,
+        key_version INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
+        PRIMARY KEY (plugin, name)
+      )`,
+    ],
+  },
+  {
+    name: "0003_business_graph",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS companies (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        domain TEXT UNIQUE,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS contacts (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        email TEXT UNIQUE,
+        phone TEXT UNIQUE,
+        notes TEXT,
+        tags TEXT NOT NULL DEFAULT '[]',
+        company_id TEXT REFERENCES companies (id),
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS deals (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL REFERENCES contacts (id),
+        title TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        amount INTEGER,
+        currency TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS deals_contact ON deals (contact_id, updated_at)`,
+      // The one chronological activity timeline. Append only: the kernel has
+      // no code that updates or deletes a row.
+      `CREATE TABLE IF NOT EXISTS timeline (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL REFERENCES contacts (id),
+        source TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        data TEXT,
+        at TEXT NOT NULL,
+        seq INTEGER NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS timeline_contact ON timeline (contact_id, at, seq)`,
+    ],
+  },
+  {
+    name: "0004_plugin_registry",
+    statements: [
+      // A read copy of what each PluginSupervisor holds, so the kernel can
+      // list installed plugins (shell, event fan-out, cron). The supervisor
+      // Durable Object stays the source of truth.
+      `CREATE TABLE IF NOT EXISTS plugins (
+        name TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        manifest TEXT NOT NULL,
+        installed_at TEXT NOT NULL
+      )`,
+    ],
+  },
+];
+
+// One migration run per database binding per isolate.
+const ready = new WeakMap<object, Promise<void>>();
+
+async function migrate(db: D1Database): Promise<void> {
+  await db.prepare("CREATE TABLE IF NOT EXISTS _kernel_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)").run();
+  const done = new Set((await db.prepare("SELECT name FROM _kernel_migrations").all<{ name: string }>()).results.map((r) => r.name));
+  for (const m of KERNEL_MIGRATIONS) {
+    if (done.has(m.name)) continue;
+    // A D1 batch runs as one transaction.
+    await db.batch([
+      ...m.statements.map((s) => db.prepare(s)),
+      db.prepare("INSERT OR IGNORE INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").bind(m.name, new Date().toISOString()),
+    ]);
+  }
+}
+
+// The database, with the schema applied. Every kernel module goes through
+// this. A failed attempt is not cached, so the next call tries again.
+export async function database(env: Pick<KernelEnv, "DB">): Promise<D1Database> {
+  let p = ready.get(env.DB);
+  if (!p) {
+    p = migrate(env.DB).catch((err) => {
+      ready.delete(env.DB);
+      throw err;
+    });
+    ready.set(env.DB, p);
+  }
+  await p;
+  return env.DB;
+}

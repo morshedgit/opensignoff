@@ -13,13 +13,15 @@
 // perform anything: they store the exact request in the approval queue and
 // return a ticket. approvals.ts performs it after sign-off.
 //
-// CRM, EVENTS, WORKFLOWS and NOTIFY.team are backed by FakeCore (fake-core.ts)
-// until the real modules exist.
+// CRM is the real business graph in D1 (crm.ts). EVENTS, WORKFLOWS and
+// NOTIFY.team are still backed by FakeCore (fake-core.ts, test-only) until
+// their modules land.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactMessage } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import type { KernelEnv } from "./env.ts";
-import { fakeCore } from "./fake-core.ts";
+import * as crm from "./crm.ts";
+import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
 
 export type StubProps = {
@@ -49,62 +51,55 @@ async function fake(env: KernelEnv, props: StubProps, binding: string, method: s
   return fakeCore(env).record(props.plugin, binding, method, args);
 }
 
+// Test-only call log for stubs backed by real modules: records the call in
+// FakeCore when the harness turned it on, and does nothing otherwise. It never
+// changes what the stub does.
+async function spy(env: KernelEnv, props: StubProps, binding: string, method: string, args: unknown[]): Promise<void> {
+  if (fakeCoreOn(env)) await fakeCore(env).record(props.plugin, binding, method, args);
+}
+
 export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
+  // The real business graph in D1 (crm.ts). The source of every write is the
+  // plugin name from props, never from the input.
   async getContact(id: string) {
     allow(this.ctx.props, "CRM", "getContact");
-    await fake(this.env, this.ctx.props, "CRM", "getContact", [id]);
-    return fakeCore(this.env).getContact(id);
+    await spy(this.env, this.ctx.props, "CRM", "getContact", [id]);
+    return crm.getContact(this.env, id);
   }
-  async findContacts(query: unknown) {
+  async findContacts(query: ContactQuery) {
     allow(this.ctx.props, "CRM", "findContacts");
-    await fake(this.env, this.ctx.props, "CRM", "findContacts", [query]);
-    return [];
+    await spy(this.env, this.ctx.props, "CRM", "findContacts", [query ?? null]);
+    return crm.findContacts(this.env, query);
   }
-  async upsertContact(input: { email?: string; phone?: string; name?: string; notes?: string; tags?: string[] }) {
+  async upsertContact(input: ContactInput) {
     allow(this.ctx.props, "CRM", "upsertContact");
-    await fake(this.env, this.ctx.props, "CRM", "upsertContact", [input]);
-    return fakeCore(this.env).upsertContact(input);
+    await spy(this.env, this.ctx.props, "CRM", "upsertContact", [input]);
+    return crm.upsertContact(this.env, this.ctx.props.plugin, input);
   }
-  async getHistory(contactId: string, options?: unknown) {
+  async getHistory(contactId: string, options?: { limit?: number; before?: string }) {
     allow(this.ctx.props, "CRM", "getHistory");
-    await fake(this.env, this.ctx.props, "CRM", "getHistory", [contactId, options ?? null]);
-    return [];
+    await spy(this.env, this.ctx.props, "CRM", "getHistory", [contactId, options ?? null]);
+    return crm.getHistory(this.env, contactId, options);
   }
-  async appendHistory(contactId: string, entry: { kind: string; summary: string; data?: unknown; at?: string }) {
+  async appendHistory(contactId: string, entry: HistoryInput) {
     allow(this.ctx.props, "CRM", "appendHistory");
-    const seq = await fake(this.env, this.ctx.props, "CRM", "appendHistory", [contactId, entry]);
-    return {
-      id: `fake-history-${seq}`,
-      contactId,
-      source: this.ctx.props.plugin,
-      kind: entry.kind,
-      summary: { kind: "untrusted_text", text: entry.summary, source: "plugin" },
-      data: entry.data === undefined ? null : { kind: "untrusted_data", value: entry.data, source: "plugin" },
-      at: entry.at ?? new Date().toISOString(),
-    };
+    await spy(this.env, this.ctx.props, "CRM", "appendHistory", [contactId, entry]);
+    return crm.appendHistory(this.env, this.ctx.props.plugin, contactId, entry);
   }
   async getDeal(id: string) {
     allow(this.ctx.props, "CRM", "getDeal");
-    await fake(this.env, this.ctx.props, "CRM", "getDeal", [id]);
-    return null;
+    await spy(this.env, this.ctx.props, "CRM", "getDeal", [id]);
+    return crm.getDeal(this.env, id);
   }
-  async findDeals(query: unknown) {
+  async findDeals(query: DealQuery) {
     allow(this.ctx.props, "CRM", "findDeals");
-    await fake(this.env, this.ctx.props, "CRM", "findDeals", [query]);
-    return [];
+    await spy(this.env, this.ctx.props, "CRM", "findDeals", [query ?? null]);
+    return crm.findDeals(this.env, query);
   }
-  async upsertDeal(input: { id?: string; contactId: string; title: string; stage: string; amount?: number; currency?: string }) {
+  async upsertDeal(input: DealInput) {
     allow(this.ctx.props, "CRM", "upsertDeal");
-    const seq = await fake(this.env, this.ctx.props, "CRM", "upsertDeal", [input]);
-    return {
-      id: input.id ?? `fake-deal-${seq}`,
-      contactId: input.contactId,
-      title: { kind: "untrusted_text", text: input.title, source: "plugin" },
-      stage: input.stage,
-      amount: input.amount ?? null,
-      currency: input.currency ?? null,
-      updatedAt: new Date().toISOString(),
-    };
+    await spy(this.env, this.ctx.props, "CRM", "upsertDeal", [input]);
+    return (await crm.upsertDeal(this.env, this.ctx.props.plugin, input)).deal;
   }
 }
 

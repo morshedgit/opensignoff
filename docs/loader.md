@@ -59,7 +59,7 @@ The loader id is a hash of the whole bundle, so a manifest-only change (for exam
 | An `http.write` ticket stores exactly the request that is sent | `HttpStub.send`, `gatewayFetch(..., expected)` | "the http.write ticket stores exactly the request that is sent", "http.send with a non-string header value is refused" |
 | A queued gated request does nothing once the plugin no longer holds its scope | `approvals.ts` `stillGranted` | "a queued send does nothing once an upgrade removed its scope" |
 | An upgrade approved against an older installed version is refused | `PluginSupervisor.install` (`fromHash`) | "an upgrade requested against an older version is refused once another upgrade was installed" |
-| FakeCore works only in the test harness | `fake-core.ts` `fakeCore()` | "without FAKE_CORE_ON, the CRM and NOTIFY stubs refuse every call" |
+| FakeCore works only in the test harness | `fake-core.ts` `fakeCore()` | "without FAKE_CORE_ON, the CRM stub uses the real D1 graph, the NOTIFY stub refuses" (changed in issue #4, docs/kernel.md) |
 | `EVENTS.emit` only for types in `events.emits` | `EventsStub.emit` | "EVENTS.emit refuses an event type the manifest does not list" |
 | `APPROVALS.get` and `list` see only tickets the plugin's own calls created | `ApprovalsStub` | "approvals.request queues an item ..." |
 
@@ -70,7 +70,7 @@ Every guard in this table was broken on purpose once, and the named test failed.
 - The host check runs on the URL the plugin sent. The hostname is lowercased and a trailing dot is removed. `*.x.test` matches `a.x.test` and `a.b.x.test`, not `x.test` or `evilx.test`.
 - Every request is first prepared by `prepareRequest`: checked, then normalized the way it will be sent. The URL is the WHATWG parser's output (tabs and newlines removed, `..` resolved, fragment dropped), headers are lower-cased with the dropped ones removed, and a header value that is not a string is refused. A credential appears as the placeholder `authorization: Bearer <credential NAME>`; the secret replaces it only when sending.
 - `HTTP.get` is sent immediately. `HTTP.send` stores the prepared request (plus `purpose`) as an `http.write` ticket, and the title is built from the normalized URL; a request that could never be sent does not reach the queue. On approval the performer checks that the plugin still holds `http.write`, prepares the stored request again against the plugin's current manifest, refuses if the result differs from what was stored, and sends exactly that.
-- The plugin's `Authorization`, `Proxy-Authorization`, `Cookie` and `Host` headers are dropped. A named credential is read from the supervisor's `_os_credentials` table (the facet cannot read it) and sent as `Authorization: Bearer <secret>`. `Set-Cookie` is removed from the response. The body comes back as `UntrustedText` with source `http`.
+- The plugin's `Authorization`, `Proxy-Authorization`, `Cookie` and `Host` headers are dropped. A named credential is read from the vault (`worker/kernel/vault.ts`, encrypted in D1 since issue #4; the plugin cannot read it) and sent as `Authorization: Bearer <secret>`. `Set-Cookie` is removed from the response. The body comes back as `UntrustedText` with source `http`.
 - **Test seam.** The tests cannot use the internet, and the manifest host pattern rejects `localhost` and IP addresses. So the gateway reads `TEST_HTTP_ORIGINS`, a JSON map from hostname to a local origin, but only when `SPIKE_ROUTES` is `"1"`, and only after every check above. The tests map the hosts a plugin must not reach (`evil.test`, `cdn.partner.test`, `evilcdn.partner.test`) to the same local server, so a missing check produces a request the server records, not a DNS error.
 
 ## Approval queue interface (for issue #4)
@@ -116,7 +116,7 @@ Left for issue #4:
 
 - Routes under `/test` (`test-routes.ts`) have no authentication. `index.ts` serves them only when `SPIKE_ROUTES` is `"1"`, the same gate as `/spike`. A test starts a second kernel without it and checks every `/test` route is `404`. `workers_dev` and `preview_urls` stay `false`.
 - `POST /test/plugins/<name>/swap` calls the supervisor directly, skipping the queue, to test the supervisor's own consent guard.
-- `FakeCore` replaces the CRM, event bus, workflow runner and notify delivery in tests. Approving `notify.contact` records a `deliver` entry there; nothing is sent. It works only when both `SPIKE_ROUTES` and `FAKE_CORE_ON` are `"1"` (set by the harness, never in `wrangler.jsonc`); otherwise every CRM, EVENTS, WORKFLOWS and NOTIFY call is refused with "this core module is not available yet". The real modules must replace it before any deploy that holds real contacts.
+- `FakeCore` replaces the event bus, workflow runner and notify delivery in tests. Since issue #4 the CRM is real (D1, docs/kernel.md) and only logs its calls to FakeCore when the harness turns it on. Approving `notify.contact` records a `deliver` entry there; nothing is sent. It works only when both `SPIKE_ROUTES` and `FAKE_CORE_ON` are `"1"` (set by the harness, never in `wrangler.jsonc`); otherwise every EVENTS, WORKFLOWS and NOTIFY call is refused with "this core module is not available yet". The real modules must replace it before any deploy that holds real contacts.
 - `TEST_HTTP_ORIGINS` (above).
 
 ## Owner decisions (2026-12-02, PR #13)

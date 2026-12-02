@@ -15,6 +15,7 @@ import { after, before, describe, test } from "node:test";
 import { SCOPES, type Bundle } from "../contract/v0/validate.ts";
 import { testOrigin } from "../worker/kernel/gateway.ts";
 import { startKernel, type Started } from "./harness.ts";
+import { bundle, exampleBundle, PROBE_ACTIONS, probeWorker } from "./kit.ts";
 
 let k: Started;
 let target: Server;
@@ -63,80 +64,6 @@ after(async () => {
 let counter = 0;
 const uniqueName = (prefix = "p") => `${prefix}-${process.pid % 1000}-${++counter}`;
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
-
-const OPEN_INPUT = {
-  type: "object",
-  additionalProperties: false,
-  properties: { s: { type: "string", maxLength: 2000 }, o: { type: "object" } },
-};
-
-// A probe plugin: each action reports what it could or could not do.
-const PROBE_ACTIONS = ["envKeys", "call", "tryFetch", "sql", "version"];
-function probeWorker(version = "v1"): string {
-  return `
-type Ctx = { env: Record<string, any>; sql: { exec(q: string, ...b: unknown[]): { toArray(): unknown[] } } };
-type In = { s?: string; o?: { binding: string; method: string; args?: unknown[] } };
-async function attempt(fn: () => unknown) {
-  try { return { ok: true, value: await fn() }; }
-  catch (err: any) { return { ok: false, error: String(err?.message ?? err) }; }
-}
-export default {
-  actions: {
-    envKeys(_input: In, ctx: Ctx) { return Object.keys(ctx.env).sort(); },
-    call(input: In, ctx: Ctx) {
-      const o = input.o!;
-      return attempt(() => {
-        const stub = ctx.env[o.binding];
-        if (stub === undefined) throw new Error(o.binding + " is not bound");
-        return stub[o.method](...(o.args ?? []));
-      });
-    },
-    tryFetch(input: In) { return attempt(async () => (await fetch(input.s!)).status); },
-    sql(input: In, ctx: Ctx) { return attempt(() => ctx.sql.exec(input.s!).toArray()); },
-    version() { return "${version}"; },
-  },
-};
-`;
-}
-
-type BundleOpts = {
-  name: string;
-  version?: string;
-  scopes?: string[];
-  http?: unknown;
-  worker?: string;
-  actions?: string[];
-  migrations?: string[];
-  events?: unknown;
-};
-
-function bundle(o: BundleOpts): Bundle {
-  const manifest: Record<string, unknown> = {
-    contractVersion: "0.1",
-    name: o.name,
-    displayName: `Test ${o.name}`,
-    version: o.version ?? "1.0.0",
-    description: "Test plugin for the loader tests.",
-    author: { name: "morshedgit" },
-    scopes: o.scopes ?? [],
-    actions: (o.actions ?? PROBE_ACTIONS).map((name) => ({ name, kind: "command", description: `Probe ${name}.`, inputSchema: OPEN_INPUT })),
-  };
-  if (o.http) manifest.http = o.http;
-  if (o.events) manifest.events = o.events;
-  const files: Bundle = {
-    "manifest.json": JSON.stringify(manifest, null, 2),
-    "ui.json": JSON.stringify({ contractVersion: "0.1", pages: [] }),
-    "worker.ts": o.worker ?? probeWorker(),
-  };
-  (o.migrations ?? ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);"]).forEach((sql, i) => {
-    files[`migrations/${String(i + 1).padStart(4, "0")}_m${i + 1}.sql`] = sql;
-  });
-  return files;
-}
-
-const EXAMPLE = "contract/v0/examples/salon-walkin/";
-const EXAMPLE_FILES = ["manifest.json", "ui.json", "worker.ts", "migrations/0001_init.sql", "migrations/0002_visit_status.sql"];
-const exampleBundle = (): Bundle => Object.fromEntries(EXAMPLE_FILES.map((f) => [f, readFileSync(new URL(`../${EXAMPLE}${f}`, import.meta.url), "utf8")]));
 
 // ---------------------------------------------------------------------------
 // Kernel calls
@@ -297,7 +224,8 @@ describe("install: validated in the kernel, then waits for approval", () => {
     assert.ok(s.facetTables.includes("visits"), JSON.stringify(s));
     const r = await act("salon-walkin", "checkIn", { name: "Client A", phone: "5550001111", service: "gel", shade: "coral" });
     assert.equal(r.visitId, 1);
-    assert.match(r.contactId, /^fake-contact-/);
+    // The contact is in the real business graph (D1), not in FakeCore.
+    assert.match(r.contactId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     const log = await fakeLog("salon-walkin");
     assert.deepEqual(
       log.map((e) => `${e.binding}.${e.method}`),
@@ -435,10 +363,10 @@ describe("only the stubs the granted scopes allow", () => {
     assert.equal((await fakeLog(name)).length, 1);
   });
 
-  test("negative: the plugin cannot read the supervisor's tables (credentials, migration record)", async () => {
+  test("negative: the plugin cannot read the supervisor's tables (migration record)", async () => {
     const name = uniqueName();
     await install(bundle({ name }));
-    const r = await act(name, "sql", { s: "SELECT * FROM _os_credentials" });
+    const r = await act(name, "sql", { s: "SELECT * FROM _os_migrations" });
     assert.equal(r.ok, false);
     assert.match(r.error, /no such table/);
   });
@@ -868,17 +796,27 @@ describe("FakeCore is off unless the test harness turns it on", () => {
     await real?.stop();
   });
 
-  test("negative: without FAKE_CORE_ON, the CRM and NOTIFY stubs refuse every call and store nothing", async () => {
+  // Changed in issue #4: the CRM is now the real business graph in D1 and
+  // works without FakeCore. NOTIFY (and EVENTS, WORKFLOWS) are still fake
+  // and must keep refusing without it.
+  test("without FAKE_CORE_ON, the CRM stub uses the real D1 graph, the NOTIFY stub refuses, and nothing is logged in FakeCore", async () => {
     const name = uniqueName();
     const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "notify.team"] }) })).body.ticket;
     const ok = await real.post(`/test/approvals/${ticket.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(ok.body.approval.result.value.ok, true, JSON.stringify(ok.body));
-    for (const [binding, method, args] of [["CRM", "upsertContact", [{ phone: "5550009999" }]], ["CRM", "getContact", ["x"]], ["NOTIFY", "team", [{ title: "t", body: "b" }]]] as const) {
+    const call = async (binding: string, method: string, args: unknown[]) => {
       const res = await real.post(`/test/plugins/${name}/actions/call`, { input: { o: { binding, method, args } } });
       assert.equal(res.status, 200, JSON.stringify(res.body));
-      assert.equal(res.body.result.ok, false, `${binding}.${method}`);
-      assert.match(res.body.result.error, /not available yet/);
-    }
+      return res.body.result;
+    };
+    const up = await call("CRM", "upsertContact", [{ phone: "5550009999", name: "Real" }]);
+    assert.equal(up.ok, true, JSON.stringify(up));
+    assert.equal(up.value.created, true);
+    const got = await call("CRM", "getContact", [up.value.contact.id]);
+    assert.equal(got.value.phone, "5550009999");
+    const team = await call("NOTIFY", "team", [{ title: "t", body: "b" }]);
+    assert.equal(team.ok, false);
+    assert.match(team.error, /not available yet/);
   });
 });
 
@@ -904,6 +842,8 @@ describe("test routes are off unless the test harness enables them", () => {
       ["POST", "/test/approvals/abc/approve"],
       ["POST", "/test/approvals/abc/reject"],
       ["GET", "/test/fake-core/log"],
+      ["GET", "/test/vault/rows"],
+      ["GET", "/test/api-routes"],
     ] as const) {
       const res = method === "GET" ? await plain.get(path) : await plain.post(path, { bundle: {} });
       assert.equal(res.status, 404, `${method} ${path}: ${JSON.stringify(res.body)}`);

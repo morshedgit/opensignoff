@@ -9,6 +9,9 @@ import { approvalQueue, decideApproval } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
+import { API_ROUTES } from "./api.ts";
+import { database } from "./schema.ts";
+import { putSecret } from "./vault.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -40,12 +43,23 @@ app.post("/plugins/:name/actions/:action", async (c) => {
   return r.ok ? c.json({ result: r.result ?? null }) : refuse(r);
 });
 
+// Writes the vault directly, without a session. The real route is
+// POST /api/plugins/:name/credentials/:credential (Owner only).
 app.post("/plugins/:name/credentials", async (c) => {
   const { name, secret } = await c.req.json<{ name: string; secret: string }>();
   if (typeof name !== "string" || typeof secret !== "string") return c.json({ error: "name and secret are required" }, 400);
-  await plugins(c.env, c.req.param("name")).setCredential(name, secret);
+  await putSecret(c.env, c.req.param("name"), name, secret, { userId: "test" });
   return c.json({ ok: true });
 });
+
+// The vault's raw rows, to check what is stored at rest.
+app.get("/vault/rows", async (c) => {
+  const db = await database(c.env);
+  return c.json({ rows: (await db.prepare("SELECT * FROM vault ORDER BY plugin, name").all()).results });
+});
+
+// The kernel API route table, so a test can walk every route.
+app.get("/api-routes", (c) => c.json({ routes: API_ROUTES }));
 
 app.get("/plugins/:name/state", async (c) => c.json(await plugins(c.env, c.req.param("name")).state()));
 

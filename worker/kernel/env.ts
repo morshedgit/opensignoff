@@ -7,6 +7,13 @@ export interface KernelEnv {
   LOADER: WorkerLoader;
   PLUGINS: DurableObjectNamespace<PluginSupervisor>;
   APPROVAL_QUEUE: DurableObjectNamespace<ApprovalQueue>;
+  // D1: identity, vault, business graph, plugin registry (schema.ts).
+  DB: D1Database;
+  // Worker secrets (wrangler.jsonc secrets.required; no value is committed).
+  // VAULT_KEY: base64 of 32 random bytes, the AES-256-GCM key of the vault.
+  // SETUP_TOKEN: one-time token that lets the first Owner sign up.
+  VAULT_KEY?: string;
+  SETUP_TOKEN?: string;
   // Test fake for the core CRM, events, workflows and notify delivery. See
   // fake-core.ts. Replaced by the real modules in later issues.
   FAKE_CORE: DurableObjectNamespace<FakeCore>;
