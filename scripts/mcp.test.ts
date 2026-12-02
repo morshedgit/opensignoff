@@ -598,7 +598,11 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     await k.post(`/test/previews/${op.previewId}/expire`, {});
     // Deleting one frees its slot.
     assert.equal((await k.post(`/test/previews/${ids[0]}/expire`, {})).status, 200);
+    // A preview that fails to install (its migration fails) gives its slot
+    // back, so the next one still fits.
+    await fails(c, "preview_plugin", { bundle: bundle({ name: "cap-probe", migrations: ["CREATE TABLE notes (id INTEGER PRIMARY KEY);", "CREATE TABLE notes (id INTEGER PRIMARY KEY);"] }) }, "preview.failed");
     const again = await ok(c, "preview_plugin", { bundle: b });
+    await fails(c, "preview_plugin", { bundle: b }, "preview.limit");
     for (const id of [...ids.slice(1), again.previewId]) await k.post(`/test/previews/${id}/expire`, {});
   });
 
