@@ -37,6 +37,9 @@ describe("salon-walkin: the bundle", () => {
     const report = validateBundle(t.bundle);
     assert.deepEqual(report.errors, []);
     assert.ok(Object.keys(t.bundle).every((f) => !f.startsWith("tests/")));
+    // Sent with its tests, a bundle is refused.
+    const withTests = validateBundle({ ...t.bundle, "tests/salon-walkin.test.ts": "" });
+    assert.deepEqual([...new Set(withTests.errors.map((e) => e.code))], ["bundle.unknown-file"]);
   });
 
   test("the follow-up is the aftercare text at 24 hours and the refill reminder 18 days after the visit, with no wait for sign-off", () => {

@@ -59,8 +59,13 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     assert.doesNotMatch(config, /TEST_TIME_SCALE/);
   });
 
-  test("the Owner installs salon-walkin from the shell's inbox, which sends the digest of what it showed", async () => {
-    ownerShell = new Shell(t.shellClient(t.owner), () => {}, FORMAT);
+  test("the Owner logs in and installs salon-walkin from the shell's inbox, which sends the digest of what it showed", async () => {
+    // A real login with the Owner's email and password (the kit's Owner was
+    // created through the one-time setup token).
+    const login = await t.A.post("/login", { email: "owner@example.test", password: "owner-password-1" });
+    const owner = t.A.sessionFrom(login);
+    assert.equal(owner.user.role, "owner");
+    ownerShell = new Shell(t.shellClient(owner), () => {}, FORMAT);
     staffShell = new Shell(t.shellClient(t.staff), () => {}, FORMAT);
     const res = await t.k.post("/test/plugins/install", { bundle: t.bundle });
     assert.equal(res.status, 202, JSON.stringify(res.body));
