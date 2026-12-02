@@ -1,0 +1,314 @@
+// Renders one page of a plugin's ui.json. Data comes from the plugin's query
+// actions through the kernel client; forms and Kanban moves call its command
+// actions. Every value from the plugin or its data becomes a text node.
+//
+// After a command succeeds, the view calls `onChange` so the app renders the
+// page again with fresh data.
+import type { KernelClient, PluginUi, ShellApproval } from "./client.ts";
+import { headline } from "./approvals.ts";
+import { errorBox, errorMessage, errorMessages, stateLabel } from "./common.ts";
+import { formatValue, plain, toText } from "./format.ts";
+import { checkUi, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type StatCardDef } from "./ui.ts";
+import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import type { FormatOptions } from "./format.ts";
+
+type FormState = { kind: "ok" | "error"; messages: string[]; values?: FormValues };
+
+export type PluginViewOptions = {
+  client: KernelClient;
+  plugin: PluginUi;
+  // Called after a command changed data; the app re-renders the page.
+  onChange: () => void;
+  format?: FormatOptions;
+};
+
+export class PluginView {
+  readonly #opts: PluginViewOptions;
+  readonly #forms = new Map<string, FormState>();
+  readonly #tablePage = new Map<string, number>();
+  readonly #kanbanStatus = new Map<string, FormState>();
+
+  constructor(opts: PluginViewOptions) {
+    this.#opts = opts;
+  }
+
+  // The page ids and titles, for navigation. Empty when ui.json is invalid.
+  pages(): { id: string; title: string }[] {
+    const checked = checkUi(this.#opts.plugin.ui);
+    return checked.ok ? checked.pages.map((p) => ({ id: p.id, title: p.title })) : [];
+  }
+
+  async render(pageId?: string): Promise<VNode> {
+    const { plugin } = this.#opts;
+    const checked = checkUi(plugin.ui);
+    const header = h("header", { class: "plugin-head" }, h("h1", {}, plugin.displayName), h("small", { class: "muted" }, `${plugin.name} ${plugin.version}`));
+    if (!checked.ok) {
+      return h("section", { class: "plugin" }, header, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
+    }
+    const page = checked.pages.find((p) => p.id === pageId) ?? checked.pages[0];
+    if (!page) return h("section", { class: "plugin" }, header, h("p", { class: "muted" }, "This plugin has no pages."));
+    const tabs = h(
+      "nav",
+      { class: "tabs", "aria-label": "Plugin pages" },
+      checked.pages.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
+    );
+    return h("section", { class: "plugin" }, header, tabs, h("h2", {}, page.title), await this.#renderComponents(page));
+  }
+
+  async #renderComponents(page: CheckedPage): Promise<VNode> {
+    // One request per source and render, even when two components share it.
+    const cache = new Map<string, Promise<unknown>>();
+    const query = (source: string) => {
+      if (!cache.has(source)) cache.set(source, this.#opts.client.runAction(this.#opts.plugin.name, source, {}));
+      return cache.get(source)!;
+    };
+    const nodes = await Promise.all(page.components.map((c) => this.#renderComponent(c, query)));
+    return h("div", { class: "components" }, nodes);
+  }
+
+  async #renderComponent(c: CheckedComponent, query: (source: string) => Promise<unknown>): Promise<VNode> {
+    if (!c.ok) {
+      const label = c.id ? `Component "${c.id}" (${c.type}) cannot be shown.` : `A component (${c.type}) cannot be shown.`;
+      return h("div", { class: "component" }, errorBox(label, c.problems));
+    }
+    const def = c.def;
+    try {
+      switch (def.type) {
+        case "Form":
+          return this.#form(def);
+        case "DataTable":
+          return this.#table(def, await query(def.source));
+        case "Kanban":
+          return this.#kanban(def, await query(def.source));
+        case "StatCard":
+          return this.#stat(def, await query(def.source));
+        case "ApprovalCard":
+          // Only approvals the plugin caused through a scope; the kernel's own
+          // install and update items for this plugin (scope null) are not.
+          return this.#approvals(def, (await this.#opts.client.listApprovals({ plugin: this.#opts.plugin.name, state: def.status ?? "pending" })).filter((a) => a.scope !== null));
+      }
+    } catch (err) {
+      return h("div", { class: "component" }, errorBox(`Could not load "${def.id}".`, [errorMessage(err)]));
+    }
+  }
+
+  // ---------------------------------------------------------------- Form
+
+  #form(def: FormDef): VNode {
+    const state = this.#forms.get(def.id);
+    const values = state?.kind === "error" ? (state.values ?? {}) : {};
+    const fields = def.fields.map((f) => field(def.id, f, values[f.name]));
+    const status = state
+      ? h("div", { class: state.kind === "ok" ? "notice ok" : "notice error", role: state.kind === "ok" ? "status" : "alert" }, state.messages.length === 1 ? state.messages[0] : h("ul", {}, state.messages.map((m) => h("li", {}, m))))
+      : null;
+    return h(
+      "div",
+      { class: "component card" },
+      def.title ? h("h3", {}, def.title) : null,
+      hOn("form", { class: "form", id: `form-${def.id}` }, { submit: (v) => this.submitForm(def, v) }, fields, status, h("button", { type: "submit", class: "primary" }, def.submitLabel ?? "Submit")),
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  async submitForm(def: FormDef, values: FormValues): Promise<void> {
+    const { input, problems } = formInput(def, values);
+    if (problems.length) {
+      this.#forms.set(def.id, { kind: "error", messages: problems, values });
+      this.#opts.onChange();
+      return;
+    }
+    try {
+      await this.#opts.client.runAction(this.#opts.plugin.name, def.action, input);
+      this.#forms.set(def.id, { kind: "ok", messages: ["Saved."] });
+    } catch (err) {
+      this.#forms.set(def.id, { kind: "error", messages: errorMessages(err), values });
+    }
+    this.#opts.onChange();
+  }
+
+  // ---------------------------------------------------------------- DataTable
+
+  #table(def: DataTableDef, result: unknown): VNode {
+    const rows = rowsOf(result);
+    const size = def.pageSize ?? 25;
+    const pages = Math.max(1, Math.ceil(rows.length / size));
+    const index = Math.min(this.#tablePage.get(def.id) ?? 0, pages - 1);
+    const visible = rows.slice(index * size, (index + 1) * size);
+    const body = visible.length
+      ? visible.map((row) => h("tr", {}, def.columns.map((col) => h("td", {}, cell(row[col.field], col.format, this.#opts.format)))))
+      : [h("tr", {}, h("td", { colspan: def.columns.length, class: "muted" }, "Nothing here yet."))];
+    const pager =
+      pages > 1
+        ? h(
+            "div",
+            { class: "pager" },
+            hOn("button", { type: "button", disabled: index === 0 }, { click: () => this.#setTablePage(def.id, index - 1) }, "Previous"),
+            h("span", {}, `Page ${index + 1} of ${pages}`),
+            hOn("button", { type: "button", disabled: index >= pages - 1 }, { click: () => this.#setTablePage(def.id, index + 1) }, "Next"),
+          )
+        : null;
+    return h(
+      "div",
+      { class: "component card" },
+      def.title ? h("h3", {}, def.title) : null,
+      h("table", { class: "table", id: `table-${def.id}` }, h("thead", {}, h("tr", {}, def.columns.map((c) => h("th", { scope: "col" }, c.label)))), h("tbody", {}, body)),
+      pager,
+    );
+  }
+
+  #setTablePage(id: string, page: number): void {
+    this.#tablePage.set(id, Math.max(0, page));
+    this.#opts.onChange();
+  }
+
+  // ---------------------------------------------------------------- Kanban
+
+  #kanban(def: KanbanDef, result: unknown): VNode {
+    const rows = rowsOf(result);
+    const laneValues = new Set(def.lanes.map((l) => l.value));
+    const lanes = def.lanes.map((lane) => ({ label: lane.label, value: lane.value, rows: rows.filter((r) => toText(r[def.groupBy]) === lane.value) }));
+    const stray = rows.filter((r) => !laneValues.has(toText(r[def.groupBy])));
+    const status = this.#kanbanStatus.get(def.id);
+    const card = (row: Record<string, unknown>, current: string | null) =>
+      h(
+        "li",
+        { class: "kanban-card" },
+        h("strong", {}, toText(row[def.card.title])),
+        def.card.subtitle ? h("small", { class: "muted" }, toText(row[def.card.subtitle])) : null,
+        def.move && "id" in row
+          ? hOn(
+              "form",
+              { class: "move" },
+              { submit: (v) => this.moveCard(def, row.id, String(v.to ?? "")) },
+              h(
+                "select",
+                { name: "to", "aria-label": "Move to" },
+                def.lanes.filter((l) => l.value !== current).map((l) => h("option", { value: l.value }, l.label)),
+              ),
+              h("button", { type: "submit" }, "Move"),
+            )
+          : null,
+      );
+    return h(
+      "div",
+      { class: "component card" },
+      def.title ? h("h3", {}, def.title) : null,
+      status ? h("div", { class: `notice ${status.kind}`, role: "alert" }, status.messages.join(" ")) : null,
+      h(
+        "div",
+        { class: "kanban", id: `kanban-${def.id}` },
+        lanes.map((lane) => h("section", { class: "lane" }, h("h4", {}, `${lane.label} (${lane.rows.length})`), h("ul", {}, lane.rows.map((r) => card(r, lane.value))))),
+        stray.length ? h("section", { class: "lane" }, h("h4", {}, `Not in a lane (${stray.length})`), h("ul", {}, stray.map((r) => card(r, null)))) : null,
+      ),
+    );
+  }
+
+  // `id` is the row's own value (an integer for salon-walkin), passed back
+  // unchanged so it matches the move action's inputSchema.
+  async moveCard(def: KanbanDef, id: unknown, to: string): Promise<void> {
+    if (!def.move) return;
+    try {
+      await this.#opts.client.runAction(this.#opts.plugin.name, def.move, { id: plain(id) as never, to });
+      this.#kanbanStatus.delete(def.id);
+    } catch (err) {
+      this.#kanbanStatus.set(def.id, { kind: "error", messages: errorMessages(err) });
+    }
+    this.#opts.onChange();
+  }
+
+  // ---------------------------------------------------------------- StatCard
+
+  #stat(def: StatCardDef, result: unknown): VNode {
+    const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
+    return h("div", { class: "component card stat", id: `stat-${def.id}` }, h("small", { class: "muted" }, def.label), h("p", { class: "stat-value" }, formatValue(obj[def.field], def.format, this.#opts.format)));
+  }
+
+  // ---------------------------------------------------------------- ApprovalCard
+
+  #approvals(def: ApprovalCardDef, approvals: ShellApproval[]): VNode {
+    const items = approvals.length
+      ? h(
+          "ul",
+          { class: "approval-list" },
+          approvals.map((a) => h("li", {}, h("span", { class: `badge state-${a.state}` }, stateLabel(a.state)), " ", headline(a), " ", h("a", { href: "#/approvals" }, "Review"))),
+        )
+      : h("p", { class: "muted" }, "Nothing here.");
+    return h("div", { class: "component card", id: `approvals-${def.id}` }, h("h3", {}, def.title ?? "Approvals"), items);
+  }
+}
+
+// ------------------------------------------------------------------ helpers
+
+export function pageHref(plugin: string, page: string): string {
+  return `#/plugins/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}`;
+}
+
+function field(formId: string, f: FormField, value: string | boolean | undefined): VNode {
+  const id = `f-${formId}-${f.name}`;
+  const common = { id, name: f.name, required: f.required === true, placeholder: f.placeholder };
+  const label = h("label", { for: id }, f.label, f.required ? h("span", { class: "req", "aria-label": "required" }, " *") : null);
+  const strValue = typeof value === "string" ? value : undefined;
+  let control: VNode;
+  switch (f.input) {
+    case "textarea":
+      control = h("textarea", { ...common, rows: 3 }, strValue ?? "");
+      break;
+    case "select":
+      control = h(
+        "select",
+        { id, name: f.name, required: f.required === true },
+        h("option", { value: "" }, f.required ? "Choose one" : "None"),
+        (f.options ?? []).map((o) => h("option", { value: o.value, selected: o.value === strValue }, o.label)),
+      );
+      break;
+    case "checkbox":
+      return h("div", { class: "field check" }, h("input", { id, name: f.name, type: "checkbox", checked: value === true }), label);
+    default: {
+      const type = { text: "text", email: "email", phone: "tel", number: "number", date: "date" }[f.input];
+      control = h("input", { ...common, type, value: strValue });
+    }
+  }
+  return h("div", { class: "field" }, label, control);
+}
+
+// Turns raw form values into the action input: numbers become numbers,
+// checkboxes booleans, empty optional fields are left out. The kernel checks
+// the result against the action's inputSchema again.
+export function formInput(def: FormDef, values: FormValues): { input: Record<string, unknown>; problems: string[] } {
+  const input: Record<string, unknown> = {};
+  const problems: string[] = [];
+  for (const f of def.fields) {
+    const raw = values[f.name];
+    if (f.input === "checkbox") {
+      input[f.name] = raw === true;
+      continue;
+    }
+    const s = typeof raw === "string" ? raw : "";
+    if (s.trim() === "") {
+      if (f.required) problems.push(`${f.label} is required.`);
+      continue;
+    }
+    if (f.input === "number") {
+      const n = Number(s);
+      if (!Number.isFinite(n)) problems.push(`${f.label} must be a number.`);
+      else input[f.name] = n;
+      continue;
+    }
+    if (f.input === "select" && !(f.options ?? []).some((o) => o.value === s)) {
+      problems.push(`${f.label}: choose one of the listed options.`);
+      continue;
+    }
+    input[f.name] = s;
+  }
+  return { input, problems };
+}
+
+function rowsOf(result: unknown): Record<string, unknown>[] {
+  const rows = result && typeof result === "object" ? (result as { rows?: unknown }).rows : undefined;
+  return Array.isArray(rows) ? rows.filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r)) : [];
+}
+
+function cell(value: unknown, format: DataTableDef["columns"][number]["format"], opts?: FormatOptions): VNode | string {
+  const s = formatValue(value, format, opts);
+  return format === "badge" && s ? h("span", { class: "badge" }, s) : s;
+}

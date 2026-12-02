@@ -1,0 +1,212 @@
+# Admin shell (issue #6)
+
+The admin shell is the owner's web UI. It renders each installed plugin's `ui.json` with the core components (Form, DataTable, Kanban, StatCard, ApprovalCard) and holds the approval inbox.
+
+| Path | What it is |
+|------|------------|
+| `astro.config.mjs` | Astro config: static output to `dist/`, no adapter, no Vite plugins |
+| `src/pages/index.astro` | The one static page. It holds the frame and loads `src/shell/app.ts`. |
+| `src/shell/` | The shell, in plain TypeScript with no framework |
+| `src/styles/shell.css` | All styles. Plugins ship no CSS. |
+| `public/_headers` | Security headers for the static files, including the Content-Security-Policy |
+| `tsconfig.shell.json` | Type-checks `src/` with the DOM library (kept apart from the Worker's `tsconfig.json`) |
+| `scripts/build-shell.ts` | `npm run build`: runs Astro's build with telemetry off |
+| `scripts/fixtures/fake-kernel.ts` | Test fixture that answers the kernel API below. Not the kernel. |
+| `scripts/fixtures/serve-fake-kernel.ts` | `npm run shell:fake`: serves `dist/` and the fixture API on `http://127.0.0.1:8790/` for a look in a browser |
+| `scripts/shell.test.ts` | Tests (part of `npm test`) |
+
+## 1. Build and serving
+
+`npm run build` writes the shell to `dist/`. `wrangler.jsonc` serves `dist/` through `"assets": { "directory": "./dist" }`. A request for a file in `dist/` is answered from the assets; any other path (`/spike/*` today, `/api/*` later) reaches the Worker as before. The Worker code is unchanged.
+
+`npm test` and `npm run dev` build the shell first, because Wrangler needs `dist/` to exist once `assets` is configured.
+
+Plugins are installed at run time, so their pages cannot be prerendered. The shell is one page with hash routes, rendered in the browser:
+
+| Route | Shows |
+|-------|-------|
+| `#/` | Installed plugins |
+| `#/plugins/<name>/<page>` | A page from the plugin's `ui.json` (the first page when `<page>` is empty) |
+| `#/approvals` | Approvals waiting for a decision |
+| `#/approvals/all` | Every approval |
+
+Hash routes need no server fallback, so the Worker does not need `not_found_handling`.
+
+## 2. How the shell renders
+
+- **Plain TypeScript, no framework.** Renderers return a small node tree (`src/shell/vdom.ts`). `src/shell/dom.ts` turns it into DOM with `createElement`, `createTextNode`, `setAttribute`, `appendChild` and `addEventListener`. There is no way to put an HTML string into the tree, so every plugin-supplied string (labels, row values, approval content, error text) becomes a text node. A test scans `src/` for HTML-parsing sinks (`innerHTML` and the like) and another scans the built JavaScript.
+- **Fixed tags and attributes.** The node tree only accepts a fixed list of tags (no `script`, `style`, `iframe`, `object`, `svg`) and attributes (no `on*` handlers, no `style`). `href` and `src` are set only for `http:` and `https:` URLs, same-origin paths and `#/` routes. A `javascript:` link from a plugin is shown as text.
+- **Validated before render.** `src/shell/ui.ts` checks `ui.json` with the contract's own interpreter (`contract/v0/jsonschema.ts`) and `contract/v0/ui.schema.json`. The envelope (`contractVersion`, `pages`) must pass or nothing is rendered. Each component is then checked against its own `$defs` entry: an unknown component type or a component that breaks its schema shows an error box naming the problem as text, and the rest of the page still renders.
+- **Content-Security-Policy.** `public/_headers` sets `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` and more. The build has no inline scripts or styles (Astro `inlineStylesheets: "never"`, Vite `assetsInlineLimit: 0`), and a test checks that.
+
+Components:
+
+| Component | Calls | Shows |
+|-----------|-------|-------|
+| `Form` | The command `action` with the field values | One input per field. Numbers become numbers, checkboxes booleans, empty optional fields are left out. Required fields and select options are checked before sending; the kernel checks the `inputSchema` again. On success the page reloads its data and shows "Saved." On failure the kernel's message and issues are shown and the typed values are kept. |
+| `DataTable` | The query `source` with `{}` | `rows` as a table, `pageSize` rows per page (paging is done in the shell) |
+| `Kanban` | The query `source` with `{}`; `move` with `{ id, to }` | One lane per `lanes` entry, rows grouped by `groupBy`. Each card has a "Move to" control instead of drag and drop. `id` is the row's own `id` value, sent back unchanged. Rows whose value matches no lane are listed under "Not in a lane". |
+| `StatCard` | The query `source` with `{}` | `field` of the result, with `format` |
+| `ApprovalCard` | `GET /api/approvals?plugin=<name>&state=<status>` | The approvals the plugin caused through a scope (`scope` not null), with their state and a link to the inbox. The kernel's own install and update items for the plugin are not listed there. |
+
+Dates without a time (`2026-12-02`) are shown in UTC so they keep their day. Values that arrive as contract wrappers (`{ kind: "untrusted_text", text }`) are shown by their text.
+
+## 3. Approval inbox
+
+Each item shows what will actually happen if it is approved (CLAUDE.md risk 3), never a summary written by the AI or the plugin:
+
+| Payload | The inbox shows |
+|---------|-----------------|
+| `contact_message` (`notify.contact`) | Channel, recipient name and phone or email, the subject, and the exact message body |
+| `http_send` (`http.write`) | Method, URL, headers and body exactly as the gateway will send them; the name of the connected key the kernel adds; and the plugin's `purpose`, labelled as written by the plugin and shown next to the request, not in place of it |
+| `request` (`approvals.request`) | Each item: text in full, links (only http(s) URLs are clickable), before and after as a line diff, and assets as images (or a link for other file types) |
+| `plugin_install` | Every permission with its consent text, websites, keys, subscribed events, workflow steps, and every file in full |
+| `plugin_upgrade` | New and removed permissions with consent text, new websites and keys, keys now sent to a new website, newly subscribed events, workflow steps, and a line diff of every changed file |
+
+For installs and updates the shell computes everything from the two bundles itself, with `validateBundle` and `validateUpgrade` from `contract/v0/validate.ts`. Consent text comes from the shell's own copy of `contract/v0/scopes.json`, never from the payload. Write scopes imply their read scope, so the pair is shown as one line (docs/contract.md section 4). A bundle that fails the validator is shown with the errors. The approve button says how many new things the owner consents to ("Approve and grant 1 new permission"), counting new scopes, websites, keys, keys sent to a new website and event subscriptions.
+
+**Kernel text and plugin text.** The card heading and metadata are written by the shell from facts the kernel holds: the kind of request, the plugin id (`plugin.name`, checked against the name pattern), the scope used, and for HTTP the method and host. Examples: "Sign-off requested by plugin holiday-campaign", "Install plugin salon-walkin version 1.2.0". Every string the plugin wrote (the request title, item labels and contents, the plugin's display name, description and author, key descriptions, the message, the HTTP request and its `purpose`) is shown inside a dashed box tagged "Written by the plugin: ...", so a title such as "Install Salon walk-ins 1.2.0" or a display name such as "opensignoff kernel" cannot pass as kernel text.
+
+**Hidden characters.** A lone carriage return, U+2028 and U+2029, bidirectional controls (U+202A to U+202E, U+2066 to U+2069), zero-width characters and every other control or format character (Unicode Cc and Cf, except tab and line feed) are shown as markers such as `<U+202E>` wherever plugin text appears (`src/shell/visible.ts`). The file diff splits lines on every JavaScript line terminator (CRLF, LF, lone CR, U+2028, U+2029), as the TypeScript compiler does, so code after a lone CR shows on its own line. Lines that contain such characters are marked `!` and outlined, and the card lists them by file and line. For gated calls and requests the card counts the hidden characters at the top.
+
+**When Approve is offered.** Only when the shell showed every part of the item in full (`approvalProblems` in `src/shell/approvals.ts`). Otherwise the card lists why under "Approve is not offered because:" and keeps Request changes and Reject. Approve is not offered when:
+
+- the plugin id, version or display name is missing or the id does not match the name pattern;
+- the payload kind is unknown;
+- `contact_message`: the message has no body, contact or valid channel, the recipient is missing, or the contact has no phone number (SMS) or email address (email) on file;
+- `http_send`: the URL is not http(s), the method is not POST, PUT, PATCH or DELETE, the purpose is missing, or a header name or value contains a line break or hidden character;
+- `request`: the title or item list is missing, or any item has an unknown kind or misses a required field (`text` needs `text`; `link` needs `url`; `diff` needs `before` and `after`; `asset` needs `assetId`, `contentType` and a same-origin `url`). An asset whose `url` is not a same-origin path is not shown (the CSP allows images from the shell's own origin only) and cannot be approved;
+- `plugin_install` and `plugin_upgrade`: the bundle fails the validator, or any line of the new files contains a hidden character;
+- the card fails to render. One broken item does not stop the rest of the inbox from rendering.
+
+The shell also refuses an Approve submitted for such an item before it reaches the kernel.
+
+Decisions are Approve, Reject and Request changes, with an optional comment. Request changes needs a comment. Each decision carries `shownDigest`, a digest of the payload the approver saw (section 4).
+
+## 4. Kernel API the shell calls
+
+This is the API between the shell and the kernel, for issues #3 (loader) and #4 (approval queue) to implement. It is not part of the plugin contract: plugins never call it. In this PR only the fixture in `scripts/fixtures/fake-kernel.ts` answers it; the Worker does not.
+
+The client is `src/shell/client.ts` (`httpClient("/api")`). It sends and expects JSON and uses same-origin cookies.
+
+### Errors
+
+Any non-2xx answer has the body
+
+```json
+{ "error": { "code": "input.invalid", "message": "Human-readable text.", "issues": [{ "path": "/phone", "message": "..." }] } }
+```
+
+`issues` is optional. The shell shows `message` and each issue as text.
+
+### `GET /api/plugins`
+
+```json
+{ "plugins": [{ "name": "salon-walkin", "displayName": "Salon walk-ins", "version": "1.1.0" }] }
+```
+
+### `GET /api/plugins/:name/ui`
+
+```json
+{ "name": "salon-walkin", "displayName": "Salon walk-ins", "version": "1.1.0", "ui": { "contractVersion": "0.1", "pages": [] } }
+```
+
+`ui` is the installed `ui.json` as parsed JSON. `404` with `plugin.unknown` when the plugin is not installed.
+
+### `POST /api/plugins/:name/actions/:action`
+
+Request: `{ "input": { ... } }` with `content-type: application/json`. Used for query and command actions alike.
+
+Response: `{ "result": <the handler's return value> }`.
+
+The kernel must:
+
+- check that the action exists (`404 action.unknown`) and validate `input` against the action's `inputSchema` (`400 input.invalid` with `issues`);
+- call the handler with `ctx.origin = "ui"` and `ctx.actor` set to the signed-in user;
+- return the result as JSON. Query results feed DataTable and Kanban (`{ rows: [...] }`) and StatCard (one object).
+
+### `GET /api/approvals?state=<state>&plugin=<name>`
+
+`state` is `pending` (the default), `approved`, `rejected`, `changes_requested`, `expired` or `all`. `plugin` is optional. Newest first.
+
+```json
+{ "approvals": [ShellApproval, ...] }
+```
+
+```ts
+type ShellApproval = {
+  approvalId: string;
+  state: "pending" | "approved" | "rejected" | "changes_requested" | "expired";
+  scope: string | null;            // scope that created it; null for install and upgrade
+  plugin: { name: string; displayName: string; version: string };
+  createdAt: string;               // ISO 8601
+  decidedAt?: string;
+  decidedBy?: { userId: string };
+  comment?: string;                // the approver's comment
+  payload: ApprovalPayload;
+};
+
+type ApprovalPayload =
+  | { kind: "contact_message"; message: ContactMessage; recipient: { contactId: string; name: string | null; email: string | null; phone: string | null } }
+  | { kind: "http_send"; request: HttpSendRequest }          // never the secret, only the credential name
+  | { kind: "request"; title: string; items: ShellApprovalItem[] }
+  | { kind: "plugin_install"; next: Bundle }
+  | { kind: "plugin_upgrade"; installed: Bundle; next: Bundle };
+
+// ApprovalItem from contract/v0/types.ts, with assets resolved to a URL:
+type ShellApprovalItem = ApprovalItem | { kind: "asset"; label: string; assetId: string; url: string; contentType: string };
+type Bundle = Record<string, string>;  // path to file text, as validate.ts takes it
+```
+
+`ContactMessage`, `HttpSendRequest` and `ApprovalItem` are the contract types in `contract/v0/types.ts`. The payload must be the stored request that the kernel will perform after approval, byte for byte, not a description of it. For `contact_message`, `recipient` is where the kernel will actually send it.
+
+### `POST /api/approvals/:id/decision`
+
+Request: `{ "decision": "approve" | "reject" | "request_changes", "comment"?: string, "shownDigest"?: string }` with `content-type: application/json`.
+
+`shownDigest` is the digest of the `payload` the shell rendered (`src/shell/digest.ts`): canonical JSON of the payload (object keys sorted by UTF-16 code unit order, keys with an `undefined` value left out, no whitespace, arrays in order, strings and numbers as `JSON.stringify` writes them), then SHA-256 over its UTF-8 bytes as lowercase hex. The shell always sends it with Approve and sends it with the other decisions when it has it. The kernel must compute the same digest over the payload it stored and refuse a decision whose digest differs (`409 approval.changed`), and refuse an Approve without one (`400 digest.required`). This binds the decision to the content the approver saw. The fixture enforces both; the real check belongs to issue #4.
+
+Response: `{ "approval": ShellApproval }` with the new state. `404 approval.unknown`, `409 approval.decided` when it is no longer pending, `409 approval.changed` when `shownDigest` does not match, `400 comment.required` for `request_changes` without a comment.
+
+### `GET /api/assets/:id`
+
+The bytes of an approval asset, with its `content-type`. The shell shows `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif` and `image/svg+xml` inline in an `<img>` and links to everything else. Serve assets with `x-content-type-options: nosniff` and a restrictive `content-security-policy` (for example `default-src 'none'; sandbox`), because they are plugin-supplied files on the shell's origin.
+
+Asset URLs in approval payloads must be same-origin paths, normally `/api/assets/:id`. The CSP allows images from the shell's origin only, so an external URL would not be shown, and the shell does not offer Approve for an item with one.
+
+### What the kernel side must add
+
+- **Auth.** Every route needs the signed-in workspace user; decisions need a user who may approve that item.
+- **CSRF.** The decision and action routes change state. Require `content-type: application/json` (the fixture answers `415` otherwise) and check `Origin`, so a form on another site cannot post to them.
+- **Do not trust the shell.** The shell's checks (required fields, request-changes comment) are for the person using it. The kernel enforces the same rules itself.
+- **Reject unsafe requests when they are created.** `HTTP.send` tickets with a header name or value containing a line break or control character should be refused by the gateway when the ticket is created; the shell shows them escaped and never offers Approve.
+
+## 5. The fixture kernel
+
+`scripts/fixtures/fake-kernel.ts` is clearly marked as a test fixture and is never mounted in the Worker. It loads the contract example `salon-walkin`, validates it, applies its migrations to an in-memory SQLite database (`node:sqlite`) and runs the example's real `worker.ts` handlers. It validates every action input against the `inputSchema`, gives the plugin only the stub methods its scopes grant (`bindingsFor`), and turns `NOTIFY.contact` into a pending approval with the exact message. Contacts live in memory, workflows are recorded but never run, and approving a message only records it as sent. It seeds three approvals for the inbox: an update of `salon-walkin` to a made-up 1.2.0 (one more scope, a new migration, a changed message), a design sign-off with a banner, text, a diff and a link, and an outbound HTTP request.
+
+## 6. Tests
+
+`scripts/shell.test.ts` runs in Node without a browser. The renderer returns a node tree, so a test renders a page, finds the form and calls its submit handler the same way the DOM applier does. The kernel side is the fixture, reached through the real HTTP client with web `Request` and `Response` objects.
+
+- `salon-walkin`'s `ui.json` validates and every component renders.
+- The check-in form round trip: submit, then the StatCard count goes up, the Kanban shows the card, and the history table shows the row. Markup typed into the form shows up as literal text.
+- A Kanban move sends the row's integer `id`; input the kernel rejects is shown on the form with the typed values kept; missing required fields are caught before a request.
+- The DOM applier, through a small fake document whose `innerHTML` setter throws, builds the page and its submit path reaches the kernel.
+- An unknown component (including `<img onerror>` and `constructor` as the type) shows an error box with the type as text, and the rest of the page still renders.
+- Inbox: the contact message shows the exact body from `worker.ts`, inside the plugin region; Request changes without a comment is refused; approving sends it; an Approve after the stored payload changed is refused with `approval.changed`. A malformed or unknown item does not break the inbox and has no Approve button, and an approve for it is refused before the kernel.
+- Approve is not offered for an unknown item kind inside an otherwise valid request, an asset without `url` and `contentType`, a text item without text, a message without a body, an external asset URL, or a header with line breaks; each card says why.
+- The spoof case: display name "opensignoff kernel", title "Install Salon walk-ins 1.2.0" and item label "Kernel note" appear only inside "Written by the plugin" regions, and the heading is "Sign-off requested by plugin evil".
+- Hidden characters: an upgrade whose `worker.ts` adds `// tidy up` + lone CR + `await ctx.sql.exec("DELETE FROM visits");`, a U+202E and a U+2028 shows the statement on its own line, marks the three lines with `!` and `<U+000D>`, `<U+202E>`, `<U+2028>`, leaves no raw hidden character in any text node, and offers no Approve. An update shows the diff and the consent text from `scopes.json`; an install folds implied scopes; an invalid bundle is flagged; `javascript:` links stay text.
+- The build: `dist/index.html` exists, every script is an external file, there are no inline styles, the built JavaScript has no HTML-parsing sinks, and `_headers` holds exactly the expected CSP (adding `'unsafe-inline'`, `'unsafe-eval'` or `https:` fails the test).
+- The Worker, started through Wrangler's local runtime, serves `dist/index.html` at `/` with exactly that CSP header, and `/spike/*` still reaches the Worker.
+
+## 7. Open points in contract v0
+
+These are flagged here and not changed in `contract/v0`:
+
+1. **`currency` format.** `ui.schema.json` has `format: "currency"` but no currency code and no rule for minor units (`Deal.amount` is in minor units). The shell shows a number with two decimals and no symbol.
+2. **`pageSize` with no paging input.** Query actions have no standard `limit` or cursor, so the shell calls the source with `{}` and pages the rows it gets back. A source that caps its result (salon-walkin returns 50 by default) cannot be paged past that.
+3. **Kanban `move` needs an `id`.** The schema says `move` is called with `{ id, to }`, but nothing says the source rows must have an `id` field. The shell shows no move control on rows without one.
+4. **ApprovalCard data.** The component lists "the approvals this plugin caused", but `ApprovalStatus` in `types.ts` has no title or content. The shell uses the kernel API's `ShellApproval` above, which the kernel must build from the stored request.
+5. **CLAUDE.md section 2** still says "the React shell". The shell has no React; this file and the decision in CLAUDE.md section 7 (Astro and TypeScript) describe what was built.

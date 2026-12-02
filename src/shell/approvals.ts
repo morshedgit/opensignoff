@@ -1,0 +1,688 @@
+// The approval inbox. Each item shows what will actually happen if it is
+// approved (CLAUDE.md risk 3, approval fatigue): the exact message and its
+// recipient, the exact HTTP request, the plugin's own items, or for an
+// install or update the full file diff and the permission changes. There is
+// no AI-written summary anywhere in this view.
+//
+// Kernel text and plugin text are kept apart. The card heading and the
+// metadata are written by the shell from facts the kernel holds (plugin id,
+// scope, kind). Every string the plugin wrote (titles, labels, display name,
+// message text, request, purpose) sits inside a region labelled "Written by
+// the plugin", so it cannot pass as kernel text.
+//
+// Hidden characters (lone CR, U+2028, bidi controls, zero-width and other
+// control or format characters) are shown as <U+XXXX> markers everywhere.
+//
+// For installs and updates the shell computes the diff and the permission
+// changes itself from the two bundles, with the contract's own validator, and
+// takes every consent text from its own copy of contract/v0/scopes.json.
+// Nothing about permissions is taken from the approval payload's wording.
+//
+// Approve is offered only when `approvalProblems` finds nothing: every part
+// of the payload has a known shape and was shown in full.
+import { CORE_EVENTS, SCOPES, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import type { ApprovalPayload, BundleFiles, Decision, KernelClient, ShellApproval, ShellApprovalItem } from "./client.ts";
+import { errorBox, errorMessage, stateLabel } from "./common.ts";
+import { diffLines, hunks, splitLines } from "./diff.ts";
+import { payloadDigest } from "./digest.ts";
+import { formatValue } from "./format.ts";
+import type { FormatOptions } from "./format.ts";
+import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
+import { hiddenChars, reveal } from "./visible.ts";
+
+export type InboxFilter = "pending" | "all";
+
+export type InboxOptions = {
+  client: KernelClient;
+  onChange: () => void;
+  format?: FormatOptions;
+};
+
+const SCOPE_BY_NAME = new Map(SCOPES.map((s) => [s.name, s]));
+const DECISIONS = new Set<string>(["approve", "reject", "request_changes"]);
+const PLUGIN_NAME = /^[a-z][a-z0-9-]{1,39}$/;
+const METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const IMAGE = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
+
+export class ApprovalInbox {
+  readonly #opts: InboxOptions;
+  readonly #errors = new Map<string, { message: string; comment: string }>();
+  // Items the shell could not show in full. They can be rejected, never
+  // approved from here.
+  readonly #noApprove = new Set<string>();
+  // Digest of the payload as shown, sent with the decision.
+  readonly #shown = new Map<string, string>();
+
+  constructor(opts: InboxOptions) {
+    this.#opts = opts;
+  }
+
+  async render(filter: InboxFilter = "pending"): Promise<VNode> {
+    let approvals: ShellApproval[];
+    try {
+      approvals = await this.#opts.client.listApprovals({ state: filter === "pending" ? "pending" : "all" });
+    } catch (err) {
+      return h("section", { class: "inbox" }, h("h1", {}, "Approvals"), errorBox("Could not load the approval queue.", [errorMessage(err)]));
+    }
+    await Promise.all(
+      approvals.map(async (a) => {
+        if (typeof a?.approvalId !== "string") return;
+        try {
+          this.#shown.set(a.approvalId, await payloadDigest(a.payload));
+        } catch {
+          this.#shown.delete(a.approvalId);
+        }
+      }),
+    );
+    const switcher = h(
+      "nav",
+      { class: "tabs", "aria-label": "Filter" },
+      h("a", { href: "#/approvals", class: filter === "pending" ? "tab active" : "tab", "aria-current": filter === "pending" ? "page" : null }, "Waiting"),
+      h("a", { href: "#/approvals/all", class: filter === "all" ? "tab active" : "tab", "aria-current": filter === "all" ? "page" : null }, "All"),
+    );
+    return h(
+      "section",
+      { class: "inbox" },
+      h("h1", {}, "Approvals"),
+      h("p", { class: "muted" }, "Each item shows exactly what will happen if you approve it. Text in dashed boxes marked \"Written by the plugin\" comes from the plugin, not from opensignoff."),
+      switcher,
+      approvals.length ? approvals.map((a) => this.#safeCard(a)) : h("p", { class: "muted" }, filter === "pending" ? "Nothing is waiting for you." : "No approvals yet."),
+    );
+  }
+
+  // One malformed approval must not take down the inbox. It is shown as an
+  // error with Reject only.
+  #safeCard(a: ShellApproval): VNode {
+    try {
+      return this.#card(a);
+    } catch (err) {
+      const id = typeof a?.approvalId === "string" ? a.approvalId : null;
+      if (id) this.#noApprove.add(id);
+      return h(
+        "article",
+        { class: "card approval", id: id ? `approval-${id}` : null },
+        errorBox("This approval cannot be shown, so it cannot be approved here.", [errorMessage(err)]),
+        id && a.state === "pending" ? this.#decisionForm(a, false) : null,
+      );
+    }
+  }
+
+  #card(a: ShellApproval): VNode {
+    const fmt = (s: string) => formatValue(s, "datetime", this.#opts.format);
+    const problems = approvalProblems(a);
+    const hidden = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
+    const meta = h(
+      "dl",
+      { class: "meta" },
+      h("dt", {}, "Plugin"),
+      h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`),
+      h("dt", {}, "Permission used"),
+      h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing or updating a plugin)"),
+      h("dt", {}, "Requested"),
+      h("dd", {}, h("time", { datetime: a.createdAt }, fmt(a.createdAt))),
+      a.decidedAt ? [h("dt", {}, "Decided"), h("dd", {}, h("time", { datetime: a.decidedAt }, fmt(a.decidedAt)), a.decidedBy ? ` by ${a.decidedBy.userId}` : "")] : null,
+      a.comment ? [h("dt", {}, "Approver's comment"), h("dd", {}, h("pre", { class: "quote" }, reveal(a.comment)))] : null,
+    );
+    return h(
+      "article",
+      { class: "card approval", id: `approval-${a.approvalId}` },
+      h("header", {}, h("span", { class: `badge state-${a.state}` }, stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+      meta,
+      byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
+      hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
+      payloadView(a.payload),
+      a.state === "pending" && problems.length ? errorBox("Approve is not offered because:", problems) : null,
+      a.state === "pending" ? this.#decisionForm(a, problems.length === 0) : null,
+    );
+  }
+
+  #decisionForm(a: ShellApproval, approvable: boolean): VNode {
+    if (approvable) this.#noApprove.delete(a.approvalId);
+    else this.#noApprove.add(a.approvalId);
+    const err = this.#errors.get(a.approvalId);
+    const consent = approvable && (a.payload.kind === "plugin_install" || a.payload.kind === "plugin_upgrade") ? bundleConsentCount(a.payload) : 0;
+    const approveLabel = consent > 0 ? `Approve and grant ${consent} new permission${consent === 1 ? "" : "s"}` : "Approve";
+    return hOn(
+      "form",
+      { class: "decision", id: `decide-${a.approvalId}` },
+      { submit: (v) => this.decide(a.approvalId, v) },
+      h("label", { for: `comment-${a.approvalId}` }, "Comment (required for Request changes)"),
+      h("textarea", { id: `comment-${a.approvalId}`, name: "comment", rows: 2 }, err?.comment ?? ""),
+      err ? h("div", { class: "notice error", role: "alert" }, err.message) : null,
+      h(
+        "div",
+        { class: "buttons" },
+        approvable ? h("button", { type: "submit", name: "decision", value: "approve", class: "primary" }, approveLabel) : null,
+        h("button", { type: "submit", name: "decision", value: "request_changes" }, "Request changes"),
+        h("button", { type: "submit", name: "decision", value: "reject", class: "danger" }, "Reject"),
+      ),
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  async decide(approvalId: string, values: FormValues): Promise<void> {
+    const decision = String(values.decision ?? "");
+    const comment = typeof values.comment === "string" ? values.comment : "";
+    const shown = this.#shown.get(approvalId);
+    if (!DECISIONS.has(decision)) {
+      this.#errors.set(approvalId, { message: "Choose Approve, Request changes or Reject.", comment });
+    } else if (decision === "approve" && (this.#noApprove.has(approvalId) || !shown)) {
+      this.#errors.set(approvalId, { message: "This item cannot be shown in full, so it cannot be approved here.", comment });
+    } else if (decision === "request_changes" && comment.trim() === "") {
+      this.#errors.set(approvalId, { message: "Say what should change before requesting changes.", comment });
+    } else {
+      try {
+        await this.#opts.client.decide(approvalId, decision as Decision, comment.trim() === "" ? undefined : comment, shown);
+        this.#errors.delete(approvalId);
+      } catch (err) {
+        this.#errors.set(approvalId, { message: errorMessage(err), comment });
+      }
+    }
+    this.#opts.onChange();
+  }
+}
+
+// ------------------------------------------------------------------ framing
+
+// A region for text the plugin wrote. Styled apart (dashed border, tag) so
+// it cannot pass as kernel text.
+export function byPlugin(what: string, ...content: Child[]): VNode {
+  return h("div", { class: "plugin-text" }, h("small", { class: "plugin-tag" }, `Written by the plugin: ${what}`), content);
+}
+
+// Plugin text in a <pre>, hidden characters shown as markers.
+function pre(s: string, cls = "message"): VNode {
+  return h("pre", { class: cls }, reveal(s));
+}
+
+// The card heading, written by the shell from kernel facts only: the kind of
+// request, the plugin id and, for HTTP, the method and host it goes to.
+export function headline(a: ShellApproval): string {
+  const p = a.payload;
+  const who = `plugin ${reveal(String(a.plugin?.name), { newlines: false })}`;
+  switch (p?.kind) {
+    case "contact_message":
+      return `${p.message?.channel === "sms" ? "Text message" : "Email"} to a contact, requested by ${who}`;
+    case "http_send":
+      return `${METHODS.has(p.request?.method) ? p.request.method : "HTTP"} request to ${hostOf(String(p.request?.url))}, requested by ${who}`;
+    case "request":
+      return `Sign-off requested by ${who}`;
+    case "plugin_install":
+      return `Install ${who} version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}`;
+    case "plugin_upgrade":
+      return `Update ${who} from version ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })} to ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}`;
+    default:
+      return `Unknown request from ${who}`;
+  }
+}
+
+// ------------------------------------------------------------------ shape checks
+
+const isStr = (v: unknown): v is string => typeof v === "string";
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const optStr = (v: unknown) => v === undefined || isStr(v);
+const strOrNull = (v: unknown) => v === null || isStr(v);
+
+// Why Approve cannot be offered. Empty means every part of the approval has
+// a known shape and is shown in full.
+export function approvalProblems(a: ShellApproval): string[] {
+  const out: string[] = [];
+  if (!isObj(a.plugin) || !isStr(a.plugin.name) || !PLUGIN_NAME.test(a.plugin.name) || !isStr(a.plugin.version) || !isStr(a.plugin.displayName)) {
+    out.push("The plugin's id, version or name is missing or not valid.");
+  }
+  out.push(...payloadProblems(a.payload));
+  // Bundles report hidden characters per line in payloadProblems.
+  if (isObj(a.payload) && a.payload.kind !== "plugin_install" && a.payload.kind !== "plugin_upgrade") {
+    const hidden = allStrings(a.payload).flatMap((s) => hiddenChars(s));
+    if (hidden.length) out.push(`The plugin's text contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}). They can hide text or reorder what is displayed.`);
+  }
+  return out;
+}
+
+export function payloadProblems(p: ApprovalPayload): string[] {
+  if (!isObj(p)) return ["The request is missing."];
+  switch (p.kind) {
+    case "contact_message": {
+      const m = p.message as unknown;
+      const r = p.recipient as unknown;
+      const out: string[] = [];
+      if (!isObj(m) || !isStr(m.body) || !isStr(m.contactId) || (m.channel !== "sms" && m.channel !== "email") || !optStr(m.subject)) out.push("The message is incomplete: it needs a contact, a channel and a body.");
+      if (!isObj(r) || !isStr(r.contactId) || !strOrNull(r.name) || !strOrNull(r.email) || !strOrNull(r.phone)) out.push("The recipient is missing.");
+      else if (isObj(m) && (m.channel === "sms" ? !r.phone : !r.email)) out.push(`The contact has no ${m.channel === "sms" ? "phone number" : "email address"} on file.`);
+      return out;
+    }
+    case "http_send": {
+      const q = p.request as unknown;
+      if (!isObj(q)) return ["The HTTP request is missing."];
+      const out: string[] = [];
+      if (!isStr(q.url) || !isHttpUrl(q.url)) out.push("The request URL is missing or is not an http(s) URL.");
+      if (!isStr(q.method) || !METHODS.has(q.method)) out.push("The request method is missing or not one of POST, PUT, PATCH, DELETE.");
+      if (!isStr(q.purpose)) out.push("The plugin's stated reason is missing.");
+      if (!optStr(q.body) || !optStr(q.credential)) out.push("The request body or key name is not text.");
+      if (q.headers !== undefined) {
+        if (!isObj(q.headers) || !Object.values(q.headers).every(isStr)) out.push("The request headers are not text.");
+        else if (Object.entries(q.headers).some(([k, v]) => hiddenChars(k, { newlines: false }).length || hiddenChars(v as string, { newlines: false }).length)) out.push("A request header contains line breaks or hidden characters.");
+      }
+      return out;
+    }
+    case "request": {
+      if (!isStr(p.title)) return ["The request has no title."];
+      if (!Array.isArray(p.items)) return ["The request has no list of items."];
+      return p.items.flatMap((item, i) => itemProblems(item).map((m) => `Item ${i + 1}: ${m}`));
+    }
+    case "plugin_install":
+    case "plugin_upgrade": {
+      if (!isBundle(p.next) || (p.kind === "plugin_upgrade" && !isBundle(p.installed))) return ["The plugin files are missing."];
+      const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
+      const out: string[] = [];
+      if (!c.report.ok) out.push("The bundle does not pass the contract validator.");
+      const hidden = hiddenLines(p.next);
+      if (hidden.length) out.push(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters (marked with ! in the diff).`);
+      return out;
+    }
+    default:
+      return [`Unknown kind of request: ${reveal(String((p as { kind?: unknown }).kind), { newlines: false })}.`];
+  }
+}
+
+function itemProblems(item: unknown): string[] {
+  if (!isObj(item)) return ["not an item."];
+  if (!isStr(item.label)) return ["it has no label."];
+  switch (item.kind) {
+    case "text":
+      return isStr(item.text) ? [] : ["the text is missing."];
+    case "link":
+      return isStr(item.url) ? [] : ["the link is missing."];
+    case "diff":
+      return isStr(item.before) && isStr(item.after) ? [] : ["the before or after text is missing."];
+    case "asset":
+      if (!isStr(item.assetId) || !isStr(item.url) || !isStr(item.contentType)) return ["the file's address or type is missing."];
+      if (!/^\/(?![/\\])/.test(item.url)) return ["the file is not served by opensignoff, so it cannot be shown."];
+      return [];
+    default:
+      return [`unknown kind of item: ${reveal(String(item.kind), { newlines: false })}.`];
+  }
+}
+
+function isBundle(v: unknown): v is BundleFiles {
+  return isObj(v) && Object.values(v).every(isStr);
+}
+
+function isHttpUrl(s: string): boolean {
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+// Lines of a bundle that contain hidden characters, as "path line N: <U+...>".
+export function hiddenLines(files: BundleFiles): string[] {
+  const out: string[] = [];
+  for (const path of Object.keys(files).sort()) {
+    splitLines(files[path]).forEach((line, i) => {
+      const found = hiddenChars(line, { newlines: false });
+      if (found.length) out.push(`${path} line ${i + 1}: ${[...new Set(found)].join(" ")}`);
+    });
+  }
+  return out;
+}
+
+// Every string inside a JSON value, keys included.
+function allStrings(v: unknown): string[] {
+  if (typeof v === "string") return [v];
+  if (Array.isArray(v)) return v.flatMap(allStrings);
+  if (isObj(v)) return Object.entries(v).flatMap(([k, x]) => [k, ...allStrings(x)]);
+  return [];
+}
+
+// Kept for callers that only need yes or no.
+export function canApprove(p: ApprovalPayload): boolean {
+  return payloadProblems(p).length === 0;
+}
+
+// ------------------------------------------------------------------ payloads
+
+export function payloadView(p: ApprovalPayload): VNode {
+  switch (p?.kind) {
+    case "contact_message":
+      return contactMessageView(p);
+    case "http_send":
+      return httpSendView(p.request);
+    case "request":
+      return h(
+        "div",
+        { class: "payload" },
+        byPlugin("the title, labels and contents below", h("h3", { class: "plugin-title" }, reveal(String(p.title))), (Array.isArray(p.items) ? p.items : []).map(itemView)),
+      );
+    case "plugin_install":
+      return bundleView(null, p.next);
+    case "plugin_upgrade":
+      return bundleView(p.installed, p.next);
+    default:
+      return errorBox("Unknown approval type. It cannot be shown.", [reveal(String((p as { kind?: unknown })?.kind))]);
+  }
+}
+
+function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode {
+  const r = p.recipient ?? { name: null, phone: null, email: null };
+  const to = p.message.channel === "sms" ? r.phone : r.email;
+  return h(
+    "div",
+    { class: "payload" },
+    h("p", {}, "If you approve, opensignoff sends this exact message:"),
+    h(
+      "dl",
+      { class: "meta" },
+      h("dt", {}, "Channel"),
+      h("dd", {}, p.message.channel === "sms" ? "Text message (SMS)" : "Email"),
+      h("dt", {}, "To (from your contacts)"),
+      h("dd", {}, `${r.name === null ? "(no name)" : reveal(r.name)}, ${to ? reveal(to) : "(no " + (p.message.channel === "sms" ? "phone number" : "email address") + " on file)"}`),
+    ),
+    byPlugin(
+      "the message",
+      p.message.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(p.message.subject))) : null,
+      isStr(p.message.body) ? pre(p.message.body) : h("p", { class: "notice error" }, "The message has no body."),
+    ),
+  );
+}
+
+function httpSendView(req: Extract<ApprovalPayload, { kind: "http_send" }>["request"]): VNode {
+  const headers = isObj(req.headers) ? Object.entries(req.headers) : [];
+  // Header names and values are one line each: line breaks are shown as
+  // markers so a value cannot draw a fake body.
+  const one = (s: unknown) => reveal(String(s), { newlines: false });
+  return h(
+    "div",
+    { class: "payload" },
+    h("p", {}, "If you approve, the kernel sends this exact request:"),
+    byPlugin(
+      "the request",
+      h(
+        "dl",
+        { class: "meta" },
+        h("dt", {}, "Method"),
+        h("dd", {}, h("code", {}, one(req.method))),
+        h("dt", {}, "URL"),
+        h("dd", {}, h("code", {}, one(req.url))),
+        headers.length ? [h("dt", {}, "Headers"), h("dd", {}, h("dl", { class: "headers" }, headers.map(([k, v]) => [h("dt", {}, h("code", {}, one(k))), h("dd", {}, h("code", {}, one(v)))])))] : null,
+      ),
+      req.body !== undefined ? [h("p", {}, h("strong", {}, "Body")), pre(String(req.body))] : h("p", { class: "muted" }, "No body."),
+      h("p", {}, h("strong", {}, "Stated reason: "), reveal(String(req.purpose))),
+    ),
+    req.credential ? h("p", {}, `The kernel adds your connected key "${one(req.credential)}" to this request. The plugin never sees it.`) : null,
+  );
+}
+
+function itemView(item: ShellApprovalItem): VNode {
+  const label = h("figcaption", {}, reveal(String(item?.label)));
+  switch (item?.kind) {
+    case "text":
+      return h("figure", { class: "item" }, label, pre(String(item.text ?? "")));
+    case "link":
+      return h("figure", { class: "item" }, label, linkOrText(String(item.url)));
+    case "diff":
+      return h("figure", { class: "item" }, label, diffView(String(item.before ?? ""), String(item.after ?? "")));
+    case "asset": {
+      const shown = isStr(item.url) && /^\/(?![/\\])/.test(item.url);
+      const isImage = shown && isStr(item.contentType) && IMAGE.test(item.contentType);
+      return h(
+        "figure",
+        { class: "item" },
+        label,
+        isImage ? h("img", { src: item.url, alt: reveal(String(item.label)), class: "asset", referrerpolicy: "no-referrer" }) : null,
+        shown
+          ? h("p", {}, h("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, `Open the full file (${reveal(String(item.contentType))})`))
+          : errorBox("This file is not served by opensignoff, so it is not shown.", [reveal(String(item.url))]),
+      );
+    }
+    default:
+      return errorBox("Unknown item type.", [reveal(String((item as { kind?: unknown })?.kind))]);
+  }
+}
+
+// http(s) links are links; anything else is shown as text only.
+function linkOrText(url: string): VNode {
+  const shown = reveal(url, { newlines: false });
+  return isHttpUrl(url) && shown === url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url) : h("code", {}, shown);
+}
+
+// Lines with hidden characters are marked "!" and their characters shown as
+// <U+XXXX> markers. A lone CR or U+2028 ends a line here, as it does for the
+// TypeScript compiler, and is shown as a marker at the end of that line.
+export function diffView(before: string, after: string): VNode {
+  const lines = diffLines(before, after);
+  if (!lines.some((l) => l.op !== "same")) return h("p", { class: "muted" }, "No change.");
+  const flagged = lines.some((l) => hiddenChars(l.text, { newlines: false }).length);
+  const line = (l: { op: string; text: string }) => {
+    const flag = hiddenChars(l.text, { newlines: false }).length > 0;
+    const body = `${l.op === "add" ? "+" : l.op === "del" ? "-" : " "}${flag ? "!" : " "} ${reveal(l.text, { newlines: false })}\n`;
+    const cls = flag ? "flag" : null;
+    return l.op === "add" ? h("ins", { class: cls }, body) : l.op === "del" ? h("del", { class: cls }, body) : h("span", { class: cls }, body);
+  };
+  return h(
+    "div",
+    {},
+    flagged ? h("div", { class: "notice error", role: "alert" }, "Lines marked ! contain hidden characters (shown as <U+XXXX>). They can hide code or change the order in which text is displayed.") : null,
+    h(
+      "pre",
+      { class: "diff" },
+      hunks(lines).map((hunk) => (hunk.kind === "skip" ? h("span", { class: "skip" }, `... ${hunk.count} unchanged line${hunk.count === 1 ? "" : "s"} ...\n`) : hunk.lines.map(line))),
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ install and update
+
+export type BundleChanges = {
+  report: UpgradeReport | ReturnType<typeof validateBundle>;
+  manifest: Manifest | undefined;
+  before: Manifest | undefined;
+  addedScopes: string[];
+  removedScopes: string[];
+  addedHosts: string[];
+  addedCredentials: string[];
+  changedCredentials: string[];
+  addedSubscriptions: string[];
+  needsConsent: boolean;
+};
+
+// Everything the consent part of the view shows, computed from the bundles.
+export function bundleChanges(installed: BundleFiles | null, next: BundleFiles): BundleChanges {
+  const manifest = manifestOf(next);
+  const before = installed ? manifestOf(installed) : undefined;
+  if (installed) {
+    const report = validateUpgrade(installed, next);
+    return { report, manifest, before, ...pick(report) };
+  }
+  const report = validateBundle(next);
+  const addedScopes = effectiveScopes(manifest?.scopes ?? []);
+  return {
+    report,
+    manifest,
+    before,
+    addedScopes,
+    removedScopes: [],
+    addedHosts: manifest?.http?.allowedHosts ?? [],
+    addedCredentials: (manifest?.http?.credentials ?? []).map((c) => c.name),
+    changedCredentials: [],
+    addedSubscriptions: manifest?.events?.subscribes ?? [],
+    needsConsent: true,
+  };
+}
+
+function pick(r: UpgradeReport) {
+  const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent };
+}
+
+// New permissions, websites, keys (new or sent somewhere new) and event
+// subscriptions: everything the owner consents to again.
+function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
+  const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
+  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length;
+}
+
+// Write scopes imply their read scope; the consent screen shows one line
+// for the pair (docs/contract.md section 4).
+export function consentLines(scopes: readonly string[]): string[] {
+  const implied = new Set(scopes.flatMap((s) => SCOPE_BY_NAME.get(s)?.implies ?? []));
+  return scopes.filter((s) => !implied.has(s));
+}
+
+export function bundleView(installed: BundleFiles | null, next: BundleFiles): VNode {
+  const c = bundleChanges(installed, next);
+  const m = c.manifest;
+  const sections: VNode[] = [];
+
+  if (!c.report.ok) {
+    sections.push(errorBox("This bundle does not pass the contract validator.", c.report.errors.map((e) => reveal(`${e.code} ${e.file}${e.path ? " " + e.path : ""}: ${e.message}`))));
+  }
+  const hidden = hiddenLines(next);
+  if (hidden.length) {
+    sections.push(errorBox(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters. They can hide code or reorder what is displayed.`, hidden));
+  }
+  if (m) {
+    sections.push(
+      h(
+        "dl",
+        { class: "meta" },
+        h("dt", {}, "Plugin id in the bundle"),
+        h("dd", {}, h("code", {}, reveal(String(m.name))), ` ${reveal(c.before ? `${c.before.version} to ${m.version}` : String(m.version))}`),
+      ),
+      byPlugin(
+        "name, description and author from manifest.json",
+        h(
+          "dl",
+          { class: "meta" },
+          h("dt", {}, "Name"),
+          h("dd", {}, reveal(String((m as { displayName?: unknown }).displayName ?? ""))),
+          h("dt", {}, "Description"),
+          h("dd", {}, reveal(String((m as { description?: unknown }).description ?? ""))),
+          h("dt", {}, "Author"),
+          h("dd", {}, reveal(String((m as { author?: { name?: unknown } }).author?.name ?? ""))),
+        ),
+      ),
+    );
+  }
+
+  // Permissions. Consent text comes from contract/v0/scopes.json.
+  const newLines = consentLines(c.addedScopes);
+  sections.push(
+    h(
+      "section",
+      { class: "consent" },
+      h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
+      newLines.length ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m))) : h("p", { class: "muted" }, "No new permissions."),
+      c.removedScopes.length ? [h("h4", {}, "Permissions it gives up"), h("ul", {}, c.removedScopes.map((s) => h("li", {}, h("code", {}, s), " ", SCOPE_BY_NAME.get(s)?.title ?? "")))] : null,
+      installed && m
+        ? h(
+            "details",
+            {},
+            h("summary", {}, "All permissions after this update"),
+            h("ul", { class: "scopes" }, consentLines(effectiveScopes(m.scopes)).map((s) => scopeItem(s, m))),
+          )
+        : null,
+    ),
+  );
+
+  // Websites, keys and events.
+  if (m?.http || c.addedSubscriptions.length || installed) {
+    const hosts = m?.http?.allowedHosts ?? [];
+    const creds = (m?.http?.credentials ?? []) as { name: string; description?: string; hosts: string[] }[];
+    sections.push(
+      h(
+        "section",
+        { class: "consent" },
+        hosts.length ? [h("h3", {}, "Websites it can reach"), h("ul", {}, hosts.map((host) => h("li", {}, h("code", {}, host), c.addedHosts.includes(host) && installed ? h("span", { class: "badge state-pending" }, " new") : null)))] : null,
+        creds.length
+          ? [
+              h("h3", {}, "Keys you connect"),
+              h(
+                "ul",
+                {},
+                creds.map((cr) =>
+                  h(
+                    "li",
+                    {},
+                    h("code", {}, cr.name),
+                    ` sent to ${cr.hosts.join(", ")}. `,
+                    byPlugin("what this key is for", reveal(String(cr.description ?? ""))),
+                    installed && c.addedCredentials.includes(cr.name) ? h("span", { class: "badge state-pending" }, " new") : null,
+                    c.changedCredentials.includes(cr.name) ? h("span", { class: "badge state-rejected" }, " now sent to a new website") : null,
+                  ),
+                ),
+              ),
+            ]
+          : null,
+        c.addedSubscriptions.length
+          ? [h("h3", {}, "Events it will newly receive"), h("ul", {}, c.addedSubscriptions.map((t) => h("li", {}, h("code", {}, t), " ", CORE_EVENTS.find((e) => e.type === t)?.description ?? "Event from another plugin; it can carry anything that plugin holds.")))]
+          : null,
+      ),
+    );
+  }
+
+  // Workflows: the real steps.
+  if (m?.workflows?.length) {
+    sections.push(
+      h(
+        "section",
+        {},
+        h("h3", {}, "Follow-up workflows"),
+        h("ul", {}, m.workflows.map((w) => h("li", {}, h("code", {}, w.name), ": ", w.steps.map((s) => ("sleep" in s ? `wait ${s.sleep}` : `run ${s.call}`)).join(", then ")))),
+      ),
+    );
+  }
+
+  // Files: the full diff.
+  const paths = [...new Set([...Object.keys(installed ?? {}), ...Object.keys(next)])].sort();
+  sections.push(
+    h(
+      "section",
+      { class: "files" },
+      h("h3", {}, "Files"),
+      paths.map((path) => {
+        const a = installed?.[path];
+        const b = next[path];
+        const status = a === undefined ? "added" : b === undefined ? "removed" : a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n") ? "unchanged" : "changed";
+        return h("details", { open: status !== "unchanged" }, h("summary", {}, h("code", {}, path), ` (${status})`), status === "unchanged" ? h("p", { class: "muted" }, "No change.") : diffView(a ?? "", b ?? ""));
+      }),
+    ),
+  );
+
+  return h("div", { class: "payload bundle" }, sections);
+}
+
+function scopeItem(name: string, m: Manifest | undefined): VNode {
+  const scope = SCOPE_BY_NAME.get(name);
+  if (!scope) return h("li", {}, h("code", {}, name), " Unknown permission. The validator rejects this bundle.");
+  const http = name.startsWith("http.") && m?.http ? ` Websites: ${m.http.allowedHosts.join(", ")}.` : "";
+  return h(
+    "li",
+    { class: "scope" },
+    h("strong", {}, scope.title),
+    " ",
+    h("code", {}, scope.name),
+    scope.requiresApproval ? h("span", { class: "badge" }, " each use waits for your approval") : null,
+    h("p", { class: "consent-text" }, scope.consent),
+    http ? h("p", { class: "muted" }, http) : null,
+  );
+}
+
+function manifestOf(files: BundleFiles): Manifest | undefined {
+  try {
+    const m = JSON.parse(files["manifest.json"] ?? "");
+    return m && typeof m === "object" ? (m as Manifest) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "an address that is not valid";
+  }
+}

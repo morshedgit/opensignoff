@@ -1,0 +1,40 @@
+// TEST FIXTURE. NOT THE KERNEL.
+//
+// Serves the built shell (dist/) and the fake kernel API on 127.0.0.1 so a
+// person can look at the shell in a browser before the real kernel routes
+// exist. Run with `npm run shell:fake`, then open the printed URL.
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createFakeKernel } from "./fake-kernel.ts";
+
+const dist = new URL("../../dist/", import.meta.url);
+const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
+const kernel = await createFakeKernel();
+const port = Number(process.argv[2] ?? 8790);
+
+createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
+  if (url.pathname.startsWith("/api/")) {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const body = chunks.length ? Buffer.concat(chunks) : undefined;
+    const r = await kernel.handle(new Request(url, { method: req.method, headers: req.headers as Record<string, string>, body }));
+    res.writeHead(r.status, Object.fromEntries(r.headers));
+    res.end(Buffer.from(await r.arrayBuffer()));
+    return;
+  }
+  const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+  const file = new URL(rel, dist);
+  if (!fileURLToPath(file).startsWith(fileURLToPath(dist)) || rel.includes("..")) {
+    res.writeHead(404).end();
+    return;
+  }
+  try {
+    const data = await readFile(file);
+    res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream" }).end(data);
+  } catch {
+    res.writeHead(404).end("not found");
+  }
+}).listen(port, "127.0.0.1", () => console.log(`fake kernel and shell: http://127.0.0.1:${port}/`));

@@ -1,0 +1,31 @@
+---
+// The admin shell is one static page. Plugin pages are rendered in the
+// browser from each plugin's ui.json (see src/shell/), because plugins are
+// installed at run time and cannot be prerendered.
+import "../styles/shell.css";
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>opensignoff admin</title>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="#/">opensignoff</a>
+      <nav aria-label="Main">
+        <a href="#/">Plugins</a>
+        <a href="#/approvals">Approvals</a>
+      </nav>
+    </header>
+    <main id="app" aria-live="polite">
+      <p class="muted">Loading...</p>
+    </main>
+    <noscript><p>The admin shell needs JavaScript.</p></noscript>
+    <script>
+      import "../shell/app.ts";
+    </script>
+  </body>
+</html>
