@@ -1,6 +1,6 @@
 // The minimal approval queue the loader's gates need (issue #3). Issue #4
 // builds the full queue (Workflows waits, expiry, "changes requested",
-// notifications, the approver UI) on top of this interface. docs/loader.md
+// notifications, the approver UI) by extending this interface. docs/loader.md
 // describes it.
 //
 // Storage: one SQLite Durable Object for the workspace ("workspace"). A
@@ -147,7 +147,7 @@ export const isKernelScope = (scope: string) => scope.startsWith("kernel.");
 export const approvalQueue = (env: KernelEnv) => env.APPROVAL_QUEUE.getByName("workspace") as unknown as Remote<ApprovalQueue>;
 
 // What approving each kind of ticket does. A scope with requiresApproval
-// and no entry here fails closed: the ticket is approved but nothing runs,
+// and no entry here performs nothing: the ticket is approved but nothing runs,
 // and the result says so. scripts/loader.test.ts checks every gated scope.
 type Performer = (env: KernelEnv, a: Approval) => Promise<unknown>;
 

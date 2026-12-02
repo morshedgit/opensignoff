@@ -66,7 +66,7 @@ export function checkRequest(plugin: string, http: HttpConfig | null, req: Gatew
 // Test-only: route a hostname to a local server. Applied after every check
 // above, so the allowlist decision is made on the plugin's own URL. Ignored
 // unless SPIKE_ROUTES is "1".
-function testOrigin(env: KernelEnv, host: string): string | null {
+export function testOrigin(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_HTTP_ORIGINS">, host: string): string | null {
   if (!testMode(env) || !env.TEST_HTTP_ORIGINS) return null;
   const map = JSON.parse(env.TEST_HTTP_ORIGINS) as Record<string, string>;
   return Object.hasOwn(map, host) ? map[host] : null;

@@ -10,13 +10,14 @@ The kernel side of contract v0 (`docs/contract.md`): it takes a bundle, validate
 | `worker/kernel/gateway.ts` | The HTTP gateway behind the `HTTP` stub. |
 | `worker/kernel/approvals.ts` | `ApprovalQueue` (the minimal queue) and `decideApproval` (decide once, then perform). |
 | `worker/kernel/fake-core.ts` | **Fake, tests only.** Records CRM, events, workflow and notify calls. |
-| `worker/kernel/test-routes.ts` | Test-only HTTP routes under `/test`. |
+| `worker/kernel/install.ts` | `requestInstall` and `requestUpgrade`: validate, then create the ticket. |
+| `worker/kernel/test-routes.ts` | Test-only HTTP routes under `/test`, thin callers of the functions above. |
 | `worker/kernel/compile.ts` | `createWorker` from `@cloudflare/worker-bundler`, shared with the spike routes. |
 
 ## Install path
 
-1. **Validate.** `POST /test/plugins/install` runs `validateBundle` from `contract/v0/validate.ts` inside the kernel Worker. Wrangler's bundler handles the validator's `.ts` imports and its JSON imports with `with { type: "json" }`; a bundle with `schema.sql` comes back `422` with `bundle.schema-sql` (test: "the contract validator runs inside the kernel Worker").
-2. **Ticket.** A valid bundle becomes a `kernel.install` ticket holding the whole bundle and the items the approver sees: the consent text of every effective scope, the allowed hosts, and every file in full. Nothing is compiled, loaded or migrated yet, and the supervisor is not written to.
+1. **Validate.** `requestInstall` (called by `POST /test/plugins/install`) runs `validateBundle` from `contract/v0/validate.ts` inside the kernel Worker. Wrangler's bundler handles the validator's `.ts` imports and its JSON imports with `with { type: "json" }`; a bundle with `schema.sql` comes back `422` with `bundle.schema-sql` (test: "the contract validator runs inside the kernel Worker").
+2. **Ticket.** A valid bundle becomes a `kernel.install` ticket. `request.bundle` holds every file in full, and `request.items` holds the consent text of every effective scope and the allowed hosts. The approver UI (issue #4) shows the files from `request.bundle`; they are not copied into the items, so a ticket holds one copy of the bundle (the Durable Object row limit is 2 MB; a bundle is at most 1 MiB). Nothing is compiled, loaded or migrated yet, and the supervisor is not written to.
 3. **Approve.** `decideApproval` moves the ticket from `pending` to `approved` once and calls `PluginSupervisor.install(bundle, { mode: "install", consent: true })`. Rejecting it does nothing else.
 4. **Compile and load.** The supervisor compiles `worker.ts` with `createWorker` and loads it through `LOADER.get("plugin:<name>:<bundle hash>", ...)` with:
    - `modules`: the compiled module plus `_os_host.js` (the wrapper), with `mainModule: "_os_host.js"`;
@@ -33,8 +34,8 @@ The wrapper runs inside the plugin's isolate, so it is not a guard. Every check 
 
 ## Upgrade path
 
-1. `POST /test/plugins/<name>/upgrade` runs `validateUpgrade(installed, next)`. Errors (for example `upgrade.migration-changed`) come back `422` with no ticket.
-2. A valid upgrade becomes a `kernel.upgrade` ticket with the report (`addedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `needsConsent`), the hash of the installed bundle it was made against, and the full files. The old code keeps running.
+1. `requestUpgrade` (called by `POST /test/plugins/<name>/upgrade`) runs `validateUpgrade(installed, next)`. Errors (for example `upgrade.migration-changed`) come back `422` with no ticket.
+2. A valid upgrade becomes a `kernel.upgrade` ticket with the report (`addedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `needsConsent`), the hash of the installed bundle it was made against, and the new bundle. The approver UI can build the real diff from it and the installed bundle. The old code keeps running.
 3. Approving it calls `install(bundle, { mode: "upgrade", consent: true, fromHash })`. The supervisor re-runs `validateUpgrade` against what is installed now, refuses if another version was installed since (`fromHash`), and **refuses to swap code when `needsConsent` is true and `consent` is false**. Then it compiles, checks handlers, aborts the facet, runs only the new migrations, and records the new version.
 
 The loader id is a hash of the whole bundle, so a manifest-only change (for example a dropped scope with the same `worker.ts`) still loads a new Worker with the new `env` (test: "dropping a scope removes its stub even when worker.ts is unchanged").
@@ -43,16 +44,17 @@ The loader id is a hash of the whole bundle, so a manifest-only change (for exam
 
 | Rule | Where | Test (negative case) |
 |------|-------|----------------------|
+| The test host map (`TEST_HTTP_ORIGINS`) is ignored unless `SPIKE_ROUTES` is `"1"` | `gateway.ts` `testOrigin` | "the test host map is ignored unless SPIKE_ROUTES is on" |
 | Only granted bindings in `env` | `supervisor.ts` `#stubs` | "an ungranted stub is absent from env" |
 | A stub allows only the methods of granted scopes | `stubs.ts` `allow()` at the top of every method | "a granted stub rejects methods outside the granted scopes", "HTTP.send is rejected for a plugin holding only http.read" |
-| No network from plugin code | `globalOutbound: null` | "fetch() from plugin code throws and reaches nothing" (the target is a real local server, so a working `fetch` would show up) |
+| No network from plugin code | `globalOutbound: null` | "fetch() from plugin code throws and reaches nothing" (the target is a real local server, so a working `fetch` would be recorded there) |
 | `HTTP` reaches only allowlisted hosts | `gateway.ts` `checkRequest` | "a host outside the allowlist is refused and receives nothing", "a wildcard entry covers subdomains only" |
 | Credentials go only to their own hosts and are added by the kernel | `gateway.ts` | "a credential is only sent to its own hosts", "the plugin cannot set its own Authorization header" |
 | Redirects are not followed | `redirect: "manual"` | "redirects are not followed to another host" |
 | https on the default port, no user info | `gateway.ts` | "only https on the default port" |
 | Every `requiresApproval` scope returns a ticket and performs nothing until approved | `stubs.ts` (`NOTIFY.contact`, `HTTP.send`), `approvals.ts` | the per-scope test, driven by `scopes.json` |
 | A decision happens once; rejected performs nothing | `ApprovalQueue.decide`, `decideApproval` | "a decided ticket cannot be decided again" and the per-scope test |
-| Install waits for approval | `test-routes.ts` install route | "install creates a pending ticket and does nothing until approved", "rejecting the install leaves nothing installed" |
+| Install and upgrade wait for approval | `install.ts` `requestInstall`, `requestUpgrade` | "install creates a pending ticket and does nothing until approved", "rejecting the install leaves nothing installed" |
 | An upgrade that needs consent is refused without it | `PluginSupervisor.install` | "an upgrade that needs consent is refused without it" |
 | `EVENTS.emit` only for types in `events.emits` | `EventsStub.emit` | "EVENTS.emit refuses an event type the manifest does not list" |
 | `APPROVALS.get` and `list` see only tickets the plugin's own calls created | `ApprovalsStub` | "approvals.request queues an item ..." |
@@ -62,9 +64,9 @@ Every guard in this table was broken on purpose once, and the named test failed.
 ## HTTP gateway
 
 - The host check runs on the URL the plugin sent. The hostname is lowercased and a trailing dot is removed. `*.x.test` matches `a.x.test` and `a.b.x.test`, not `x.test` or `evilx.test`.
-- `HTTP.get` runs at once. `HTTP.send` is checked the same way (host, credential, method, purpose) and then becomes an `http.write` ticket; a request that could never be sent does not reach the queue. On approval the request is re-checked against the plugin's manifest at that time and sent.
+- `HTTP.get` is sent immediately. `HTTP.send` is checked the same way (host, credential, method, purpose) and then becomes an `http.write` ticket; a request that could never be sent does not reach the queue. On approval the request is re-checked against the plugin's manifest at that time and sent.
 - The plugin's `Authorization`, `Proxy-Authorization`, `Cookie` and `Host` headers are dropped. A named credential is read from the supervisor's `_os_credentials` table (the facet cannot read it) and sent as `Authorization: Bearer <secret>`. `Set-Cookie` is removed from the response. The body comes back as `UntrustedText` with source `http`.
-- **Test seam.** The tests cannot use the internet, and the manifest host pattern rejects `localhost` and IP addresses. So the gateway reads `TEST_HTTP_ORIGINS`, a JSON map from hostname to a local origin, but only when `SPIKE_ROUTES` is `"1"`, and only after every check above. The tests map the hosts a plugin must not reach (`evil.test`, `cdn.partner.test`, `evilcdn.partner.test`) to the same local server, so a missing check shows up as a request the server received instead of a DNS error.
+- **Test seam.** The tests cannot use the internet, and the manifest host pattern rejects `localhost` and IP addresses. So the gateway reads `TEST_HTTP_ORIGINS`, a JSON map from hostname to a local origin, but only when `SPIKE_ROUTES` is `"1"`, and only after every check above. The tests map the hosts a plugin must not reach (`evil.test`, `cdn.partner.test`, `evilcdn.partner.test`) to the same local server, so a missing check produces a request the server records, not a DNS error.
 
 ## Approval queue interface (for issue #4)
 
@@ -95,7 +97,7 @@ type Approval = {
 };
 ```
 
-What happens on approval is a table in `approvals.ts` (`PERFORMERS`), keyed by `scope`. A scope with no entry fails closed: the ticket is approved, nothing runs, and the result says so. `scripts/loader.test.ts` checks that the gated-scope tests cover exactly the scopes with `requiresApproval` in `scopes.json`, so a new gated scope fails the tests until it has a performer and a test.
+What happens on approval is a table in `approvals.ts` (`PERFORMERS`), keyed by `scope`. For a scope with no entry, the ticket is approved, nothing runs, and the result says so. `scripts/loader.test.ts` checks that the gated-scope tests cover exactly the scopes with `requiresApproval` in `scopes.json`, so a new gated scope fails the tests until it has a performer and a test.
 
 Left for issue #4:
 
@@ -108,7 +110,7 @@ Left for issue #4:
 
 - Routes under `/test` (`test-routes.ts`) have no authentication. `index.ts` serves them only when `SPIKE_ROUTES` is `"1"`, the same gate as `/spike`. A test starts a second kernel without it and checks every `/test` route is `404`. `workers_dev` and `preview_urls` stay `false`.
 - `POST /test/plugins/<name>/swap` calls the supervisor directly, skipping the queue, to test the supervisor's own consent guard.
-- `FakeCore` stands in for the CRM, event bus, workflow runner and notify delivery. Approving `notify.contact` records a `deliver` entry there; nothing is sent.
+- `FakeCore` replaces the CRM, event bus, workflow runner and notify delivery in tests. Approving `notify.contact` records a `deliver` entry there; nothing is sent.
 - `TEST_HTTP_ORIGINS` (above).
 
 ## Working assumptions
@@ -128,7 +130,6 @@ Left for issue #4:
 ## Not verified
 
 - Anything on deployed Cloudflare. Miniflare is not a hardened sandbox, so these tests prove the API contract, not the production isolation boundary.
-- That `TEST_HTTP_ORIGINS` is ignored without `SPIKE_ROUTES`. No test covers it, because without `SPIKE_ROUTES` there is no route that installs a plugin. The code checks `testMode(env)` first.
 - That the Durable Object SQL API refuses `ATTACH` or transaction statements in a migration (the validator rejects them; the loader does not rely on it but did not test the runtime either).
 - `events` and `crons` handlers are checked against the manifest, but nothing delivers events or runs crons yet.
 - Resource limits (`limits.cpuMs`, `subRequests`) are not set on plugin Workers.

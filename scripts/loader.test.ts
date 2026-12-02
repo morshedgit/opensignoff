@@ -5,7 +5,7 @@
 // Every guard has a negative case that fails when the guard is removed. The
 // HTTP target is a local Node server; fake hostnames are mapped to it with
 // TEST_HTTP_ORIGINS, including the hosts a plugin must NOT reach, so that a
-// missing allowlist check shows up as a request the server received.
+// missing allowlist check produces a request the server records.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -13,6 +13,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, test } from "node:test";
 import { SCOPES, type Bundle } from "../contract/v0/validate.ts";
+import { testOrigin } from "../worker/kernel/gateway.ts";
 import { startKernel, type Started } from "./harness.ts";
 
 let k: Started;
@@ -293,7 +294,7 @@ describe("install: validated in the kernel, then waits for approval", () => {
     const s = await state("salon-walkin");
     assert.equal(s.installed.version, "1.1.0");
     assert.ok(s.facetTables.includes("visits"), JSON.stringify(s));
-    const r = await act("salon-walkin", "checkIn", { name: "Ana", phone: "5550001111", service: "gel", shade: "coral" });
+    const r = await act("salon-walkin", "checkIn", { name: "Client A", phone: "5550001111", service: "gel", shade: "coral" });
     assert.equal(r.visitId, 1);
     assert.match(r.contactId, /^fake-contact-/);
     const log = await fakeLog("salon-walkin");
@@ -313,7 +314,7 @@ describe("install: validated in the kernel, then waits for approval", () => {
   });
 
   test("negative: action input is validated against inputSchema before the handler runs", async () => {
-    const res = await k.post("/test/plugins/salon-walkin/actions/checkIn", { input: { name: "Bo", phone: "5550002222", service: "laser", shade: "red" } });
+    const res = await k.post("/test/plugins/salon-walkin/actions/checkIn", { input: { name: "Client B", phone: "5550002222", service: "laser", shade: "red" } });
     assert.equal(res.status, 400, JSON.stringify(res.body));
     assert.equal(res.body.errors[0].keyword, "enum");
     const extra = await k.post("/test/plugins/salon-walkin/actions/visitStats", { input: { injected: true } });
@@ -522,6 +523,14 @@ describe("HTTP stub: allowlisted hosts only, credentials injected by the kernel"
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.value.status, 302);
     assert.deepEqual(hits.slice(before).map((h) => h.host), ["api.partner.test"], "evil.test was never contacted");
+  });
+
+  test("negative: the test host map is ignored unless SPIKE_ROUTES is on", () => {
+    const map = JSON.stringify({ "api.partner.test": "http://127.0.0.1:1" });
+    assert.equal(testOrigin({ TEST_HTTP_ORIGINS: map, SPIKE_ROUTES: "1" }, "api.partner.test"), "http://127.0.0.1:1");
+    assert.equal(testOrigin({ TEST_HTTP_ORIGINS: map }, "api.partner.test"), null);
+    assert.equal(testOrigin({ TEST_HTTP_ORIGINS: map, SPIKE_ROUTES: "0" }, "api.partner.test"), null);
+    assert.equal(testOrigin({ TEST_HTTP_ORIGINS: map, SPIKE_ROUTES: "1" }, "other.test"), null);
   });
 
   test("negative: only https on the default port", async () => {
