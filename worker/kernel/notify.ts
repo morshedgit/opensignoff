@@ -19,9 +19,10 @@ export type Notification = { id: string; source: string; title: string; body: st
 
 // Sends one in-app notification to every active user holding one of `roles`
 // (default: owners). Returns how many users it reached.
-export async function notifyTeam(env: KernelEnv, source: string, message: { title?: unknown; body?: unknown; roles?: unknown; link?: string }): Promise<number> {
+// Only the contract's TeamMessage fields: a plugin cannot set a link.
+export async function notifyTeam(env: KernelEnv, source: string, message: { title?: unknown; body?: unknown; roles?: unknown }): Promise<number> {
   if (typeof message !== "object" || message === null) throw new NotifyInputError("message must be an object");
-  for (const k of Object.keys(message)) if (!["title", "body", "roles", "link"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
+  for (const k of Object.keys(message)) if (!["title", "body", "roles"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
   const { title, body } = message;
   if (typeof title !== "string" || title === "" || title.length > 120) throw new NotifyInputError("title must be 1 to 120 characters");
   if (typeof body !== "string" || body.length > 2000) throw new NotifyInputError("body must be at most 2000 characters");
@@ -31,7 +32,7 @@ export async function notifyTeam(env: KernelEnv, source: string, message: { titl
     roles = message.roles as Role[];
   }
   const users = (await listUsers(env, { roles })).filter((u) => u.active);
-  return notifyUsers(env, source, users.map((u) => u.id), { title, body, link: message.link ?? null });
+  return notifyUsers(env, source, users.map((u) => u.id), { title, body, link: null });
 }
 
 export async function notifyUsers(env: KernelEnv, source: string, userIds: string[], n: { title: string; body: string; link: string | null }): Promise<number> {

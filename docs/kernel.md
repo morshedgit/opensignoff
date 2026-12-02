@@ -130,6 +130,7 @@ Tickets stay in the `ApprovalQueue` Durable Object (docs/loader.md). New:
 - **`shownDigest`** (docs/shell.md section 4, PR #16 review). The kernel builds the payload from the stored request and computes the digest with the shell's own `src/shell/digest.ts` (canonical JSON, SHA-256). Approve without a digest is `400 digest.required`; any decision whose digest differs is `409 approval.changed`. For an upgrade the payload includes the bundle installed now, so if another version is installed while the ticket waits, an approval of the old view is refused.
 - **The shell's view** (`ShellApproval`): `scope` is `null` for install and upgrade; `plugin` is the registry entry (kernel-checked name, then the manifest's display name). The plugin-written title stays inside `payload` (PR #13 review). One extra field, `expiresAt`.
 - **`APPROVALS.request` checks at creation** (PR #16 review): title 1 to 200 characters; 1 to 50 items; kinds `text`, `link`, `diff`, `asset` only, each with its required fields and no unknown fields; links http or https; an asset must exist in the kernel's asset store, and its item is stored with its same-origin `url` (`/api/assets/<id>`) and content type, resolved once.
+- **`HTTP.send` headers** (docs/shell.md section 4): a header name must be an HTTP token and a value must have no control characters (line breaks, NUL, DEL, tabs). The gateway refuses them before a ticket exists (`gateway.ts prepareRequest`), so `HTTP.get` refuses them too.
 - **Assets.** Contract v0 has no way for a plugin to upload a file. In this version a person (Owner or Marketer) uploads it and the plugin refers to its id. Types: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF, plain text; at most 1 MiB; stored in D1.
 
 ## 10. Plugin workflows
@@ -140,12 +141,12 @@ Tickets stay in the `ApprovalQueue` Durable Object (docs/loader.md). New:
 - `call` runs the command action with `origin: "workflow"` and the workflow input (validated against the action's `inputSchema`, like every call). It runs at most once (no retries), because an action can have effects.
 - **Waiting for sign-off.** If a `call` returns an object with an `approvalId` of a ticket the same plugin created (salon-walkin's `sendAftercare` returns `{ approvalId }`), the run registers as a waiter and `waitForEvent`s until a minute past the ticket's expiry. It continues only if the ticket was approved; rejected, changes requested and expired stop the run with `{ outcome: "stopped", step, approvalId, state }`. If the wait times out first, the run expires the ticket itself. A ticket of another plugin or a kernel ticket is not waited for.
 - `key`: the instance id is a hash of plugin, workflow and key, so a second start with the same key returns the same run, and two plugins' keys never collide.
-- `get` and `cancel` see only the plugin's own runs. `get` maps the Workflow status to the contract's states; "waiting" comes from the kernel's own `phase` record, because the local runtime reports a parked instance as "running" (issue #10, which stays open). The extra field `outcome` holds the run's result.
+- `get` and `cancel` see only the plugin's own runs. `get` returns exactly the contract's `WorkflowStatus`; "waiting" comes from the kernel's own `phase` record, because the local runtime reports a parked instance as "running" (issue #10, which stays open). The run's outcome is kept in `workflow_runs` for the kernel and the tests (`GET /test/workflow-runs/:plugin/:id`); plugins do not see it.
 - The timeout error check accepts the deployed name `WorkflowTimeoutError` and the local shape (`Error` with message `WorkflowTimeoutError: Execution timed out after <n>ms`), as in the spike.
 
 ## 11. Notify
 
-- **`NOTIFY.team`**: an in-app notification for every active user holding one of `roles` (default Owners). Title 1 to 120 characters, body at most 2000.
+- **`NOTIFY.team`**: an in-app notification for every active user holding one of `roles` (default Owners). Title 1 to 120 characters, body at most 2000. Only the contract's `TeamMessage` fields; a plugin cannot set a link.
 - **`NOTIFY.contact`** (gated): when the ticket is created the kernel checks the contact exists and has an address for the channel, and stores the exact message plus the recipient (name, email, phone). The approver sees both. On approval the kernel sends to that stored address only if the contact still has it, through an `OutboundChannel` (`notify.ts`). Only when the channel reports success is the timeline entry `message.sent` ("Sent via <channel> to <address>, approved in <id>", source `core`) written.
 - **No real SMS or email provider is connected in this version.** Outside the test harness there is no channel, so an approved contact message ends as `approved` with `result.value = { ok: false, error: "no sms channel is configured; nothing was sent" }`, and nothing is recorded as sent. The test channel (`test-sms`, `test-email`) exists only when FakeCore is on.
 
@@ -158,8 +159,13 @@ Tickets stay in the `ApprovalQueue` Durable Object (docs/loader.md). New:
 
 ## 13. Part 2 assumptions and limits
 
-- The `approvalId` convention for `call` steps is not in contract v0 (section 3 there says waiting is not a step). It needs no schema change, but the contract text should say it; flagged in the PR.
+- The `approvalId` convention for `call` steps is not in contract v0 (section 3 there says waiting is not a step). It needs no schema change, but the contract text should say it; flagged in the PR. It changes what a workflow does:
+  - in salon-walkin's `aftercare` the 17-day sleep now starts after the aftercare message is signed off, so the refill reminder lands 17 days after sign-off, not on day 18 after the visit;
+  - a rejected, sent-back or ignored aftercare ticket stops the run, so the refill reminder is never queued, and an ignored ticket holds the run for its 30 days first;
+  - every command that returns its own `approvalId` makes the run wait; there is no opt-out.
+  The alternative is to not wait (the ticket is still gated) and let the plugin learn the outcome through `approvalDecided`. The owner should pick; the contract text then says which.
 - Assets are uploaded by people, not plugins (above). A plugin upload method would be a contract change.
 - `notify.team` is not gated (contract section 4).
 - Deleting a plugin does not cancel its runs or tickets yet; performers and runs check the plugin and scope when they act.
+- A `call` step is not retried after a failure. If the Workflows engine restarts inside a step, the step can run again, so "at most once" is not guaranteed by the platform.
 - Not verified: multi-day waits (the tests use 2 and 3 second waits and 1 hour sleeps that are cancelled), behaviour across a dev server restart, deployed Workflows (status names, timeout error shape), and the per-minute cron on Cloudflare.

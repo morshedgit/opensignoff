@@ -27,6 +27,8 @@ export type GatewayResponse = {
 // header must not be forgeable.
 const DROPPED_HEADERS = new Set(["authorization", "proxy-authorization", "cookie", "host", "x-test-original-host"]);
 
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/;
+
 export const normalizeHost = (host: string) => host.toLowerCase().replace(/\.$/, "");
 
 // "*.x.test" covers a.x.test and a.b.x.test, not x.test or evilx.test.
@@ -83,6 +85,11 @@ export function prepareRequest(plugin: string, http: HttpConfig | null, req: Gat
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers ?? {})) {
     if (typeof v !== "string") throw new Error(`header ${k} must be a string`);
+    // A header name is an HTTP token; a value has no control characters
+    // (line breaks, NUL, DEL, tabs). Refused before any ticket exists, so the
+    // approver never sees a header that draws fake lines.
+    if (!HEADER_NAME.test(k)) throw new Error(`header name ${JSON.stringify(k)} is not allowed`);
+    if (/[\u0000-\u001f\u007f]/.test(v)) throw new Error(`header ${k} has a control character`);
     if (!DROPPED_HEADERS.has(k.toLowerCase())) headers.set(k, v);
   }
   if (req.credential !== undefined) headers.set("authorization", credentialPlaceholder(req.credential));

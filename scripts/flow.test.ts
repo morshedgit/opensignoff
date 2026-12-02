@@ -124,6 +124,7 @@ export default {
       return { approvalId: t.approvalId };
     },
     borrow(input: any) { return { approvalId: input.s }; },
+    boom() { throw new Error("boom from the plugin"); },
     start(input: any, ctx: any) {
       return attempt(() => ctx.env.WORKFLOWS.start(input.o.name, { s: input.s, ...(input.o.expiresIn ? { o: { expiresIn: input.o.expiresIn } } : {}) }, input.o.key ? { key: input.o.key } : undefined));
     },
@@ -148,7 +149,7 @@ function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: s
   const b = bundle({
     name,
     scopes: ["workflows.run", "approvals.request", ...(subscribes.length ? ["events.subscribe"] : []), ...(opts.extraScopes ?? [])],
-    actions: ["call", "sql", "mark", "ask", "start", "borrow"],
+    actions: ["call", "sql", "mark", "ask", "start", "borrow", "boom"],
     worker: flowWorker(subscribes),
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
     ...(subscribes.length ? { events: { subscribes } } : {}),
@@ -163,6 +164,7 @@ function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: s
   m.workflows = [
     { name: "flow", description: "Mark, wait, ask for sign-off, mark.", steps: [{ call: "mark" }, { sleep: "2 seconds" }, { call: "ask" }, { call: "mark" }] },
     { name: "long", description: "A long sleep.", steps: [{ sleep: "1 hour" }, { call: "mark" }] },
+    { name: "broken", description: "A step that fails.", steps: [{ call: "boom" }, { call: "mark" }] },
     { name: "borrow", description: "Returns some approval id, then marks.", steps: [{ call: "borrow" }, { call: "mark" }] },
   ];
   b["manifest.json"] = JSON.stringify(m, null, 2);
@@ -174,7 +176,9 @@ async function startFlow(plugin: string, s: string, o: Record<string, unknown> =
   assert.equal(r.ok, true, JSON.stringify(r));
   return r.value.instanceId as string;
 }
-const runOf = (plugin: string, id: string) => stubOk(plugin, "WORKFLOWS", "get", [id]);
+// The kernel's view of a run, with its outcome (test route). The plugin's own
+// WORKFLOWS.get returns only the contract's WorkflowStatus fields.
+const runOf = async (plugin: string, id: string) => (await k.get(`/test/workflow-runs/${plugin}/${id}`)).body;
 async function pendingAsk(plugin: string, s: string): Promise<string> {
   return until(`the ask of ${s}`, async () => {
     const rows = (await A.get(`/approvals?plugin=${plugin}`, owner)).body.approvals as any[];
@@ -199,8 +203,9 @@ describe("plugin workflows run in a Cloudflare Workflow and wait for sign-off", 
     // Parked in waitForEvent. Locally the runtime says "running" (issue #10);
     // the kernel reports "waiting" from its own phase record.
     await sleep(1500);
-    const parked = await runOf(p, id);
+    const parked = await stubOk(p, "WORKFLOWS", "get", [id]);
     assert.equal(parked.state, "waiting", JSON.stringify(parked));
+    assert.deepEqual(Object.keys(parked).sort(), ["instanceId", "startedAt", "state", "workflow"], "exactly the contract's WorkflowStatus");
     assert.equal(parked.workflow, "flow");
     assert.deepEqual(await logOf(p), ["mark:a1:workflow", "ask:a1:workflow"], "nothing ran while waiting");
     const r = await decide(approvalId, "approve");
@@ -288,6 +293,18 @@ describe("plugin workflows run in a Cloudflare Workflow and wait for sign-off", 
     await until("the run to complete without waiting", async () => (await runOf(p, r.value.instanceId)).state === "complete");
     assert.ok((await logOf(p)).includes(`mark:${foreign}:workflow`));
     assert.equal((await shown(foreign)).state, "pending");
+  });
+
+  test("a failing call step ends the run as failed and runs nothing after it", async () => {
+    const r = await act(p, "start", { s: "broken-1", o: { name: "broken" } });
+    const done = await until("the run to end", async () => {
+      const st = await runOf(p, r.value.instanceId);
+      return st.state === "complete" ? st : null;
+    });
+    assert.equal(done.outcome.outcome, "failed");
+    assert.equal(done.outcome.step, 0);
+    assert.match(done.outcome.error, /boom from the plugin/);
+    assert.ok(!(await logOf(p)).includes("mark:broken-1:workflow"));
   });
 
   test("cancel stops a sleeping run", async () => {
@@ -503,7 +520,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     assert.ok(!((await A.get("/notifications?unread=1", staff)).body.notifications as any[]).some((x) => x.id === n.id));
     await stubOk(p, "NOTIFY", "team", [{ title: "Default to owners", body: "" }]);
     assert.ok(((await A.get("/notifications", owner)).body.notifications as any[]).some((x) => x.title === "Default to owners"));
-    for (const bad of [{ title: "", body: "x" }, { title: "x", body: "y", roles: ["admin"] }, { title: "x", body: "y", userId: "u" }]) {
+    for (const bad of [{ title: "", body: "x" }, { title: "x", body: "y", roles: ["admin"] }, { title: "x", body: "y", userId: "u" }, { title: "x", body: "y", link: "https://evil.example" }]) {
       const r = await stub(p, "NOTIFY", "team", [bad]);
       assert.equal(r.ok, false, JSON.stringify(bad));
     }
@@ -557,11 +574,13 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     }
   });
 
-  test("negative: http.send refuses a header with a line break before a ticket exists", async () => {
+  test("negative: http.send refuses a header with a line break or control character, or a bad name, before a ticket exists", async () => {
     const name = uniqueName("hd");
     await install(bundle({ name, scopes: ["http.write"], http: { allowedHosts: ["api.partner.test"] } }));
-    const r = await stub(name, "HTTP", "send", [{ url: "https://api.partner.test/x", method: "POST", headers: { "X-A": "1\r\n\r\n{\"fake\":1}" }, purpose: "x" }]);
-    assert.equal(r.ok, false);
+    for (const headers of [{ "X-A": "1\r\n\r\n{\"fake\":1}" }, { "X-A": "a\u0001b" }, { "X-A": "a\u007fb" }, { "X A": "v" }]) {
+      const r = await stub(name, "HTTP", "send", [{ url: "https://api.partner.test/x", method: "POST", headers, purpose: "x" }]);
+      assert.equal(r.ok, false, JSON.stringify(headers));
+    }
     assert.equal(((await A.get(`/approvals?plugin=${name}`, owner)).body.approvals as any[]).filter((a) => a.scope === "http.write").length, 0);
   });
 });

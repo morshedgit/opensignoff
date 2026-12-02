@@ -16,7 +16,7 @@
 // Every stub is backed by the real kernel modules: crm.ts, events.ts,
 // workflows.ts, assets.ts, notify.ts. FakeCore (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TeamMessage } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import type { KernelEnv } from "./env.ts";
 import { checkApprovalRequest } from "./assets.ts";
@@ -122,9 +122,12 @@ export class WorkflowsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options);
   }
   // Only this plugin's own runs.
-  async get(instanceId: string) {
+  async get(instanceId: string): Promise<WorkflowStatus | null> {
     allow(this.ctx.props, "WORKFLOWS", "get");
-    return runStatus(this.env, this.ctx.props.plugin, instanceId);
+    const r = await runStatus(this.env, this.ctx.props.plugin, instanceId);
+    if (!r) return null;
+    // Exactly the contract's WorkflowStatus; the run's outcome is kernel-only.
+    return { instanceId: r.instanceId, workflow: r.workflow, state: r.state, startedAt: r.startedAt };
   }
   async cancel(instanceId: string) {
     allow(this.ctx.props, "WORKFLOWS", "cancel");

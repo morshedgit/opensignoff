@@ -34,3 +34,13 @@ test("negative: the comparison would catch a change (a different prepared reques
   const { host: _h2, ...other } = prepareRequest("p", http, { ...CASES[0], body: "{ }" });
   assert.notEqual(JSON.stringify(other), JSON.stringify(once));
 });
+
+test("negative: header values with control characters and header names that are not tokens are refused", () => {
+  const base = { url: "https://api.partner.test/x", method: "POST" as const };
+  for (const v of ["a\r\nb", "a\nb", "a\u0001b", "a\u007fb", "a\u0000b", "a\tb"]) {
+    assert.throws(() => prepareRequest("p", http, { ...base, headers: { "x-a": v } }), /control character/, JSON.stringify(v));
+  }
+  for (const name of ["x a", "x:a", "", "x\na", "x\u00e9"]) {
+    assert.throws(() => prepareRequest("p", http, { ...base, headers: { [name]: "v" } }), /is not allowed/, JSON.stringify(name));
+  }
+});

@@ -12,6 +12,7 @@ import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
 import { database } from "./schema.ts";
 import { putSecret } from "./vault.ts";
+import { runStatus } from "./workflows.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -96,6 +97,10 @@ for (const decision of ["approve", "reject"] as const) {
     return c.json({ approval: r.approval }, r.status);
   });
 }
+
+// A plugin workflow run with its outcome (the plugin's WORKFLOWS.get does not
+// show the outcome).
+app.get("/workflow-runs/:plugin/:id", async (c) => c.json(await runStatus(c.env, c.req.param("plugin"), c.req.param("id"))));
 
 // Calls the queue's expiry directly, as the ticket's Workflow does when its
 // wait times out, to test the guard on its own.
