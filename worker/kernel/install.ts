@@ -4,7 +4,7 @@
 // Every caller (the test routes now, the MCP server and git sync later) goes
 // through these two functions.
 import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
-import { effectiveScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, effectiveScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 
@@ -16,18 +16,38 @@ export type RequestResult =
 
 export const isBundle = (b: unknown): b is Bundle => typeof b === "object" && b !== null && !Array.isArray(b) && Object.values(b).every((v) => typeof v === "string");
 
-// What the approver is told about permissions: the consent text of every
-// effective scope and the hosts. The files themselves are in request.bundle
+// What the approver is told about permissions (contract section 4): the
+// consent text of every effective scope, the hosts, each credential with its
+// description and hosts, and every subscribed event type with the
+// description its emitter gives. The files themselves are in request.bundle
 // (and, for an upgrade, the installed bundle), so the approver UI shows the
 // real files and the real diff from there. They are not copied into the
-// items, which keeps a ticket for a bundle near 1 MiB within one row.
-function consentItems(manifest: Manifest): ApprovalItem[] {
+// items, so a ticket holds one copy of the bundle.
+async function consentItems(env: KernelEnv, manifest: Manifest): Promise<ApprovalItem[]> {
   const items: ApprovalItem[] = effectiveScopes(manifest.scopes).map((name) => {
     const s = SCOPES.find((x) => x.name === name)!;
     return { kind: "text", label: `Permission: ${s.title}`, text: s.consent };
   });
-  if (manifest.http) items.push({ kind: "text", label: "Websites", text: manifest.http.allowedHosts.join("\n") });
+  if (manifest.http) {
+    items.push({ kind: "text", label: "Websites", text: manifest.http.allowedHosts.join(", ") });
+    for (const c of (manifest.http.credentials ?? []) as { name: string; description: string; hosts: string[] }[]) {
+      items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}.` });
+    }
+  }
+  for (const type of manifest.events?.subscribes ?? []) {
+    items.push({ kind: "text", label: `Receives event: ${type}`, text: await eventDescription(env, type) });
+  }
   return items;
+}
+
+async function eventDescription(env: KernelEnv, type: string): Promise<string> {
+  const core = CORE_EVENTS.find((e) => e.type === type);
+  if (core) return `From opensignoff: ${core.description}`;
+  const emitter = type.slice(0, type.indexOf("."));
+  const m = emitter ? await plugins(env, emitter).manifest() : null;
+  const emitted = (m?.events?.emits ?? []).find((e) => e.type === type) as { description?: string } | undefined;
+  if (!m || !emitted) return `From plugin ${emitter}, which is not installed or does not announce this event yet.`;
+  return `From plugin ${emitter}: ${emitted.description ?? ""}`;
 }
 
 export async function requestInstall(env: KernelEnv, bundle: unknown): Promise<RequestResult> {
@@ -41,7 +61,7 @@ export async function requestInstall(env: KernelEnv, bundle: unknown): Promise<R
     plugin: manifest.name,
     scope: "kernel.install",
     title: `Install ${manifest.displayName ?? manifest.name} ${manifest.version}`,
-    request: { bundle, items: consentItems(manifest) },
+    request: { bundle, items: await consentItems(env, manifest) },
   });
   return { ok: true, ticket };
 }
@@ -57,7 +77,7 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
     plugin: current.name,
     scope: "kernel.upgrade",
     title: `Upgrade ${current.name} ${current.version} to ${manifest.version}${report.needsConsent ? " (new permissions)" : ""}`,
-    request: { bundle, fromHash: current.hash, fromVersion: current.version, report, items: consentItems(manifest) },
+    request: { bundle, fromHash: current.hash, fromVersion: current.version, report, items: await consentItems(env, manifest) },
   });
   return { ok: true, ticket, report };
 }

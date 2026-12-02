@@ -19,10 +19,12 @@ export function pluginSource(name: string): string {
 
 // `vars` adds plain-text bindings, for example TEST_HTTP_ORIGINS (see
 // docs/loader.md). They are test-only and never in wrangler.jsonc.
-export async function startKernel(opts: { spikeRoutes?: boolean; vars?: Record<string, string> } = {}): Promise<Started> {
-  const { spikeRoutes = true, vars = {} } = opts;
+// `fakeCore: false` leaves FakeCore off even with the test routes on.
+export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string> } = {}): Promise<Started> {
+  const { spikeRoutes = true, fakeCore = true, vars = {} } = opts;
   const bindings: Record<string, { type: "plain_text"; value: string }> = {};
   if (spikeRoutes) bindings.SPIKE_ROUTES = { type: "plain_text", value: "1" };
+  if (fakeCore) bindings.FAKE_CORE_ON = { type: "plain_text", value: "1" };
   for (const [name, value] of Object.entries(vars)) bindings[name] = { type: "plain_text", value };
   const worker = await unstable_startWorker({
     config: `${root}wrangler.jsonc`,

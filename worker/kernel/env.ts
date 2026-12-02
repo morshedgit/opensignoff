@@ -10,6 +10,8 @@ export interface KernelEnv {
   // Test fake for the core CRM, events, workflows and notify delivery. See
   // fake-core.ts. Replaced by the real modules in later issues.
   FAKE_CORE: DurableObjectNamespace<FakeCore>;
+  // Test-only: turns on FakeCore (with SPIKE_ROUTES). See fake-core.ts.
+  FAKE_CORE_ON?: string;
   // Test-only switch, passed by scripts/harness.ts. Absent in wrangler.jsonc.
   // Turns on the /spike and /test routes and TEST_HTTP_ORIGINS.
   SPIKE_ROUTES?: string;

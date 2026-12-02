@@ -10,10 +10,10 @@
 // stronger guarantee for a queue of this size.
 import { DurableObject } from "cloudflare:workers";
 import type { ApprovalState, ApprovalStatus, ApprovalTicket, ContactMessage } from "../../contract/v0/types.ts";
-import type { Bundle } from "../../contract/v0/validate.ts";
+import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
-import { gatewayFetch, type GatewayRequest } from "./gateway.ts";
+import { gatewayFetch, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 
 // Who or what created a ticket: a gated scope ("notify.contact",
 // "http.write"), "approvals.request", or a kernel action ("kernel.install",
@@ -151,6 +151,15 @@ export const approvalQueue = (env: KernelEnv) => env.APPROVAL_QUEUE.getByName("w
 // and the result says so. scripts/loader.test.ts checks every gated scope.
 type Performer = (env: KernelEnv, a: Approval) => Promise<unknown>;
 
+// A ticket queued before an upgrade that removed its scope must not keep
+// working: the owner took that permission away.
+async function stillGranted(env: KernelEnv, a: Approval): Promise<Manifest> {
+  const manifest = await plugins(env, a.plugin).manifest();
+  if (!manifest) throw new Error(`plugin ${a.plugin} is not installed`);
+  if (!effectiveScopes(manifest.scopes).includes(a.scope)) throw new Error(`plugin ${a.plugin} no longer holds ${a.scope}; nothing was performed`);
+  return manifest;
+}
+
 const PERFORMERS: Record<string, Performer> = {
   "kernel.install": async (env, a) => {
     const { bundle } = a.request as { bundle: Bundle };
@@ -163,14 +172,16 @@ const PERFORMERS: Record<string, Performer> = {
   // FAKE delivery: recorded in FakeCore, nothing is sent. Real delivery is
   // the notify module's job (later issue).
   "notify.contact": async (env, a) => {
+    await stillGranted(env, a);
     await fakeCore(env).record(a.plugin, "NOTIFY", "deliver", [a.request as ContactMessage]);
     return { ok: true, delivered: "fake" };
   },
-  // Re-checked against the plugin's current manifest at send time.
+  // Sends exactly the stored (already normalized) request, after checking it
+  // against the plugin's current manifest: scope, host and credential.
   "http.write": async (env, a) => {
-    const manifest = await plugins(env, a.plugin).manifest();
-    if (!manifest) throw new Error(`plugin ${a.plugin} is not installed`);
-    const res = await gatewayFetch(env, a.plugin, manifest.http ?? null, a.request as GatewayRequest);
+    const manifest = await stillGranted(env, a);
+    const { purpose: _purpose, ...stored } = a.request as PreparedRequest & { purpose: string };
+    const res = await gatewayFetch(env, a.plugin, manifest.http ?? null, stored as GatewayRequest, stored);
     return { ok: true, ...res };
   },
   // The decision is the outcome; there is nothing to perform.

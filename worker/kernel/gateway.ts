@@ -38,11 +38,28 @@ export function hostAllowed(host: string, patterns: readonly string[]): boolean 
   });
 }
 
-// Checks a request without sending it. Used by HTTP.get before sending and by
-// HTTP.send before creating a ticket, so a request that can never be sent
-// does not reach the approval queue.
-export function checkRequest(plugin: string, http: HttpConfig | null, req: GatewayRequest): { url: URL; host: string } {
+// The request as it will be sent: the URL as the WHATWG parser normalizes it
+// (tabs and newlines removed, ".." resolved), only the headers that are sent,
+// lower-cased, with string values. A credential appears as a named
+// placeholder in `authorization`; the secret replaces it only when sending.
+// An http.write ticket stores exactly this, so the approver sees what runs.
+export type PreparedRequest = {
+  url: string;
+  method: GatewayRequest["method"];
+  headers: Record<string, string>;
+  body?: string;
+  credential?: string;
+};
+
+export const credentialPlaceholder = (name: string) => `Bearer <credential ${name}>`;
+
+// Checks a request and returns it normalized, without sending it. Used by
+// HTTP.get before sending, by HTTP.send before creating a ticket (so a request
+// that can never be sent does not reach the queue), and again at perform time.
+// Normalizing a prepared request gives the same request back.
+export function prepareRequest(plugin: string, http: HttpConfig | null, req: GatewayRequest): PreparedRequest & { host: string } {
   if (!http) throw new Error(`plugin ${plugin} declares no http hosts`);
+  if (typeof req?.url !== "string") throw new Error("url must be a string");
   let url: URL;
   try {
     url = new URL(req.url);
@@ -52,6 +69,7 @@ export function checkRequest(plugin: string, http: HttpConfig | null, req: Gatew
   if (url.protocol !== "https:") throw new Error("only https URLs are allowed");
   if (url.port !== "") throw new Error("only the default https port is allowed");
   if (url.username !== "" || url.password !== "") throw new Error("URLs with user info are not allowed");
+  url.hash = "";
   const host = normalizeHost(url.hostname);
   if (!hostAllowed(host, http.allowedHosts)) throw new Error(`host ${host} is not in the plugin's allowed hosts`);
   if (req.credential !== undefined) {
@@ -59,8 +77,24 @@ export function checkRequest(plugin: string, http: HttpConfig | null, req: Gatew
     if (!cred) throw new Error(`credential ${req.credential} is not declared in the manifest`);
     if (!hostAllowed(host, cred.hosts)) throw new Error(`credential ${req.credential} may not be sent to ${host}`);
   }
-  if (req.headers !== undefined && (typeof req.headers !== "object" || req.headers === null)) throw new Error("headers must be an object");
-  return { url, host };
+  if (req.headers !== undefined && (typeof req.headers !== "object" || req.headers === null || Array.isArray(req.headers))) throw new Error("headers must be an object");
+  if (req.body !== undefined && typeof req.body !== "string") throw new Error("body must be a string");
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers ?? {})) {
+    if (typeof v !== "string") throw new Error(`header ${k} must be a string`);
+    if (!DROPPED_HEADERS.has(k.toLowerCase())) headers.set(k, v);
+  }
+  if (req.credential !== undefined) headers.set("authorization", credentialPlaceholder(req.credential));
+  const out: Record<string, string> = {};
+  headers.forEach((v, k) => (out[k] = v));
+  return {
+    url: url.toString(),
+    method: req.method,
+    headers: out,
+    ...(req.body !== undefined ? { body: req.body } : {}),
+    ...(req.credential !== undefined ? { credential: req.credential } : {}),
+    host,
+  };
 }
 
 // Test-only: route a hostname to a local server. Applied after every check
@@ -72,26 +106,28 @@ export function testOrigin(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_HTTP_ORIG
   return Object.hasOwn(map, host) ? map[host] : null;
 }
 
-export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest): Promise<GatewayResponse> {
-  const { url, host } = checkRequest(plugin, http, req);
-  const headers = new Headers();
-  for (const [k, v] of Object.entries(req.headers ?? {})) {
-    if (!DROPPED_HEADERS.has(k.toLowerCase())) headers.set(k, String(v));
-  }
-  if (req.credential !== undefined) {
-    const secret = await plugins(env, plugin).credentialSecret(req.credential);
-    if (secret === null) throw new Error(`credential ${req.credential} is not connected yet`);
-    // Working assumption: the contract does not say how a credential is
-    // presented. v0.1 sends it as a bearer token. See docs/loader.md.
+// Sends a request. It is prepared (checked and normalized) first; when
+// `expected` is given (a stored http.write request), the prepared request must
+// equal it, so what is sent is exactly what was approved.
+export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest): Promise<GatewayResponse> {
+  const { host, ...prepared } = prepareRequest(plugin, http, req);
+  if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
+  const headers = new Headers(prepared.headers);
+  if (prepared.credential !== undefined) {
+    const secret = await plugins(env, plugin).credentialSecret(prepared.credential);
+    if (secret === null) throw new Error(`credential ${prepared.credential} is not connected yet`);
+    // v0.1 sends a credential as a bearer token (owner decision 2026-12-02;
+    // a configurable header is issue #14).
     headers.set("authorization", `Bearer ${secret}`);
   }
-  let target = url.toString();
+  const url = new URL(prepared.url);
+  let target = prepared.url;
   const local = testOrigin(env, host);
   if (local !== null) {
     target = `${local}${url.pathname}${url.search}`;
     headers.set("x-test-original-host", host);
   }
-  const res = await fetch(target, { method: req.method, headers, body: req.body, redirect: "manual" });
+  const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual" });
   const out: Record<string, string> = {};
   res.headers.forEach((v, k) => {
     if (k !== "set-cookie") out[k] = v;

@@ -18,7 +18,7 @@ import { startKernel, type Started } from "./harness.ts";
 
 let k: Started;
 let target: Server;
-type Hit = { host: string; method: string; path: string; authorization: string | null; body: string };
+type Hit = { host: string; method: string; path: string; authorization: string | null; body: string; headers: Record<string, string | string[] | undefined> };
 const hits: Hit[] = [];
 const SECRET = "s3cret-token-never-shown-to-plugins";
 
@@ -33,6 +33,7 @@ before(async () => {
         path: req.url ?? "",
         authorization: (req.headers.authorization as string | undefined) ?? null,
         body,
+        headers: req.headers,
       });
       if (req.url === "/redirect") {
         res.writeHead(302, { location: "https://evil.test/after-redirect" });
@@ -331,6 +332,25 @@ describe("install: validated in the kernel, then waits for approval", () => {
   });
 });
 
+describe("install ticket: what the approver is shown", () => {
+  test("the items list scopes, hosts, credential descriptions and subscribed events with their emitter's description", async () => {
+    const name = uniqueName();
+    const b = bundle({
+      name,
+      scopes: ["http.read", "events.subscribe", "crm.contacts.read"],
+      http: { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "API key for the partner booking system.", hosts: ["api.partner.test"] }] },
+      events: { subscribes: ["crm.contact.created", "salon-walkin.checked_in"] },
+    });
+    const a = await approval(await requestInstall(b));
+    const items = Object.fromEntries(a.request.items.map((i: any) => [i.label, i.text]));
+    assert.match(items["Key: partner-key"], /API key for the partner booking system\. Sent only to: api\.partner\.test/);
+    assert.equal(items["Websites"], "api.partner.test");
+    assert.match(items["Receives event: crm.contact.created"], /A contact was added\./);
+    assert.match(items["Receives event: salon-walkin.checked_in"], /salon-walkin: A walk-in client was checked in\./);
+    assert.ok(items["Permission: Read contacts"]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Stubs
 // ---------------------------------------------------------------------------
@@ -614,6 +634,75 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
     });
   }
 
+  test("negative: the http.write ticket stores exactly the request that is sent", async () => {
+    const name = uniqueName("gate");
+    await install(GATED["http.write"].bundle(name));
+    await k.post(`/test/plugins/${name}/credentials`, { name: "partner-key", secret: SECRET });
+    const m = `n${++pathCounter}`;
+    const t = await callStub(name, "HTTP", "send", [
+      {
+        url: `https://api.partner.test/a/../${m}/x?amount=1\t000#frag`,
+        method: "DELETE",
+        headers: { Authorization: "Bearer shown-not-sent", Cookie: "c=1", Host: "evil.test", "X-Note": "keep" },
+        body: "payload",
+        credential: "partner-key",
+        purpose: "Delete x.",
+      },
+    ]);
+    assert.equal(t.ok, true, JSON.stringify(t));
+    const a = await approval(t.value.approvalId);
+    const url = `https://api.partner.test/${m}/x?amount=1000`;
+    assert.deepEqual(a.request, {
+      url,
+      method: "DELETE",
+      headers: { authorization: "Bearer <credential partner-key>", "x-note": "keep" },
+      body: "payload",
+      credential: "partner-key",
+      purpose: "Delete x.",
+    });
+    assert.equal(a.title, `DELETE ${url}`);
+    assert.doesNotMatch(JSON.stringify(a), new RegExp(SECRET));
+    await approveOk(t.value.approvalId);
+    const seen = hitsFor(`/${m}/x?amount=1000`);
+    assert.equal(seen.length, 1, JSON.stringify(hits.slice(-3)));
+    assert.equal(seen[0].method, a.request.method);
+    assert.equal(seen[0].body, a.request.body);
+    assert.equal(seen[0].authorization, `Bearer ${SECRET}`, "the placeholder is replaced by the secret only when sending");
+    for (const [k2, v] of Object.entries(a.request.headers)) if (k2 !== "authorization") assert.equal(seen[0].headers[k2], v, k2);
+    assert.equal(seen[0].headers.cookie, undefined);
+    const extra = Object.keys(seen[0].headers).filter((h) => h.startsWith("x-") && h !== "x-test-original-host");
+    assert.deepEqual(extra, ["x-note"]);
+  });
+
+  test("negative: http.send with a non-string header value is refused and queues nothing", async () => {
+    const name = uniqueName("gate");
+    await install(GATED["http.write"].bundle(name));
+    const r = await callStub(name, "HTTP", "send", [{ url: "https://api.partner.test/obj", method: "POST", headers: { "X-Obj": { a: 1 } }, purpose: "x" }]);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /must be a string/);
+    assert.deepEqual(await approvalsOf(name), []);
+  });
+
+  test("negative: a queued send does nothing once an upgrade removed its scope", async () => {
+    const name = uniqueName("gate");
+    const http = { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Key.", hosts: ["api.partner.test"] }] };
+    await install(bundle({ name, scopes: ["http.read", "http.write", "notify.contact"], http }));
+    await k.post(`/test/plugins/${name}/credentials`, { name: "partner-key", secret: SECRET });
+    const m = `d${++pathCounter}`;
+    const send = await callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${m}`, method: "POST", purpose: "x", credential: "partner-key" }]);
+    const msg = await callStub(name, "NOTIFY", "contact", [{ contactId: "c-1", channel: "sms", body: m }]);
+    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, version: "1.0.1", scopes: ["http.read"], http }) });
+    await approveOk(up.body.ticket.approvalId);
+    for (const [id, scope] of [[send.value.approvalId, "http.write"], [msg.value.approvalId, "notify.contact"]]) {
+      const res = await approve(id);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.approval.result.value.ok, false);
+      assert.match(res.body.approval.result.value.error, new RegExp(`no longer holds ${scope}`));
+    }
+    assert.deepEqual(hitsFor(`/${m}`), []);
+    assert.equal(await GATED["notify.contact"].performed(name, m), 0);
+  });
+
   test("negative: http.write refuses a non-allowlisted host before creating a ticket", async () => {
     const name = uniqueName("gate");
     await install(GATED["http.write"].bundle(name));
@@ -680,6 +769,21 @@ describe("upgrade", () => {
     // 0001 (CREATE TABLE) was not run again, or the upgrade would have failed.
     const rows = await act(name, "sql", { s: "SELECT body, pinned FROM notes" });
     assert.deepEqual(rows, { ok: true, value: [{ body: "kept from v1", pinned: 0 }] });
+  });
+
+  test("negative: an upgrade requested against an older version is refused once another upgrade was installed", async () => {
+    const name = uniqueName();
+    await installV1(name);
+    const first = await requestUpgrade(name, bundle({ name, version: "1.1.0", worker: probeWorker("v2"), migrations: V1_MIGRATIONS }));
+    // Requested against 1.0.0; adds a scope, so its consent covers a diff from 1.0.0 only.
+    const second = await requestUpgrade(name, bundle({ name, version: "1.2.0", scopes: ["notify.team"], worker: probeWorker("v3"), migrations: V1_MIGRATIONS }));
+    await approveOk(first.ticket.approvalId);
+    const res = await approve(second.ticket.approvalId);
+    assert.equal(res.body.approval.result.value.ok, false, JSON.stringify(res.body));
+    assert.equal(res.body.approval.result.value.status, 409);
+    assert.match(res.body.approval.result.value.error, /changed after this upgrade was requested/);
+    assert.equal(await act(name, "version"), "v2");
+    assert.deepEqual(await act(name, "envKeys"), []);
   });
 
   test("negative: a rejected upgrade leaves the old code running", async () => {
@@ -754,6 +858,29 @@ describe("upgrade", () => {
 // ---------------------------------------------------------------------------
 // Gate
 // ---------------------------------------------------------------------------
+
+describe("FakeCore is off unless the test harness turns it on", () => {
+  let real: Started;
+  before(async () => {
+    real = await startKernel({ fakeCore: false });
+  });
+  after(async () => {
+    await real?.stop();
+  });
+
+  test("negative: without FAKE_CORE_ON, the CRM and NOTIFY stubs refuse every call and store nothing", async () => {
+    const name = uniqueName();
+    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "notify.team"] }) })).body.ticket;
+    const ok = await real.post(`/test/approvals/${ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(ok.body.approval.result.value.ok, true, JSON.stringify(ok.body));
+    for (const [binding, method, args] of [["CRM", "upsertContact", [{ phone: "5550009999" }]], ["CRM", "getContact", ["x"]], ["NOTIFY", "team", [{ title: "t", body: "b" }]]] as const) {
+      const res = await real.post(`/test/plugins/${name}/actions/call`, { input: { o: { binding, method, args } } });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.result.ok, false, `${binding}.${method}`);
+      assert.match(res.body.result.error, /not available yet/);
+    }
+  });
+});
 
 describe("test routes are off unless the test harness enables them", () => {
   let plain: Started;

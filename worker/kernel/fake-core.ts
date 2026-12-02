@@ -7,7 +7,7 @@
 // call it receives and returns plausible values. It sends nothing, stores no
 // real contact data and must be replaced before anything depends on it.
 import { DurableObject } from "cloudflare:workers";
-import type { KernelEnv, Remote } from "./env.ts";
+import { testMode, type KernelEnv, type Remote } from "./env.ts";
 
 export type FakeLogEntry = { seq: number; plugin: string; binding: string; method: string; args: unknown[] };
 
@@ -59,4 +59,11 @@ export class FakeCore extends DurableObject<KernelEnv> {
   }
 }
 
-export const fakeCore = (env: KernelEnv) => env.FAKE_CORE.getByName("core") as unknown as Remote<FakeCore>;
+// Usable only when the test harness turns it on (SPIKE_ROUTES and FAKE_CORE
+// both "1"; neither is in wrangler.jsonc). In any other build the CRM,
+// EVENTS, WORKFLOWS and NOTIFY stubs refuse every call, so no contact data is
+// ever stored here outside tests.
+export function fakeCore(env: KernelEnv): Remote<FakeCore> {
+  if (!testMode(env) || env.FAKE_CORE_ON !== "1") throw new Error("this core module is not available yet");
+  return env.FAKE_CORE.getByName("core") as unknown as Remote<FakeCore>;
+}

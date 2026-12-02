@@ -20,7 +20,7 @@ import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, Co
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import type { KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
-import { checkRequest, gatewayFetch, type GatewayRequest, type HttpConfig } from "./gateway.ts";
+import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
 
 export type StubProps = {
   plugin: string;
@@ -181,27 +181,18 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     const req: GatewayRequest = { url: request?.url, method: "GET", headers: request?.headers, credential: request?.credential };
     return gatewayFetch(this.env, this.ctx.props.plugin, this.ctx.props.http, req);
   }
-  // Gated (http.write requires approval): check it could be sent, queue it,
-  // send nothing.
+  // Gated (http.write requires approval): check and normalize it, queue
+  // exactly the request that will be sent, send nothing.
   async send(request: { url: string; method: "POST" | "PUT" | "PATCH" | "DELETE"; headers?: Record<string, string>; body?: string; credential?: string; purpose: string }): Promise<ApprovalTicket> {
     allow(this.ctx.props, "HTTP", "send");
     if (!["POST", "PUT", "PATCH", "DELETE"].includes(request?.method)) throw new Error("method must be POST, PUT, PATCH or DELETE");
     if (typeof request.purpose !== "string" || request.purpose === "") throw new Error("purpose is required");
-    if (request.body !== undefined && typeof request.body !== "string") throw new Error("body must be a string");
-    const exact = {
-      url: request.url,
-      method: request.method,
-      ...(request.headers !== undefined ? { headers: request.headers } : {}),
-      ...(request.body !== undefined ? { body: request.body } : {}),
-      ...(request.credential !== undefined ? { credential: request.credential } : {}),
-      purpose: request.purpose,
-    };
-    checkRequest(this.ctx.props.plugin, this.ctx.props.http, exact);
+    const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
     return approvalQueue(this.env).create({
       plugin: this.ctx.props.plugin,
       scope: "http.write",
-      title: `${exact.method} ${exact.url}`,
-      request: exact,
+      title: `${prepared.method} ${prepared.url}`,
+      request: { ...prepared, purpose: request.purpose },
     });
   }
 }
