@@ -26,6 +26,7 @@ import {
   endSession,
   inviteUser,
   listUsers,
+  reissueInvite,
   sessionCookie,
   sessionUser,
   setupOwner,
@@ -64,7 +65,7 @@ export function csrfProblem(req: Request): Response | null {
   return null;
 }
 
-const api = new Hono<{ Bindings: KernelEnv; Variables: Vars }>();
+export const api = new Hono<{ Bindings: KernelEnv; Variables: Vars }>();
 
 api.use("*", async (c, next) => {
   const refused = csrfProblem(c.req.raw);
@@ -138,6 +139,13 @@ route("GET", "/users", OWNER, async (c) => c.json({ users: await listUsers(c.env
 route("POST", "/users", OWNER, async (c) => {
   const r = await inviteUser(c.env, c.get("body"));
   return r.ok ? c.json({ user: r.user, inviteToken: r.inviteToken, expiresAt: r.expiresAt }, 201) : apiError(r.status, r.code, r.message);
+});
+
+// A new invite token for a user who never set a password (an expired invite
+// would otherwise lock the email out, since emails are unique).
+route("POST", "/users/:id/invite", OWNER, async (c) => {
+  const r = await reissueInvite(c.env, c.req.param("id")!);
+  return r.ok ? c.json({ user: r.user, inviteToken: r.inviteToken, expiresAt: r.expiresAt }) : apiError(r.status, r.code, r.message);
 });
 
 // ---------------------------------------------------------------------------

@@ -174,16 +174,39 @@ export async function acceptInvite(env: KernelEnv, input: { token?: unknown; pas
   const pw = passwordProblem(input.password);
   if (pw) return refuse(400, "input.invalid", pw);
   const db = await database(env);
+  const tokenHash = await sha256(input.token);
+  // Check the token before the KDF, so a made-up token costs no PBKDF2 run.
+  const found = await db
+    .prepare("SELECT id FROM users WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL")
+    .bind(tokenHash, new Date().toISOString())
+    .first<{ id: string }>();
+  if (!found) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
   const stored = await storePassword(input.password as string);
-  // One conditional UPDATE: the token is used once and only before it expires.
+  // One conditional UPDATE with the same conditions: the token is used once
+  // and only before it expires, even if two requests race.
   const row = await db
     .prepare(
       "UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, invite_hash = NULL, invite_expires_at = NULL WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL RETURNING *",
     )
-    .bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, await sha256(input.token), new Date().toISOString())
+    .bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, tokenHash, new Date().toISOString())
     .first<UserRow>();
   if (!row) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
   return { ok: true, user: toUser(row) };
+}
+
+// The Owner issues a new invite token for a user who has not set a password
+// yet (for example after the first invite expired). The old token stops
+// working. A user who already signed up cannot be reinvited this way.
+export async function reissueInvite(env: KernelEnv, userId: string): Promise<{ ok: true; user: User; inviteToken: string; expiresAt: string } | Refused> {
+  const db = await database(env);
+  const token = randomToken();
+  const expiresAt = new Date(Date.now() + INVITE_HOURS * 3600_000).toISOString();
+  const row = await db
+    .prepare("UPDATE users SET invite_hash = ?, invite_expires_at = ? WHERE id = ? AND pw_hash IS NULL RETURNING *")
+    .bind(await sha256(token), expiresAt, userId)
+    .first<UserRow>();
+  if (!row) return refuse(404, "invite.unknown", "No pending invite for this user.");
+  return { ok: true, user: toUser(row), inviteToken: token, expiresAt };
 }
 
 // A fixed salt for the dummy hash, so an unknown email costs the same work

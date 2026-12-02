@@ -154,6 +154,34 @@ describe("identity: first Owner, login, sessions, invites", () => {
     assert.equal((await A.post("/invites/accept", { token: "made-up", password: "late-password-3" })).status, 403);
   });
 
+  test("negative: an expired session is refused", async () => {
+    const s = await A.addUser(owner, "staff", "sess@example.test");
+    assert.equal((await A.get("/me", s)).status, 200);
+    const r = await k.post("/test/identity/expire", { kind: "sessions", email: "sess@example.test" });
+    assert.equal(r.body.changed, 1);
+    const me = await A.get("/me", s);
+    assert.equal(me.status, 401);
+    assert.equal(me.body.error.code, "auth.required");
+    assert.equal((await A.post("/login", { email: "sess@example.test", password: "staff-password-1" })).status, 200, "a new login works");
+  });
+
+  test("negative: an expired invite is refused; the Owner can reissue it, and the old token stops working", async () => {
+    const inv = await A.post("/users", { email: "inv-exp@example.test", name: "Late", role: "staff" }, owner);
+    assert.equal((await k.post("/test/identity/expire", { kind: "invite", email: "inv-exp@example.test" })).body.changed, 1);
+    const expired = await A.post("/invites/accept", { token: inv.body.inviteToken, password: "late-password-1" });
+    assert.equal(expired.status, 403);
+    assert.equal(expired.body.error.code, "invite.invalid");
+    assert.equal((await A.post("/users", { email: "inv-exp@example.test", name: "Again", role: "staff" }, owner)).body.error.code, "user.exists");
+    const again = await A.post(`/users/${inv.body.user.id}/invite`, {}, owner);
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.notEqual(again.body.inviteToken, inv.body.inviteToken);
+    assert.equal((await A.post("/invites/accept", { token: inv.body.inviteToken, password: "late-password-1" })).status, 403, "the old token is dead");
+    assert.equal((await A.post("/invites/accept", { token: again.body.inviteToken, password: "late-password-1" })).status, 200);
+    const active = await A.post(`/users/${inv.body.user.id}/invite`, {}, owner);
+    assert.equal(active.status, 404, "a user who signed up cannot be reinvited");
+    assert.equal(active.body.error.code, "invite.unknown");
+  });
+
   test("negative: a duplicate email and a bad role are refused", async () => {
     assert.equal((await A.post("/users", { email: "staff@example.test", name: "Dup", role: "staff" }, owner)).body.error.code, "user.exists");
     assert.equal((await A.post("/users", { email: "x@example.test", name: "X", role: "admin" }, owner)).status, 400);
@@ -205,6 +233,34 @@ describe("roles: every route declares who may call it", () => {
   });
   const concrete = (path: string) => path.replace(":name", "nobody-plugin").replace(":action", "x").replace(":credential", "x").replace(":id", "x");
 
+  test("every route Hono registered under /api was declared through route(), with its access rule", async () => {
+    const registered = (await k.get("/test/api-routes")).body.registered as { method: string; path: string }[];
+    // The CSRF middleware and the 404 catch-all are the only other entries.
+    const others = registered.filter((r) => !(r.method === "ALL" && r.path === "/*"));
+    assert.equal(registered.length - others.length, 2, JSON.stringify(registered));
+    assert.deepEqual(
+      others.map((r) => `${r.method} ${r.path}`).sort(),
+      routes.map((r) => `${r.method} ${r.path}`).sort(),
+    );
+  });
+
+  test("negative: every state-changing route, and PUT and PATCH on every path, refuse a foreign Origin and a non-JSON body", async () => {
+    const paths = [...new Set(routes.map((r) => concrete(r.path)))];
+    const targets = [
+      ...routes.filter((r) => r.method !== "GET").map((r) => [r.method, concrete(r.path)] as const),
+      ...paths.flatMap((p) => (["POST", "PUT", "PATCH", "DELETE"] as const).map((m) => [m, p] as const)),
+    ];
+    for (const [method, path] of targets) {
+      const foreign = await k.request(method, `/api${path}`, { body: "{}", headers: { "content-type": "application/json", origin: "https://evil.example", cookie: owner.cookie } });
+      assert.equal(foreign.status, 403, `${method} ${path} foreign origin`);
+      assert.equal(foreign.body.error.code, "csrf.origin");
+      const form = await k.request(method, `/api${path}`, { body: "a=b", headers: { "content-type": "application/x-www-form-urlencoded", origin: k.url.origin, cookie: owner.cookie } });
+      assert.equal(form.status, 415, `${method} ${path} form body`);
+      const none = await k.request(method, `/api${path}`, { body: "{}", headers: { "content-type": "application/json", cookie: owner.cookie } });
+      assert.equal(none.status, 403, `${method} ${path} no origin`);
+    }
+  });
+
   test("only setup, login and accepting an invite are public", () => {
     assert.deepEqual(
       routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(),
@@ -222,7 +278,14 @@ describe("roles: every route declares who may call it", () => {
 
   test("negative: Owner-only routes answer 403 to a marketer and to staff", async () => {
     const ownerOnly = routes.filter((r) => Array.isArray(r.access) && r.access.length === 1 && r.access[0] === "owner");
-    assert.ok(ownerOnly.length >= 5, JSON.stringify(ownerOnly));
+    assert.deepEqual(ownerOnly.map((r) => `${r.method} ${r.path}`).sort(), [
+      "DELETE /plugins/:name/credentials/:credential",
+      "GET /plugins/:name/credentials",
+      "GET /users",
+      "POST /plugins/:name/credentials/:credential",
+      "POST /users",
+      "POST /users/:id/invite",
+    ]);
     for (const r of ownerOnly) {
       for (const s of [marketer, staff]) {
         const res = await A.call(r.method, concrete(r.path), { session: s, body: {} });
@@ -441,6 +504,16 @@ describe("business graph: the CRM stub on D1", () => {
     await stubFails(name, "CRM", "upsertContact", [{ email: "b1@example.test", phone: "5550004444" }], /two different contacts/);
   });
 
+  test("parallel upserts of the same new contact all succeed with one contact (the lost-race path itself is in crm.unit.test.ts)", async () => {
+    for (let i = 0; i < 3; i++) {
+      const email = `race-${i}-${Date.now()}@example.test`;
+      const results = await Promise.all([1, 2, 3, 4].map(() => stub(name, "CRM", "upsertContact", [{ email }])));
+      for (const r of results) assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(new Set(results.map((r) => r.value.contact.id)).size, 1);
+      assert.equal(results.filter((r) => r.value.created).length, 1);
+    }
+  });
+
   test("findContacts text search treats % and _ as text", async () => {
     await stubOk(name, "CRM", "upsertContact", [{ email: "pct@example.test", name: "100% Nails" }]);
     const hit = await stubOk(reader, "CRM", "findContacts", [{ text: "100%" }]);
@@ -463,6 +536,9 @@ describe("business graph: the CRM stub on D1", () => {
     await stubFails(name, "CRM", "appendHistory", ["no-such-contact", { kind: "x", summary: "s" }], /does not exist/);
     await stubFails(name, "CRM", "appendHistory", [contact.id, { kind: "Bad Kind", summary: "s" }], /kind/);
     await stubFails(name, "CRM", "appendHistory", [contact.id, { kind: "x", summary: "s", at: "yesterday" }], /ISO 8601/);
+    await stubFails(name, "CRM", "appendHistory", [contact.id, { kind: "x", summary: "s", at: "9999-01-01T00:00:00Z" }], /more than one day in the future/);
+    const soon = new Date(Date.now() + 3600_000).toISOString();
+    assert.equal((await stubOk(name, "CRM", "appendHistory", [contact.id, { kind: "x", summary: "soon", at: soon }])).at, soon, "an hour ahead is allowed");
   });
 
   test("deals: create, update, find; invalid input is refused", async () => {

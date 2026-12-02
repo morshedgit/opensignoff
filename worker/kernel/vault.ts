@@ -28,13 +28,15 @@ async function vaultKey(env: Pick<KernelEnv, "VAULT_KEY">): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-const aad = (plugin: string, name: string) => enc.encode(`opensignoff-vault-v${KEY_VERSION}\n${plugin}\n${name}`);
+// The version label is the row's key_version, so rows written under an older
+// label still decrypt after KEY_VERSION changes for a key rotation.
+const aad = (plugin: string, name: string, version: number) => enc.encode(`opensignoff-vault-v${version}\n${plugin}\n${name}`);
 
 export async function putSecret(env: KernelEnv, plugin: string, name: string, secret: string, by: { userId: string }): Promise<void> {
   if (typeof secret !== "string" || secret === "" || secret.length > 8192) throw new Error("a secret must be 1 to 8192 characters");
   const key = await vaultKey(env);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(plugin, name) }, key, enc.encode(secret)));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(plugin, name, KEY_VERSION) }, key, enc.encode(secret)));
   const db = await database(env);
   await db
     .prepare(
@@ -49,11 +51,11 @@ export async function putSecret(env: KernelEnv, plugin: string, name: string, se
 // and name.
 export async function readSecret(env: KernelEnv, plugin: string, name: string): Promise<string | null> {
   const db = await database(env);
-  const row = await db.prepare("SELECT iv, ciphertext FROM vault WHERE plugin = ? AND name = ?").bind(plugin, name).first<{ iv: string; ciphertext: string }>();
+  const row = await db.prepare("SELECT iv, ciphertext, key_version FROM vault WHERE plugin = ? AND name = ?").bind(plugin, name).first<{ iv: string; ciphertext: string; key_version: number }>();
   if (!row) return null;
   const key = await vaultKey(env);
   try {
-    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: aad(plugin, name) }, key, unb64(row.ciphertext));
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: aad(plugin, name, row.key_version) }, key, unb64(row.ciphertext));
     return new TextDecoder().decode(pt);
   } catch {
     throw new Error(`credential ${name} of plugin ${plugin} could not be decrypted`);

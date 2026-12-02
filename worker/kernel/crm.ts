@@ -15,6 +15,8 @@ const bad = (message: string): never => {
   throw new CrmInputError(message);
 };
 
+const MAX_FUTURE_MS = 24 * 3600_000;
+
 const LIMITS = { name: 200, notes: 5000, tag: 40, tags: 20, summary: 1000, title: 200, data: 16_384 };
 
 // Phone numbers are stored as digits with an optional leading "+", so
@@ -104,6 +106,17 @@ export async function findContacts(env: KernelEnv, query: ContactQuery | undefin
 // Matches an existing contact by email first, then phone (contract
 // ContactInput). Given fields replace stored ones; tags are added.
 export async function upsertContact(env: KernelEnv, source: string, input: ContactInput): Promise<{ contact: Contact; created: boolean }> {
+  try {
+    return await upsertContactOnce(env, source, input);
+  } catch (err) {
+    // Two writers creating the same new contact at once: the loser's INSERT
+    // hits the UNIQUE index. Run once more; it now finds the row and updates it.
+    if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
+    return upsertContactOnce(env, source, input);
+  }
+}
+
+async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput): Promise<{ contact: Contact; created: boolean }> {
   if (!isPlainObject(input)) return bad("input must be an object");
   for (const k of Object.keys(input)) if (!["email", "phone", "name", "notes", "tags"].includes(k)) bad(`unknown field ${k}`);
   const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
@@ -158,6 +171,9 @@ export async function appendHistory(env: KernelEnv, source: string, contactId: u
   const data = entry.data === undefined ? null : JSON.stringify(entry.data);
   if (data !== null && data.length > LIMITS.data) bad(`data must be at most ${LIMITS.data} characters as JSON`);
   const at = checkTimestamp(entry.at, "at") ?? new Date().toISOString();
+  // A plugin cannot keep its entry on top of every history by dating it in
+  // the future. A day of slack covers clock and time zone mistakes.
+  if (Date.parse(at) > Date.now() + MAX_FUTURE_MS) bad("at must not be more than one day in the future");
   const db = await database(env);
   if (!(await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first())) bad(`contact ${contactId} does not exist`);
   const id = crypto.randomUUID();

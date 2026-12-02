@@ -44,6 +44,19 @@ describe("vault", () => {
     await assert.rejects(readSecret(env, "plug", "other"), /could not be decrypted/);
   });
 
+  test("a row decrypts under its own key_version label, so the label can change for a rotation", async () => {
+    const env = envWith(KEY);
+    await putSecret(env, "plug", "seed", SECRET, by);
+    const key = await crypto.subtle.importKey("raw", Buffer.from(KEY, "base64"), "AES-GCM", false, ["encrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const aad = new TextEncoder().encode("opensignoff-vault-v7\nplug\nold");
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, key, new TextEncoder().encode("old-secret")));
+    env.DB.raw.prepare("INSERT INTO vault (plugin, name, iv, ciphertext, key_version, updated_at, updated_by) VALUES (?, ?, ?, ?, 7, ?, ?)").run("plug", "old", Buffer.from(iv).toString("base64"), Buffer.from(ct).toString("base64"), new Date().toISOString(), "u1");
+    assert.equal(await readSecret(env, "plug", "old"), "old-secret");
+    env.DB.raw.exec("UPDATE vault SET key_version = 1 WHERE name = 'old'");
+    await assert.rejects(readSecret(env, "plug", "old"), /could not be decrypted/, "the label is checked");
+  });
+
   test("negative: a different key does not decrypt", async () => {
     const db = fakeD1();
     await putSecret(envWith(KEY, db), "plug", "api-key", SECRET, by);
