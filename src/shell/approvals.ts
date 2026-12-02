@@ -120,12 +120,16 @@ export class ApprovalInbox {
     const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
     const hidden = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
     const requester = isObj(a.requestedBy) ? a.requestedBy : null;
+    // Asked for directly by a workspace user (plugin "core", a reserved name),
+    // not by a plugin action that a person ran.
+    const direct = requester !== null && isCore(a);
     const meta = h(
       "dl",
       { class: "meta" },
-      requester
+      direct
         ? [h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))]
         : [h("dt", {}, "Plugin"), h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`)],
+      requester && !direct ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(requester))] : null,
       h("dt", {}, "Permission used"),
       h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing or updating a plugin)"),
       h("dt", {}, "Requested"),
@@ -138,9 +142,9 @@ export class ApprovalInbox {
       { class: "card approval", id: `approval-${a.approvalId}` },
       h("header", {}, h("span", { class: `badge state-${a.state}` }, stateLabel(a.state)), " ", h("h2", {}, headline(a))),
       meta,
-      requester ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
+      direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
-      payloadView(a.payload, requester ? "requester" : "plugin"),
+      payloadView(a.payload, direct ? "requester" : "plugin"),
       a.state === "pending" && problems.length ? errorBox("Approve is not offered because:", problems) : null,
       a.state === "pending" ? this.#decisionForm(a, problems.length === 0) : null,
     );
@@ -230,7 +234,7 @@ export function headline(a: ShellApproval): string {
     case "http_send":
       return `${METHODS.has(p.request?.method) ? p.request.method : "HTTP"} request to ${hostOf(String(p.request?.url))}, requested by ${who}`;
     case "request":
-      if (isObj(a.requestedBy)) {
+      if (isObj(a.requestedBy) && isCore(a)) {
         const r = a.requestedBy;
         return `Sign-off requested by workspace user ${r.email ? reveal(String(r.email), { newlines: false }) : reveal(String(r.userId), { newlines: false })}${r.you ? " (you)" : ""}`;
       }
@@ -248,6 +252,8 @@ export function headline(a: ShellApproval): string {
 }
 
 // ------------------------------------------------------------------ shape checks
+
+const isCore = (a: ShellApproval) => a.plugin?.name === "core";
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);

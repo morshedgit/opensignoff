@@ -10,7 +10,7 @@ import { approvalProblems, headline } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { contractText, GENERATED } from "./gen-contract-text.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, exampleBundle, OPEN_INPUT, type Session } from "./kit.ts";
+import { api, bundle, exampleBundle, OPEN_INPUT, probeWorker, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -550,14 +550,30 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     const r2 = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }, "Withdrawn"));
     assert.equal((await A.post(`/approvals/${r2.approvalId}/decision`, { decision: "reject", comment: "Not needed" }, owner)).status, 200);
 
-    // A plugin-made sign-off names no requester.
+    // A sign-off a plugin action asks for records the person who ran the
+    // action, who then cannot approve it, even when it names them.
     await installViaTestRoute(bundle({ name: "ask-probe", scopes: ["approvals.request"] }));
     const pr = await ok(mc, "call_plugin_action", { plugin: "ask-probe", action: "call", input: { o: { binding: "APPROVALS", method: "request", args: [ASK({ userId: marketer.user.id })] } } });
     const pid = pr.result.value.value.approvalId;
-    assert.equal((await k.get(`/test/approvals/${pid}`)).body.requestedBy, undefined);
-    const card = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === pid);
-    assert.equal(card.requestedBy, undefined);
+    assert.deepEqual((await k.get(`/test/approvals/${pid}`)).body.requestedBy, { userId: marketer.user.id });
+    const card = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === pid);
+    assert.equal(card.requestedBy.you, true);
     assert.equal(headline(card), "Sign-off requested by plugin ask-probe");
+    assert.ok(approvalProblems(card).some((p) => /You asked for this sign-off/.test(p)));
+    const selfOk = await A.post(`/approvals/${pid}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, marketer);
+    assert.equal(selfOk.status, 403, JSON.stringify(selfOk.body));
+    assert.equal((await approveAsPerson(owner, pid)).state, "approved", "someone else may approve it");
+    // The same action run by no person (here the test route) names no requester.
+    const anon = await k.post("/test/plugins/ask-probe/actions/call", { input: { o: { binding: "APPROVALS", method: "request", args: [ASK({ userId: marketer.user.id })] } } });
+    assert.equal((await k.get(`/test/approvals/${anon.body.result.value.approvalId}`)).body.requestedBy, undefined);
+
+    // A ticket stored before this change (requester only inside the request)
+    // is backfilled, so the queue's own guard covers it.
+    const legacy = await k.post("/test/approvals/legacy-requested", { requester: owner.user.id, approver: marketer.user.id });
+    const lid = legacy.body.ticket.approvalId;
+    assert.deepEqual((await k.get(`/test/approvals/${lid}`)).body.requestedBy, { userId: owner.user.id });
+    assert.equal((await k.post(`/test/approvals/${lid}/approve`, { userId: owner.user.id })).status, 409);
+    assert.equal((await k.get(`/test/approvals/${lid}`)).body.state, "pending");
   });
 
   test("a preview's APPROVALS.request reads nothing real: asset and approver ids are checked for shape only", async () => {
@@ -604,6 +620,43 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     const again = await ok(c, "preview_plugin", { bundle: b });
     await fails(c, "preview_plugin", { bundle: b }, "preview.limit");
     for (const id of [...ids.slice(1), again.previewId]) await k.post(`/test/previews/${id}/expire`, {});
+  });
+
+  test("failed previews still count: at most 10 previews start per user in an hour", async () => {
+    const u = await A.addUser(owner, "marketer", "looper@example.test");
+    const c = await connect((await token(owner, u.user.id)).token);
+    // Passes the validator, then fails inside the loaded Worker (migration).
+    const broken = bundle({ name: "loop-probe", migrations: ["CREATE TABLE notes (id INTEGER PRIMARY KEY);", "CREATE TABLE notes (id INTEGER PRIMARY KEY);"] });
+    for (let i = 0; i < 10; i++) await fails(c, "preview_plugin", { bundle: broken }, "preview.failed");
+    const e = await fails(c, "preview_plugin", { bundle: broken }, "preview.limit");
+    assert.equal(e.details.limit, 10);
+    assert.equal(e.details.per, "hour");
+    const free = Date.parse(e.details.nextFreeAt);
+    assert.ok(free > Date.now() + 50 * 60 * 1000 && free <= Date.now() + 60 * 60 * 1000, e.details.nextFreeAt);
+    assert.deepEqual(e.details.live, [], "no live preview holds a slot");
+    // A good bundle is refused too until the hour passes.
+    await fails(c, "preview_plugin", { bundle: bundle({ name: "loop-probe" }) }, "preview.limit");
+  });
+
+  test("rolling back to a version that was itself a rollback lists the migrations its code predates", async () => {
+    const c = await connect(tokens.owner);
+    const v1 = bundle({ name: "rb-chain", version: "1.0.0", worker: probeWorker("v1") });
+    await installViaTestRoute(v1);
+    const v2 = bundle({ name: "rb-chain", version: "2.0.0", worker: probeWorker("v2"), migrations: ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);", "ALTER TABLE notes ADD COLUMN tag TEXT NOT NULL DEFAULT 'x';"] });
+    await approveAsPerson(owner, (await ok(c, "request_upgrade", { plugin: "rb-chain", bundle: v2 })).approvalId);
+    const rb1 = await ok(c, "rollback_plugin", { plugin: "rb-chain", version: "1.0.0" });
+    assert.deepEqual(rb1.rollback.newerMigrations.value, ["migrations/0002_m2.sql"]);
+    await approveAsPerson(owner, rb1.approvalId); // 2.0.1: v1 code, m1 and m2
+    const v202 = bundle({ name: "rb-chain", version: "2.0.2", worker: probeWorker("v2"), migrations: ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);", "ALTER TABLE notes ADD COLUMN tag TEXT NOT NULL DEFAULT 'x';"] });
+    await approveAsPerson(owner, (await ok(c, "request_upgrade", { plugin: "rb-chain", bundle: v202 })).approvalId);
+    // 2.0.1 carries m2 in its bundle, but its code was written for m1 only.
+    const rb2 = await ok(c, "rollback_plugin", { plugin: "rb-chain", version: "2.0.1" });
+    assert.deepEqual(rb2.rollback.newerMigrations.value, ["migrations/0002_m2.sql"]);
+    assert.match(rb2.rollback.warning, /NOT NULL/);
+    const inbox = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === rb2.approvalId);
+    assert.deepEqual(inbox.payload.rollback, { restoredVersion: "2.0.1", fromVersion: "2.0.2", newerMigrations: ["migrations/0002_m2.sql"] });
+    await approveAsPerson(owner, rb2.approvalId);
+    assert.equal((await ok(c, "call_plugin_action", { plugin: "rb-chain", action: "version" })).result.value, "v1");
   });
 
   test("get_plugin gives the full bundle to Owners only; other roles get ui.json, as in the shell", async () => {

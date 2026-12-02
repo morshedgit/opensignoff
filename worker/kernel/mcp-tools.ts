@@ -19,7 +19,7 @@ import { listUsers, normalizeEmail, type User } from "./identity.ts";
 import { requestInstall, requestUpgrade, type RequestResult, type RollbackInfo } from "./install.ts";
 import { ToolError, untrustedData, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
 import { isPreviewId, PREVIEW_TTL_MS, previewSupervisor } from "./preview.ts";
-import { PREVIEW_CAP, releasePreview, reservePreview } from "./preview-cap.ts";
+import { PREVIEW_CAP, PREVIEW_LOADS_PER_HOUR, releasePreview, reservePreview } from "./preview-cap.ts";
 import { installedPlugins, registryEntry } from "./registry.ts";
 
 // ---------------------------------------------------------------------------
@@ -288,16 +288,19 @@ async function rollbackBundle(ctx: ToolContext, name: string, version: string) {
   for (const f of oldMigrations) {
     if (!currentMigrations.includes(f) || current.bundle[f].replace(/\r\n/g, "\n") !== old[f].replace(/\r\n/g, "\n")) throw new ToolError("rollback.migrations", "A migration of this version differs from the installed one; this version cannot be restored automatically.", { migration: untrustedText(f, "plugin") });
   }
-  // Applied after the restored version: they stay, and the old code was not
-  // written for them (issue #27).
-  const newerMigrations = currentMigrations.filter((f) => !oldMigrations.includes(f));
+  // Applied to the database but not written for by the restored code: they
+  // stay (issue #27). Taken from the migrations actually applied and the
+  // migrations the restored version's code was written for, which for a
+  // version that was itself a rollback is fewer than its own list.
+  const codeMigrations = (await sup.codeMigrations(target.hash)) ?? oldMigrations;
+  const newerMigrations = (await sup.appliedMigrations()).filter((f) => !codeMigrations.includes(f));
   const newVersion = nextPatch(current.version);
   const next: Bundle = {};
   for (const [path, text] of Object.entries(old)) if (!path.startsWith("migrations/")) next[path] = text;
   next["manifest.json"] = withVersion(old["manifest.json"], newVersion);
   // The data stays: every applied migration is kept.
   for (const f of currentMigrations) next[f] = current.bundle[f];
-  return { bundle: next, from: current.version, restored: target.version, newVersion, newerMigrations };
+  return { bundle: next, from: current.version, restored: target.version, newVersion, newerMigrations, codeMigrations };
 }
 
 const versionsView = (vs: { version: string; hash: string; installedAt: string; current: boolean }[]) => vs.map((v) => ({ ...v, version: ver(v.version) }));
@@ -380,7 +383,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "preview_plugin",
-    description: `Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Each user may have at most ${PREVIEW_CAP} live previews; keep using one with preview_call_action instead of making a new one for every call. Returns a previewId for preview_call_action.`,
+    description: `Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Each user may have at most ${PREVIEW_CAP} live previews and start at most ${PREVIEW_LOADS_PER_HOUR} an hour, failed ones included; keep using one with preview_call_action instead of making a new one for every call. Returns a previewId for preview_call_action.`,
     access: OWNER_MARKETER,
     effect: "preview",
     inputSchema: obj({ bundle: bundleSchema }, ["bundle"]),
@@ -391,10 +394,17 @@ export const MCP_TOOLS: McpTool[] = [
       const previewId = crypto.randomUUID();
       // Each preview is a billed Dynamic Worker: a slot first (issue #27).
       const slot = await reservePreview(ctx.env, previewId, ctx.user.id, PREVIEW_TTL_MS);
+      if (!slot.ok && slot.reason === "hourly") {
+        throw new ToolError(
+          "preview.limit",
+          `You started ${PREVIEW_LOADS_PER_HOUR} previews in the last hour, failed ones included, the most one user may start, because each one loads a separately billed Dynamic Worker. The next one can start at nextFreeAt. Until then, fix the bundle with validate_plugin and keep using a live preview with preview_call_action. Do not retry in a loop.`,
+          { limit: PREVIEW_LOADS_PER_HOUR, per: "hour", nextFreeAt: slot.nextFreeAt, live: slot.live },
+        );
+      }
       if (!slot.ok) {
         throw new ToolError(
           "preview.limit",
-          `You already have ${PREVIEW_CAP} live previews, the most one user may have, because each one is a separately billed Dynamic Worker. Keep using one of them with preview_call_action if it holds the bundle you need, or wait until one expires (each lasts one hour from its creation). Do not retry in a loop.`,
+          `You already have ${PREVIEW_CAP} live previews, the most one user may have, because each one is a separately billed Dynamic Worker. Keep using one of them with preview_call_action if it holds the bundle you need, or wait until one expires (each lasts one hour from its creation, see live[].expiresAt). Do not retry in a loop.`,
           { limit: PREVIEW_CAP, live: slot.live },
         );
       }
@@ -406,7 +416,8 @@ export const MCP_TOOLS: McpTool[] = [
         throw err;
       }
       if (!r.ok) {
-        // A preview that could not be installed does not use up a slot.
+        // A preview that could not be installed frees its live slot; it still
+        // counts towards the hourly limit (preview-cap.ts).
         await releasePreview(ctx.env, previewId);
         throw new ToolError("preview.failed", "The preview could not be installed.", { error: untrustedText(r.error, "plugin"), ...(r.errors ? { errors: bundleErrors(r.errors as BundleError[]) } : {}) });
       }
@@ -463,7 +474,7 @@ export const MCP_TOOLS: McpTool[] = [
     handler: async (a, ctx) => {
       const name = pluginName(a.plugin);
       const rb = await rollbackBundle(ctx, name, a.version as string);
-      const r = await requestUpgrade(ctx.env, name, rb.bundle, { restoredVersion: rb.restored, newerMigrations: rb.newerMigrations });
+      const r = await requestUpgrade(ctx.env, name, rb.bundle, { restoredVersion: rb.restored, newerMigrations: rb.newerMigrations, codeMigrations: rb.codeMigrations });
       return requestOutcome(r, ctx, { rollback: { ...rollbackView({ fromVersion: rb.from, restoredVersion: rb.restored, newerMigrations: rb.newerMigrations }), asVersion: ver(rb.newVersion) } });
     },
   },

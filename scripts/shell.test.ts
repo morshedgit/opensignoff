@@ -352,6 +352,8 @@ describe("approval inbox", () => {
         { ...base, approvalId: "r-other", requestedBy: { ...requester, you: false } },
         { ...base, approvalId: "r-mine", requestedBy: { ...requester, you: true } },
         { ...base, approvalId: "r-bad", requestedBy: { email: "x@example.test" } },
+        // A plugin action that someone ran asked for it: still the plugin's ticket.
+        { ...base, approvalId: "r-action", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, requestedBy: { ...requester, you: true } },
       ],
     } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
@@ -366,6 +368,11 @@ describe("approval inbox", () => {
     assert.equal(approveButtons(mine).length, 0);
     assert.match(textContent(mine), /You asked for this sign-off, so someone else must approve it/);
     assert.equal(approveButtons(byId(view, "approval-r-bad")).length, 0, "a malformed requester blocks Approve");
+    const action = byId(view, "approval-r-action");
+    assert.equal(textContent(byTag(action, "h2")[0]), "Sign-off requested by plugin promo");
+    assert.match(textContent(action), /Action run byAna<U\+202E>, ana@example\.test \(marketer\), that is you/);
+    assert.match(textContent(action), /Written by the plugin: the title, labels and contents below/);
+    assert.equal(approveButtons(action).length, 0, "whoever ran the action cannot approve it");
   });
 
   test("a rollback is labelled, and migrations newer than the restored code are listed (issue #27)", async () => {

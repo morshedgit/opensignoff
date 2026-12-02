@@ -71,7 +71,9 @@ export async function requestInstall(env: KernelEnv, bundle: unknown): Promise<R
 // never a caller's input: the inbox and the MCP results label the ticket as a
 // rollback from it, and list the migrations newer than the restored code,
 // which stay applied (issue #27).
-export type RollbackInfo = { restoredVersion: string; newerMigrations: string[] };
+// `codeMigrations` are the migrations the restored code was written for; the
+// install keeps them with the new version, so a later rollback to it knows.
+export type RollbackInfo = { restoredVersion: string; newerMigrations: string[]; codeMigrations: string[] };
 
 export async function requestUpgrade(env: KernelEnv, name: string, bundle: unknown, rollback?: RollbackInfo): Promise<RequestResult> {
   if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
@@ -92,7 +94,7 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
       fromVersion: current.version,
       report,
       items: await consentItems(env, manifest),
-      ...(rollback ? { rollback: { restoredVersion: rollback.restoredVersion, fromVersion: current.version, newerMigrations: rollback.newerMigrations } } : {}),
+      ...(rollback ? { rollback: { restoredVersion: rollback.restoredVersion, fromVersion: current.version, newerMigrations: rollback.newerMigrations, codeMigrations: rollback.codeMigrations } } : {}),
     },
   });
   return { ok: true, ticket, report };

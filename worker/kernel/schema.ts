@@ -203,7 +203,8 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
-    // Issue #27: live plugin previews per user, for the cap in preview-cap.ts.
+    // Issue #27: live plugin previews per user, and every preview code load
+    // in the last hour, for the caps in preview-cap.ts.
     name: "0007_previews",
     statements: [
       `CREATE TABLE IF NOT EXISTS previews (
@@ -213,6 +214,12 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         expires_at TEXT NOT NULL
       )`,
       `CREATE INDEX IF NOT EXISTS previews_user ON previews (created_by, expires_at)`,
+      `CREATE TABLE IF NOT EXISTS preview_loads (
+        id TEXT PRIMARY KEY,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS preview_loads_user ON preview_loads (created_by, created_at)`,
     ],
   },
 ];

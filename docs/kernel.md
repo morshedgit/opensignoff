@@ -81,7 +81,9 @@ Part 2 adds:
 
 Issue #7 adds the MCP token routes (docs/mcp.md section 2). `GET /api/approvals` now gets its rows from `visibleApprovals` in `approvals.ts`, which the MCP `list_approvals` tool shares; the rule is unchanged.
 
-Issue #27: a sign-off a workspace user asked for (MCP `request_approval`) records that user in the ticket's `requested_by` column, written by the kernel from the token's user. `GET /api/approvals` returns it as `requestedBy` (section 9), and the requester can never approve that ticket, even as an Owner: `POST /api/approvals/:id/decision` answers `403 approval.own_request`, and `ApprovalQueue.decide` refuses it too, for any other caller. The requester may still reject it, which withdraws the request.
+Issue #27: a sign-off a workspace user asked for (MCP `request_approval`) records that user in the ticket's `requested_by` column, written by the kernel from the token's user. `GET /api/approvals` returns it as `requestedBy` (section 9), and the requester can never approve that ticket, even as an Owner: `POST /api/approvals/:id/decision` answers `403 approval.own_request`, and `ApprovalQueue.decide` refuses it too, for any other caller. The requester may still reject it, which withdraws the request. Tickets stored before this change kept the requester only inside the request. The queue copies it into the column on every start (`backfillRequesters`), so the queue's guard covers them too.
+
+The same applies to a sign-off a plugin action asks for (`APPROVALS.request`). When a person runs the action, through the UI or MCP, the supervisor hands the action stubs that carry that user's id (`StubProps.actor`), and the ticket records them as requester. Whoever ran the action cannot approve the sign-off it created, even when it names them as approver. Workflows, events, crons and previews have no actor, so their tickets name no requester.
 
 | Route | Access | Notes |
 |-------|--------|-------|

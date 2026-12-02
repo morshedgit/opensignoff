@@ -122,6 +122,16 @@ app.post("/approvals/backdated", async (c) => {
   return c.json({ ticket });
 });
 
+// A sign-off stored the way tickets were before issue #27 (requester only
+// inside the request), then the backfill the queue runs on every start.
+app.post("/approvals/legacy-requested", async (c) => {
+  const { requester, approver } = await c.req.json<{ requester: string; approver: string }>();
+  const queue = approvalQueue(c.env);
+  const ticket = await queue.create({ plugin: "core", scope: "approvals.request", title: "Legacy", request: { title: "Legacy", items: [{ kind: "text", label: "a", text: "b" }], requestedBy: { userId: requester } }, approver });
+  await queue.backfillRequesters();
+  return c.json({ ticket });
+});
+
 // Runs a preview's self-deletion now instead of in an hour (preview.ts).
 app.post("/previews/:id/expire", async (c) => {
   const id = c.req.param("id");

@@ -130,6 +130,16 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     if (!cols.has("approver")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN approver TEXT");
     // Issue #27: who asked for an ad-hoc sign-off.
     if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
+    this.backfillRequesters();
+  }
+
+  // Tickets created before issue #27 kept the requester inside the request.
+  // Copied into the column, so the guard in decide() covers them too. Runs on
+  // every start; it touches only rows still missing the column.
+  backfillRequesters(): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE approvals SET requested_by = json_extract(request, '$.requestedBy.userId') WHERE requested_by IS NULL AND plugin = 'core' AND json_type(request, '$.requestedBy.userId') = 'text'",
+    );
   }
 
   // Stores the ticket and starts its Workflow (expiry, notifications, telling
@@ -309,9 +319,10 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       return { kind: "plugin_install", next: req.bundle };
     case "kernel.upgrade": {
       const installed = await plugins(env, a.plugin).installed();
+      const rb = req.rollback as { restoredVersion: string; fromVersion: string; newerMigrations: string[] } | undefined;
       // A rollback (MCP rollback_plugin) says so, with the migrations that
       // are newer than the restored code (issue #27). Kernel-written.
-      return { kind: "plugin_upgrade", installed: installed?.bundle ?? {}, next: req.bundle, ...(req.rollback ? { rollback: req.rollback } : {}) };
+      return { kind: "plugin_upgrade", installed: installed?.bundle ?? {}, next: req.bundle, ...(rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {}) };
     }
     default:
       return { kind: `unknown:${a.scope}` };
@@ -378,8 +389,8 @@ const PERFORMERS: Record<string, Performer> = {
     return plugins(env, a.plugin).install(bundle, { mode: "install", consent: true });
   },
   "kernel.upgrade": async (env, a) => {
-    const { bundle, fromHash } = a.request as { bundle: Bundle; fromHash: string };
-    return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash });
+    const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
+    return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
   },
   // Sends through an outbound channel to the recipient stored in the ticket.
   // No real provider is connected yet (notify.ts).
