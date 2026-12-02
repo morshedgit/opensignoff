@@ -348,6 +348,17 @@ describe("approval inbox", () => {
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h1");
     assert.equal(textContent(byTag(card, "pre")[0]), "Pay at <U+202E>moc.evil");
     assert.match(textContent(card), /This item contains 1 hidden character \(<U\+202E>\)/);
+    assert.equal(approveButtons(card).length, 0);
+    assert.match(textContent(card), /Approve is not offered because:[\s\S]*The plugin's text contains 1 hidden character \(<U\+202E>\)/);
+  });
+
+  test("hidden characters in a request item withdraw Approve too", async () => {
+    const payload = { kind: "request", title: "Post", items: [{ kind: "text", label: "Text", text: `line one\rline two` }] };
+    const client = { listApprovals: async () => [{ approvalId: "h2", state: "pending", scope: "approvals.request", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }] } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h2");
+    assert.equal(textContent(byTag(card, "pre")[0]), "line one<U+000D>line two");
+    assert.equal(approveButtons(card).length, 0);
+    assert.match(textContent(card), /The plugin's text contains 1 hidden character \(<U\+000D>\)/);
   });
 
   test("an HTTP request shows each header on one line and labels the plugin's text", async () => {
@@ -516,6 +527,14 @@ describe("build", () => {
       assert.equal(body.trim(), "");
     }
     assert.doesNotMatch(html, /<style/);
+    // Diff lines stack one per row and grow to their full width.
+    const css = readdirSync(join(root, "dist/_astro")).filter((f) => f.endsWith(".css")).map((f) => readFileSync(join(root, "dist/_astro", f), "utf8")).join(" ");
+    for (const tag of ["ins", "del"]) {
+      const rule = css.match(new RegExp(String.raw`pre\.diff ${tag}\s*\{([^}]*)\}`))?.[1] ?? "";
+      assert.match(rule, /display:\s*block/, tag);
+      assert.match(rule, /min-width:\s*max-content/, tag);
+      assert.doesNotMatch(rule, /inline-block/, tag);
+    }
     const js = readdirSync(join(root, "dist/_astro")).filter((f) => f.endsWith(".js"));
     assert.ok(js.length >= 1);
     for (const f of js) assert.doesNotMatch(readFileSync(join(root, "dist/_astro", f), "utf8"), /innerHTML|insertAdjacentHTML|document\.write/);

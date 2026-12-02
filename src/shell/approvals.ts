@@ -231,6 +231,11 @@ export function approvalProblems(a: ShellApproval): string[] {
     out.push("The plugin's id, version or name is missing or not valid.");
   }
   out.push(...payloadProblems(a.payload));
+  // Bundles report hidden characters per line in payloadProblems.
+  if (isObj(a.payload) && a.payload.kind !== "plugin_install" && a.payload.kind !== "plugin_upgrade") {
+    const hidden = allStrings(a.payload).flatMap((s) => hiddenChars(s));
+    if (hidden.length) out.push(`The plugin's text contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}). They can hide text or reorder what is displayed.`);
+  }
   return out;
 }
 

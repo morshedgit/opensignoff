@@ -81,8 +81,8 @@ button:disabled { opacity: 0.6; cursor: default; }
 .meta dd { margin: 0; overflow-wrap: anywhere; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem; margin: 0.25rem 0; }
 pre.diff { white-space: pre; overflow-x: auto; font-size: 0.85rem; }
-pre.diff ins { text-decoration: none; background: var(--add); display: inline-block; min-width: 100%; }
-pre.diff del { text-decoration: none; background: var(--del); display: inline-block; min-width: 100%; }
+pre.diff ins { text-decoration: none; background: var(--add); display: block; min-width: max-content; }
+pre.diff del { text-decoration: none; background: var(--del); display: block; min-width: max-content; }
 pre.diff .skip { color: var(--muted); }
 .scopes { padding-left: 1.2rem; }
 .consent-text { margin: 0.2rem 0 0.6rem; }
