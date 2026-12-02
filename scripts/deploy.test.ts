@@ -15,7 +15,7 @@ import { findAll, textContent, type VNode } from "../src/shell/vdom.ts";
 import { createFakeKernel } from "./fixtures/fake-kernel.ts";
 import { committedDigest, contractDigest, digestModule, GENERATED } from "./gen-contract-digest.ts";
 import { DEPLOY_CONFIG, parseDeployArgs, wranglerDeployArgs } from "./deploy.ts";
-import { configProblems, deployConfig, digestProblems, readWranglerConfig, ROOT, secretProblems, TEST_ONLY } from "./predeploy-check.ts";
+import { configProblems, deployConfig, digestProblems, environmentProblems, readWranglerConfig, ROOT, secretProblems, TEST_ONLY } from "./predeploy-check.ts";
 import { startKernel, type Started } from "./harness.ts";
 
 const OTHER = "0".repeat(64);
@@ -168,6 +168,24 @@ describe("pre-deploy checks", () => {
     assert.equal(raw.workers_dev, false);
     assert.equal(raw.preview_urls, false);
     assert.deepEqual(configProblems(deployConfig(raw, { workersDev: true }), { workersDev: true }), []);
+  });
+
+  test("the test-only list is pinned and matches every test switch in KernelEnv", () => {
+    const pinned = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT"];
+    assert.deepEqual([...TEST_ONLY].sort(), [...pinned].sort());
+    const env = readFileSync(join(ROOT, "worker", "kernel", "env.ts"), "utf8");
+    const declared = [...env.matchAll(/^\s+(SPIKE_ROUTES|FAKE_CORE_ON|TEST_[A-Z_]+)\?:/gm)].map((m) => m[1]);
+    assert.deepEqual([...declared].sort(), [...pinned].sort(), "a test switch in worker/kernel/env.ts is missing from TEST_ONLY");
+  });
+
+  test("keep_vars, an env section and CLOUDFLARE_ENV are refused", async () => {
+    const raw = await readWranglerConfig();
+    assert.match(configProblems({ ...raw, keep_vars: true }).join(" | "), /keep_vars must be absent or false/);
+    assert.deepEqual(configProblems({ ...raw, keep_vars: false }), []);
+    assert.match(configProblems({ ...raw, env: { staging: { workers_dev: true } } }).join(" | "), /env section/);
+    assert.match(configProblems(deployConfig({ ...raw, env: {} }, { workersDev: true }), { workersDev: true }).join(" | "), /env section/);
+    assert.match(environmentProblems({ CLOUDFLARE_ENV: "staging" }).join(" | "), /CLOUDFLARE_ENV is set/);
+    assert.deepEqual(environmentProblems({}), []);
   });
 
   for (const name of TEST_ONLY) {

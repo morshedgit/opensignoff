@@ -9,3 +9,7 @@ dist/
 *.log
 .DS_Store
 wrangler.deploy.json
+# Cookie jars from the curl steps in docs/deploy.md, in case one lands here
+jar
+cookies.txt
+*.cookies

@@ -27,7 +27,7 @@
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { configProblems, deployConfig, digestProblems, readWranglerConfig, ROOT, secretProblems } from "./predeploy-check.ts";
+import { configProblems, deployConfig, digestProblems, environmentProblems, readWranglerConfig, ROOT, secretProblems } from "./predeploy-check.ts";
 
 export const DEPLOY_CONFIG = "wrangler.deploy.json";
 const FLAGS = new Set(["--workers-dev", "--dry-run", "--skip-tests"]);
@@ -93,6 +93,7 @@ async function main(): Promise<void> {
     ...configProblems(raw).map((p) => `wrangler.jsonc: ${p}`),
     ...configProblems(await readWranglerConfig(configPath), args).map((p) => `${DEPLOY_CONFIG}: ${p}`),
     ...digestProblems(),
+    ...environmentProblems(),
   ]);
 
   if (args.dryRun) {

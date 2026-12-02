@@ -43,6 +43,7 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 - `SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_TIME_SCALE`, `TEST_HTTP_ORIGINS` or `TEST_EMIT_LIMIT` anywhere in the parsed config: as a var, a define, in an `env` section, or inside any string. They turn on routes that run caller-supplied code, the fake core, scaled time and redirected HTTP. The kernel ignores all but the first unless `SPIKE_ROUTES` is `"1"`, but none belongs in a deploy.
 - `workers_dev` not `false` in `wrangler.jsonc`; in the deploy config, `workers_dev` not matching the `--workers-dev` flag; `preview_urls` not `false` in either.
 - `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`.
+- `keep_vars` other than false (a var set in the dashboard, a test switch for example, would survive every deploy, and `wrangler secret list` does not show vars); any `env` section; `CLOUDFLARE_ENV` set in the environment (Wrangler would deploy that env section even though the script passes no `--env`).
 - `contract/digest.ts` out of date with `contract/v0`; `dist/` missing; `dist/` without the current digest (a stale shell).
 
 At deploy time, also a Worker secret named like a test-only switch, and a missing required secret.
@@ -57,7 +58,9 @@ At deploy time, also a Worker secret named like a test-only switch, and a missin
 
 ## 5. First deploy: the owner's commands
 
-Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the repo root. Windows PowerShell 5.1 breaks the single-quoted JSON arguments used below.
+Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the repo root. Windows PowerShell 5.1 breaks the single-quoted JSON arguments used below. Steps 1, 2 and 4 can ask questions (login, the workers.dev subdomain). If a question does not appear in Git Bash's own window (mintty), Wrangler may have taken a default answer without asking; run that command again from Windows Terminal with a Git Bash tab.
+
+No password, setup token or MCP token is ever typed into a command line, so none ends up in the shell history: each is read with `read -rs` (nothing echoed) into a variable, sent on standard input, and unset.
 
 1. Install and log in. The login opens a browser; nothing is written to the repo.
 
@@ -67,11 +70,13 @@ Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the rep
    npx wrangler whoami
    ```
 
-2. Create the database. If Wrangler offers to add it to your config file, answer no: the deploy finds it by name.
+2. Create the database.
 
    ```sh
-   npx wrangler d1 create opensignoff
+   npx wrangler d1 create opensignoff --update-config=false
    ```
+
+   `--update-config=false` stops Wrangler from offering to write the new database id into `wrangler.jsonc` (its default answer is yes), which would put the id in a tracked file. The deploy finds the database by name.
 
    Optional: `--location weur` (or `eeur`, `apac`, `oc`, `wnam`, `enam`) to place it near you. Skipping this step also works: the first deploy creates it.
 
@@ -112,33 +117,50 @@ Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the rep
 
    Then open `$B/` in a browser: the shell loads.
 
-6. Create the first Owner with the setup token. This works only while the workspace has no users. Use a password of 12 or more characters.
+6. Create the first Owner with the setup token. This works only while the workspace has no users. Use a password of 12 or more characters. The session cookie goes to a temporary file outside the repo (`$J`), removed at the end of step 7.
 
    ```sh
-   curl -s -c jar -H 'content-type: application/json' -H "origin: $B" \
-     -d '{"token":"<SETUP_TOKEN>","email":"<your email>","name":"Owner","password":"<password>"}' $B/api/setup
+   J=$(mktemp)
+   read -rp "Owner email: " OS_EMAIL
+   read -rsp "SETUP_TOKEN: " OS_TOKEN; echo
+   read -rsp "New Owner password (12+ characters): " OS_PASSWORD; echo
+   T="$OS_TOKEN" E="$OS_EMAIL" P="$OS_PASSWORD" node -e 'const v = process.env; process.stdout.write(JSON.stringify({ token: v.T, email: v.E, name: "Owner", password: v.P }))'      | curl -s -c "$J" -H 'content-type: application/json' -H "origin: $B" --data-binary @- $B/api/setup; echo
+   unset OS_TOKEN OS_PASSWORD
    ```
 
-   The answer holds `user.id`. The `jar` file holds your session cookie: run these commands outside the repo, or delete it after step 7 (`rm jar`), so it is never committed.
+   The answer holds `user.id`.
 
-   **The shell has no sign-in screen yet.** To sign in the browser, open `$B/`, open the developer console (F12) and run:
+   **The shell has no sign-in screen yet.** To sign in the browser, open `$B/`, open the developer console (F12) and paste the snippet below. It contains no secret: it adds a small email and password form to the top of the page, and you type into that form, not into the console.
 
    ```js
-   await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "<your email>", password: "<password>" }) }).then((r) => r.status)
+   { const f = document.createElement("form"), e = document.createElement("input"), p = document.createElement("input"), b = document.createElement("button");
+     e.type = "email"; e.placeholder = "Email"; p.type = "password"; p.placeholder = "Password"; b.textContent = "Sign in";
+     f.append(e, p, b); document.body.prepend(f);
+     f.addEventListener("submit", async (ev) => { ev.preventDefault();
+       const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: e.value, password: p.value }) });
+       p.value = ""; if (r.ok) location.reload(); else alert(`Sign-in failed (${r.status})`); }); }
    ```
 
-   `200` means signed in; reload the page. The session cookie is `__Host-`, `Secure`, `SameSite=Strict`.
+   The page reloads signed in. The session cookie is `__Host-`, `Secure`, `SameSite=Strict`.
 
-7. Create an MCP token for the user Claude should act as (the Owner here). It is shown once.
+7. Create an MCP token for the user Claude should act as (the Owner here), with the session from step 6. The token is printed once: copy it to your password manager. Then remove the cookie file.
 
    ```sh
-   curl -s -b jar -H 'content-type: application/json' -H "origin: $B" \
-     -d '{"userId":"<user.id from step 6>","label":"Claude"}' $B/api/mcp/tokens
+   read -rp "User id (user.id from step 6): " OS_USER
+   U="$OS_USER" node -e 'process.stdout.write(JSON.stringify({ userId: process.env.U, label: "Claude" }))'      | curl -s -b "$J" -H 'content-type: application/json' -H "origin: $B" --data-binary @- $B/api/mcp/tokens; echo
+   rm -f "$J"; unset J OS_USER OS_EMAIL
    ```
 
 8. Connect Claude (docs/mcp.md section 6).
 
-   - Claude Code: `claude mcp add --transport http opensignoff $B/mcp --header "Authorization: Bearer <token>"`, then `claude mcp list`.
+   - Claude Code (the token is read without echo, so it is not in the history):
+
+     ```sh
+     read -rsp "MCP token: " OS_MCP; echo
+     claude mcp add --transport http opensignoff $B/mcp --header "Authorization: Bearer $OS_MCP"; unset OS_MCP
+     claude mcp list
+     ```
+
    - claude.ai or the desktop app: add a custom connector with the URL `$B/mcp`, choose a fixed credential sent as a request header, and set `Authorization` to `Bearer <token>`. Not verified.
 
    Then ask Claude to read the contract and build a plugin; approve the install in the shell's inbox (`$B/#/approvals`).

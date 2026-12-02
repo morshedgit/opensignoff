@@ -9,6 +9,10 @@
 //     caller-supplied code, a fake core, scaled time and redirected HTTP;
 //   - workers_dev not false, unless the deploy was asked for it with
 //     --workers-dev; preview_urls not false;
+//   - keep_vars other than false (a var set in the dashboard, such as a
+//     test switch, would survive the deploy, and `wrangler secret list`
+//     does not show vars); any `env` section; CLOUDFLARE_ENV set in the
+//     environment (Wrangler would deploy that env section instead);
 //   - secrets.required without VAULT_KEY and SETUP_TOKEN;
 //   - contract/digest.ts out of date, dist/ missing, or dist/ built from
 //     another contract than the Worker (a stale shell);
@@ -54,6 +58,8 @@ export function configProblems(config: Record<string, unknown>, opts: CheckOptio
     out.push("workers_dev must be false. To publish on workers.dev, say so explicitly: npm run deploy -- --workers-dev.");
   }
   if (config.preview_urls !== false) out.push("preview_urls must be false.");
+  if (config.keep_vars !== undefined && config.keep_vars !== false) out.push("keep_vars must be absent or false, so a deploy removes every var that is not in the config.");
+  if (config.env !== undefined) out.push("The config has an env section. This deploy path deploys the top level only; remove the env section.");
   const required = (config.secrets as { required?: unknown } | undefined)?.required;
   for (const name of REQUIRED_SECRETS) {
     if (!Array.isArray(required) || !required.includes(name)) out.push(`secrets.required must list ${name}.`);
@@ -69,6 +75,11 @@ function jsFiles(dir: string): string[] {
     if (statSync(p).isDirectory()) return jsFiles(p);
     return p.endsWith(".js") ? [p] : [];
   });
+}
+
+// Problems with the process environment of the deploy.
+export function environmentProblems(env: Record<string, string | undefined> = process.env): string[] {
+  return env.CLOUDFLARE_ENV ? [`CLOUDFLARE_ENV is set (${env.CLOUDFLARE_ENV}), which makes Wrangler deploy that env section. Unset it.`] : [];
 }
 
 // Problems with the contract digest and the built shell. `root` is the repo.
@@ -123,6 +134,7 @@ async function main(): Promise<void> {
     ...configProblems(raw).map((p) => `wrangler.jsonc: ${p}`),
     ...configProblems(deployConfig(raw, { workersDev }), { workersDev }).map((p) => `deploy config: ${p}`),
     ...digestProblems(),
+    ...environmentProblems(),
   ];
   if (problems.length) {
     console.error("Pre-deploy check failed:");
