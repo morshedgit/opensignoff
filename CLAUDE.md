@@ -113,6 +113,8 @@ Dated, with the owner's words where they were given.
 
 - **2026-12-02 Loader rules (PR #13).** Owner chose all four recommendations: migrations are all or nothing per install or upgrade ("All together"); credentials are sent as `Authorization: Bearer` in v0.1, with a per-credential header in contract 0.2, issue #14 ("Bearer now, configurable in 0.2"); every upgrade waits for sign-off, even with no new consent ("Yes, always sign off"); plugins cannot see the kernel's install and upgrade tickets ("Hide them").
 
+- **2026-12-02 Plugin actions by role.** Owner: "leave it". In v0.1 any workspace user, Staff included, may run any plugin action; sends, publishes and spends still wait for an approver. Per-action roles in the manifest are issue #22 (contract 0.2). Also 2026-12-02: the salon-walkin refill reminder counts from the visit and plugin workflows never pause for approvals (owner: "Count from the visit"); people upload assets and plugins refer to them by id (owner: "People upload, plugins refer").
+
 ### Still open
 
 - **Trusted tier for first-party plugins** (risk 4).
