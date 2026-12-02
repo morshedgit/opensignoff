@@ -35,11 +35,12 @@ import {
 } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
 import type { ApprovalState } from "../../contract/v0/types.ts";
-import { approvalQueue, decideApproval, mayDecide, toShell, type Decision } from "./approvals.ts";
+import { approvalQueue, decideApproval, mayDecide, toShell, visibleApprovals, type Decision } from "./approvals.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { readPluginLog } from "./events.ts";
 import { deleteSecret, listSecrets, putSecret } from "./vault.ts";
+import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
 type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
@@ -293,17 +294,9 @@ route("GET", "/approvals", ANY_ROLE, async (c) => {
   const state = c.req.query("state") ?? "pending";
   if (state !== "all" && !STATES.includes(state as (typeof STATES)[number])) return apiError(400, "input.invalid", "state must be pending, approved, rejected, changes_requested, expired or all.");
   const plugin = c.req.query("plugin");
-  const user = c.get("user");
-  const rows = await approvalQueue(c.env).list({
-    ...(state !== "all" ? { state: state as ApprovalState } : {}),
-    ...(plugin ? { plugin } : {}),
-    // Not an Owner: only tickets that name this user as approver.
-    ...(user.role !== "owner" ? { approver: user.id } : {}),
-    newestFirst: true,
-    limit: 200,
-  });
+  const rows = await visibleApprovals(c.env, c.get("user"), { ...(state !== "all" ? { state: state as ApprovalState } : {}), ...(plugin ? { plugin } : {}) });
   const out = [];
-  for (const a of rows) if (mayDecide(user, a)) out.push((await toShell(c.env, a)).approval);
+  for (const a of rows) out.push((await toShell(c.env, a)).approval);
   return c.json({ approvals: out });
 });
 
@@ -364,6 +357,24 @@ route("GET", "/notifications", ANY_ROLE, async (c) => c.json({ notifications: aw
 route("POST", "/notifications/:id/read", ANY_ROLE, async (c) => {
   const ok = await markRead(c.env, c.get("user").id, c.req.param("id")!);
   return ok ? c.json({ ok: true }) : apiError(404, "notification.unknown", "No such notification.");
+});
+
+// ---------------------------------------------------------------------------
+// MCP tokens (docs/mcp.md section 2). An Owner creates a token for a
+// workspace user; it is returned once. The MCP endpoint (/mcp) accepts only
+// these tokens, never the session cookie, and /api never accepts a token.
+// ---------------------------------------------------------------------------
+
+route("GET", "/mcp/tokens", OWNER, async (c) => c.json({ tokens: await listMcpTokens(c.env) }));
+
+route("POST", "/mcp/tokens", OWNER, async (c) => {
+  const r = await createMcpToken(c.env, c.get("body"), { userId: c.get("user").id });
+  return r.ok ? c.json({ token: r.token, info: r.info }, 201) : apiError(r.status, r.code, r.message);
+});
+
+route("POST", "/mcp/tokens/:id/revoke", OWNER, async (c) => {
+  const ok = await revokeMcpToken(c.env, c.req.param("id")!);
+  return ok ? c.json({ ok: true }) : apiError(404, "token.unknown", "No active token with this id.");
 });
 
 api.all("*", () => apiError(404, "route.unknown", "No such route."));

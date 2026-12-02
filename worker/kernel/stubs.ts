@@ -54,7 +54,7 @@ export const STUB_CLASSES: Record<string, string> = {
   HTTP: "HttpStub",
 };
 
-function allow(props: StubProps, binding: string, method: string): void {
+export function allow(props: StubProps, binding: string, method: string): void {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
 }
 

@@ -79,6 +79,14 @@ Part 2 adds:
 | `GET /api/plugins/:name/log` | owner | what the kernel did about the plugin in plain English: cut event chains and every workflow step (section 10) |
 | `POST /api/notifications/:id/read` | any role | the user's own only |
 
+Issue #7 adds the MCP token routes (docs/mcp.md section 2). `GET /api/approvals` now gets its rows from `visibleApprovals` in `approvals.ts`, which the MCP `list_approvals` tool shares; the rule is unchanged.
+
+| Route | Access | Notes |
+|-------|--------|-------|
+| `GET /api/mcp/tokens` | owner | every token, without secrets |
+| `POST /api/mcp/tokens` | owner | `{ userId, label }`; returns `token` once |
+| `POST /api/mcp/tokens/:id/revoke` | owner | |
+
 ## 4. Vault
 
 - AES-256-GCM. The key is the Worker secret `VAULT_KEY`, base64 of 32 random bytes. With no key or a key of another size, every vault call throws: nothing is stored, nothing is sent, and there is no plaintext fallback.

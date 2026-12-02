@@ -215,6 +215,39 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean
   return a.scope === "approvals.request" && a.approver?.userId === user.id;
 }
 
+// The plugin value of a sign-off a workspace user asked for directly (over
+// MCP, issue #7) rather than through a plugin. "core" is a reserved name
+// (contract scopes.json reservedNames), so no plugin can own these tickets.
+export const CORE_REQUESTER = "core";
+
+// Whether this user asked for this ticket themselves (request_approval over
+// MCP). They may see it, not decide it, unless they are also its approver.
+export const requestedBy = (user: Pick<User, "id">, a: Approval): boolean =>
+  a.plugin === CORE_REQUESTER && (a.request as { requestedBy?: { userId?: string } } | null)?.requestedBy?.userId === user.id;
+
+// The tickets a user may see, newest first: the shell's inbox (/api/approvals)
+// and the MCP list_approvals tool both call this. `ownRequests` also returns
+// the core tickets this user asked for (MCP only; the inbox lists what the
+// user may decide).
+export async function visibleApprovals(
+  env: KernelEnv,
+  user: Pick<User, "id" | "role">,
+  filter: { state?: ApprovalState; plugin?: string } = {},
+  opts: { ownRequests?: boolean } = {},
+): Promise<Approval[]> {
+  const queue = approvalQueue(env);
+  const base = { ...filter, newestFirst: true, limit: 200 };
+  // Not an Owner: only tickets that name this user as approver.
+  const rows = await queue.list({ ...base, ...(user.role !== "owner" ? { approver: user.id } : {}) });
+  const out = rows.filter((a) => mayDecide(user, a));
+  if (opts.ownRequests && user.role !== "owner" && (filter.plugin === undefined || filter.plugin === CORE_REQUESTER)) {
+    const seen = new Set(out.map((a) => a.approvalId));
+    for (const a of await queue.list({ ...base, plugin: CORE_REQUESTER })) if (requestedBy(user, a) && !seen.has(a.approvalId)) out.push(a);
+    out.sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : 0));
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // The shell's view (docs/shell.md section 4) and its digest
 // ---------------------------------------------------------------------------

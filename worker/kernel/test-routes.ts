@@ -13,6 +13,7 @@ import { api, API_ROUTES } from "./api.ts";
 import { database } from "./schema.ts";
 import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
+import { isPreviewId, previewSupervisor } from "./preview.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -119,6 +120,14 @@ app.post("/approvals/backdated", async (c) => {
   const { plugin } = await c.req.json<{ plugin: string }>();
   const ticket = await approvalQueue(c.env).create({ plugin, scope: "approvals.request", title: "Backdated", request: { title: "Backdated", items: [] }, expiresInMs: -60_000 });
   return c.json({ ticket });
+});
+
+// Runs a preview's self-deletion now instead of in an hour (preview.ts).
+app.post("/previews/:id/expire", async (c) => {
+  const id = c.req.param("id");
+  if (!isPreviewId(id)) return c.json({ error: "not a preview id" }, 400);
+  await previewSupervisor(c.env, id).disposePreview();
+  return c.json({ ok: true });
 });
 
 app.get("/fake-core/log", async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));

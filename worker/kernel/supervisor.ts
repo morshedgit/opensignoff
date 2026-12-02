@@ -13,6 +13,7 @@ import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, type Cause, type StoredEvent } from "./events.ts";
 import { register } from "./registry.ts";
 import { STUB_CLASSES, type StubProps } from "./stubs.ts";
+import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
 
 const FACET = "app";
@@ -21,6 +22,8 @@ export const COMPAT_DATE = "2026-11-25";
 type InstalledRow = { name: string; version: string; bundle: string; hash: string; installed_at: string };
 
 export type InstalledInfo = { name: string; version: string; hash: string; installedAt: string };
+
+export type PreviewInfo = { previewId: string; createdBy: string; createdAt: string; expiresAt: string };
 
 export type InstallOptions = {
   mode: "install" | "upgrade";
@@ -52,14 +55,94 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   constructor(ctx: DurableObjectState, env: KernelEnv) {
     super(ctx, env);
-    ctx.storage.sql.exec(`
+    this.#schema();
+  }
+
+  #schema(): void {
+    this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS _os_install (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, bundle TEXT NOT NULL, hash TEXT NOT NULL, installed_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS _os_migrations (name TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TEXT NOT NULL);
+      -- Issue #7: every version that was installed, so a rollback can restore
+      -- its code. Backfilled from the current install.
+      CREATE TABLE IF NOT EXISTS _os_versions (hash TEXT PRIMARY KEY, version TEXT NOT NULL, bundle TEXT NOT NULL, installed_at TEXT NOT NULL);
+      INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at) SELECT hash, version, bundle, installed_at FROM _os_install;
+      -- Issue #7: set only on a preview supervisor (preview.ts), before any
+      -- code is loaded. Never set on a supervisor that holds an install.
+      CREATE TABLE IF NOT EXISTS _os_preview (id INTEGER PRIMARY KEY CHECK (id = 1), preview_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
     `);
   }
 
   #row(): InstalledRow | null {
     return this.ctx.storage.sql.exec<InstalledRow>("SELECT * FROM _os_install WHERE id = 1").toArray()[0] ?? null;
+  }
+
+  #preview(): PreviewInfo | null {
+    const r = this.ctx.storage.sql.exec<{ preview_id: string; created_by: string; created_at: string; expires_at: string }>("SELECT * FROM _os_preview WHERE id = 1").toArray()[0];
+    return r ? { previewId: r.preview_id, createdBy: r.created_by, createdAt: r.created_at, expiresAt: r.expires_at } : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Previews (preview.ts). Called on a supervisor named preview:<uuid> only.
+  // ---------------------------------------------------------------------------
+
+  // Marks this supervisor as a preview, then installs the bundle with the
+  // preview stubs. Refused on a supervisor that already holds anything.
+  async preview(bundle: Bundle, meta: { previewId: string; createdBy: string }): Promise<InstallResult & { expiresAt?: string }> {
+    if (this.#row() || this.#preview()) return { ok: false, status: 409, error: "this supervisor is not empty; previews are single-use" };
+    const now = Date.now();
+    const expiresAt = new Date(now + PREVIEW_TTL_MS).toISOString();
+    this.ctx.storage.sql.exec("INSERT INTO _os_preview (id, preview_id, created_by, created_at, expires_at) VALUES (1, ?, ?, ?, ?)", meta.previewId, meta.createdBy, new Date(now).toISOString(), expiresAt);
+    previewTables(this.ctx.storage.sql);
+    await this.ctx.storage.setAlarm(now + PREVIEW_TTL_MS);
+    const r = await this.install(bundle, { mode: "install", consent: true });
+    return r.ok ? { ...r, expiresAt } : r;
+  }
+
+  previewInfo(): PreviewInfo | null {
+    return this.#preview();
+  }
+
+  // A preview stub's call, answered from the preview's own store.
+  previewCall(binding: string, method: string, args: unknown[]): unknown {
+    const p = this.#preview();
+    const row = this.#row();
+    if (!p || !row) throw new Error("not a preview");
+    return previewOp(this.ctx.storage.sql, row.name, binding, method, args);
+  }
+
+  previewEffects(afterSeq = 0): PreviewEffect[] {
+    if (!this.#preview()) return [];
+    return previewEffects(this.ctx.storage.sql, afterSeq);
+  }
+
+  // A preview deletes itself: the facet (its SQLite) and every table.
+  async alarm(): Promise<void> {
+    await this.disposePreview();
+  }
+
+  // `alarm` cannot be called over RPC, so the test route calls this.
+  async disposePreview(): Promise<void> {
+    if (!this.#preview()) return;
+    this.ctx.facets.delete(FACET);
+    await this.ctx.storage.deleteAll();
+    this.#schema();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Kept versions (rollback, issue #7)
+  // ---------------------------------------------------------------------------
+
+  versions(): { version: string; hash: string; installedAt: string; current: boolean }[] {
+    const current = this.#row()?.hash;
+    return this.ctx.storage.sql
+      .exec<{ hash: string; version: string; installed_at: string }>("SELECT hash, version, installed_at FROM _os_versions ORDER BY installed_at DESC, hash")
+      .toArray()
+      .map((r) => ({ version: r.version, hash: r.hash, installedAt: r.installed_at, current: r.hash === current }));
+  }
+
+  versionBundle(hash: string): Bundle | null {
+    const r = this.ctx.storage.sql.exec<{ bundle: string }>("SELECT bundle FROM _os_versions WHERE hash = ?", hash).toArray()[0];
+    return r ? (JSON.parse(r.bundle) as Bundle) : null;
   }
 
   installed(): (InstalledInfo & { bundle: Bundle }) | null {
@@ -153,7 +236,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         now,
       );
       pending.forEach((f, i) => this.ctx.storage.sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", f, hashes[i], now));
+      this.ctx.storage.sql.exec("INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at) VALUES (?, ?, ?, ?)", hash, manifest.version, JSON.stringify(bundle), now);
     });
+    // A preview is never registered: it is not installed, gets no events or
+    // crons, and is not listed (preview.ts).
+    if (this.#preview()) return { ok: true, name: manifest.name, version: manifest.version, hash, appliedMigrations: pending };
     // The D1 read copy. If this write fails the install stands (the
     // supervisor is the source of truth); the next install or upgrade
     // rewrites the entry.
@@ -228,7 +315,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // kernel wrapper, no network, and only the granted stubs.
   #worker(manifest: Manifest, hash: string, source: string): WorkerStub {
     const env = this.#stubs(manifest);
-    return this.env.LOADER.get(`plugin:${manifest.name}:${hash}`, async () => {
+    // A preview has its own loader id namespace, so a real install of the
+    // same bundle never reuses the preview's Worker and its preview stubs.
+    const p = this.#preview();
+    const id = p ? `${previewName(p.previewId)}:${hash}` : `plugin:${manifest.name}:${hash}`;
+    return this.env.LOADER.get(id, async () => {
       const { mainModule, modules } = await compilePlugin(source);
       if (Object.hasOwn(modules, WRAPPER_MODULE)) throw new Error(`module name ${WRAPPER_MODULE} is reserved`);
       return {
@@ -244,10 +335,13 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin.
   #stubs(manifest: Manifest, cause: Cause | null = null): Record<string, unknown> {
-    const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps }) => unknown>;
+    const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
+    // A preview gets the preview stubs, which only touch its own store.
+    const p = this.#preview();
+    const classes = p ? PREVIEW_STUB_CLASSES : STUB_CLASSES;
     for (const [binding, methods] of Object.entries(bindingsFor(manifest.scopes))) {
-      const cls = STUB_CLASSES[binding];
+      const cls = classes[binding];
       if (!cls) throw new Error(`no kernel stub for binding ${binding}`);
       env[binding] = loopback[cls]({
         props: {
@@ -258,6 +352,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           workflows: (manifest.workflows ?? []) as StubProps["workflows"],
           emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
           cause,
+          ...(p ? { preview: previewName(p.previewId) } : {}),
         },
       });
     }
