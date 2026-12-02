@@ -1,0 +1,136 @@
+# Plugin loader, enforcement and approval gate (issue #3)
+
+The kernel side of contract v0 (`docs/contract.md`): it takes a bundle, validates it, holds it for sign-off, compiles it, runs it as a sandboxed facet with only the stubs its scopes grant, and gates every send through the approval queue. Tests: `scripts/loader.test.ts`. Local only; nothing was deployed.
+
+| File | What it is |
+|------|------------|
+| `worker/kernel/supervisor.ts` | `PluginSupervisor`: one SQLite Durable Object per plugin, addressed by plugin name. Install, upgrade, migrations, action dispatch, stub minting, connected credentials. |
+| `worker/kernel/wrapper.ts` | The kernel-written module that wraps the plugin's plain-object default export in a Durable Object class (`PluginFacet`). |
+| `worker/kernel/stubs.ts` | The core stubs (`CrmStub`, `EventsStub`, `WorkflowsStub`, `ApprovalsStub`, `NotifyStub`, `HttpStub`). |
+| `worker/kernel/gateway.ts` | The HTTP gateway behind the `HTTP` stub. |
+| `worker/kernel/approvals.ts` | `ApprovalQueue` (the minimal queue) and `decideApproval` (decide once, then perform). |
+| `worker/kernel/fake-core.ts` | **Fake, tests only.** Records CRM, events, workflow and notify calls. |
+| `worker/kernel/test-routes.ts` | Test-only HTTP routes under `/test`. |
+| `worker/kernel/compile.ts` | `createWorker` from `@cloudflare/worker-bundler`, shared with the spike routes. |
+
+## Install path
+
+1. **Validate.** `POST /test/plugins/install` runs `validateBundle` from `contract/v0/validate.ts` inside the kernel Worker. Wrangler's bundler handles the validator's `.ts` imports and its JSON imports with `with { type: "json" }`; a bundle with `schema.sql` comes back `422` with `bundle.schema-sql` (test: "the contract validator runs inside the kernel Worker").
+2. **Ticket.** A valid bundle becomes a `kernel.install` ticket holding the whole bundle and the items the approver sees: the consent text of every effective scope, the allowed hosts, and every file in full. Nothing is compiled, loaded or migrated yet, and the supervisor is not written to.
+3. **Approve.** `decideApproval` moves the ticket from `pending` to `approved` once and calls `PluginSupervisor.install(bundle, { mode: "install", consent: true })`. Rejecting it does nothing else.
+4. **Compile and load.** The supervisor compiles `worker.ts` with `createWorker` and loads it through `LOADER.get("plugin:<name>:<bundle hash>", ...)` with:
+   - `modules`: the compiled module plus `_os_host.js` (the wrapper), with `mainModule: "_os_host.js"`;
+   - `env`: only the stubs from `bindingsFor(manifest.scopes)`, each minted with `this.ctx.exports.<StubClass>({ props })` inside the supervisor Durable Object;
+   - `globalOutbound: null`.
+5. **Check the handlers.** The wrapper also exports a `Describe` entrypoint. The supervisor calls it and refuses the install unless `worker.ts` default-exports an object whose `actions`, `events` and `crons` keys match the manifest exactly (contract section 12 left this to the loader).
+6. **Migrate.** The facet `app` is aborted and restarted on the new class. All pending migrations (files not yet recorded in the supervisor's `_os_migrations`) run in the facet in one `transactionSync`. Only after that succeeds does the supervisor record the install row and each migration's name and SHA-256 (CRLF normalized) in its own database. On failure the facet is aborted again, the data is as it was, and nothing is recorded.
+
+**The wrapper works.** A plain-object default export can be imported by a kernel-written module in the same Worker Loader `modules` map and wrapped in a `DurableObject` subclass that runs as a facet. The salon-walkin example installs and runs this way (`checkIn`, `listVisits`, `sendAftercare`).
+
+The wrapper runs inside the plugin's isolate, so it is not a guard. Every check that matters is in the kernel: the `env` given to `LOADER.get`, the method check in each stub, input validation and action dispatch in the supervisor, and the gateway.
+
+**Calling an action.** `PluginSupervisor.callAction(action, input, { origin, actor })` refuses names that are not manifest actions (`404`), validates `input` against the action's `inputSchema` with the contract's interpreter (`400`), and only then calls the facet. The wrapper's own methods (`osMigrate`, `osTables`, `osAction`) are not reachable as actions.
+
+## Upgrade path
+
+1. `POST /test/plugins/<name>/upgrade` runs `validateUpgrade(installed, next)`. Errors (for example `upgrade.migration-changed`) come back `422` with no ticket.
+2. A valid upgrade becomes a `kernel.upgrade` ticket with the report (`addedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `needsConsent`), the hash of the installed bundle it was made against, and the full files. The old code keeps running.
+3. Approving it calls `install(bundle, { mode: "upgrade", consent: true, fromHash })`. The supervisor re-runs `validateUpgrade` against what is installed now, refuses if another version was installed since (`fromHash`), and **refuses to swap code when `needsConsent` is true and `consent` is false**. Then it compiles, checks handlers, aborts the facet, runs only the new migrations, and records the new version.
+
+The loader id is a hash of the whole bundle, so a manifest-only change (for example a dropped scope with the same `worker.ts`) still loads a new Worker with the new `env` (test: "dropping a scope removes its stub even when worker.ts is unchanged").
+
+## Enforcement
+
+| Rule | Where | Test (negative case) |
+|------|-------|----------------------|
+| Only granted bindings in `env` | `supervisor.ts` `#stubs` | "an ungranted stub is absent from env" |
+| A stub allows only the methods of granted scopes | `stubs.ts` `allow()` at the top of every method | "a granted stub rejects methods outside the granted scopes", "HTTP.send is rejected for a plugin holding only http.read" |
+| No network from plugin code | `globalOutbound: null` | "fetch() from plugin code throws and reaches nothing" (the target is a real local server, so a working `fetch` would show up) |
+| `HTTP` reaches only allowlisted hosts | `gateway.ts` `checkRequest` | "a host outside the allowlist is refused and receives nothing", "a wildcard entry covers subdomains only" |
+| Credentials go only to their own hosts and are added by the kernel | `gateway.ts` | "a credential is only sent to its own hosts", "the plugin cannot set its own Authorization header" |
+| Redirects are not followed | `redirect: "manual"` | "redirects are not followed to another host" |
+| https on the default port, no user info | `gateway.ts` | "only https on the default port" |
+| Every `requiresApproval` scope returns a ticket and performs nothing until approved | `stubs.ts` (`NOTIFY.contact`, `HTTP.send`), `approvals.ts` | the per-scope test, driven by `scopes.json` |
+| A decision happens once; rejected performs nothing | `ApprovalQueue.decide`, `decideApproval` | "a decided ticket cannot be decided again" and the per-scope test |
+| Install waits for approval | `test-routes.ts` install route | "install creates a pending ticket and does nothing until approved", "rejecting the install leaves nothing installed" |
+| An upgrade that needs consent is refused without it | `PluginSupervisor.install` | "an upgrade that needs consent is refused without it" |
+| `EVENTS.emit` only for types in `events.emits` | `EventsStub.emit` | "EVENTS.emit refuses an event type the manifest does not list" |
+| `APPROVALS.get` and `list` see only tickets the plugin's own calls created | `ApprovalsStub` | "approvals.request queues an item ..." |
+
+Every guard in this table was broken on purpose once, and the named test failed. The PR lists each mutation and the result.
+
+## HTTP gateway
+
+- The host check runs on the URL the plugin sent. The hostname is lowercased and a trailing dot is removed. `*.x.test` matches `a.x.test` and `a.b.x.test`, not `x.test` or `evilx.test`.
+- `HTTP.get` runs at once. `HTTP.send` is checked the same way (host, credential, method, purpose) and then becomes an `http.write` ticket; a request that could never be sent does not reach the queue. On approval the request is re-checked against the plugin's manifest at that time and sent.
+- The plugin's `Authorization`, `Proxy-Authorization`, `Cookie` and `Host` headers are dropped. A named credential is read from the supervisor's `_os_credentials` table (the facet cannot read it) and sent as `Authorization: Bearer <secret>`. `Set-Cookie` is removed from the response. The body comes back as `UntrustedText` with source `http`.
+- **Test seam.** The tests cannot use the internet, and the manifest host pattern rejects `localhost` and IP addresses. So the gateway reads `TEST_HTTP_ORIGINS`, a JSON map from hostname to a local origin, but only when `SPIKE_ROUTES` is `"1"`, and only after every check above. The tests map the hosts a plugin must not reach (`evil.test`, `cdn.partner.test`, `evilcdn.partner.test`) to the same local server, so a missing check shows up as a request the server received instead of a DNS error.
+
+## Approval queue interface (for issue #4)
+
+Storage: one SQLite Durable Object, `ApprovalQueue`, named `workspace`. Why a Durable Object and not D1: a Durable Object runs one request at a time against its own database, so moving a ticket from `pending` to a decision is one conditional `UPDATE` and cannot happen twice. It needs no separate migration tooling, and Workflows (issue #4) can call it like any other Durable Object. If the queue later needs cross-workspace queries, D1 can hold a read copy.
+
+```ts
+// worker/kernel/approvals.ts
+class ApprovalQueue {
+  create(input: { plugin: string; scope: string; title: string; request: unknown }): ApprovalTicket; // { status: "pending_approval", approvalId }
+  get(id: string): Approval | null;
+  list(filter?: { plugin?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean }): Approval[];
+  decide(id: string, decision: "approved" | "rejected", by: { userId: string }, comment?: string): { changed: boolean; approval: Approval | null };
+  setResult(id: string, result: { kind: "untrusted_data"; value: unknown; source: "http" | "plugin" }): Approval | null;
+}
+
+// Decide once, then perform. 404 unknown id, 409 already decided.
+decideApproval(env, id, "approved" | "rejected", { userId }, comment?): Promise<{ status: 200 | 404 | 409; approval }>;
+
+type Approval = {
+  approvalId: string; plugin: string;
+  scope: string;           // "notify.contact", "http.write", "approvals.request", "kernel.install", "kernel.upgrade"
+  title: string;
+  request: unknown;        // the exact request: what is performed, and what the approver sees
+  state: ApprovalState;    // contract types.ts; only "pending", "approved", "rejected" are used so far
+  createdAt: string; decidedAt?: string; decidedBy?: { userId: string };
+  comment?: UntrustedText; // source "approver_comment"
+  result?: UntrustedData;  // set after an approved ticket was performed; value.ok says whether it worked
+};
+```
+
+What happens on approval is a table in `approvals.ts` (`PERFORMERS`), keyed by `scope`. A scope with no entry fails closed: the ticket is approved, nothing runs, and the result says so. `scripts/loader.test.ts` checks that the gated-scope tests cover exactly the scopes with `requiresApproval` in `scopes.json`, so a new gated scope fails the tests until it has a performer and a test.
+
+Left for issue #4:
+
+- Waiting for a decision in a Workflow (`step.waitForEvent`), expiry (`expiresIn`, state `expired`), `changes_requested`, and notifying the approver.
+- Calling the plugin's `approvalDecided` handler. The loader does not call it yet.
+- Approver identity and roles. The test routes take a `userId` with no authentication; `approver` in `ApprovalRequest` is stored but not enforced.
+- A state for "approved, but performing it failed". Today that is `approved` with `result.value.ok === false`.
+
+## Test-only parts
+
+- Routes under `/test` (`test-routes.ts`) have no authentication. `index.ts` serves them only when `SPIKE_ROUTES` is `"1"`, the same gate as `/spike`. A test starts a second kernel without it and checks every `/test` route is `404`. `workers_dev` and `preview_urls` stay `false`.
+- `POST /test/plugins/<name>/swap` calls the supervisor directly, skipping the queue, to test the supervisor's own consent guard.
+- `FakeCore` stands in for the CRM, event bus, workflow runner and notify delivery. Approving `notify.contact` records a `deliver` entry there; nothing is sent.
+- `TEST_HTTP_ORIGINS` (above).
+
+## Working assumptions
+
+- Every code change goes through the queue: install is `kernel.install`, and every upgrade is `kernel.upgrade`, even one that needs no new consent. Consent is an extra requirement checked by the supervisor. Git sync (a push to main updates the live plugin, CLAUDE.md section 3) will need the owner to decide whether consent-free upgrades may skip the queue.
+- Credentials are sent as `Authorization: Bearer <secret>`. The contract does not say how a credential is presented (see below).
+- All pending migrations of one install or upgrade run in one transaction, not one transaction each as `docs/contract.md` section 2 says. A failure then leaves the database exactly as before, and the version is either fully installed or not at all. The record is still per migration.
+- One supervisor per plugin name in one workspace. Multi-workspace naming comes with identity (pillar 1).
+- The owner connects a credential with `POST /test/plugins/<name>/credentials`. The real vault (pillar 1) will replace the supervisor table.
+
+## Questions for the contract owner (no change made to `contract/v0`)
+
+1. **How a credential is presented.** `http.credentials` has `name`, `description` and `hosts`, but not the header or scheme. v0.1 assumes `Authorization: Bearer`. Many APIs use another header (for example `X-Api-Key`) or a query parameter. A later minor version could add an optional `header` and `scheme` to each credential.
+2. **Migration transactions.** `docs/contract.md` section 2 says each migration runs in its own transaction. The loader runs all pending ones in one. If the owner agrees, the contract text should change; if not, the loader should change.
+3. **Kernel tickets and `APPROVALS`.** `APPROVALS.get` and `list` leave out the kernel's install and upgrade tickets, reading "only approvals this plugin created" literally. The contract could say so.
+
+## Not verified
+
+- Anything on deployed Cloudflare. Miniflare is not a hardened sandbox, so these tests prove the API contract, not the production isolation boundary.
+- That `TEST_HTTP_ORIGINS` is ignored without `SPIKE_ROUTES`. No test covers it, because without `SPIKE_ROUTES` there is no route that installs a plugin. The code checks `testMode(env)` first.
+- That the Durable Object SQL API refuses `ATTACH` or transaction statements in a migration (the validator rejects them; the loader does not rely on it but did not test the runtime either).
+- `events` and `crons` handlers are checked against the manifest, but nothing delivers events or runs crons yet.
+- Resource limits (`limits.cpuMs`, `subRequests`) are not set on plugin Workers.
+- Behaviour when two upgrades for the same plugin are approved at the same moment. `blockConcurrencyWhile` serializes them and `fromHash` makes the second one fail, but no test runs them concurrently.
+- Large bundles near the 1 MiB limit stored in a ticket row.
