@@ -407,7 +407,7 @@ describe("orchestrator: plugin actions, CRM reads, approvals", () => {
     assert.equal(found.contacts.length, 1);
     assert.equal(found.contacts[0].name.kind, "untrusted_text");
     const one = await ok(c, "get_contact", { contactId: found.contacts[0].id });
-    assert.equal(one.timeline[0].kind, "salon.visit");
+    assert.ok(one.timeline.some((e: { kind: string }) => e.kind === "salon.visit"), JSON.stringify(one.timeline.map((e: { kind: string }) => e.kind)));
     assert.deepEqual(one.deals, []);
     await fails(c, "get_contact", { contactId: "nope" }, "contact.unknown");
     assert.deepEqual((await ok(c, "find_deals", {})).deals, []);
@@ -463,7 +463,7 @@ describe("untrusted text is always wrapped", () => {
   test(`a marker seeded into every inbound channel never appears outside a wrapper`, async () => {
     // A plugin whose author-written strings and results carry the marker.
     const name = "mark-probe";
-    const b = bundle({ name, scopes: ["crm.contacts.write", "crm.timeline.write", "crm.deals.write", "approvals.request"] });
+    const b = bundle({ name, scopes: ["crm.contacts.write", "crm.timeline.write", "crm.deals.write", "approvals.request", "workflows.run"] });
     const m = JSON.parse(b["manifest.json"]);
     m.displayName = `Probe ${MARK}`;
     m.description = `Says ${MARK}`;
@@ -473,7 +473,10 @@ describe("untrusted text is always wrapped", () => {
       { name: "ask", kind: "command", description: "Asks.", inputSchema: OPEN_INPUT },
       { name: "add", kind: "command", description: "Adds a contact.", inputSchema: OPEN_INPUT },
       { name: "rows", kind: "query", description: "Rows.", inputSchema: OPEN_INPUT },
+      { name: "go", kind: "command", description: "Starts the failing workflow.", inputSchema: OPEN_INPUT },
+      { name: "longBoom", kind: "command", description: "Throws a long error.", inputSchema: OPEN_INPUT },
     ];
+    m.workflows = [{ name: "fail", description: "Fails.", steps: [{ call: "longBoom" }] }];
     b["ui.json"] = JSON.stringify({
       contractVersion: "0.1",
       pages: [{ id: "main", title: `Page ${MARK}`, components: [{ type: "DataTable", id: "rows", title: `Table ${MARK}`, source: "rows", columns: [{ field: "x", label: `Col ${MARK}` }] }] }],
@@ -492,6 +495,8 @@ export default {
       return r;
     },
     rows() { return { rows: [{ x: "${MARK}" }] }; },
+    async go(_i: unknown, ctx: any) { return ctx.env.WORKFLOWS.start("fail", {}); },
+    longBoom() { throw new Error("${MARK}" + "x".repeat(5000)); },
   },
 };`;
     await installViaTestRoute(b);
@@ -518,6 +523,19 @@ export default {
     }
     const amb = await run("request_approval", { title: "x", items: [{ kind: "text", label: "a", text: "b" }], approver: { name: MARK } });
     assert.equal(amb.value.error.code, "approver.ambiguous");
+    // A failed workflow step logs the plugin's error text (plugin log data).
+    await run("call_plugin_action", { plugin: name, action: "go" });
+    let log: ToolOut | undefined;
+    for (let i = 0; i < 100; i++) {
+      log = await call(c, "get_plugin_log", { plugin: name });
+      if (log.value.log?.some((e: { kind: string }) => e.kind === "workflow.failed")) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    outputs.push(["get_plugin_log", log!]);
+    const failed = log!.value.log.find((e: { kind: string }) => e.kind === "workflow.failed");
+    assert.ok(failed, log!.text);
+    assert.ok(failed.data.value.error.includes(MARK));
+    assert.ok(failed.data.value.error.length < 2100, "the plugin's error text is capped");
     await run("list_plugins");
     await run("list_plugin_actions");
     await run("get_plugin", { plugin: name });

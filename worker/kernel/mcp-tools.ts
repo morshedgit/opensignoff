@@ -44,6 +44,16 @@ function pluginName(v: unknown): string {
   return v;
 }
 
+export const LOG_TEXT_MAX = 2000;
+
+// Cuts every string in a JSON value to LOG_TEXT_MAX characters.
+function capStrings(v: unknown, depth = 0): unknown {
+  if (typeof v === "string") return v.length > LOG_TEXT_MAX ? `${v.slice(0, LOG_TEXT_MAX)} [cut: ${v.length} characters in all]` : v;
+  if (depth > 20 || v === null || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.slice(0, 100).map((x) => capStrings(x, depth + 1));
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).slice(0, 100).map(([k, x]) => [k, capStrings(x, depth + 1)]));
+}
+
 const inboxLink = (ctx: ToolContext) => `${ctx.origin}/#/approvals`;
 
 // Validator messages can quote text from the bundle, so they are wrapped.
@@ -425,7 +435,9 @@ export const MCP_TOOLS: McpTool[] = [
     access: OWNER,
     effect: "read",
     inputSchema: obj({ plugin: pluginNameSchema }, ["plugin"]),
-    handler: async (a, ctx) => ({ log: (await readPluginLog(ctx.env, pluginName(a.plugin))).map((e) => ({ at: e.at, kind: e.kind, message: e.message, data: untrustedData(e.data, "plugin") })) }),
+    // `data` can hold plugin-written text of any length (for example a failed
+    // workflow step's error), so it is wrapped and every string is capped.
+    handler: async (a, ctx) => ({ log: (await readPluginLog(ctx.env, pluginName(a.plugin))).map((e) => ({ at: e.at, kind: e.kind, message: e.message, data: untrustedData(capStrings(e.data), "plugin") })) }),
   },
 
   // ------------------------------------------------------------ orchestrator
