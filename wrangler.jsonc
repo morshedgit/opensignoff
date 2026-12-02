@@ -10,7 +10,8 @@
   "workers_dev": false,
   "preview_urls": false,
   // The admin shell, built by Astro (npm run build). Files are served before
-  // the Worker runs; paths that are not files (/spike, later /api) reach it.
+  // the Worker runs; paths that are not files (/spike, /test, later /api)
+  // reach it.
   "assets": { "directory": "./dist" },
   "worker_loaders": [{ "binding": "LOADER" }],
   "durable_objects": {
