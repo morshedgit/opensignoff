@@ -48,10 +48,17 @@ describe("5. TypeScript plugin source is compiled before loading", () => {
   });
 
   test("negative: a TypeScript syntax error is reported, not loaded", async () => {
-    const res = await k.post("/spike/compile", { source: "export default { fetch( { return new Response('x') } " });
+    const broken = "export class Probe { marker() { return 'ran' } }\nexport default { fetch( { return new Response('x') } ";
+    const res = await k.post("/spike/compile", { source: broken });
     assert.equal(res.status, 422);
     assert.equal(res.body.ok, false);
     assert.ok(res.body.error.length > 0);
+    // The load path refuses it too: compile fails before LOADER is called, so
+    // nothing runs and no "ran" result comes back.
+    const load = await k.post("/spike/sandbox/marker", { source: broken, plugin: "probe" });
+    assert.equal(load.status, 500, JSON.stringify(load.body));
+    assert.equal(load.body.result, undefined);
+    assert.match(load.body.error, /error/i);
   });
 });
 
@@ -186,11 +193,14 @@ describe("4. Workflow pauses on waitForEvent and resumes on sendEvent", () => {
 
   test("waits, then resumes with the sign-off payload", async () => {
     const { id } = (await k.post("/spike/workflow", { timeout: "1 hour" })).body;
-    const waiting = await waitFor(id, (s) => s.status === "waiting" || s.status === "running");
-    // Give it time to reach waitForEvent; it must not finish on its own.
-    await sleep(1000);
+    // Locally (wrangler 4.170.0) a parked instance reports "running", not
+    // "waiting"; production may report "waiting". Accept either, then check it
+    // stays unfinished without the event.
+    const parked = await waitFor(id, (s) => s.status === "waiting" || s.status === "running");
+    await sleep(1500);
     const still = (await k.get(`/spike/workflow/${id}`)).body;
-    assert.notEqual(still.status, "complete", JSON.stringify({ waiting, still }));
+    assert.ok(["waiting", "running"].includes(still.status), JSON.stringify({ parked, still }));
+    assert.equal(still.output, null);
 
     const sent = await k.post(`/spike/workflow/${id}/sign-off`, { decision: "approved" });
     assert.equal(sent.status, 200);
@@ -200,10 +210,39 @@ describe("4. Workflow pauses on waitForEvent and resumes on sendEvent", () => {
   });
 
   test("negative: no sign-off before the timeout takes the timeout path", async () => {
+    const started = Date.now();
     const { id } = (await k.post("/spike/workflow", { timeout: "2 seconds" })).body;
     const done = await waitFor(id, (s) => s.status === "complete" || s.status === "errored");
+    const elapsed = Date.now() - started;
     assert.equal(done.status, "complete", JSON.stringify(done));
     assert.equal(done.output.outcome, "timed-out");
-    assert.match(done.output.error, /timed out/i);
+    assert.match(done.output.error, /^WorkflowTimeoutError: Execution timed out after 2000ms$/);
+    assert.ok(elapsed >= 2000, `finished after ${elapsed}ms, before the 2 s timeout`);
+  });
+});
+
+describe("Spike routes are off unless the test harness enables them", () => {
+  let plain: Started;
+  before(async () => {
+    plain = await startKernel({ spikeRoutes: false });
+  });
+  after(async () => {
+    await plain?.stop();
+  });
+
+  test("without SPIKE_ROUTES, every /spike route is 404", async () => {
+    for (const [method, path] of [
+      ["POST", "/spike/compile"],
+      ["POST", "/spike/sandbox/marker"],
+      ["POST", "/spike/sandbox-http"],
+      ["POST", "/spike/facet/x/install"],
+      ["GET", "/spike/facet/x/supervisor-tables"],
+      ["POST", "/spike/workflow"],
+      ["GET", "/spike/workflow/abc"],
+    ] as const) {
+      const res = method === "GET" ? await plain.get(path) : await plain.post(path, { source, plugin: "probe", timeout: "1 second" });
+      assert.equal(res.status, 404, `${method} ${path}: ${JSON.stringify(res.body)}`);
+    }
+    assert.equal((await plain.get("/")).status, 200);
   });
 });

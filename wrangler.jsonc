@@ -4,6 +4,10 @@
   "main": "worker/index.ts",
   // workerd bundled with wrangler 4.170.0 is 1.20261129.1
   "compatibility_date": "2026-11-25",
+  // No public URLs. The /spike routes run arbitrary plugin source and are
+  // only mounted when the test harness sets SPIKE_ROUTES (never set here).
+  "workers_dev": false,
+  "preview_urls": false,
   "worker_loaders": [{ "binding": "LOADER" }],
   "durable_objects": {
     "bindings": [{ "name": "PLUGIN_HOST", "class_name": "PluginHost" }]

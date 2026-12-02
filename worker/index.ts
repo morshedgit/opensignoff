@@ -12,6 +12,8 @@ export interface Env {
   LOADER: WorkerLoader;
   PLUGIN_HOST: DurableObjectNamespace<PluginHost>;
   APPROVAL: Workflow<ApprovalParams>;
+  // Test-only switch, passed by scripts/harness.ts. Absent in wrangler.jsonc.
+  SPIKE_ROUTES?: string;
 }
 
 type CoreProps = { plugin: string };
@@ -130,6 +132,17 @@ export class PluginHost extends DurableObject<Env> {
 export type ApprovalParams = { timeout: string };
 export type ApprovalOutput = { outcome: "decided"; decision: string } | { outcome: "timed-out"; error: string };
 
+// Local runtime (wrangler 4.170.0) throws an error named "Error" whose message
+// is "WorkflowTimeoutError: Execution timed out after <n>ms". Accept that or a
+// proper WorkflowTimeoutError name, and nothing else.
+function isWaitTimeout(err: unknown): boolean {
+  // Duck-typed: the error comes from the Workflows engine, so do not rely on
+  // its prototype.
+  const e = err as { name?: unknown; message?: unknown } | null;
+  if (typeof e?.message !== "string") return false;
+  return e.name === "WorkflowTimeoutError" || /^WorkflowTimeoutError: Execution timed out after \d+ms$/.test(e.message);
+}
+
 export class ApprovalWorkflow extends WorkflowEntrypoint<Env, ApprovalParams> {
   async run(event: WorkflowEvent<ApprovalParams>, step: WorkflowStep): Promise<ApprovalOutput> {
     await step.do("request sign-off", async () => ({ requestedAt: Date.now() }));
@@ -142,7 +155,8 @@ export class ApprovalWorkflow extends WorkflowEntrypoint<Env, ApprovalParams> {
         timeout: event.payload.timeout as WorkflowTimeoutDuration,
       });
     } catch (err) {
-      return { outcome: "timed-out", error: err instanceof Error ? err.message : String(err) };
+      if (!isWaitTimeout(err)) throw err;
+      return { outcome: "timed-out", error: String((err as { message: string }).message) };
     }
     const decision = await step.do("record decision", async () => signOff.payload.decision);
     return { outcome: "decided", decision };
@@ -155,6 +169,13 @@ export class ApprovalWorkflow extends WorkflowEntrypoint<Env, ApprovalParams> {
 const app = new Hono<{ Bindings: Env }>();
 
 app.get("/", (c) => c.text("opensignoff spike"));
+
+// The spike routes compile and run caller-supplied code. Mount them only when
+// the test harness asks for them.
+app.use("/spike/*", async (c, next) => {
+  if (c.env.SPIKE_ROUTES !== "1") return c.notFound();
+  await next();
+});
 
 app.post("/spike/compile", async (c) => {
   const { source } = await c.req.json<{ source: string }>();

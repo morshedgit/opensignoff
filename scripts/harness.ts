@@ -17,9 +17,11 @@ export function pluginSource(name: string): string {
   return readFileSync(new URL(`../plugins/${name}/worker.ts`, import.meta.url), "utf8");
 }
 
-export async function startKernel(): Promise<Started> {
+export async function startKernel(opts: { spikeRoutes?: boolean } = {}): Promise<Started> {
+  const { spikeRoutes = true } = opts;
   const worker = await unstable_startWorker({
     config: `${root}wrangler.jsonc`,
+    bindings: spikeRoutes ? { SPIKE_ROUTES: { type: "plain_text", value: "1" } } : {},
     dev: {
       server: { hostname: "127.0.0.1", port: 0 },
       inspector: false,

@@ -4,7 +4,7 @@ Date: 2026-12-02. Local only; nothing was deployed.
 
 ## Result
 
-All five points run in Wrangler's local runtime and are covered by `npm test` (23 tests, all passing, about 8 seconds, also from a clean `npm ci`).
+All five points run in Wrangler's local runtime and are covered by `npm test` (24 tests, all passing, about 9 seconds, also from a clean `npm ci`).
 
 | # | Point | Local result |
 |---|-------|--------------|
@@ -18,10 +18,10 @@ Tool versions: wrangler 4.170.0 (workerd 1.20261129.1), Node 26.13.1, `@cloudfla
 
 ## Layout
 
-- `wrangler.jsonc`: `worker_loaders` (`LOADER`), SQLite DO `PluginHost` (`PLUGIN_HOST`), Workflow `ApprovalWorkflow` (`APPROVAL`).
-- `worker/index.ts`: the kernel Worker (Hono). Exports `CoreApi` (the stub given to plugins), `DenyAllGateway` (network control), `PluginHost` (facet supervisor), `ApprovalWorkflow`. Routes under `/spike/*` exist only for the tests.
+- `wrangler.jsonc`: `worker_loaders` (`LOADER`), SQLite DO `PluginHost` (`PLUGIN_HOST`), Workflow `ApprovalWorkflow` (`APPROVAL`). `workers_dev` and `preview_urls` are `false`, so a deploy publishes no public URL.
+- `worker/index.ts`: the kernel Worker (Hono). Exports `CoreApi` (the stub given to plugins), `DenyAllGateway` (network control), `PluginHost` (facet supervisor), `ApprovalWorkflow`. Routes under `/spike/*` exist only for the tests. They compile and run caller-supplied code, so a middleware returns 404 for them unless the var `SPIKE_ROUTES` is `"1"`. That var is not in `wrangler.jsonc`; only the test harness sets it. A test starts a second Worker without it and checks every `/spike` route is 404.
 - `plugins/probe/worker.ts`: a TypeScript plugin that reports what it can and cannot do. The test reads it from disk and posts the source to the kernel, which compiles and loads it. This mirrors the real path (source arrives over MCP or git, not in the kernel bundle).
-- `scripts/harness.ts`: starts the Worker with `unstable_startWorker` from wrangler on a random port, `persist: false`.
+- `scripts/harness.ts`: starts the Worker with `unstable_startWorker` from wrangler on a random port, `persist: false`. By default it passes the binding `SPIKE_ROUTES: { type: "plain_text", value: "1" }`; `startKernel({ spikeRoutes: false })` leaves it out.
 - `scripts/spike.test.ts`: `node --test` suite. `npm test` runs `tsc -p .` then the suite.
 
 ## API signatures used
@@ -104,8 +104,8 @@ await worker.ready; const url = await worker.url; await worker.dispose();
 1. Network. With `globalOutbound: null`, plugin `fetch()` and `connect()` both throw `Error: This worker is not permitted to access the internet via global functions like fetch(). It must use capabilities (such as bindings in 'env') to talk to the outside world.` As a control, the same plugin with `globalOutbound: ctx.exports.DenyAllGateway({ props: {} })` gets the gateway's 451 response, so routing is decided by the loader config. No test needs the internet.
 2. One stub. `Object.keys(env)` inside the plugin is `["CORE"]`. `CORE.whoami()` returns the `props` the kernel set; the plugin never sees `props`. Calling an undefined method fails with `TypeError: The RPC receiver does not implement the method "deleteEverything".` A binding that was never granted (`env.DB`) is `undefined`. The other ambient channels were checked too: `this.ctx.exports` and `import { exports } from "cloudflare:workers"` list only the plugin's own exports (`App`, `Probe`, `default`), `import { env } from "cloudflare:workers"` lists only `CORE`, and no kernel binding names appear on `globalThis`. Kernel classes (`CoreApi`, `PluginHost`, `ApprovalWorkflow`) and `LOADER` are not reachable.
 3. Facets. `PluginHost` stores the plugin source and a fake vault key in its own SQLite tables, then runs `App` as facet `app`. The facet's `sqlite_master` lists only `visits`; `SELECT * FROM supervisor_secrets` from the facet fails with `no such table`. The supervisor's tables do not include `visits`. A counter persists across calls, a second supervisor instance has its own facet database, and `facets.delete()` empties it. Reinstalling changed source (new hash) calls `facets.abort()`; the next call runs the new code (`version()` goes from `probe-v1` to `probe-v2`) and the counter continues from where it was, so facet data survives a code swap. The facet is also network-blocked and can still call `CORE`.
-4. Workflows. Only the `waitForEvent` call is wrapped in try/catch, so other step failures still fail the instance. An instance with a 1 hour timeout stays `running` until `sendEvent({ type: "sign-off", payload: { decision: "approved" } })`, then completes with `{ outcome: "decided", decision: "approved" }`. An instance with a 2 second timeout completes with `{ outcome: "timed-out", error: "WorkflowTimeoutError: Execution timed out after 2000ms" }`.
-5. Compile. `createWorker` turns `worker.ts` (with an `enum`, interfaces and generics) into one JS module with no TS syntax, and it runs. Handing the raw `.ts` to the loader fails with `Uncaught SyntaxError: Unexpected strict mode reserved word`. A source with a syntax error is reported as a 422 and never loaded.
+4. Workflows. Only the `waitForEvent` call is wrapped in try/catch, and the catch handles only the timeout error; anything else is rethrown and fails the instance. Locally the timeout arrives as an error with `name` `"Error"` and `message` `"WorkflowTimeoutError: Execution timed out after 2000ms"`, so the check accepts `name === "WorkflowTimeoutError"` or that exact message shape. (While writing this, a broken regex made the check miss the timeout, and the instance went to `errored`, which shows the rethrow path works.) A parked instance reports `running` locally, not `waiting`, so the local status cannot tell "parked in waitForEvent" from "still executing"; the test accepts either and checks the instance has no output after 1.5 seconds. An instance with a 1 hour timeout stays parked until `sendEvent({ type: "sign-off", payload: { decision: "approved" } })`, then completes with `{ outcome: "decided", decision: "approved" }`. An instance with a 2 second timeout completes with `{ outcome: "timed-out", error: "WorkflowTimeoutError: Execution timed out after 2000ms" }`, and the test checks at least 2 seconds passed.
+5. Compile. `createWorker` turns `worker.ts` (with an `enum`, interfaces and generics) into one JS module with no TS syntax, and it runs. Handing the raw `.ts` to the loader fails with `Uncaught SyntaxError: Unexpected strict mode reserved word`. A source with a syntax error is reported by `/spike/compile` as a 422. Sent to the load route, the compile step throws before `LOADER` is called, so the route returns 500 and the plugin method never runs.
 
 ## Findings that affect the plugin contract
 
@@ -118,6 +118,7 @@ await worker.ready; const url = await worker.url; await worker.dispose();
 - `WorkerLoaderWorkerCode` also has `limits: { cpuMs, subRequests }` and `getEntrypoint(name, { props, limits })`. Not tested here, but useful for per-plugin resource caps.
 - Facets need a SQLite-backed supervisor class (`new_sqlite_classes`).
 - Locally, the supervisor database also contains a `__miniflare_do_name` table. That is a Miniflare artifact; the facet does not see it.
+- Locally a Workflow parked in `waitForEvent` reports `running`, not `waiting`.
 - Local Workflow `status()` includes an extra `__LOCAL_DEV_STEP_OUTPUTS` field. Do not depend on it.
 
 ## Not verified
