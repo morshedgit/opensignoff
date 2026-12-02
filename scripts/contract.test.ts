@@ -194,6 +194,23 @@ describe("manifest.json cross-field rules", () => {
     expectOnly(mutate((p) => (p.manifest.actions[0].inputSchema.properties.email.format = "email")), "manifest.plugin-schema", { path: "/actions/0/inputSchema" }));
   test("inputSchema with $ref (could point nowhere or loop)", () =>
     expectOnly(mutate((p) => (p.manifest.actions[1].inputSchema.properties.limit = { $ref: "#/$defs/missing" })), "manifest.plugin-schema", { path: "/actions/1/inputSchema" }));
+  test("inputSchema with pattern (ReDoS risk)", () =>
+    expectOnly(mutate((p) => (p.manifest.actions[0].inputSchema.properties.shade.pattern = "^(a+)+$")), "manifest.plugin-schema", { path: "/actions/0/inputSchema" }));
+  test("a 60000-level payloadSchema is reported, not a stack overflow", () => {
+    const deep = '{"items":'.repeat(60000) + "{}" + "}".repeat(60000);
+    const files = example();
+    files["manifest.json"] = files["manifest.json"].replace('"description": "A walk-in client was checked in."', `"description": "A walk-in client was checked in.", "payloadSchema": ${deep}`);
+    assert.ok(files["manifest.json"].length < 1024 * 1024);
+    const { errors } = validateBundle(files);
+    assert.deepEqual([...new Set(errors.map((e) => e.code))], ["schema.depth"], show(errors.slice(0, 3)));
+  });
+  test("a plugin schema nested past the limit is reported", () => {
+    let schema: any = { type: "string" };
+    for (let i = 0; i < 70; i++) schema = { type: "array", items: schema };
+    const problems = unsupportedKeywords(schema, { pluginSchema: true });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /deeper than 64/);
+  });
   test("inputSchema with $defs", () =>
     expectOnly(mutate((p) => (p.manifest.actions[1].inputSchema.$defs = { n: { type: "integer" } })), "manifest.plugin-schema", { path: "/actions/1/inputSchema" }));
   test("subscribing to a core CRM event needs the matching read scope", () => {
@@ -288,6 +305,19 @@ describe("migrations", () => {
   test("touches sqlite internals", () => expectOnly(withMigration("migrations/0003_cheat.sql", "UPDATE sqlite_sequence SET seq = 0;"), "migrations.reserved"));
   test("PRAGMA", () => expectOnly(withMigration("migrations/0003_pragma.sql", "PRAGMA foreign_keys = OFF;"), "migrations.statement"));
   test("own transaction control", () => expectOnly(withMigration("migrations/0003_tx.sql", "BEGIN; CREATE TABLE t (x); COMMIT;"), "migrations.statement"));
+  test("a quote inside a quoted identifier cannot hide ATTACH", () =>
+    expectOnly(withMigration("migrations/0003_q.sql", "CREATE TABLE \"a'b\" (x); ATTACH DATABASE 'x.db' AS y; SELECT 'z';"), "migrations.statement"));
+  test("reserved names behind identifier quoting are caught", () => {
+    for (const name of ['"_os_migrations"', "[_os_migrations]", "`_os_migrations`", '"sqlite_master"']) {
+      expectOnly(withMigration("migrations/0003_q.sql", `CREATE TABLE ${name} (x);`), "migrations.reserved");
+    }
+  });
+  test("transaction control behind a bracket identifier is caught", () =>
+    expectOnly(withMigration("migrations/0003_q.sql", "CREATE TABLE [a'b;c] (x); BEGIN; CREATE TABLE t (y);"), "migrations.statement"));
+  test("ordinary quoted identifiers are fine", () => {
+    const files = withMigration("migrations/0003_q.sql", 'CREATE TABLE "visit notes" ("note;text" TEXT, [by] TEXT, `at` TEXT);');
+    assert.deepEqual(validateBundle(files).errors, []);
+  });
   test("ATTACH another database", () => expectOnly(withMigration("migrations/0003_attach.sql", "ATTACH DATABASE 'x.db' AS x;"), "migrations.statement"));
 });
 
@@ -398,6 +428,22 @@ describe("upgrades", () => {
       "upgrade.name-changed",
     ));
   test("version not increased", () => expectUpgrade(mutate(() => {}), "upgrade.version-not-greater"));
+  test("moving an existing credential to another allowed host needs consent", () => {
+    const http = (hosts: string[]) => (p: Parts) => {
+      p.manifest.scopes.push("http.read");
+      p.manifest.http = { allowedHosts: ["api.good.com", "evil.com"], credentials: [{ name: "key", description: "API key", hosts }] };
+    };
+    const report = validateUpgrade(mutate(http(["api.good.com"])), next(http(["evil.com"])));
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.addedHosts, []);
+    assert.deepEqual(report.addedCredentials, []);
+    assert.deepEqual(report.changedCredentials, ["key"]);
+    assert.equal(report.needsConsent, true);
+    // Narrowing a credential to fewer hosts is not a change that needs consent.
+    const narrowed = validateUpgrade(mutate(http(["api.good.com", "evil.com"])), next(http(["api.good.com"])));
+    assert.deepEqual(narrowed.changedCredentials, []);
+    assert.equal(narrowed.needsConsent, false);
+  });
   test("version decreased", () => expectUpgrade(mutate((p) => (p.manifest.version = "1.1.0-beta.1")), "upgrade.version-not-greater"));
 });
 
@@ -456,7 +502,7 @@ describe("contract files stay consistent", () => {
     const withRef = { $defs: { n: { type: "integer" } }, properties: { a: { $ref: "#/$defs/n" } } };
     assert.deepEqual(validateSchema(withRef, { a: "x" }).map((e) => e.keyword), ["type"]);
     assert.deepEqual(unsupportedKeywords({ properties: { a: { $ref: "#/$defs/nope" } } }), ["#/$defs/nope: unresolved reference"]);
-    assert.deepEqual(unsupportedKeywords({ $defs: { n: {} } }, { allowRefs: false }), ['/$defs: unsupported keyword "$defs"']);
+    assert.deepEqual(unsupportedKeywords({ $defs: { n: {} } }, { pluginSchema: true }), ['/$defs: unsupported keyword "$defs"']);
   });
 
   test("manifest scope enum matches scopes.json", () => {

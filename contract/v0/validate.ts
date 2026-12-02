@@ -254,7 +254,7 @@ function checkManifest(m: Manifest, add: Add): void {
 
 function checkPluginSchema(schema: Record<string, unknown>, path: string, add: Add, isInput = false): void {
   const F = "manifest.json";
-  for (const problem of unsupportedKeywords(schema, { allowRefs: false })) add("manifest.plugin-schema", F, path, problem);
+  for (const problem of unsupportedKeywords(schema, { pluginSchema: true })) add("manifest.plugin-schema", F, path, problem);
   if (isInput) {
     if (schema.type !== "object") add("manifest.plugin-schema", F, `${path}/type`, 'an action inputSchema has root "type": "object"');
     if (schema.additionalProperties !== false) add("manifest.plugin-schema", F, `${path}/additionalProperties`, 'an action inputSchema sets "additionalProperties": false');
@@ -404,9 +404,17 @@ function checkMigrations(files: Bundle, add: Add): void {
   });
 }
 
-// Removes SQL comments and blanks string literals so rules only see SQL.
+// Removes SQL comments, blanks string literals, and unquotes identifiers
+// ("x", [x], `x`) so rules only see SQL. Quoted identifiers keep their
+// letters (so "_os_x" is still caught) but lose quotes, semicolons and other
+// punctuation (so "a'b" cannot shift where a string starts). One left-to-right
+// pass, so whichever quote opens first wins, as in SQLite.
 function stripSql(sql: string): string {
-  return sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, (m) => (m.startsWith("'") ? "''" : " "));
+  return sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, (m) => {
+    if (m.startsWith("'")) return "''";
+    if (m.startsWith("--") || m.startsWith("/*")) return " ";
+    return ` ${m.slice(1, -1).replace(/[^A-Za-z0-9_]/g, "_")} `;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -505,6 +513,9 @@ export type UpgradeReport = BundleReport & {
   addedHosts: string[];
   // Credential names the owner has not connected yet.
   addedCredentials: string[];
+  // Existing credentials that will now be sent to a host they were not
+  // sent to before. The owner's stored key goes somewhere new.
+  changedCredentials: string[];
   // Event types the plugin newly receives.
   addedSubscriptions: string[];
   addedMigrations: string[];
@@ -535,8 +546,14 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldHosts = new Set(before?.http?.allowedHosts ?? []);
   const addedScopes = newScopes.filter((s) => !oldScopes.has(s));
   const addedHosts = (after?.http?.allowedHosts ?? []).filter((h) => !oldHosts.has(h));
-  const oldCredentials = new Set((before?.http?.credentials ?? []).map((c) => c.name));
-  const addedCredentials = (after?.http?.credentials ?? []).map((c) => c.name).filter((n) => !oldCredentials.has(n));
+  // Credentials are compared by name and host set: the same name sent to a
+  // new host is a change the owner must see.
+  const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, new Set(c.hosts)]));
+  const newCredentials = after?.http?.credentials ?? [];
+  const addedCredentials = newCredentials.map((c) => c.name).filter((n) => !oldCredentials.has(n));
+  const changedCredentials = newCredentials
+    .filter((c) => oldCredentials.has(c.name) && c.hosts.some((h) => !oldCredentials.get(c.name)!.has(h)))
+    .map((c) => c.name);
   const oldSubscriptions = new Set(before?.events?.subscribes ?? []);
   const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
   return {
@@ -547,9 +564,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     removedScopes: [...oldScopes].filter((s) => !newScopes.includes(s)).sort(),
     addedHosts,
     addedCredentials,
+    changedCredentials,
     addedSubscriptions,
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
-    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + addedSubscriptions.length > 0,
+    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length > 0,
   };
 }
 

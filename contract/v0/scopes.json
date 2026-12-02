@@ -88,7 +88,7 @@
       "effect": "read",
       "requiresApproval": false,
       "title": "React to events",
-      "consent": "Be told when the events listed in its manifest happen, and receive the details that come with each event."
+      "consent": "Be told when the events listed in its manifest happen, and receive the details that come with each event. Events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
     },
     {
       "name": "workflows.run",

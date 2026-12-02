@@ -42,6 +42,22 @@ export const SUPPORTED_KEYWORDS: ReadonlySet<string> = new Set([
   "oneOf",
 ]);
 
+// Deepest nesting the interpreter walks, for schemas and for instances. The
+// recursion would otherwise overflow the stack on a hostile bundle or input.
+export const MAX_DEPTH = 64;
+
+// Iterative, so it cannot overflow the stack itself.
+function deeperThan(value: unknown, max: number): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [v, d] = stack.pop()!;
+    if (typeof v !== "object" || v === null) continue;
+    if (d >= max) return true;
+    for (const child of Array.isArray(v) ? v : Object.values(v)) stack.push([child, d + 1]);
+  }
+  return false;
+}
+
 const TYPES = new Set(["object", "array", "string", "number", "integer", "boolean", "null"]);
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -73,12 +89,15 @@ function deepEqual(a: unknown, b: unknown): boolean {
 // Lists every place in a schema that uses a keyword the interpreter does not
 // support, or uses a supported keyword with a value of the wrong shape.
 // Returns JSON Pointers into the schema. Empty means the schema is usable.
-// With allowRefs false (schemas written by plugins), $ref and $defs are
-// rejected too, so a plugin schema cannot point at a missing definition or
-// loop through one. With refs allowed, every $ref must resolve.
-export function unsupportedKeywords(schema: unknown, options: { allowRefs?: boolean } = {}): string[] {
-  const allowRefs = options.allowRefs ?? true;
-  const out = scan(schema, "", allowRefs);
+// With pluginSchema true (schemas written by plugins), $ref, $defs and
+// pattern are rejected too: a plugin schema cannot point at a missing
+// definition, loop through one, or hand the kernel a regular expression that
+// backtracks for seconds (ReDoS) on input the plugin also chooses. Contract
+// schemas may use them, and every $ref must resolve.
+// Schemas nested deeper than MAX_DEPTH are reported, not walked.
+export function unsupportedKeywords(schema: unknown, options: { pluginSchema?: boolean } = {}): string[] {
+  const allowRefs = !options.pluginSchema;
+  const out = scan(schema, "", allowRefs, 0);
   if (allowRefs && isObject(schema)) {
     const defs = isObject(schema.$defs) ? schema.$defs : {};
     for (const ref of collectRefs(schema)) {
@@ -94,14 +113,15 @@ function collectRefs(node: unknown): string[] {
   return Object.entries(node).flatMap(([k, v]) => (k === "$ref" && typeof v === "string" && v.startsWith("#/$defs/") ? [v] : collectRefs(v)));
 }
 
-function scan(schema: unknown, at: string, allowRefs: boolean): string[] {
+function scan(schema: unknown, at: string, allowRefs: boolean, depth: number): string[] {
+  if (depth > MAX_DEPTH) return [`${at}: schema nests deeper than ${MAX_DEPTH} levels`];
   if (typeof schema === "boolean") return [];
   if (!isObject(schema)) return [`${at || "/"}: schema must be an object or boolean`];
   const out: string[] = [];
   for (const [key, value] of Object.entries(schema)) {
     const here = pointer(at, key);
     if (ANNOTATIONS.has(key)) continue;
-    if (!SUPPORTED_KEYWORDS.has(key) || (!allowRefs && (key === "$ref" || key === "$defs"))) {
+    if (!SUPPORTED_KEYWORDS.has(key) || (!allowRefs && (key === "$ref" || key === "$defs" || key === "pattern"))) {
       out.push(`${here}: unsupported keyword "${key}"`);
       continue;
     }
@@ -109,15 +129,15 @@ function scan(schema: unknown, at: string, allowRefs: boolean): string[] {
       case "$defs":
       case "properties":
         if (!isObject(value)) out.push(`${here}: must be an object`);
-        else for (const [k, sub] of Object.entries(value)) out.push(...scan(sub, pointer(here, k), allowRefs));
+        else for (const [k, sub] of Object.entries(value)) out.push(...scan(sub, pointer(here, k), allowRefs, depth + 1));
         break;
       case "items":
       case "additionalProperties":
-        out.push(...scan(value, here, allowRefs));
+        out.push(...scan(value, here, allowRefs, depth + 1));
         break;
       case "oneOf":
         if (!Array.isArray(value) || value.length === 0) out.push(`${here}: must be a non-empty array`);
-        else value.forEach((sub, i) => out.push(...scan(sub, pointer(here, i), allowRefs)));
+        else value.forEach((sub, i) => out.push(...scan(sub, pointer(here, i), allowRefs, depth + 1)));
         break;
       case "$ref":
         if (typeof value !== "string" || !/^#\/\$defs\/[A-Za-z0-9_-]+$/.test(value)) out.push(`${here}: only local "#/$defs/<name>" references are supported`);
@@ -157,6 +177,8 @@ function scan(schema: unknown, at: string, allowRefs: boolean): string[] {
 // `$defs` for `$ref` lookups (defaults to `schema`).
 export function validateSchema(schema: JsonSchema, instance: unknown, root: JsonSchema = schema): SchemaError[] {
   const errors: SchemaError[] = [];
+  if (deeperThan(instance, MAX_DEPTH)) return [{ keyword: "depth", path: "", message: `value nests deeper than ${MAX_DEPTH} levels` }];
+  if (deeperThan(schema, MAX_DEPTH)) return [{ keyword: "depth", path: "", message: `schema nests deeper than ${MAX_DEPTH} levels` }];
   check(schema, instance, "", root, errors);
   return errors;
 }
