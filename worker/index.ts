@@ -5,15 +5,21 @@
 // runtime over HTTP. They are not the kernel API.
 import { DurableObject, WorkerEntrypoint, WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep, WorkflowTimeoutDuration } from "cloudflare:workers";
-import { createWorker } from "@cloudflare/worker-bundler";
+import { compilePlugin } from "./kernel/compile.ts";
 import { Hono } from "hono";
+import type { KernelEnv } from "./kernel/env.ts";
+import testRoutes from "./kernel/test-routes.ts";
 
-export interface Env {
-  LOADER: WorkerLoader;
+// Kernel classes for issue #3. They must be exported from the main module so
+// that bindings and `ctx.exports` can reach them.
+export { PluginSupervisor } from "./kernel/supervisor.ts";
+export { ApprovalQueue } from "./kernel/approvals.ts";
+export { FakeCore } from "./kernel/fake-core.ts";
+export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, WorkflowsStub } from "./kernel/stubs.ts";
+
+export interface Env extends KernelEnv {
   PLUGIN_HOST: DurableObjectNamespace<PluginHost>;
   APPROVAL: Workflow<ApprovalParams>;
-  // Test-only switch, passed by scripts/harness.ts. Absent in wrangler.jsonc.
-  SPIKE_ROUTES?: string;
 }
 
 type CoreProps = { plugin: string };
@@ -28,16 +34,7 @@ const loopbacks = (exportsObj: unknown) => exportsObj as Loopbacks;
 
 const COMPAT_DATE = "2026-11-25";
 
-// ---------------------------------------------------------------------------
-// 5. Compile TypeScript plugin source inside the Worker.
-// ---------------------------------------------------------------------------
-async function compilePlugin(source: string): Promise<{ mainModule: string; modules: Record<string, string | WorkerLoaderModule> }> {
-  const { mainModule, modules } = await createWorker({
-    files: { "worker.ts": source },
-    entryPoint: "worker.ts",
-  });
-  return { mainModule, modules: modules as Record<string, string | WorkerLoaderModule> };
-}
+// 5. Compile TypeScript plugin source inside the Worker: see kernel/compile.ts.
 
 async function sha256(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -172,10 +169,14 @@ app.get("/", (c) => c.text("opensignoff spike"));
 
 // The spike routes compile and run caller-supplied code. Mount them only when
 // the test harness asks for them.
-app.use("/spike/*", async (c, next) => {
+const testGate = async (c: { env: Env; notFound(): Response | Promise<Response> }, next: () => Promise<void>) => {
   if (c.env.SPIKE_ROUTES !== "1") return c.notFound();
   await next();
-});
+};
+app.use("/spike/*", testGate);
+// Loader test routes (issue #3): same gate. See kernel/test-routes.ts.
+app.use("/test/*", testGate);
+app.route("/test", testRoutes);
 
 app.post("/spike/compile", async (c) => {
   const { source } = await c.req.json<{ source: string }>();

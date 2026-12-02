@@ -4,15 +4,26 @@
   "main": "worker/index.ts",
   // workerd bundled with wrangler 4.170.0 is 1.20261129.1
   "compatibility_date": "2026-11-25",
-  // No public URLs. The /spike routes run arbitrary plugin source and are
-  // only mounted when the test harness sets SPIKE_ROUTES (never set here).
+  // No public URLs. The /spike and /test routes run arbitrary plugin source
+  // and are only mounted when the test harness sets SPIKE_ROUTES (never set
+  // here).
   "workers_dev": false,
   "preview_urls": false,
   "worker_loaders": [{ "binding": "LOADER" }],
   "durable_objects": {
-    "bindings": [{ "name": "PLUGIN_HOST", "class_name": "PluginHost" }]
+    "bindings": [
+      { "name": "PLUGIN_HOST", "class_name": "PluginHost" },
+      // Issue #3: one supervisor per installed plugin, the approval queue,
+      // and a fake core used only until the real CRM, events and notify exist.
+      { "name": "PLUGINS", "class_name": "PluginSupervisor" },
+      { "name": "APPROVAL_QUEUE", "class_name": "ApprovalQueue" },
+      { "name": "FAKE_CORE", "class_name": "FakeCore" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PluginHost"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PluginHost"] },
+    { "tag": "v2", "new_sqlite_classes": ["PluginSupervisor", "ApprovalQueue", "FakeCore"] }
+  ],
   "workflows": [
     {
       "name": "approval-workflow",
