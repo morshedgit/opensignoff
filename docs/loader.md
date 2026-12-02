@@ -59,7 +59,7 @@ The loader id is a hash of the whole bundle, so a manifest-only change (for exam
 | An `http.write` ticket stores exactly the request that is sent | `HttpStub.send`, `gatewayFetch(..., expected)` | "the http.write ticket stores exactly the request that is sent", "http.send with a non-string header value is refused" |
 | A queued gated request does nothing once the plugin no longer holds its scope | `approvals.ts` `stillGranted` | "a queued send does nothing once an upgrade removed its scope" |
 | An upgrade approved against an older installed version is refused | `PluginSupervisor.install` (`fromHash`) | "an upgrade requested against an older version is refused once another upgrade was installed" |
-| FakeCore works only in the test harness | `fake-core.ts` `fakeCore()` | "without FAKE_CORE_ON, the CRM stub uses the real D1 graph, the NOTIFY stub refuses" (changed in issue #4, docs/kernel.md) |
+| FakeCore works only in the test harness | `fake-core.ts` `fakeCore()` | "without FAKE_CORE_ON, the stubs use the real modules, and an approved contact message is not sent (no channel configured)" (changed in issue #4, docs/kernel.md) |
 | `EVENTS.emit` only for types in `events.emits` | `EventsStub.emit` | "EVENTS.emit refuses an event type the manifest does not list" |
 | `APPROVALS.get` and `list` see only tickets the plugin's own calls created | `ApprovalsStub` | "approvals.request queues an item ..." |
 
@@ -104,19 +104,13 @@ type Approval = {
 
 What happens on approval is a table in `approvals.ts` (`PERFORMERS`), keyed by `scope`. For a scope with no entry, the ticket is approved, nothing runs, and the result says so. `scripts/loader.test.ts` checks that the gated-scope tests cover exactly the scopes with `requiresApproval` in `scopes.json`, so a new gated scope fails the tests until it has a performer and a test.
 
-Left for issue #4:
-
-- Waiting for a decision in a Workflow (`step.waitForEvent`), expiry (`expiresIn`, state `expired`), `changes_requested`, and notifying the approver.
-- Calling the plugin's `approvalDecided` handler. The loader does not call it yet.
-- Approver identity and roles. The test routes take a `userId` with no authentication; `approver` in `ApprovalRequest` is stored but not enforced.
-- A state for "approved, but performing it failed". Today that is `approved` with `result.value.ok === false` and `result.value.error` giving the reason (for example a scope removed by an upgrade).
-- Approval titles are written by the plugin for `approvals.request` (a plugin can title one "Install ..."). The approver view must show the scope and plugin more prominently than the title.
+Issue #4 extended this queue: Workflow waits, expiry, `changes_requested`, approvers, notifications, `approvalDecided`, and the shell's view with its digest. See docs/kernel.md section 9. Still open from this list: a separate state for "approved, but performing it failed" (today `approved` with `result.value.ok === false`).
 
 ## Test-only parts
 
 - Routes under `/test` (`test-routes.ts`) have no authentication. `index.ts` serves them only when `SPIKE_ROUTES` is `"1"`, the same gate as `/spike`. A test starts a second kernel without it and checks every `/test` route is `404`. `workers_dev` and `preview_urls` stay `false`.
 - `POST /test/plugins/<name>/swap` calls the supervisor directly, skipping the queue, to test the supervisor's own consent guard.
-- `FakeCore` replaces the event bus, workflow runner and notify delivery in tests. Since issue #4 the CRM is real (D1, docs/kernel.md) and only logs its calls to FakeCore when the harness turns it on. Approving `notify.contact` records a `deliver` entry there; nothing is sent. It works only when both `SPIKE_ROUTES` and `FAKE_CORE_ON` are `"1"` (set by the harness, never in `wrangler.jsonc`); otherwise every EVENTS, WORKFLOWS and NOTIFY call is refused with "this core module is not available yet". The real modules must replace it before any deploy that holds real contacts.
+- `FakeCore` is a call log for tests. Since issue #4 every stub is backed by a real kernel module (docs/kernel.md); with FakeCore on, the stubs also log their calls there, and it is the sink of the test outbound channel (binding `OUTBOUND`), so an approved `notify.contact` is recorded there and nothing is sent. It works only when both `SPIKE_ROUTES` and `FAKE_CORE_ON` are `"1"` (set by the harness, never in `wrangler.jsonc`).
 - `TEST_HTTP_ORIGINS` (above).
 
 ## Owner decisions (2026-12-02, PR #13)

@@ -123,6 +123,7 @@ export default {
       ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "ask:" + (input.s ?? "") + ":" + ctx.origin);
       return { approvalId: t.approvalId };
     },
+    borrow(input: any) { return { approvalId: input.s }; },
     start(input: any, ctx: any) {
       return attempt(() => ctx.env.WORKFLOWS.start(input.o.name, { s: input.s, ...(input.o.expiresIn ? { o: { expiresIn: input.o.expiresIn } } : {}) }, input.o.key ? { key: input.o.key } : undefined));
     },
@@ -147,7 +148,7 @@ function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: s
   const b = bundle({
     name,
     scopes: ["workflows.run", "approvals.request", ...(subscribes.length ? ["events.subscribe"] : []), ...(opts.extraScopes ?? [])],
-    actions: ["call", "sql", "mark", "ask", "start"],
+    actions: ["call", "sql", "mark", "ask", "start", "borrow"],
     worker: flowWorker(subscribes),
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
     ...(subscribes.length ? { events: { subscribes } } : {}),
@@ -162,6 +163,7 @@ function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: s
   m.workflows = [
     { name: "flow", description: "Mark, wait, ask for sign-off, mark.", steps: [{ call: "mark" }, { sleep: "2 seconds" }, { call: "ask" }, { call: "mark" }] },
     { name: "long", description: "A long sleep.", steps: [{ sleep: "1 hour" }, { call: "mark" }] },
+    { name: "borrow", description: "Returns some approval id, then marks.", steps: [{ call: "borrow" }, { call: "mark" }] },
   ];
   b["manifest.json"] = JSON.stringify(m, null, 2);
   return b;
@@ -276,6 +278,16 @@ describe("plugin workflows run in a Cloudflare Workflow and wait for sign-off", 
     assert.equal(cancel.ok, false);
     assert.match(cancel.error!, /no such workflow run/);
     assert.equal((await runOf(p, a.value.instanceId)).state === "cancelled", false);
+  });
+
+  test("negative: a run waits only for a ticket its own plugin created", async () => {
+    const other = uniqueName("wf");
+    await install(flowBundle(other));
+    const foreign = (await stubOk(other, "APPROVALS", "request", [{ title: "Other", items: [{ kind: "text", label: "x", text: "y" }] }])).approvalId;
+    const r = await act(p, "start", { s: foreign, o: { name: "borrow" } });
+    await until("the run to complete without waiting", async () => (await runOf(p, r.value.instanceId)).state === "complete");
+    assert.ok((await logOf(p)).includes(`mark:${foreign}:workflow`));
+    assert.equal((await shown(foreign)).state, "pending");
   });
 
   test("cancel stops a sleeping run", async () => {
@@ -444,6 +456,18 @@ describe("approval API: shownDigest, decisions and who may decide", () => {
     const t = await ask([{ kind: "asset", label: "Banner", assetId: up.body.assetId }]);
     const a = await shown(t.value.approvalId);
     assert.deepEqual(a.payload.items, [{ kind: "asset", label: "Banner", assetId: up.body.assetId, url: `/api/assets/${up.body.assetId}`, contentType: "image/png" }]);
+  });
+
+  test("negative: expiry changes only a pending ticket whose time is up", async () => {
+    const early = await ask();
+    const e = await k.post(`/test/approvals/${early.value.approvalId}/expire`, {});
+    assert.equal(e.body.changed, false, "not before expiresAt");
+    const decided = await ask([{ kind: "text", label: "x", text: "y" }], { expiresIn: "2 seconds" });
+    assert.equal((await decide(decided.value.approvalId, "approve")).status, 200);
+    await sleep(2500);
+    const late = await k.post(`/test/approvals/${decided.value.approvalId}/expire`, {});
+    assert.equal(late.body.changed, false);
+    assert.equal(late.body.approval.state, "approved", "a decided ticket stays decided");
   });
 
   test("state filter and newest first", async () => {

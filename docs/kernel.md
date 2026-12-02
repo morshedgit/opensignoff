@@ -1,6 +1,6 @@
-# Kernel core: identity, vault, business graph (issue #4, part 1)
+# Kernel core (issue #4)
 
-Pillars 1 and 2 at minimum depth, behind the kernel API (`/api`) and the CRM stub of contract v0. Local only; nothing was deployed. Part 2 (events, workflows, cron, approval waits, notify) builds on this.
+Pillars 1 to 3 at minimum depth, behind the kernel API (`/api`) and the stubs of contract v0. Local only; nothing was deployed. Sections 1 to 8 are part 1 (identity, vault, business graph). Sections 9 to 13 are part 2 (approval queue waits, approvals API, notify, events, workflows, cron).
 
 | File | What it is |
 |------|------------|
@@ -10,8 +10,14 @@ Pillars 1 and 2 at minimum depth, behind the kernel API (`/api`) and the CRM stu
 | `worker/kernel/vault.ts` | Encrypted credentials |
 | `worker/kernel/crm.ts` | Contacts, deals, timeline |
 | `worker/kernel/registry.ts` | The list of installed plugins (a D1 read copy of the supervisors) |
+| `worker/kernel/approvals.ts` | The approval queue, who may decide, the shell's view and its digest, performers |
+| `worker/kernel/assets.ts` | Approval assets and the check of `APPROVALS.request` input |
+| `worker/kernel/workflows.ts` | `TicketWorkflow`, `PluginWorkflow`, `EventWorkflow`, cron |
+| `worker/kernel/events.ts` | Storing events and finding subscribers |
+| `worker/kernel/notify.ts` | In-app notifications, the outbound channel interface, contact messages |
+| `worker/kernel/time.ts` | Durations and cron matching |
 
-Tests: `scripts/kernel.test.ts` (Worker), `scripts/vault.unit.test.ts` and `scripts/gateway.unit.test.ts` (plain Node). `scripts/fake-d1.ts` is a node:sqlite stand-in for D1 used only by the unit test.
+Tests: `scripts/kernel.test.ts` and `scripts/flow.test.ts` (Worker), `scripts/vault.unit.test.ts`, `scripts/gateway.unit.test.ts` and `scripts/time.unit.test.ts` (plain Node). `scripts/fake-d1.ts` is a node:sqlite stand-in for D1 used only by the unit test.
 
 ## 1. Storage
 
@@ -19,7 +25,7 @@ One D1 database, binding `DB`. No `database_id` is committed; it is filled in wh
 
 The kernel applies its own schema (`schema.ts`) the first time an isolate uses the database, instead of `wrangler d1 migrations apply`. Reasons: the tests start the Worker with `persist: false`, so every run starts empty, and one source of schema should serve tests and production. Every statement is `IF NOT EXISTS`, each migration runs in one D1 batch (one transaction), and the record in `_kernel_migrations` is `INSERT OR IGNORE`, so two isolates starting together do not conflict.
 
-Plugin data stays in each plugin's own facet SQLite (docs/loader.md). D1 holds only kernel data: `users`, `sessions`, `vault`, `companies`, `contacts`, `deals`, `timeline`, `plugins`.
+Plugin data stays in each plugin's own facet SQLite (docs/loader.md). D1 holds only kernel data: `users`, `sessions`, `vault`, `companies`, `contacts`, `deals`, `timeline`, `plugins`, and from part 2 `notifications`, `events`, `workflow_runs`, `assets`. Approval tickets stay in the `ApprovalQueue` Durable Object (docs/loader.md).
 
 ## 2. Identity
 
@@ -60,7 +66,16 @@ Roles: `owner`, `marketer`, `staff` (the same strings as `ctx.actor.role` in the
 
 Errors use the shell's shape: `{ "error": { "code", "message", "issues"? } }`. Every `/api` answer has `cache-control: no-store`.
 
-The approval routes (`GET /api/approvals`, `POST /api/approvals/:id/decision`, `GET /api/assets/:id`) come in part 2.
+Part 2 adds:
+
+| Route | Access | Notes |
+|-------|--------|-------|
+| `GET /api/approvals?state=&plugin=` | any role | Owners see every ticket; others only tickets naming them as approver. Newest first. |
+| `POST /api/approvals/:id/decision` | any role | `{ decision, comment?, shownDigest? }`; section 9 |
+| `GET /api/assets/:id` | any role | the file, with `x-content-type-options: nosniff` and `content-security-policy: default-src 'none'; sandbox` |
+| `POST /api/assets` | owner, marketer | `{ contentType, data }` (base64, at most 1 MiB) |
+| `GET /api/notifications?unread=1` | any role | the user's own |
+| `POST /api/notifications/:id/read` | any role | the user's own only |
 
 ## 4. Vault
 
@@ -85,7 +100,7 @@ Generate a key with `node -e "console.log(require('crypto').randomBytes(32).toSt
 
 ## 6. FakeCore now
 
-The CRM is real: the CRM stub works the same with or without `FAKE_CORE_ON`. When the harness turns FakeCore on, the CRM stub also logs each call there, so tests can see what a plugin asked for; that log never changes the result. EVENTS, WORKFLOWS and NOTIFY are still FakeCore-only and refuse every call without it, until part 2.
+Every stub is backed by a real kernel module and works the same with or without `FAKE_CORE_ON`. When the harness turns FakeCore on, the stubs also log their calls there, and it is the sink of the test outbound channel (section 11). The log never changes a result.
 
 ## 7. Working assumptions
 
@@ -103,3 +118,48 @@ The CRM is real: the CRM stub works the same with or without `FAKE_CORE_ON`. Whe
 - `VAULT_KEY` rotation.
 - The schema bootstrap with two isolates starting at the same moment (it is written to tolerate it, not tested).
 - Whether workerd hands the same `env.DB` object to every request. If not, the kernel re-checks `_kernel_migrations` (one small query) per request.
+
+## 9. Approval queue (part 2)
+
+Tickets stay in the `ApprovalQueue` Durable Object (docs/loader.md). New:
+
+- **Expiry.** Every ticket has `expiresAt`: 30 days by default (contract `ApprovalRequest`), or `expiresIn` for `approvals.request` (`"7 days"`, the manifest's duration format, at most 365 days).
+- **A Workflow per ticket** (`TicketWorkflow`, instance id = approval id). It notifies the approvers (kernel text only: "Sign-off requested by plugin <name>" and the scope, never the plugin's title), then `waitForEvent("decided")` until `expiresAt`. A decision sends that event. On timeout it expires the ticket through a guarded `UPDATE` (pending and past its time). Then it tells waiting plugin workflow runs, and calls the plugin's `approvalDecided` handler (origin `approval`) for tickets the plugin caused. It reads the outcome from the queue, never from the event.
+- **Decisions.** `approved`, `rejected`, `changes_requested`. A ticket past `expiresAt` cannot be decided even before its Workflow expires it. Deciding is still one conditional `UPDATE`, so a ticket is decided once. A failure to signal the Workflow never undoes a decision.
+- **Who decides.** Owners decide every ticket. `approvals.request` may name an `approver`; it must be an active workspace user when the ticket is created (PR #11 review), and that user may then see and decide it too. Every other ticket (install, upgrade, `notify.contact`, `http.write`) is Owner only. A ticket a user may not decide is answered `404 approval.unknown`, so its existence is not revealed.
+- **`shownDigest`** (docs/shell.md section 4, PR #16 review). The kernel builds the payload from the stored request and computes the digest with the shell's own `src/shell/digest.ts` (canonical JSON, SHA-256). Approve without a digest is `400 digest.required`; any decision whose digest differs is `409 approval.changed`. For an upgrade the payload includes the bundle installed now, so if another version is installed while the ticket waits, an approval of the old view is refused.
+- **The shell's view** (`ShellApproval`): `scope` is `null` for install and upgrade; `plugin` is the registry entry (kernel-checked name, then the manifest's display name). The plugin-written title stays inside `payload` (PR #13 review). One extra field, `expiresAt`.
+- **`APPROVALS.request` checks at creation** (PR #16 review): title 1 to 200 characters; 1 to 50 items; kinds `text`, `link`, `diff`, `asset` only, each with its required fields and no unknown fields; links http or https; an asset must exist in the kernel's asset store, and its item is stored with its same-origin `url` (`/api/assets/<id>`) and content type, resolved once.
+- **Assets.** Contract v0 has no way for a plugin to upload a file. In this version a person (Owner or Marketer) uploads it and the plugin refers to its id. Types: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF, plain text; at most 1 MiB; stored in D1.
+
+## 10. Plugin workflows
+
+`WORKFLOWS.start(name, input, { key })` runs one of the manifest's `workflows` in a real Cloudflare Workflow (`PluginWorkflow`). The steps come from the manifest the stub was minted for, never from the call.
+
+- `sleep` is `step.sleep`.
+- `call` runs the command action with `origin: "workflow"` and the workflow input (validated against the action's `inputSchema`, like every call). It runs at most once (no retries), because an action can have effects.
+- **Waiting for sign-off.** If a `call` returns an object with an `approvalId` of a ticket the same plugin created (salon-walkin's `sendAftercare` returns `{ approvalId }`), the run registers as a waiter and `waitForEvent`s until a minute past the ticket's expiry. It continues only if the ticket was approved; rejected, changes requested and expired stop the run with `{ outcome: "stopped", step, approvalId, state }`. If the wait times out first, the run expires the ticket itself. A ticket of another plugin or a kernel ticket is not waited for.
+- `key`: the instance id is a hash of plugin, workflow and key, so a second start with the same key returns the same run, and two plugins' keys never collide.
+- `get` and `cancel` see only the plugin's own runs. `get` maps the Workflow status to the contract's states; "waiting" comes from the kernel's own `phase` record, because the local runtime reports a parked instance as "running" (issue #10, which stays open). The extra field `outcome` holds the run's result.
+- The timeout error check accepts the deployed name `WorkflowTimeoutError` and the local shape (`Error` with message `WorkflowTimeoutError: Execution timed out after <n>ms`), as in the spike.
+
+## 11. Notify
+
+- **`NOTIFY.team`**: an in-app notification for every active user holding one of `roles` (default Owners). Title 1 to 120 characters, body at most 2000.
+- **`NOTIFY.contact`** (gated): when the ticket is created the kernel checks the contact exists and has an address for the channel, and stores the exact message plus the recipient (name, email, phone). The approver sees both. On approval the kernel sends to that stored address only if the contact still has it, through an `OutboundChannel` (`notify.ts`). Only when the channel reports success is the timeline entry `message.sent` ("Sent via <channel> to <address>, approved in <id>", source `core`) written.
+- **No real SMS or email provider is connected in this version.** Outside the test harness there is no channel, so an approved contact message ends as `approved` with `result.value = { ok: false, error: "no sms channel is configured; nothing was sent" }`, and nothing is recorded as sent. The test channel (`test-sms`, `test-email`) exists only when FakeCore is on.
+
+## 12. Events and cron
+
+- **`EVENTS.emit`** stores the event in D1 (payload: an object, at most 64 KiB as JSON) and starts one `EventWorkflow`, which delivers it to each installed plugin that subscribes to the type and holds `events.subscribe` (and, for a core event, its read scope). Delivery to one subscriber is retried twice, then given up; others still get it. At least once: a handler can see an event twice.
+- **Core events**: the CRM emits `crm.contact.created`, `crm.contact.updated`, `crm.timeline.appended`, `crm.deal.created` and `crm.deal.updated` (source `core`). A failure to emit never fails the write.
+- **Events trigger workflows**: a subscriber's handler starts one of its own workflows with `WORKFLOWS.start` (tested).
+- **Cron**: `wrangler.jsonc` has one Cron Trigger, every minute. The `scheduled` handler runs every installed plugin cron whose five-field UTC schedule matches that minute (`time.ts`), with `origin: "cron"`.
+
+## 13. Part 2 assumptions and limits
+
+- The `approvalId` convention for `call` steps is not in contract v0 (section 3 there says waiting is not a step). It needs no schema change, but the contract text should say it; flagged in the PR.
+- Assets are uploaded by people, not plugins (above). A plugin upload method would be a contract change.
+- `notify.team` is not gated (contract section 4).
+- Deleting a plugin does not cancel its runs or tickets yet; performers and runs check the plugin and scope when they act.
+- Not verified: multi-day waits (the tests use 2 and 3 second waits and 1 hour sleeps that are cancelled), behaviour across a dev server restart, deployed Workflows (status names, timeout error shape), and the per-minute cron on Cloudflare.

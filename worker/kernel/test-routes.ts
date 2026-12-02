@@ -97,6 +97,10 @@ for (const decision of ["approve", "reject"] as const) {
   });
 }
 
+// Calls the queue's expiry directly, as the ticket's Workflow does when its
+// wait times out, to test the guard on its own.
+app.post("/approvals/:id/expire", async (c) => c.json(await approvalQueue(c.env).expire(c.req.param("id"))));
+
 app.get("/fake-core/log", async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));
 
 export default app;
