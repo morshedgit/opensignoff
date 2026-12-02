@@ -1,6 +1,6 @@
 # Plugin contract v0 (issue #2)
 
-Every plugin uses this contract, whether a person or the AI wrote it and whether it is first-party or from the community. The contract is the product's main API (CLAUDE.md section 8), so it is versioned and it changes only on purpose.
+Every plugin uses this contract, whether a person or the AI wrote it and whether it is first-party or from the community. The contract is the product's main API (CLAUDE.md section 8), so it is versioned and every change to it is deliberate.
 
 | File | What it is |
 |------|------------|
@@ -42,7 +42,8 @@ Why: the spike showed that a facet's data survives a code swap (docs/spike.md, p
 How migrations work:
 
 - Files are named `migrations/NNNN_lowercase_name.sql`, numbered from `0001` with no gaps or repeats. A plugin with no tables has no migrations.
-- The loader applies each migration that has not been applied yet, in order, each in its own transaction. It records each migration's name and SHA-256 in a table `_os_migrations` inside the facet's database. A migration that fails rolls back, and the new version does not go live.
+- The loader applies each migration that has not been applied yet, in order, each in its own transaction. It records each migration's name and SHA-256 in the supervisor Durable Object's own database, not in the facet. A migration that fails rolls back, and the new version is not installed.
+- **Where the record lives.** The design brief said to record applied migrations in the facet. We keep the record in the supervisor instead. The plugin has full SQL access to its facet through `ctx.sql`, so a record there could be edited or deleted by plugin code, and the loader would then re-run or skip migrations. The spike showed the facet cannot read or write the supervisor's tables (spike point 3). The `_os_` prefix stays reserved inside the facet for later kernel use.
 - Migrations are append-only. `validateUpgrade` rejects an upgrade that edits or removes a migration that is already applied (`upgrade.migration-changed`, `upgrade.migration-removed`). Line endings are normalized first, so a CRLF checkout is not a change. To undo something, add a new migration.
 - A migration may not use `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM` or transaction statements (`BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`), and may not name anything starting with `_os_`, `_cf_` or `sqlite_`.
 
@@ -50,7 +51,7 @@ How migrations work:
 
 **No npm dependencies in v0.1.** A bundle with a `package.json`, `package-lock.json` or `node_modules/` fails with `bundle.package-json`. `worker.ts` may import only types from `@opensignoff/contract/v0` (see section 6). Everything outside the plugin goes through core stubs.
 
-Reason: `@cloudflare/worker-bundler` fetches npm packages from the registry at build time when a `package.json` lists them (docs/spike.md). That would be a build that reaches the network on behalf of code we have not reviewed. A one-off probe during this work showed the other case too: with no `package.json`, the bundler leaves a bare `import x from "lodash.chunk"` in the output unresolved rather than failing. So the validator is what stops it at build time, and the loader failing to find the module is only a backstop.
+Reason: `@cloudflare/worker-bundler` fetches npm packages from the registry at build time when a `package.json` lists them (docs/spike.md). That would be a build that reaches the network on behalf of code we have not reviewed. A one-off probe during this work showed the other case too: with no `package.json`, the bundler leaves a bare `import x from "lodash.chunk"` in the output unresolved rather than failing. Loading that output fails with `Module not found: file:///bundle/lodash.chunk` (a second one-off probe through the spike's `/spike/sandbox-http` route). So the validator rejects the import at build time with a clear message, and if it ever missed one, the loader would still refuse to start the plugin.
 
 Bundle size limit: 1 MiB in total (`bundle.too-large`).
 
@@ -77,7 +78,7 @@ Full definition: `contract/v0/manifest.schema.json`. The example is `contract/v0
 
 ## 4. Scopes
 
-A plugin declares scopes. The kernel gives it exactly the stubs those scopes grant, as properties of `ctx.env` (spike point 2), and each stub implements only the methods of the granted scopes. The text in the "Consent text" column is what the install consent screen shows, word for word. A test checks it against `contract/v0/scopes.json`.
+A plugin declares scopes. The kernel gives it exactly the stubs those scopes grant, as properties of `ctx.env` (spike point 2), and each stub implements only the methods of the granted scopes. The text in the "Consent text" column is what the install consent screen shows, exactly as written. A test checks it against `contract/v0/scopes.json`.
 
 **Approval.** Any scope whose effect is to send, spend, publish or install has `requiresApproval: true` in `scopes.json`. Its methods do not do the thing. They return an `ApprovalTicket`. The kernel stores the exact request, shows the approver the real content (not a summary, risk 3), and performs the request only after sign-off. The flag belongs to the scope, not the plugin: `manifest.json` only lists scope names, and the schema rejects any attempt to attach settings to them. A test enforces that every send, spend, publish or install scope requires approval and that no scope implies a gated one.
 
@@ -105,16 +106,19 @@ For the two http scopes, the consent screen lists `http.allowedHosts` and the `c
 Notes on specific scopes:
 
 - `crm.contacts.write` and `crm.deals.write` imply their read scope (`implies` in `scopes.json`), so the consent screen shows one line, not two.
+- Stub naming: the issue calls the stubs `core.crm.*`, `core.events.*`, `core.workflows.*`, `core.approvals.*`, `core.notify` and `core.http`. In code they are `ctx.env.CRM`, `ctx.env.EVENTS`, `ctx.env.WORKFLOWS`, `ctx.env.APPROVALS`, `ctx.env.NOTIFY` and `ctx.env.HTTP`, the same `env` bindings the spike used.
 - `events.emit` only accepts event types listed in `events.emits`, and those must start with `<name>.` (`manifest.event-prefix`), so a plugin cannot pretend to be the core or another plugin.
-- `approvals.request` lets a plugin ask for sign-off on anything (demo 2: approval on designs). It does not need its own approval because it only adds to the queue. Every plugin is told about decisions on the tickets it caused through its `approvalDecided` handler, and that needs no scope.
+- `events.subscribe` covers events from other plugins. Core events (`crm.contact.created`, `crm.contact.updated`, `crm.timeline.appended`, `crm.deal.created`, `crm.deal.updated`, listed in `scopes.json`) also need the read scope for the data they carry, so a plugin cannot use events to read contacts without `crm.contacts.read` (`manifest.scope-missing`). Unknown event types under a core area fail with `manifest.event-unknown`. The consent screen lists every subscribed event type. A plugin cannot take a core area as its name (`manifest.name-reserved`), so its events cannot look like core events.
+- `approvals.request` lets a plugin ask for sign-off on anything (demo 2: approval on designs). It does not need its own approval because it only adds to the queue. In 0.1 the approver must be a workspace user (`{ userId }`). Asking a contact outside the workspace would mean sending them plugin-written text with no sign-off, so it is left for a later minor version, behind an approval. For demo 2 this means the person who approves the designs needs a workspace login. Every plugin is told about decisions on the tickets it caused through its `approvalDecided` handler, and that needs no scope.
+- `notify.team` is not gated. It only reaches the owner and staff inside opensignoff, and section 1 of CLAUDE.md is about what leaves the business (publishing, sending to customers, spending, installing). If the owner sees it differently, `notify.team` can be gated by flipping its flag in `scopes.json`.
 - `http.read` is not gated, but requests can still carry data out (in a query string, for example). That is why its consent text says so and why the allowlist is required.
 - There is no scope for the plugin's own database. Each plugin has its own facet SQLite (spike point 3), which is reached through `ctx.sql`.
 
 ### Network: `globalOutbound` and the gateway
 
-Every plugin, with or without http scopes, is loaded with `globalOutbound: null` in v0.1, so `fetch()` and `connect()` throw (spike point 1). Outbound HTTP exists only as the `HTTP` stub. The stub is the kernel gateway: it checks the host against `http.allowedHosts`, adds the named credential from the vault (the plugin never sees the secret), runs `get` straight away and turns `send` into an approval ticket.
+Every plugin, with or without http scopes, is loaded with `globalOutbound: null` in v0.1, so `fetch()` and `connect()` throw (spike point 1). Outbound HTTP exists only as the `HTTP` stub. The stub is the kernel gateway: it checks the host against `http.allowedHosts`, adds the named credential from the vault (the plugin never sees the secret), runs `get` at once and turns `send` into an approval ticket.
 
-The design brief allowed a gateway as `globalOutbound` for plugins holding an http scope. We chose the stub alone. Plain `fetch()` cannot return an approval ticket or mark the response body as untrusted. Two outbound paths would also mean two places to keep the allowlist rules in step. If plain `fetch()` turns out to be needed (for example for a library), a later minor version can set `globalOutbound` to a gateway that applies the same rules to `GET` and refuses everything else.
+The design brief allowed a gateway as `globalOutbound` for plugins holding an http scope. We chose the stub alone. Plain `fetch()` cannot return an approval ticket or mark the response body as untrusted. Two outbound paths would also mean two places where the allowlist rules must agree. If plain `fetch()` turns out to be needed (for example for a library), a later minor version can set `globalOutbound` to a gateway that applies the same rules to `GET` and refuses everything else.
 
 ## 5. ui.json
 
@@ -172,18 +176,18 @@ Every operation a plugin offers is a manifest action with `name`, `kind`, `descr
 Text that a person or an outside system wrote is data, never instructions (risk 2). In `types.ts`:
 
 - Stubs return such text as `UntrustedText` (`{ kind: "untrusted_text", text, source }`) or `UntrustedData` (`{ kind: "untrusted_data", value, source }`), never as a bare `string`. `source` is one of `form`, `reply`, `approver_comment`, `import`, `http`, `event`, `plugin`. Examples: contact `name` and `notes`, history `summary` and `data`, deal `title`, approver `comment`, HTTP response `body`, event `payload`.
-- The wrapper is an object, so it cannot be passed where a `string` is expected without reading `.text` on purpose. `types-check.ts` makes `tsc` prove this.
+- The wrapper is an object, so it cannot be passed where a `string` is expected without reading `.text` deliberately. `types-check.ts` makes `tsc` prove this.
 - Fields the kernel format-checks on write (email, phone, ids, timestamps, enums) stay plain strings.
 - Action input is the exception: it arrives as plain JSON already validated against `inputSchema`. `ctx.origin` tells the handler whether a person (`ui`) or an AI client (`mcp`) typed it. It is data either way.
 - When an action result goes back to the AI over MCP, the kernel keeps these wrappers and presents them as quoted data.
 
 ## 9. Validator
 
-`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedMigrations` and `needsConsent`, which the update consent screen shows.
+`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `addedSubscriptions`, `addedMigrations` and `needsConsent`, which the update consent screen shows. Any new scope, host, credential or subscribed event needs the owner's consent again.
 
 The validator has no dependencies and uses no Node or Workers APIs beyond `TextEncoder`, so the kernel can run it in workerd and the tests run it in Node.
 
-**JSON Schema.** The schemas are the single source of truth, interpreted by `contract/v0/jsonschema.ts`. It supports `$defs`, local `$ref`, `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `minProperties`, `maxProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum` and `oneOf`. Annotations (`title`, `description`, `$comment`, and so on) are ignored. Any other keyword is an error rather than being skipped, and a test runs both schemas through that check. We wrote this instead of adding Ajv because Ajv compiles schemas with `new Function`, which workerd does not allow, and the kernel must run the same check as the tests. It also means plugin-written `inputSchema`s are limited to the same subset, so the kernel can always enforce them.
+**JSON Schema.** The `.json` schema files are the only definition of the two formats. They are interpreted by `contract/v0/jsonschema.ts`. It supports `$defs`, local `$ref`, `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `minProperties`, `maxProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum` and `oneOf`. Annotations (`title`, `description`, `$comment`, and so on) are ignored. Any other keyword is an error rather than being skipped, and a test runs both schemas through that check. We wrote this instead of adding Ajv because Ajv compiles schemas with `new Function`, which workerd does not allow, and the kernel must run the same check as the tests. It also means plugin-written `inputSchema`s are limited to the same subset, so the kernel can always enforce them. Plugin-written schemas also may not use `$ref` or `$defs`, so they cannot point at a missing definition or loop.
 
 | Code | Rule |
 |------|------|
@@ -196,13 +200,15 @@ The validator has no dependencies and uses no Node or Workers APIs beyond `TextE
 | `json.parse` | JSON files parse |
 | `schema.<keyword>` | JSON Schema failures, for example `schema.required`, `schema.enum`, `schema.additionalProperties` |
 | `manifest.contract-version` | `contractVersion` is not newer than the kernel |
-| `manifest.scope-missing` | `events.emits` needs `events.emit`, `events.subscribes` needs `events.subscribe`, `workflows` needs `workflows.run` |
+| `manifest.scope-missing` | `events.emits` needs `events.emit`, `events.subscribes` needs `events.subscribe`, `workflows` needs `workflows.run`, a core event needs its read scope |
+| `manifest.event-unknown` | A subscribed event under a core area is a known core event |
+| `manifest.name-reserved` | `name` is not a core area such as `crm` |
 | `manifest.http-hosts-required` | An http scope needs `http.allowedHosts` |
 | `manifest.http-without-scope` | `http` needs an http scope |
 | `manifest.credential-host` | Credential hosts are in `allowedHosts` |
 | `manifest.event-prefix` | Emitted events start with `<name>.` |
 | `manifest.duplicate-name` | Action, cron, workflow and event names are unique |
-| `manifest.plugin-schema` | `inputSchema` and `payloadSchema` use the supported subset; `inputSchema` is a closed object |
+| `manifest.plugin-schema` | `inputSchema` and `payloadSchema` use the supported subset without `$ref` or `$defs`; `inputSchema` is a closed object |
 | `manifest.cron-schedule` | Five numeric fields within range |
 | `manifest.workflow-call` | A `call` step names a command action |
 | `ui.contract-version` | Same as the manifest |
@@ -263,10 +269,13 @@ What differs, and why:
 3. `ui.json` gains `contractVersion` and a `pages` structure.
 4. `worker.ts` has a fixed shape: a default-exported object of handlers that imports types only. The kernel supplies the Durable Object class.
 5. Plugins cannot use npm packages in v0.1.
+6. The stubs that CLAUDE.md and the issue call `core.crm.*`, `core.notify` and so on are `ctx.env.CRM`, `ctx.env.NOTIFY` and so on in code (section 4).
 
 ## 12. Not verified
 
-- The kernel side does not exist yet: the loader that wraps `worker.ts` in a facet class, applies migrations and records them in `_os_migrations`, the per-scope stubs, the HTTP gateway, the approval queue and the MCP server. This contract defines what they must do. Only the compile step is tested here (in workerd, through the spike route).
+- The kernel side does not exist yet: the loader that wraps `worker.ts` in a facet class, applies migrations and records them in the supervisor, the per-scope stubs, the HTTP gateway, the approval queue and the MCP server. This contract defines what they must do. Only the compile step is tested here (in workerd, through the spike route).
 - The validator has not been run inside workerd. It uses no Node APIs, and its JSON imports use import attributes, which wrangler's bundler is expected to handle. That still needs checking when the kernel imports it.
 - Whether the kernel can pass a plain-object default export into a wrapper class through Worker Loader modules was not tried.
+- The validator does not check that the keys of `actions`, `events` and `crons` in `worker.ts` match the manifest. That needs the compiled module, so the loader will check it when it loads the plugin.
+- The two bundler and loader probes in section 2 were run once by hand. They are not part of `npm test`, because the bundler might try the npm registry and the tests must not need the internet.
 - The import lint is text-based. Unusual syntax (for example a regex literal that contains `//`) could hide or invent an import. The sandbox, not the lint, is the security boundary.

@@ -89,8 +89,11 @@ export type ApprovalItem =
 export interface ApprovalRequest {
   readonly title: string;
   readonly items: ApprovalItem[];
-  // Who should decide. Omitted: the workspace owner.
-  readonly approver?: { readonly userId: string } | { readonly contactId: string };
+  // Who should decide: a workspace user. Omitted: the workspace owner.
+  // Contacts (people outside the workspace) cannot be approvers in 0.1,
+  // because asking one means sending them plugin-written text without
+  // sign-off. A later minor version can add them behind an approval.
+  readonly approver?: { readonly userId: string };
   // For example "7 days". Omitted: 30 days.
   readonly expiresIn?: string;
 }
@@ -308,7 +311,7 @@ export interface HttpWrite {
 }
 
 // ---------------------------------------------------------------------------
-// Scopes to env. Kept in step with scopes.json by scripts/contract.test.ts.
+// Scopes to env. scripts/contract.test.ts checks this matches scopes.json.
 // ---------------------------------------------------------------------------
 
 export interface ScopeBindings {

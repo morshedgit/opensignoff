@@ -1,6 +1,14 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
   "contractVersion": "0.1",
+  "reservedNames": ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
+  "coreEvents": [
+    { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
+    { "type": "crm.contact.updated", "requires": "crm.contacts.read", "description": "A contact's details changed." },
+    { "type": "crm.timeline.appended", "requires": "crm.timeline.read", "description": "An entry was added to a contact's history." },
+    { "type": "crm.deal.created", "requires": "crm.deals.read", "description": "A deal or order was created." },
+    { "type": "crm.deal.updated", "requires": "crm.deals.read", "description": "A deal or order changed stage or amount." }
+  ],
   "scopes": [
     {
       "name": "crm.contacts.read",

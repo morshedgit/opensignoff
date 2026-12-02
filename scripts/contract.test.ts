@@ -156,6 +156,13 @@ describe("manifest.json schema", () => {
   test("bad sleep duration", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[0] = { sleep: "1 fortnight" })), "schema.oneOf", { path: "/workflows/0/steps/0" }));
   test("action without description (MCP needs it)", () => expectOnly(mutate((p) => delete p.manifest.actions[0].description), "schema.required", { path: "/actions/0" }));
   test("action kind outside query/command", () => expectOnly(mutate((p) => (p.manifest.actions[0].kind = "mutation")), "schema.enum", { path: "/actions/0/kind" }));
+  test("extra field named after an inherited object property", () =>
+    expectOnly(mutate((p) => (p.manifest.constructor = {})), "schema.additionalProperties", { path: "/constructor" }));
+  test("extra __proto__ field", () => {
+    const files = example();
+    files["manifest.json"] = files["manifest.json"].replace("{", '{"__proto__": {"requiresApproval": false},');
+    expectOnly(files, "schema.additionalProperties", { path: "/__proto__" });
+  });
 });
 
 describe("manifest.json cross-field rules", () => {
@@ -185,6 +192,43 @@ describe("manifest.json cross-field rules", () => {
   test("duplicate action name", () => expectOnly(mutate((p) => p.manifest.actions.push({ ...p.manifest.actions[1] })), "manifest.duplicate-name", { path: "/actions/6/name" }));
   test("inputSchema with an unsupported keyword", () =>
     expectOnly(mutate((p) => (p.manifest.actions[0].inputSchema.properties.email.format = "email")), "manifest.plugin-schema", { path: "/actions/0/inputSchema" }));
+  test("inputSchema with $ref (could point nowhere or loop)", () =>
+    expectOnly(mutate((p) => (p.manifest.actions[1].inputSchema.properties.limit = { $ref: "#/$defs/missing" })), "manifest.plugin-schema", { path: "/actions/1/inputSchema" }));
+  test("inputSchema with $defs", () =>
+    expectOnly(mutate((p) => (p.manifest.actions[1].inputSchema.$defs = { n: { type: "integer" } })), "manifest.plugin-schema", { path: "/actions/1/inputSchema" }));
+  test("subscribing to a core CRM event needs the matching read scope", () => {
+    const sub = (p: Parts) => {
+      p.manifest.scopes.push("events.subscribe");
+      p.manifest.events.subscribes = ["crm.deal.updated"];
+    };
+    expectOnly(mutate(sub), "manifest.scope-missing", { path: "/events/subscribes/0" });
+    assert.deepEqual(validateBundle(mutate((p) => (sub(p), p.manifest.scopes.push("crm.deals.read")))).errors, []);
+  });
+  test("subscribing to an unknown core event", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.scopes.push("events.subscribe");
+        p.manifest.events.subscribes = ["crm.contact.deleted"];
+      }),
+      "manifest.event-unknown",
+      { path: "/events/subscribes/0" },
+    ));
+  test("subscribing to another plugin's event needs only events.subscribe", () => {
+    const files = mutate((p) => {
+      p.manifest.scopes.push("events.subscribe");
+      p.manifest.events.subscribes = ["booking.confirmed"];
+    });
+    assert.deepEqual(validateBundle(files).errors, []);
+  });
+  test("plugin name reserved for the kernel", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.name = "crm";
+        p.manifest.events.emits[0].type = "crm.checked_in";
+      }),
+      "manifest.name-reserved",
+      { path: "/name" },
+    ));
   test("inputSchema whose root is not an object", () =>
     expectOnly(mutate((p) => (p.manifest.actions[1].inputSchema = { type: "array", additionalProperties: false })), "manifest.plugin-schema", { path: "/actions/1/inputSchema/type" }));
   test("inputSchema that allows extra properties", () =>
@@ -217,6 +261,12 @@ describe("ui.json", () => {
   test("Form lacks a field the action requires", () =>
     expectOnly(mutate((p) => p.ui.pages[0].components[1].fields.splice(4, 1)), "ui.form-field-missing", { path: "/pages/0/components/1/fields" }));
   test("select field without options", () => expectOnly(mutate((p) => delete p.ui.pages[0].components[1].fields[3].options), "ui.form-options", { path: "/pages/0/components/1/fields/3" }));
+  test("options on a field that is not a select", () =>
+    expectOnly(mutate((p) => (p.ui.pages[0].components[1].fields[0].options = [{ value: "a", label: "A" }])), "ui.form-options", { path: "/pages/0/components/1/fields/0/options" }));
+  test("Form field named after an inherited object property", () =>
+    expectOnly(mutate((p) => p.ui.pages[0].components[1].fields.push({ name: "constructor", label: "C", input: "text" })), "ui.form-field-unknown", {
+      path: "/pages/0/components/1/fields/5/name",
+    }));
   test("ApprovalCard without any scope that creates approvals", () =>
     expectOnly(
       mutate((p) => {
@@ -255,6 +305,13 @@ describe("worker.ts imports", () => {
     ["dynamic import", 'const m = await import("lodash");', "worker.dynamic-import"],
     ["dynamic import of a computed name", "const name = 'lo' + 'dash'; const m = import(name);", "worker.dynamic-import"],
     ["require", 'const fs = require("fs");', "worker.require"],
+    ["import with no spaces", 'import{chunk}from"lodash";', "worker.import"],
+    ["namespace import with no spaces", 'import*as _ from"lodash";', "worker.import"],
+    ["re-export with no spaces", 'export*from"lodash";', "worker.import"],
+    ["named re-export", 'export { chunk } from "lodash";', "worker.import"],
+    ["type-only import from a package", 'import type { Chunk } from "lodash";', "worker.import"],
+    ["type-only import with no spaces from a package", 'import type{Chunk}from"lodash";', "worker.import"],
+    ["second import on the same line", 'import type { Plugin as P2 } from "@opensignoff/contract/v0";import x from "lodash";', "worker.import"],
   ];
   for (const [name, code, expected] of cases) {
     test(name, () => expectOnly(mutate((p) => worker(p, code)), expected, { file: "worker.ts", path: "line 1" }));
@@ -284,6 +341,35 @@ describe("upgrades", () => {
     assert.deepEqual(report.addedHosts, ["api.example.com"]);
     assert.deepEqual(report.addedMigrations, ["migrations/0003_shade_brand.sql"]);
     assert.equal(report.needsConsent, true);
+  });
+
+  test("new event subscriptions and credentials need consent too", () => {
+    const report = validateUpgrade(
+      example(),
+      next((p) => {
+        p.manifest.scopes.push("events.subscribe", "http.read");
+        p.manifest.events.subscribes = ["booking.confirmed"];
+        p.manifest.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "booking", description: "Booking API key", hosts: ["api.example.com"] }] };
+      }),
+    );
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.addedSubscriptions, ["booking.confirmed"]);
+    assert.deepEqual(report.addedCredentials, ["booking"]);
+    assert.equal(report.needsConsent, true);
+    const installed = mutate((p) => {
+      p.manifest.scopes.push("events.subscribe");
+      p.manifest.events.subscribes = ["booking.confirmed"];
+    });
+    const onlyNewSubscription = validateUpgrade(
+      installed,
+      next((p) => {
+        p.manifest.scopes.push("events.subscribe");
+        p.manifest.events.subscribes = ["booking.confirmed", "booking.cancelled"];
+      }),
+    );
+    assert.deepEqual(onlyNewSubscription.addedScopes, []);
+    assert.deepEqual(onlyNewSubscription.addedSubscriptions, ["booking.cancelled"]);
+    assert.equal(onlyNewSubscription.needsConsent, true);
   });
 
   test("an upgrade with the same scopes needs no new consent; CRLF is not a change", () => {
@@ -341,6 +427,38 @@ describe("contract files stay consistent", () => {
     assert.deepEqual(validateSchema({ type: "string", maxLength: 2 }, "\u{1F485}\u{1F485}"), [], "length counts code points");
   });
 
+  test("each supported keyword has a failing case", () => {
+    const cases: [string, object, unknown][] = [
+      ["type", { type: "string" }, 1],
+      ["enum", { enum: ["a", "b"] }, "c"],
+      ["const", { const: "Form" }, "Kanban"],
+      ["minLength", { minLength: 2 }, "a"],
+      ["maxLength", { maxLength: 1 }, "ab"],
+      ["pattern", { pattern: "^[a-z]+$" }, "A"],
+      ["minimum", { minimum: 1 }, 0],
+      ["maximum", { maximum: 1 }, 2],
+      ["minItems", { minItems: 1 }, []],
+      ["maxItems", { maxItems: 1 }, [1, 2]],
+      ["uniqueItems", { uniqueItems: true }, [{ a: 1 }, { a: 1 }]],
+      ["required", { required: ["a"] }, {}],
+      ["required", { required: ["toString"] }, {}],
+      ["additionalProperties", { properties: {}, additionalProperties: false }, { hasOwnProperty: 1 }],
+      ["minProperties", { minProperties: 1 }, {}],
+      ["maxProperties", { maxProperties: 1 }, { a: 1, b: 2 }],
+      ["oneOf", { oneOf: [{ type: "string" }, { type: "integer" }] }, true],
+      ["oneOf", { oneOf: [{ type: "number" }, { type: "integer" }] }, 1],
+      ["false", { properties: { a: false } }, { a: 1 }],
+    ];
+    for (const [keyword, schema, value] of cases) {
+      assert.deepEqual(validateSchema(schema, value).map((e) => e.keyword), [keyword], `${keyword} ${JSON.stringify(schema)}`);
+    }
+    // $ref resolves through $defs, and a missing target is reported up front.
+    const withRef = { $defs: { n: { type: "integer" } }, properties: { a: { $ref: "#/$defs/n" } } };
+    assert.deepEqual(validateSchema(withRef, { a: "x" }).map((e) => e.keyword), ["type"]);
+    assert.deepEqual(unsupportedKeywords({ properties: { a: { $ref: "#/$defs/nope" } } }), ["#/$defs/nope: unresolved reference"]);
+    assert.deepEqual(unsupportedKeywords({ $defs: { n: {} } }, { allowRefs: false }), ['/$defs: unsupported keyword "$defs"']);
+  });
+
   test("manifest scope enum matches scopes.json", () => {
     assert.deepEqual(manifestSchema.properties.scopes.items.enum, SCOPES.map((s) => s.name));
   });
@@ -368,7 +486,7 @@ describe("contract files stay consistent", () => {
     }
   });
 
-  test("docs/contract.md shows each scope's consent text word for word", () => {
+  test("docs/contract.md shows each scope's consent text exactly", () => {
     for (const s of SCOPES) {
       assert.ok(doc.includes(`\`${s.name}\``), `doc names ${s.name}`);
       assert.ok(doc.includes(s.consent), `doc has the consent text of ${s.name}`);

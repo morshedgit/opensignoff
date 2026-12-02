@@ -1,6 +1,6 @@
 // A small JSON Schema (draft 2020-12) interpreter for the keyword subset the
-// contract uses. It exists so the .json schema files stay the single source of
-// truth and the same code runs in Node (tests, CLI) and in workerd (the kernel),
+// contract uses. It exists so the .json schema files are the only definition
+// of each format and the same code runs in Node (tests, CLI) and in workerd (the kernel),
 // where code-generating validators such as Ajv cannot run because `new
 // Function` is blocked. Any keyword outside the subset is an error, never
 // silently ignored: see `unsupportedKeywords`.
@@ -65,7 +65,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => deepEqual(x, b[i]));
   if (isObject(a) && isObject(b)) {
     const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => k in b && deepEqual(a[k], b[k]));
+    return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k]));
   }
   return false;
 }
@@ -73,14 +73,35 @@ function deepEqual(a: unknown, b: unknown): boolean {
 // Lists every place in a schema that uses a keyword the interpreter does not
 // support, or uses a supported keyword with a value of the wrong shape.
 // Returns JSON Pointers into the schema. Empty means the schema is usable.
-export function unsupportedKeywords(schema: unknown, at = ""): string[] {
+// With allowRefs false (schemas written by plugins), $ref and $defs are
+// rejected too, so a plugin schema cannot point at a missing definition or
+// loop through one. With refs allowed, every $ref must resolve.
+export function unsupportedKeywords(schema: unknown, options: { allowRefs?: boolean } = {}): string[] {
+  const allowRefs = options.allowRefs ?? true;
+  const out = scan(schema, "", allowRefs);
+  if (allowRefs && isObject(schema)) {
+    const defs = isObject(schema.$defs) ? schema.$defs : {};
+    for (const ref of collectRefs(schema)) {
+      if (!Object.hasOwn(defs, ref.slice("#/$defs/".length))) out.push(`${ref}: unresolved reference`);
+    }
+  }
+  return out;
+}
+
+function collectRefs(node: unknown): string[] {
+  if (Array.isArray(node)) return node.flatMap(collectRefs);
+  if (!isObject(node)) return [];
+  return Object.entries(node).flatMap(([k, v]) => (k === "$ref" && typeof v === "string" && v.startsWith("#/$defs/") ? [v] : collectRefs(v)));
+}
+
+function scan(schema: unknown, at: string, allowRefs: boolean): string[] {
   if (typeof schema === "boolean") return [];
   if (!isObject(schema)) return [`${at || "/"}: schema must be an object or boolean`];
   const out: string[] = [];
   for (const [key, value] of Object.entries(schema)) {
     const here = pointer(at, key);
     if (ANNOTATIONS.has(key)) continue;
-    if (!SUPPORTED_KEYWORDS.has(key)) {
+    if (!SUPPORTED_KEYWORDS.has(key) || (!allowRefs && (key === "$ref" || key === "$defs"))) {
       out.push(`${here}: unsupported keyword "${key}"`);
       continue;
     }
@@ -88,15 +109,15 @@ export function unsupportedKeywords(schema: unknown, at = ""): string[] {
       case "$defs":
       case "properties":
         if (!isObject(value)) out.push(`${here}: must be an object`);
-        else for (const [k, sub] of Object.entries(value)) out.push(...unsupportedKeywords(sub, pointer(here, k)));
+        else for (const [k, sub] of Object.entries(value)) out.push(...scan(sub, pointer(here, k), allowRefs));
         break;
       case "items":
       case "additionalProperties":
-        out.push(...unsupportedKeywords(value, here));
+        out.push(...scan(value, here, allowRefs));
         break;
       case "oneOf":
         if (!Array.isArray(value) || value.length === 0) out.push(`${here}: must be a non-empty array`);
-        else value.forEach((sub, i) => out.push(...unsupportedKeywords(sub, pointer(here, i))));
+        else value.forEach((sub, i) => out.push(...scan(sub, pointer(here, i), allowRefs)));
         break;
       case "$ref":
         if (typeof value !== "string" || !/^#\/\$defs\/[A-Za-z0-9_-]+$/.test(value)) out.push(`${here}: only local "#/$defs/<name>" references are supported`);
@@ -143,7 +164,7 @@ export function validateSchema(schema: JsonSchema, instance: unknown, root: Json
 function resolve(ref: string, root: JsonSchema): JsonSchema {
   const name = ref.slice("#/$defs/".length);
   const defs = isObject(root) && isObject(root.$defs) ? root.$defs : {};
-  const target = defs[name];
+  const target = Object.hasOwn(defs, name) ? defs[name] : undefined;
   if (target === undefined) throw new Error(`unresolved $ref ${ref}`);
   return target as JsonSchema;
 }
@@ -164,7 +185,7 @@ function check(schema: JsonSchema, v: unknown, path: string, root: JsonSchema, e
     return;
   }
   if (Array.isArray(s.enum) && !s.enum.some((e) => deepEqual(e, v))) fail("enum", `must be one of ${s.enum.map((e) => JSON.stringify(e)).join(", ")}`);
-  if ("const" in s && !deepEqual(s.const, v)) fail("const", `must be ${JSON.stringify(s.const)}`);
+  if (Object.hasOwn(s, "const") && !deepEqual(s.const, v)) fail("const", `must be ${JSON.stringify(s.const)}`);
 
   if (typeof v === "string") {
     const length = [...v].length;
@@ -194,11 +215,11 @@ function check(schema: JsonSchema, v: unknown, path: string, root: JsonSchema, e
     if (typeof s.minProperties === "number" && keys.length < s.minProperties) fail("minProperties", `must have at least ${s.minProperties} properties`);
     if (typeof s.maxProperties === "number" && keys.length > s.maxProperties) fail("maxProperties", `must have at most ${s.maxProperties} properties`);
     if (Array.isArray(s.required)) {
-      for (const k of s.required as string[]) if (!(k in v)) fail("required", `missing required property "${k}"`);
+      for (const k of s.required as string[]) if (!Object.hasOwn(v, k)) fail("required", `missing required property "${k}"`);
     }
     const props = isObject(s.properties) ? s.properties : {};
     for (const k of keys) {
-      if (k in props) check(props[k] as JsonSchema, v[k], pointer(path, k), root, errors);
+      if (Object.hasOwn(props, k)) check(props[k] as JsonSchema, v[k], pointer(path, k), root, errors);
       else if (s.additionalProperties !== undefined) {
         if (s.additionalProperties === false) fail("additionalProperties", `property "${k}" is not allowed`, pointer(path, k));
         else check(s.additionalProperties as JsonSchema, v[k], pointer(path, k), root, errors);

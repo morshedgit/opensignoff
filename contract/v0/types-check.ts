@@ -20,6 +20,11 @@ declare const gated: PluginEnv<"notify.contact" | "http.write" | "http.read">;
 export const ticket: Promise<ApprovalTicket> = gated.NOTIFY.contact({ contactId: "c1", channel: "email", body: "b" });
 export const sent: Promise<ApprovalTicket> = gated.HTTP.send({ url: "https://api.example.com/x", method: "POST", purpose: "p" });
 
+declare const asker: PluginEnv<"approvals.request">;
+asker.APPROVALS.request({ title: "Designs", items: [], approver: { userId: "u1" } });
+// @ts-expect-error an outside contact cannot be the approver (that would message them without sign-off)
+asker.APPROVALS.request({ title: "Designs", items: [], approver: { contactId: "c1" } });
+
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs
 none.CRM;

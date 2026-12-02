@@ -47,6 +47,12 @@ export type Scope = {
 export const SCOPES: readonly Scope[] = scopeList.scopes as Scope[];
 const SCOPE_BY_NAME = new Map(SCOPES.map((s) => [s.name, s]));
 
+// Events the kernel emits. Subscribing to one needs the read scope for the
+// data it carries, so events are not a way around crm.*.read.
+export const CORE_EVENTS: readonly { type: string; requires: string; description: string }[] = scopeList.coreEvents;
+// Plugin names that would let a plugin's events look like the kernel's.
+export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
+
 // Minimal manifest shape for the cross-field rules; the JSON Schema is the
 // full definition.
 type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown> };
@@ -200,6 +206,14 @@ function checkManifest(m: Manifest, add: Add): void {
   }
   if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
   if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
+  (m.events?.subscribes ?? []).forEach((type, i) => {
+    const area = type.split(".")[0];
+    if (!RESERVED_NAMES.includes(area)) return; // another plugin's event
+    const core = CORE_EVENTS.find((e) => e.type === type);
+    if (!core) add("manifest.event-unknown", F, `/events/subscribes/${i}`, `"${type}" is not a core event; core events are ${CORE_EVENTS.map((e) => e.type).join(", ")}`);
+    else needScope(core.requires, `/events/subscribes/${i}`, `subscribing to ${type}`);
+  });
+  if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
   if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
 
   // Names are unique within their list.
@@ -240,7 +254,7 @@ function checkManifest(m: Manifest, add: Add): void {
 
 function checkPluginSchema(schema: Record<string, unknown>, path: string, add: Add, isInput = false): void {
   const F = "manifest.json";
-  for (const problem of unsupportedKeywords(schema)) add("manifest.plugin-schema", F, path, problem);
+  for (const problem of unsupportedKeywords(schema, { allowRefs: false })) add("manifest.plugin-schema", F, path, problem);
   if (isInput) {
     if (schema.type !== "object") add("manifest.plugin-schema", F, `${path}/type`, 'an action inputSchema has root "type": "object"');
     if (schema.additionalProperties !== false) add("manifest.plugin-schema", F, `${path}/additionalProperties`, 'an action inputSchema sets "additionalProperties": false');
@@ -349,7 +363,7 @@ function checkFormFields(form: Record<string, unknown>, action: Action | undefin
   const required = (action.inputSchema.required ?? []) as string[];
   const names = new Set(fields.map((f) => f.name));
   fields.forEach((f, i) => {
-    if (!(f.name in props)) add("ui.form-field-unknown", F, `${at}/fields/${i}/name`, `"${f.name}" is not a property of ${action.name}'s inputSchema`);
+    if (!Object.hasOwn(props, f.name)) add("ui.form-field-unknown", F, `${at}/fields/${i}/name`, `"${f.name}" is not a property of ${action.name}'s inputSchema`);
   });
   for (const r of required) {
     if (!names.has(r)) add("ui.form-field-missing", F, `${at}/fields`, `${action.name} requires "${r}" but the form has no field for it`);
@@ -360,11 +374,11 @@ function checkFormFields(form: Record<string, unknown>, action: Action | undefin
 // Migrations
 // ---------------------------------------------------------------------------
 
-// Tables the loader or the platform own inside the facet database.
+// Names the platform owns (_cf_, sqlite_) or keeps for the kernel (_os_).
 const RESERVED_SQL_NAME = /\b(_os_[a-z0-9_]*|_cf_[a-z0-9_]*|sqlite_[a-z0-9_]*)\b/i;
 // The loader runs each migration in its own transaction and records it in
-// _os_migrations; these statements would break that or reach outside the
-// facet's own database.
+// the supervisor's database (out of the plugin's reach); these statements
+// would break that transaction or reach outside the facet's own database.
 const FORBIDDEN_SQL = /^\s*(ATTACH|DETACH|PRAGMA|VACUUM|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
 
 export function migrationFiles(files: Bundle): string[] {
@@ -408,7 +422,9 @@ function checkWorker(source: string, add: Add): void {
   const code = stripJsComments(source);
   const lineOf = (index: number) => `line ${code.slice(0, index).split("\n").length}`;
 
-  const staticImport = /(?:^|[\s;{}])(import|export)\s+(type\s+)?([\w*{}\s,$]*?)\s*from\s*(["'])([^"'\n]*)\4/g;
+  // Whitespace after the keyword is optional: import{x}from"y" and
+  // export*from"y" are valid JavaScript.
+  const staticImport = /(?:^|[^\w$.])(import|export)\b\s*(type\b\s*)?([\w*{}\s,$]*?)\s*from\s*(["'])([^"'\n]*)\4/g;
   for (const m of code.matchAll(staticImport)) {
     const [, keyword, typeKeyword, clause, , specifier] = m;
     const at = lineOf(m.index! + m[0].indexOf(keyword));
@@ -418,7 +434,7 @@ function checkWorker(source: string, add: Add): void {
       add("worker.value-import", F, at, `${keyword} from "${CONTRACT_TYPES_MODULE}" must be type-only: write "${keyword} type { ... }"`);
     }
   }
-  for (const m of code.matchAll(/(?:^|[\s;{}])import\s*(["'])([^"'\n]*)\1/g)) {
+  for (const m of code.matchAll(/(?:^|[^\w$.])import\s*(["'])([^"'\n]*)\1/g)) {
     add("worker.import", F, lineOf(m.index!), importMessage(m[2]));
   }
   for (const m of code.matchAll(/\bimport\s*\(/g)) add("worker.dynamic-import", F, lineOf(m.index!), "dynamic import() is not allowed");
@@ -487,6 +503,10 @@ export type UpgradeReport = BundleReport & {
   addedScopes: string[];
   removedScopes: string[];
   addedHosts: string[];
+  // Credential names the owner has not connected yet.
+  addedCredentials: string[];
+  // Event types the plugin newly receives.
+  addedSubscriptions: string[];
   addedMigrations: string[];
   needsConsent: boolean;
 };
@@ -501,7 +521,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldMigrations = migrationFiles(installed);
   const newMigrations = migrationFiles(next);
   for (const file of oldMigrations) {
-    if (!(file in next)) add("upgrade.migration-removed", file, "", "applied migrations cannot be removed; add a new migration that undoes the change");
+    if (!Object.hasOwn(next, file)) add("upgrade.migration-removed", file, "", "applied migrations cannot be removed; add a new migration that undoes the change");
     else if (normalizeText(installed[file]) !== normalizeText(next[file])) add("upgrade.migration-changed", file, "", "applied migrations cannot be edited; add a new migration instead");
   }
 
@@ -515,6 +535,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldHosts = new Set(before?.http?.allowedHosts ?? []);
   const addedScopes = newScopes.filter((s) => !oldScopes.has(s));
   const addedHosts = (after?.http?.allowedHosts ?? []).filter((h) => !oldHosts.has(h));
+  const oldCredentials = new Set((before?.http?.credentials ?? []).map((c) => c.name));
+  const addedCredentials = (after?.http?.credentials ?? []).map((c) => c.name).filter((n) => !oldCredentials.has(n));
+  const oldSubscriptions = new Set(before?.events?.subscribes ?? []);
+  const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
   return {
     ok: errors.length === 0,
     errors,
@@ -522,8 +546,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     addedScopes,
     removedScopes: [...oldScopes].filter((s) => !newScopes.includes(s)).sort(),
     addedHosts,
+    addedCredentials,
+    addedSubscriptions,
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
-    needsConsent: addedScopes.length > 0 || addedHosts.length > 0,
+    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + addedSubscriptions.length > 0,
   };
 }
 
