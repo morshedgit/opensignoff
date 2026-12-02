@@ -21,6 +21,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { validateSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
+import { payloadDigest } from "../../src/shell/digest.ts";
 
 const EXAMPLES = new URL("../../contract/v0/examples/", import.meta.url);
 
@@ -54,6 +55,8 @@ export type FakeKernel = {
   readonly sent: { approvalId: string; payload: unknown }[];
   readonly workflows: { name: string; input: unknown; key?: string }[];
   readonly events: { type: string; payload: unknown }[];
+  // The stored approvals, so a test can change one after it was shown.
+  readonly approvals: { approvalId: string; payload: Record<string, unknown> }[];
 };
 
 export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date } = {}): Promise<FakeKernel> {
@@ -224,11 +227,15 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date 
       const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]));
       if (!a) return error(404, "approval.unknown", "No such approval.");
       if (a.state !== "pending") return error(409, "approval.decided", "This approval was already decided.");
-      const body = (await request.json().catch(() => null)) as { decision?: unknown; comment?: unknown } | null;
+      const body = (await request.json().catch(() => null)) as { decision?: unknown; comment?: unknown; shownDigest?: unknown } | null;
       const decision = body?.decision;
       const comment = typeof body?.comment === "string" ? body.comment : undefined;
       if (decision !== "approve" && decision !== "reject" && decision !== "request_changes") return error(400, "decision.invalid", "decision must be approve, reject or request_changes.");
       if (decision === "request_changes" && !comment?.trim()) return error(400, "comment.required", "Say what should change.");
+      // The decision must be about the payload the approver saw.
+      const shown = body?.shownDigest;
+      if (decision === "approve" && typeof shown !== "string") return error(400, "digest.required", "Send shownDigest with an approval.");
+      if (typeof shown === "string" && shown !== (await payloadDigest(a.payload))) return error(409, "approval.changed", "This approval changed after it was shown. Reload and review it again.");
       a.state = decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "changes_requested";
       a.decidedAt = iso();
       a.decidedBy = { userId: "owner" };
@@ -254,6 +261,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date 
     sent,
     workflows,
     events,
+    approvals,
   };
 }
 

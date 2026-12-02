@@ -64,7 +64,9 @@ export interface KernelClient {
   // Query and command actions alike. Resolves with the action's result.
   runAction(plugin: string, action: string, input: Record<string, unknown>): Promise<unknown>;
   listApprovals(filter?: ApprovalFilter): Promise<ShellApproval[]>;
-  decide(approvalId: string, decision: Decision, comment?: string): Promise<ShellApproval>;
+  // `shownDigest` is payloadDigest() of the payload the approver saw
+  // (src/shell/digest.ts); the kernel refuses the decision if it differs.
+  decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
 }
 
 export type Issue = { readonly path: string; readonly message: string };
@@ -133,8 +135,10 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       const qs = q.toString();
       return (await call<{ approvals: ShellApproval[] }>("GET", `/approvals${qs ? "?" + qs : ""}`)).approvals;
     },
-    async decide(approvalId, decision, comment) {
-      const body = comment === undefined || comment === "" ? { decision } : { decision, comment };
+    async decide(approvalId, decision, comment, shownDigest) {
+      const body: Record<string, string> = { decision };
+      if (comment !== undefined && comment !== "") body.comment = comment;
+      if (shownDigest !== undefined) body.shownDigest = shownDigest;
       return (await call<{ approval: ShellApproval }>("POST", `/approvals/${seg(approvalId)}/decision`, body)).approval;
     },
   };

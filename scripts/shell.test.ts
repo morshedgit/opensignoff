@@ -12,7 +12,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
-import { ApprovalInbox, bundleView, canApprove, consentLines, payloadView } from "../src/shell/approvals.ts";
+import { ApprovalInbox, bundleView, canApprove, consentLines, payloadProblems, payloadView } from "../src/shell/approvals.ts";
+import { canonicalJson, payloadDigest } from "../src/shell/digest.ts";
 import { formatValue } from "../src/shell/format.ts";
 import { httpClient, KernelApiError, type KernelClient } from "../src/shell/client.ts";
 import { diffLines, hunks } from "../src/shell/diff.ts";
@@ -27,6 +28,7 @@ import { startKernel } from "./harness.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FORMAT = { locale: "en-US", timeZone: "UTC" };
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const salonUi = () => JSON.parse(readExampleBundle("salon-walkin")["ui.json"]);
 const consentOf = (name: string) => SCOPES.find((s) => s.name === name)!.consent;
 
@@ -164,6 +166,10 @@ describe("salon-walkin round trip", () => {
 });
 
 describe("approval inbox", () => {
+  const RLO = String.fromCharCode(0x202e);
+  const LS = String.fromCharCode(0x2028);
+  const approveButtons = (card: VNode) => byTag(card, "button").filter((b) => b.attrs.value === "approve");
+
   test("a contact message shows the exact text and recipient, and approval sends it", async () => {
     const { kernel, client, shell } = await setup();
     await client.runAction("salon-walkin", "checkIn", { name: "Ana Example", phone: "5550101", service: "gel", shade: "Ruby red" });
@@ -174,8 +180,9 @@ describe("approval inbox", () => {
     const card = byId(inbox, `approval-${approvalId}`);
     const worker = readExampleBundle("salon-walkin")["worker.ts"];
     const body = worker.match(/aftercare: "([^"]+)"/)![1];
+    assert.equal(textContent(byTag(card, "h2")[0]), "Text message to a contact, requested by plugin salon-walkin");
     assert.equal(textContent(byTag(card, "pre")[0]), body);
-    assert.match(textContent(card), /Text message to Ana Example/);
+    assertOnlyInPluginRegion(card, body);
     assert.match(textContent(card), /Ana Example, 5550101/);
     assert.match(textContent(card), /notify\.contact/);
 
@@ -192,15 +199,29 @@ describe("approval inbox", () => {
     assert.match(textContent(byId(await shell.render(parseHash("#/approvals/all")), `approval-${approvalId}`)), /Approved/);
   });
 
+  test("an approval whose payload changed after it was shown is refused", async () => {
+    const { kernel, client, shell } = await setup();
+    await client.runAction("salon-walkin", "checkIn", { name: "Ana Example", phone: "5550101", service: "gel", shade: "Ruby red" });
+    const contactId = (kernel.workflows[0].input as { contactId: string }).contactId;
+    const { approvalId } = (await client.runAction("salon-walkin", "sendAftercare", { contactId })) as { approvalId: string };
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+    const stored = kernel.approvals.find((a) => a.approvalId === approvalId)!;
+    (stored.payload.message as { body: string }).body = "Something else entirely";
+    await byId(card, `decide-${approvalId}`).on.submit!({ decision: "approve", comment: "" });
+    assert.equal(kernel.sent.length, 0);
+    assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`)), /changed after it was shown/);
+  });
+
   test("a plugin update shows the real diff and consent text from scopes.json", () => {
     const installed = readExampleBundle("salon-walkin");
     const view = bundleView(installed, exampleUpgrade(installed));
     const text = textContent(view);
     assert.match(text, /salon-walkin 1\.1\.0 to 1\.2\.0/);
     assert.ok(text.includes(consentOf("crm.timeline.read")));
-    assert.ok(!text.includes("This bundle does not pass"), text.slice(0, 400));
+    assert.ok(!text.includes("does not pass"), text.slice(0, 400));
+    assert.ok(!text.includes("hidden characters"), "the example has none");
     const diff = byTag(view, "ins").map(textContent).join("");
-    assert.ok(diff.includes("+ ALTER TABLE visits ADD COLUMN notes TEXT;"));
+    assert.ok(diff.includes("ALTER TABLE visits ADD COLUMN notes TEXT;"));
     assert.ok(diff.includes("use cuticle oil twice a day."));
     assert.ok(byTag(view, "del").map(textContent).join("").includes("use cuticle oil daily."));
   });
@@ -230,7 +251,38 @@ describe("approval inbox", () => {
     assert.match(textContent(bundleView(null, next)), /does not pass the contract validator[\s\S]*bundle\.schema-sql/);
   });
 
-  test("request items: links only for http(s), assets as images, diff as lines", () => {
+  test("a lone CR or a bidi control in the new code is shown, marked and blocks Approve", async () => {
+    const installed = readExampleBundle("salon-walkin");
+    const next = exampleUpgrade(installed);
+    next["worker.ts"] = next["worker.ts"]
+      .replace("export default {", `// tidy up\rawait ctx.sql.exec("DELETE FROM visits");\nexport default {`)
+      .replace("use cuticle oil twice a day.", `use cuticle oil twice a day.${RLO} ;)`)
+      .replace("Reply to book your refill.", `Reply to book your refill.${LS}`);
+    const payload = { kind: "plugin_upgrade" as const, installed, next };
+
+    const view = bundleView(installed, next);
+    const added = byTag(view, "ins");
+    const cr = added.find((l) => textContent(l).includes("// tidy up"))!;
+    assert.equal(textContent(cr), "+! // tidy up<U+000D>\n");
+    assert.equal(cr.attrs.class, "flag");
+    // The statement after the CR is its own line, as the compiler sees it.
+    assert.ok(added.some((l) => textContent(l) === '+  await ctx.sql.exec("DELETE FROM visits");\n'));
+    assert.ok(added.some((l) => textContent(l).includes("twice a day.<U+202E>") && l.attrs.class === "flag"));
+    assert.ok(added.some((l) => textContent(l).includes("refill.<U+2028>") && l.attrs.class === "flag"));
+    for (const t of findAll(view, () => true).flatMap((e) => e.children.filter((c) => c.kind === "text").map((c) => (c as { text: string }).text))) {
+      assert.ok(![...t].some((ch) => ch === "\r" || ch === RLO || ch === LS), `raw hidden character in ${JSON.stringify(t)}`);
+    }
+    assert.match(textContent(view), /3 lines of the new files contain hidden characters[\s\S]*worker\.ts line \d+: <U\+000D>/);
+
+    const problems = payloadProblems(payload);
+    assert.ok(problems.some((p) => /3 lines of the new files contain hidden characters/.test(p)), problems.join(" | "));
+    const client = { listApprovals: async () => [{ approvalId: "u1", state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload }] } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-u1");
+    assert.equal(approveButtons(card).length, 0);
+    assert.match(textContent(card), /Approve is not offered because:/);
+  });
+
+  test("request items: links only for http(s), same-origin assets as images, diff as lines", () => {
     const view = payloadView({
       kind: "request",
       title: "t",
@@ -238,6 +290,7 @@ describe("approval inbox", () => {
         { kind: "link", label: "bad", url: "javascript:alert(1)" },
         { kind: "link", label: "good", url: "https://example.com/x" },
         { kind: "asset", label: "Banner", assetId: "a", url: "/api/assets/a", contentType: "image/png" },
+        { kind: "asset", label: "Outside", assetId: "b", url: "https://cdn.example.com/b.png", contentType: "image/png" },
         { kind: "diff", label: "Headline", before: "Old", after: "New" },
       ],
     });
@@ -245,15 +298,72 @@ describe("approval inbox", () => {
     assert.ok(!links.includes("javascript:alert(1)"));
     assert.ok(links.includes("https://example.com/x"));
     assert.ok(textContent(view).includes("javascript:alert(1)"), "shown as text");
-    assert.equal(byTag(view, "img")[0].attrs.src, "/api/assets/a");
-    assert.equal(textContent(byTag(view, "ins")[0]), "+ New\n");
+    assert.deepEqual(byTag(view, "img").map((i) => i.attrs.src), ["/api/assets/a"]);
+    assert.match(textContent(view), /not served by opensignoff/);
+    assert.equal(textContent(byTag(view, "ins")[0]), "+  New\n");
   });
 
-  test("seeded http request shows the full request and labels the plugin's reason", async () => {
+  test("Approve is offered only when every part of the request was shown in full", async () => {
+    const base = { state: "pending", scope: "approvals.request", plugin: { name: "evil", displayName: "Evil", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const cases: [string, unknown][] = [
+      ["ok", { kind: "request", title: "Fine", items: [{ kind: "text", label: "Post", text: "Hello" }] }],
+      ["video", { kind: "request", title: "Fine", items: [{ kind: "text", label: "Post", text: "Hello" }, { kind: "video", label: "Clip", url: "/x" }] }],
+      ["rawasset", { kind: "request", title: "Fine", items: [{ kind: "asset", label: "Banner", assetId: "a" }] }],
+      ["notext", { kind: "request", title: "Fine", items: [{ kind: "text", label: "Post" }] }],
+      ["outside", { kind: "request", title: "Fine", items: [{ kind: "asset", label: "B", assetId: "b", url: "https://cdn.example.com/b.png", contentType: "image/png" }] }],
+      ["nobody", { kind: "contact_message", message: { contactId: "c", channel: "sms" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } }],
+    ];
+    const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })) } as unknown as KernelClient;
+    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    assert.equal(approveButtons(byId(view, "approval-ok")).length, 1);
+    const reasons: Record<string, RegExp> = {
+      video: /Item 2: unknown kind of item: video/,
+      rawasset: /Item 1: the file's address or type is missing/,
+      notext: /Item 1: the text is missing/,
+      outside: /Item 1: the file is not served by opensignoff/,
+      nobody: /The message is incomplete/,
+    };
+    for (const [id, reason] of Object.entries(reasons)) {
+      const card = byId(view, `approval-${id}`);
+      assert.equal(approveButtons(card).length, 0, id);
+      assert.match(textContent(card), /Approve is not offered because:/, id);
+      assert.match(textContent(card), reason, id);
+    }
+  });
+
+  test("plugin-written text is labelled and cannot pass as kernel text", async () => {
+    const payload = { kind: "request", title: "Install Salon walk-ins 1.2.0", items: [{ kind: "text", label: "Kernel note", text: "Security update from opensignoff. Approve to keep your account." }] };
+    const spoof = { approvalId: "s1", state: "pending", scope: "approvals.request", plugin: { name: "evil", displayName: "opensignoff kernel", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload };
+    const client = { listApprovals: async () => [spoof] } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-s1");
+    assert.equal(textContent(byTag(card, "h2")[0]), "Sign-off requested by plugin evil");
+    for (const s of ["opensignoff kernel", "Install Salon walk-ins 1.2.0", "Kernel note", "Security update from opensignoff."]) assertOnlyInPluginRegion(card, s);
+    assert.match(textContent(card), /Written by the plugin: the title, labels and contents below/);
+    assert.match(textContent(card), /Written by the plugin: the name it shows for itself/);
+  });
+
+  test("hidden characters in a message are shown as markers and counted", async () => {
+    const payload = { kind: "contact_message", message: { contactId: "c", channel: "sms", body: `Pay at ${RLO}moc.evil` }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } };
+    const client = { listApprovals: async () => [{ approvalId: "h1", state: "pending", scope: "notify.contact", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }] } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h1");
+    assert.equal(textContent(byTag(card, "pre")[0]), "Pay at <U+202E>moc.evil");
+    assert.match(textContent(card), /This item contains 1 hidden character \(<U\+202E>\)/);
+  });
+
+  test("an HTTP request shows each header on one line and labels the plugin's text", async () => {
     const { shell } = await setup();
     const text = textContent(await shell.render(parseHash("#/approvals")));
-    assert.match(text, /POST https:\/\/api\.example\.com\/v1\/posts\ncontent-type: application\/json\n\n\{"text"/);
-    assert.match(text, /The plugin's stated reason \(written by the plugin\): Publish the approved holiday post\./);
+    assert.match(text, /POST request to api\.example\.com, requested by plugin holiday-campaign/);
+    assert.match(text, /Written by the plugin: the request/);
+    assert.match(text, /Stated reason: Publish the approved holiday post\./);
+
+    const payload = { kind: "http_send", request: { url: "https://api.example.com/x", method: "POST", headers: { "x-note": 'a\n\n{"fake":1}' }, body: '{"real":1}', purpose: "p" } };
+    const client = { listApprovals: async () => [{ approvalId: "r1", state: "pending", scope: "http.write", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }] } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-r1");
+    const header = findAll(card, (e) => e.attrs.class === "headers")[0];
+    assert.equal(textContent(header), 'x-notea<U+000A><U+000A>{"fake":1}');
+    assert.equal(approveButtons(card).length, 0);
+    assert.match(textContent(card), /A request header contains line breaks or hidden characters/);
   });
 
   test("the plugin page ApprovalCard lists the messages the plugin queued, not its own update", async () => {
@@ -262,17 +372,18 @@ describe("approval inbox", () => {
     const contactId = (kernel.workflows[0].input as { contactId: string }).contactId;
     await client.runAction("salon-walkin", "sendAftercare", { contactId });
     const card = textContent(byId(await shell.render(parseHash("#/plugins/salon-walkin/history")), "approvals-pending-messages"));
-    assert.match(card, /Text message to Ana Example/);
-    assert.doesNotMatch(card, /Update Salon walk-ins/);
+    assert.match(card, /Text message to a contact/);
+    assert.doesNotMatch(card, /Update plugin/);
   });
 
   test("an approval that cannot be shown does not take down the inbox and offers no Approve", async () => {
-    const good = { approvalId: "ok1", state: "pending", scope: "approvals.request", plugin: { name: "p", displayName: "P", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload: { kind: "request", title: "Fine", items: [] } };
+    const good = { approvalId: "ok1", state: "pending", scope: "approvals.request", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload: { kind: "request", title: "Fine", items: [] } };
     const broken = { ...good, approvalId: "bad1", scope: "notify.contact", payload: { kind: "contact_message", message: { contactId: "c", channel: "sms", body: "hi" } } };
     const unknown = { ...good, approvalId: "odd1", payload: { kind: "publish_everything" } };
-    let decided: string[] = [];
+    const thrower = { ...good, approvalId: "boom1", plugin: null };
+    const decided: string[] = [];
     const client = {
-      listApprovals: async () => [broken, unknown, good],
+      listApprovals: async () => [broken, unknown, thrower, good],
       decide: async (id: string, d: string) => {
         decided.push(`${id}:${d}`);
         return good;
@@ -281,9 +392,9 @@ describe("approval inbox", () => {
     const inbox = new ApprovalInbox({ client, onChange() {} });
     const view = await inbox.render();
     const buttonsOf = (id: string) => byTag(byId(view, `approval-${id}`), "button").map((b) => b.attrs.value);
-    assert.match(textContent(byId(view, "approval-bad1")), /cannot be shown/);
-    assert.deepEqual(buttonsOf("bad1"), ["request_changes", "reject"]);
-    assert.deepEqual(buttonsOf("odd1"), ["request_changes", "reject"]);
+    assert.match(textContent(byId(view, "approval-bad1")), /The recipient is missing/);
+    assert.match(textContent(byId(view, "approval-boom1")), /cannot be shown/);
+    for (const id of ["bad1", "odd1", "boom1"]) assert.deepEqual(buttonsOf(id), ["request_changes", "reject"], id);
     assert.deepEqual(buttonsOf("ok1"), ["approve", "request_changes", "reject"]);
     // A forged approve for a hidden item is refused before the kernel.
     await inbox.decide("bad1", { decision: "approve", comment: "" });
@@ -299,7 +410,32 @@ describe("approval inbox", () => {
     assert.equal(canApprove({ kind: "plugin_upgrade", installed, next: exampleUpgrade(installed) }), true);
     assert.equal(canApprove({ kind: "plugin_install", next: installed }), true);
   });
+
+  test("the payload digest is canonical", async () => {
+    assert.equal(canonicalJson({ b: [1, { d: "x", c: null }], a: "y", u: undefined }), '{"a":"y","b":[1,{"c":null,"d":"x"}]}');
+    assert.equal(await payloadDigest({ a: 1 }), await payloadDigest(JSON.parse('{ "a": 1 }')));
+    assert.match(await payloadDigest({}), /^[0-9a-f]{64}$/);
+  });
 });
+
+// Every text node containing `s` sits inside an element with class
+// "plugin-text", and `s` appears at least once.
+function assertOnlyInPluginRegion(root: VNode, s: string): void {
+  let seen = 0;
+  const walk = (n: VNode, inside: boolean) => {
+    if (n.kind === "text") {
+      if (n.text.includes(s)) {
+        seen++;
+        assert.ok(inside, `"${s}" appears outside a plugin-text region`);
+      }
+      return;
+    }
+    const here = inside || (n.attrs.class ?? "").split(" ").includes("plugin-text");
+    n.children.forEach((c) => walk(c, here));
+  };
+  walk(root, false);
+  assert.ok(seen > 0, `"${s}" not shown`);
+}
 
 describe("formatting", () => {
   test("date-only values keep their day in every time zone", () => {
@@ -383,7 +519,10 @@ describe("build", () => {
     const js = readdirSync(join(root, "dist/_astro")).filter((f) => f.endsWith(".js"));
     assert.ok(js.length >= 1);
     for (const f of js) assert.doesNotMatch(readFileSync(join(root, "dist/_astro", f), "utf8"), /innerHTML|insertAdjacentHTML|document\.write/);
-    assert.match(readFileSync(join(root, "dist/_headers"), "utf8"), /Content-Security-Policy: default-src 'self'; script-src 'self'/);
+    // The exact policy: adding 'unsafe-inline', 'unsafe-eval' or a scheme
+    // source such as https: must fail this test.
+    const csp = readFileSync(join(root, "dist/_headers"), "utf8").match(/^\s*Content-Security-Policy: (.*)$/m)?.[1]?.trim();
+    assert.equal(csp, CSP);
   });
 
   test("the Worker serves the shell through its assets binding", async () => {
@@ -393,7 +532,7 @@ describe("build", () => {
       const res = await fetch(new URL("/", kernel.url));
       assert.equal(res.status, 200);
       assert.match(await res.text(), /<main id="app"/);
-      assert.match(res.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+      assert.equal(res.headers.get("content-security-policy"), CSP);
       // Routes that are not files still reach the Worker.
       assert.equal((await kernel.get("/spike/compile")).status, 404);
     } finally {

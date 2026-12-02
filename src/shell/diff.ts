@@ -7,10 +7,23 @@ export type DiffLine = { op: "same" | "add" | "del"; text: string };
 export type Hunk = { kind: "lines"; lines: DiffLine[] } | { kind: "skip"; count: number };
 
 const MAX_CELLS = 4_000_000;
+// LF, CR, U+2028 and U+2029, captured so that split keeps them. Built from
+// char codes so the source file holds no invisible characters.
+const TERMINATORS = new RegExp("(" + [0x0a, 0x0d, 0x2028, 0x2029].map((c) => String.fromCharCode(c)).join("|") + ")");
 
+// Splits on every JavaScript line terminator: CRLF, LF, a lone CR, U+2028
+// and U+2029. A browser draws a lone CR or U+2028 as nothing, but the
+// TypeScript compiler starts a new line there, so the diff must too. Any
+// terminator other than LF and CRLF is kept at the end of its line, so the
+// view shows it as a marker and the line counts as changed.
 export function splitLines(s: string): string[] {
   if (s === "") return [];
-  const lines = s.replace(/\r\n/g, "\n").split("\n");
+  const parts = s.replace(/\r\n/g, "\n").split(TERMINATORS);
+  const lines: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const term = parts[i + 1];
+    lines.push(term === undefined || term === "\n" ? parts[i] : parts[i] + term);
+  }
   if (lines[lines.length - 1] === "") lines.pop();
   return lines;
 }

@@ -65,9 +65,23 @@ Each item shows what will actually happen if it is approved (CLAUDE.md risk 3), 
 
 For installs and updates the shell computes everything from the two bundles itself, with `validateBundle` and `validateUpgrade` from `contract/v0/validate.ts`. Consent text comes from the shell's own copy of `contract/v0/scopes.json`, never from the payload. Write scopes imply their read scope, so the pair is shown as one line (docs/contract.md section 4). A bundle that fails the validator is shown with the errors. The approve button says how many new things the owner consents to ("Approve and grant 1 new permission"), counting new scopes, websites, keys, keys sent to a new website and event subscriptions.
 
-Approve is offered only for items the shell showed in full. An unknown payload kind, a bundle that fails the validator, or an approval that fails to render shows an error and only Request changes and Reject. One broken item does not stop the rest of the inbox from rendering.
+**Kernel text and plugin text.** The card heading and metadata are written by the shell from facts the kernel holds: the kind of request, the plugin id (`plugin.name`, checked against the name pattern), the scope used, and for HTTP the method and host. Examples: "Sign-off requested by plugin holiday-campaign", "Install plugin salon-walkin version 1.2.0". Every string the plugin wrote (the request title, item labels and contents, the plugin's display name, description and author, key descriptions, the message, the HTTP request and its `purpose`) is shown inside a dashed box tagged "Written by the plugin: ...", so a title such as "Install Salon walk-ins 1.2.0" or a display name such as "opensignoff kernel" cannot pass as kernel text.
 
-Decisions are Approve, Reject and Request changes, with an optional comment. Request changes needs a comment.
+**Hidden characters.** A lone carriage return, U+2028 and U+2029, bidirectional controls (U+202A to U+202E, U+2066 to U+2069), zero-width characters and every other control or format character (Unicode Cc and Cf, except tab and line feed) are shown as markers such as `<U+202E>` wherever plugin text appears (`src/shell/visible.ts`). The file diff splits lines on every JavaScript line terminator (CRLF, LF, lone CR, U+2028, U+2029), as the TypeScript compiler does, so code after a lone CR shows on its own line. Lines that contain such characters are marked `!` and outlined, and the card lists them by file and line. For gated calls and requests the card counts the hidden characters at the top.
+
+**When Approve is offered.** Only when the shell showed every part of the item in full (`approvalProblems` in `src/shell/approvals.ts`). Otherwise the card lists why under "Approve is not offered because:" and keeps Request changes and Reject. Approve is not offered when:
+
+- the plugin id, version or display name is missing or the id does not match the name pattern;
+- the payload kind is unknown;
+- `contact_message`: the message has no body, contact or valid channel, the recipient is missing, or the contact has no phone number (SMS) or email address (email) on file;
+- `http_send`: the URL is not http(s), the method is not POST, PUT, PATCH or DELETE, the purpose is missing, or a header name or value contains a line break or hidden character;
+- `request`: the title or item list is missing, or any item has an unknown kind or misses a required field (`text` needs `text`; `link` needs `url`; `diff` needs `before` and `after`; `asset` needs `assetId`, `contentType` and a same-origin `url`). An asset whose `url` is not a same-origin path is not shown (the CSP allows images from the shell's own origin only) and cannot be approved;
+- `plugin_install` and `plugin_upgrade`: the bundle fails the validator, or any line of the new files contains a hidden character;
+- the card fails to render. One broken item does not stop the rest of the inbox from rendering.
+
+The shell also refuses an Approve submitted for such an item before it reaches the kernel.
+
+Decisions are Approve, Reject and Request changes, with an optional comment. Request changes needs a comment. Each decision carries `shownDigest`, a digest of the payload the approver saw (section 4).
 
 ## 4. Kernel API the shell calls
 
@@ -148,19 +162,24 @@ type Bundle = Record<string, string>;  // path to file text, as validate.ts take
 
 ### `POST /api/approvals/:id/decision`
 
-Request: `{ "decision": "approve" | "reject" | "request_changes", "comment"?: string }` with `content-type: application/json`.
+Request: `{ "decision": "approve" | "reject" | "request_changes", "comment"?: string, "shownDigest"?: string }` with `content-type: application/json`.
 
-Response: `{ "approval": ShellApproval }` with the new state. `404 approval.unknown`, `409 approval.decided` when it is no longer pending, `400 comment.required` for `request_changes` without a comment.
+`shownDigest` is the digest of the `payload` the shell rendered (`src/shell/digest.ts`): canonical JSON of the payload (object keys sorted by UTF-16 code unit order, keys with an `undefined` value left out, no whitespace, arrays in order, strings and numbers as `JSON.stringify` writes them), then SHA-256 over its UTF-8 bytes as lowercase hex. The shell always sends it with Approve and sends it with the other decisions when it has it. The kernel must compute the same digest over the payload it stored and refuse a decision whose digest differs (`409 approval.changed`), and refuse an Approve without one (`400 digest.required`). This binds the decision to the content the approver saw. The fixture enforces both; the real check belongs to issue #4.
+
+Response: `{ "approval": ShellApproval }` with the new state. `404 approval.unknown`, `409 approval.decided` when it is no longer pending, `409 approval.changed` when `shownDigest` does not match, `400 comment.required` for `request_changes` without a comment.
 
 ### `GET /api/assets/:id`
 
 The bytes of an approval asset, with its `content-type`. The shell shows `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif` and `image/svg+xml` inline in an `<img>` and links to everything else. Serve assets with `x-content-type-options: nosniff` and a restrictive `content-security-policy` (for example `default-src 'none'; sandbox`), because they are plugin-supplied files on the shell's origin.
+
+Asset URLs in approval payloads must be same-origin paths, normally `/api/assets/:id`. The CSP allows images from the shell's origin only, so an external URL would not be shown, and the shell does not offer Approve for an item with one.
 
 ### What the kernel side must add
 
 - **Auth.** Every route needs the signed-in workspace user; decisions need a user who may approve that item.
 - **CSRF.** The decision and action routes change state. Require `content-type: application/json` (the fixture answers `415` otherwise) and check `Origin`, so a form on another site cannot post to them.
 - **Do not trust the shell.** The shell's checks (required fields, request-changes comment) are for the person using it. The kernel enforces the same rules itself.
+- **Reject unsafe requests when they are created.** `HTTP.send` tickets with a header name or value containing a line break or control character should be refused by the gateway when the ticket is created; the shell shows them escaped and never offers Approve.
 
 ## 5. The fixture kernel
 
@@ -175,9 +194,12 @@ The bytes of an approval asset, with its `content-type`. The shell shows `image/
 - A Kanban move sends the row's integer `id`; input the kernel rejects is shown on the form with the typed values kept; missing required fields are caught before a request.
 - The DOM applier, through a small fake document whose `innerHTML` setter throws, builds the page and its submit path reaches the kernel.
 - An unknown component (including `<img onerror>` and `constructor` as the type) shows an error box with the type as text, and the rest of the page still renders.
-- Inbox: the contact message shows the exact body from `worker.ts`; Request changes without a comment is refused; approving sends it. A malformed or unknown item does not break the inbox and has no Approve button, and an approve for it is refused before the kernel. An update shows the diff and the consent text from `scopes.json`; an install folds implied scopes; an invalid bundle is flagged; `javascript:` links stay text.
-- The build: `dist/index.html` exists, every script is an external file, there are no inline styles, the built JavaScript has no HTML-parsing sinks, and `_headers` holds the CSP.
-- The Worker, started through Wrangler's local runtime, serves `dist/index.html` at `/` with the CSP header, and `/spike/*` still reaches the Worker.
+- Inbox: the contact message shows the exact body from `worker.ts`, inside the plugin region; Request changes without a comment is refused; approving sends it; an Approve after the stored payload changed is refused with `approval.changed`. A malformed or unknown item does not break the inbox and has no Approve button, and an approve for it is refused before the kernel.
+- Approve is not offered for an unknown item kind inside an otherwise valid request, an asset without `url` and `contentType`, a text item without text, a message without a body, an external asset URL, or a header with line breaks; each card says why.
+- The spoof case: display name "opensignoff kernel", title "Install Salon walk-ins 1.2.0" and item label "Kernel note" appear only inside "Written by the plugin" regions, and the heading is "Sign-off requested by plugin evil".
+- Hidden characters: an upgrade whose `worker.ts` adds `// tidy up` + lone CR + `await ctx.sql.exec("DELETE FROM visits");`, a U+202E and a U+2028 shows the statement on its own line, marks the three lines with `!` and `<U+000D>`, `<U+202E>`, `<U+2028>`, leaves no raw hidden character in any text node, and offers no Approve. An update shows the diff and the consent text from `scopes.json`; an install folds implied scopes; an invalid bundle is flagged; `javascript:` links stay text.
+- The build: `dist/index.html` exists, every script is an external file, there are no inline styles, the built JavaScript has no HTML-parsing sinks, and `_headers` holds exactly the expected CSP (adding `'unsafe-inline'`, `'unsafe-eval'` or `https:` fails the test).
+- The Worker, started through Wrangler's local runtime, serves `dist/index.html` at `/` with exactly that CSP header, and `/spike/*` still reaches the Worker.
 
 ## 7. Open points in contract v0
 

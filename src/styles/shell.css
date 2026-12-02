@@ -93,3 +93,10 @@ pre.diff .skip { color: var(--muted); }
 .buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .plugin-list { list-style: none; padding: 0; }
 details > summary { cursor: pointer; }
+/* Text the plugin wrote: set apart from kernel text so it cannot pass as it. */
+.plugin-text { border: 2px dashed var(--warn); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; background: var(--bg); }
+.plugin-tag { display: block; color: var(--warn); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; font-size: 0.75rem; margin-bottom: 0.25rem; }
+.plugin-title { margin: 0.25rem 0 0.5rem; font-size: 1rem; }
+.headers { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 0.75rem; margin: 0; }
+.headers dd { margin: 0; }
+pre.diff .flag { outline: 2px solid var(--bad); }
