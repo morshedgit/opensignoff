@@ -22,7 +22,7 @@ Tests: `scripts/kernel.test.ts` and `scripts/flow.test.ts` (Worker), `scripts/va
 
 ## 1. Storage
 
-One D1 database, binding `DB`. No `database_id` is committed; it is filled in when the database is created for a deploy.
+One D1 database, binding `DB`. No `database_id` is committed; Wrangler finds the database by its name, `opensignoff` (docs/deploy.md section 4).
 
 The kernel applies its own schema (`schema.ts`) the first time an isolate uses the database, instead of `wrangler d1 migrations apply`. Reasons: the tests start the Worker with `persist: false`, so every run starts empty, and one source of schema should serve tests and production. Every statement is `IF NOT EXISTS`, each migration runs in one D1 batch (one transaction), and the record in `_kernel_migrations` is `INSERT OR IGNORE`, so two isolates starting together do not conflict.
 

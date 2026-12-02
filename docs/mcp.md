@@ -116,7 +116,7 @@ Steps 1 to 3 were run once against a local kernel on 2026-12-02 with Claude Code
 
    Copy `token` from the answer. It is shown once.
 3. Claude Code: `claude mcp add --transport http opensignoff $B/mcp --header "Authorization: Bearer <token>"`, then `claude mcp list`.
-4. Claude (claude.ai or the desktop app): add a custom connector with the URL `https://<your domain>/mcp`, choose a fixed credential sent as a request header, and set `Authorization` to `Bearer <token>`. Claude connects from Anthropic's servers, so this needs a deployed kernel on a public HTTPS hostname; `localhost` does not work there. `wrangler.jsonc` keeps `workers_dev` and `preview_urls` off, so a deploy needs a custom domain or route, a D1 `database_id`, and both secrets set with `wrangler secret put`. Not verified.
+4. Claude (claude.ai or the desktop app): add a custom connector with the URL `https://<your domain>/mcp`, choose a fixed credential sent as a request header, and set `Authorization` to `Bearer <token>`. Claude connects from Anthropic's servers, so this needs a deployed kernel on a public HTTPS hostname; `localhost` does not work there. docs/deploy.md has the deploy steps (`npm run deploy -- --workers-dev` until a custom domain exists). Not verified.
 5. Ask: "Read the opensignoff contract and build me a plugin to check in walk-in nail clients." Claude calls `get_contract`, `validate_plugin`, `preview_plugin` and `request_install`. Open the inbox link it returns and approve.
 6. To stop access: `POST /api/mcp/tokens/<id>/revoke` (ids from `GET /api/mcp/tokens`).
 

@@ -1,0 +1,13 @@
+{
+  // A throwaway Worker for the PBKDF2 probe (docs/deploy.md section 6). Not
+  // the kernel. Deploy, probe, then delete it:
+  //   npx wrangler deploy -c scripts/probes/pbkdf2.jsonc
+  //   npx wrangler delete -c scripts/probes/pbkdf2.jsonc
+  "name": "opensignoff-pbkdf2-probe",
+  "main": "pbkdf2.ts",
+  "compatibility_date": "2026-11-25",
+  // Public on workers.dev while it exists, so curl can reach it. It holds no
+  // data and no secrets.
+  "workers_dev": true,
+  "preview_urls": false
+}

@@ -77,7 +77,8 @@ For installs and updates the shell computes everything from the two bundles itse
 - `http_send`: the URL is not http(s), the method is not POST, PUT, PATCH or DELETE, the purpose is missing, or a header name or value contains a line break or hidden character;
 - `request`: the title or item list is missing, or any item has an unknown kind or misses a required field (`text` needs `text`; `link` needs `url`; `diff` needs `before` and `after`; `asset` needs `assetId`, `contentType` and a same-origin `url`). An asset whose `url` is not a same-origin path is not shown (the CSP allows images from the shell's own origin only) and cannot be approved;
 - `plugin_install` and `plugin_upgrade`: the bundle fails the validator, or any line of the new files contains a hidden character;
-- the card fails to render. One broken item does not stop the rest of the inbox from rendering.
+- the card fails to render. One broken item does not stop the rest of the inbox from rendering;
+- the kernel runs another version of the plugin contract than the shell was built from, or did not say which (the `x-opensignoff-contract` header, docs/deploy.md section 1). Every card then says so.
 
 The shell also refuses an Approve submitted for such an item before it reaches the kernel.
 
@@ -87,7 +88,7 @@ Decisions are Approve, Reject and Request changes, with an optional comment. Req
 
 This is the API between the shell and the kernel, for issues #3 (loader) and #4 (approval queue) to implement. It is not part of the plugin contract: plugins never call it. In this PR only the fixture in `scripts/fixtures/fake-kernel.ts` answers it; the Worker does not.
 
-The client is `src/shell/client.ts` (`httpClient("/api")`). It sends and expects JSON and uses same-origin cookies.
+The client is `src/shell/client.ts` (`httpClient("/api")`). It sends and expects JSON and uses same-origin cookies. Every request carries the shell's contract digest in `x-opensignoff-contract`, and every kernel answer carries the kernel's (docs/deploy.md section 1).
 
 ### Errors
 
