@@ -47,9 +47,9 @@ Components:
 | `DataTable` | The query `source` with `{}` | `rows` as a table, `pageSize` rows per page (paging is done in the shell) |
 | `Kanban` | The query `source` with `{}`; `move` with `{ id, to }` | One lane per `lanes` entry, rows grouped by `groupBy`. Each card has a "Move to" control instead of drag and drop. `id` is the row's own `id` value, sent back unchanged. Rows whose value matches no lane are listed under "Not in a lane". |
 | `StatCard` | The query `source` with `{}` | `field` of the result, with `format` |
-| `ApprovalCard` | `GET /api/approvals?plugin=<name>&state=<status>` | The plugin's approvals with their state and a link to the inbox |
+| `ApprovalCard` | `GET /api/approvals?plugin=<name>&state=<status>` | The approvals the plugin caused through a scope (`scope` not null), with their state and a link to the inbox. The kernel's own install and update items for the plugin are not listed there. |
 
-Values that arrive as contract wrappers (`{ kind: "untrusted_text", text }`) are shown by their text.
+Dates without a time (`2026-12-02`) are shown in UTC so they keep their day. Values that arrive as contract wrappers (`{ kind: "untrusted_text", text }`) are shown by their text.
 
 ## 3. Approval inbox
 
@@ -63,7 +63,9 @@ Each item shows what will actually happen if it is approved (CLAUDE.md risk 3), 
 | `plugin_install` | Every permission with its consent text, websites, keys, subscribed events, workflow steps, and every file in full |
 | `plugin_upgrade` | New and removed permissions with consent text, new websites and keys, keys now sent to a new website, newly subscribed events, workflow steps, and a line diff of every changed file |
 
-For installs and updates the shell computes everything from the two bundles itself, with `validateBundle` and `validateUpgrade` from `contract/v0/validate.ts`. Consent text comes from the shell's own copy of `contract/v0/scopes.json`, never from the payload. Write scopes imply their read scope, so the pair is shown as one line (docs/contract.md section 4). A bundle that fails the validator is shown with the errors and a warning not to approve it. The approve button says how many new permissions it grants ("Approve and grant 1 new permission").
+For installs and updates the shell computes everything from the two bundles itself, with `validateBundle` and `validateUpgrade` from `contract/v0/validate.ts`. Consent text comes from the shell's own copy of `contract/v0/scopes.json`, never from the payload. Write scopes imply their read scope, so the pair is shown as one line (docs/contract.md section 4). A bundle that fails the validator is shown with the errors. The approve button says how many new things the owner consents to ("Approve and grant 1 new permission"), counting new scopes, websites, keys, keys sent to a new website and event subscriptions.
+
+Approve is offered only for items the shell showed in full. An unknown payload kind, a bundle that fails the validator, or an approval that fails to render shows an error and only Request changes and Reject. One broken item does not stop the rest of the inbox from rendering.
 
 Decisions are Approve, Reject and Request changes, with an optional comment. Request changes needs a comment.
 
@@ -173,7 +175,7 @@ The bytes of an approval asset, with its `content-type`. The shell shows `image/
 - A Kanban move sends the row's integer `id`; input the kernel rejects is shown on the form with the typed values kept; missing required fields are caught before a request.
 - The DOM applier, through a small fake document whose `innerHTML` setter throws, builds the page and its submit path reaches the kernel.
 - An unknown component (including `<img onerror>` and `constructor` as the type) shows an error box with the type as text, and the rest of the page still renders.
-- Inbox: the contact message shows the exact body from `worker.ts`; Request changes without a comment is refused; approving sends it. An update shows the diff and the consent text from `scopes.json`; an install folds implied scopes; an invalid bundle is flagged; `javascript:` links stay text.
+- Inbox: the contact message shows the exact body from `worker.ts`; Request changes without a comment is refused; approving sends it. A malformed or unknown item does not break the inbox and has no Approve button, and an approve for it is refused before the kernel. An update shows the diff and the consent text from `scopes.json`; an install folds implied scopes; an invalid bundle is flagged; `javascript:` links stay text.
 - The build: `dist/index.html` exists, every script is an external file, there are no inline styles, the built JavaScript has no HTML-parsing sinks, and `_headers` holds the CSP.
 - The Worker, started through Wrangler's local runtime, serves `dist/index.html` at `/` with the CSP header, and `/spike/*` still reaches the Worker.
 

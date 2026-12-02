@@ -83,7 +83,9 @@ export class PluginView {
         case "StatCard":
           return this.#stat(def, await query(def.source));
         case "ApprovalCard":
-          return this.#approvals(def, await this.#opts.client.listApprovals({ plugin: this.#opts.plugin.name, state: def.status ?? "pending" }));
+          // Only approvals the plugin caused through a scope; the kernel's own
+          // install and update items for this plugin (scope null) are not.
+          return this.#approvals(def, (await this.#opts.client.listApprovals({ plugin: this.#opts.plugin.name, state: def.status ?? "pending" })).filter((a) => a.scope !== null));
       }
     } catch (err) {
       return h("div", { class: "component" }, errorBox(`Could not load "${def.id}".`, [errorMessage(err)]));

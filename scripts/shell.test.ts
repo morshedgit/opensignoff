@@ -12,7 +12,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
-import { ApprovalInbox, bundleView, consentLines, payloadView } from "../src/shell/approvals.ts";
+import { ApprovalInbox, bundleView, canApprove, consentLines, payloadView } from "../src/shell/approvals.ts";
+import { formatValue } from "../src/shell/format.ts";
 import { httpClient, KernelApiError, type KernelClient } from "../src/shell/client.ts";
 import { diffLines, hunks } from "../src/shell/diff.ts";
 import { toDom } from "../src/shell/dom.ts";
@@ -255,11 +256,56 @@ describe("approval inbox", () => {
     assert.match(text, /The plugin's stated reason \(written by the plugin\): Publish the approved holiday post\./);
   });
 
-  test("the plugin page ApprovalCard lists this plugin's pending approvals", async () => {
-    const { client, shell } = await setup();
+  test("the plugin page ApprovalCard lists the messages the plugin queued, not its own update", async () => {
+    const { kernel, client, shell } = await setup();
     await client.runAction("salon-walkin", "checkIn", { name: "Ana Example", phone: "5550101", service: "gel", shade: "Ruby red" });
-    const page = await shell.render(parseHash("#/plugins/salon-walkin/history"));
-    assert.match(textContent(byId(page, "approvals-pending-messages")), /Update Salon walk-ins from 1\.1\.0 to 1\.2\.0/);
+    const contactId = (kernel.workflows[0].input as { contactId: string }).contactId;
+    await client.runAction("salon-walkin", "sendAftercare", { contactId });
+    const card = textContent(byId(await shell.render(parseHash("#/plugins/salon-walkin/history")), "approvals-pending-messages"));
+    assert.match(card, /Text message to Ana Example/);
+    assert.doesNotMatch(card, /Update Salon walk-ins/);
+  });
+
+  test("an approval that cannot be shown does not take down the inbox and offers no Approve", async () => {
+    const good = { approvalId: "ok1", state: "pending", scope: "approvals.request", plugin: { name: "p", displayName: "P", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload: { kind: "request", title: "Fine", items: [] } };
+    const broken = { ...good, approvalId: "bad1", scope: "notify.contact", payload: { kind: "contact_message", message: { contactId: "c", channel: "sms", body: "hi" } } };
+    const unknown = { ...good, approvalId: "odd1", payload: { kind: "publish_everything" } };
+    let decided: string[] = [];
+    const client = {
+      listApprovals: async () => [broken, unknown, good],
+      decide: async (id: string, d: string) => {
+        decided.push(`${id}:${d}`);
+        return good;
+      },
+    } as unknown as KernelClient;
+    const inbox = new ApprovalInbox({ client, onChange() {} });
+    const view = await inbox.render();
+    const buttonsOf = (id: string) => byTag(byId(view, `approval-${id}`), "button").map((b) => b.attrs.value);
+    assert.match(textContent(byId(view, "approval-bad1")), /cannot be shown/);
+    assert.deepEqual(buttonsOf("bad1"), ["request_changes", "reject"]);
+    assert.deepEqual(buttonsOf("odd1"), ["request_changes", "reject"]);
+    assert.deepEqual(buttonsOf("ok1"), ["approve", "request_changes", "reject"]);
+    // A forged approve for a hidden item is refused before the kernel.
+    await inbox.decide("bad1", { decision: "approve", comment: "" });
+    assert.deepEqual(decided, []);
+    await inbox.decide("bad1", { decision: "reject", comment: "" });
+    assert.deepEqual(decided, ["bad1:reject"]);
+  });
+
+  test("an update that fails the validator offers no Approve", () => {
+    const installed = readExampleBundle("salon-walkin");
+    const broken = { ...exampleUpgrade(installed), "schema.sql": "CREATE TABLE x (y);" };
+    assert.equal(canApprove({ kind: "plugin_upgrade", installed, next: broken }), false);
+    assert.equal(canApprove({ kind: "plugin_upgrade", installed, next: exampleUpgrade(installed) }), true);
+    assert.equal(canApprove({ kind: "plugin_install", next: installed }), true);
+  });
+});
+
+describe("formatting", () => {
+  test("date-only values keep their day in every time zone", () => {
+    assert.equal(formatValue("2026-12-02", "date", { locale: "en-US", timeZone: "America/Vancouver" }), "Dec 2, 2026");
+    assert.equal(formatValue({ kind: "untrusted_text", text: "<b>x</b>", source: "form" }), "<b>x</b>");
+    assert.equal(formatValue(1234.5, "currency", { locale: "en-US" }), "1,234.50");
   });
 });
 

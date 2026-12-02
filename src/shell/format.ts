@@ -33,7 +33,10 @@ export function formatValue(raw: unknown, format: Format = "text", opts: FormatO
       const d = new Date(typeof value === "number" ? value : String(value));
       if (Number.isNaN(d.getTime())) return toText(value);
       const style: Intl.DateTimeFormatOptions = format === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
-      return new Intl.DateTimeFormat(opts.locale, { ...style, timeZone: opts.timeZone }).format(d);
+      // A date without a time ("2026-12-02") is parsed as UTC midnight; show
+      // it in UTC so it does not move to the previous day west of Greenwich.
+      const dateOnly = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+      return new Intl.DateTimeFormat(opts.locale, { ...style, timeZone: dateOnly ? "UTC" : opts.timeZone }).format(d);
     }
     default:
       return toText(value);

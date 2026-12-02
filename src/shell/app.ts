@@ -1,5 +1,6 @@
 // Browser entry of the admin shell, loaded by src/pages/index.astro.
 import { httpClient } from "./client.ts";
+import { errorBox, errorMessage } from "./common.ts";
 import { mount } from "./dom.ts";
 import { Shell, parseHash } from "./routes.ts";
 
@@ -22,9 +23,13 @@ async function render(): Promise<void> {
     do {
       again = false;
       app.setAttribute("aria-busy", "true");
-      const node = await shell.render(parseHash(location.hash));
-      mount(app, node, document);
-      app.setAttribute("aria-busy", "false");
+      try {
+        mount(app, await shell.render(parseHash(location.hash)), document);
+      } catch (err) {
+        mount(app, errorBox("This page could not be shown.", [errorMessage(err)]), document);
+      } finally {
+        app.setAttribute("aria-busy", "false");
+      }
     } while (again);
   } finally {
     running = false;

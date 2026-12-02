@@ -30,6 +30,9 @@ const DECISIONS = new Set<string>(["approve", "reject", "request_changes"]);
 export class ApprovalInbox {
   readonly #opts: InboxOptions;
   readonly #errors = new Map<string, { message: string; comment: string }>();
+  // Items the shell could not show in full. They can be rejected, never
+  // approved from here.
+  readonly #noApprove = new Set<string>();
 
   constructor(opts: InboxOptions) {
     this.#opts = opts;
@@ -54,8 +57,25 @@ export class ApprovalInbox {
       h("h1", {}, "Approvals"),
       h("p", { class: "muted" }, "Each item shows exactly what will happen if you approve it."),
       switcher,
-      approvals.length ? approvals.map((a) => this.#card(a)) : h("p", { class: "muted" }, filter === "pending" ? "Nothing is waiting for you." : "No approvals yet."),
+      approvals.length ? approvals.map((a) => this.#safeCard(a)) : h("p", { class: "muted" }, filter === "pending" ? "Nothing is waiting for you." : "No approvals yet."),
     );
+  }
+
+  // One malformed approval must not take down the inbox. It is shown as an
+  // error with Reject only.
+  #safeCard(a: ShellApproval): VNode {
+    try {
+      return this.#card(a);
+    } catch (err) {
+      const id = typeof a?.approvalId === "string" ? a.approvalId : null;
+      if (id) this.#noApprove.add(id);
+      return h(
+        "article",
+        { class: "card approval", id: id ? `approval-${id}` : null },
+        errorBox("This approval cannot be shown, so it cannot be approved here.", [errorMessage(err)]),
+        id && a.state === "pending" ? this.#decisionForm(a, false) : null,
+      );
+    }
   }
 
   #card(a: ShellApproval): VNode {
@@ -78,13 +98,15 @@ export class ApprovalInbox {
       h("header", {}, h("span", { class: `badge state-${a.state}` }, stateLabel(a.state)), " ", h("h2", {}, headline(a))),
       meta,
       payloadView(a.payload),
-      a.state === "pending" ? this.#decisionForm(a) : null,
+      a.state === "pending" ? this.#decisionForm(a, canApprove(a.payload)) : null,
     );
   }
 
-  #decisionForm(a: ShellApproval): VNode {
+  #decisionForm(a: ShellApproval, approvable: boolean): VNode {
+    if (approvable) this.#noApprove.delete(a.approvalId);
+    else this.#noApprove.add(a.approvalId);
     const err = this.#errors.get(a.approvalId);
-    const consent = a.payload.kind === "plugin_install" || a.payload.kind === "plugin_upgrade" ? bundleConsentCount(a.payload) : 0;
+    const consent = approvable && (a.payload.kind === "plugin_install" || a.payload.kind === "plugin_upgrade") ? bundleConsentCount(a.payload) : 0;
     const approveLabel = consent > 0 ? `Approve and grant ${consent} new permission${consent === 1 ? "" : "s"}` : "Approve";
     return hOn(
       "form",
@@ -96,7 +118,7 @@ export class ApprovalInbox {
       h(
         "div",
         { class: "buttons" },
-        h("button", { type: "submit", name: "decision", value: "approve", class: "primary" }, approveLabel),
+        approvable ? h("button", { type: "submit", name: "decision", value: "approve", class: "primary" }, approveLabel) : null,
         h("button", { type: "submit", name: "decision", value: "request_changes" }, "Request changes"),
         h("button", { type: "submit", name: "decision", value: "reject", class: "danger" }, "Reject"),
       ),
@@ -109,6 +131,8 @@ export class ApprovalInbox {
     const comment = typeof values.comment === "string" ? values.comment : "";
     if (!DECISIONS.has(decision)) {
       this.#errors.set(approvalId, { message: "Choose Approve, Request changes or Reject.", comment });
+    } else if (decision === "approve" && this.#noApprove.has(approvalId)) {
+      this.#errors.set(approvalId, { message: "This item cannot be shown in full, so it cannot be approved here.", comment });
     } else if (decision === "request_changes" && comment.trim() === "") {
       this.#errors.set(approvalId, { message: "Say what should change before requesting changes.", comment });
     } else {
@@ -281,9 +305,29 @@ function pick(r: UpgradeReport) {
   return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent };
 }
 
+// New permissions, websites, keys (new or sent somewhere new) and event
+// subscriptions: everything the owner consents to again.
 function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
   const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length;
+  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length;
+}
+
+// Approve is offered only when the shell showed the item in full: a known
+// payload kind, and for installs and updates a bundle that passes the
+// contract validator.
+export function canApprove(p: ApprovalPayload): boolean {
+  switch (p?.kind) {
+    case "contact_message":
+    case "http_send":
+    case "request":
+      return true;
+    case "plugin_install":
+      return bundleChanges(null, p.next).report.ok;
+    case "plugin_upgrade":
+      return bundleChanges(p.installed, p.next).report.ok;
+    default:
+      return false;
+  }
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
