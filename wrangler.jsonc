@@ -14,6 +14,14 @@
   // reach it.
   "assets": { "directory": "./dist" },
   "worker_loaders": [{ "binding": "LOADER" }],
+  // Issue #4: identity, vault, business graph and plugin registry. The kernel
+  // applies its own schema (worker/kernel/schema.ts). No database_id is
+  // committed; it is set when the database is created for a deploy.
+  "d1_databases": [{ "binding": "DB", "database_name": "opensignoff" }],
+  // Values are never committed. VAULT_KEY: base64 of 32 random bytes (the
+  // vault's AES-256-GCM key). SETUP_TOKEN: one-time token for the first
+  // Owner. Tests pass both through scripts/harness.ts.
+  "secrets": { "required": ["VAULT_KEY", "SETUP_TOKEN"] },
   "durable_objects": {
     "bindings": [
       { "name": "PLUGIN_HOST", "class_name": "PluginHost" },

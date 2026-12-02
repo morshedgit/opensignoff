@@ -1,0 +1,260 @@
+// The business graph (pillar 2) in D1: contacts, companies, deals and one
+// chronological timeline. The CRM stub (stubs.ts) and the kernel API call
+// these functions; plugins reach them only through the stub, with the methods
+// their scopes grant.
+//
+// Every input is checked here, whatever the caller. Text a person or plugin
+// wrote comes back wrapped as UntrustedText (contract section 8).
+import type { Contact, ContactInput, ContactQuery, Deal, DealInput, DealQuery, HistoryEntry, HistoryInput, UntrustedSource } from "../../contract/v0/types.ts";
+import { database } from "./schema.ts";
+import type { KernelEnv } from "./env.ts";
+import { normalizeEmail } from "./identity.ts";
+
+export class CrmInputError extends Error {}
+const bad = (message: string): never => {
+  throw new CrmInputError(message);
+};
+
+const MAX_FUTURE_MS = 24 * 3600_000;
+
+const LIMITS = { name: 200, notes: 5000, tag: 40, tags: 20, summary: 1000, title: 200, data: 16_384 };
+
+// Phone numbers are stored as digits with an optional leading "+", so
+// "(555) 000-1111" and "555 000 1111" are the same contact.
+export function normalizePhone(phone: unknown): string | null {
+  if (typeof phone !== "string") return null;
+  const p = phone.trim().replace(/[\s().-]/g, "");
+  return /^\+?[0-9]{7,15}$/.test(p) ? p : null;
+}
+
+function optText(v: unknown, field: string, max: number): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string") return bad(`${field} must be a string`);
+  if (v.length > max) return bad(`${field} must be at most ${max} characters`);
+  return v;
+}
+
+function checkTags(v: unknown): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.length > LIMITS.tags) return bad(`tags must be an array of at most ${LIMITS.tags} strings`);
+  for (const t of v) if (typeof t !== "string" || t === "" || t.length > LIMITS.tag) bad(`each tag must be 1 to ${LIMITS.tag} characters`);
+  return [...new Set(v as string[])];
+}
+
+function checkTimestamp(v: unknown, field: string): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) || Number.isNaN(Date.parse(v))) return bad(`${field} must be an ISO 8601 UTC timestamp`);
+  return new Date(v).toISOString();
+}
+
+function checkLimit(v: unknown, dflt = 50): number {
+  if (v === undefined) return dflt;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 100) return bad("limit must be an integer from 1 to 100");
+  return v;
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const wrap = (text: string | null, source: UntrustedSource) => (text === null ? null : { kind: "untrusted_text" as const, text, source });
+
+type ContactRow = { id: string; name: string | null; email: string | null; phone: string | null; notes: string | null; tags: string; created_at: string; updated_at: string };
+const toContact = (r: ContactRow): Contact => ({
+  id: r.id,
+  name: wrap(r.name, "plugin"),
+  email: r.email,
+  phone: r.phone,
+  notes: wrap(r.notes, "plugin"),
+  tags: JSON.parse(r.tags) as string[],
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export async function getContact(env: KernelEnv, id: unknown): Promise<Contact | null> {
+  if (typeof id !== "string") return bad("id must be a string");
+  const db = await database(env);
+  const row = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first<ContactRow>();
+  return row ? toContact(row) : null;
+}
+
+const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+export async function findContacts(env: KernelEnv, query: ContactQuery | undefined): Promise<Contact[]> {
+  const q = (query ?? {}) as Record<string, unknown>;
+  if (!isPlainObject(q)) return bad("query must be an object");
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (q.email !== undefined) {
+    const e = normalizeEmail(q.email);
+    if (!e) return [];
+    where.push("email = ?"), args.push(e);
+  }
+  if (q.phone !== undefined) {
+    const p = normalizePhone(q.phone);
+    if (!p) return [];
+    where.push("phone = ?"), args.push(p);
+  }
+  if (q.text !== undefined) {
+    const t = optText(q.text, "text", 200)!;
+    where.push("(name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')"), args.push(`%${likeEscape(t)}%`, `%${likeEscape(t)}%`);
+  }
+  const limit = checkLimit(q.limit);
+  const db = await database(env);
+  const sql = `SELECT * FROM contacts ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated_at DESC, id LIMIT ${limit}`;
+  return (await db.prepare(sql).bind(...args).all<ContactRow>()).results.map(toContact);
+}
+
+// Matches an existing contact by email first, then phone (contract
+// ContactInput). Given fields replace stored ones; tags are added.
+export async function upsertContact(env: KernelEnv, source: string, input: ContactInput): Promise<{ contact: Contact; created: boolean }> {
+  try {
+    return await upsertContactOnce(env, source, input);
+  } catch (err) {
+    // Two writers creating the same new contact at once: the loser's INSERT
+    // hits the UNIQUE index. Run once more; it now finds the row and updates it.
+    if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
+    return upsertContactOnce(env, source, input);
+  }
+}
+
+async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput): Promise<{ contact: Contact; created: boolean }> {
+  if (!isPlainObject(input)) return bad("input must be an object");
+  for (const k of Object.keys(input)) if (!["email", "phone", "name", "notes", "tags"].includes(k)) bad(`unknown field ${k}`);
+  const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
+  const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone) ?? bad("phone must be 7 to 15 digits, optionally starting with +"));
+  if (email === undefined && phone === undefined) bad("a contact needs an email or a phone");
+  const name = optText(input.name, "name", LIMITS.name);
+  const notes = optText(input.notes, "notes", LIMITS.notes);
+  const tags = checkTags(input.tags);
+
+  const db = await database(env);
+  const byEmail = email ? await db.prepare("SELECT * FROM contacts WHERE email = ?").bind(email).first<ContactRow>() : null;
+  const byPhone = phone ? await db.prepare("SELECT * FROM contacts WHERE phone = ?").bind(phone).first<ContactRow>() : null;
+  const existing = byEmail ?? byPhone;
+  if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
+  const now = new Date().toISOString();
+  if (!existing) {
+    const id = crypto.randomUUID();
+    await db
+      .prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now)
+      .run();
+    return { contact: (await getContact(env, id))!, created: true };
+  }
+  const mergedTags = [...new Set([...(JSON.parse(existing.tags) as string[]), ...(tags ?? [])])].slice(0, LIMITS.tags * 2);
+  await db
+    .prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?")
+    .bind(name ?? existing.name, email ?? existing.email, phone ?? existing.phone, notes ?? existing.notes, JSON.stringify(mergedTags), now, existing.id)
+    .run();
+  return { contact: (await getContact(env, existing.id))!, created: false };
+}
+
+type HistoryRow = { id: string; contact_id: string; source: string; kind: string; summary: string; data: string | null; at: string };
+const toHistory = (r: HistoryRow): HistoryEntry => ({
+  id: r.id,
+  contactId: r.contact_id,
+  source: r.source,
+  kind: r.kind,
+  summary: { kind: "untrusted_text", text: r.summary, source: r.source === "core" ? "event" : "plugin" },
+  data: r.data === null ? null : { kind: "untrusted_data", value: JSON.parse(r.data), source: "plugin" },
+  at: r.at,
+});
+
+// Append only. `source` is the plugin name (set by the kernel from the stub's
+// props, never from the input) or "core".
+export async function appendHistory(env: KernelEnv, source: string, contactId: unknown, entry: HistoryInput): Promise<HistoryEntry> {
+  if (typeof contactId !== "string") return bad("contactId must be a string");
+  if (!isPlainObject(entry)) return bad("entry must be an object");
+  for (const k of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k)) bad(`unknown field ${k}`);
+  if (typeof entry.kind !== "string" || !/^[a-z][a-z0-9_-]{0,39}(\.[a-z][a-z0-9_-]{0,39}){0,3}$/.test(entry.kind)) bad("kind must be a short machine label such as salon.visit");
+  if (typeof entry.summary !== "string" || entry.summary === "" || entry.summary.length > LIMITS.summary) bad(`summary must be 1 to ${LIMITS.summary} characters`);
+  if (entry.data !== undefined && !isPlainObject(entry.data)) bad("data must be an object");
+  const data = entry.data === undefined ? null : JSON.stringify(entry.data);
+  if (data !== null && data.length > LIMITS.data) bad(`data must be at most ${LIMITS.data} characters as JSON`);
+  const at = checkTimestamp(entry.at, "at") ?? new Date().toISOString();
+  // A plugin cannot keep its entry on top of every history by dating it in
+  // the future. A day of slack covers clock and time zone mistakes.
+  if (Date.parse(at) > Date.now() + MAX_FUTURE_MS) bad("at must not be more than one day in the future");
+  const db = await database(env);
+  if (!(await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first())) bad(`contact ${contactId} does not exist`);
+  const id = crypto.randomUUID();
+  await db
+    .prepare("INSERT INTO timeline (id, contact_id, source, kind, summary, data, at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline))")
+    .bind(id, contactId, source, entry.kind, entry.summary, data, at)
+    .run();
+  const row = await db.prepare("SELECT * FROM timeline WHERE id = ?").bind(id).first<HistoryRow>();
+  return toHistory(row!);
+}
+
+// Newest first.
+export async function getHistory(env: KernelEnv, contactId: unknown, options?: { limit?: number; before?: string }): Promise<HistoryEntry[]> {
+  if (typeof contactId !== "string") return bad("contactId must be a string");
+  const o = (options ?? {}) as Record<string, unknown>;
+  if (!isPlainObject(o)) return bad("options must be an object");
+  const limit = checkLimit(o.limit);
+  const before = checkTimestamp(o.before, "before");
+  const db = await database(env);
+  const rows = before
+    ? await db.prepare(`SELECT * FROM timeline WHERE contact_id = ? AND at < ? ORDER BY at DESC, seq DESC LIMIT ${limit}`).bind(contactId, before).all<HistoryRow>()
+    : await db.prepare(`SELECT * FROM timeline WHERE contact_id = ? ORDER BY at DESC, seq DESC LIMIT ${limit}`).bind(contactId).all<HistoryRow>();
+  return rows.results.map(toHistory);
+}
+
+type DealRow = { id: string; contact_id: string; title: string; stage: string; amount: number | null; currency: string | null; updated_at: string };
+const toDeal = (r: DealRow): Deal => ({
+  id: r.id,
+  contactId: r.contact_id,
+  title: { kind: "untrusted_text", text: r.title, source: "plugin" },
+  stage: r.stage,
+  amount: r.amount,
+  currency: r.currency,
+  updatedAt: r.updated_at,
+});
+
+export async function getDeal(env: KernelEnv, id: unknown): Promise<Deal | null> {
+  if (typeof id !== "string") return bad("id must be a string");
+  const db = await database(env);
+  const row = await db.prepare("SELECT * FROM deals WHERE id = ?").bind(id).first<DealRow>();
+  return row ? toDeal(row) : null;
+}
+
+export async function findDeals(env: KernelEnv, query: DealQuery | undefined): Promise<Deal[]> {
+  const q = (query ?? {}) as Record<string, unknown>;
+  if (!isPlainObject(q)) return bad("query must be an object");
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (q.contactId !== undefined) where.push("contact_id = ?"), args.push(optText(q.contactId, "contactId", 100));
+  if (q.stage !== undefined) where.push("stage = ?"), args.push(optText(q.stage, "stage", 40));
+  const limit = checkLimit(q.limit);
+  const db = await database(env);
+  const sql = `SELECT * FROM deals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated_at DESC, id LIMIT ${limit}`;
+  return (await db.prepare(sql).bind(...args).all<DealRow>()).results.map(toDeal);
+}
+
+export async function upsertDeal(env: KernelEnv, source: string, input: DealInput): Promise<{ deal: Deal; created: boolean; stageChanged: boolean }> {
+  if (!isPlainObject(input)) return bad("input must be an object");
+  for (const k of Object.keys(input)) if (!["id", "contactId", "title", "stage", "amount", "currency"].includes(k)) bad(`unknown field ${k}`);
+  if (typeof input.contactId !== "string") bad("contactId must be a string");
+  if (typeof input.title !== "string" || input.title === "" || input.title.length > LIMITS.title) bad(`title must be 1 to ${LIMITS.title} characters`);
+  if (typeof input.stage !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(input.stage)) bad("stage must be a short label: lowercase letters, digits, - and _");
+  if (input.amount !== undefined && (!Number.isSafeInteger(input.amount) || input.amount < 0)) bad("amount must be a whole number of minor units (for example cents), 0 or more");
+  if (input.currency !== undefined && (typeof input.currency !== "string" || !/^[A-Z]{3}$/.test(input.currency))) bad("currency must be a three-letter ISO 4217 code");
+  const db = await database(env);
+  if (!(await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(input.contactId).first())) bad(`contact ${input.contactId} does not exist`);
+  const now = new Date().toISOString();
+  if (input.id === undefined) {
+    const id = crypto.randomUUID();
+    await db
+      .prepare("INSERT INTO deals (id, contact_id, title, stage, amount, currency, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, input.contactId, input.title, input.stage, input.amount ?? null, input.currency ?? null, source, now, now)
+      .run();
+    return { deal: (await getDeal(env, id))!, created: true, stageChanged: false };
+  }
+  if (typeof input.id !== "string") bad("id must be a string");
+  const old = await db.prepare("SELECT * FROM deals WHERE id = ?").bind(input.id).first<DealRow>();
+  if (!old) return bad(`deal ${input.id} does not exist`);
+  await db
+    .prepare("UPDATE deals SET contact_id = ?, title = ?, stage = ?, amount = ?, currency = ?, updated_at = ? WHERE id = ?")
+    .bind(input.contactId, input.title, input.stage, input.amount ?? old.amount, input.currency ?? old.currency, now, input.id)
+    .run();
+  return { deal: (await getDeal(env, input.id))!, created: false, stageChanged: old.stage !== input.stage || (input.amount !== undefined && input.amount !== old.amount) };
+}

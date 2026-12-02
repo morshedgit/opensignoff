@@ -6,11 +6,23 @@ import { unstable_startWorker } from "wrangler";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
+export type Reply<T = any> = { status: number; body: T; headers: Headers };
+
 export type Started = {
   url: URL;
   post<T = any>(path: string, body?: unknown): Promise<{ status: number; body: T }>;
   get<T = any>(path: string): Promise<{ status: number; body: T }>;
+  // Any request with full control of headers and body. `body` is sent as
+  // JSON unless it is a string.
+  request<T = any>(method: string, path: string, opts?: { body?: unknown; headers?: Record<string, string> }): Promise<Reply<T>>;
   stop(): Promise<void>;
+};
+
+// Test values for the Worker secrets in wrangler.jsonc secrets.required.
+// They exist only here; a deploy sets its own with `wrangler secret put`.
+export const TEST_SECRETS = {
+  VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString("base64"),
+  SETUP_TOKEN: "test-setup-token-not-a-secret",
 };
 
 export function pluginSource(name: string): string {
@@ -20,12 +32,14 @@ export function pluginSource(name: string): string {
 // `vars` adds plain-text bindings, for example TEST_HTTP_ORIGINS (see
 // docs/loader.md). They are test-only and never in wrangler.jsonc.
 // `fakeCore: false` leaves FakeCore off even with the test routes on.
-export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string> } = {}): Promise<Started> {
+// `secrets` overrides TEST_SECRETS; a null value leaves that secret unset.
+export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null> } = {}): Promise<Started> {
   const { spikeRoutes = true, fakeCore = true, vars = {} } = opts;
-  const bindings: Record<string, { type: "plain_text"; value: string }> = {};
+  const bindings: Record<string, { type: "plain_text" | "secret_text"; value: string }> = {};
   if (spikeRoutes) bindings.SPIKE_ROUTES = { type: "plain_text", value: "1" };
   if (fakeCore) bindings.FAKE_CORE_ON = { type: "plain_text", value: "1" };
   for (const [name, value] of Object.entries(vars)) bindings[name] = { type: "plain_text", value };
+  for (const [name, value] of Object.entries({ ...TEST_SECRETS, ...opts.secrets })) if (value !== null) bindings[name] = { type: "secret_text", value };
   const worker = await unstable_startWorker({
     config: `${root}wrangler.jsonc`,
     bindings,
@@ -54,8 +68,24 @@ export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: bool
     return { status: res.status, body: parsed as any };
   }
 
+  async function request(method: string, path: string, o: { body?: unknown; headers?: Record<string, string> } = {}) {
+    const res = await fetch(new URL(path, url), {
+      method,
+      headers: o.headers,
+      body: o.body === undefined ? undefined : typeof o.body === "string" ? o.body : JSON.stringify(o.body),
+      redirect: "manual",
+    });
+    const text = await res.text();
+    let parsed: unknown = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {}
+    return { status: res.status, body: parsed as any, headers: res.headers };
+  }
+
   return {
     url,
+    request,
     post: (path, body = {}) => call("POST", path, body),
     get: (path) => call("GET", path),
     stop: () => worker.dispose(),

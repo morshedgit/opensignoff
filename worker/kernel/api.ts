@@ -1,0 +1,279 @@
+// The kernel HTTP API under /api: what the admin shell calls (docs/shell.md
+// section 4) plus sign-in, users and the vault (docs/kernel.md).
+//
+// Every route is declared through `route()` with its access rule, so a route
+// cannot exist without one:
+//   - "public": no session (setup, login, accepting an invite);
+//   - a list of roles: a session whose user holds one of them.
+// Anything else under /api answers 404 route.unknown.
+//
+// CSRF: every request that is not GET or HEAD must have
+// `content-type: application/json` (415 otherwise) and an Origin header equal
+// to the origin it was sent to (403 otherwise). A form on another site cannot
+// send JSON, and a script on another site cannot forge Origin. The session
+// cookie is also SameSite=Strict. The shell sends no CSRF token, so the
+// kernel does not require one.
+import { Hono, type Context } from "hono";
+import type { Bundle } from "../../contract/v0/validate.ts";
+import * as crm from "./crm.ts";
+import { plugins, type KernelEnv } from "./env.ts";
+import {
+  acceptInvite,
+  checkLogin,
+  clearedCookie,
+  cookieToken,
+  createSession,
+  endSession,
+  inviteUser,
+  listUsers,
+  reissueInvite,
+  sessionCookie,
+  sessionUser,
+  setupOwner,
+  type Role,
+  type User,
+} from "./identity.ts";
+import { installedPlugins } from "./registry.ts";
+import { deleteSecret, listSecrets, putSecret } from "./vault.ts";
+
+type Vars = { user: User; body: Record<string, unknown> };
+type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
+
+export type Access = "public" | readonly Role[];
+export const ANY_ROLE: readonly Role[] = ["owner", "marketer", "staff"];
+export const OWNER: readonly Role[] = ["owner"];
+
+type Method = "GET" | "POST" | "DELETE";
+export type RouteInfo = { method: Method; path: string; access: Access };
+// The full route table, exported so a test can walk every route.
+export const API_ROUTES: RouteInfo[] = [];
+
+export type Issue = { path: string; message: string };
+export function apiError(status: number, code: string, message: string, issues?: Issue[]): Response {
+  return Response.json({ error: { code, message, ...(issues ? { issues } : {}) } }, { status, headers: { "cache-control": "no-store" } });
+}
+
+const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+// CSRF check. Exported for tests of the rule itself.
+export function csrfProblem(req: Request): Response | null {
+  if (!STATE_CHANGING.has(req.method)) return null;
+  const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") return apiError(415, "request.content_type", "Send this request as application/json.");
+  const origin = req.headers.get("origin");
+  if (origin === null || origin !== new URL(req.url).origin) return apiError(403, "csrf.origin", "This request did not come from this site.");
+  return null;
+}
+
+export const api = new Hono<{ Bindings: KernelEnv; Variables: Vars }>();
+
+api.use("*", async (c, next) => {
+  const refused = csrfProblem(c.req.raw);
+  if (refused) return refused;
+  await next();
+  c.res.headers.set("cache-control", "no-store");
+});
+
+function route(method: Method, path: string, access: Access, handler: (c: C) => Promise<Response> | Response): void {
+  API_ROUTES.push({ method, path, access });
+  const wrapped = async (c: C) => {
+    if (access !== "public") {
+      const token = cookieToken(c.req.header("cookie"));
+      const user = token ? await sessionUser(c.env, token) : null;
+      if (!user) return apiError(401, "auth.required", "Sign in first.");
+      if (!access.includes(user.role)) return apiError(403, "auth.forbidden", "Your role does not allow this.");
+      c.set("user", user);
+    }
+    if (method !== "GET") {
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return apiError(400, "request.json", "The request body is not valid JSON.");
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) return apiError(400, "request.json", "The request body must be a JSON object.");
+      c.set("body", body as Record<string, unknown>);
+    }
+    return handler(c);
+  };
+  if (method === "GET") api.get(path, wrapped);
+  else if (method === "POST") api.post(path, wrapped);
+  else api.delete(path, wrapped);
+}
+
+const withSession = async (c: C, user: User, status: 200 | 201 = 200) => {
+  const { token, expiresAt } = await createSession(c.env, user.id);
+  return new Response(JSON.stringify({ user, expiresAt }), { status, headers: { "content-type": "application/json", "set-cookie": sessionCookie(token) } });
+};
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+route("POST", "/setup", "public", async (c) => {
+  const r = await setupOwner(c.env, c.get("body"));
+  return r.ok ? withSession(c, r.user, 201) : apiError(r.status, r.code, r.message);
+});
+
+route("POST", "/login", "public", async (c) => {
+  const r = await checkLogin(c.env, c.get("body"));
+  return r.ok ? withSession(c, r.user) : apiError(r.status, r.code, r.message);
+});
+
+route("POST", "/invites/accept", "public", async (c) => {
+  const r = await acceptInvite(c.env, c.get("body"));
+  return r.ok ? withSession(c, r.user) : apiError(r.status, r.code, r.message);
+});
+
+route("POST", "/logout", ANY_ROLE, async (c) => {
+  const token = cookieToken(c.req.header("cookie"));
+  if (token) await endSession(c.env, token);
+  return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json", "set-cookie": clearedCookie() } });
+});
+
+route("GET", "/me", ANY_ROLE, (c) => c.json({ user: c.get("user") }));
+
+route("GET", "/users", OWNER, async (c) => c.json({ users: await listUsers(c.env) }));
+
+// The invite token is returned once, here. The Owner passes it to the user.
+route("POST", "/users", OWNER, async (c) => {
+  const r = await inviteUser(c.env, c.get("body"));
+  return r.ok ? c.json({ user: r.user, inviteToken: r.inviteToken, expiresAt: r.expiresAt }, 201) : apiError(r.status, r.code, r.message);
+});
+
+// A new invite token for a user who never set a password (an expired invite
+// would otherwise lock the email out, since emails are unique).
+route("POST", "/users/:id/invite", OWNER, async (c) => {
+  const r = await reissueInvite(c.env, c.req.param("id")!);
+  return r.ok ? c.json({ user: r.user, inviteToken: r.inviteToken, expiresAt: r.expiresAt }) : apiError(r.status, r.code, r.message);
+});
+
+// ---------------------------------------------------------------------------
+// Plugins (docs/shell.md section 4)
+// ---------------------------------------------------------------------------
+
+const PLUGIN_NAME = /^[a-z][a-z0-9-]{1,39}$/;
+
+async function installedBundle(c: C, name: string) {
+  if (!PLUGIN_NAME.test(name)) return null;
+  return plugins(c.env, name).installed();
+}
+
+route("GET", "/plugins", ANY_ROLE, async (c) => {
+  const list = await installedPlugins(c.env);
+  return c.json({ plugins: list.map((p) => ({ name: p.name, displayName: p.displayName, version: p.version })) });
+});
+
+route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
+  const inst = await installedBundle(c, c.req.param("name")!);
+  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const manifest = JSON.parse(inst.bundle["manifest.json"]) as { displayName?: string };
+  return c.json({ name: inst.name, displayName: manifest.displayName ?? inst.name, version: inst.version, ui: JSON.parse(inst.bundle["ui.json"]) });
+});
+
+route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const body = c.get("body");
+  const input = body.input === undefined ? {} : body.input;
+  const user = c.get("user");
+  let r;
+  try {
+    // The actor comes from the session, never from the request body.
+    r = await plugins(c.env, name).callAction(c.req.param("action")!, input, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  } catch (err) {
+    return apiError(500, "action.failed", `The action failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (r.ok) return c.json({ result: r.result ?? null });
+  if (r.status === 409) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  if (r.status === 404) return apiError(404, "action.unknown", r.error);
+  if (r.status === 400) {
+    const issues = ((r.errors ?? []) as { path: string; message: string }[]).map((e) => ({ path: e.path, message: e.message }));
+    return apiError(400, "input.invalid", r.error, issues);
+  }
+  return apiError(r.status, "action.refused", r.error);
+});
+
+// ---------------------------------------------------------------------------
+// Vault: the Owner connects the keys a plugin's manifest declares. The
+// secret goes in and never comes back out of the API.
+// ---------------------------------------------------------------------------
+
+async function declaredCredentials(c: C, name: string): Promise<{ name: string; description: string; hosts: string[] }[] | null> {
+  const inst = await installedBundle(c, name);
+  if (!inst) return null;
+  const manifest = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { http?: { credentials?: { name: string; description: string; hosts: string[] }[] } };
+  return manifest.http?.credentials ?? [];
+}
+
+route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  const declared = await declaredCredentials(c, name);
+  if (!declared) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const connected = new Map((await listSecrets(c.env, name)).map((s) => [s.name, s]));
+  return c.json({
+    credentials: declared.map((d) => ({
+      name: d.name,
+      description: d.description,
+      hosts: d.hosts,
+      connected: connected.has(d.name),
+      ...(connected.has(d.name) ? { updatedAt: connected.get(d.name)!.updatedAt, updatedBy: connected.get(d.name)!.updatedBy } : {}),
+    })),
+  });
+});
+
+route("POST", "/plugins/:name/credentials/:credential", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  const credential = c.req.param("credential")!;
+  const declared = await declaredCredentials(c, name);
+  if (!declared) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  if (!declared.some((d) => d.name === credential)) return apiError(404, "credential.unknown", "The plugin's manifest does not declare this key.");
+  const secret = c.get("body").secret;
+  if (typeof secret !== "string" || secret === "" || secret.length > 8192) return apiError(400, "input.invalid", "secret must be 1 to 8192 characters.");
+  try {
+    await putSecret(c.env, name, credential, secret, { userId: c.get("user").id });
+  } catch (err) {
+    return apiError(503, "vault.unavailable", err instanceof Error ? err.message : String(err));
+  }
+  return c.json({ ok: true });
+});
+
+route("DELETE", "/plugins/:name/credentials/:credential", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const removed = await deleteSecret(c.env, name, c.req.param("credential")!);
+  return removed ? c.json({ ok: true }) : apiError(404, "credential.unknown", "No key is connected under this name.");
+});
+
+// ---------------------------------------------------------------------------
+// Business graph, read only for the workspace team.
+// ---------------------------------------------------------------------------
+
+route("GET", "/contacts", ANY_ROLE, async (c) => {
+  const text = c.req.query("text");
+  const limitText = c.req.query("limit");
+  const limit = limitText === undefined ? undefined : Number(limitText);
+  try {
+    return c.json({ contacts: await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) }) });
+  } catch (err) {
+    if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
+  const id = c.req.param("id")!;
+  const contact = await crm.getContact(c.env, id);
+  if (!contact) return apiError(404, "contact.unknown", "No such contact.");
+  const [history, deals] = await Promise.all([crm.getHistory(c.env, id, { limit: 100 }), crm.findDeals(c.env, { contactId: id, limit: 100 })]);
+  return c.json({ contact, history, deals });
+});
+
+api.all("*", () => apiError(404, "route.unknown", "No such route."));
+
+api.onError((err) => {
+  console.error(err);
+  return apiError(500, "internal", "Something went wrong.");
+});
+
+export default api;
