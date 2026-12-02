@@ -103,6 +103,8 @@ Dated, with the owner's words where they were given.
 - **2026-12-02 Cloudflare: Workers Paid is available; deploys are allowed.**
 - **2026-12-02 Public repo `morshedgit/opensignoff`.** Owner: "No name beyond morshedgit github account. No keys, no tokens. no .env file." Nothing private is committed: no personal or company names, no secrets, no `.env` or `.dev.vars`.
 
+- **2026-12-02 Tooling from the spike (PR #9).** Owner: "yes to all three". Accepted: `@cloudflare/worker-bundler` (experimental, pinned) as the plugin compile path; npm `allowScripts` approves only the `workerd` postinstall; Node >=22.18 with untypechecked `node --test` scripts.
+
 ### Still open
 
 - **Trusted tier for first-party plugins** (risk 4).
