@@ -94,6 +94,16 @@ describe("2. The plugin gets exactly one RPC stub and nothing else", () => {
     const r = await sandbox("readUnboundEnv");
     assert.deepEqual(r, { ok: false, error: "Error: DB is not bound" });
   });
+
+  test("negative: ambient channels expose only the plugin's own exports and CORE", async () => {
+    const r = await sandbox("ambient");
+    assert.deepEqual(r, {
+      ctxExports: ["App", "Probe", "default"],
+      importedEnv: ["CORE"],
+      importedExports: ["App", "Probe", "default"],
+      globalNames: [],
+    });
+  });
 });
 
 describe("3. Supervisor Durable Object runs the plugin as a Facet with its own SQLite", () => {
@@ -144,6 +154,17 @@ describe("3. Supervisor Durable Object runs the plugin as a Facet with its own S
     await k.post(`/spike/facet/other-host/install`, { source, plugin: "probe" });
     const res = await k.post(`/spike/facet/other-host/call/bump`, {});
     assert.equal(res.body.result, 1);
+  });
+
+  test("abort plus new code: the facet runs the new version and keeps its data", async () => {
+    assert.equal(await call("version"), "probe-v1");
+    assert.equal(await call("bump"), 3);
+    const v2 = source.replace('"probe-v1"', '"probe-v2"');
+    assert.notEqual(v2, source);
+    const res = await k.post(`/spike/facet/${host}/install`, { source: v2, plugin: "probe" });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(await call("version"), "probe-v2");
+    assert.equal(await call("bump"), 4);
   });
 
   test("facets.delete() wipes the facet database", async () => {

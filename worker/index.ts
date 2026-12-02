@@ -133,16 +133,19 @@ export type ApprovalOutput = { outcome: "decided"; decision: string } | { outcom
 export class ApprovalWorkflow extends WorkflowEntrypoint<Env, ApprovalParams> {
   async run(event: WorkflowEvent<ApprovalParams>, step: WorkflowStep): Promise<ApprovalOutput> {
     await step.do("request sign-off", async () => ({ requestedAt: Date.now() }));
+    // Only the wait is guarded: a timeout is an expected outcome, any other
+    // failure should fail the instance.
+    let signOff: { payload: { decision: string } };
     try {
-      const signOff = await step.waitForEvent<{ decision: string }>("wait for sign-off", {
+      signOff = await step.waitForEvent<{ decision: string }>("wait for sign-off", {
         type: "sign-off",
         timeout: event.payload.timeout as WorkflowTimeoutDuration,
       });
-      const decision = await step.do("record decision", async () => signOff.payload.decision);
-      return { outcome: "decided", decision };
     } catch (err) {
       return { outcome: "timed-out", error: err instanceof Error ? err.message : String(err) };
     }
+    const decision = await step.do("record decision", async () => signOff.payload.decision);
+    return { outcome: "decided", decision };
   }
 }
 

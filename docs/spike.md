@@ -4,7 +4,7 @@ Date: 2026-12-02. Local only; nothing was deployed.
 
 ## Result
 
-All five points run in Wrangler's local runtime and are covered by `npm test` (21 tests, all passing, about 8 seconds).
+All five points run in Wrangler's local runtime and are covered by `npm test` (23 tests, all passing, about 8 seconds, also from a clean `npm ci`).
 
 | # | Point | Local result |
 |---|-------|--------------|
@@ -102,9 +102,9 @@ await worker.ready; const url = await worker.url; await worker.dispose();
 ## What the tests show
 
 1. Network. With `globalOutbound: null`, plugin `fetch()` and `connect()` both throw `Error: This worker is not permitted to access the internet via global functions like fetch(). It must use capabilities (such as bindings in 'env') to talk to the outside world.` As a control, the same plugin with `globalOutbound: ctx.exports.DenyAllGateway({ props: {} })` gets the gateway's 451 response, so routing is decided by the loader config. No test needs the internet.
-2. One stub. `Object.keys(env)` inside the plugin is `["CORE"]`. `CORE.whoami()` returns the `props` the kernel set; the plugin never sees `props`. Calling an undefined method fails with `TypeError: The RPC receiver does not implement the method "deleteEverything".` A binding that was never granted (`env.DB`) is `undefined`.
-3. Facets. `PluginHost` stores the plugin source and a fake vault key in its own SQLite tables, then runs `App` as facet `app`. The facet's `sqlite_master` lists only `visits`; `SELECT * FROM supervisor_secrets` from the facet fails with `no such table`. The supervisor's tables do not include `visits`. A counter persists across calls, a second supervisor instance has its own facet database, and `facets.delete()` empties it. The facet is also network-blocked and can still call `CORE`.
-4. Workflows. An instance with a 1 hour timeout stays `running` until `sendEvent({ type: "sign-off", payload: { decision: "approved" } })`, then completes with `{ outcome: "decided", decision: "approved" }`. An instance with a 2 second timeout completes with `{ outcome: "timed-out", error: "WorkflowTimeoutError: Execution timed out after 2000ms" }`.
+2. One stub. `Object.keys(env)` inside the plugin is `["CORE"]`. `CORE.whoami()` returns the `props` the kernel set; the plugin never sees `props`. Calling an undefined method fails with `TypeError: The RPC receiver does not implement the method "deleteEverything".` A binding that was never granted (`env.DB`) is `undefined`. The other ambient channels were checked too: `this.ctx.exports` and `import { exports } from "cloudflare:workers"` list only the plugin's own exports (`App`, `Probe`, `default`), `import { env } from "cloudflare:workers"` lists only `CORE`, and no kernel binding names appear on `globalThis`. Kernel classes (`CoreApi`, `PluginHost`, `ApprovalWorkflow`) and `LOADER` are not reachable.
+3. Facets. `PluginHost` stores the plugin source and a fake vault key in its own SQLite tables, then runs `App` as facet `app`. The facet's `sqlite_master` lists only `visits`; `SELECT * FROM supervisor_secrets` from the facet fails with `no such table`. The supervisor's tables do not include `visits`. A counter persists across calls, a second supervisor instance has its own facet database, and `facets.delete()` empties it. Reinstalling changed source (new hash) calls `facets.abort()`; the next call runs the new code (`version()` goes from `probe-v1` to `probe-v2`) and the counter continues from where it was, so facet data survives a code swap. The facet is also network-blocked and can still call `CORE`.
+4. Workflows. Only the `waitForEvent` call is wrapped in try/catch, so other step failures still fail the instance. An instance with a 1 hour timeout stays `running` until `sendEvent({ type: "sign-off", payload: { decision: "approved" } })`, then completes with `{ outcome: "decided", decision: "approved" }`. An instance with a 2 second timeout completes with `{ outcome: "timed-out", error: "WorkflowTimeoutError: Execution timed out after 2000ms" }`.
 5. Compile. `createWorker` turns `worker.ts` (with an `enum`, interfaces and generics) into one JS module with no TS syntax, and it runs. Handing the raw `.ts` to the loader fails with `Uncaught SyntaxError: Unexpected strict mode reserved word`. A source with a syntax error is reported as a 422 and never loaded.
 
 ## Findings that affect the plugin contract
@@ -113,7 +113,7 @@ await worker.ready; const url = await worker.url; await worker.dispose();
 - `createWorker` will fetch npm packages from the registry if the plugin source has a `package.json` with dependencies. This spike only used dependency-free plugins. The contract should decide whether plugins may declare npm dependencies; if yes, the build step makes network calls the plugin itself cannot.
 - `ctx.exports.X(...)` must be called with an options object. `ctx.exports.DenyAllGateway()` with no argument throws `parameter 1 is not of type 'Options'`; `({ props: {} })` works.
 - `ctx.exports` works inside a Durable Object as `this.ctx.exports`, so the supervisor can mint the `CORE` stub for its facet.
-- A facet's code is chosen when `facets.get()` first runs its callback. To ship new plugin code, call `facets.abort(name, reason)` and use a new `LOADER.get` id (we key it by the source hash). Storage survives `abort`; `delete` wipes it. This fits versioning and rollback: data lives with the facet, code is swappable.
+- A facet's code is chosen when `facets.get()` first runs its callback. To ship new plugin code, call `facets.abort(name, reason)` and use a new `LOADER.get` id (we key it by the source hash). Tested: storage survives `abort` and the new code sees the old data; `delete` wipes it. This fits versioning and rollback: data lives with the facet, code is swappable. It also means a new plugin version must cope with the old version's tables (schema migrations are a contract question).
 - The facet's `env` is the `env` given to `LOADER.get` for that worker, so the same "only the stubs the manifest grants" rule applies to the facet.
 - `WorkerLoaderWorkerCode` also has `limits: { cpuMs, subRequests }` and `getEntrypoint(name, { props, limits })`. Not tested here, but useful for per-plugin resource caps.
 - Facets need a SQLite-backed supervisor class (`new_sqlite_classes`).
@@ -127,4 +127,5 @@ await worker.ready; const url = await worker.url; await worker.dispose();
 - Long Workflow waits (days); only 1 hour (interrupted) and 2 seconds were run. Workflow behavior across a dev server restart (tests run with `persist: false`).
 - `limits`, `tails`, and `facets.clone` were not exercised.
 - Plugins with npm dependencies through `createWorker`.
+- npm 11 blocks install scripts by default. `package.json` has `allowScripts` for `workerd` (its postinstall sets up the runtime binary). The `esbuild` postinstall is not approved and was not needed.
 - Test scripts under `scripts/` are run by Node's type stripping and are not type-checked by `tsc` (we did not add `@types/node`).

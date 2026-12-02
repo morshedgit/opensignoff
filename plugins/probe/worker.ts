@@ -2,7 +2,7 @@
 // kernel Worker and loaded through the Worker Loader binding. It is not part
 // of the kernel bundle. Every method reports what it could or could not do,
 // so the tests can assert on the sandbox from the outside.
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint, env as ambientEnv, exports as ambientExports } from "cloudflare:workers";
 import { connect } from "cloudflare:sockets";
 
 // The only capability the kernel hands to a plugin in this spike.
@@ -27,6 +27,9 @@ async function attempt(fn: () => unknown): Promise<Outcome> {
 
 // TypeScript-only syntax on purpose (enum, type annotations, generics), so a
 // missing compile step fails loudly.
+// The tests rewrite this string to install a new code version.
+const VERSION: string = "probe-v1";
+
 enum Marker {
   Compiled = "compiled-from-typescript",
 }
@@ -34,6 +37,17 @@ enum Marker {
 export class Probe extends WorkerEntrypoint<PluginEnv> {
   marker(): string {
     return Marker.Compiled;
+  }
+
+  // Other ways a plugin might find capabilities besides its env argument.
+  ambient(): Record<string, string[]> {
+    const keys = (o: unknown) => (o && typeof o === "object" ? Object.keys(o).sort() : [String(o)]);
+    return {
+      ctxExports: keys((this.ctx as unknown as { exports?: unknown }).exports),
+      importedEnv: keys(ambientEnv),
+      importedExports: keys(ambientExports),
+      globalNames: Object.getOwnPropertyNames(globalThis).filter((n) => /^(LOADER|PLUGIN_HOST|APPROVAL|CORE|CoreApi|PluginHost)$/.test(n)),
+    };
   }
 
   envKeys(): string[] {
@@ -86,6 +100,10 @@ export class App extends DurableObject<PluginEnv> {
   constructor(ctx: DurableObjectState, env: PluginEnv) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS visits (n INTEGER NOT NULL)");
+  }
+
+  version(): string {
+    return VERSION;
   }
 
   bump(): number {
