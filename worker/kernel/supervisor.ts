@@ -5,6 +5,7 @@
 // runs the plugin as facet "app" with only the stubs the plugin's scopes
 // grant.
 import { DurableObject } from "cloudflare:workers";
+import type { ApprovalStatus, PluginEvent } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, migrationFiles, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { compilePlugin } from "./compile.ts";
@@ -178,6 +179,31 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     return { ok: true, result };
   }
 
+  // Delivers one event to the plugin's `events` handler, if the installed
+  // manifest still subscribes to it. Called by EventWorkflow.
+  async deliverEvent(event: PluginEvent): Promise<{ delivered: boolean }> {
+    const m = this.manifest();
+    if (!m || !(m.events?.subscribes ?? []).includes(event.type)) return { delivered: false };
+    await this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } });
+    return { delivered: true };
+  }
+
+  // Runs one manifest cron. Called by the Worker's scheduled handler.
+  async runCron(name: string): Promise<void> {
+    const m = this.manifest();
+    if (!m) throw new Error("plugin is not installed");
+    if (!(m.crons ?? []).some((c) => c.name === name)) throw new Error(`plugin ${m.name} has no cron ${name}`);
+    await this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } });
+  }
+
+  // Tells the plugin a ticket it caused was decided or expired. Returns
+  // false when the plugin has no approvalDecided handler.
+  async approvalDecided(status: ApprovalStatus): Promise<boolean> {
+    const m = this.manifest();
+    if (!m) return false;
+    return this.#facet().osApprovalDecided(status, { origin: "approval", plugin: { name: m.name, version: m.version } });
+  }
+
   #facet(): FacetApi {
     return this.ctx.facets.get(FACET, async () => {
       let worker = this.#next;
@@ -222,6 +248,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           methods,
           http: manifest.http ?? null,
           emits: (manifest.events?.emits ?? []).map((e) => e.type),
+          workflows: (manifest.workflows ?? []) as StubProps["workflows"],
         },
       });
     }

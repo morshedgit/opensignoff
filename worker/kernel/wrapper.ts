@@ -23,6 +23,10 @@ export type FacetApi = {
   osMigrate(statements: string[]): Promise<void>;
   osTables(): Promise<string[]>;
   osAction(name: string, input: unknown, meta: ActionMeta): Promise<unknown>;
+  osEvent(type: string, event: unknown, meta: ActionMeta): Promise<void>;
+  osCron(name: string, meta: ActionMeta): Promise<void>;
+  // false when the plugin has no approvalDecided handler.
+  osApprovalDecided(status: unknown, meta: ActionMeta): Promise<boolean>;
 };
 
 export type ActionMeta = {
@@ -65,18 +69,39 @@ export class ${FACET_CLASS} extends DurableObject {
       .map((r) => r.name);
   }
 
-  async osAction(name, input, meta) {
-    const actions = plugin.actions;
-    if (!Object.hasOwn(actions, name) || typeof actions[name] !== "function") throw new Error("no handler for action " + name);
+  osContext(meta) {
     const sql = this.ctx.storage.sql;
-    const ctx = Object.freeze({
+    return Object.freeze({
       env: this.env,
       sql: Object.freeze({ exec: (query, ...bindings) => sql.exec(query, ...bindings) }),
       plugin: Object.freeze({ ...meta.plugin }),
       origin: meta.origin,
       ...(meta.actor ? { actor: Object.freeze({ ...meta.actor }) } : {}),
     });
-    return await actions[name](input, ctx);
+  }
+
+  async osAction(name, input, meta) {
+    const actions = plugin.actions;
+    if (!Object.hasOwn(actions, name) || typeof actions[name] !== "function") throw new Error("no handler for action " + name);
+    return await actions[name](input, this.osContext(meta));
+  }
+
+  async osEvent(type, event, meta) {
+    const events = plugin.events ?? {};
+    if (!Object.hasOwn(events, type) || typeof events[type] !== "function") throw new Error("no handler for event " + type);
+    await events[type](event, this.osContext(meta));
+  }
+
+  async osCron(name, meta) {
+    const crons = plugin.crons ?? {};
+    if (!Object.hasOwn(crons, name) || typeof crons[name] !== "function") throw new Error("no handler for cron " + name);
+    await crons[name](this.osContext(meta));
+  }
+
+  async osApprovalDecided(status, meta) {
+    if (typeof plugin.approvalDecided !== "function") return false;
+    await plugin.approvalDecided(status, this.osContext(meta));
+    return true;
   }
 }
 `;

@@ -13,14 +13,17 @@
 // perform anything: they store the exact request in the approval queue and
 // return a ticket. approvals.ts performs it after sign-off.
 //
-// CRM is the real business graph in D1 (crm.ts). EVENTS, WORKFLOWS and
-// NOTIFY.team are still backed by FakeCore (fake-core.ts, test-only) until
-// their modules land.
+// Every stub is backed by the real kernel modules: crm.ts, events.ts,
+// workflows.ts, assets.ts, notify.ts. FakeCore (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TeamMessage } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import type { KernelEnv } from "./env.ts";
+import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
+import { emitEvent } from "./events.ts";
+import { notifyTeam, prepareContactMessage } from "./notify.ts";
+import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
 
@@ -31,6 +34,8 @@ export type StubProps = {
   http: HttpConfig | null;
   // Event types the manifest lists under events.emits.
   emits: string[];
+  // The manifest's workflows, with their steps.
+  workflows: { name: string; steps: Step[] }[];
 };
 
 // Binding name to the kernel class that serves it.
@@ -45,10 +50,6 @@ export const STUB_CLASSES: Record<string, string> = {
 
 function allow(props: StubProps, binding: string, method: string): void {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
-}
-
-async function fake(env: KernelEnv, props: StubProps, binding: string, method: string, args: unknown[]): Promise<number> {
-  return fakeCore(env).record(props.plugin, binding, method, args);
 }
 
 // Test-only call log for stubs backed by real modules: records the call in
@@ -104,36 +105,47 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
 }
 
 export class EventsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
-  async emit(type: string, payload: unknown) {
+  async emit(type: string, payload: JsonObject) {
     allow(this.ctx.props, "EVENTS", "emit");
     if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
-    const seq = await fake(this.env, this.ctx.props, "EVENTS", "emit", [type, payload]);
-    return { eventId: `fake-event-${seq}` };
+    await spy(this.env, this.ctx.props, "EVENTS", "emit", [type, payload]);
+    return emitEvent(this.env, this.ctx.props.plugin, type, payload);
   }
 }
 
 export class WorkflowsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
-  async start(name: string, input: unknown, options?: { key?: string }) {
+  // Only workflows the manifest declares; the steps come from the manifest
+  // the stub was minted for, never from the plugin's call.
+  async start(name: string, input: JsonObject, options?: { key?: string }) {
     allow(this.ctx.props, "WORKFLOWS", "start");
-    const seq = await fake(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input, options ?? null]);
-    return { instanceId: `fake-workflow-${seq}` };
+    await spy(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input, options ?? null]);
+    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options);
   }
+  // Only this plugin's own runs.
   async get(instanceId: string) {
     allow(this.ctx.props, "WORKFLOWS", "get");
-    await fake(this.env, this.ctx.props, "WORKFLOWS", "get", [instanceId]);
-    return null;
+    return runStatus(this.env, this.ctx.props.plugin, instanceId);
   }
   async cancel(instanceId: string) {
     allow(this.ctx.props, "WORKFLOWS", "cancel");
-    await fake(this.env, this.ctx.props, "WORKFLOWS", "cancel", [instanceId]);
+    await cancelRun(this.env, this.ctx.props.plugin, instanceId);
   }
 }
 
 export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
+  // Checked at creation: item kinds and fields, same-origin assets, and an
+  // approver who is an active workspace user (assets.ts).
   async request(request: ApprovalRequest): Promise<ApprovalTicket> {
     allow(this.ctx.props, "APPROVALS", "request");
-    if (typeof request?.title !== "string" || !Array.isArray(request.items)) throw new Error("an approval request needs a title and items");
-    return approvalQueue(this.env).create({ plugin: this.ctx.props.plugin, scope: "approvals.request", title: request.title, request });
+    const r = await checkApprovalRequest(this.env, request);
+    return approvalQueue(this.env).create({
+      plugin: this.ctx.props.plugin,
+      scope: "approvals.request",
+      title: r.title,
+      request: { title: r.title, items: r.items },
+      approver: r.approver,
+      expiresInMs: r.expiresInMs,
+    });
   }
   // Only approvals this plugin's own calls created; not the kernel's install
   // and upgrade tickets, and nothing of other plugins.
@@ -150,22 +162,22 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
 }
 
 export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
-  async team(message: { title: string; body: string; roles?: string[] }) {
+  // In-app notification to workspace users (default: Owners).
+  async team(message: TeamMessage) {
     allow(this.ctx.props, "NOTIFY", "team");
-    await fake(this.env, this.ctx.props, "NOTIFY", "team", [message]);
+    await spy(this.env, this.ctx.props, "NOTIFY", "team", [message]);
+    await notifyTeam(this.env, this.ctx.props.plugin, message as unknown as Record<string, unknown>);
   }
-  // Gated (notify.contact requires approval): queue it, send nothing.
+  // Gated (notify.contact requires approval): resolve the recipient, queue
+  // the exact message and recipient, send nothing.
   async contact(message: ContactMessage): Promise<ApprovalTicket> {
     allow(this.ctx.props, "NOTIFY", "contact");
-    if (typeof message?.contactId !== "string" || typeof message.body !== "string" || !["email", "sms"].includes(message.channel)) {
-      throw new Error("a contact message needs contactId, channel (email or sms) and body");
-    }
-    const exact: ContactMessage = { contactId: message.contactId, channel: message.channel, body: message.body, ...(message.subject !== undefined ? { subject: message.subject } : {}) };
+    const stored = await prepareContactMessage(this.env, message);
     return approvalQueue(this.env).create({
       plugin: this.ctx.props.plugin,
       scope: "notify.contact",
-      title: `Send ${exact.channel} to contact ${exact.contactId}`,
-      request: exact,
+      title: `Send ${stored.message.channel} to contact ${stored.message.contactId}`,
+      request: stored,
     });
   }
 }
