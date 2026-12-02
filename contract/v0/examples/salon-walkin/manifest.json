@@ -1,0 +1,92 @@
+{
+  "$schema": "../../manifest.schema.json",
+  "contractVersion": "0.1",
+  "name": "salon-walkin",
+  "displayName": "Salon walk-ins",
+  "version": "1.1.0",
+  "description": "Check in walk-in clients, keep their nail shade, and follow up with aftercare and a refill reminder.",
+  "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
+  "scopes": ["crm.contacts.write", "crm.timeline.write", "events.emit", "workflows.run", "notify.contact"],
+  "events": {
+    "emits": [{ "type": "salon-walkin.checked_in", "description": "A walk-in client was checked in." }]
+  },
+  "actions": [
+    {
+      "name": "checkIn",
+      "kind": "command",
+      "title": "Check in a walk-in",
+      "description": "Record a walk-in client: adds or updates the contact, stores the service and nail shade, and starts the aftercare follow-up.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["name", "phone", "service", "shade"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "phone": { "type": "string", "minLength": 7, "maxLength": 20 },
+          "email": { "type": "string", "maxLength": 120 },
+          "service": { "enum": ["manicure", "pedicure", "gel", "acrylic"] },
+          "shade": { "type": "string", "minLength": 1, "maxLength": 40 }
+        }
+      }
+    },
+    {
+      "name": "listVisits",
+      "kind": "query",
+      "description": "List recent walk-in visits, newest first.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }
+      }
+    },
+    {
+      "name": "visitStats",
+      "kind": "query",
+      "description": "Count today's walk-ins.",
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "setVisitStatus",
+      "kind": "command",
+      "description": "Move a visit to waiting, in the chair, or done.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id", "to"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "to": { "enum": ["waiting", "in_chair", "done"] }
+        }
+      }
+    },
+    {
+      "name": "sendAftercare",
+      "kind": "command",
+      "description": "Prepare the 24-hour aftercare message for a client. It waits for approval before it is sent.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["contactId"],
+        "additionalProperties": false,
+        "properties": { "contactId": { "type": "string", "minLength": 1 } }
+      }
+    },
+    {
+      "name": "sendRefillReminder",
+      "kind": "command",
+      "description": "Prepare the 18-day refill reminder for a client. It waits for approval before it is sent.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["contactId"],
+        "additionalProperties": false,
+        "properties": { "contactId": { "type": "string", "minLength": 1 } }
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "name": "aftercare",
+      "description": "Aftercare message after 24 hours, refill reminder on day 18.",
+      "steps": [{ "sleep": "24 hours" }, { "call": "sendAftercare" }, { "sleep": "17 days" }, { "call": "sendRefillReminder" }]
+    }
+  ]
+}

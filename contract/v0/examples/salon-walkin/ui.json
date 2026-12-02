@@ -1,0 +1,72 @@
+{
+  "$schema": "../../ui.schema.json",
+  "contractVersion": "0.1",
+  "pages": [
+    {
+      "id": "front-desk",
+      "title": "Front desk",
+      "components": [
+        { "type": "StatCard", "id": "today", "label": "Walk-ins today", "source": "visitStats", "field": "today", "format": "number" },
+        {
+          "type": "Form",
+          "id": "check-in",
+          "title": "Check in",
+          "action": "checkIn",
+          "submitLabel": "Check in",
+          "fields": [
+            { "name": "name", "label": "Name", "input": "text", "required": true },
+            { "name": "phone", "label": "Phone", "input": "phone", "required": true },
+            { "name": "email", "label": "Email", "input": "email" },
+            {
+              "name": "service",
+              "label": "Service",
+              "input": "select",
+              "required": true,
+              "options": [
+                { "value": "manicure", "label": "Manicure" },
+                { "value": "pedicure", "label": "Pedicure" },
+                { "value": "gel", "label": "Gel" },
+                { "value": "acrylic", "label": "Acrylic" }
+              ]
+            },
+            { "name": "shade", "label": "Nail shade", "input": "text", "required": true }
+          ]
+        },
+        {
+          "type": "Kanban",
+          "id": "chairs",
+          "title": "Today",
+          "source": "listVisits",
+          "groupBy": "status",
+          "lanes": [
+            { "value": "waiting", "label": "Waiting" },
+            { "value": "in_chair", "label": "In the chair" },
+            { "value": "done", "label": "Done" }
+          ],
+          "card": { "title": "name", "subtitle": "service" },
+          "move": "setVisitStatus"
+        }
+      ]
+    },
+    {
+      "id": "history",
+      "title": "History",
+      "components": [
+        {
+          "type": "DataTable",
+          "id": "visits",
+          "title": "Visits",
+          "source": "listVisits",
+          "pageSize": 25,
+          "columns": [
+            { "field": "visitedAt", "label": "When", "format": "datetime" },
+            { "field": "name", "label": "Client" },
+            { "field": "service", "label": "Service", "format": "badge" },
+            { "field": "shade", "label": "Shade" }
+          ]
+        },
+        { "type": "ApprovalCard", "id": "pending-messages", "title": "Messages waiting for approval", "status": "pending" }
+      ]
+    }
+  ]
+}

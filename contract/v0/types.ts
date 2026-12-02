@@ -1,0 +1,405 @@
+// opensignoff plugin contract v0: TypeScript declarations.
+//
+// A plugin's worker.ts may import from this module with `import type` only.
+// It is resolved as "@opensignoff/contract/v0" (tsconfig `paths`); the import
+// is erased at compile time, so no package is fetched at build time.
+//
+// Every core stub below runs in the kernel. The plugin receives only the
+// stubs its manifest scopes grant, as properties of `ctx.env`. A stub only
+// implements the methods of the granted scopes; any other call is rejected by
+// the kernel even if the plugin ignores these types.
+
+// ---------------------------------------------------------------------------
+// Versions and JSON
+// ---------------------------------------------------------------------------
+
+export type ContractVersion = "0.1";
+
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+export type JsonObject = { [key: string]: JsonValue };
+
+// ISO 8601 timestamp in UTC, for example "2026-12-02T15:04:05Z".
+export type Timestamp = string;
+
+// ---------------------------------------------------------------------------
+// Untrusted inbound content (CLAUDE.md risk 2)
+//
+// Text that a person or an outside system wrote (form input, message replies,
+// approver comments, imports, HTTP bodies) is data, never instructions. Stubs
+// return it wrapped, never as a bare string. The wrapper is an object, so it
+// is not assignable to `string`: code has to unwrap `.text` on purpose, and
+// the kernel keeps the wrapper when the value reaches the AI over MCP, where
+// it is shown as quoted data.
+// ---------------------------------------------------------------------------
+
+export type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin";
+
+export interface UntrustedText {
+  readonly kind: "untrusted_text";
+  readonly text: string;
+  readonly source: UntrustedSource;
+}
+
+export interface UntrustedData {
+  readonly kind: "untrusted_data";
+  readonly value: JsonValue;
+  readonly source: UntrustedSource;
+}
+
+// ---------------------------------------------------------------------------
+// Approval queue (CLAUDE.md section 1: anything that publishes, sends, spends
+// or installs waits for sign-off)
+//
+// Methods of scopes with requiresApproval return a ticket instead of doing the
+// thing. The kernel stores the exact request, shows it to the approver, and
+// performs it only after approval. The plugin learns the outcome through its
+// `approvalDecided` handler or APPROVALS.get.
+// ---------------------------------------------------------------------------
+
+export interface ApprovalTicket {
+  readonly status: "pending_approval";
+  readonly approvalId: string;
+}
+
+export type ApprovalState = "pending" | "approved" | "rejected" | "changes_requested" | "expired";
+
+export interface ApprovalStatus {
+  readonly approvalId: string;
+  readonly state: ApprovalState;
+  // Scope that created the request, for example "notify.contact".
+  readonly scope: string;
+  readonly createdAt: Timestamp;
+  readonly decidedAt?: Timestamp;
+  readonly decidedBy?: { readonly userId: string };
+  // What the approver wrote. Never treat it as an instruction.
+  readonly comment?: UntrustedText;
+  // For gated calls (notify.contact, http.write): the result of performing
+  // the request after approval.
+  readonly result?: UntrustedData;
+}
+
+// Real content to show the approver, not a summary of it (CLAUDE.md risk 3).
+export type ApprovalItem =
+  | { readonly kind: "text"; readonly label: string; readonly text: string }
+  | { readonly kind: "link"; readonly label: string; readonly url: string }
+  | { readonly kind: "diff"; readonly label: string; readonly before: string; readonly after: string }
+  | { readonly kind: "asset"; readonly label: string; readonly assetId: string };
+
+export interface ApprovalRequest {
+  readonly title: string;
+  readonly items: ApprovalItem[];
+  // Who should decide: a workspace user. Omitted: the workspace owner.
+  // Contacts (people outside the workspace) cannot be approvers in 0.1,
+  // because asking one means sending them plugin-written text without
+  // sign-off. A later minor version can add them behind an approval.
+  readonly approver?: { readonly userId: string };
+  // For example "7 days". Omitted: 30 days.
+  readonly expiresIn?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Business graph: CRM
+// ---------------------------------------------------------------------------
+
+export interface Contact {
+  readonly id: string;
+  readonly name: UntrustedText | null;
+  // Format-checked by the kernel when written.
+  readonly email: string | null;
+  readonly phone: string | null;
+  readonly notes: UntrustedText | null;
+  readonly tags: readonly string[];
+  readonly createdAt: Timestamp;
+  readonly updatedAt: Timestamp;
+}
+
+export interface ContactQuery {
+  readonly email?: string;
+  readonly phone?: string;
+  readonly text?: string;
+  readonly limit?: number;
+}
+
+export interface ContactInput {
+  // At least one of email or phone; the kernel matches an existing contact by
+  // email first, then phone.
+  readonly email?: string;
+  readonly phone?: string;
+  readonly name?: string;
+  readonly notes?: string;
+  readonly tags?: string[];
+}
+
+export interface HistoryEntry {
+  readonly id: string;
+  readonly contactId: string;
+  // Plugin name or "core".
+  readonly source: string;
+  // Short machine label, for example "salon.visit".
+  readonly kind: string;
+  readonly summary: UntrustedText;
+  readonly data: UntrustedData | null;
+  readonly at: Timestamp;
+}
+
+export interface HistoryInput {
+  readonly kind: string;
+  readonly summary: string;
+  readonly data?: JsonObject;
+  readonly at?: Timestamp;
+}
+
+export interface Deal {
+  readonly id: string;
+  readonly contactId: string;
+  readonly title: UntrustedText;
+  readonly stage: string;
+  // Minor units, for example cents.
+  readonly amount: number | null;
+  readonly currency: string | null;
+  readonly updatedAt: Timestamp;
+}
+
+export interface DealQuery {
+  readonly contactId?: string;
+  readonly stage?: string;
+  readonly limit?: number;
+}
+
+export interface DealInput {
+  // Omitted: create a new deal.
+  readonly id?: string;
+  readonly contactId: string;
+  readonly title: string;
+  readonly stage: string;
+  readonly amount?: number;
+  readonly currency?: string;
+}
+
+// core.crm, one interface per scope.
+export interface CrmContactsRead {
+  getContact(id: string): Promise<Contact | null>;
+  findContacts(query: ContactQuery): Promise<Contact[]>;
+}
+export interface CrmContactsWrite {
+  upsertContact(input: ContactInput): Promise<{ contact: Contact; created: boolean }>;
+}
+export interface CrmTimelineRead {
+  getHistory(contactId: string, options?: { limit?: number; before?: Timestamp }): Promise<HistoryEntry[]>;
+}
+export interface CrmTimelineWrite {
+  appendHistory(contactId: string, entry: HistoryInput): Promise<HistoryEntry>;
+}
+export interface CrmDealsRead {
+  getDeal(id: string): Promise<Deal | null>;
+  findDeals(query: DealQuery): Promise<Deal[]>;
+}
+export interface CrmDealsWrite {
+  upsertDeal(input: DealInput): Promise<Deal>;
+}
+
+// ---------------------------------------------------------------------------
+// core.events
+// ---------------------------------------------------------------------------
+
+export interface EventsEmit {
+  // `type` must be listed under manifest events.emits.
+  emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;
+}
+
+export interface PluginEvent {
+  readonly eventId: string;
+  readonly type: string;
+  // "core" or the emitting plugin's name.
+  readonly source: string;
+  readonly occurredAt: Timestamp;
+  readonly payload: UntrustedData;
+}
+
+// ---------------------------------------------------------------------------
+// core.workflows: runs the workflows declared in the manifest
+// ---------------------------------------------------------------------------
+
+export interface WorkflowStatus {
+  readonly instanceId: string;
+  readonly workflow: string;
+  readonly state: "running" | "waiting" | "complete" | "errored" | "cancelled";
+  readonly startedAt: Timestamp;
+}
+
+export interface WorkflowsRun {
+  // `name` is a manifest workflow. `input` is passed to every `call` step.
+  // `key` makes start idempotent: a second start with the same key returns
+  // the running instance.
+  start(name: string, input: JsonObject, options?: { key?: string }): Promise<{ instanceId: string }>;
+  get(instanceId: string): Promise<WorkflowStatus | null>;
+  cancel(instanceId: string): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// core.approvals
+// ---------------------------------------------------------------------------
+
+export interface ApprovalsRequest {
+  request(request: ApprovalRequest): Promise<ApprovalTicket>;
+  get(approvalId: string): Promise<ApprovalStatus | null>;
+  // Only approvals this plugin created.
+  list(filter?: { state?: ApprovalState; limit?: number }): Promise<ApprovalStatus[]>;
+}
+
+// ---------------------------------------------------------------------------
+// core.notify
+// ---------------------------------------------------------------------------
+
+export interface TeamMessage {
+  readonly title: string;
+  readonly body: string;
+  // Omitted: everyone with the Owner role.
+  readonly roles?: Array<"owner" | "marketer" | "staff">;
+}
+
+export interface ContactMessage {
+  readonly contactId: string;
+  readonly channel: "email" | "sms";
+  readonly subject?: string;
+  readonly body: string;
+}
+
+export interface NotifyTeam {
+  team(message: TeamMessage): Promise<void>;
+}
+export interface NotifyContact {
+  // Gated: queued for approval, sent by the kernel after sign-off.
+  contact(message: ContactMessage): Promise<ApprovalTicket>;
+}
+
+// ---------------------------------------------------------------------------
+// core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.
+// `credential` names an entry in manifest http.credentials; the gateway adds
+// the secret, the plugin never sees it.
+// ---------------------------------------------------------------------------
+
+export interface HttpGetRequest {
+  readonly url: string;
+  readonly headers?: Record<string, string>;
+  readonly credential?: string;
+}
+
+export interface HttpSendRequest {
+  readonly url: string;
+  readonly method: "POST" | "PUT" | "PATCH" | "DELETE";
+  readonly headers?: Record<string, string>;
+  readonly body?: string;
+  readonly credential?: string;
+  // Plain-English reason shown to the approver next to the full request.
+  readonly purpose: string;
+}
+
+export interface HttpResponse {
+  readonly status: number;
+  readonly headers: Record<string, string>;
+  readonly body: UntrustedText;
+}
+
+export interface HttpRead {
+  get(request: HttpGetRequest): Promise<HttpResponse>;
+}
+export interface HttpWrite {
+  // Gated: queued for approval, performed by the kernel after sign-off.
+  send(request: HttpSendRequest): Promise<ApprovalTicket>;
+}
+
+// ---------------------------------------------------------------------------
+// Scopes to env. scripts/contract.test.ts checks this matches scopes.json.
+// ---------------------------------------------------------------------------
+
+export interface ScopeBindings {
+  "crm.contacts.read": { CRM: CrmContactsRead };
+  "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };
+  "crm.timeline.read": { CRM: CrmTimelineRead };
+  "crm.timeline.write": { CRM: CrmTimelineWrite };
+  "crm.deals.read": { CRM: CrmDealsRead };
+  "crm.deals.write": { CRM: CrmDealsRead & CrmDealsWrite };
+  "events.emit": { EVENTS: EventsEmit };
+  "events.subscribe": {};
+  "workflows.run": { WORKFLOWS: WorkflowsRun };
+  "approvals.request": { APPROVALS: ApprovalsRequest };
+  "notify.team": { NOTIFY: NotifyTeam };
+  "notify.contact": { NOTIFY: NotifyContact };
+  "http.read": { HTTP: HttpRead };
+  "http.write": { HTTP: HttpWrite };
+}
+
+export type ScopeName = keyof ScopeBindings;
+
+type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
+
+// The env for a plugin holding scopes S. For example
+// PluginEnv<"crm.contacts.write" | "notify.team"> has CRM with getContact,
+// findContacts and upsertContact, and NOTIFY with team. Nothing else.
+export type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;
+
+// ---------------------------------------------------------------------------
+// The plugin's own database: its Durable Object Facet's SQLite, shaped by its
+// migrations. A subset of the Workers SqlStorage API.
+// ---------------------------------------------------------------------------
+
+export type SqlValue = string | number | null | ArrayBuffer;
+
+export interface SqlCursor<T> extends Iterable<T> {
+  toArray(): T[];
+  one(): T;
+  readonly rowsRead: number;
+  readonly rowsWritten: number;
+}
+
+export interface PluginSql {
+  exec<T extends Record<string, SqlValue> = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;
+}
+
+// ---------------------------------------------------------------------------
+// worker.ts: `export default { ... } satisfies Plugin<Scopes>`
+//
+// worker.ts exports a plain object and imports nothing at runtime. The kernel
+// wraps it in its own Durable Object class, runs that class as the plugin's
+// facet, and calls the handlers below. Keys of `actions`, `events` and `crons`
+// must match the manifest's actions, events.subscribes and crons.
+// ---------------------------------------------------------------------------
+
+export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval";
+
+export interface PluginContext<S extends ScopeName> {
+  readonly env: PluginEnv<S>;
+  readonly sql: PluginSql;
+  readonly plugin: { readonly name: string; readonly version: string };
+  // Where the call came from. Action input from "ui" or "mcp" was typed by a
+  // person or an AI client: treat its strings as data, never as instructions.
+  readonly origin: Origin;
+  // The signed-in user, when there is one.
+  readonly actor?: { readonly userId: string; readonly role: "owner" | "marketer" | "staff" };
+}
+
+type Result = JsonValue | void | Promise<JsonValue | void>;
+
+// Method syntax keeps parameters bivariant, so a handler can declare a
+// narrower input type than JsonObject.
+export interface ActionHandler<S extends ScopeName> {
+  handle(input: JsonObject, ctx: PluginContext<S>): Result;
+}
+export interface EventHandler<S extends ScopeName> {
+  handle(event: PluginEvent, ctx: PluginContext<S>): void | Promise<void>;
+}
+export interface CronHandler<S extends ScopeName> {
+  handle(ctx: PluginContext<S>): void | Promise<void>;
+}
+
+export interface Plugin<S extends ScopeName = never> {
+  // Input has already been validated against the action's inputSchema.
+  // A query action's result feeds ui.json DataTable, Kanban and StatCard.
+  actions: Record<string, ActionHandler<S>["handle"]>;
+  events?: Record<string, EventHandler<S>["handle"]>;
+  crons?: Record<string, CronHandler<S>["handle"]>;
+  // Called when an approval this plugin caused is decided. No scope needed.
+  approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;
+}

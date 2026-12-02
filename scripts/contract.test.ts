@@ -1,0 +1,557 @@
+// Issue #2: plugin contract v0. Pure Node tests of the schemas, the scope
+// list, the type declarations and the bundle validator. Run with `npm test`.
+//
+// Every invalid bundle is the valid example bundle plus one mutation, built
+// in memory, so each negative case fails for exactly the rule it names.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, test } from "node:test";
+import { unsupportedKeywords, validateSchema } from "../contract/v0/jsonschema.ts";
+import {
+  bindingsFor,
+  cronProblem,
+  effectiveScopes,
+  SCOPES,
+  validateBundle,
+  validateUpgrade,
+  type Bundle,
+  type BundleError,
+} from "../contract/v0/validate.ts";
+
+const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
+const EXAMPLE = "contract/v0/examples/salon-walkin/";
+const EXAMPLE_FILES = ["manifest.json", "ui.json", "worker.ts", "migrations/0001_init.sql", "migrations/0002_visit_status.sql"];
+
+function example(): Bundle {
+  return Object.fromEntries(EXAMPLE_FILES.map((f) => [f, read(EXAMPLE + f)]));
+}
+
+type Parts = { files: Bundle; manifest: any; ui: any };
+
+// Valid bundle plus one change. Edit `manifest` / `ui` as objects or `files`
+// as text; the objects are serialized back afterwards.
+function mutate(change: (p: Parts) => void): Bundle {
+  const files = example();
+  const parts: Parts = { files, manifest: JSON.parse(files["manifest.json"]), ui: JSON.parse(files["ui.json"]) };
+  change(parts);
+  if (files["manifest.json"] !== undefined) files["manifest.json"] = JSON.stringify(parts.manifest);
+  if (files["ui.json"] !== undefined) files["ui.json"] = JSON.stringify(parts.ui);
+  return files;
+}
+
+const show = (errors: BundleError[]) => JSON.stringify(errors, null, 1);
+
+function expectOnly(bundle: Bundle, code: string, where: { file?: string; path?: string } = {}) {
+  const { errors } = validateBundle(bundle);
+  assert.deepEqual([...new Set(errors.map((e) => e.code))], [code], show(errors));
+  const hit = errors.find((e) => e.code === code)!;
+  if (where.file !== undefined) assert.equal(hit.file, where.file, show(errors));
+  if (where.path !== undefined) assert.equal(hit.path, where.path, show(errors));
+  assert.ok(hit.message.length > 0);
+}
+
+const worker = (p: Parts, code: string) => (p.files["worker.ts"] = `${code}\n${p.files["worker.ts"]}`);
+
+describe("valid bundle", () => {
+  test("the salon-walkin example passes with no errors", () => {
+    const report = validateBundle(example());
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.ok, true);
+    assert.equal(report.manifest?.name, "salon-walkin");
+  });
+
+  test("it receives exactly the stubs its scopes grant", () => {
+    const { scopes } = JSON.parse(example()["manifest.json"]);
+    assert.deepEqual(bindingsFor(scopes), {
+      CRM: ["appendHistory", "findContacts", "getContact", "upsertContact"],
+      EVENTS: ["emit"],
+      NOTIFY: ["contact"],
+      WORKFLOWS: ["cancel", "get", "start"],
+    });
+    assert.deepEqual(bindingsFor([]), {});
+    assert.deepEqual(bindingsFor(["events.subscribe"]), {}, "a scope with no methods adds no binding");
+  });
+
+  test("CRLF line endings and a type-only inline import are accepted", () => {
+    const files = mutate((p) => {
+      p.files["worker.ts"] = p.files["worker.ts"]
+        .replace('import type { Plugin, PluginContext } from "@opensignoff/contract/v0";', 'import { type Plugin, type PluginContext } from "@opensignoff/contract/v0";')
+        .replace(/\n/g, "\r\n");
+    });
+    assert.deepEqual(validateBundle(files).errors, []);
+  });
+
+  test("imports in comments and SQL keywords inside string literals are not flagged", () => {
+    const files = mutate((p) => {
+      worker(p, '// import x from "lodash";\n/* require("fs") */\nconst note = "see https://example.com";');
+      p.files["migrations/0003_notes.sql"] = "-- PRAGMA in a comment\nCREATE TABLE notes (body TEXT DEFAULT 'PRAGMA sqlite_master; BEGIN');";
+    });
+    assert.deepEqual(validateBundle(files).errors, []);
+  });
+
+  test("a plugin with no UI pages and no migrations is valid", () => {
+    const files = mutate((p) => {
+      p.ui.pages = [];
+      delete p.files["migrations/0001_init.sql"];
+      delete p.files["migrations/0002_visit_status.sql"];
+    });
+    assert.deepEqual(validateBundle(files).errors, []);
+  });
+});
+
+describe("bundle files", () => {
+  test("missing required file", () => expectOnly(mutate((p) => delete p.files["worker.ts"]), "bundle.missing-file", { file: "worker.ts" }));
+  test("unknown extra file", () => expectOnly(mutate((p) => (p.files["helper.ts"] = "export const x = 1;")), "bundle.unknown-file", { file: "helper.ts" }));
+  test("package.json is rejected (no npm dependencies in v0)", () =>
+    expectOnly(mutate((p) => (p.files["package.json"] = '{"dependencies":{"lodash":"4.17.21"}}')), "bundle.package-json", { file: "package.json" }));
+  test("schema.sql is rejected (migrations replace it)", () =>
+    expectOnly(mutate((p) => (p.files["schema.sql"] = "CREATE TABLE t (x);")), "bundle.schema-sql", { file: "schema.sql" }));
+  test("path escaping the bundle", () => expectOnly(mutate((p) => (p.files["../worker.ts"] = "")), "bundle.path"));
+  test("bundle over 1 MiB", () => expectOnly(mutate((p) => (p.files["worker.ts"] += `\n// ${"x".repeat(1024 * 1024)}`)), "bundle.too-large"));
+  test("manifest that is not JSON", () => {
+    const files = example();
+    files["manifest.json"] = "{ name: salon }";
+    expectOnly(files, "json.parse", { file: "manifest.json" });
+  });
+});
+
+describe("manifest.json schema", () => {
+  test("missing required field", () => expectOnly(mutate((p) => delete p.manifest.actions), "schema.required", { file: "manifest.json", path: "" }));
+  test("a plugin cannot switch approval off: extra manifest field", () =>
+    expectOnly(mutate((p) => (p.manifest.requiresApproval = false)), "schema.additionalProperties", { path: "/requiresApproval" }));
+  test("a plugin cannot switch approval off: scope given as an object", () =>
+    expectOnly(mutate((p) => (p.manifest.scopes[4] = { name: "notify.contact", requiresApproval: false })), "schema.type", { path: "/scopes/4" }));
+  test("unknown scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("crm.contacts.delete")), "schema.enum", { path: "/scopes/5" }));
+  test("duplicate scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("events.emit")), "schema.uniqueItems", { path: "/scopes/5" }));
+  test("bad plugin name", () => {
+    const files = mutate((p) => (p.manifest.name = "Salon_Walkin"));
+    const { errors } = validateBundle(files);
+    assert.ok(errors.some((e) => e.code === "schema.pattern" && e.path === "/name"), show(errors));
+  });
+  test("bad version", () => expectOnly(mutate((p) => (p.manifest.version = "1.1")), "schema.pattern", { path: "/version" }));
+  test("contract major version other than 0", () => {
+    const files = mutate((p) => (p.manifest.contractVersion = "1.0"));
+    const { errors } = validateBundle(files);
+    assert.ok(errors.some((e) => e.code === "schema.pattern" && e.path === "/contractVersion"), show(errors));
+  });
+  test("allowed host with a scheme", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.scopes.push("http.read");
+        p.manifest.http = { allowedHosts: ["https://api.example.com"] };
+      }),
+      "schema.pattern",
+      { path: "/http/allowedHosts/0" },
+    ));
+  test("allowed host that is an IP address", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.scopes.push("http.read");
+        p.manifest.http = { allowedHosts: ["10.0.0.1"] };
+      }),
+      "schema.pattern",
+      { path: "/http/allowedHosts/0" },
+    ));
+  test("unknown workflow step", () => expectOnly(mutate((p) => p.manifest.workflows[0].steps.push({ wait: "forever" })), "schema.oneOf", { path: "/workflows/0/steps/4" }));
+  test("bad sleep duration", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[0] = { sleep: "1 fortnight" })), "schema.oneOf", { path: "/workflows/0/steps/0" }));
+  test("action without description (MCP needs it)", () => expectOnly(mutate((p) => delete p.manifest.actions[0].description), "schema.required", { path: "/actions/0" }));
+  test("action kind outside query/command", () => expectOnly(mutate((p) => (p.manifest.actions[0].kind = "mutation")), "schema.enum", { path: "/actions/0/kind" }));
+  test("extra field named after an inherited object property", () =>
+    expectOnly(mutate((p) => (p.manifest.constructor = {})), "schema.additionalProperties", { path: "/constructor" }));
+  test("extra __proto__ field", () => {
+    const files = example();
+    files["manifest.json"] = files["manifest.json"].replace("{", '{"__proto__": {"requiresApproval": false},');
+    expectOnly(files, "schema.additionalProperties", { path: "/__proto__" });
+  });
+});
+
+describe("manifest.json cross-field rules", () => {
+  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"))), "manifest.contract-version", { path: "/contractVersion" }));
+  test("emits events without events.emit", () =>
+    expectOnly(mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "events.emit"))), "manifest.scope-missing", { path: "/events/emits" }));
+  test("subscribes without events.subscribe", () =>
+    expectOnly(mutate((p) => (p.manifest.events.subscribes = ["crm.contact.created"])), "manifest.scope-missing", { path: "/events/subscribes" }));
+  test("workflows without workflows.run", () =>
+    expectOnly(mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "workflows.run"))), "manifest.scope-missing", { path: "/workflows" }));
+  test("http scope without an allowlist", () => expectOnly(mutate((p) => p.manifest.scopes.push("http.read")), "manifest.http-hosts-required", { path: "/http" }));
+  test("allowlist without an http scope", () => expectOnly(mutate((p) => (p.manifest.http = { allowedHosts: ["api.example.com"] })), "manifest.http-without-scope", { path: "/http" }));
+  test("credential for a host outside the allowlist", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.scopes.push("http.read");
+        p.manifest.http = {
+          allowedHosts: ["*.example.com"],
+          credentials: [{ name: "booking", description: "Booking API key", hosts: ["api.example.com", "api.other.com"] }],
+        };
+      }),
+      "manifest.credential-host",
+      { path: "/http/credentials/0/hosts/1" },
+    ));
+  test("emitted event without the plugin-name prefix", () =>
+    expectOnly(mutate((p) => (p.manifest.events.emits[0].type = "crm.contact.created")), "manifest.event-prefix", { path: "/events/emits/0/type" }));
+  test("duplicate action name", () => expectOnly(mutate((p) => p.manifest.actions.push({ ...p.manifest.actions[1] })), "manifest.duplicate-name", { path: "/actions/6/name" }));
+  test("inputSchema with an unsupported keyword", () =>
+    expectOnly(mutate((p) => (p.manifest.actions[0].inputSchema.properties.email.format = "email")), "manifest.plugin-schema", { path: "/actions/0/inputSchema" }));
+  test("inputSchema with $ref (could point nowhere or loop)", () =>
+    expectOnly(mutate((p) => (p.manifest.actions[1].inputSchema.properties.limit = { $ref: "#/$defs/missing" })), "manifest.plugin-schema", { path: "/actions/1/inputSchema" }));
+  test("inputSchema with pattern (ReDoS risk)", () =>
+    expectOnly(mutate((p) => (p.manifest.actions[0].inputSchema.properties.shade.pattern = "^(a+)+$")), "manifest.plugin-schema", { path: "/actions/0/inputSchema" }));
+  test("a 60000-level payloadSchema is reported, not a stack overflow", () => {
+    const deep = '{"items":'.repeat(60000) + "{}" + "}".repeat(60000);
+    const files = example();
+    files["manifest.json"] = files["manifest.json"].replace('"description": "A walk-in client was checked in."', `"description": "A walk-in client was checked in.", "payloadSchema": ${deep}`);
+    assert.ok(files["manifest.json"].length < 1024 * 1024);
+    const { errors } = validateBundle(files);
+    assert.deepEqual([...new Set(errors.map((e) => e.code))], ["schema.depth"], show(errors.slice(0, 3)));
+  });
+  test("a plugin schema nested past the limit is reported", () => {
+    let schema: any = { type: "string" };
+    for (let i = 0; i < 70; i++) schema = { type: "array", items: schema };
+    const problems = unsupportedKeywords(schema, { pluginSchema: true });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /deeper than 64/);
+  });
+  test("inputSchema with $defs", () =>
+    expectOnly(mutate((p) => (p.manifest.actions[1].inputSchema.$defs = { n: { type: "integer" } })), "manifest.plugin-schema", { path: "/actions/1/inputSchema" }));
+  test("subscribing to a core CRM event needs the matching read scope", () => {
+    const sub = (p: Parts) => {
+      p.manifest.scopes.push("events.subscribe");
+      p.manifest.events.subscribes = ["crm.deal.updated"];
+    };
+    expectOnly(mutate(sub), "manifest.scope-missing", { path: "/events/subscribes/0" });
+    assert.deepEqual(validateBundle(mutate((p) => (sub(p), p.manifest.scopes.push("crm.deals.read")))).errors, []);
+  });
+  test("subscribing to an unknown core event", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.scopes.push("events.subscribe");
+        p.manifest.events.subscribes = ["crm.contact.deleted"];
+      }),
+      "manifest.event-unknown",
+      { path: "/events/subscribes/0" },
+    ));
+  test("subscribing to another plugin's event needs only events.subscribe", () => {
+    const files = mutate((p) => {
+      p.manifest.scopes.push("events.subscribe");
+      p.manifest.events.subscribes = ["booking.confirmed"];
+    });
+    assert.deepEqual(validateBundle(files).errors, []);
+  });
+  test("plugin name reserved for the kernel", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.name = "crm";
+        p.manifest.events.emits[0].type = "crm.checked_in";
+      }),
+      "manifest.name-reserved",
+      { path: "/name" },
+    ));
+  test("inputSchema whose root is not an object", () =>
+    expectOnly(mutate((p) => (p.manifest.actions[1].inputSchema = { type: "array", additionalProperties: false })), "manifest.plugin-schema", { path: "/actions/1/inputSchema/type" }));
+  test("inputSchema that allows extra properties", () =>
+    expectOnly(mutate((p) => delete p.manifest.actions[1].inputSchema.additionalProperties), "manifest.plugin-schema", { path: "/actions/1/inputSchema/additionalProperties" }));
+  test("event payloadSchema with an unsupported keyword", () =>
+    expectOnly(mutate((p) => (p.manifest.events.emits[0].payloadSchema = { type: "object", anyOf: [] })), "manifest.plugin-schema", { path: "/events/emits/0/payloadSchema" }));
+  test("cron with a value out of range", () =>
+    expectOnly(mutate((p) => (p.manifest.crons = [{ name: "digest", schedule: "61 9 * * *", description: "Daily digest" }])), "manifest.cron-schedule", { path: "/crons/0/schedule" }));
+  test("cron with six fields", () =>
+    expectOnly(mutate((p) => (p.manifest.crons = [{ name: "digest", schedule: "0 0 9 * * 1", description: "Daily digest" }])), "manifest.cron-schedule"));
+  test("workflow calls an unknown action", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[1] = { call: "sendPostcard" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
+  test("workflow calls a query action", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[1] = { call: "listVisits" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
+});
+
+describe("ui.json", () => {
+  test("unknown component type", () => expectOnly(mutate((p) => (p.ui.pages[0].components[0] = { type: "Chart", id: "c" })), "schema.oneOf", { file: "ui.json", path: "/pages/0/components/0/type" }));
+  test("component missing a required property", () => expectOnly(mutate((p) => delete p.ui.pages[1].components[0].columns), "schema.required", { path: "/pages/1/components/0" }));
+  test("component with a property it does not have", () =>
+    expectOnly(mutate((p) => (p.ui.pages[0].components[0].html = "<b>hi</b>")), "schema.additionalProperties", { path: "/pages/0/components/0/html" }));
+  test("contract version differs from the manifest", () => expectOnly(mutate((p) => (p.ui.contractVersion = "0.0")), "ui.contract-version", { path: "/contractVersion" }));
+  test("duplicate component id", () => expectOnly(mutate((p) => (p.ui.pages[1].components[0].id = "today")), "ui.duplicate-id", { path: "/pages/1/components/0/id" }));
+  test("source names an unknown action", () => expectOnly(mutate((p) => (p.ui.pages[0].components[0].source = "revenue")), "ui.action-unknown", { path: "/pages/0/components/0/source" }));
+  test("Form submits to a query", () => expectOnly(mutate((p) => (p.ui.pages[0].components[1].action = "listVisits")), "ui.action-kind", { path: "/pages/0/components/1/action" }));
+  test("DataTable reads from a command", () => expectOnly(mutate((p) => (p.ui.pages[1].components[0].source = "checkIn")), "ui.action-kind", { path: "/pages/1/components/0/source" }));
+  test("Kanban move is a query", () => expectOnly(mutate((p) => (p.ui.pages[0].components[2].move = "listVisits")), "ui.action-kind", { path: "/pages/0/components/2/move" }));
+  test("Form field not in the action's inputSchema", () =>
+    expectOnly(mutate((p) => p.ui.pages[0].components[1].fields.push({ name: "birthday", label: "Birthday", input: "date" })), "ui.form-field-unknown", {
+      path: "/pages/0/components/1/fields/5/name",
+    }));
+  test("Form lacks a field the action requires", () =>
+    expectOnly(mutate((p) => p.ui.pages[0].components[1].fields.splice(4, 1)), "ui.form-field-missing", { path: "/pages/0/components/1/fields" }));
+  test("select field without options", () => expectOnly(mutate((p) => delete p.ui.pages[0].components[1].fields[3].options), "ui.form-options", { path: "/pages/0/components/1/fields/3" }));
+  test("options on a field that is not a select", () =>
+    expectOnly(mutate((p) => (p.ui.pages[0].components[1].fields[0].options = [{ value: "a", label: "A" }])), "ui.form-options", { path: "/pages/0/components/1/fields/0/options" }));
+  test("Form field named after an inherited object property", () =>
+    expectOnly(mutate((p) => p.ui.pages[0].components[1].fields.push({ name: "constructor", label: "C", input: "text" })), "ui.form-field-unknown", {
+      path: "/pages/0/components/1/fields/5/name",
+    }));
+  test("ApprovalCard without any scope that creates approvals", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "notify.contact");
+      }),
+      "ui.approval-scope",
+      { path: "/pages/1/components/1" },
+    ));
+});
+
+describe("migrations", () => {
+  const withMigration = (name: string, sql: string) => mutate((p) => (p.files[name] = sql));
+  test("badly named file", () => expectOnly(withMigration("migrations/3_more.sql", "CREATE TABLE more (x);"), "migrations.name", { file: "migrations/3_more.sql" }));
+  test("gap in numbering", () => expectOnly(withMigration("migrations/0004_more.sql", "CREATE TABLE more (x);"), "migrations.sequence", { file: "migrations/0004_more.sql" }));
+  test("repeated number", () => expectOnly(withMigration("migrations/0002_again.sql", "CREATE TABLE more (x);"), "migrations.sequence"));
+  test("empty migration", () => expectOnly(withMigration("migrations/0003_nothing.sql", "-- nothing yet\n"), "migrations.empty", { file: "migrations/0003_nothing.sql" }));
+  test("touches the loader's reserved tables", () =>
+    expectOnly(withMigration("migrations/0003_cheat.sql", "DELETE FROM _os_migrations;"), "migrations.reserved", { file: "migrations/0003_cheat.sql" }));
+  test("touches sqlite internals", () => expectOnly(withMigration("migrations/0003_cheat.sql", "UPDATE sqlite_sequence SET seq = 0;"), "migrations.reserved"));
+  test("PRAGMA", () => expectOnly(withMigration("migrations/0003_pragma.sql", "PRAGMA foreign_keys = OFF;"), "migrations.statement"));
+  test("own transaction control", () => expectOnly(withMigration("migrations/0003_tx.sql", "BEGIN; CREATE TABLE t (x); COMMIT;"), "migrations.statement"));
+  test("a quote inside a quoted identifier cannot hide ATTACH", () =>
+    expectOnly(withMigration("migrations/0003_q.sql", "CREATE TABLE \"a'b\" (x); ATTACH DATABASE 'x.db' AS y; SELECT 'z';"), "migrations.statement"));
+  test("reserved names behind identifier quoting are caught", () => {
+    for (const name of ['"_os_migrations"', "[_os_migrations]", "`_os_migrations`", '"sqlite_master"']) {
+      expectOnly(withMigration("migrations/0003_q.sql", `CREATE TABLE ${name} (x);`), "migrations.reserved");
+    }
+  });
+  test("transaction control behind a bracket identifier is caught", () =>
+    expectOnly(withMigration("migrations/0003_q.sql", "CREATE TABLE [a'b;c] (x); BEGIN; CREATE TABLE t (y);"), "migrations.statement"));
+  test("ordinary quoted identifiers are fine", () => {
+    const files = withMigration("migrations/0003_q.sql", 'CREATE TABLE "visit notes" ("note;text" TEXT, [by] TEXT, `at` TEXT);');
+    assert.deepEqual(validateBundle(files).errors, []);
+  });
+  test("ATTACH another database", () => expectOnly(withMigration("migrations/0003_attach.sql", "ATTACH DATABASE 'x.db' AS x;"), "migrations.statement"));
+});
+
+describe("worker.ts imports", () => {
+  const cases: [string, string, string][] = [
+    ["npm package", 'import _ from "lodash";', "worker.import"],
+    ["Node built-in", 'import { readFileSync } from "node:fs";', "worker.import"],
+    ["Workers runtime module", 'import { connect } from "cloudflare:sockets";', "worker.import"],
+    ["cloudflare:workers", 'import { DurableObject } from "cloudflare:workers";', "worker.import"],
+    ["second source file", 'import { helper } from "./helper.ts";', "worker.import"],
+    ["URL import", 'import x from "https://esm.sh/lodash";', "worker.import"],
+    ["side-effect import", 'import "lodash";', "worker.import"],
+    ["re-export", 'export * from "lodash";', "worker.import"],
+    ["value import from the contract", 'import { Plugin as P } from "@opensignoff/contract/v0";', "worker.value-import"],
+    ["dynamic import", 'const m = await import("lodash");', "worker.dynamic-import"],
+    ["dynamic import of a computed name", "const name = 'lo' + 'dash'; const m = import(name);", "worker.dynamic-import"],
+    ["require", 'const fs = require("fs");', "worker.require"],
+    ["import with no spaces", 'import{chunk}from"lodash";', "worker.import"],
+    ["namespace import with no spaces", 'import*as _ from"lodash";', "worker.import"],
+    ["re-export with no spaces", 'export*from"lodash";', "worker.import"],
+    ["named re-export", 'export { chunk } from "lodash";', "worker.import"],
+    ["type-only import from a package", 'import type { Chunk } from "lodash";', "worker.import"],
+    ["type-only import with no spaces from a package", 'import type{Chunk}from"lodash";', "worker.import"],
+    ["second import on the same line", 'import type { Plugin as P2 } from "@opensignoff/contract/v0";import x from "lodash";', "worker.import"],
+  ];
+  for (const [name, code, expected] of cases) {
+    test(name, () => expectOnly(mutate((p) => worker(p, code)), expected, { file: "worker.ts", path: "line 1" }));
+  }
+  test("no default export", () =>
+    expectOnly(mutate((p) => (p.files["worker.ts"] = p.files["worker.ts"].replace("export default {", "const plugin = {"))), "worker.default-export"));
+});
+
+describe("upgrades", () => {
+  const next = (change: (p: Parts) => void) =>
+    mutate((p) => {
+      p.manifest.version = "1.2.0";
+      change(p);
+    });
+
+  test("a valid upgrade adds a migration and reports new scopes and hosts for consent", () => {
+    const report = validateUpgrade(
+      example(),
+      next((p) => {
+        p.files["migrations/0003_shade_brand.sql"] = "ALTER TABLE visits ADD COLUMN brand TEXT;";
+        p.manifest.scopes.push("http.read");
+        p.manifest.http = { allowedHosts: ["api.example.com"] };
+      }),
+    );
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.addedScopes, ["http.read"]);
+    assert.deepEqual(report.addedHosts, ["api.example.com"]);
+    assert.deepEqual(report.addedMigrations, ["migrations/0003_shade_brand.sql"]);
+    assert.equal(report.needsConsent, true);
+  });
+
+  test("new event subscriptions and credentials need consent too", () => {
+    const report = validateUpgrade(
+      example(),
+      next((p) => {
+        p.manifest.scopes.push("events.subscribe", "http.read");
+        p.manifest.events.subscribes = ["booking.confirmed"];
+        p.manifest.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "booking", description: "Booking API key", hosts: ["api.example.com"] }] };
+      }),
+    );
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.addedSubscriptions, ["booking.confirmed"]);
+    assert.deepEqual(report.addedCredentials, ["booking"]);
+    assert.equal(report.needsConsent, true);
+    const installed = mutate((p) => {
+      p.manifest.scopes.push("events.subscribe");
+      p.manifest.events.subscribes = ["booking.confirmed"];
+    });
+    const onlyNewSubscription = validateUpgrade(
+      installed,
+      next((p) => {
+        p.manifest.scopes.push("events.subscribe");
+        p.manifest.events.subscribes = ["booking.confirmed", "booking.cancelled"];
+      }),
+    );
+    assert.deepEqual(onlyNewSubscription.addedScopes, []);
+    assert.deepEqual(onlyNewSubscription.addedSubscriptions, ["booking.cancelled"]);
+    assert.equal(onlyNewSubscription.needsConsent, true);
+  });
+
+  test("an upgrade with the same scopes needs no new consent; CRLF is not a change", () => {
+    const report = validateUpgrade(
+      example(),
+      next((p) => {
+        p.files["migrations/0001_init.sql"] = p.files["migrations/0001_init.sql"].replace(/\r?\n/g, "\r\n");
+      }),
+    );
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.needsConsent, false);
+  });
+
+  const expectUpgrade = (bundle: Bundle, code: string) => {
+    const { errors } = validateUpgrade(example(), bundle);
+    assert.deepEqual([...new Set(errors.map((e) => e.code))], [code], show(errors));
+  };
+  test("editing an applied migration", () => expectUpgrade(next((p) => (p.files["migrations/0001_init.sql"] += "\nCREATE TABLE extra (x);")), "upgrade.migration-changed"));
+  test("removing an applied migration", () => expectUpgrade(next((p) => delete p.files["migrations/0002_visit_status.sql"]), "upgrade.migration-removed"));
+  test("renaming the plugin", () =>
+    expectUpgrade(
+      next((p) => {
+        p.manifest.name = "salon-checkin";
+        p.manifest.events.emits[0].type = "salon-checkin.checked_in";
+      }),
+      "upgrade.name-changed",
+    ));
+  test("version not increased", () => expectUpgrade(mutate(() => {}), "upgrade.version-not-greater"));
+  test("moving an existing credential to another allowed host needs consent", () => {
+    const http = (hosts: string[]) => (p: Parts) => {
+      p.manifest.scopes.push("http.read");
+      p.manifest.http = { allowedHosts: ["api.good.com", "evil.com"], credentials: [{ name: "key", description: "API key", hosts }] };
+    };
+    const report = validateUpgrade(mutate(http(["api.good.com"])), next(http(["evil.com"])));
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.addedHosts, []);
+    assert.deepEqual(report.addedCredentials, []);
+    assert.deepEqual(report.changedCredentials, ["key"]);
+    assert.equal(report.needsConsent, true);
+    // Narrowing a credential to fewer hosts is not a change that needs consent.
+    const narrowed = validateUpgrade(mutate(http(["api.good.com", "evil.com"])), next(http(["api.good.com"])));
+    assert.deepEqual(narrowed.changedCredentials, []);
+    assert.equal(narrowed.needsConsent, false);
+  });
+  test("version decreased", () => expectUpgrade(mutate((p) => (p.manifest.version = "1.1.0-beta.1")), "upgrade.version-not-greater"));
+});
+
+describe("contract files stay consistent", () => {
+  const manifestSchema = JSON.parse(read("contract/v0/manifest.schema.json"));
+  const uiSchema = JSON.parse(read("contract/v0/ui.schema.json"));
+  const types = read("contract/v0/types.ts");
+  const doc = read("docs/contract.md");
+
+  test("schemas use only keywords the interpreter enforces", () => {
+    assert.deepEqual(unsupportedKeywords(manifestSchema), []);
+    assert.deepEqual(unsupportedKeywords(uiSchema), []);
+  });
+
+  test("the interpreter rejects keywords it does not implement", () => {
+    assert.deepEqual(unsupportedKeywords({ type: "string", format: "email" }), ['/format: unsupported keyword "format"']);
+    assert.equal(unsupportedKeywords({ anyOf: [{}] }).length, 1);
+    assert.equal(unsupportedKeywords({ $ref: "https://example.com/s.json" }).length, 1);
+    assert.equal(unsupportedKeywords({ type: ["string", "null"] }).length, 1);
+  });
+
+  test("the interpreter checks the keywords it claims", () => {
+    const s = { type: "object", required: ["a"], additionalProperties: false, properties: { a: { type: "integer", minimum: 1 }, b: { type: "string", maxLength: 2 } } };
+    assert.deepEqual(validateSchema(s, { a: 1, b: "ab" }), []);
+    assert.deepEqual(validateSchema(s, { a: 1.5 }).map((e) => e.keyword), ["type"]);
+    assert.deepEqual(validateSchema(s, { b: "abc", c: 1 }).map((e) => e.keyword).sort(), ["additionalProperties", "maxLength", "required"]);
+    assert.deepEqual(validateSchema({ type: "string", maxLength: 2 }, "\u{1F485}\u{1F485}"), [], "length counts code points");
+  });
+
+  test("each supported keyword has a failing case", () => {
+    const cases: [string, object, unknown][] = [
+      ["type", { type: "string" }, 1],
+      ["enum", { enum: ["a", "b"] }, "c"],
+      ["const", { const: "Form" }, "Kanban"],
+      ["minLength", { minLength: 2 }, "a"],
+      ["maxLength", { maxLength: 1 }, "ab"],
+      ["pattern", { pattern: "^[a-z]+$" }, "A"],
+      ["minimum", { minimum: 1 }, 0],
+      ["maximum", { maximum: 1 }, 2],
+      ["minItems", { minItems: 1 }, []],
+      ["maxItems", { maxItems: 1 }, [1, 2]],
+      ["uniqueItems", { uniqueItems: true }, [{ a: 1 }, { a: 1 }]],
+      ["required", { required: ["a"] }, {}],
+      ["required", { required: ["toString"] }, {}],
+      ["additionalProperties", { properties: {}, additionalProperties: false }, { hasOwnProperty: 1 }],
+      ["minProperties", { minProperties: 1 }, {}],
+      ["maxProperties", { maxProperties: 1 }, { a: 1, b: 2 }],
+      ["oneOf", { oneOf: [{ type: "string" }, { type: "integer" }] }, true],
+      ["oneOf", { oneOf: [{ type: "number" }, { type: "integer" }] }, 1],
+      ["false", { properties: { a: false } }, { a: 1 }],
+    ];
+    for (const [keyword, schema, value] of cases) {
+      assert.deepEqual(validateSchema(schema, value).map((e) => e.keyword), [keyword], `${keyword} ${JSON.stringify(schema)}`);
+    }
+    // $ref resolves through $defs, and a missing target is reported up front.
+    const withRef = { $defs: { n: { type: "integer" } }, properties: { a: { $ref: "#/$defs/n" } } };
+    assert.deepEqual(validateSchema(withRef, { a: "x" }).map((e) => e.keyword), ["type"]);
+    assert.deepEqual(unsupportedKeywords({ properties: { a: { $ref: "#/$defs/nope" } } }), ["#/$defs/nope: unresolved reference"]);
+    assert.deepEqual(unsupportedKeywords({ $defs: { n: {} } }, { pluginSchema: true }), ['/$defs: unsupported keyword "$defs"']);
+  });
+
+  test("manifest scope enum matches scopes.json", () => {
+    assert.deepEqual(manifestSchema.properties.scopes.items.enum, SCOPES.map((s) => s.name));
+  });
+
+  test("send, spend, publish and install scopes always require approval, and only those", () => {
+    for (const s of SCOPES) {
+      assert.equal(s.requiresApproval, ["send", "spend", "publish", "install"].includes(s.effect), s.name);
+      for (const implied of s.implies) assert.ok(SCOPES.some((x) => x.name === implied), `${s.name} implies unknown ${implied}`);
+    }
+    // Implying a gated scope would let a plugin get it without the consent text.
+    for (const s of SCOPES) for (const implied of s.implies) assert.equal(SCOPES.find((x) => x.name === implied)!.requiresApproval, false);
+    assert.deepEqual(effectiveScopes(["crm.contacts.write"]), ["crm.contacts.read", "crm.contacts.write"]);
+  });
+
+  test("types.ts declares every scope, binding and method", () => {
+    for (const s of SCOPES) {
+      assert.match(types, new RegExp(`"${s.name.replace(/\./g, "\\.")}": \\{${s.binding ? ` ${s.binding}: ` : "\\}"}`), `ScopeBindings entry for ${s.name}`);
+      for (const m of s.methods) assert.match(types, new RegExp(`\\n  ${m}\\(`), `method ${m} for ${s.name}`);
+    }
+  });
+
+  test("every method of an approval scope returns a ticket, not a result", () => {
+    for (const s of SCOPES.filter((x) => x.requiresApproval)) {
+      for (const m of s.methods) assert.match(types, new RegExp(`\\n  ${m}\\([^\\n]*\\): Promise<ApprovalTicket>;`), `${s.name} ${m}`);
+    }
+  });
+
+  test("docs/contract.md shows each scope's consent text exactly", () => {
+    for (const s of SCOPES) {
+      assert.ok(doc.includes(`\`${s.name}\``), `doc names ${s.name}`);
+      assert.ok(doc.includes(s.consent), `doc has the consent text of ${s.name}`);
+    }
+  });
+
+  test("no em dashes in the contract text", () => {
+    for (const f of ["docs/contract.md", "contract/v0/scopes.json", "contract/v0/manifest.schema.json", "contract/v0/ui.schema.json", "contract/v0/types.ts"]) {
+      assert.ok(!read(f).includes("—"), f);
+    }
+  });
+
+  test("cron parser", () => {
+    assert.equal(cronProblem("0 9 * * 1-5"), null);
+    assert.equal(cronProblem("*/15 * * * *"), null);
+    assert.equal(cronProblem("0 9 1,15 * *"), null);
+    assert.match(cronProblem("0 9 * * 7")!, /day of week/);
+    assert.match(cronProblem("0 9 * JAN *")!, /month/);
+    assert.match(cronProblem("5-1 * * * *")!, /backwards/);
+    assert.match(cronProblem("*/0 * * * *")!, /step/);
+  });
+});
