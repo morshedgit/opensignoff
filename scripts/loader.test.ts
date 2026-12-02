@@ -239,7 +239,7 @@ describe("install: validated in the kernel, then waits for approval", () => {
     const a = await approval(t.approvalId);
     assert.equal(a.state, "pending");
     assert.equal(a.scope, "notify.contact");
-    assert.equal((await fakeLog("salon-walkin")).filter((e) => e.method === "deliver").length, 0);
+    assert.equal((await fakeLog("salon-walkin")).filter((e) => e.binding === "OUTBOUND").length, 0);
   });
 
   test("negative: action input is validated against inputSchema before the handler runs", async () => {
@@ -503,10 +503,12 @@ type Gated = {
 };
 
 const GATED: Record<string, Gated> = {
+  // Issue #4: the message goes to a real contact, and "performed" means the
+  // test outbound channel (FakeCore log, binding OUTBOUND) was asked to send.
   "notify.contact": {
-    bundle: (name) => bundle({ name, scopes: ["notify.contact"] }),
-    call: (name, marker) => callStub(name, "NOTIFY", "contact", [{ contactId: "c-1", channel: "sms", body: marker }]),
-    performed: async (name, marker) => (await fakeLog(name)).filter((e) => e.method === "deliver" && JSON.stringify(e.args).includes(marker)).length,
+    bundle: (name) => bundle({ name, scopes: ["notify.contact", "crm.contacts.write"] }),
+    call: async (name, marker) => callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: marker }]),
+    performed: async (name, marker) => (await fakeLog(name)).filter((e) => e.binding === "OUTBOUND" && JSON.stringify(e.args).includes(marker)).length,
   },
   "http.write": {
     bundle: (name) =>
@@ -519,6 +521,13 @@ const GATED: Record<string, Gated> = {
     performed: async (_name, marker) => hitsFor(`/${marker}`).length,
   },
 };
+
+// A contact the plugin itself creates (it needs crm.contacts.write).
+async function contactFor(name: string): Promise<string> {
+  const r = await callStub(name, "CRM", "upsertContact", [{ phone: "5550007777", name: "Gate Contact" }]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r.value.contact.id;
+}
 
 describe("every scope with requiresApproval returns a ticket and does nothing until approved", () => {
   test("the gated-scope table covers exactly the scopes with requiresApproval in scopes.json", () => {
@@ -614,11 +623,11 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
   test("negative: a queued send does nothing once an upgrade removed its scope", async () => {
     const name = uniqueName("gate");
     const http = { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Key.", hosts: ["api.partner.test"] }] };
-    await install(bundle({ name, scopes: ["http.read", "http.write", "notify.contact"], http }));
+    await install(bundle({ name, scopes: ["http.read", "http.write", "notify.contact", "crm.contacts.write"], http }));
     await k.post(`/test/plugins/${name}/credentials`, { name: "partner-key", secret: SECRET });
     const m = `d${++pathCounter}`;
     const send = await callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${m}`, method: "POST", purpose: "x", credential: "partner-key" }]);
-    const msg = await callStub(name, "NOTIFY", "contact", [{ contactId: "c-1", channel: "sms", body: m }]);
+    const msg = await callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: m }]);
     const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, version: "1.0.1", scopes: ["http.read"], http }) });
     await approveOk(up.body.ticket.approvalId);
     for (const [id, scope] of [[send.value.approvalId, "http.write"], [msg.value.approvalId, "notify.contact"]]) {
@@ -796,12 +805,13 @@ describe("FakeCore is off unless the test harness turns it on", () => {
     await real?.stop();
   });
 
-  // Changed in issue #4: the CRM is now the real business graph in D1 and
-  // works without FakeCore. NOTIFY (and EVENTS, WORKFLOWS) are still fake
-  // and must keep refusing without it.
-  test("without FAKE_CORE_ON, the CRM stub uses the real D1 graph, the NOTIFY stub refuses, and nothing is logged in FakeCore", async () => {
+  // Changed in issue #4: every stub is backed by a real kernel module, so
+  // nothing refuses without FakeCore. Without it there is also no test
+  // outbound channel, which is the production case: an approved contact
+  // message is recorded as not sent.
+  test("without FAKE_CORE_ON, the stubs use the real modules, and an approved contact message is not sent (no channel configured)", async () => {
     const name = uniqueName();
-    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "notify.team"] }) })).body.ticket;
+    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "notify.team", "notify.contact"] }) })).body.ticket;
     const ok = await real.post(`/test/approvals/${ticket.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(ok.body.approval.result.value.ok, true, JSON.stringify(ok.body));
     const call = async (binding: string, method: string, args: unknown[]) => {
@@ -815,8 +825,14 @@ describe("FakeCore is off unless the test harness turns it on", () => {
     const got = await call("CRM", "getContact", [up.value.contact.id]);
     assert.equal(got.value.phone, "5550009999");
     const team = await call("NOTIFY", "team", [{ title: "t", body: "b" }]);
-    assert.equal(team.ok, false);
-    assert.match(team.error, /not available yet/);
+    assert.equal(team.ok, true, JSON.stringify(team));
+    const msg = await call("NOTIFY", "contact", [{ contactId: up.value.contact.id, channel: "sms", body: "hello" }]);
+    assert.equal(msg.ok, true, JSON.stringify(msg));
+    const sent = await real.post(`/test/approvals/${msg.value.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(sent.body.approval.state, "approved");
+    assert.deepEqual(sent.body.approval.result.value, { ok: false, error: "no sms channel is configured; nothing was sent" });
+    const log = await real.get("/test/fake-core/log");
+    assert.equal(log.status, 500, "FakeCore itself is unreachable");
   });
 });
 
@@ -842,6 +858,10 @@ describe("test routes are off unless the test harness enables them", () => {
       ["POST", "/test/approvals/abc/approve"],
       ["POST", "/test/approvals/abc/reject"],
       ["GET", "/test/fake-core/log"],
+      ["POST", "/test/approvals/abc/expire"],
+      ["GET", "/test/workflow-runs/x/y"],
+      ["POST", "/test/fake-core/channel-fails"],
+      ["POST", "/test/approvals/backdated"],
       ["GET", "/test/vault/rows"],
       ["GET", "/test/api-routes"],
       ["POST", "/test/identity/expire"],

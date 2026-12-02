@@ -16,6 +16,8 @@ import kernelApi from "./kernel/api.ts";
 export { PluginSupervisor } from "./kernel/supervisor.ts";
 export { ApprovalQueue } from "./kernel/approvals.ts";
 export { FakeCore } from "./kernel/fake-core.ts";
+export { EventWorkflow, PluginWorkflow, TicketWorkflow } from "./kernel/workflows.ts";
+import { runCrons } from "./kernel/workflows.ts";
 export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, WorkflowsStub } from "./kernel/stubs.ts";
 
 export interface Env extends KernelEnv {
@@ -280,4 +282,13 @@ app.post("/spike/workflow/:id/sign-off", async (c) => {
 
 app.onError((err, c) => c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500));
 
-export default app;
+// Cron Triggers (wrangler.jsonc) call this every minute; it runs the plugin
+// crons whose schedule matches (kernel/workflows.ts runCrons).
+export default {
+  fetch: app.fetch,
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runCrons(env, new Date(controller.scheduledTime)).then((runs) => {
+      for (const r of runs) if (!r.ok) console.error(`cron ${r.plugin}/${r.cron} failed: ${r.error}`);
+    }));
+  },
+} satisfies ExportedHandler<Env>;

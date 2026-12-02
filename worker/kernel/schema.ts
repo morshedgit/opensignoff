@@ -112,6 +112,77 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    name: "0005_events_workflows_notify",
+    statements: [
+      // In-app notifications to workspace users (core.notify team).
+      `CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id),
+        source TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        link TEXT,
+        created_at TEXT NOT NULL,
+        read_at TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, created_at)`,
+      // Every event emitted by a plugin or the core.
+      // Every event emitted by a plugin or the core, with its causation:
+      // `root_id` is the first event of the chain, `depth` the number of
+      // handler hops before it, `chain` the plugins whose handlers are on the
+      // path, `caused_by` the plugin whose call produced it (for rate limits),
+      // `status` "delivering" or "cut" (not delivered, see events.ts).
+      `CREATE TABLE IF NOT EXISTS events (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        source TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        occurred_at TEXT NOT NULL,
+        root_id TEXT NOT NULL,
+        depth INTEGER NOT NULL,
+        chain TEXT NOT NULL,
+        caused_by TEXT,
+        status TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS events_caused_by ON events (caused_by, occurred_at)`,
+      // A plain-English log per plugin of what the kernel did about it
+      // (CLAUDE.md risk 1), starting with event chains the kernel cut.
+      `CREATE TABLE IF NOT EXISTS plugin_log (
+        id TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        message TEXT NOT NULL,
+        data TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS plugin_log_plugin ON plugin_log (plugin, at)`,
+      // Plugin workflow runs. `phase` is the kernel's own record of where the
+      // run is parked, because the local runtime reports "running" for a
+      // parked instance (docs/spike.md, issue #10).
+      `CREATE TABLE IF NOT EXISTS workflow_runs (
+        instance_id TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        workflow TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        outcome TEXT,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS workflow_runs_plugin ON workflow_runs (plugin, started_at)`,
+      // Files a person uploads so a plugin can ask for sign-off on them
+      // (approval items of kind "asset"). Served same-origin from
+      // /api/assets/:id.
+      `CREATE TABLE IF NOT EXISTS assets (
+        id TEXT PRIMARY KEY,
+        content_type TEXT NOT NULL,
+        bytes BLOB NOT NULL,
+        size INTEGER NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // One migration run per database binding per isolate.

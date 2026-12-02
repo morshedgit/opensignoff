@@ -1,0 +1,131 @@
+// Approval assets and the check of APPROVALS.request input.
+//
+// Contract v0 lets a plugin put an item `{ kind: "asset", assetId }` in an
+// approval request, but gives plugins no way to upload a file. In this
+// version a workspace user uploads the file (POST /api/assets, Owner or
+// Marketer) and the plugin refers to its id. The kernel serves it only from
+// its own origin, /api/assets/:id, so the shell can show it (docs/shell.md
+// section 4).
+import type { ApprovalItem, ApprovalRequest } from "../../contract/v0/types.ts";
+import type { KernelEnv } from "./env.ts";
+import { getUser, unb64 } from "./identity.ts";
+import { database } from "./schema.ts";
+import { parseDuration, MAX_WAIT_MS } from "./time.ts";
+
+export class ApprovalInputError extends Error {}
+const bad = (m: string): never => {
+  throw new ApprovalInputError(m);
+};
+
+export const ASSET_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
+export const ASSET_MAX_BYTES = 1024 * 1024;
+
+export async function putAsset(env: KernelEnv, input: { contentType?: unknown; data?: unknown }, by: { userId: string }): Promise<{ assetId: string; url: string; contentType: string; size: number }> {
+  if (typeof input.contentType !== "string" || !ASSET_TYPES.includes(input.contentType)) bad(`contentType must be one of ${ASSET_TYPES.join(", ")}`);
+  if (typeof input.data !== "string" || input.data === "") bad("data must be the file as base64");
+  let bytes: Uint8Array;
+  try {
+    bytes = unb64(input.data as string);
+  } catch {
+    return bad("data is not valid base64");
+  }
+  if (bytes.length > ASSET_MAX_BYTES) bad(`a file can be at most ${ASSET_MAX_BYTES} bytes`);
+  const db = await database(env);
+  const id = crypto.randomUUID();
+  await db
+    .prepare("INSERT INTO assets (id, content_type, bytes, size, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(id, input.contentType, bytes, bytes.length, by.userId, new Date().toISOString())
+    .run();
+  return { assetId: id, url: assetUrl(id), contentType: input.contentType as string, size: bytes.length };
+}
+
+export const assetUrl = (id: string) => `/api/assets/${id}`;
+
+export async function getAsset(env: KernelEnv, id: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
+  const db = await database(env);
+  const row = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first<{ content_type: string; bytes: ArrayBuffer | number[] }>();
+  if (!row) return null;
+  const bytes = row.bytes instanceof ArrayBuffer ? row.bytes : new Uint8Array(row.bytes).buffer;
+  return { contentType: row.content_type, bytes };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// The item as stored and shown: an asset gains its same-origin url and
+// content type, resolved now, so the payload does not change later.
+export type StoredItem = Exclude<ApprovalItem, { kind: "asset" }> | { kind: "asset"; label: string; assetId: string; url: string; contentType: string };
+
+function str(v: unknown, field: string, min: number, max: number): string {
+  if (typeof v !== "string" || v.length < min || v.length > max) bad(`${field} must be ${min} to ${max} characters`);
+  return v as string;
+}
+
+function only(o: Record<string, unknown>, keys: string[], where: string) {
+  for (const k of Object.keys(o)) if (!keys.includes(k)) bad(`${where}: unknown field ${k}`);
+}
+
+async function checkItem(env: KernelEnv, item: unknown, i: number): Promise<StoredItem> {
+  const at = `items[${i}]`;
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad(`${at} must be an object`);
+  const it = item as Record<string, unknown>;
+  const label = str(it.label, `${at}.label`, 1, 120);
+  switch (it.kind) {
+    case "text":
+      only(it, ["kind", "label", "text"], at);
+      return { kind: "text", label, text: str(it.text, `${at}.text`, 1, 20_000) };
+    case "link": {
+      only(it, ["kind", "label", "url"], at);
+      const url = str(it.url, `${at}.url`, 1, 2000);
+      let u: URL;
+      try {
+        u = new URL(url);
+      } catch {
+        return bad(`${at}.url is not a valid URL`);
+      }
+      if (u.protocol !== "https:" && u.protocol !== "http:") bad(`${at}.url must be an http or https URL`);
+      return { kind: "link", label, url };
+    }
+    case "diff":
+      only(it, ["kind", "label", "before", "after"], at);
+      return { kind: "diff", label, before: str(it.before, `${at}.before`, 0, 100_000), after: str(it.after, `${at}.after`, 0, 100_000) };
+    case "asset": {
+      only(it, ["kind", "label", "assetId"], at);
+      if (typeof it.assetId !== "string" || !UUID.test(it.assetId)) return bad(`${at}.assetId is not an asset id`);
+      const db = await database(env);
+      const row = await db.prepare("SELECT content_type FROM assets WHERE id = ?").bind(it.assetId).first<{ content_type: string }>();
+      if (!row) return bad(`${at}.assetId: no such asset`);
+      return { kind: "asset", label, assetId: it.assetId, url: assetUrl(it.assetId), contentType: row.content_type };
+    }
+    default:
+      return bad(`${at}.kind must be text, link, diff or asset`);
+  }
+}
+
+// APPROVALS.request input, checked when the ticket is created (PR #16
+// review): known item kinds, required fields, same-origin assets, and an
+// approver who is an active workspace user (PR #11 review).
+export async function checkApprovalRequest(env: KernelEnv, request: ApprovalRequest): Promise<{ title: string; items: StoredItem[]; approver: string | null; expiresInMs: number | undefined }> {
+  if (typeof request !== "object" || request === null || Array.isArray(request)) return bad("the request must be an object");
+  const r = request as unknown as Record<string, unknown>;
+  only(r, ["title", "items", "approver", "expiresIn"], "request");
+  const title = str(r.title, "title", 1, 200);
+  if (!Array.isArray(r.items) || r.items.length === 0 || r.items.length > 50) bad("items must be a list of 1 to 50 items");
+  const items: StoredItem[] = [];
+  for (let i = 0; i < (r.items as unknown[]).length; i++) items.push(await checkItem(env, (r.items as unknown[])[i], i));
+  let approver: string | null = null;
+  if (r.approver !== undefined) {
+    const a = r.approver as Record<string, unknown>;
+    if (typeof a !== "object" || a === null || typeof a.userId !== "string") return bad("approver must be { userId }");
+    only(a, ["userId"], "approver");
+    const user = await getUser(env, a.userId);
+    if (!user || !user.active) bad("approver must be an active workspace user");
+    approver = a.userId;
+  }
+  let expiresInMs: number | undefined;
+  if (r.expiresIn !== undefined) {
+    const ms = parseDuration(r.expiresIn);
+    if (ms === null || ms > MAX_WAIT_MS) bad('expiresIn must look like "7 days" and be at most 365 days');
+    expiresInMs = ms!;
+  }
+  return { title, items, approver, expiresInMs };
+}

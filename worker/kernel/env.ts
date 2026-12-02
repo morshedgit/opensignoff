@@ -1,5 +1,7 @@
 // Bindings the kernel's loader, stubs and approval queue use.
-import type { ApprovalQueue } from "./approvals.ts";
+import type { ApprovalQueue, TicketParams } from "./approvals.ts";
+import type { EventParams } from "./events.ts";
+import type { PluginRunParams } from "./workflows.ts";
 import type { FakeCore } from "./fake-core.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
@@ -7,6 +9,11 @@ export interface KernelEnv {
   LOADER: WorkerLoader;
   PLUGINS: DurableObjectNamespace<PluginSupervisor>;
   APPROVAL_QUEUE: DurableObjectNamespace<ApprovalQueue>;
+  // Workflows (workflows.ts): one per approval ticket, plugin workflow
+  // runs, event delivery.
+  TICKETS: Workflow<TicketParams>;
+  PLUGIN_WORKFLOWS: Workflow<PluginRunParams>;
+  EVENT_DELIVERY: Workflow<EventParams>;
   // D1: identity, vault, business graph, plugin registry (schema.ts).
   DB: D1Database;
   // Worker secrets (wrangler.jsonc secrets.required; no value is committed).
@@ -26,6 +33,9 @@ export interface KernelEnv {
   // The HTTP gateway applies it after the allowlist check, and only when
   // SPIKE_ROUTES is "1". See gateway.ts.
   TEST_HTTP_ORIGINS?: string;
+  // Test-only: lowers the per-plugin event rate limit (events.ts), only when
+  // SPIKE_ROUTES is "1".
+  TEST_EMIT_LIMIT?: string;
 }
 
 export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";

@@ -24,6 +24,17 @@ export class FakeCore extends DurableObject<KernelEnv> {
       .one().seq;
   }
 
+  // Test switch: make the test outbound channel report a failure.
+  setChannelFails(on: boolean): void {
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS switches (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO switches (k, v) VALUES ('channel_fails', ?)", on ? 1 : 0);
+  }
+
+  channelFails(): boolean {
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS switches (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
+    return (this.ctx.storage.sql.exec<{ v: number }>("SELECT v FROM switches WHERE k = 'channel_fails'").toArray()[0]?.v ?? 0) === 1;
+  }
+
   log(plugin?: string): FakeLogEntry[] {
     const rows = this.ctx.storage.sql
       .exec<{ seq: number; plugin: string; binding: string; method: string; args: string }>(

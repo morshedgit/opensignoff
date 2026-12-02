@@ -5,10 +5,12 @@
 // runs the plugin as facet "app" with only the stubs the plugin's scopes
 // grant.
 import { DurableObject } from "cloudflare:workers";
+import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, migrationFiles, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
+import { causeForHandler, type Cause, type StoredEvent } from "./events.ts";
 import { register } from "./registry.ts";
 import { STUB_CLASSES, type StubProps } from "./stubs.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
@@ -166,7 +168,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // Runs one manifest action. Only names listed in the manifest reach the
   // facet, and the input is checked against the action's inputSchema here,
   // in the kernel, before plugin code sees it.
-  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">): Promise<{ ok: true; result: unknown } | Refusal> {
+  // `cause` is set for a workflow step whose run an event handler started: the
+  // action then gets stubs that carry the causation chain (events.ts).
+  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null): Promise<{ ok: true; result: unknown } | Refusal> {
     const row = this.#row();
     if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
     const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
@@ -174,8 +178,37 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
     const errors = validateSchema(def.inputSchema as JsonSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
-    const result = await this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } });
+    const result = await this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, cause ? this.#stubs(manifest, cause) : undefined);
     return { ok: true, result };
+  }
+
+  // Delivers one event to the plugin's `events` handler, if the installed
+  // manifest still subscribes to it. Called by EventWorkflow.
+  // The handler gets stubs that carry the event's chain plus this plugin, so
+  // whatever it emits or writes is one hop further (events.ts).
+  async deliverEvent(stored: StoredEvent): Promise<{ delivered: boolean }> {
+    const m = this.manifest();
+    const event = stored.event;
+    if (!m || !(m.events?.subscribes ?? []).includes(event.type)) return { delivered: false };
+    if (stored.chain.includes(m.name)) return { delivered: false };
+    await this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, causeForHandler(stored, m.name)));
+    return { delivered: true };
+  }
+
+  // Runs one manifest cron. Called by the Worker's scheduled handler.
+  async runCron(name: string): Promise<void> {
+    const m = this.manifest();
+    if (!m) throw new Error("plugin is not installed");
+    if (!(m.crons ?? []).some((c) => c.name === name)) throw new Error(`plugin ${m.name} has no cron ${name}`);
+    await this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } });
+  }
+
+  // Tells the plugin a ticket it caused was decided or expired. Returns
+  // false when the plugin has no approvalDecided handler.
+  async approvalDecided(status: ApprovalStatus): Promise<boolean> {
+    const m = this.manifest();
+    if (!m) return false;
+    return this.#facet().osApprovalDecided(status, { origin: "approval", plugin: { name: m.name, version: m.version } });
   }
 
   #facet(): FacetApi {
@@ -210,7 +243,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin.
-  #stubs(manifest: Manifest): Record<string, unknown> {
+  #stubs(manifest: Manifest, cause: Cause | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps }) => unknown>;
     const env: Record<string, unknown> = {};
     for (const [binding, methods] of Object.entries(bindingsFor(manifest.scopes))) {
@@ -222,6 +255,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           methods,
           http: manifest.http ?? null,
           emits: (manifest.events?.emits ?? []).map((e) => e.type),
+          workflows: (manifest.workflows ?? []) as StubProps["workflows"],
+          emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
+          cause,
         },
       });
     }

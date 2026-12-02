@@ -12,6 +12,7 @@ import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
 import { database } from "./schema.ts";
 import { putSecret } from "./vault.ts";
+import { runStatus } from "./workflows.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -96,6 +97,29 @@ for (const decision of ["approve", "reject"] as const) {
     return c.json({ approval: r.approval }, r.status);
   });
 }
+
+// A plugin workflow run with its outcome (the plugin's WORKFLOWS.get does not
+// show the outcome).
+app.get("/workflow-runs/:plugin/:id", async (c) => c.json(await runStatus(c.env, c.req.param("plugin"), c.req.param("id"))));
+
+// Calls the queue's expiry directly, as the ticket's Workflow does when its
+// wait times out, to test the guard on its own.
+app.post("/approvals/:id/expire", async (c) => c.json(await approvalQueue(c.env).expire(c.req.param("id"))));
+
+// Makes the test outbound channel fail (or work again).
+app.post("/fake-core/channel-fails", async (c) => {
+  const { on } = await c.req.json<{ on: boolean }>();
+  await fakeCore(c.env).setChannelFails(on === true);
+  return c.json({ ok: true });
+});
+
+// A ticket whose expiry is already past and whose Workflow has not run its
+// timeout yet, to test that the queue itself refuses a late decision.
+app.post("/approvals/backdated", async (c) => {
+  const { plugin } = await c.req.json<{ plugin: string }>();
+  const ticket = await approvalQueue(c.env).create({ plugin, scope: "approvals.request", title: "Backdated", request: { title: "Backdated", items: [] }, expiresInMs: -60_000 });
+  return c.json({ ticket });
+});
 
 app.get("/fake-core/log", async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));
 

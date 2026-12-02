@@ -1,24 +1,31 @@
-// The minimal approval queue the loader's gates need (issue #3). Issue #4
-// builds the full queue (Workflows waits, expiry, "changes requested",
-// notifications, the approver UI) by extending this interface. docs/loader.md
-// describes it.
+// The approval queue. Issue #3 built the minimal queue; issue #4 adds expiry
+// and the Workflow wait (workflows.ts TicketWorkflow), "changes requested",
+// approvers, notifications to approvers, the plugin's approvalDecided
+// handler, and the shell's view of a ticket with its digest. docs/loader.md
+// and docs/kernel.md describe it.
 //
 // Storage: one SQLite Durable Object for the workspace ("workspace"). A
 // Durable Object runs one request at a time against its own database, so
 // "pending to decided" is a single conditional UPDATE and an approval cannot
-// be decided twice. D1 would need its own migration tooling and gives no
-// stronger guarantee for a queue of this size.
+// be decided twice. Expiry goes through the same kind of guarded UPDATE, so
+// a decision and an expiry cannot both win.
 import { DurableObject } from "cloudflare:workers";
-import type { ApprovalState, ApprovalStatus, ApprovalTicket, ContactMessage } from "../../contract/v0/types.ts";
+import type { ApprovalState, ApprovalStatus, ApprovalTicket } from "../../contract/v0/types.ts";
 import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
+import { payloadDigest } from "../../src/shell/digest.ts";
 import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
-import { fakeCore } from "./fake-core.ts";
 import { gatewayFetch, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
+import type { User } from "./identity.ts";
+import { deliverContactMessage, type StoredContactMessage } from "./notify.ts";
+import { registryEntry } from "./registry.ts";
+import { DAY_MS } from "./time.ts";
 
 // Who or what created a ticket: a gated scope ("notify.contact",
 // "http.write"), "approvals.request", or a kernel action ("kernel.install",
 // "kernel.upgrade").
 export type ApprovalScope = string;
+
+export type Decision = "approved" | "rejected" | "changes_requested";
 
 export type Approval = {
   approvalId: string;
@@ -30,6 +37,10 @@ export type Approval = {
   request: unknown;
   state: ApprovalState;
   createdAt: string;
+  expiresAt: string;
+  // A workspace user who may decide besides the Owner (approvals.request
+  // only). Absent: Owners only.
+  approver?: { userId: string };
   decidedAt?: string;
   decidedBy?: { userId: string };
   comment?: { kind: "untrusted_text"; text: string; source: "approver_comment" };
@@ -45,11 +56,16 @@ type Row = {
   request: string;
   state: ApprovalState;
   created_at: string;
+  expires_at: string | null;
+  approver: string | null;
   decided_at: string | null;
   decided_by: string | null;
   comment: string | null;
   result: string | null;
 };
+
+// Contract ApprovalRequest: "Omitted: 30 days".
+export const DEFAULT_EXPIRY_MS = 30 * DAY_MS;
 
 const fromRow = (r: Row): Approval => ({
   approvalId: r.id,
@@ -59,13 +75,16 @@ const fromRow = (r: Row): Approval => ({
   request: JSON.parse(r.request),
   state: r.state,
   createdAt: r.created_at,
+  expiresAt: r.expires_at ?? new Date(Date.parse(r.created_at) + DEFAULT_EXPIRY_MS).toISOString(),
+  ...(r.approver ? { approver: { userId: r.approver } } : {}),
   ...(r.decided_at ? { decidedAt: r.decided_at } : {}),
   ...(r.decided_by ? { decidedBy: { userId: r.decided_by } } : {}),
   ...(r.comment !== null ? { comment: { kind: "untrusted_text" as const, text: r.comment, source: "approver_comment" as const } } : {}),
   ...(r.result !== null ? { result: JSON.parse(r.result) } : {}),
 });
 
-// What a plugin sees through APPROVALS.get / list (contract ApprovalStatus).
+// What a plugin sees through APPROVALS.get / list and approvalDecided
+// (contract ApprovalStatus).
 export function toStatus(a: Approval): ApprovalStatus {
   return {
     approvalId: a.approvalId,
@@ -79,6 +98,8 @@ export function toStatus(a: Approval): ApprovalStatus {
   };
 }
 
+export type TicketParams = { approvalId: string; expiresAt: string };
+
 export class ApprovalQueue extends DurableObject<KernelEnv> {
   constructor(ctx: DurableObjectState, env: KernelEnv) {
     super(ctx, env);
@@ -89,19 +110,36 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
       );
       CREATE INDEX IF NOT EXISTS approvals_plugin ON approvals (plugin, created_at);
     `);
+    // Columns added in issue #4 to the table issue #3 created.
+    const cols = new Set(ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(approvals)").toArray().map((c) => c.name));
+    if (!cols.has("expires_at")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN expires_at TEXT");
+    if (!cols.has("approver")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN approver TEXT");
   }
 
-  create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown }): ApprovalTicket {
+  // Stores the ticket and starts its Workflow (expiry, notifications, telling
+  // the plugin). If the Workflow cannot start, the ticket is removed again:
+  // a ticket that can never expire or be announced is not created.
+  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; expiresInMs?: number }): Promise<ApprovalTicket> {
     const id = crypto.randomUUID();
+    const now = Date.now();
+    const expiresAt = new Date(now + (input.expiresInMs ?? DEFAULT_EXPIRY_MS)).toISOString();
     this.ctx.storage.sql.exec(
-      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at, expires_at, approver) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
       id,
       input.plugin,
       input.scope,
       input.title,
       JSON.stringify(input.request),
-      new Date().toISOString(),
+      new Date(now).toISOString(),
+      expiresAt,
+      input.approver ?? null,
     );
+    try {
+      await this.env.TICKETS.create({ id, params: { approvalId: id, expiresAt } });
+    } catch (err) {
+      this.ctx.storage.sql.exec("DELETE FROM approvals WHERE id = ?", id);
+      throw new Error(`the approval could not be queued: ${errorMessage(err)}`);
+    }
     return { status: "pending_approval", approvalId: id };
   }
 
@@ -111,27 +149,47 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   }
 
   // `pluginCreated` leaves out the kernel's own install and upgrade tickets.
-  list(filter: { plugin?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean } = {}): Approval[] {
+  // `approver` keeps only tickets that name this user as approver.
+  list(filter: { plugin?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; approver?: string; newestFirst?: boolean } = {}): Approval[] {
     const where: string[] = [];
     const args: string[] = [];
     if (filter.plugin !== undefined) (where.push("plugin = ?"), args.push(filter.plugin));
     if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
     if (filter.state !== undefined) (where.push("state = ?"), args.push(filter.state));
+    if (filter.approver !== undefined) (where.push("approver = ?"), args.push(filter.approver));
     const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
-    const sql = `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at, id LIMIT ${limit}`;
+    const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
+    const sql = `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ${limit}`;
     return this.ctx.storage.sql.exec<Row>(sql, ...args).toArray().map(fromRow);
   }
 
-  // Moves a pending ticket to approved or rejected. `changed` is false when
-  // the ticket was already decided: the caller must then perform nothing.
-  decide(id: string, decision: "approved" | "rejected", by: { userId: string }, comment?: string): { changed: boolean; approval: Approval | null } {
+  // Moves a pending ticket to a decision. `changed` is false when the ticket
+  // was no longer pending (decided or expired): the caller must then perform
+  // nothing. A ticket past its expiry cannot be decided even if its Workflow
+  // has not expired it yet.
+  decide(id: string, decision: Decision, by: { userId: string }, comment?: string): { changed: boolean; approval: Approval | null } {
+    const now = new Date().toISOString();
     const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending'",
+      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?)",
       decision,
-      new Date().toISOString(),
+      now,
       by.userId,
       comment ?? null,
       id,
+      now,
+    );
+    return { changed: rowsWritten > 0, approval: this.get(id) };
+  }
+
+  // No reply: called by the ticket's Workflow when its wait times out. Only
+  // a pending ticket whose time is up (a few seconds of clock slack) expires.
+  expire(id: string): { changed: boolean; approval: Approval | null } {
+    const now = Date.now();
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "UPDATE approvals SET state = 'expired', decided_at = ? WHERE id = ? AND state = 'pending' AND expires_at <= ?",
+      new Date(now).toISOString(),
+      id,
+      new Date(now + 5000).toISOString(),
     );
     return { changed: rowsWritten > 0, approval: this.get(id) };
   }
@@ -145,6 +203,94 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
 export const isKernelScope = (scope: string) => scope.startsWith("kernel.");
 
 export const approvalQueue = (env: KernelEnv) => env.APPROVAL_QUEUE.getByName("workspace") as unknown as Remote<ApprovalQueue>;
+
+// ---------------------------------------------------------------------------
+// Who may see and decide a ticket
+// ---------------------------------------------------------------------------
+
+// Owners see and decide every ticket. Any other user sees and decides only
+// approvals.request tickets that name them as approver.
+export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean {
+  if (user.role === "owner") return true;
+  return a.scope === "approvals.request" && a.approver?.userId === user.id;
+}
+
+// ---------------------------------------------------------------------------
+// The shell's view (docs/shell.md section 4) and its digest
+// ---------------------------------------------------------------------------
+
+export type ShellApproval = {
+  approvalId: string;
+  state: ApprovalState;
+  scope: string | null;
+  plugin: { name: string; displayName: string; version: string };
+  createdAt: string;
+  expiresAt: string;
+  decidedAt?: string;
+  decidedBy?: { userId: string };
+  comment?: string;
+  payload: Record<string, unknown>;
+};
+
+// The payload the approver is shown, built from the stored request. For an
+// upgrade, `installed` is the bundle installed now: if another version is
+// installed while the ticket waits, the payload (and its digest) changes, so
+// an approval of the old view is refused.
+export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<string, unknown>> {
+  const req = a.request as Record<string, unknown>;
+  switch (a.scope) {
+    case "notify.contact": {
+      const s = req as unknown as StoredContactMessage;
+      return { kind: "contact_message", message: s.message, recipient: s.recipient };
+    }
+    case "http.write":
+      return { kind: "http_send", request: req };
+    case "approvals.request":
+      return { kind: "request", title: req.title, items: req.items };
+    case "kernel.install":
+      return { kind: "plugin_install", next: req.bundle };
+    case "kernel.upgrade": {
+      const installed = await plugins(env, a.plugin).installed();
+      return { kind: "plugin_upgrade", installed: installed?.bundle ?? {}, next: req.bundle };
+    }
+    default:
+      return { kind: `unknown:${a.scope}` };
+  }
+}
+
+async function pluginSummary(env: KernelEnv, a: Approval): Promise<ShellApproval["plugin"]> {
+  const entry = await registryEntry(env, a.plugin);
+  if (entry) return { name: entry.name, displayName: entry.displayName, version: entry.version };
+  const bundle = (a.request as { bundle?: Bundle }).bundle;
+  if (bundle?.["manifest.json"]) {
+    try {
+      const m = JSON.parse(bundle["manifest.json"]) as Manifest & { displayName?: string };
+      return { name: a.plugin, displayName: m.displayName ?? a.plugin, version: m.version };
+    } catch {}
+  }
+  return { name: a.plugin, displayName: a.plugin, version: "" };
+}
+
+export async function toShell(env: KernelEnv, a: Approval): Promise<{ approval: ShellApproval; digest: string }> {
+  const payload = await shellPayload(env, a);
+  const approval: ShellApproval = {
+    approvalId: a.approvalId,
+    state: a.state,
+    scope: isKernelScope(a.scope) ? null : a.scope,
+    plugin: await pluginSummary(env, a),
+    createdAt: a.createdAt,
+    expiresAt: a.expiresAt,
+    ...(a.decidedAt ? { decidedAt: a.decidedAt } : {}),
+    ...(a.decidedBy ? { decidedBy: a.decidedBy } : {}),
+    ...(a.comment ? { comment: a.comment.text } : {}),
+    payload,
+  };
+  return { approval, digest: await payloadDigest(payload) };
+}
+
+// ---------------------------------------------------------------------------
+// Performing
+// ---------------------------------------------------------------------------
 
 // What approving each kind of ticket does. A scope with requiresApproval
 // and no entry here performs nothing: the ticket is approved but nothing runs,
@@ -169,12 +315,11 @@ const PERFORMERS: Record<string, Performer> = {
     const { bundle, fromHash } = a.request as { bundle: Bundle; fromHash: string };
     return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash });
   },
-  // FAKE delivery: recorded in FakeCore, nothing is sent. Real delivery is
-  // the notify module's job (later issue).
+  // Sends through an outbound channel to the recipient stored in the ticket.
+  // No real provider is connected yet (notify.ts).
   "notify.contact": async (env, a) => {
     await stillGranted(env, a);
-    await fakeCore(env).record(a.plugin, "NOTIFY", "deliver", [a.request as ContactMessage]);
-    return { ok: true, delivered: "fake" };
+    return deliverContactMessage(env, a.plugin, a.approvalId, a.request as StoredContactMessage);
   },
   // Sends exactly the stored (already normalized) request, after checking it
   // against the plugin's current manifest: scope, host and credential.
@@ -188,10 +333,21 @@ const PERFORMERS: Record<string, Performer> = {
   "approvals.request": async () => ({ ok: true }),
 };
 
+// Tells the ticket's Workflow that it was decided, so it stops waiting and
+// tells waiting plugin workflows and the plugin. A failure here never undoes
+// the decision: the Workflow then finds out when its wait times out.
+async function signalTicket(env: KernelEnv, id: string): Promise<void> {
+  try {
+    await (await env.TICKETS.get(id)).sendEvent({ type: "decided", payload: {} });
+  } catch (err) {
+    console.error(`could not signal the workflow of approval ${id}: ${errorMessage(err)}`);
+  }
+}
+
 export async function decideApproval(
   env: KernelEnv,
   id: string,
-  decision: "approved" | "rejected",
+  decision: Decision,
   by: { userId: string },
   comment?: string,
 ): Promise<{ status: 200 | 404 | 409; approval: Approval | null }> {
@@ -199,7 +355,10 @@ export async function decideApproval(
   const { changed, approval } = await queue.decide(id, decision, by, comment);
   if (!approval) return { status: 404, approval: null };
   if (!changed) return { status: 409, approval };
-  if (decision === "rejected") return { status: 200, approval };
+  if (decision !== "approved") {
+    await signalTicket(env, id);
+    return { status: 200, approval };
+  }
   let value: unknown;
   try {
     const perform = PERFORMERS[approval.scope];
@@ -208,5 +367,7 @@ export async function decideApproval(
     value = { ok: false, error: errorMessage(err) };
   }
   const result = { kind: "untrusted_data" as const, value, source: approval.scope === "http.write" ? ("http" as const) : ("plugin" as const) };
-  return { status: 200, approval: await queue.setResult(id, result) };
+  const done = await queue.setResult(id, result);
+  await signalTicket(env, id);
+  return { status: 200, approval: done };
 }

@@ -281,6 +281,7 @@ describe("roles: every route declares who may call it", () => {
     assert.deepEqual(ownerOnly.map((r) => `${r.method} ${r.path}`).sort(), [
       "DELETE /plugins/:name/credentials/:credential",
       "GET /plugins/:name/credentials",
+      "GET /plugins/:name/log",
       "GET /users",
       "POST /plugins/:name/credentials/:credential",
       "POST /users",

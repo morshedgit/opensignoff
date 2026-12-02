@@ -41,6 +41,13 @@
       "name": "approval-workflow",
       "binding": "APPROVAL",
       "class_name": "ApprovalWorkflow"
-    }
-  ]
+    },
+    // Issue #4: one instance per approval ticket, plugin workflow runs, and
+    // event delivery (worker/kernel/workflows.ts).
+    { "name": "approval-ticket", "binding": "TICKETS", "class_name": "TicketWorkflow" },
+    { "name": "plugin-workflow", "binding": "PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" },
+    { "name": "event-delivery", "binding": "EVENT_DELIVERY", "class_name": "EventWorkflow" }
+  ],
+  // Every minute: run the plugin crons whose schedule matches.
+  "triggers": { "crons": ["* * * * *"] }
 }

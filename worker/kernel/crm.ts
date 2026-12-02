@@ -8,6 +8,7 @@
 import type { Contact, ContactInput, ContactQuery, Deal, DealInput, DealQuery, HistoryEntry, HistoryInput, UntrustedSource } from "../../contract/v0/types.ts";
 import { database } from "./schema.ts";
 import type { KernelEnv } from "./env.ts";
+import { emitCoreEvent, type Cause } from "./events.ts";
 import { normalizeEmail } from "./identity.ts";
 
 export class CrmInputError extends Error {}
@@ -105,18 +106,20 @@ export async function findContacts(env: KernelEnv, query: ContactQuery | undefin
 
 // Matches an existing contact by email first, then phone (contract
 // ContactInput). Given fields replace stored ones; tags are added.
-export async function upsertContact(env: KernelEnv, source: string, input: ContactInput): Promise<{ contact: Contact; created: boolean }> {
+// `cause` is set when the call runs inside an event handler (or a workflow
+// started from one); the core event it raises carries it (events.ts).
+export async function upsertContact(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null = null): Promise<{ contact: Contact; created: boolean }> {
   try {
-    return await upsertContactOnce(env, source, input);
+    return await upsertContactOnce(env, source, input, cause);
   } catch (err) {
     // Two writers creating the same new contact at once: the loser's INSERT
     // hits the UNIQUE index. Run once more; it now finds the row and updates it.
     if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
-    return upsertContactOnce(env, source, input);
+    return upsertContactOnce(env, source, input, cause);
   }
 }
 
-async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput): Promise<{ contact: Contact; created: boolean }> {
+async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null): Promise<{ contact: Contact; created: boolean }> {
   if (!isPlainObject(input)) return bad("input must be an object");
   for (const k of Object.keys(input)) if (!["email", "phone", "name", "notes", "tags"].includes(k)) bad(`unknown field ${k}`);
   const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
@@ -138,13 +141,19 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
       .prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .bind(id, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now)
       .run();
+    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, source, cause);
     return { contact: (await getContact(env, id))!, created: true };
   }
   const mergedTags = [...new Set([...(JSON.parse(existing.tags) as string[]), ...(tags ?? [])])].slice(0, LIMITS.tags * 2);
+  const next = { name: name ?? existing.name, email: email ?? existing.email, phone: phone ?? existing.phone, notes: notes ?? existing.notes, tags: JSON.stringify(mergedTags) };
+  const changed = next.name !== existing.name || next.email !== existing.email || next.phone !== existing.phone || next.notes !== existing.notes || next.tags !== existing.tags;
+  // An upsert that changes nothing writes nothing and raises no event.
+  if (!changed) return { contact: toContact(existing), created: false };
   await db
     .prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?")
-    .bind(name ?? existing.name, email ?? existing.email, phone ?? existing.phone, notes ?? existing.notes, JSON.stringify(mergedTags), now, existing.id)
+    .bind(next.name, next.email, next.phone, next.notes, next.tags, now, existing.id)
     .run();
+  await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, source, cause);
   return { contact: (await getContact(env, existing.id))!, created: false };
 }
 
@@ -161,7 +170,7 @@ const toHistory = (r: HistoryRow): HistoryEntry => ({
 
 // Append only. `source` is the plugin name (set by the kernel from the stub's
 // props, never from the input) or "core".
-export async function appendHistory(env: KernelEnv, source: string, contactId: unknown, entry: HistoryInput): Promise<HistoryEntry> {
+export async function appendHistory(env: KernelEnv, source: string, contactId: unknown, entry: HistoryInput, cause: Cause | null = null): Promise<HistoryEntry> {
   if (typeof contactId !== "string") return bad("contactId must be a string");
   if (!isPlainObject(entry)) return bad("entry must be an object");
   for (const k of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k)) bad(`unknown field ${k}`);
@@ -182,6 +191,7 @@ export async function appendHistory(env: KernelEnv, source: string, contactId: u
     .bind(id, contactId, source, entry.kind, entry.summary, data, at)
     .run();
   const row = await db.prepare("SELECT * FROM timeline WHERE id = ?").bind(id).first<HistoryRow>();
+  await emitCoreEvent(env, "crm.timeline.appended", { contactId, entryId: id, kind: entry.kind, by: source }, source === "core" ? null : source, cause);
   return toHistory(row!);
 }
 
@@ -230,7 +240,7 @@ export async function findDeals(env: KernelEnv, query: DealQuery | undefined): P
   return (await db.prepare(sql).bind(...args).all<DealRow>()).results.map(toDeal);
 }
 
-export async function upsertDeal(env: KernelEnv, source: string, input: DealInput): Promise<{ deal: Deal; created: boolean; stageChanged: boolean }> {
+export async function upsertDeal(env: KernelEnv, source: string, input: DealInput, cause: Cause | null = null): Promise<{ deal: Deal; created: boolean; stageChanged: boolean }> {
   if (!isPlainObject(input)) return bad("input must be an object");
   for (const k of Object.keys(input)) if (!["id", "contactId", "title", "stage", "amount", "currency"].includes(k)) bad(`unknown field ${k}`);
   if (typeof input.contactId !== "string") bad("contactId must be a string");
@@ -247,6 +257,7 @@ export async function upsertDeal(env: KernelEnv, source: string, input: DealInpu
       .prepare("INSERT INTO deals (id, contact_id, title, stage, amount, currency, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .bind(id, input.contactId, input.title, input.stage, input.amount ?? null, input.currency ?? null, source, now, now)
       .run();
+    await emitCoreEvent(env, "crm.deal.created", { dealId: id, contactId: input.contactId, by: source }, source, cause);
     return { deal: (await getDeal(env, id))!, created: true, stageChanged: false };
   }
   if (typeof input.id !== "string") bad("id must be a string");
@@ -256,5 +267,9 @@ export async function upsertDeal(env: KernelEnv, source: string, input: DealInpu
     .prepare("UPDATE deals SET contact_id = ?, title = ?, stage = ?, amount = ?, currency = ?, updated_at = ? WHERE id = ?")
     .bind(input.contactId, input.title, input.stage, input.amount ?? old.amount, input.currency ?? old.currency, now, input.id)
     .run();
-  return { deal: (await getDeal(env, input.id))!, created: false, stageChanged: old.stage !== input.stage || (input.amount !== undefined && input.amount !== old.amount) };
+  const stageChanged = old.stage !== input.stage;
+  const amountChanged = input.amount !== undefined && input.amount !== old.amount;
+  // crm.deal.updated: "A deal or order changed stage or amount."
+  if (stageChanged || amountChanged) await emitCoreEvent(env, "crm.deal.updated", { dealId: input.id, contactId: input.contactId, stageChanged, amountChanged, by: source }, source, cause);
+  return { deal: (await getDeal(env, input.id))!, created: false, stageChanged };
 }

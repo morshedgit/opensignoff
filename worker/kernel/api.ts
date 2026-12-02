@@ -34,6 +34,11 @@ import {
   type User,
 } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
+import type { ApprovalState } from "../../contract/v0/types.ts";
+import { approvalQueue, decideApproval, mayDecide, toShell, type Decision } from "./approvals.ts";
+import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
+import { listNotifications, markRead } from "./notify.ts";
+import { readPluginLog } from "./events.ts";
 import { deleteSecret, listSecrets, putSecret } from "./vault.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
@@ -194,6 +199,14 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   return apiError(r.status, "action.refused", r.error);
 });
 
+// What the kernel did about a plugin, in plain English (for example an
+// event chain it cut).
+route("GET", "/plugins/:name/log", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  return c.json({ log: await readPluginLog(c.env, name) });
+});
+
 // ---------------------------------------------------------------------------
 // Vault: the Owner connects the keys a plugin's manifest declares. The
 // secret goes in and never comes back out of the API.
@@ -267,6 +280,90 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   if (!contact) return apiError(404, "contact.unknown", "No such contact.");
   const [history, deals] = await Promise.all([crm.getHistory(c.env, id, { limit: 100 }), crm.findDeals(c.env, { contactId: id, limit: 100 })]);
   return c.json({ contact, history, deals });
+});
+
+// ---------------------------------------------------------------------------
+// Approvals (docs/shell.md section 4)
+// ---------------------------------------------------------------------------
+
+const STATES = ["pending", "approved", "rejected", "changes_requested", "expired"] as const;
+const DECISIONS: Record<string, Decision> = { approve: "approved", reject: "rejected", request_changes: "changes_requested" };
+
+route("GET", "/approvals", ANY_ROLE, async (c) => {
+  const state = c.req.query("state") ?? "pending";
+  if (state !== "all" && !STATES.includes(state as (typeof STATES)[number])) return apiError(400, "input.invalid", "state must be pending, approved, rejected, changes_requested, expired or all.");
+  const plugin = c.req.query("plugin");
+  const user = c.get("user");
+  const rows = await approvalQueue(c.env).list({
+    ...(state !== "all" ? { state: state as ApprovalState } : {}),
+    ...(plugin ? { plugin } : {}),
+    // Not an Owner: only tickets that name this user as approver.
+    ...(user.role !== "owner" ? { approver: user.id } : {}),
+    newestFirst: true,
+    limit: 200,
+  });
+  const out = [];
+  for (const a of rows) if (mayDecide(user, a)) out.push((await toShell(c.env, a)).approval);
+  return c.json({ approvals: out });
+});
+
+route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
+  const user = c.get("user");
+  const body = c.get("body");
+  const decision = typeof body.decision === "string" && Object.hasOwn(DECISIONS, body.decision) ? DECISIONS[body.decision] : null;
+  if (!decision) return apiError(400, "input.invalid", "decision must be approve, reject or request_changes.");
+  if (body.comment !== undefined && (typeof body.comment !== "string" || body.comment.length > 2000)) return apiError(400, "input.invalid", "comment must be text of at most 2000 characters.");
+  const comment = typeof body.comment === "string" && body.comment.trim() !== "" ? body.comment : undefined;
+  if (decision === "changes_requested" && !comment) return apiError(400, "comment.required", "Say what should change.");
+  if (body.shownDigest !== undefined && typeof body.shownDigest !== "string") return apiError(400, "input.invalid", "shownDigest must be a string.");
+  if (decision === "approved" && body.shownDigest === undefined) return apiError(400, "digest.required", "Approve needs the digest of what was shown.");
+
+  const queue = approvalQueue(c.env);
+  const a = await queue.get(c.req.param("id")!);
+  // A ticket this user may not decide is reported as unknown, so its
+  // existence is not revealed.
+  if (!a || !mayDecide(user, a)) return apiError(404, "approval.unknown", "No such approval.");
+  if (a.state !== "pending") return apiError(409, "approval.decided", "This approval was already decided.");
+  if (body.shownDigest !== undefined && body.shownDigest !== (await toShell(c.env, a)).digest) {
+    return apiError(409, "approval.changed", "This approval changed after it was shown. Reload and review it again.");
+  }
+  const r = await decideApproval(c.env, a.approvalId, decision, { userId: user.id }, comment);
+  if (r.status === 409 || !r.approval) return apiError(409, "approval.decided", "This approval was already decided or has expired.");
+  return c.json({ approval: (await toShell(c.env, r.approval)).approval });
+});
+
+// Plugin-supplied files on the shell's origin: never sniffed, never run.
+route("GET", "/assets/:id", ANY_ROLE, async (c) => {
+  const asset = await getAsset(c.env, c.req.param("id")!);
+  if (!asset) return apiError(404, "asset.unknown", "No such file.");
+  return new Response(asset.bytes, {
+    headers: {
+      "content-type": asset.contentType,
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cache-control": "private, no-store",
+    },
+  });
+});
+
+route("POST", "/assets", ["owner", "marketer"], async (c) => {
+  try {
+    return c.json(await putAsset(c.env, c.get("body"), { userId: c.get("user").id }), 201);
+  } catch (err) {
+    if (err instanceof ApprovalInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// In-app notifications: each user sees only their own.
+// ---------------------------------------------------------------------------
+
+route("GET", "/notifications", ANY_ROLE, async (c) => c.json({ notifications: await listNotifications(c.env, c.get("user").id, c.req.query("unread") === "1") }));
+
+route("POST", "/notifications/:id/read", ANY_ROLE, async (c) => {
+  const ok = await markRead(c.env, c.get("user").id, c.req.param("id")!);
+  return ok ? c.json({ ok: true }) : apiError(404, "notification.unknown", "No such notification.");
 });
 
 api.all("*", () => apiError(404, "route.unknown", "No such route."));
