@@ -183,6 +183,25 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #7: tokens for the MCP endpoint (/mcp). An Owner creates one for
+    // a workspace user; the token is shown once and only its SHA-256 is
+    // stored. Revoking keeps the row (revoked_at) so the list shows it.
+    name: "0006_mcp_tokens",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS mcp_tokens (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id),
+        token_hash TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        revoked_at TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS mcp_tokens_user ON mcp_tokens (user_id)`,
+    ],
+  },
 ];
 
 // One migration run per database binding per isolate.

@@ -17,7 +17,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
-import { approvalQueue, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
+import { approvalQueue, CORE_REQUESTER, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, recordCut, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { listUsers } from "./identity.ts";
@@ -51,7 +51,8 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
       // The plugin's own title is shown in the inbox, labelled as the
       // plugin's.
       return notifyUsers(this.env, "core", to, {
-        title: `Sign-off requested by plugin ${a.plugin}`,
+        // A ticket a workspace user asked for over MCP has plugin "core".
+        title: a.plugin === CORE_REQUESTER ? "Sign-off requested by a workspace user" : `Sign-off requested by plugin ${a.plugin}`,
         body: `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
         link: "#/approvals",
       });
@@ -71,7 +72,7 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
 
     await step.do("tell plugin", ONCE, async () => {
       const a = await queue.get(approvalId);
-      if (!a || a.state === "pending" || isKernelScope(a.scope)) return { called: false };
+      if (!a || a.state === "pending" || isKernelScope(a.scope) || a.plugin === CORE_REQUESTER) return { called: false };
       try {
         return { called: await plugins(this.env, a.plugin).approvalDecided(toStatus(a)) };
       } catch (err) {

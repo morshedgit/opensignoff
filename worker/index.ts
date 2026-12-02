@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import type { KernelEnv } from "./kernel/env.ts";
 import testRoutes from "./kernel/test-routes.ts";
 import kernelApi from "./kernel/api.ts";
+import { serveMcp } from "./kernel/mcp.ts";
 
 // Kernel classes for issue #3. They must be exported from the main module so
 // that bindings and `ctx.exports` can reach them.
@@ -19,6 +20,8 @@ export { FakeCore } from "./kernel/fake-core.ts";
 export { EventWorkflow, PluginWorkflow, TicketWorkflow } from "./kernel/workflows.ts";
 import { runCrons } from "./kernel/workflows.ts";
 export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, WorkflowsStub } from "./kernel/stubs.ts";
+// Issue #7: the stubs a plugin preview gets instead (kernel/preview.ts).
+export { PreviewApprovalsStub, PreviewCrmStub, PreviewEventsStub, PreviewHttpStub, PreviewNotifyStub, PreviewWorkflowsStub } from "./kernel/preview.ts";
 
 export interface Env extends KernelEnv {
   PLUGIN_HOST: DurableObjectNamespace<PluginHost>;
@@ -183,6 +186,7 @@ app.route("/test", testRoutes);
 // The kernel API (issue #4): sign-in, the shell's routes, vault. See
 // kernel/api.ts and docs/kernel.md.
 app.route("/api", kernelApi);
+app.all("/mcp", (c) => serveMcp(c.env, c.req.raw));
 
 app.post("/spike/compile", async (c) => {
   const { source } = await c.req.json<{ source: string }>();
