@@ -48,13 +48,14 @@ export type Cause = { rootId: string; depth: number; chain: string[] };
 // stops after n hops anyway; this limit bounds chains through many plugins.
 export const MAX_HOPS = 5;
 // A walk-in salon or a small shop causes a few events a minute. 60 leaves
-// room for bursts (an import of a few dozen contacts) and stops a runaway
-// plugin within a minute.
+// room for bursts of a plugin's own emits and its handlers' writes, and stops
+// a runaway plugin within a minute. Imports have their own budget (below).
 export const EMIT_LIMIT_PER_MINUTE = 60;
 // The core events of a plugin's CRM writes outside any event chain (depth 0):
 // a person running an import action, a cron, a workflow not started by a
-// handler. These cannot loop (a loop needs a handler, which puts the event on
-// a chain), so they get their own budget. Working assumption (issue #23): an
+// handler. A loop needs a handler, whose writes are on a chain, so these
+// rarely loop and get their own budget. (One exception: a stub kept from a
+// call that is still running, see docs/kernel.md section 12, "Limit".) Working assumption (issue #23): an
 // import of a few hundred contacts in a minute is normal for a small
 // business; 1000 events a minute, each one EventWorkflow instance, still
 // bounds the cost of a plugin that writes far more than that.
