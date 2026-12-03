@@ -26,7 +26,7 @@ import { committedDigest, contractDigest } from "./gen-contract-digest.ts";
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 // Read only when SPIKE_ROUTES is "1", but none of them belongs in a deploy.
-export const TEST_ONLY = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT"] as const;
+export const TEST_ONLY = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS"] as const;
 export const REQUIRED_SECRETS = ["VAULT_KEY", "SETUP_TOKEN"] as const;
 
 export type CheckOptions = { workersDev?: boolean };

@@ -3,7 +3,7 @@
 // not returned, so a call that never settles cannot keep working stubs.
 //
 // Local runtime only (wrangler's workerd). The limit is 5 minutes on a
-// deployed Worker; this test kernel lowers it to 3 seconds with the test-only
+// deployed Worker; this test kernel lowers it to 6 seconds with the test-only
 // TEST_CALL_LIMIT_MS, which is honoured only when the test routes are on. A
 // kernel of its own, so no other test runs under the short limit.
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ import type { Bundle } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
 
-const LIMIT_MS = 3000;
+const LIMIT_MS = 6000;
 // How long the plugin keeps trying before it gives up: far past the limit,
 // so a slow machine still sees the refusal.
 const TRY_FOR_MS = 30_000;

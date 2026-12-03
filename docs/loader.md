@@ -47,7 +47,7 @@ The loader id is a hash of the whole bundle, so a manifest-only change (for exam
 | The test host map (`TEST_HTTP_ORIGINS`) is ignored unless `SPIKE_ROUTES` is `"1"` | `gateway.ts` `testOrigin` | "the test host map is ignored unless SPIKE_ROUTES is on" |
 | Only granted bindings in `env` | `supervisor.ts` `#stubs` | "an ungranted stub is absent from env" |
 | A stub allows only the methods of granted scopes | `stubs.ts` `admit()` (which runs `allow()`) at the top of every method | "a granted stub rejects methods outside the granted scopes", "HTTP.send is rejected for a plugin holding only http.read" |
-| A stub works only while the call it was minted for runs | `stubs.ts` `admit()`, `supervisor.ts` `#calls` / `callRunning`, `previewCall` | `scripts/event-guard.test.ts`: "kept from an action ...", "kept from an event handler ...", "kept from a cron ..." |
+| A stub works only while the call it was minted for runs | `stubs.ts` `admit()`, `supervisor.ts` `#calls` / `callState`, `previewCall` | `scripts/event-guard.test.ts`: "kept from an action ...", "kept from an event handler ...", "kept from a cron ..."; `scripts/call-limit.test.ts` (the 5-minute call time limit, issue #46) |
 | No network from plugin code | `globalOutbound: null` | "fetch() from plugin code throws and reaches nothing" (the target is a real local server, so a working `fetch` would be recorded there) |
 | `HTTP` reaches only allowlisted hosts | `gateway.ts` `prepareRequest` | "a host outside the allowlist is refused and receives nothing", "a wildcard entry covers subdomains only" |
 | Credentials go only to their own hosts and are added by the kernel | `gateway.ts` | "a credential is only sent to its own hosts", "the plugin cannot set its own Authorization header" |
