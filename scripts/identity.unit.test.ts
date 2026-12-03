@@ -6,10 +6,10 @@
 // D1 through the API.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { b64, checkLogin, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
+import { b64, checkLogin, createSession, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
 import { database, KERNEL_MIGRATIONS, migrate } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
-import { mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
+import { createMcpToken, mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
 import { fakeD1, type D1Like } from "./fake-d1.ts";
 
 const BEFORE_0008 = KERNEL_MIGRATIONS.slice(0, KERNEL_MIGRATIONS.findIndex((m) => m.name.startsWith("0008")));
@@ -150,6 +150,71 @@ describe("enableUser (issue #36)", () => {
   });
 });
 
+// A database handle that runs `before` once, just before the first statement
+// that starts with `prefix`: the moment between a caller's check and its insert.
+function racing(db: D1Like, prefix: string, before: () => void): any {
+  let armed = true;
+  return {
+    ...db,
+    prepare(sql: string) {
+      if (armed && sql.startsWith(prefix)) {
+        armed = false;
+        before();
+      }
+      return db.prepare(sql);
+    },
+  };
+}
+
+describe("a disable racing a sign-in or a token create (issue #38)", () => {
+  const actor = { id: "someone-else", role: "owner" } as User;
+  const rows = (db: D1Like, table: string) => (db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+  test("negative: a session created after the disable is not inserted, so Enable cannot revive it", async () => {
+    const db = fakeD1();
+    await database({ DB: db } as any);
+    await insertUser(db, { id: "u1", email: "u1@example.test", role: "staff", password: "staff-password-1" });
+    const env = { DB: racing(db, "INSERT INTO sessions", () => db.raw.prepare("UPDATE users SET disabled_at = ? WHERE id = 'u1'").run(now())) } as any;
+    assert.equal(await createSession(env, "u1"), null);
+    assert.equal(rows(db, "sessions"), 0);
+    assert.equal((await enableUser({ DB: db } as any, "u1")).ok, true);
+    assert.equal(rows(db, "sessions"), 0, "nothing to come back after Enable");
+    assert.notEqual(await createSession({ DB: db } as any, "u1"), null, "an enabled user can get a session");
+  });
+
+  test("negative: an MCP token created after the disable is not inserted, so Enable cannot revive it", async () => {
+    const db = fakeD1();
+    await database({ DB: db } as any);
+    await insertUser(db, { id: "u1", email: "u1@example.test", role: "staff", password: "staff-password-1" });
+    const env = { DB: racing(db, "INSERT INTO mcp_tokens", () => db.raw.prepare("UPDATE users SET disabled_at = ? WHERE id = 'u1'").run(now())) } as any;
+    const r = await createMcpToken(env, { userId: "u1", label: "x" }, { userId: "someone-else" });
+    assert.equal(!r.ok && r.status, 404);
+    assert.equal(rows(db, "mcp_tokens"), 0);
+    assert.equal((await enableUser({ DB: db } as any, "u1")).ok, true);
+    assert.equal(rows(db, "mcp_tokens"), 0, "nothing to come back after Enable");
+    const again = await createMcpToken({ DB: db } as any, { userId: "u1", label: "x" }, { userId: "someone-else" });
+    assert.equal(again.ok, true);
+  });
+
+  test("a disabled Owner can be enabled again, signs in with the old password and keeps the Owner role", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, { id: "o1", email: "o1@example.test", role: "owner", password: "owner-password-1" });
+    await insertUser(db, { id: "o2", email: "o2@example.test", role: "owner", password: "owner-password-2" });
+    assert.equal((await disableUser(env, actor, "o1")).ok, true);
+    assert.equal((await checkLogin(env, { email: "o1@example.test", password: "owner-password-1" })).ok, false);
+    const r = await enableUser(env, "o1");
+    assert.equal(r.ok && r.user.role, "owner");
+    assert.equal(r.ok && r.user.active, true);
+    const login = await checkLogin(env, { email: "o1@example.test", password: "owner-password-1" });
+    assert.equal(login.ok && login.user.role, "owner");
+    assert.equal((await disableUser(env, actor, "o2")).ok, true, "o1 counts as an active Owner again, so o2 can be disabled");
+    const last = await disableUser(env, actor, "o1");
+    assert.equal(!last.ok && last.code, "user.last_owner", "and o1 is now the last one");
+  });
+});
+
 describe("login limit: a refused attempt is not recorded (issue #35)", () => {
   const count = (db: ReturnType<typeof fakeD1>) => (db.raw.prepare("SELECT COUNT(*) AS n FROM login_attempts").get() as { n: number }).n;
 
@@ -183,6 +248,10 @@ describe("login limit: a refused attempt is not recorded (issue #35)", () => {
     const r = await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" }, ip);
     assert.equal(!r.ok && r.status, 429);
     assert.equal(count(db), before, "the refused attempt left no email row");
+    // Without the removal each refused attempt would leave an email row, and
+    // the email would be blocked by its own limit for everyone.
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL + 2; i++) assert.equal((await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" }, ip)).ok === false, true);
+    assert.equal(count(db), before, "repeated refusals left no email rows");
     assert.equal((await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" }, { ip: "198.51.100.9" })).ok, true, "and the email is not penalised");
   });
 });

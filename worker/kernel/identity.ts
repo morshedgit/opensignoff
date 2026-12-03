@@ -334,7 +334,8 @@ export async function checkLogin(env: KernelEnv, input: { email?: unknown; passw
 // already disabled, and if they are an active Owner, another active Owner
 // remains. Then every session of theirs is deleted and every MCP token of
 // theirs is revoked. sessionUser, mcpTokenUser and checkLogin also check
-// disabled_at, so a session or token created in a race is refused anyway.
+// disabled_at, and createSession and createMcpToken insert only for a user who
+// is not disabled, so a session or token created in a race never exists.
 // enableUser undoes it.
 export async function disableUser(
   env: KernelEnv,
@@ -403,13 +404,20 @@ export async function purgeExpired(env: KernelEnv, at: Date = new Date(), limit 
   return { sessions: sessions.meta.changes, loginAttempts: attempts.meta.changes };
 }
 
-export async function createSession(env: KernelEnv, userId: string): Promise<{ token: string; expiresAt: string }> {
+// Inserts only while the user is not disabled, in the same statement, so a
+// sign-in that passed its check before a disable cannot add a session after
+// the disable deleted them (it would come back valid on Enable). Null when no
+// row was inserted; callers answer as they do for a disabled user.
+export async function createSession(env: KernelEnv, userId: string): Promise<{ token: string; expiresAt: string } | null> {
   const db = await database(env);
   const token = randomToken();
   const now = Date.now();
   const expiresAt = new Date(now + SESSION_HOURS * 3600_000).toISOString();
-  await db.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").bind(await sha256(token), userId, new Date(now).toISOString(), expiresAt).run();
-  return { token, expiresAt };
+  const r = await db
+    .prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) SELECT ?, id, ?, ? FROM users WHERE id = ? AND disabled_at IS NULL")
+    .bind(await sha256(token), new Date(now).toISOString(), expiresAt, userId)
+    .run();
+  return r.meta.changes > 0 ? { token, expiresAt } : null;
 }
 
 export async function sessionUser(env: KernelEnv, token: string): Promise<User | null> {

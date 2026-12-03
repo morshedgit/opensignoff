@@ -116,13 +116,16 @@ export class Shell {
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
       // list. Any failure to ask (not signed in, network) shows the form.
+      let signedIn: WorkspaceUser | null = null;
       try {
-        const me = await this.#client.me();
-        this.#forget(me.id);
-        this.#navigate("#/");
-        return this.render({ kind: "home" });
+        signedIn = await this.#client.me();
       } catch {
         // fall through to the form
+      }
+      if (signedIn) {
+        this.#forget(signedIn.id);
+        this.#navigate("#/");
+        return this.render({ kind: "home" });
       }
       if (route.kind === "sign-in") return this.#account.signIn(undefined, "#/");
       return route.kind === "setup" ? this.#account.setup() : this.#account.acceptInvite();

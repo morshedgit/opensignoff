@@ -29,10 +29,14 @@ export async function createMcpToken(env: KernelEnv, input: { userId?: unknown; 
   const token = `${TOKEN_PREFIX}${randomToken()}`;
   const id = crypto.randomUUID();
   const db = await database(env);
-  await db
-    .prepare("INSERT INTO mcp_tokens (id, user_id, token_hash, label, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(id, user.id, await sha256(token), input.label.trim(), by.userId, new Date().toISOString())
+  // Insert only while the user is not disabled, in the same statement, so a
+  // create that passed the check above before a disable cannot add a token
+  // after the disable revoked them (it would come back valid on Enable).
+  const r = await db
+    .prepare("INSERT INTO mcp_tokens (id, user_id, token_hash, label, created_by, created_at) SELECT ?, id, ?, ?, ?, ? FROM users WHERE id = ? AND disabled_at IS NULL")
+    .bind(id, await sha256(token), input.label.trim(), by.userId, new Date().toISOString(), user.id)
     .run();
+  if (r.meta.changes === 0) return refuse(404, "user.unknown", "No active user with this id.");
   const row = await db.prepare("SELECT * FROM mcp_tokens WHERE id = ?").bind(id).first<Row>();
   return { ok: true, token, info: toToken(row!) };
 }
