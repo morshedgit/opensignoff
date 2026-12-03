@@ -272,6 +272,61 @@ describe("users: disable, purge, rehash and the login rate limit (issue #21)", (
     assert.equal((await A.post(`/users/${inv.body.user.id}/invite`, {}, owner)).status, 404);
   });
 
+  test("the Owner enables a disabled user: they sign in again with the same password; old sessions and tokens stay dead (issue #36)", async () => {
+    const first = await A.addUser(owner, "marketer", "en@example.test");
+    const tok = await A.post("/mcp/tokens", { userId: first.user.id, label: "laptop" }, owner);
+    assert.equal((await A.post(`/users/${first.user.id}/disable`, {}, owner)).status, 200);
+    assert.equal((await login("en@example.test", "marketer-password-1")).status, 401, "cannot sign in while disabled");
+
+    const r = await A.post(`/users/${first.user.id}/enable`, {}, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual([r.body.user.disabled, r.body.user.active], [false, true]);
+    const row = await userRow("en@example.test");
+    assert.deepEqual([row.disabled_at, row.disabled_by], [null, null]);
+
+    assert.equal((await A.get("/me", first)).status, 401, "the old session stays ended");
+    assert.equal((await mcp(tok.body.token)).status, 401, "the old token stays revoked");
+    const again = await login("en@example.test", "marketer-password-1");
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    const fresh = A.sessionFrom(again);
+    assert.equal((await A.get("/me", fresh)).status, 200);
+    const next = await A.post("/mcp/tokens", { userId: first.user.id, label: "new" }, owner);
+    assert.equal(next.status, 201, "a new token can be made");
+    assert.notEqual((await mcp(next.body.token)).status, 401);
+    assert.equal((await mcp(tok.body.token)).status, 401, "the old token is still refused");
+  });
+
+  test("negative: enabling is Owner only; an enabled or unknown user is refused", async () => {
+    const u = await A.addUser(owner, "staff", "en2@example.test");
+    assert.equal((await A.post(`/users/${u.user.id}/disable`, {}, owner)).status, 200);
+    assert.equal((await A.post(`/users/${u.user.id}/enable`, {}, staff)).status, 403, "staff cannot enable");
+    assert.equal((await A.post(`/users/${u.user.id}/enable`, {})).status, 401, "nobody signed in");
+    assert.notEqual((await userRow("en2@example.test")).disabled_at, null, "still disabled");
+    assert.equal((await A.post(`/users/${u.user.id}/enable`, {}, owner)).status, 200);
+    const twice = await A.post(`/users/${u.user.id}/enable`, {}, owner);
+    assert.equal(twice.status, 409);
+    assert.equal(twice.body.error.code, "user.not_disabled");
+    const none = await A.post("/users/no-such-user/enable", {}, owner);
+    assert.equal(none.status, 404);
+    assert.equal(none.body.error.code, "user.unknown");
+  });
+
+  test("a user disabled before accepting their invite is invited again by Enable; the old code stays dead, a new code works (issue #36)", async () => {
+    const inv = await A.post("/users", { email: "inv-en@example.test", name: "Never", role: "staff" }, owner);
+    assert.equal((await A.post(`/users/${inv.body.user.id}/disable`, {}, owner)).status, 200);
+    const en = await A.post(`/users/${inv.body.user.id}/enable`, {}, owner);
+    assert.equal(en.status, 200);
+    assert.deepEqual([en.body.user.disabled, en.body.user.active], [false, false], "enabled, but without a password");
+    assert.equal((await login("inv-en@example.test", "never-password-1")).status, 401);
+    const old = await A.post("/invites/accept", { token: inv.body.inviteToken, password: "never-password-1" });
+    assert.equal(old.status, 403, "the invite cleared at disable stays cleared");
+    const fresh = await A.post(`/users/${inv.body.user.id}/invite`, {}, owner);
+    assert.equal(fresh.status, 200);
+    const ok = await A.post("/invites/accept", { token: fresh.body.inviteToken, password: "never-password-1" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal((await login("inv-en@example.test", "never-password-1")).status, 200);
+  });
+
   test("expired sessions and old login attempts are purged by the scheduled handler", async () => {
     const s = await A.addUser(owner, "staff", "purge@example.test");
     assert.equal((await k.post("/test/identity/expire", { kind: "sessions", email: "purge@example.test" })).body.changed, 1);
@@ -450,6 +505,7 @@ describe("roles: every route declares who may call it", () => {
       "POST /plugins/:name/credentials/:credential",
       "POST /users",
       "POST /users/:id/disable",
+      "POST /users/:id/enable",
       "POST /users/:id/invite",
     ]);
     for (const r of ownerOnly) {

@@ -335,7 +335,7 @@ export async function checkLogin(env: KernelEnv, input: { email?: unknown; passw
 // remains. Then every session of theirs is deleted and every MCP token of
 // theirs is revoked. sessionUser, mcpTokenUser and checkLogin also check
 // disabled_at, so a session or token created in a race is refused anyway.
-// There is no undo in v0.1.
+// enableUser undoes it.
 export async function disableUser(
   env: KernelEnv,
   actor: User,
@@ -363,6 +363,26 @@ export async function disableUser(
   const sessions = await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetId).run();
   const tokens = await db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, targetId).run();
   return { ok: true, user: toUser(row), sessionsEnded: sessions.meta.changes, tokensRevoked: tokens.meta.changes };
+}
+
+// An Owner enables a user who was disabled. One conditional statement clears
+// disabled_at and disabled_by, only if the user is disabled. Nothing else is
+// restored: sessions stay deleted, MCP tokens stay revoked and the invite
+// cleared at disable stays cleared. A user with a password signs in again with
+// it; a user who never set one is "invited" again and needs a new invite code
+// (reissueInvite).
+export async function enableUser(env: KernelEnv, targetId: string): Promise<{ ok: true; user: User } | Refused> {
+  const db = await database(env);
+  const row = await db
+    .prepare("UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = ? AND disabled_at IS NOT NULL RETURNING *")
+    .bind(targetId)
+    .first<UserRow>();
+  if (!row) {
+    const current = await db.prepare("SELECT id FROM users WHERE id = ?").bind(targetId).first();
+    if (!current) return refuse(404, "user.unknown", "No user with this id.");
+    return refuse(409, "user.not_disabled", "This user is not disabled.");
+  }
+  return { ok: true, user: toUser(row) };
 }
 
 // Deletes expired sessions and login attempts older than the rate-limit

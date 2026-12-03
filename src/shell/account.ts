@@ -65,6 +65,7 @@ export class AccountViews {
   #shownToken: { token: string; info: McpTokenInfo; userLabel: string } | null = null;
   #confirmRevoke: string | null = null;
   #confirmDisable: string | null = null;
+  #confirmEnable: string | null = null;
   // Bumped when the person leaves the page or the signed-in user changes. A
   // request that finishes after that drops its one-time result instead of
   // holding it in memory.
@@ -83,9 +84,11 @@ export class AccountViews {
     if (route !== "team") {
       this.#shownInvite = null;
       this.#confirmDisable = null;
+      this.#confirmEnable = null;
       this.#forms.delete("invite-user");
       this.#forms.delete("team");
       this.#forms.delete("disable");
+      this.#forms.delete("enable");
     }
     if (route !== "tokens") {
       this.#shownToken = null;
@@ -107,6 +110,7 @@ export class AccountViews {
     this.#shownToken = null;
     this.#confirmRevoke = null;
     this.#confirmDisable = null;
+    this.#confirmEnable = null;
   }
 
   // ------------------------------------------------------------ sign-in
@@ -290,6 +294,7 @@ export class AccountViews {
       this.#shownInvite ? this.#inviteCard(this.#shownInvite) : null,
       statusBox(this.#forms.get("team"), "Could not make a new invite code."),
       statusBox(this.#forms.get("disable"), "Could not disable the user."),
+      statusBox(this.#forms.get("enable"), "Could not enable the user."),
       h(
         "table",
         { class: "table card", id: "users" },
@@ -308,6 +313,7 @@ export class AccountViews {
               h(
                 "td",
                 {},
+                u.disabled ? this.#enableControl(u) : null,
                 u.disabled || u.active
                   ? null
                   : hOn("form", { id: `reinvite-${u.id}` }, { submit: () => this.reissue(u) }, h("button", { type: "submit" }, "New invite code")),
@@ -402,10 +408,41 @@ export class AccountViews {
     return h(
       "div",
       { class: "confirm" },
-      h("span", {}, `${u.name} is signed out everywhere, cannot sign in again, and every MCP token for them stops working. This cannot be undone.`),
+      h("span", {}, `${u.name} is signed out everywhere, cannot sign in again, and every MCP token for them stops working. An Owner can enable them again later; their sessions and tokens stay ended.`),
       hOn("button", { type: "button", class: "danger", id: `disable-now-${u.id}` }, { click: () => this.disable(u) }, "Disable now"),
       hOn("button", { type: "button", id: `disable-cancel-${u.id}` }, { click: () => ((this.#confirmDisable = null), this.#o.onChange()) }, "Cancel"),
     );
+  }
+
+  #enableControl(u: WorkspaceUser): VNode {
+    if (this.#confirmEnable !== u.id) {
+      return hOn("button", { type: "button", id: `enable-${u.id}` }, { click: () => ((this.#confirmEnable = u.id), this.#o.onChange()) }, "Enable");
+    }
+    return h(
+      "div",
+      { class: "confirm" },
+      h(
+        "span",
+        {},
+        `${u.name} will be able to sign in again with their existing password, or with a new invite code if they never set one. Their old sessions and MCP tokens stay ended; make new MCP tokens on the MCP tokens page.`,
+      ),
+      hOn("button", { type: "button", class: "primary", id: `enable-now-${u.id}` }, { click: () => this.enable(u) }, "Enable now"),
+      hOn("button", { type: "button", id: `enable-cancel-${u.id}` }, { click: () => ((this.#confirmEnable = null), this.#o.onChange()) }, "Cancel"),
+    );
+  }
+
+  async enable(u: WorkspaceUser): Promise<void> {
+    try {
+      const r = await this.#o.client.enableUser(u.id);
+      this.#forms.set("enable", {
+        kind: "ok",
+        messages: [r.active ? `${u.name} is enabled and can sign in with their existing password.` : `${u.name} is enabled but has no password yet. Use New invite code to let them set one.`],
+      });
+    } catch (err) {
+      this.#forms.set("enable", { kind: "error", messages: errorMessages(err) });
+    }
+    this.#confirmEnable = null;
+    this.#o.onChange();
   }
 
   async disable(u: WorkspaceUser): Promise<void> {

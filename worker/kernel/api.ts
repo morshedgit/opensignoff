@@ -25,6 +25,7 @@ import {
   cookieToken,
   createSession,
   disableUser,
+  enableUser,
   endSession,
   inviteUser,
   listUsers,
@@ -185,6 +186,12 @@ route("POST", "/users/:id/invite", OWNER, async (c) => {
 route("POST", "/users/:id/disable", OWNER, async (c) => {
   const r = await disableUser(c.env, c.get("user"), c.req.param("id")!);
   return r.ok ? c.json({ user: r.user, sessionsEnded: r.sessionsEnded, tokensRevoked: r.tokensRevoked }) : apiError(r.status, r.code, r.message);
+});
+
+// Enables a disabled user. Their old sessions and MCP tokens stay ended.
+route("POST", "/users/:id/enable", OWNER, async (c) => {
+  const r = await enableUser(c.env, c.req.param("id")!);
+  return r.ok ? c.json({ user: r.user }) : apiError(r.status, r.code, r.message);
 });
 
 // ---------------------------------------------------------------------------

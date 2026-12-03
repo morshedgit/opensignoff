@@ -668,7 +668,7 @@ describe("shell plumbing", () => {
     const userId = String(row.attrs.id).slice("user-".length);
     await byId(page, `disable-${userId}`).on.click!();
     page = await shell.render(parseHash("#/team"));
-    assert.match(textContent(byId(page, `user-${userId}`)), /signed out everywhere.*cannot be undone/);
+    assert.match(textContent(byId(page, `user-${userId}`)), /signed out everywhere.*enable them again/);
     await byId(page, `disable-cancel-${userId}`).on.click!();
     page = await shell.render(parseHash("#/team"));
     assert.match(textContent(byId(page, `user-${userId}`)), /Invited/, "cancel changes nothing");
@@ -679,7 +679,47 @@ describe("shell plumbing", () => {
     assert.match(textContent(page), /Dee Staff is disabled/);
     const after = byId(page, `user-${userId}`);
     assert.match(textContent(after), /Disabled/);
-    assert.equal(findAll(after, (e) => e.tag === "button").length, 0, "no Disable or New invite code on a disabled user");
+    assert.deepEqual(findAll(after, (e) => e.tag === "button").map(textContent), ["Enable"], "only Enable on a disabled user");
+  });
+
+  test("the team page enables a disabled user after a confirm step; a never-signed-up user is told to use a new invite code (fixture, issue #36)", async () => {
+    const { shell } = await setup();
+    let page = await shell.render(parseHash("#/team"));
+    await byId(page, "form-invite-user").on.submit!({ name: "Dee Staff", email: "dee@example.test", role: "staff" });
+    page = await shell.render(parseHash("#/team"));
+    const row = findAll(page, (e) => typeof e.attrs.id === "string" && e.attrs.id.startsWith("user-") && textContent(e).includes("Dee Staff"))[0];
+    const userId = String(row.attrs.id).slice("user-".length);
+    assert.equal(findAll(page, (e) => e.attrs.id === `enable-${userId}`).length, 0, "no Enable on a user who is not disabled");
+    await byId(page, `disable-${userId}`).on.click!();
+    page = await shell.render(parseHash("#/team"));
+    await byId(page, `disable-now-${userId}`).on.click!();
+    page = await shell.render(parseHash("#/team"));
+    assert.equal(findAll(page, (e) => e.attrs.id === "enable-user_owner").length, 0, "no Enable on your own row");
+    await byId(page, `enable-${userId}`).on.click!();
+    page = await shell.render(parseHash("#/team"));
+    assert.match(textContent(byId(page, `user-${userId}`)), /existing password.*new invite code.*stay ended/);
+    await byId(page, `enable-cancel-${userId}`).on.click!();
+    page = await shell.render(parseHash("#/team"));
+    assert.match(textContent(byId(page, `user-${userId}`)), /Disabled/, "cancel changes nothing");
+    await byId(page, `enable-${userId}`).on.click!();
+    page = await shell.render(parseHash("#/team"));
+    await byId(page, `enable-now-${userId}`).on.click!();
+    page = await shell.render(parseHash("#/team"));
+    assert.match(textContent(page), /Dee Staff is enabled but has no password yet.*New invite code/);
+    const after = byId(page, `user-${userId}`);
+    assert.match(textContent(after), /Invited, has not set a password yet/);
+    assert.ok(findAll(after, (e) => e.attrs.id === `reinvite-${userId}`).length === 1, "New invite code is offered again");
+    assert.ok(findAll(after, (e) => e.attrs.id === `disable-${userId}`).length === 1, "Disable is offered again");
+  });
+
+  test("a refusal from Enable is shown as the kernel's message (fixture, issue #36)", async () => {
+    const { shell, client } = await setup();
+    let page = await shell.render(parseHash("#/team"));
+    await byId(page, "form-invite-user").on.submit!({ name: "Dee Staff", email: "dee@example.test", role: "staff" });
+    page = await shell.render(parseHash("#/team"));
+    const row = findAll(page, (e) => typeof e.attrs.id === "string" && e.attrs.id.startsWith("user-") && textContent(e).includes("Dee Staff"))[0];
+    const userId = String(row.attrs.id).slice("user-".length);
+    await assert.rejects(() => client.enableUser(userId), (e: unknown) => e instanceof KernelApiError && e.code === "user.not_disabled");
   });
 
   test("the node tree refuses script tags and handler attributes; URLs are filtered", () => {
