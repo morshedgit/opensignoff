@@ -484,6 +484,10 @@ export async function decideApproval(
   }
   // The decision stands, but the action did not happen: say so where the
   // owner and the plugin's people look (inbox card, plugin log, result).
+  if (value && typeof value === "object" && (value as { ok?: unknown }).ok === false && typeof (value as { error?: unknown }).error === "string") {
+    const e = (value as { error: string }).error;
+    if (e.length > 300) value = { ...(value as object), error: `${e.slice(0, 300)} [cut]` };
+  }
   const failed = failureOf({ ...approval, result: { kind: "untrusted_data", value, source: "plugin" } });
   if (failed) {
     try {

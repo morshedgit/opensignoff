@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, test } from "node:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
 
@@ -126,6 +127,33 @@ describe("an approved http.write that times out", () => {
     assert.equal(ok.body.approval.result.value.ok, true, JSON.stringify(ok.body));
     const card = ((await A.get(`/approvals?plugin=${name}&state=all`, owner)).body.approvals as any[]).find((a) => a.approvalId === fresh);
     assert.equal(card.failure, undefined, "a send that worked shows no failure");
+  });
+});
+
+describe("the AI client sees the failure over MCP (issue #50)", () => {
+  test("get_approval carries failure with the kernel reason, and the rules say to check result.value.ok", async () => {
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "send-fail" }, owner);
+    assert.equal(t.status, 201, JSON.stringify(t.body));
+    const client = new Client({ name: "opensignoff-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    try {
+      const tool = async (name: string, args: Record<string, unknown>) => {
+        const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+        const text = r.content.map((c) => c.text).join("");
+        assert.notEqual(r.isError, true, `${name}: ${text}`);
+        return JSON.parse(text);
+      };
+      const id = await send("/slow");
+      await k.post(`/test/approvals/${id}/approve`, { userId: "owner-1" });
+      const a = (await tool("get_approval", { approvalId: id })).approval;
+      assert.equal(a.state, "approved");
+      assert.match(a.failure.reason, /did not answer within 1 seconds/);
+      assert.equal(a.failure.detail, undefined);
+      assert.ok(!JSON.stringify(a).includes(SECRET));
+      assert.match(JSON.stringify(await tool("get_contract", {})), /check result.value.ok/);
+    } finally {
+      await client.close().catch(() => {});
+    }
   });
 });
 

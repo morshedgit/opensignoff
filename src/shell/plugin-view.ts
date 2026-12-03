@@ -5,10 +5,11 @@
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
 import type { KernelClient, PluginUi, ShellApproval } from "./client.ts";
-import { headline } from "./approvals.ts";
+import { failureView, headline } from "./approvals.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type StatCardDef } from "./ui.ts";
+import { reveal } from "./visible.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
 import type { FormatOptions } from "./format.ts";
 
@@ -230,7 +231,10 @@ export class PluginView {
       ? h(
           "ul",
           { class: "approval-list" },
-          approvals.map((a) => h("li", {}, h("span", { class: `badge state-${a.state}` }, stateLabel(a.state)), " ", headline(a), " ", h("a", { href: "#/approvals" }, "Review"))),
+          approvals.map((a) => {
+            const failed = failureView(a);
+            return h("li", {}, h("span", { class: `badge state-${failed ? "rejected" : a.state}` }, failed ? "Approved, but it failed" : stateLabel(a.state)), " ", headline(a), failed ? h("small", { class: "muted" }, " ", reveal(failed.reason)) : null, " ", h("a", { href: "#/approvals/all" }, failed ? "Details" : "Review"));
+          }),
         )
       : h("p", { class: "muted" }, "Nothing here.");
     return h("div", { class: "component card", id: `approvals-${def.id}` }, h("h3", {}, def.title ?? "Approvals"), items);

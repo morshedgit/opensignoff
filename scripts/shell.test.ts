@@ -357,6 +357,41 @@ describe("approval inbox", () => {
     assert.equal(byTag(card, "form").length, 0, "no decision form on a decided card");
   });
 
+  test("approving a send that then fails keeps a notice in the inbox until it is dismissed, and the plugin page card shows it (issue #50)", async () => {
+    const payload = { kind: "http_send", request: { url: "https://api.partner.test/x", method: "POST", headers: {}, body: "{}", purpose: "Tell the partner." } };
+    const pending = { approvalId: "f2", state: "pending", scope: "http.write", plugin: { name: "partner-send", displayName: "Partner send", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload };
+    const failure = { reason: "api.partner.test did not answer within 30 seconds.", detail: { kind: "untrusted_text", text: "partner said no", source: "plugin" } };
+    let list: unknown[] = [pending];
+    const decided = { ...pending, state: "approved", decidedAt: "2026-12-02T10:01:00Z", failure };
+    let changes = 0;
+    const client = {
+      listApprovals: async (f?: { state?: string }) => (f?.state === "pending" ? list.filter((a) => (a as { state: string }).state === "pending") : list),
+      decide: async () => { list = [decided]; return decided; },
+      kernelContract: () => CONTRACT_DIGEST,
+    } as unknown as KernelClient;
+    const inbox = new ApprovalInbox({ client, onChange: () => void changes++ });
+    await inbox.render();
+    await inbox.decide("f2", { decision: "approve", comment: "" });
+    assert.equal(changes, 1);
+    const after = await inbox.render("pending");
+    assert.equal(findAll(after, (e) => e.attrs.id === "approval-f2").length, 0, "the card left the Waiting tab");
+    const notice = byId(after, "failed-f2");
+    assert.match(textContent(notice), /approved, but it did not go through.*did not answer within 30 seconds.*partner said no/);
+    assert.ok(byTag(notice, "a").some((a) => a.attrs.href === "#/approvals/all"));
+    await notice.on.submit!({});
+    assert.equal(changes, 2);
+    assert.equal(findAll(await inbox.render("pending"), (e) => e.attrs.id === "failed-f2").length, 0, "dismissed");
+
+    const { client: real, shell } = await setup();
+    const wrapped = { ...real, listApprovals: async () => [decided] } as unknown as KernelClient;
+    const shell2 = new Shell(wrapped, () => {}, FORMAT);
+    void shell;
+    const planCard = textContent(byId(await shell2.render(parseHash("#/plugins/salon-walkin/history")), "approvals-pending-messages"));
+    assert.match(planCard, /Approved, but it failed/);
+    assert.match(planCard, /did not answer within 30 seconds/);
+    assert.doesNotMatch(planCard, /partner said no/, "the detail stays in the inbox");
+  });
+
   test("a sign-off a workspace user asked for names them in the heading; the requester is not offered Approve (issue #27)", async () => {
     const payload = { kind: "request", title: "Holiday designs", items: [{ kind: "text", label: "Copy", text: "Sale" }] };
     const base = { state: "pending", scope: "approvals.request", plugin: { name: "core", displayName: "core", version: "" }, createdAt: "2026-12-02T10:00:00Z", payload };
