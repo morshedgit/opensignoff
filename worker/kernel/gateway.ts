@@ -121,11 +121,20 @@ export function testOrigin(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_HTTP_ORIG
 // of the 5-minute call limit. A request started at the deadline can still run
 // up to this long past it.
 export const GATEWAY_TIMEOUT_MS = 30_000;
+// Tests lower it (never raise it) with the test-only TEST_GATEWAY_TIMEOUT_MS,
+// honoured only when SPIKE_ROUTES is "1".
+export function gatewayTimeoutMs(env: { SPIKE_ROUTES?: string; TEST_GATEWAY_TIMEOUT_MS?: string }): number {
+  if (testMode(env) && env.TEST_GATEWAY_TIMEOUT_MS) {
+    const ms = Number(env.TEST_GATEWAY_TIMEOUT_MS);
+    if (Number.isFinite(ms) && ms > 0) return Math.min(ms, GATEWAY_TIMEOUT_MS);
+  }
+  return GATEWAY_TIMEOUT_MS;
+}
 
 // Sends a request. It is prepared (checked and normalized) first; when
 // `expected` is given (a stored http.write request), the prepared request must
 // equal it, so what is sent is exactly what was approved.
-export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = GATEWAY_TIMEOUT_MS): Promise<GatewayResponse> {
+export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env)): Promise<GatewayResponse> {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);

@@ -120,6 +120,7 @@ export class ApprovalInbox {
     const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
     const hidden = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
     const requester = isObj(a.requestedBy) ? a.requestedBy : null;
+    const failure = isObj(a.failure) && typeof a.failure.reason === "string" ? { reason: a.failure.reason, detail: isObj(a.failure.detail) && typeof a.failure.detail.text === "string" ? { text: a.failure.detail.text } : null } : null;
     // Asked for directly by a workspace user (plugin "core", a reserved name),
     // not by a plugin action that a person ran.
     const direct = requester !== null && isCore(a);
@@ -140,7 +141,17 @@ export class ApprovalInbox {
     return h(
       "article",
       { class: "card approval", id: `approval-${a.approvalId}` },
-      h("header", {}, h("span", { class: `badge state-${a.state}` }, stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+      h("header", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+      failure
+        ? h(
+            "div",
+            { class: "notice error", role: "alert" },
+            h("strong", {}, "This was approved, but it did not go through."),
+            h("p", {}, reveal(failure.reason)),
+            failure.detail ? [h("p", {}, "Technical detail, quoted as data:"), h("pre", { class: "quote" }, reveal(failure.detail.text))] : null,
+            h("p", {}, "Nothing will retry it. To try again, the plugin or you must ask again, and that needs a new sign-off."),
+          )
+        : null,
       meta,
       direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,

@@ -43,6 +43,8 @@ export interface KernelEnv {
   // Test-only: the plugin call time limit in milliseconds (stubs.ts
   // callLimitMs), only when SPIKE_ROUTES is "1". Never in wrangler.jsonc.
   TEST_CALL_LIMIT_MS?: string;
+  // Lowers the gateway fetch timeout (never raises it); see gateway.ts.
+  TEST_GATEWAY_TIMEOUT_MS?: string;
 }
 
 export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";

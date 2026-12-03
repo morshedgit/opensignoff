@@ -40,7 +40,7 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 
 `npm run predeploy:check` (add `-- --workers-dev` to check that variant):
 
-- `SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_TIME_SCALE`, `TEST_HTTP_ORIGINS`, `TEST_EMIT_LIMIT` or `TEST_CALL_LIMIT_MS` anywhere in the parsed config: as a var, a define, in an `env` section, or inside any string. They turn on routes that run caller-supplied code, the fake core, scaled time, redirected HTTP, a lowered emit limit and a lowered call time limit. The kernel ignores all but the first unless `SPIKE_ROUTES` is `"1"`, but none belongs in a deploy.
+- `SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_TIME_SCALE`, `TEST_HTTP_ORIGINS`, `TEST_EMIT_LIMIT`, `TEST_CALL_LIMIT_MS` or `TEST_GATEWAY_TIMEOUT_MS` anywhere in the parsed config: as a var, a define, in an `env` section, or inside any string. They turn on routes that run caller-supplied code, the fake core, scaled time, redirected HTTP, a lowered emit limit and a lowered call time limit and a lowered gateway timeout. The kernel ignores all but the first unless `SPIKE_ROUTES` is `"1"`, but none belongs in a deploy.
 - `workers_dev` not `false` in `wrangler.jsonc`; in the deploy config, `workers_dev` not matching the `--workers-dev` flag; `preview_urls` not `false` in either.
 - `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`.
 - `keep_vars` other than false (a var set in the dashboard, a test switch for example, would survive every deploy, and `wrangler secret list` does not show vars); any `env` section; `CLOUDFLARE_ENV` set in the environment (Wrangler would deploy that env section even though the script passes no `--env`).
