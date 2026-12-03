@@ -5,25 +5,39 @@
 // (Trojan Source). In the approval inbox each one is shown as a marker such
 // as <U+202E>, so the approver sees what the text really contains.
 //
-// One exception (issue #18): a zero width joiner (U+200D) that sits directly
-// between two emoji is not hidden, so a family or profession emoji in a
-// contact's message does not withdraw Approve. An emoji may be followed by
-// U+FE0F before the joiner (U+FE0F is a nonspacing mark, not a format
-// character, so it was never hidden). Doubled, leading, trailing, after a
-// space or between letters, U+200D stays hidden, as does every other
-// character here. This file is the only definition of the rule: the shell
-// and the kernel both import it.
+// Exception 1 (issue #18, tightened in #55): a zero width joiner (U+200D)
+// that sits directly between two emoji is not hidden, so a family or
+// profession emoji in a contact's message does not withdraw Approve. Each
+// side must be an emoji by itself (Emoji_Presentation, Emoji_Modifier_Base
+// or Emoji_Modifier) or a pictograph followed by U+FE0F. So copyright sign,
+// joiner, registered sign is hidden, and so is a joiner next to an unassigned
+// pictographic code point. An emoji may be followed by U+FE0F before the
+// joiner. At most 10 joiners in one chain pass (working assumption: real
+// sequences have at most 4); the 11th and later stay hidden. Doubled,
+// leading, trailing, after a space or between letters, U+200D stays hidden.
+//
+// Exception 2 (#55): a variation selector (U+FE00 to U+FE0F, U+E0100 to
+// U+E01EF) is hidden unless it follows an Extended_Pictographic code point,
+// an emoji modifier, or (U+FE0F only) a keycap base 0-9, # or * that is
+// followed by U+20E3. So "a" U+FE0F "b" shows a marker, and so do CJK
+// ideographic variation sequences (working assumption: flagging them is the
+// safe side). Every other hidden character stays hidden. This file is the
+// only definition of the rule: the shell and the kernel both import it.
 
 const LS = String.fromCharCode(0x2028);
 const PS = String.fromCharCode(0x2029);
 
 // Control (Cc) and format (Cf) characters plus the two Unicode line
 // terminators. Built with char codes so this file holds no such characters.
-const HIDDEN = new RegExp(`[\\p{Cc}\\p{Cf}${LS}${PS}]`, "gu");
+const HIDDEN = new RegExp(`[\\p{Cc}\\p{Cf}${LS}${PS}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]`, "gu");
 
 const ZWJ = 0x200d;
 const VS16 = 0xfe0f;
+const KEYCAP = 0x20e3;
+const MAX_JOINERS = 10;
 const PICTO = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}]$/u;
+const EMOJI_ALONE = /^[\p{Emoji_Presentation}\p{Emoji_Modifier_Base}\p{Emoji_Modifier}]$/u;
+const KEYCAP_BASE = /^[0-9#*]$/;
 
 function before(s: string, i: number): number | undefined {
   const lo = s.charCodeAt(i - 1);
@@ -38,18 +52,58 @@ function isPicto(cp: number | undefined): boolean {
   return cp !== undefined && PICTO.test(String.fromCodePoint(cp));
 }
 
-// True when the joiner at index `i` of `s` belongs to an emoji
-// sequence. `before` is the code point ahead of it, for a chain such as
+// An emoji on its own, or a pictograph that the caller saw followed by U+FE0F.
+function isEmojiSide(cp: number | undefined, withVs16: boolean): boolean {
+  if (cp === undefined) return false;
+  if (EMOJI_ALONE.test(String.fromCodePoint(cp))) return true;
+  return withVs16 && isPicto(cp);
+}
+
+function len(cp: number): number {
+  return cp > 0xffff ? 2 : 1;
+}
+
+// Joiners in the run of emoji, modifiers, U+FE0F and joiners that ends at `i`
+// (the joiner at `i` included).
+function chainLength(s: string, i: number): number {
+  let n = 1;
+  let pos = i;
+  for (;;) {
+    const cp = before(s, pos);
+    if (cp === undefined) return n;
+    if (cp === ZWJ) n++;
+    else if (cp !== VS16 && !isPicto(cp)) return n;
+    if (n > MAX_JOINERS) return n;
+    pos -= len(cp);
+  }
+}
+
+// True when the joiner at index `i` of `s` belongs to an emoji sequence.
+// `before` is the code point ahead of it, for a chain such as
 // man ZWJ woman ZWJ girl or heart VS16 ZWJ fire.
 function inEmoji(s: string, i: number): boolean {
-  const cp = s.codePointAt(i)!;
   const prev = before(s, i);
-  if (cp !== ZWJ) return false;
-  return (isPicto(prev) || (prev === VS16 && isPicto(before(s, i - 1)))) && isPicto(s.codePointAt(i + 1));
+  const left = prev === VS16 ? isEmojiSide(before(s, i - 1), true) : isEmojiSide(prev, false);
+  if (!left) return false;
+  const next = s.codePointAt(i + 1);
+  if (!isEmojiSide(next, next !== undefined && s.codePointAt(i + 1 + len(next)) === VS16)) return false;
+  return chainLength(s, i) <= MAX_JOINERS;
+}
+
+// True when the variation selector `ch` at index `i` follows something that
+// takes one.
+function vsOk(ch: string, s: string, i: number): boolean {
+  const prev = before(s, i);
+  if (isPicto(prev)) return true;
+  return ch.codePointAt(0) === VS16 && prev !== undefined && KEYCAP_BASE.test(String.fromCodePoint(prev)) && s.codePointAt(i + 1) === KEYCAP;
 }
 
 function counts(ch: string, newlines: boolean, s: string, i: number): boolean {
-  return ch !== "\t" && !(ch === "\n" && newlines) && !inEmoji(s, i);
+  if (ch === "\t" || (ch === "\n" && newlines)) return false;
+  const cp = ch.codePointAt(0)!;
+  if (cp === ZWJ) return !inEmoji(s, i);
+  if ((cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef)) return !vsOk(ch, s, i);
+  return true;
 }
 
 export function marker(ch: string): string {
