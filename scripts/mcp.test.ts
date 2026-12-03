@@ -576,6 +576,42 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     assert.equal((await k.get(`/test/approvals/${lid}`)).body.state, "pending");
   });
 
+  test("the approver's notification names the requester, as the inbox card does (issue #31)", async () => {
+    const oc = await connect(tokens.owner);
+    const r = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }, "Holiday banner"));
+    const title = "Sign-off requested by workspace user owner@example.test";
+    const mine = async (s: Session) => ((await A.get("/notifications", s)).body.notifications as { title: string; body: string }[]).filter((n) => n.title.startsWith("Sign-off requested by workspace user"));
+    let seen: { title: string; body: string }[] = [];
+    for (let i = 0; i < 100 && !seen.some((n) => n.title === title); i++) {
+      seen = await mine(marketer);
+      if (!seen.some((n) => n.title === title)) await new Promise((res) => setTimeout(res, 100));
+    }
+    assert.ok(seen.some((n) => n.title === title), JSON.stringify(seen));
+    const card = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
+    assert.equal(headline(card), title, "the notification and the card say the same");
+    for (const n of seen) assert.ok(!n.title.includes("Holiday banner") && !n.body.includes("Holiday banner"), "the requester's own title is not in the notification");
+  });
+
+  test("validate_plugin hides credential names from every role but the Owner (issue #31)", async () => {
+    const http = (hosts: string[], creds: { name: string; hosts: string[] }[]) => ({ allowedHosts: hosts, credentials: creds.map((c) => ({ ...c, description: "Key" })) });
+    await installViaTestRoute(bundle({ name: "cred-probe", version: "1.0.0", scopes: ["http.read"], http: http(["api.example.test"], [{ name: "old-key", hosts: ["api.example.test"] }]) }));
+    // 2.0.0 adds a credential and sends the old one to a new host.
+    const next = bundle({ name: "cred-probe", version: "2.0.0", scopes: ["http.read"], http: http(["api.example.test", "api.other.test"], [{ name: "old-key", hosts: ["api.example.test", "api.other.test"] }, { name: "new-key", hosts: ["api.other.test"] }]) });
+    const asOwner = await ok(await connect(tokens.owner), "validate_plugin", { bundle: next });
+    assert.equal(asOwner.mode, "upgrade");
+    assert.deepEqual(asOwner.report.value.addedCredentials, ["new-key"]);
+    assert.deepEqual(asOwner.report.value.changedCredentials, ["old-key"]);
+    for (const who of ["marketer", "staff"]) {
+      const r = await ok(await connect(tokens[who]), "validate_plugin", { bundle: next });
+      assert.equal(r.mode, "upgrade", who);
+      assert.equal(r.report.value.addedCredentials, undefined, who);
+      assert.equal(r.report.value.changedCredentials, undefined, who);
+      assert.ok(!r.text?.includes("old-key") && !JSON.stringify(r).includes("old-key") && !JSON.stringify(r).includes("new-key"), `${who}: no credential name anywhere`);
+      assert.equal(r.report.value.needsConsent, true, "the rest of the report is unchanged");
+      assert.deepEqual(r.report.value.addedHosts, ["api.other.test"]);
+    }
+  });
+
   test("the card shows that the requester has since been disabled (issue #35)", async () => {
     const u = await A.addUser(owner, "marketer", "soon-disabled@example.test");
     const c = await connect((await token(owner, u.user.id)).token);

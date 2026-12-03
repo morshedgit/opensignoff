@@ -50,7 +50,7 @@ No tool approves, rejects or decides. `scripts/mcp.test.ts` checks the tool name
 |------|-------|--------|--------------------------|
 | `whoami` | any | read | |
 | `get_contract` | any | read | `SCOPES`, `CORE_EVENTS`, the two schema files, `contract-text.ts` |
-| `validate_plugin` | any | read | `validateBundle`, `validateUpgrade` when the plugin is installed |
+| `validate_plugin` | any | read | `validateBundle`, `validateUpgrade` when the plugin is installed. Only an Owner gets `addedCredentials` and `changedCredentials` in the report, as `GET /api/plugins/:name/credentials` is Owner only (issue #31) |
 | `preview_plugin` | owner, marketer | preview | `PluginSupervisor.preview` on `preview:<uuid>` |
 | `preview_call_action` | owner, marketer | preview | `PluginSupervisor.callAction` on the preview |
 | `request_install` | owner | ticket | `requestInstall` |

@@ -167,12 +167,18 @@ app.post("/approvals/backdated", async (c) => {
 });
 
 // A sign-off stored the way tickets were before issue #27 (requester only
-// inside the request), then the backfill the queue runs on every start.
+// inside the request), then a restart of the queue object: its constructor
+// runs the backfill. The route never calls backfillRequesters itself, so the
+// test fails if the constructor stops doing it (issue #31).
 app.post("/approvals/legacy-requested", async (c) => {
   const { requester, approver } = await c.req.json<{ requester: string; approver: string }>();
   const queue = approvalQueue(c.env);
   const ticket = await queue.create({ plugin: "core", scope: "approvals.request", title: "Legacy", request: { title: "Legacy", items: [{ kind: "text", label: "a", text: "b" }], requestedBy: { userId: requester } }, approver });
-  await queue.backfillRequesters();
+  try {
+    await queue.restartForTest();
+  } catch {
+    // ctx.abort() ends the call with an error; the next call starts fresh.
+  }
   return c.json({ ticket });
 });
 
