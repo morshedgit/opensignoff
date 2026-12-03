@@ -21,6 +21,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
+import { CALL_LIMIT_MS, callLimitMs } from "./call-limit.ts";
 import { database } from "./schema.ts";
 import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
@@ -69,23 +70,8 @@ export function allow(props: StubProps, binding: string, method: string): void {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
 }
 
-// How long a call's stubs work after the call starts (issue #46). The
-// Cloudflare runtime puts no wall-clock limit on a Durable Object RPC call
-// into a Dynamic Worker while its caller is connected, so without this a call
-// that never settles keeps its stubs alive until the supervisor restarts.
-// Working assumption: 5 minutes, the most CPU time a Worker invocation can be
-// given, and half the default 10-minute Workflows step timeout that bounds
-// event deliveries and workflow call steps. Tests lower it with the test-only
-// TEST_CALL_LIMIT_MS, honoured only when SPIKE_ROUTES is "1".
-export const CALL_LIMIT_MS = 5 * 60_000;
+export { CALL_LIMIT_MS, callLimitMs };
 const CALL_LIMIT_MINUTES = CALL_LIMIT_MS / 60_000;
-export function callLimitMs(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_CALL_LIMIT_MS">): number {
-  if (testMode(env) && env.TEST_CALL_LIMIT_MS) {
-    const ms = Number(env.TEST_CALL_LIMIT_MS);
-    if (Number.isFinite(ms) && ms > 0) return ms;
-  }
-  return CALL_LIMIT_MS;
-}
 
 // What the supervisor knows of the call a stub was minted for.
 export type CallState = "running" | "ended" | "overtime";

@@ -40,7 +40,7 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 
 `npm run predeploy:check` (add `-- --workers-dev` to check that variant):
 
-- `SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_TIME_SCALE`, `TEST_HTTP_ORIGINS` or `TEST_EMIT_LIMIT` anywhere in the parsed config: as a var, a define, in an `env` section, or inside any string. They turn on routes that run caller-supplied code, the fake core, scaled time and redirected HTTP. The kernel ignores all but the first unless `SPIKE_ROUTES` is `"1"`, but none belongs in a deploy.
+- `SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_TIME_SCALE`, `TEST_HTTP_ORIGINS`, `TEST_EMIT_LIMIT` or `TEST_CALL_LIMIT_MS` anywhere in the parsed config: as a var, a define, in an `env` section, or inside any string. They turn on routes that run caller-supplied code, the fake core, scaled time, redirected HTTP, a lowered emit limit and a lowered call time limit. The kernel ignores all but the first unless `SPIKE_ROUTES` is `"1"`, but none belongs in a deploy.
 - `workers_dev` not `false` in `wrangler.jsonc`; in the deploy config, `workers_dev` not matching the `--workers-dev` flag; `preview_urls` not `false` in either.
 - `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`.
 - `keep_vars` other than false (a var set in the dashboard, a test switch for example, would survive every deploy, and `wrangler secret list` does not show vars); any `env` section; `CLOUDFLARE_ENV` set in the environment (Wrangler would deploy that env section even though the script passes no `--env`).
@@ -193,6 +193,8 @@ npx wrangler delete -c scripts/probes/pbkdf2.jsonc
 Each line is `{ "iterations", "ok": true, "ms" }` or `{ "iterations", "ok": false, "error" }`. Record them in docs/kernel.md section 2 (the line "100,000 is the most the deployed Workers runtime is known to accept"). The probe has no bindings, no secrets and hashes a fixed input; it is public only while it exists.
 
 **Stub call latency (issue #23).** Every stub call now makes one extra round trip to the plugin's supervisor Durable Object, to check that its call is still running. Check in a salon-walkin visit a few times and time it (the shell's network tab, or `curl -w "%{time_total}"` on `POST /api/plugins/salon-walkin/actions/checkIn` with a session cookie and the `Origin` header). Record the time in docs/kernel.md section 12 ("Per-call stubs"). If a check-in that makes about 5 stub calls takes noticeably longer than a second, open an issue.
+
+**Call time limit (issues #46, #48).** The limit is 5 minutes on a deployed Worker, and the supervisor measures it with `Date.now()`. Nothing in a deploy can lower it, so the check runs the real value once. Install a throwaway plugin shaped like `lingerBundle` in `scripts/call-limit.test.ts` (an action that calls `CRM.findContacts` once, then again every 10 seconds, and returns how long it ran when a call is refused, or after 7 minutes), run the action, and read the result. Expected: the first call works, the refusal message says "has run longer than the call time limit of 5 minutes", and the time to the refusal is about 5 minutes (4.5 to 5.5). Then uninstall the plugin. Record the time in docs/kernel.md section 12. If the refusal never comes, or comes far from 5 minutes, the supervisor clock on Cloudflare differs from the local one: open an issue. The gateway fetch also has a fixed 30-second timeout (`GATEWAY_TIMEOUT_MS`); it needs no separate check.
 
 ## 7. Verified and not verified
 
