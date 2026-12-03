@@ -65,6 +65,11 @@ export class AccountViews {
   #shownToken: { token: string; info: McpTokenInfo; userLabel: string } | null = null;
   #confirmRevoke: string | null = null;
   #confirmDisable: string | null = null;
+  // Bumped when the person leaves the page or the signed-in user changes. A
+  // request that finishes after that drops its one-time result instead of
+  // holding it in memory.
+  #epoch = 0;
+  #route: string | null = null;
 
   constructor(o: AccountOptions) {
     this.#o = o;
@@ -73,6 +78,8 @@ export class AccountViews {
   // Called by the shell on every render with the route being shown: one-time
   // codes and messages do not survive leaving their page.
   leave(route: string): void {
+    if (route !== this.#route) this.#epoch++;
+    this.#route = route;
     if (route !== "team") {
       this.#shownInvite = null;
       this.#confirmDisable = null;
@@ -94,6 +101,7 @@ export class AccountViews {
   // Everything the shell holds for the last user. Called on sign-in and
   // sign-out.
   reset(): void {
+    this.#epoch++;
     this.#forms.clear();
     this.#shownInvite = null;
     this.#shownToken = null;
@@ -161,7 +169,7 @@ export class AccountViews {
         "form",
         { class: "form card", id: "form-setup" },
         { submit: (v) => this.submitSetup(v) },
-        field("setup", "token", "Setup token", { type: "password", autocomplete: "off", required: true }),
+        field("setup", "token", "Setup token", { type: "password", autocomplete: "one-time-code", required: true }),
         field("setup", "name", "Your name", { type: "text", autocomplete: "name", required: true, value: state?.keep?.name }),
         field("setup", "email", "Your email", { type: "email", autocomplete: "username", required: true, value: state?.keep?.email }, "You sign in with this email."),
         field("setup", "password", "New password", { type: "password", autocomplete: "new-password", required: true }, `At least ${PASSWORD_MIN} characters.`),
@@ -314,7 +322,7 @@ export class AccountViews {
       h(
         "p",
         { class: "muted" },
-        "Owner: everything, including this page, MCP tokens and every approval. Marketer and Staff: use the plugins, and approve only the sign-offs addressed to them. Marketers can also upload files for sign-offs.",
+        "Owner: everything, including this page, MCP tokens and every approval. Marketer and Staff: use the plugins, and approve only the sign-offs addressed to them. Marketers can also upload files, and over MCP preview plugins and request sign-offs.",
       ),
       statusBox(inviteState, "Could not invite."),
       hOn(
@@ -360,20 +368,28 @@ export class AccountViews {
       this.#forms.set("invite-user", { kind: "error", messages: problems, keep });
       return this.#o.onChange();
     }
+    const epoch = this.#epoch;
     try {
-      this.#shownInvite = await this.#o.client.inviteUser({ name: keep.name, email: keep.email, role: keep.role as Role });
+      const invite = await this.#o.client.inviteUser({ name: keep.name, email: keep.email, role: keep.role as Role });
+      if (epoch !== this.#epoch) return;
+      this.#shownInvite = invite;
       this.#forms.delete("invite-user");
     } catch (err) {
+      if (epoch !== this.#epoch) return;
       this.#forms.set("invite-user", { kind: "error", messages: errorMessages(err), keep });
     }
     this.#o.onChange();
   }
 
   async reissue(u: WorkspaceUser): Promise<void> {
+    const epoch = this.#epoch;
     try {
-      this.#shownInvite = await this.#o.client.reissueInvite(u.id);
+      const invite = await this.#o.client.reissueInvite(u.id);
+      if (epoch !== this.#epoch) return;
+      this.#shownInvite = invite;
       this.#forms.delete("team");
     } catch (err) {
+      if (epoch !== this.#epoch) return;
       this.#forms.set("team", { kind: "error", messages: errorMessages(err) });
     }
     this.#o.onChange();
@@ -522,14 +538,17 @@ export class AccountViews {
       this.#forms.set("new-token", { kind: "error", messages: [keep.userId ? "Enter a label." : "Choose who the token acts as."], keep });
       return this.#o.onChange();
     }
+    const epoch = this.#epoch;
     try {
       const r = await this.#o.client.createMcpToken(keep.userId, keep.label);
+      if (epoch !== this.#epoch) return;
       const u = users.find((x) => x.id === r.info.userId);
       this.#shownToken = { token: r.token, info: r.info, userLabel: u ? `${u.name} (${u.email})` : r.info.userId };
       this.#confirmRevoke = null;
       this.#forms.delete("new-token");
       this.#forms.delete("tokens");
     } catch (err) {
+      if (epoch !== this.#epoch) return;
       this.#forms.set("new-token", { kind: "error", messages: errorMessages(err), keep });
     }
     this.#o.onChange();

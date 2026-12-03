@@ -113,13 +113,19 @@ export class Shell {
 
   async render(route: Route): Promise<VNode> {
     this.#account.leave(route.kind);
-    switch (route.kind) {
-      case "sign-in":
-        return this.#account.signIn(undefined, "#/");
-      case "setup":
-        return this.#account.setup();
-      case "invite":
-        return this.#account.acceptInvite();
+    if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
+      // Someone already signed in has no use for these forms: open the plugin
+      // list. Any failure to ask (not signed in, network) shows the form.
+      try {
+        const me = await this.#client.me();
+        this.#forget(me.id);
+        this.#navigate("#/");
+        return this.render({ kind: "home" });
+      } catch {
+        // fall through to the form
+      }
+      if (route.kind === "sign-in") return this.#account.signIn(undefined, "#/");
+      return route.kind === "setup" ? this.#account.setup() : this.#account.acceptInvite();
     }
     let me: WorkspaceUser;
     try {

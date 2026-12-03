@@ -60,7 +60,7 @@ At deploy time, also a Worker secret named like a test-only switch, and a missin
 
 Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the repo root. Windows PowerShell 5.1 breaks the quoting and pipes used below (step 3) and the single-quoted JSON arguments in section 6. Steps 1, 2 and 4 can ask questions (login, the workers.dev subdomain). If a question does not appear in Git Bash's own window (mintty), Wrangler may have taken a default answer without asking; run that command again from Windows Terminal with a Git Bash tab.
 
-No password, setup token or MCP token is ever typed into a command line, so none ends up in the shell history. The setup token is generated and piped straight into Wrangler (step 3); passwords, the setup token and MCP tokens are entered in the shell's own pages (steps 6 to 8, issue #29); the MCP token for Claude Code is read with `read -rs` (nothing echoed) and unset (step 9).
+No password, setup token or MCP token is ever typed into a command line, so none ends up in the shell history. The setup token is generated and piped straight into Wrangler (step 3); passwords, the setup token and MCP tokens are typed into and shown by the shell's own pages (steps 6 to 8, issue #29); the MCP token for Claude Code is read with `read -rs` (nothing echoed) and unset (step 9).
 
 1. Install and log in. The login opens a browser; nothing is written to the repo.
 
