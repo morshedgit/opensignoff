@@ -43,7 +43,7 @@ function lingerBundle(name: string): Bundle {
   return bundle({
     name,
     scopes: ["crm.contacts.read"],
-    actions: ["linger", "call", "sleepThenTry"],
+    actions: ["linger", "call", "lingerUntilEnded"],
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
     worker: `
 async function tryStub(env: any, o: any) {
@@ -67,9 +67,17 @@ export default {
       return { first, last, tries, ms: Date.now() - start };
     },
     call(input: any, ctx: any) { return tryStub(ctx.env, input.o); },
-    async sleepThenTry(input: any, ctx: any) {
-      await pause(input.o.sleepMs);
-      return tryStub(ctx.env, input.o);
+    // Keeps trying every 250 ms until the refusal stops being "overtime"
+    // (the id was dropped, so it reads "ended") or tryForMs has passed.
+    async lingerUntilEnded(input: any, ctx: any) {
+      const o = input.o;
+      const start = Date.now();
+      let last = await tryStub(ctx.env, o);
+      while ((last.ok || /call time limit/.test(last.error)) && Date.now() - start < o.tryForMs) {
+        await pause(250);
+        last = await tryStub(ctx.env, o);
+      }
+      return { last, ms: Date.now() - start };
     },
   },
 };
@@ -129,18 +137,29 @@ describe("a call far past its deadline is forgotten, and its stubs are still ref
   });
 
   test("a later call prunes it, so its id reads as ended instead of overtime", async () => {
-    // Sleeps 2.5 limits without touching a stub, so its deadline is 1.5 limits
-    // old when it wakes; a call started at 2 limits finds it past the grace
-    // (one limit) and drops it from the supervisor's map.
-    const slow = k.post(`/test/plugins/${p}/actions/sleepThenTry`, { input: { o: { ...find, sleepMs: LIMIT_MS * 2.5 } } });
-    await new Promise((r) => setTimeout(r, LIMIT_MS * 2));
-    await act(p, "call", { o: find });
+    // No fixed sleeps to line up: the slow call retries until its refusal
+    // stops saying "overtime", while this test starts fresh calls (each one
+    // prunes) once a second until the slow call settles. Under load the
+    // pruning only happens later, so the upper bound is generous. Without
+    // the prune the entry stays "overtime" and the slow call gives up at
+    // tryForMs with the overtime message.
+    let settled = false;
+    const slow = k
+      .post(`/test/plugins/${p}/actions/lingerUntilEnded`, { input: { o: { ...find, tryForMs: TRY_FOR_MS } } })
+      .finally(() => {
+        settled = true;
+      });
+    while (!settled) {
+      await act(p, "call", { o: find });
+      await new Promise((r) => setTimeout(r, 1000));
+    }
     const res = await slow;
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const r = res.body.result;
-    assert.equal(r.ok, false, `its stub still worked: ${JSON.stringify(r)}`);
-    assert.match(r.error, /that has ended/);
-    assert.doesNotMatch(r.error, /call time limit/);
+    assert.ok(r.ms >= LIMIT_MS - 500, `refused after ${r.ms} ms, before the ${LIMIT_MS} ms limit`);
+    assert.equal(r.last.ok, false, `its stub still worked: ${JSON.stringify(r)}`);
+    assert.match(r.last.error, /that has ended/);
+    assert.doesNotMatch(r.last.error, /call time limit/);
   });
 });
 
