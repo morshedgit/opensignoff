@@ -9,6 +9,7 @@ import { describe, test } from "node:test";
 import { b64, checkLogin, disableUser, hashPassword, PBKDF2_ITERATIONS, sessionUser, type User } from "../worker/kernel/identity.ts";
 import { database, KERNEL_MIGRATIONS, migrate } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
+import { mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
 import { fakeD1, type D1Like } from "./fake-d1.ts";
 
 const BEFORE_0008 = KERNEL_MIGRATIONS.slice(0, KERNEL_MIGRATIONS.findIndex((m) => m.name.startsWith("0008")));
@@ -77,6 +78,27 @@ describe("schema upgrade to 0008", () => {
     await assert.rejects(migrate(db as any, bad), /duplicate column/i);
     assert.equal(db.raw.prepare("SELECT name FROM _kernel_migrations WHERE name = '9999_bad'").get(), undefined);
     assert.equal(db.raw.prepare("SELECT name FROM sqlite_master WHERE name = 'should_roll_back'").get(), undefined);
+  });
+});
+
+describe("disabled_at alone is enough", () => {
+  // disableUser deletes sessions and revokes tokens, but a sign-in or a token
+  // created in a race with it could survive that. These checks stop them.
+  test("negative: a live session and an unrevoked token of a disabled user are refused", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, { id: "u1", email: "u1@example.test", role: "staff", password: "staff-password-1" });
+    const session = "a-live-session-token";
+    const token = `${TOKEN_PREFIX}a-live-mcp-token`;
+    db.raw.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(await sha256(session), "u1", now(), new Date(Date.now() + 3600_000).toISOString());
+    db.raw.prepare("INSERT INTO mcp_tokens (id, user_id, token_hash, label, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run("t1", "u1", await sha256(token), "x", "u1", now());
+    assert.equal((await sessionUser(env, session))?.id, "u1");
+    assert.equal((await mcpTokenUser(env, token))?.user.id, "u1");
+    db.raw.prepare("UPDATE users SET disabled_at = ? WHERE id = 'u1'").run(now());
+    assert.equal(await sessionUser(env, session), null);
+    assert.equal(await mcpTokenUser(env, token), null);
+    assert.equal((await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" })).ok, false);
   });
 });
 

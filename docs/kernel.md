@@ -57,6 +57,7 @@ Roles: `owner`, `marketer`, `staff` (the same strings as `ctx.actor.role` in the
 | `GET /api/users` | owner | |
 | `POST /api/users` | owner | `{ email, name, role }`; returns `inviteToken` once |
 | `POST /api/users/:id/invite` | owner | a new invite token for a user who never set a password (for example after the invite expired); the old token stops working |
+| `POST /api/users/:id/disable` | owner | disables the user, ends their sessions, revokes their MCP tokens (section 2, issue #21) |
 | `GET /api/plugins` | any role | docs/shell.md section 4 |
 | `GET /api/plugins/:name/ui` | any role | docs/shell.md section 4 |
 | `POST /api/plugins/:name/actions/:action` | any role | docs/shell.md section 4; `ctx.origin` is `ui`, `ctx.actor` comes from the session only |
@@ -131,7 +132,7 @@ Every stub is backed by a real kernel module and works the same with or without 
 - That `acceptInvite` skips PBKDF2 for an unknown token is not tested (it is a cost difference, not a different answer).
 - No role change, no undo of a disable, no password change or reset. The login rate limit is a fixed window per email and per IP, not an exponential backoff, and is not tuned against real traffic.
 - The `0008` upgrade has run on node:sqlite (`scripts/identity.unit.test.ts`) and fresh on local D1, not on a deployed D1 database with data. That `cf-connecting-ip` is the client address and cannot be set by the client is Cloudflare's documented behaviour; it is tested locally by sending the header, not on Cloudflare.
-- Approvals addressed to a user who is then disabled stay pending until they expire; nobody is told. The approval queue does not reassign them.
+- Approvals addressed to a user who is then disabled stay pending until an Owner decides them (an Owner may decide any approval) or they expire; nobody is told. The approval queue does not reassign them.
 - `VAULT_KEY` rotation.
 - The schema bootstrap with two isolates starting at the same moment (it is written to tolerate it, not tested).
 - Whether workerd hands the same `env.DB` object to every request. If not, the kernel re-checks `_kernel_migrations` (one small query) per request.

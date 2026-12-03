@@ -296,6 +296,8 @@ export default {
     ctx.waitUntil(runCrons(env, new Date(controller.scheduledTime)).then((runs) => {
       for (const r of runs) if (!r.ok) console.error(`cron ${r.plugin}/${r.cron} failed: ${r.error}`);
     }));
-    ctx.waitUntil(purgeExpired(env, new Date(controller.scheduledTime)).catch((err) => console.error(`purge failed: ${err}`)));
+    // The wall clock, not scheduledTime: a test can set scheduledTime to any
+    // date, and a future one would delete live sessions.
+    ctx.waitUntil(purgeExpired(env).catch((err) => console.error(`purge failed: ${err}`)));
   },
 } satisfies ExportedHandler<Env>;
