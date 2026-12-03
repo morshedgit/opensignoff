@@ -14,7 +14,7 @@ import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
 import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE } from "./contract-text.ts";
 import * as crm from "./crm.ts";
 import { plugins } from "./env.ts";
-import { readPluginLog } from "./events.ts";
+import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { listUsers, normalizeEmail, type User } from "./identity.ts";
 import { requestInstall, requestUpgrade, type RequestResult, type RollbackInfo } from "./install.ts";
 import { ToolError, untrustedData, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
@@ -521,10 +521,23 @@ export const MCP_TOOLS: McpTool[] = [
     description: "What the kernel did about a plugin, in plain English, newest first (for example an event chain it stopped).",
     access: OWNER,
     effect: "read",
-    inputSchema: obj({ plugin: pluginNameSchema }, ["plugin"]),
-    // `data` can hold plugin-written text of any length (for example a failed
-    // workflow step's error), so it is wrapped and every string is capped.
-    handler: async (a, ctx) => ({ log: (await readPluginLog(ctx.env, pluginName(a.plugin))).map((e) => ({ at: e.at, kind: e.kind, message: e.message, data: untrustedData(capStrings(e.data), "plugin") })) }),
+    inputSchema: obj(
+      {
+        plugin: pluginNameSchema,
+        before: { type: "string", description: "The next value of the previous page, to read older lines." },
+        attentionOnly: { type: "boolean", description: "Only the lines that need attention: stopped event chains and failed workflows." },
+      },
+      ["plugin"],
+    ),
+    // The log's data can hold plugin-written text (a failed workflow step's
+    // error is already wrapped and cut by the kernel), so all of it is
+    // wrapped again and every string is capped. 200 lines a page; old lines
+    // are pruned.
+    handler: async (a, ctx) => {
+      if (a.before !== undefined && (typeof a.before !== "string" || !isLogCursor(a.before))) throw new ToolError("input.invalid", "before must be the next value of a previous page.");
+      const page = await readPluginLog(ctx.env, pluginName(a.plugin), { before: a.before as string | undefined, kinds: a.attentionOnly === true ? LOG_ATTENTION_KINDS : undefined });
+      return { log: page.log.map((e) => ({ at: e.at, kind: e.kind, message: e.message, data: untrustedData(capStrings(e.data), "plugin") })), next: page.next };
+    },
   },
 
   // ------------------------------------------------------------ orchestrator
