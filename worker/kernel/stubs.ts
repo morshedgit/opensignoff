@@ -20,7 +20,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
-import { errorMessage, plugins, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
 import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
@@ -50,7 +50,8 @@ export type StubProps = {
   actor?: string | null;
   // The one call (action, handler, cron, approvalDecided) these stubs were
   // minted for. The supervisor marks it ended when the call returns, and
-  // `admit` refuses the stub from then on (issue #23).
+  // `admit` refuses the stub from then on (issue #23), or once the call has
+  // run past the call time limit (issue #46).
   call: string;
 };
 
@@ -68,17 +69,42 @@ export function allow(props: StubProps, binding: string, method: string): void {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
 }
 
-export const endedCallError = (props: Pick<StubProps, "plugin">, binding: string, method: string) =>
-  new Error(`${binding}.${method} was refused: this stub belongs to a call of plugin ${props.plugin} that has ended. Use ctx.env of the call that is running.`);
+// How long a call's stubs work after the call starts (issue #46). The
+// Cloudflare runtime puts no wall-clock limit on a Durable Object RPC call
+// into a Dynamic Worker while its caller is connected, so without this a call
+// that never settles keeps its stubs alive until the supervisor restarts.
+// Working assumption: 5 minutes, the most CPU time a Worker invocation can be
+// given, and half the default 10-minute Workflows step timeout that bounds
+// event deliveries and workflow call steps. Tests lower it with the test-only
+// TEST_CALL_LIMIT_MS, honoured only when SPIKE_ROUTES is "1".
+export const CALL_LIMIT_MS = 5 * 60_000;
+const CALL_LIMIT_MINUTES = CALL_LIMIT_MS / 60_000;
+export function callLimitMs(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_CALL_LIMIT_MS">): number {
+  if (testMode(env) && env.TEST_CALL_LIMIT_MS) {
+    const ms = Number(env.TEST_CALL_LIMIT_MS);
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  return CALL_LIMIT_MS;
+}
 
-// `allow`, then: is the call this stub was minted for still running? The
-// supervisor of the plugin keeps the set of running calls in memory, so a
-// supervisor restart ends them all (fails closed).
+// What the supervisor knows of the call a stub was minted for.
+export type CallState = "running" | "ended" | "overtime";
+
+export function refusedCallError(state: Exclude<CallState, "running">, props: Pick<StubProps, "plugin">, binding: string, method: string): Error {
+  return state === "overtime"
+    ? new Error(`${binding}.${method} was refused: this stub belongs to a call of plugin ${props.plugin} that has run longer than the call time limit of ${CALL_LIMIT_MINUTES} minutes. Split long work into shorter calls.`)
+    : new Error(`${binding}.${method} was refused: this stub belongs to a call of plugin ${props.plugin} that has ended. Use ctx.env of the call that is running.`);
+}
+
+// `allow`, then: is the call this stub was minted for still running, and
+// inside the call time limit? The supervisor of the plugin keeps the running
+// calls in memory, so a supervisor restart ends them all (fails closed).
 export async function admit(env: KernelEnv, props: StubProps, binding: string, method: string): Promise<void> {
   allow(props, binding, method);
-  if (typeof props.call !== "string" || !(await plugins(env, props.plugin).callRunning(props.call))) {
-    await logRefusal(env, props.plugin, binding, method);
-    throw endedCallError(props, binding, method);
+  const state: CallState = typeof props.call === "string" ? await plugins(env, props.plugin).callState(props.call) : "ended";
+  if (state !== "running") {
+    await logRefusal(env, props.plugin, binding, method, state);
+    throw refusedCallError(state, props, binding, method);
   }
 }
 
@@ -87,12 +113,16 @@ export async function admit(env: KernelEnv, props: StubProps, binding: string, m
 // minute, so a plugin retrying a kept stub in a loop does not flood the log.
 // A failure to write it never changes the refusal.
 export const STUB_REFUSED_KIND = "stub.refused";
-async function logRefusal(env: KernelEnv, plugin: string, binding: string, method: string): Promise<void> {
+const REFUSAL_REASON: Record<Exclude<CallState, "running">, string> = {
+  ended: "it used a stub from a call that had already ended, so nothing was done. The plugin's code kept ctx.env for later or did not await a stub call.",
+  overtime: `its call had run longer than the call time limit of ${CALL_LIMIT_MINUTES} minutes, so nothing was done. The plugin's code did too much in one call or waited too long; long work belongs in shorter calls or a workflow.`,
+};
+async function logRefusal(env: KernelEnv, plugin: string, binding: string, method: string, state: Exclude<CallState, "running">): Promise<void> {
   try {
     const db = await database(env);
     const since = new Date(Date.now() - 60_000).toISOString();
     if (await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = ? AND at > ? LIMIT 1").bind(plugin, STUB_REFUSED_KIND, since).first()) return;
-    await pluginLog(env, plugin, STUB_REFUSED_KIND, `A call to ${binding}.${method} was refused because it used a stub from a call that had already ended, so nothing was done. The plugin's code kept ctx.env for later or did not await a stub call.`, { binding, method });
+    await pluginLog(env, plugin, STUB_REFUSED_KIND, `A call to ${binding}.${method} was refused because ${REFUSAL_REASON[state]}`, { binding, method, reason: state });
   } catch (err) {
     console.error(`could not log a refused stub for ${plugin}: ${errorMessage(err)}`);
   }

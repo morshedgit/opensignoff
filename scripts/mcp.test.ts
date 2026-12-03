@@ -235,6 +235,7 @@ describe("builder: contract, validate, preview, request install", () => {
     const scopes = JSON.parse(readFileSync(new URL("../contract/v0/scopes.json", import.meta.url), "utf8")).scopes as { name: string; consent: string }[];
     assert.deepEqual(r.scopes.map((s: { name: string; consent: string }) => [s.name, s.consent]), scopes.map((s) => [s.name, s.consent]));
     assert.ok(r.rules.some((x: string) => /npm/.test(x)) && r.rules.some((x: string) => /append-only/.test(x)) && r.rules.some((x: string) => /default-exports/.test(x)));
+    assert.ok(r.rules.some((x: string) => /may use its stubs for at most \d+ minutes/.test(x)), "the call time limit is in the builder's rules (issue #46)");
     assert.equal(r.manifestSchema.type, "object");
     assert.ok(r.uiSchema);
     assert.match(r.typesTs, /export interface UntrustedText/);

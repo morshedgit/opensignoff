@@ -12,7 +12,7 @@ import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, type Cause, type StoredEvent } from "./events.ts";
 import { register } from "./registry.ts";
-import { endedCallError, STUB_CLASSES, type StubProps } from "./stubs.ts";
+import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
@@ -57,21 +57,28 @@ const normalize = (s: string) => s.replace(/\r\n/g, "\n");
 export class PluginSupervisor extends DurableObject<KernelEnv> {
   // Set only while install() runs, so the facet callback loads the new code.
   #next: WorkerStub | null = null;
-  // Calls into the plugin that are running now, by call id (issue #23). Every
-  // call (action, event handler, cron, approvalDecided) gets stubs minted for
-  // it alone, carrying its id; `stubs.ts admit` asks `callRunning` on every
-  // stub method, so a stub the plugin kept after its call ended is refused.
+  // Calls into the plugin that are running now, by call id, with the time
+  // each one's stubs stop working (issue #23, #46). Every call (action, event
+  // handler, cron, approvalDecided) gets stubs minted for it alone, carrying
+  // its id; `stubs.ts admit` asks `callState` on every stub method, so a stub
+  // the plugin kept after its call ended is refused, and so is any stub of a
+  // call that has run past the call time limit (`callLimitMs`), even though
+  // the call has not returned. The call itself is not aborted: it keeps
+  // running until it settles, but can no longer reach the kernel.
   // In memory only: a restarted supervisor has no running calls.
-  #calls = new Set<string>();
+  #calls = new Map<string, number>();
 
-  callRunning(call: string): boolean {
-    return this.#calls.has(call);
+  callState(call: string): CallState {
+    const deadline = this.#calls.get(call);
+    if (deadline === undefined) return "ended";
+    return Date.now() > deadline ? "overtime" : "running";
   }
 
-  // Runs `fn` as one call: its id is running from now until `fn` settles.
+  // Runs `fn` as one call: its id is running from now until `fn` settles,
+  // and its stubs work until the call time limit.
   async #call<T>(fn: (call: string) => Promise<T>): Promise<T> {
     const call = crypto.randomUUID();
-    this.#calls.add(call);
+    this.#calls.set(call, Date.now() + callLimitMs(this.env));
     try {
       return await fn(call);
     } finally {
@@ -133,12 +140,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 
   // A preview stub's call, answered from the preview's own store. `call` is
-  // the id of the call the stub was minted for; once it ended, refused.
+  // the id of the call the stub was minted for; once it ended or ran past the
+  // call time limit, refused.
   previewCall(binding: string, method: string, args: unknown[], call: string): unknown {
     const p = this.#preview();
     const row = this.#row();
     if (!p || !row) throw new Error("not a preview");
-    if (!this.#calls.has(call)) throw endedCallError({ plugin: row.name }, binding, method);
+    const state = this.callState(call);
+    if (state !== "running") throw refusedCallError(state, { plugin: row.name }, binding, method);
     return previewOp(this.ctx.storage.sql, row.name, binding, method, args);
   }
 
