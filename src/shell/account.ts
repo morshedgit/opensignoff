@@ -99,7 +99,9 @@ export class AccountViews {
 
   // ------------------------------------------------------------ sign-in
 
-  signIn(note?: string): VNode {
+  // `go`: the route to open after signing in. Left out when the form stands
+  // in for a page that needs a session, so that page renders next.
+  signIn(note?: string, go?: string): VNode {
     const state = this.#forms.get("sign-in");
     return h(
       "section",
@@ -110,7 +112,7 @@ export class AccountViews {
       hOn(
         "form",
         { class: "form card", id: "form-sign-in" },
-        { submit: (v) => this.submitSignIn(v) },
+        { submit: (v) => this.submitSignIn(v, go) },
         field("sign-in", "email", "Email", { type: "email", autocomplete: "username", required: true, value: state?.keep?.email }),
         field("sign-in", "password", "Password", { type: "password", autocomplete: "current-password", required: true }),
         h("button", { type: "submit", class: "primary" }, "Sign in"),
@@ -120,7 +122,7 @@ export class AccountViews {
     );
   }
 
-  async submitSignIn(v: FormValues): Promise<void> {
+  async submitSignIn(v: FormValues, go?: string): Promise<void> {
     const email = str(v.email).trim();
     const password = str(v.password);
     if (!email || !password) {
@@ -130,7 +132,7 @@ export class AccountViews {
     try {
       const user = await this.#o.client.login(email, password);
       this.#forms.delete("sign-in");
-      this.#o.onSignedIn(user);
+      this.#o.onSignedIn(user, go);
     } catch (err) {
       this.#forms.set("sign-in", { kind: "error", messages: errorMessages(err), keep: { email } });
       this.#o.onChange();

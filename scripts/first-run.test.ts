@@ -258,4 +258,16 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     assert.match(textContent(byId(page, "session")), /Olu Owner/);
     byText(page, "h1", "Approvals");
   });
+
+  test("signing in on the sign-in page itself opens the plugin list", async () => {
+    let page = await owner.open("#/");
+    await byId(page, "sign-out").on.click!();
+    assert.equal(owner.navigated.at(-1), "#/sign-in");
+    page = await owner.current();
+    await byId(page, "form-sign-in").on.submit!({ email: OWNER.email, password: OWNER.password });
+    assert.equal(owner.navigated.at(-1), "#/");
+    page = await owner.current();
+    assert.match(textContent(byId(page, "session")), /Olu Owner/);
+    byText(page, "h1", "Plugins");
+  });
 });

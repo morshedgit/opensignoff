@@ -115,7 +115,7 @@ export class Shell {
     this.#account.leave(route.kind);
     switch (route.kind) {
       case "sign-in":
-        return this.#account.signIn();
+        return this.#account.signIn(undefined, "#/");
       case "setup":
         return this.#account.setup();
       case "invite":

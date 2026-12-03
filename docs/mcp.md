@@ -102,7 +102,7 @@ A rollback cannot be an ordinary upgrade to the old bundle: `validateUpgrade` re
 
 ## 6. Connect Claude
 
-Steps 1 to 3 were run once against a local kernel on 2026-12-02 with Claude Code: `claude mcp list` showed the server as connected and a `whoami` call through `claude -p` returned the owner. Step 4 was not run.
+Steps 1 to 3 were run once against a local kernel on 2026-12-02 with Claude Code, using the curl commands in step 2 (the shell pages came later, issue #29): `claude mcp list` showed the server as connected and a `whoami` call through `claude -p` returned the owner. Step 4 was not run.
 
 1. Run the kernel locally. The two Worker secrets have no value in the repo, so pass your own on the command line (or in a `.dev.vars` file, which git ignores):
 
@@ -111,16 +111,22 @@ Steps 1 to 3 were run once against a local kernel on 2026-12-02 with Claude Code
    npx wrangler dev --port 8787 --var SETUP_TOKEN:<any long random string>      --var VAULT_KEY:$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")
    ```
 
-2. Open `http://localhost:8787/#/setup` in a browser and create the first Owner with the setup token (only once per database). Then open **MCP tokens** (`#/tokens`), choose the user Claude should act as, give the token a label and create it. The token is shown once on that page: copy it then. Before issue #29 these steps were curl calls to `/api/setup` and `/api/mcp/tokens`; the API is unchanged and still works that way (docs/kernel.md section 2). Not checked in a real browser over `http://localhost`: the session cookie is `__Host-` and `Secure`, which current browsers accept on localhost.
+2. Create the first Owner (only once per database), then a token for the user Claude should act as.
+
+   In the shell: open `http://localhost:8787/#/setup`, create the Owner with the setup token, then open **MCP tokens** (`#/tokens`), choose the user, enter a label and click **Create token**. The token is shown once on that page. Not checked in a real browser: the session cookie is `__Host-` and `Secure`, and whether a browser keeps it on plain `http://localhost` was not tested. If the shell does not stay signed in, use the API instead, as below. Every POST needs `content-type: application/json` and an `Origin` equal to the kernel's own origin. curl keeps the `__Host-` session cookie for `http://localhost`:
 
    ```sh
    B=http://localhost:8787
+   curl -s -c jar -H 'content-type: application/json' -H "origin: $B"      -d '{"token":"<SETUP_TOKEN>","email":"<owner email>","name":"Owner","password":"<12+ characters>"}' $B/api/setup
+   # later sessions: same body without token, sent to $B/api/login
+   curl -s -b jar -H 'content-type: application/json' -H "origin: $B"      -d '{"userId":"<user id from the answer above or GET /api/users>","label":"Claude"}' $B/api/mcp/tokens
    ```
 
+   Copy `token` from the answer. It is shown once.
 3. Claude Code: `claude mcp add --transport http opensignoff $B/mcp --header "Authorization: Bearer <token>"`, then `claude mcp list`.
 4. Claude (claude.ai or the desktop app): add a custom connector with the URL `https://<your domain>/mcp`, choose a fixed credential sent as a request header, and set `Authorization` to `Bearer <token>`. Claude connects from Anthropic's servers, so this needs a deployed kernel on a public HTTPS hostname; `localhost` does not work there. docs/deploy.md has the deploy steps (`npm run deploy -- --workers-dev` until a custom domain exists). Not verified.
 5. Ask: "Read the opensignoff contract and build me a plugin to check in walk-in nail clients." Claude calls `get_contract`, `validate_plugin`, `preview_plugin` and `request_install`. Open the inbox link it returns and approve.
-6. To stop access: **MCP tokens** in the shell, **Revoke** on the token's row, then **Revoke now**. The next request with that token is refused.
+6. To stop access: **MCP tokens** in the shell, **Revoke** on the token's row, then **Revoke now**; or `POST /api/mcp/tokens/<id>/revoke` (ids from `GET /api/mcp/tokens`). The next request with that token is refused.
 
 ## 7. Untrusted text
 
