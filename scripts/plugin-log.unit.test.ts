@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LOG_ATTENTION_DAYS, LOG_PAGE, LOG_ROUTINE_DAYS, LOG_TEXT_CAP, pluginText, prunePluginLog, readPluginLog } from "../worker/kernel/events.ts";
-import { database } from "../worker/kernel/schema.ts";
+import { database, KERNEL_MIGRATIONS, migrate } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
 
 const DAY = 86_400_000;
@@ -103,4 +103,13 @@ test("pruning drops old routine lines, keeps attention lines far longer, and sto
   assert.equal(await prunePluginLog(env, now), 2, "the rest of the old routine lines, then the ancient failure");
   assert.deepEqual(await names(), ["old cut", "old failure", "recent routine"]);
   assert.equal(await prunePluginLog(env, now), 0);
+});
+
+test("a database built through 0008 gains the plugin log indexes from migration 0009", async () => {
+  const db = fakeD1();
+  await migrate(db as any, KERNEL_MIGRATIONS.slice(0, KERNEL_MIGRATIONS.findIndex((m) => m.name.startsWith("0009"))));
+  const indexes = () => (db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'plugin_log'").all() as { name: string }[]).map((r) => r.name);
+  assert.ok(!indexes().includes("plugin_log_kind") && !indexes().includes("plugin_log_at"));
+  await migrate(db as any);
+  assert.ok(indexes().includes("plugin_log_kind") && indexes().includes("plugin_log_at"), indexes().join());
 });

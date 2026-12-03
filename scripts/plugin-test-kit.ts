@@ -94,11 +94,18 @@ export async function pluginTestKernel(name: string, opts: { timeScale?: number 
     return r.body as { contact: any; history: any[]; deals: any[] };
   }
 
-  // The plugin's run log (GET /api/plugins/:name/log, Owner only).
+  // The plugin's run log (GET /api/plugins/:name/log, Owner only), newest
+  // first, following `next` so every page is read.
   async function log(): Promise<{ at: string; kind: string; message: string; data: any }[]> {
-    const r = await A.get(`/plugins/${name}/log`, owner);
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    return r.body.log;
+    const out: { at: string; kind: string; message: string; data: any }[] = [];
+    let before: string | null = null;
+    do {
+      const r = await A.get(`/plugins/${name}/log${before ? `?before=${encodeURIComponent(before)}` : ""}`, owner);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      out.push(...r.body.log);
+      before = r.body.next;
+    } while (before);
+    return out;
   }
 
   // Messages the test outbound channel was given (nothing real is sent).

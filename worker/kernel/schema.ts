@@ -159,8 +159,6 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         data TEXT
       )`,
       `CREATE INDEX IF NOT EXISTS plugin_log_plugin ON plugin_log (plugin, at)`,
-      `CREATE INDEX IF NOT EXISTS plugin_log_kind ON plugin_log (plugin, kind, at)`,
-      `CREATE INDEX IF NOT EXISTS plugin_log_at ON plugin_log (at)`,
       // Plugin workflow runs. `phase` is the kernel's own record of where the
       // run is parked, because the local runtime reports "running" for a
       // parked instance (docs/spike.md, issue #10).
@@ -245,6 +243,14 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
       `CREATE INDEX IF NOT EXISTS login_attempts_key ON login_attempts (key, at)`,
       `CREATE INDEX IF NOT EXISTS login_attempts_at ON login_attempts (at)`,
+    ],
+  },
+  {
+    // Issue #25: the plugin log is read by kind and pruned by age.
+    name: "0009_plugin_log_indexes",
+    statements: [
+      `CREATE INDEX IF NOT EXISTS plugin_log_kind ON plugin_log (plugin, kind, at)`,
+      `CREATE INDEX IF NOT EXISTS plugin_log_at ON plugin_log (at)`,
     ],
   },
 ];
