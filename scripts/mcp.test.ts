@@ -10,7 +10,7 @@ import { approvalProblems, headline } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { contractText, GENERATED } from "./gen-contract-text.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, exampleBundle, OPEN_INPUT, probeWorker, type Session } from "./kit.ts";
+import { api, bundle, exampleBundle, OPEN_INPUT, probeWorker, stashBundle, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -314,6 +314,20 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.match(r.result.value.error, /not available in a preview/);
     const f = await ok(c, "preview_call_action", { previewId: p.previewId, action: "tryFetch", input: { s: "https://example.com/" } });
     assert.equal(f.result.value.ok, false);
+  });
+
+  test("a preview refuses a stub kept from a call that has ended (issue #23)", async () => {
+    const c = await connect(tokens.owner);
+    const p = await ok(c, "preview_plugin", { bundle: stashBundle("preview-stash") });
+    const kept = await ok(c, "preview_call_action", { previewId: p.previewId, action: "keep", input: {} });
+    assert.deepEqual(kept.result.value, { ok: true });
+    const write = { binding: "CRM", method: "upsertContact", args: [{ email: "kept@example.test" }] };
+    const used = await ok(c, "preview_call_action", { previewId: p.previewId, action: "useKept", input: { o: write } });
+    assert.equal(used.result.value.ok, false, JSON.stringify(used));
+    assert.match(used.result.value.error, /belongs to a call of plugin preview-stash that has ended/);
+    assert.deepEqual(used.effects.value, [], "nothing was recorded");
+    const fresh = await ok(c, "preview_call_action", { previewId: p.previewId, action: "call", input: { o: write } });
+    assert.equal(fresh.result.value.ok, true, JSON.stringify(fresh));
   });
 
   test("request_install creates an inbox ticket and installs nothing; a person's approval installs it with real stubs", async () => {

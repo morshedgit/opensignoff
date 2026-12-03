@@ -20,11 +20,12 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
-import { plugins, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, type KernelEnv } from "./env.ts";
+import { database } from "./schema.ts";
 import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { emitEvent, type Cause } from "./events.ts";
+import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { notifyTeam, prepareContactMessage } from "./notify.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
@@ -75,7 +76,26 @@ export const endedCallError = (props: Pick<StubProps, "plugin">, binding: string
 // supervisor restart ends them all (fails closed).
 export async function admit(env: KernelEnv, props: StubProps, binding: string, method: string): Promise<void> {
   allow(props, binding, method);
-  if (typeof props.call !== "string" || !(await plugins(env, props.plugin).callRunning(props.call))) throw endedCallError(props, binding, method);
+  if (typeof props.call !== "string" || !(await plugins(env, props.plugin).callRunning(props.call))) {
+    await logRefusal(env, props.plugin, binding, method);
+    throw endedCallError(props, binding, method);
+  }
+}
+
+// A routine line on the plugin's log, so the Owner can see why an emit or a
+// write went missing (CLAUDE.md risk 1). At most one line per plugin a
+// minute, so a plugin retrying a kept stub in a loop does not flood the log.
+// A failure to write it never changes the refusal.
+export const STUB_REFUSED_KIND = "stub.refused";
+async function logRefusal(env: KernelEnv, plugin: string, binding: string, method: string): Promise<void> {
+  try {
+    const db = await database(env);
+    const since = new Date(Date.now() - 60_000).toISOString();
+    if (await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = ? AND at > ? LIMIT 1").bind(plugin, STUB_REFUSED_KIND, since).first()) return;
+    await pluginLog(env, plugin, STUB_REFUSED_KIND, `A call to ${binding}.${method} was refused because it used a stub from a call that had already ended, so nothing was done. The plugin's code kept ctx.env for later or did not await a stub call.`, { binding, method });
+  } catch (err) {
+    console.error(`could not log a refused stub for ${plugin}: ${errorMessage(err)}`);
+  }
 }
 
 // Test-only call log for stubs backed by real modules: records the call in

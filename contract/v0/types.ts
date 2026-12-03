@@ -8,6 +8,11 @@
 // stubs its manifest scopes grant, as properties of `ctx.env`. A stub only
 // implements the methods of the granted scopes; any other call is rejected by
 // the kernel even if the plugin ignores these types.
+//
+// `ctx.env` is minted for one call: await every stub call before the handler
+// returns, and never keep a stub for later (in a module variable or a timer).
+// The kernel refuses a stub whose call has ended, so an emit or a write made
+// through it is lost.
 
 // ---------------------------------------------------------------------------
 // Versions and JSON
@@ -370,6 +375,8 @@ export interface PluginSql {
 export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval";
 
 export interface PluginContext<S extends ScopeName> {
+  // Minted for this one call: await every stub call, and do not keep a stub
+  // for a later call. A stub whose call has ended is refused.
   readonly env: PluginEnv<S>;
   readonly sql: PluginSql;
   readonly plugin: { readonly name: string; readonly version: string };

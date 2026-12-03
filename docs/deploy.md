@@ -192,6 +192,8 @@ npx wrangler delete -c scripts/probes/pbkdf2.jsonc
 
 Each line is `{ "iterations", "ok": true, "ms" }` or `{ "iterations", "ok": false, "error" }`. Record them in docs/kernel.md section 2 (the line "100,000 is the most the deployed Workers runtime is known to accept"). The probe has no bindings, no secrets and hashes a fixed input; it is public only while it exists.
 
+**Stub call latency (issue #23).** Every stub call now makes one extra round trip to the plugin's supervisor Durable Object, to check that its call is still running. Check in a salon-walkin visit a few times and time it (the shell's network tab, or `curl -w "%{time_total}"` on `POST /api/plugins/salon-walkin/actions/checkIn` with a session cookie and the `Origin` header). Record the time in docs/kernel.md section 12 ("Per-call stubs"). If a check-in that makes about 5 stub calls takes noticeably longer than a second, open an issue.
+
 ## 7. Verified and not verified
 
 Verified locally on 2026-12-02: `npm test` (including `scripts/deploy.test.ts`); `npm run predeploy:check` with and without `--workers-dev`; `npm run deploy -- --dry-run --skip-tests` (Wrangler bundled the Worker and the shell and listed every binding, D1 as `opensignoff` with no id; total upload 15.5 MiB, 4.0 MiB gzipped); the PBKDF2 probe in the local runtime.

@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, type Session } from "./kit.ts";
+import { api, bundle, stashBundle, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -71,46 +71,6 @@ const TRY = `async function tryStub(env: any, o: any) {
 // 1. Per-call stubs
 // ---------------------------------------------------------------------------
 
-// A plugin that keeps ctx.env in a module variable from an action, an event
-// handler or a cron, and uses it from a later call.
-function stashBundle(name: string): Bundle {
-  const b = bundle({
-    name,
-    scopes: ["events.emit", "events.subscribe", "crm.contacts.write"],
-    actions: ["keep", "useKept", "call", "sql"],
-    migrations: [MIGRATION],
-    events: { emits: [{ type: `${name}.ping`, description: "Ping." }], subscribes: [`${name}.ping`] },
-    worker: `
-${TRY}
-let kept: any = null;
-export default {
-  actions: {
-    keep(_input: any, ctx: any) { kept = ctx.env; return { ok: true }; },
-    useKept(input: any) { return kept ? tryStub(kept, input.o) : { ok: false, error: "nothing kept" }; },
-    call(input: any, ctx: any) { return tryStub(ctx.env, input.o); },
-    ${SQL_ACTION}
-  },
-  events: {
-    ${JSON.stringify(`${name}.ping`)}: async (_event: any, ctx: any) => {
-      kept = ctx.env;
-      ctx.sql.exec("INSERT INTO log (what) VALUES ('handler kept')");
-    },
-  },
-  crons: {
-    tick(ctx: any) {
-      kept = ctx.env;
-      ctx.sql.exec("INSERT INTO log (what) VALUES ('cron kept')");
-    },
-  },
-};
-`,
-  });
-  const m = JSON.parse(b["manifest.json"]);
-  m.crons = [{ name: "tick", schedule: "* * * * *", description: "Every minute." }];
-  b["manifest.json"] = JSON.stringify(m);
-  return b;
-}
-
 describe("stubs belong to one call: a stub kept from a call that has ended is refused", () => {
   const p = uniqueName("stash");
   const emit = { binding: "EVENTS", method: "emit", args: [`${p}.ping`, { n: 1 }] };
@@ -148,6 +108,27 @@ describe("stubs belong to one call: a stub kept from a call that has ended is re
     const used = await act(p, "useKept", { o: write });
     assert.equal(used.ok, false, JSON.stringify(used));
     assert.match(used.error, ended);
+  });
+
+  test("kept from approvalDecided: refused after the handler returned", async () => {
+    const { approvalId } = await act(p, "ask", {});
+    const ok = await k.post(`/test/approvals/${approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    await until("approvalDecided", async () => (await logOf(p)).includes("decided kept"));
+    const used = await act(p, "useKept", { o: emit });
+    assert.equal(used.ok, false, JSON.stringify(used));
+    assert.match(used.error, ended);
+  });
+
+  test("a refusal writes one routine stub.refused line on the plugin's log, at most one a minute, and no notification", async () => {
+    const lines = (await pluginLog(p)).filter((l) => l.kind === "stub.refused");
+    // Several refusals above, inside one minute: one line.
+    assert.equal(lines.length, 1, JSON.stringify(lines));
+    assert.match(lines[0].message, /refused because it used a stub from a call that had already ended/);
+    assert.deepEqual(Object.keys(lines[0].data).sort(), ["binding", "method"]);
+    const attention = (await A.get(`/plugins/${p}/log?attention=1`, owner)).body.log as { kind: string }[];
+    assert.ok(!attention.some((l) => l.kind === "stub.refused"), "routine, not attention");
+    assert.equal((await cutNotes(p)).length, 0);
   });
 });
 
