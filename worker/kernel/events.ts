@@ -62,10 +62,84 @@ export async function pluginLog(env: KernelEnv, plugin: string, kind: string, me
     .run();
 }
 
-export async function readPluginLog(env: KernelEnv, plugin: string): Promise<{ at: string; kind: string; message: string; data: unknown }[]> {
+// Plugin log kinds the Owner needs to find later: a cut event chain and a
+// failed workflow. Pruning keeps them longer than the routine lines, and
+// `kinds` can ask for them alone.
+export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed"] as const;
+// Working assumptions (issue #25): a visit writes about 6 routine lines, so
+// 30 days of them is enough to answer "what happened to this run"; the
+// attention lines are rare and each explains a problem, so they stay a year.
+export const LOG_ROUTINE_DAYS = 30;
+export const LOG_ATTENTION_DAYS = 365;
+// Plugin-written text in a log line (a failed step's error) is cut to this
+// many characters when it is written. Working assumption: long enough for an
+// error and its first lines of detail, short enough that a page of 200 lines
+// stays readable.
+export const LOG_TEXT_CAP = 2000;
+export const LOG_PAGE = 200;
+
+// Plugin-written text as the contract's wrapper, cut to LOG_TEXT_CAP, so the
+// shell and MCP show it as data and never as the kernel's own words.
+export function pluginText(text: string): { kind: "untrusted_text"; text: string; source: "plugin" } {
+  return { kind: "untrusted_text", text: text.length > LOG_TEXT_CAP ? `${text.slice(0, LOG_TEXT_CAP)} [cut: ${text.length} characters in all]` : text, source: "plugin" };
+}
+
+export type LogLine = { id: string; at: string; kind: string; message: string; data: unknown };
+export type LogPage = { log: LogLine[]; next: string | null };
+
+// A page cursor is "<at>|<id>" of the last line of the page before.
+export const isLogCursor = (s: string) => /^\d{4}-\d\d-\d\dT[\d:.]+Z\|[\w-]{1,64}$/.test(s);
+
+// Newest first, one page at a time. `before` is the `next` of the previous
+// page; `kinds` limits the page to those kinds. `next` is null on the last page.
+export async function readPluginLog(env: KernelEnv, plugin: string, opts: { before?: string; limit?: number; kinds?: readonly string[] } = {}): Promise<LogPage> {
   const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM plugin_log WHERE plugin = ? ORDER BY at DESC, id LIMIT 200").bind(plugin).all<{ at: string; kind: string; message: string; data: string | null }>()).results;
-  return rows.map((r) => ({ at: r.at, kind: r.kind, message: r.message, data: r.data === null ? null : JSON.parse(r.data) }));
+  const limit = Math.min(Math.max(Math.floor(opts.limit ?? LOG_PAGE), 1), LOG_PAGE);
+  const where = ["plugin = ?"];
+  const args: unknown[] = [plugin];
+  if (opts.before !== undefined) {
+    const bar = opts.before.indexOf("|");
+    const at = opts.before.slice(0, bar);
+    where.push("(at < ? OR (at = ? AND id < ?))");
+    args.push(at, at, opts.before.slice(bar + 1));
+  }
+  if (opts.kinds && opts.kinds.length > 0) {
+    where.push(`kind IN (${opts.kinds.map(() => "?").join(", ")})`);
+    args.push(...opts.kinds);
+  }
+  const rows = (
+    await db
+      .prepare(`SELECT * FROM plugin_log WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`)
+      .bind(...args, limit + 1)
+      .all<{ id: string; at: string; kind: string; message: string; data: string | null }>()
+  ).results;
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return {
+    log: page.map((r) => ({ id: r.id, at: r.at, kind: r.kind, message: r.message, data: r.data === null ? null : JSON.parse(r.data) })),
+    next: rows.length > limit && last ? `${last.at}|${last.id}` : null,
+  };
+}
+
+// Deletes log lines past their retention, at most `limit` per run, like
+// purgeExpired in identity.ts; the scheduled handler runs it every minute.
+// Routine lines go first; the attention lines only after a year.
+export const LOG_PRUNE_BATCH = 1000;
+export async function prunePluginLog(env: KernelEnv, at: Date = new Date(), limit = LOG_PRUNE_BATCH): Promise<number> {
+  const db = await database(env);
+  const day = 86_400_000;
+  const keep = LOG_ATTENTION_KINDS.map(() => "?").join(", ");
+  const routine = await db
+    .prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${keep}) AND at <= ? LIMIT ?)`)
+    .bind(...LOG_ATTENTION_KINDS, new Date(at.getTime() - LOG_ROUTINE_DAYS * day).toISOString(), limit)
+    .run();
+  const left = limit - routine.meta.changes;
+  if (left <= 0) return routine.meta.changes;
+  const old = await db
+    .prepare("DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE at <= ? LIMIT ?)")
+    .bind(new Date(at.getTime() - LOG_ATTENTION_DAYS * day).toISOString(), left)
+    .run();
+  return routine.meta.changes + old.meta.changes;
 }
 
 // Records a cut chain and tells the Owners, at most once per plugin every

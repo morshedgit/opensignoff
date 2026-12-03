@@ -41,7 +41,7 @@ import type { ApprovalState } from "../../contract/v0/types.ts";
 import { approvalQueue, decideApproval, mayDecide, requestedBy, toShell, visibleApprovals, type Decision } from "./approvals.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
-import { readPluginLog } from "./events.ts";
+import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { deleteSecret, listSecrets, putSecret } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 
@@ -248,7 +248,10 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
 route("GET", "/plugins/:name/log", OWNER, async (c) => {
   const name = c.req.param("name")!;
   if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  return c.json({ log: await readPluginLog(c.env, name) });
+  const before = c.req.query("before");
+  if (before !== undefined && !isLogCursor(before)) return apiError(400, "input.invalid", "before must be the next value of a previous page.");
+  // `attention=1`: only stopped event chains and failed workflows.
+  return c.json(await readPluginLog(c.env, name, { before, kinds: c.req.query("attention") === "1" ? LOG_ATTENTION_KINDS : undefined }));
 });
 
 // ---------------------------------------------------------------------------

@@ -16,7 +16,7 @@
     }
   },
   "include": ["worker/**/*.ts", "plugins/**/*.ts", "contract/**/*.ts"],
-  // A plugin's own tests are Node test scripts, untyped like scripts/ (they
-  // import node: modules the Worker types do not have).
+  // A plugin's own tests are Node test scripts; tsconfig.plugin-tests.json
+  // type-checks them with Node types (the Worker types lack node: modules).
   "exclude": ["plugins/*/tests/**"]
 }

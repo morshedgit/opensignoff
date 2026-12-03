@@ -20,7 +20,7 @@ import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
 import { approvalQueue, CORE_REQUESTER, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
-import { loadEvent, pluginLog, recordCut, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
+import { loadEvent, pluginLog, pluginText, recordCut, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { getUser, listUsers } from "./identity.ts";
 import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
@@ -180,8 +180,9 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParam
         const out = { outcome: "failed" as const, step: i, error: r.failed };
         await step.do(`phase ${i} failed`, async () => setPhase(this.env, id, "done", out));
         // The error text can come from the plugin, so it stays in the
-        // details, not in the kernel's sentence.
-        await log(`log ${i} failed`, "workflow.failed", `${where(i)}: action ${s.call} failed, so the workflow ended. The error is in the details.`, { step: i + 1, error: r.failed });
+        // details, not in the kernel's sentence, wrapped as the plugin's text
+        // and cut (issue #25).
+        await log(`log ${i} failed`, "workflow.failed", `${where(i)}: action ${s.call} failed, so the workflow ended. The error is in the details.`, { step: i + 1, error: pluginText(r.failed) });
         return out;
       }
       await log(`log ${i} call`, "workflow.ran", `${where(i)}: ran action ${s.call}.`, { step: i + 1, action: s.call });

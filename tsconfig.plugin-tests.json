@@ -1,0 +1,19 @@
+{
+  // Type-checks each plugin's own tests (plugins/*/tests, docs/contract.md
+  // section 13) and the test kit they import. Node types, not Workers types:
+  // the tests are Node scripts.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["plugins/*/tests/**/*.ts"]
+}

@@ -804,8 +804,11 @@ export default {
     outputs.push(["get_plugin_log", log!]);
     const failed = log!.value.log.find((e: { kind: string }) => e.kind === "workflow.failed");
     assert.ok(failed, log!.text);
-    assert.ok(failed.data.value.error.includes(MARK));
-    assert.ok(failed.data.value.error.length < 2100, "the plugin's error text is capped");
+    // The kernel wraps the error as the plugin's text and cuts it (issue
+    // #25); the MCP wrapper goes around the whole data value.
+    assert.equal(failed.data.value.error.kind, "untrusted_text");
+    assert.ok(failed.data.value.error.text.includes(MARK));
+    assert.ok(failed.data.value.error.text.length < 2100, "the plugin's error text is capped");
     await run("list_plugins");
     await run("list_plugin_actions");
     await run("get_plugin", { plugin: name });

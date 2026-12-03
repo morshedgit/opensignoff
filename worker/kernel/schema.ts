@@ -245,6 +245,14 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS login_attempts_at ON login_attempts (at)`,
     ],
   },
+  {
+    // Issue #25: the plugin log is read by kind and pruned by age.
+    name: "0009_plugin_log_indexes",
+    statements: [
+      `CREATE INDEX IF NOT EXISTS plugin_log_kind ON plugin_log (plugin, kind, at)`,
+      `CREATE INDEX IF NOT EXISTS plugin_log_at ON plugin_log (at)`,
+    ],
+  },
 ];
 
 // One migration run per database binding per isolate.
