@@ -64,6 +64,7 @@ export class AccountViews {
   #shownInvite: Invite | null = null;
   #shownToken: { token: string; info: McpTokenInfo; userLabel: string } | null = null;
   #confirmRevoke: string | null = null;
+  #confirmDisable: string | null = null;
 
   constructor(o: AccountOptions) {
     this.#o = o;
@@ -74,8 +75,10 @@ export class AccountViews {
   leave(route: string): void {
     if (route !== "team") {
       this.#shownInvite = null;
+      this.#confirmDisable = null;
       this.#forms.delete("invite-user");
       this.#forms.delete("team");
+      this.#forms.delete("disable");
     }
     if (route !== "tokens") {
       this.#shownToken = null;
@@ -95,6 +98,7 @@ export class AccountViews {
     this.#shownInvite = null;
     this.#shownToken = null;
     this.#confirmRevoke = null;
+    this.#confirmDisable = null;
   }
 
   // ------------------------------------------------------------ sign-in
@@ -277,6 +281,7 @@ export class AccountViews {
       h("h1", {}, "Team"),
       this.#shownInvite ? this.#inviteCard(this.#shownInvite) : null,
       statusBox(this.#forms.get("team"), "Could not make a new invite code."),
+      statusBox(this.#forms.get("disable"), "Could not disable the user."),
       h(
         "table",
         { class: "table card", id: "users" },
@@ -291,13 +296,15 @@ export class AccountViews {
               h("td", {}, u.name, u.id === me.id ? " (you)" : ""),
               h("td", {}, u.email),
               h("td", {}, ROLE_LABEL[u.role] ?? u.role),
-              h("td", {}, u.active ? "Active" : "Invited, has not set a password yet"),
+              h("td", {}, u.disabled ? "Disabled" : u.active ? "Active" : "Invited, has not set a password yet"),
               h(
                 "td",
                 {},
-                u.active
+                u.disabled || u.active
                   ? null
                   : hOn("form", { id: `reinvite-${u.id}` }, { submit: () => this.reissue(u) }, h("button", { type: "submit" }, "New invite code")),
+                // The kernel refuses disabling yourself; the button is only hidden here.
+                u.disabled || u.id === me.id ? null : this.#disableControl(u),
               ),
             ),
           ),
@@ -369,6 +376,32 @@ export class AccountViews {
     } catch (err) {
       this.#forms.set("team", { kind: "error", messages: errorMessages(err) });
     }
+    this.#o.onChange();
+  }
+
+  #disableControl(u: WorkspaceUser): VNode {
+    if (this.#confirmDisable !== u.id) {
+      return hOn("button", { type: "button", class: "danger", id: `disable-${u.id}` }, { click: () => ((this.#confirmDisable = u.id), this.#o.onChange()) }, "Disable");
+    }
+    return h(
+      "div",
+      { class: "confirm" },
+      h("span", {}, `${u.name} is signed out everywhere, cannot sign in again, and every MCP token for them stops working. This cannot be undone.`),
+      hOn("button", { type: "button", class: "danger", id: `disable-now-${u.id}` }, { click: () => this.disable(u) }, "Disable now"),
+      hOn("button", { type: "button", id: `disable-cancel-${u.id}` }, { click: () => ((this.#confirmDisable = null), this.#o.onChange()) }, "Cancel"),
+    );
+  }
+
+  async disable(u: WorkspaceUser): Promise<void> {
+    try {
+      const r = await this.#o.client.disableUser(u.id);
+      const tokens = r.tokensRevoked === 1 ? "1 MCP token" : `${r.tokensRevoked} MCP tokens`;
+      this.#forms.set("disable", { kind: "ok", messages: [`${u.name} is disabled. They were signed out and ${tokens} for them ${r.tokensRevoked === 1 ? "was" : "were"} revoked.`] });
+      if (this.#shownInvite?.user.id === u.id) this.#shownInvite = null;
+    } catch (err) {
+      this.#forms.set("disable", { kind: "error", messages: errorMessages(err) });
+    }
+    this.#confirmDisable = null;
     this.#o.onChange();
   }
 

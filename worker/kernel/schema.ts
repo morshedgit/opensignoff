@@ -1,9 +1,11 @@
 // The kernel's D1 schema: identity, vault, the business graph and the plugin
 // registry. One source for tests and production: the kernel applies these
 // migrations itself, in order, the first time an isolate touches the
-// database. Each statement is idempotent (IF NOT EXISTS), and the record in
-// _kernel_migrations is written with INSERT OR IGNORE, so two isolates
-// starting at once cannot apply a migration twice or fail on each other.
+// database. Each migration is one transaction, statements are IF NOT EXISTS
+// where SQLite allows it, and the record in _kernel_migrations is written
+// with INSERT OR IGNORE. Two isolates starting at once cannot apply a
+// migration twice: where a statement cannot be idempotent (ADD COLUMN), the
+// loser's transaction rolls back and migrate() finds the migration recorded.
 //
 // Append only: never edit a migration that has shipped, add a new one.
 import type { KernelEnv } from "./env.ts";
@@ -222,21 +224,52 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS preview_loads_user ON preview_loads (created_by, created_at)`,
     ],
   },
+  {
+    // Issue #21: disabled users, the password hash algorithm per user (rows
+    // with a password before this can only be PBKDF2-SHA256), the login rate
+    // limit, and an index for purging expired sessions. ADD COLUMN has no IF
+    // NOT EXISTS; migrate() handles two isolates racing on it.
+    name: "0008_user_disable_login_limit",
+    statements: [
+      `ALTER TABLE users ADD COLUMN pw_algorithm TEXT`,
+      `UPDATE users SET pw_algorithm = 'pbkdf2-sha256' WHERE pw_hash IS NOT NULL AND pw_algorithm IS NULL`,
+      `ALTER TABLE users ADD COLUMN disabled_at TEXT`,
+      `ALTER TABLE users ADD COLUMN disabled_by TEXT`,
+      `CREATE INDEX IF NOT EXISTS sessions_expires ON sessions (expires_at)`,
+      `CREATE TABLE IF NOT EXISTS login_attempts (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL,
+        at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS login_attempts_key ON login_attempts (key, at)`,
+      `CREATE INDEX IF NOT EXISTS login_attempts_at ON login_attempts (at)`,
+    ],
+  },
 ];
 
 // One migration run per database binding per isolate.
 const ready = new WeakMap<object, Promise<void>>();
 
-async function migrate(db: D1Database): Promise<void> {
+// Exported, with the list as a parameter, for the upgrade tests in
+// scripts/schema.unit.test.ts.
+export async function migrate(db: D1Database, migrations = KERNEL_MIGRATIONS): Promise<void> {
   await db.prepare("CREATE TABLE IF NOT EXISTS _kernel_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)").run();
-  const done = new Set((await db.prepare("SELECT name FROM _kernel_migrations").all<{ name: string }>()).results.map((r) => r.name));
-  for (const m of KERNEL_MIGRATIONS) {
+  const applied = async () => new Set((await db.prepare("SELECT name FROM _kernel_migrations").all<{ name: string }>()).results.map((r) => r.name));
+  const done = await applied();
+  for (const m of migrations) {
     if (done.has(m.name)) continue;
     // A D1 batch runs as one transaction.
-    await db.batch([
-      ...m.statements.map((s) => db.prepare(s)),
-      db.prepare("INSERT OR IGNORE INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").bind(m.name, new Date().toISOString()),
-    ]);
+    try {
+      await db.batch([
+        ...m.statements.map((s) => db.prepare(s)),
+        db.prepare("INSERT OR IGNORE INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").bind(m.name, new Date().toISOString()),
+      ]);
+    } catch (err) {
+      // A statement without IF NOT EXISTS (ALTER TABLE ADD COLUMN) fails if
+      // another isolate applied the same migration since `done` was read.
+      // The batch rolled back; if the migration is now recorded, carry on.
+      if (!(await applied()).has(m.name)) throw err;
+    }
   }
 }
 

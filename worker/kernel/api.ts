@@ -24,6 +24,7 @@ import {
   clearedCookie,
   cookieToken,
   createSession,
+  disableUser,
   endSession,
   inviteUser,
   listUsers,
@@ -139,9 +140,15 @@ route("POST", "/setup", "public", async (c) => {
   return r.ok ? withSession(c, r.user, 201) : apiError(r.status, r.code, r.message);
 });
 
+// cf-connecting-ip is set by Cloudflare's edge to the client's address; a
+// client cannot choose it there. Without it (local runtime) only the
+// per-email limit applies.
 route("POST", "/login", "public", async (c) => {
-  const r = await checkLogin(c.env, c.get("body"));
-  return r.ok ? withSession(c, r.user) : apiError(r.status, r.code, r.message);
+  const r = await checkLogin(c.env, c.get("body"), { ip: c.req.header("cf-connecting-ip") ?? null });
+  if (r.ok) return withSession(c, r.user);
+  const res = apiError(r.status, r.code, r.message);
+  if (r.retryAfter !== undefined) res.headers.set("retry-after", String(r.retryAfter));
+  return res;
 });
 
 route("POST", "/invites/accept", "public", async (c) => {
@@ -170,6 +177,14 @@ route("POST", "/users", OWNER, async (c) => {
 route("POST", "/users/:id/invite", OWNER, async (c) => {
   const r = await reissueInvite(c.env, c.req.param("id")!);
   return r.ok ? c.json({ user: r.user, inviteToken: r.inviteToken, expiresAt: r.expiresAt }) : apiError(r.status, r.code, r.message);
+});
+
+// Disables a user: they cannot sign in, every session of theirs ends and
+// every MCP token of theirs is revoked. Not yourself, and not the last
+// active Owner (identity.ts disableUser).
+route("POST", "/users/:id/disable", OWNER, async (c) => {
+  const r = await disableUser(c.env, c.get("user"), c.req.param("id")!);
+  return r.ok ? c.json({ user: r.user, sessionsEnded: r.sessionsEnded, tokensRevoked: r.tokensRevoked }) : apiError(r.status, r.code, r.message);
 });
 
 // ---------------------------------------------------------------------------

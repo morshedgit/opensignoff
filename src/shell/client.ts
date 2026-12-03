@@ -71,8 +71,17 @@ export type ApprovalFilter = { readonly state?: ApprovalState | "all"; readonly 
 
 // Identity (docs/kernel.md section 2). Owner, Marketer or Staff.
 export type Role = "owner" | "marketer" | "staff";
-// `active` is false for an invited user who has not set a password yet.
-export type WorkspaceUser = { readonly id: string; readonly email: string; readonly name: string; readonly role: Role; readonly createdAt: string; readonly active: boolean };
+// `active`: has a password and is not disabled. `disabled`: an Owner turned
+// the account off. Neither: invited, has not set a password yet.
+export type WorkspaceUser = {
+  readonly id: string;
+  readonly email: string;
+  readonly name: string;
+  readonly role: Role;
+  readonly createdAt: string;
+  readonly active: boolean;
+  readonly disabled: boolean;
+};
 // A one-time code from the kernel: an invite token or an MCP token. Shown
 // once and never stored by the shell.
 export type Invite = { readonly user: WorkspaceUser; readonly inviteToken: string; readonly expiresAt: string };
@@ -92,6 +101,8 @@ export interface KernelClient {
   listUsers(): Promise<WorkspaceUser[]>;
   inviteUser(input: { email: string; name: string; role: Role }): Promise<Invite>;
   reissueInvite(userId: string): Promise<Invite>;
+  // Ends every session of the user and revokes their MCP tokens.
+  disableUser(userId: string): Promise<{ user: WorkspaceUser; sessionsEnded: number; tokensRevoked: number }>;
   listMcpTokens(): Promise<McpTokenInfo[]>;
   createMcpToken(userId: string, label: string): Promise<{ token: string; info: McpTokenInfo }>;
   revokeMcpToken(id: string): Promise<void>;
@@ -188,6 +199,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async reissueInvite(userId) {
       return call<Invite>("POST", `/users/${seg(userId)}/invite`, {});
+    },
+    async disableUser(userId) {
+      return call<{ user: WorkspaceUser; sessionsEnded: number; tokensRevoked: number }>("POST", `/users/${seg(userId)}/disable`, {});
     },
     async listMcpTokens() {
       return (await call<{ tokens: McpTokenInfo[] }>("GET", "/mcp/tokens")).tokens;

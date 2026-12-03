@@ -17,12 +17,19 @@ import { sha256 } from "./env.ts";
 export type Role = "owner" | "marketer" | "staff";
 export const ROLES: readonly Role[] = ["owner", "marketer", "staff"];
 
-export type User = { id: string; email: string; name: string; role: Role; createdAt: string; active: boolean };
+// active: has a password and is not disabled. disabled: an Owner turned the
+// account off (disableUser); it cannot sign in, and its sessions and MCP
+// tokens no longer work. A user who is neither is invited and has not set a
+// password yet.
+export type User = { id: string; email: string; name: string; role: Role; createdAt: string; active: boolean; disabled: boolean };
 
 // PBKDF2-SHA256. 100,000 iterations is the most the deployed Workers runtime
 // accepts for PBKDF2 (a known workerd limit; the local runtime accepts more).
 // Current OWASP guidance for PBKDF2-SHA256 is 600,000, so this is below it;
-// docs/kernel.md says so. The count is stored per user so it can be raised.
+// docs/kernel.md says so. The algorithm and the count are stored per user,
+// so either can be changed: a sign-in with older parameters rehashes the
+// password with these (checkLogin).
+export const PW_ALGORITHM = "pbkdf2-sha256";
 export const PBKDF2_ITERATIONS = 100_000;
 export const PASSWORD_MIN = 12;
 export const PASSWORD_MAX = 256;
@@ -89,10 +96,20 @@ type UserRow = {
   pw_hash: string | null;
   pw_salt: string | null;
   pw_iterations: number | null;
+  pw_algorithm: string | null;
   created_at: string;
+  disabled_at: string | null;
 };
 
-const toUser = (r: UserRow): User => ({ id: r.id, email: r.email, name: r.name, role: r.role, createdAt: r.created_at, active: r.pw_hash !== null });
+const toUser = (r: UserRow): User => ({
+  id: r.id,
+  email: r.email,
+  name: r.name,
+  role: r.role,
+  createdAt: r.created_at,
+  active: r.pw_hash !== null && r.disabled_at === null,
+  disabled: r.disabled_at !== null,
+});
 
 export async function userCount(env: KernelEnv): Promise<number> {
   const db = await database(env);
@@ -111,13 +128,13 @@ export async function listUsers(env: KernelEnv, filter: { roles?: readonly Role[
   return rows.map(toUser).filter((u) => !filter.roles || filter.roles.includes(u.role));
 }
 
-export type Refused = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 503; code: string; message: string };
+export type Refused = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 429 | 503; code: string; message: string; retryAfter?: number };
 const refuse = (status: Refused["status"], code: string, message: string): Refused => ({ ok: false, status, code, message });
 
 async function storePassword(password: string) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await hashPassword(password, salt, PBKDF2_ITERATIONS);
-  return { pw_hash: b64(hash), pw_salt: b64(salt), pw_iterations: PBKDF2_ITERATIONS };
+  return { pw_hash: b64(hash), pw_salt: b64(salt), pw_iterations: PBKDF2_ITERATIONS, pw_algorithm: PW_ALGORITHM };
 }
 
 // First Owner. Allowed once: only while there are no users, and only with
@@ -138,9 +155,9 @@ export async function setupOwner(env: KernelEnv, input: { token?: unknown; email
   // at once cannot both create an Owner.
   const res = await db
     .prepare(
-      "INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, created_at) SELECT ?, ?, ?, 'owner', ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
+      "INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, pw_algorithm, created_at) SELECT ?, ?, ?, 'owner', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
     )
-    .bind(id, email, input.name.trim(), stored.pw_hash, stored.pw_salt, stored.pw_iterations, now)
+    .bind(id, email, input.name.trim(), stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, now)
     .run();
   if (res.meta.changes !== 1) return refuse(409, "setup.done", "This workspace already has an owner.");
   return { ok: true, user: (await getUser(env, id))! };
@@ -177,7 +194,7 @@ export async function acceptInvite(env: KernelEnv, input: { token?: unknown; pas
   const tokenHash = await sha256(input.token);
   // Check the token before the KDF, so a made-up token costs no PBKDF2 run.
   const found = await db
-    .prepare("SELECT id FROM users WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL")
+    .prepare("SELECT id FROM users WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL AND disabled_at IS NULL")
     .bind(tokenHash, new Date().toISOString())
     .first<{ id: string }>();
   if (!found) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
@@ -186,9 +203,9 @@ export async function acceptInvite(env: KernelEnv, input: { token?: unknown; pas
   // and only before it expires, even if two requests race.
   const row = await db
     .prepare(
-      "UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, invite_hash = NULL, invite_expires_at = NULL WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL RETURNING *",
+      "UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, pw_algorithm = ?, invite_hash = NULL, invite_expires_at = NULL WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL AND disabled_at IS NULL RETURNING *",
     )
-    .bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, tokenHash, new Date().toISOString())
+    .bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, tokenHash, new Date().toISOString())
     .first<UserRow>();
   if (!row) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
   return { ok: true, user: toUser(row) };
@@ -196,13 +213,14 @@ export async function acceptInvite(env: KernelEnv, input: { token?: unknown; pas
 
 // The Owner issues a new invite token for a user who has not set a password
 // yet (for example after the first invite expired). The old token stops
-// working. A user who already signed up cannot be reinvited this way.
+// working. A user who already signed up, or who is disabled, cannot be
+// reinvited this way.
 export async function reissueInvite(env: KernelEnv, userId: string): Promise<{ ok: true; user: User; inviteToken: string; expiresAt: string } | Refused> {
   const db = await database(env);
   const token = randomToken();
   const expiresAt = new Date(Date.now() + INVITE_HOURS * 3600_000).toISOString();
   const row = await db
-    .prepare("UPDATE users SET invite_hash = ?, invite_expires_at = ? WHERE id = ? AND pw_hash IS NULL RETURNING *")
+    .prepare("UPDATE users SET invite_hash = ?, invite_expires_at = ? WHERE id = ? AND pw_hash IS NULL AND disabled_at IS NULL RETURNING *")
     .bind(await sha256(token), expiresAt, userId)
     .first<UserRow>();
   if (!row) return refuse(404, "invite.unknown", "No pending invite for this user.");
@@ -210,21 +228,140 @@ export async function reissueInvite(env: KernelEnv, userId: string): Promise<{ o
 }
 
 // A fixed salt for the dummy hash, so an unknown email costs the same work
-// as a wrong password.
+// as a wrong password. It always uses the current parameters, so it matches
+// every user who has signed in since they were last raised.
 const DUMMY_SALT = new Uint8Array(16);
 
-export async function checkLogin(env: KernelEnv, input: { email?: unknown; password?: unknown }): Promise<{ ok: true; user: User } | Refused> {
+// Login rate limit. Every sign-in attempt is first recorded under the
+// submitted email and under the client IP (Cloudflare's cf-connecting-ip),
+// each stored as a SHA-256 so the table holds no emails or addresses. The
+// insert happens only while the key has fewer than its limit of rows in the
+// window, in one statement, so parallel guesses cannot all slip through. A
+// successful sign-in removes the email's rows and its own IP row, so only
+// failures count. The email key is used whether or not the email exists, so
+// a 429 says nothing about which emails have accounts. The refusal happens
+// before the KDF, so a flood of guesses costs no PBKDF2 work. purgeExpired
+// deletes rows older than the window.
+export const LOGIN_WINDOW_MINUTES = 15;
+export const LOGIN_MAX_PER_EMAIL = 5;
+export const LOGIN_MAX_PER_IP = 30;
+const WINDOW_MS = LOGIN_WINDOW_MINUTES * 60_000;
+
+type Attempt = { ok: true; id: number } | { ok: false; retryAfter: number };
+
+async function recordAttempt(db: D1Database, key: string, max: number, now: number): Promise<Attempt> {
+  const since = new Date(now - WINDOW_MS).toISOString();
+  const row = await db
+    .prepare("INSERT INTO login_attempts (key, at) SELECT ?, ? WHERE (SELECT COUNT(*) FROM login_attempts WHERE key = ? AND at > ?) < ? RETURNING id")
+    .bind(key, new Date(now).toISOString(), key, since, max)
+    .first<{ id: number }>();
+  if (row) return { ok: true, id: row.id };
+  const oldest = await db.prepare("SELECT MIN(at) AS at FROM login_attempts WHERE key = ? AND at > ?").bind(key, since).first<{ at: string | null }>();
+  const until = (oldest?.at ? Date.parse(oldest.at) : now) + WINDOW_MS;
+  return { ok: false, retryAfter: Math.max(1, Math.ceil((until - now) / 1000)) };
+}
+
+const tooMany = (retryAfter: number): Refused => ({
+  ...refuse(429, "auth.rate_limited", "Too many failed sign-in attempts. Wait a few minutes and try again."),
+  retryAfter,
+});
+
+export async function checkLogin(env: KernelEnv, input: { email?: unknown; password?: unknown }, from: { ip?: string | null } = {}): Promise<{ ok: true; user: User } | Refused> {
   const email = normalizeEmail(input.email);
   const password = typeof input.password === "string" && input.password.length <= PASSWORD_MAX ? input.password : "";
   const db = await database(env);
+  const now = Date.now();
+
+  const ipKey = from.ip ? `ip:${await sha256(from.ip)}` : null;
+  const emailKey = email ? `email:${await sha256(email)}` : null;
+  let ipAttempt: number | null = null;
+  if (ipKey) {
+    const a = await recordAttempt(db, ipKey, LOGIN_MAX_PER_IP, now);
+    if (!a.ok) return tooMany(a.retryAfter);
+    ipAttempt = a.id;
+  }
+  if (emailKey) {
+    const a = await recordAttempt(db, emailKey, LOGIN_MAX_PER_EMAIL, now);
+    if (!a.ok) return tooMany(a.retryAfter);
+  }
+
+  const failed = refuse(401, "auth.failed", "The email or password is not correct.");
   const row = email ? await db.prepare("SELECT * FROM users WHERE email = ?").bind(email).first<UserRow>() : null;
-  if (!row || row.pw_hash === null || row.pw_salt === null || row.pw_iterations === null) {
+  // Rows from before the algorithm was recorded can only be PBKDF2-SHA256.
+  const algorithm = row?.pw_algorithm ?? PW_ALGORITHM;
+  if (row && row.pw_hash !== null && algorithm !== PW_ALGORITHM) console.error(`user ${row.id} has a password hash with unknown algorithm ${algorithm}`);
+  // An unknown email, an invited user without a password and a disabled
+  // user all run the dummy hash and get the same answer as a wrong password.
+  if (!row || row.pw_hash === null || row.pw_salt === null || row.pw_iterations === null || row.disabled_at !== null || algorithm !== PW_ALGORITHM) {
     await hashPassword(password, DUMMY_SALT, PBKDF2_ITERATIONS);
-    return refuse(401, "auth.failed", "The email or password is not correct.");
+    return failed;
   }
   const got = await hashPassword(password, unb64(row.pw_salt), row.pw_iterations);
-  if (!sameBytes(got, unb64(row.pw_hash))) return refuse(401, "auth.failed", "The email or password is not correct.");
+  if (!sameBytes(got, unb64(row.pw_hash))) {
+    // A hash with fewer iterations than today's is quicker to check; top it
+    // up so a wrong password takes as long as an unknown email.
+    if (row.pw_iterations < PBKDF2_ITERATIONS) await hashPassword(password, DUMMY_SALT, PBKDF2_ITERATIONS - row.pw_iterations);
+    return failed;
+  }
+
+  // Signed in: these attempts were not failures.
+  if (emailKey) await db.prepare("DELETE FROM login_attempts WHERE key = ?").bind(emailKey).run();
+  if (ipAttempt !== null) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(ipAttempt).run();
+
+  // Rehash with today's parameters and a fresh salt. Only if the stored hash
+  // is still the one just checked, so a password set meanwhile is kept.
+  if (row.pw_algorithm !== PW_ALGORITHM || row.pw_iterations !== PBKDF2_ITERATIONS) {
+    const stored = await storePassword(password);
+    await db
+      .prepare("UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, pw_algorithm = ? WHERE id = ? AND pw_hash = ?")
+      .bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, row.id, row.pw_hash)
+      .run();
+  }
   return { ok: true, user: toUser(row) };
+}
+
+// An Owner disables a user. In one conditional statement: the user is not
+// already disabled, and if they are an active Owner, another active Owner
+// remains. Then every session of theirs is deleted and every MCP token of
+// theirs is revoked. sessionUser, mcpTokenUser and checkLogin also check
+// disabled_at, so a session or token created in a race is refused anyway.
+// There is no undo in v0.1.
+export async function disableUser(
+  env: KernelEnv,
+  actor: User,
+  targetId: string,
+): Promise<{ ok: true; user: User; sessionsEnded: number; tokensRevoked: number } | Refused> {
+  if (targetId === actor.id) return refuse(409, "user.self", "You cannot disable your own account. Another Owner can.");
+  const db = await database(env);
+  const now = new Date().toISOString();
+  const row = await db
+    .prepare(
+      `UPDATE users SET disabled_at = ?, disabled_by = ?, invite_hash = NULL, invite_expires_at = NULL
+       WHERE id = ? AND disabled_at IS NULL
+         AND (role <> 'owner' OR pw_hash IS NULL
+              OR EXISTS (SELECT 1 FROM users o WHERE o.id <> users.id AND o.role = 'owner' AND o.pw_hash IS NOT NULL AND o.disabled_at IS NULL))
+       RETURNING *`,
+    )
+    .bind(now, actor.id, targetId)
+    .first<UserRow>();
+  if (!row) {
+    const current = await db.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<UserRow>();
+    if (!current) return refuse(404, "user.unknown", "No user with this id.");
+    if (current.disabled_at !== null) return refuse(409, "user.disabled", "This user is already disabled.");
+    return refuse(409, "user.last_owner", "This is the last active Owner, so it cannot be disabled.");
+  }
+  const sessions = await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetId).run();
+  const tokens = await db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, targetId).run();
+  return { ok: true, user: toUser(row), sessionsEnded: sessions.meta.changes, tokensRevoked: tokens.meta.changes };
+}
+
+// Deletes expired sessions and login attempts older than the rate-limit
+// window. The Worker's scheduled handler runs it every minute.
+export async function purgeExpired(env: KernelEnv, at: Date = new Date()): Promise<{ sessions: number; loginAttempts: number }> {
+  const db = await database(env);
+  const sessions = await db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(at.toISOString()).run();
+  const attempts = await db.prepare("DELETE FROM login_attempts WHERE at <= ?").bind(new Date(at.getTime() - WINDOW_MS).toISOString()).run();
+  return { sessions: sessions.meta.changes, loginAttempts: attempts.meta.changes };
 }
 
 export async function createSession(env: KernelEnv, userId: string): Promise<{ token: string; expiresAt: string }> {
@@ -239,7 +376,7 @@ export async function createSession(env: KernelEnv, userId: string): Promise<{ t
 export async function sessionUser(env: KernelEnv, token: string): Promise<User | null> {
   const db = await database(env);
   const row = await db
-    .prepare("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.pw_hash IS NOT NULL")
+    .prepare("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.pw_hash IS NOT NULL AND u.disabled_at IS NULL")
     .bind(await sha256(token), new Date().toISOString())
     .first<UserRow>();
   return row ? toUser(row) : null;

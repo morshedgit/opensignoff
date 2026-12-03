@@ -199,8 +199,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   // in as the Owner unless `signedIn` is false. Setup always answers that the
   // workspace has an owner. Invite codes and MCP tokens are made up and kept
   // in plain text here; the real kernel keeps only hashes.
-  type User = { id: string; email: string; name: string; role: "owner" | "marketer" | "staff"; createdAt: string; active: boolean };
-  const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: "owner", createdAt: iso(), active: true }];
+  type User = { id: string; email: string; name: string; role: "owner" | "marketer" | "staff"; createdAt: string; active: boolean; disabled: boolean };
+  const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: "owner", createdAt: iso(), active: true, disabled: false }];
   const invites = new Map<string, string>();
   const tokens: { id: string; userId: string; label: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }[] = [];
   let signedIn = opts.signedIn !== false;
@@ -239,14 +239,26 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const role = body.role as User["role"];
       if (typeof body.email !== "string" || typeof body.name !== "string" || !["owner", "marketer", "staff"].includes(role)) return error(400, "input.invalid", "email, name and role are required.");
       if (users.some((u) => u.email === String(body.email).toLowerCase())) return error(409, "user.exists", "A user with this email already exists.");
-      const u: User = { id: id("user"), email: String(body.email).toLowerCase(), name: body.name, role, createdAt: iso(), active: false };
+      const u: User = { id: id("user"), email: String(body.email).toLowerCase(), name: body.name, role, createdAt: iso(), active: false, disabled: false };
       users.push(u);
       const r = invite(u);
       return new Response(r.body, { status: 201, headers: r.headers });
     }
     if (request.method === "POST" && (match = path.match(/^\/api\/users\/([^/]+)\/invite$/))) {
-      const u = users.find((x) => x.id === decodeURIComponent(match![1]) && !x.active);
+      const u = users.find((x) => x.id === decodeURIComponent(match![1]) && !x.active && !x.disabled);
       return u ? invite(u) : error(404, "invite.unknown", "No pending invite for this user.");
+    }
+    if (request.method === "POST" && (match = path.match(/^\/api\/users\/([^/]+)\/disable$/))) {
+      const u = users.find((x) => x.id === decodeURIComponent(match![1]));
+      if (!u) return error(404, "user.unknown", "No user with this id.");
+      if (u.id === users[0].id) return error(409, "user.self", "You cannot disable your own account. Another Owner can.");
+      if (u.disabled) return error(409, "user.disabled", "This user is already disabled.");
+      u.disabled = true;
+      u.active = false;
+      for (const [code, userId] of invites) if (userId === u.id) invites.delete(code);
+      let tokensRevoked = 0;
+      for (const t of tokens) if (t.userId === u.id && !t.revokedAt) (t.revokedAt = iso()), tokensRevoked++;
+      return json(200, { user: u, sessionsEnded: 0, tokensRevoked });
     }
     if (request.method === "GET" && path === "/api/mcp/tokens") return json(200, { tokens });
     if (request.method === "POST" && path === "/api/mcp/tokens") {

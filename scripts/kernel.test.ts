@@ -189,6 +189,167 @@ describe("identity: first Owner, login, sessions, invites", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Issue #21: disable users, purge expired sessions, rehash, login rate limit
+// ---------------------------------------------------------------------------
+
+describe("users: disable, purge, rehash and the login rate limit (issue #21)", () => {
+  const login = (email: string, password: string, ip?: string) =>
+    A.call("POST", "/login", { body: { email, password }, headers: ip ? { "cf-connecting-ip": ip } : {} });
+  const mcp = (token: string) =>
+    k.request("POST", "/mcp", {
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` },
+      body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+    });
+  const userRow = async (email: string) => (await k.get(`/test/identity/user-row?email=${encodeURIComponent(email)}`)).body.row;
+  async function until(what: string, check: () => Promise<boolean>) {
+    for (let i = 0; i < 50; i++) {
+      if (await check()) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.fail(`timed out waiting for ${what}`);
+  }
+  // Each rate-limit test starts with no recorded attempts.
+  const clearAttempts = () => k.post("/test/identity/attempts/backdate", {}).then(() => k.request("GET", "/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"));
+
+  test("the Owner disables a user: every session and MCP token of theirs stops working, and they cannot sign in", async () => {
+    const first = await A.addUser(owner, "marketer", "dis@example.test");
+    const second = A.sessionFrom(await login("dis@example.test", "marketer-password-1"));
+    const tok = await A.post("/mcp/tokens", { userId: first.user.id, label: "laptop" }, owner);
+    assert.equal(tok.status, 201);
+    assert.notEqual((await mcp(tok.body.token)).status, 401, "the token works before");
+
+    const r = await A.post(`/users/${first.user.id}/disable`, {}, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.user.disabled, true);
+    assert.equal(r.body.user.active, false);
+    assert.equal(r.body.sessionsEnded, 2);
+    assert.equal(r.body.tokensRevoked, 1);
+
+    for (const s of [first, second]) assert.equal((await A.get("/me", s)).status, 401);
+    assert.equal((await mcp(tok.body.token)).status, 401, "the token is refused");
+    const tokens = (await A.get("/mcp/tokens", owner)).body.tokens as { id: string; revokedAt: string | null }[];
+    assert.ok(tokens.find((t) => t.id === tok.body.info.id)!.revokedAt, "the token is listed as revoked");
+
+    const denied = await login("dis@example.test", "marketer-password-1");
+    const unknown = await login("nobody-here@example.test", "marketer-password-1");
+    assert.equal(denied.status, 401);
+    assert.equal(denied.body.error.code, "auth.failed");
+    assert.equal(denied.body.error.message, unknown.body.error.message, "a disabled user gets the same answer as an unknown email");
+    assert.equal(denied.headers.get("set-cookie"), null);
+
+    const listed = ((await A.get("/users", owner)).body.users as { email: string; active: boolean; disabled: boolean }[]).find((u) => u.email === "dis@example.test")!;
+    assert.deepEqual([listed.active, listed.disabled], [false, true]);
+    assert.equal((await userRow("dis@example.test")).disabled_by, owner.user.id);
+    assert.equal((await A.post("/mcp/tokens", { userId: first.user.id, label: "again" }, owner)).status, 404, "no new token for a disabled user");
+    const twice = await A.post(`/users/${first.user.id}/disable`, {}, owner);
+    assert.equal(twice.status, 409);
+    assert.equal(twice.body.error.code, "user.disabled");
+    assert.equal((await A.get("/me", owner)).status, 200, "the Owner's own session is untouched");
+  });
+
+  test("negative: an Owner cannot disable themself; an unknown user is 404; another Owner can be disabled", async () => {
+    const self = await A.post(`/users/${owner.user.id}/disable`, {}, owner);
+    assert.equal(self.status, 409);
+    assert.equal(self.body.error.code, "user.self");
+    assert.equal((await A.get("/me", owner)).status, 200);
+    const none = await A.post("/users/no-such-user/disable", {}, owner);
+    assert.equal(none.status, 404);
+    assert.equal(none.body.error.code, "user.unknown");
+    const owner2 = await A.addUser(owner, "owner", "owner2@example.test");
+    assert.equal((await A.post(`/users/${owner.user.id}/disable`, {}, staff)).status, 403, "staff cannot disable");
+    assert.equal((await A.post(`/users/${owner2.user.id}/disable`, {}, owner)).status, 200);
+    assert.equal((await A.get("/me", owner2)).status, 401);
+    assert.equal((await A.post(`/users/${owner.user.id}/disable`, {}, owner2)).status, 401, "the disabled Owner can no longer act");
+  });
+
+  test("negative: a disabled user who was only invited cannot accept the invite or be reinvited", async () => {
+    const inv = await A.post("/users", { email: "inv-dis@example.test", name: "Never", role: "staff" }, owner);
+    assert.equal((await A.post(`/users/${inv.body.user.id}/disable`, {}, owner)).status, 200);
+    assert.equal((await userRow("inv-dis@example.test")).invite_hash, null);
+    const accept = await A.post("/invites/accept", { token: inv.body.inviteToken, password: "never-password-1" });
+    assert.equal(accept.status, 403);
+    assert.equal(accept.body.error.code, "invite.invalid");
+    assert.equal((await A.post(`/users/${inv.body.user.id}/invite`, {}, owner)).status, 404);
+  });
+
+  test("expired sessions and old login attempts are purged by the scheduled handler", async () => {
+    const s = await A.addUser(owner, "staff", "purge@example.test");
+    assert.equal((await k.post("/test/identity/expire", { kind: "sessions", email: "purge@example.test" })).body.changed, 1);
+    await login("purge@example.test", "wrong-password-xx");
+    await k.post("/test/identity/attempts/backdate", {});
+    const before = (await k.get("/test/identity/counts")).body;
+    assert.ok(before.expiredSessions >= 1, JSON.stringify(before));
+    assert.ok(before.loginAttempts >= 1, JSON.stringify(before));
+    const res = await k.request("GET", `/cdn-cgi/handler/scheduled?cron=${encodeURIComponent("* * * * *")}`);
+    assert.equal(res.status, 200);
+    await until("the purge", async () => {
+      const c = (await k.get("/test/identity/counts")).body;
+      return c.expiredSessions === 0 && c.loginAttempts === 0;
+    });
+    assert.equal((await A.get("/me", s)).status, 401);
+    assert.equal((await A.get("/me", owner)).status, 200, "live sessions are kept");
+  });
+
+  test("a sign-in with older hash parameters rehashes the password with today's, and only on success", async () => {
+    await A.addUser(owner, "staff", "rehash@example.test");
+    for (const [iterations, algorithm] of [
+      [1000, null],
+      [50_000, "pbkdf2-sha256"],
+    ] as const) {
+      assert.equal((await k.post("/test/identity/legacy-hash", { email: "rehash@example.test", password: "staff-password-1", iterations, algorithm })).body.changed, 1);
+      const old = await userRow("rehash@example.test");
+      assert.equal(old.pw_iterations, iterations);
+      assert.equal((await login("rehash@example.test", "staff-password-2")).status, 401);
+      assert.equal((await userRow("rehash@example.test")).pw_iterations, iterations, "a wrong password changes nothing");
+      assert.equal((await login("rehash@example.test", "staff-password-1")).status, 200);
+      const now = await userRow("rehash@example.test");
+      assert.equal(now.pw_algorithm, "pbkdf2-sha256");
+      assert.equal(now.pw_iterations, 100_000);
+      assert.notEqual(now.pw_salt, old.pw_salt, "a fresh salt");
+      assert.equal((await login("rehash@example.test", "staff-password-1")).status, 200, "the new hash verifies");
+      assert.equal((await login("rehash@example.test", "staff-password-2")).status, 401);
+    }
+    // An algorithm the kernel does not know cannot be checked: refused, not an error.
+    await k.post("/test/identity/legacy-hash", { email: "rehash@example.test", password: "staff-password-1", iterations: 1000, algorithm: "argon2id" });
+    assert.equal((await login("rehash@example.test", "staff-password-1")).status, 401);
+    await clearAttempts();
+  });
+
+  test("negative: repeated failed sign-ins for one email are refused with 429 and Retry-After, known or unknown email; success resets the count", async () => {
+    await clearAttempts();
+    await A.addUser(owner, "staff", "limit@example.test");
+    for (let i = 0; i < 4; i++) assert.equal((await login("limit@example.test", "wrong-password-xx")).status, 401);
+    assert.equal((await login("limit@example.test", "staff-password-1")).status, 200, "a success clears the failures");
+    for (let i = 0; i < 5; i++) assert.equal((await login("limit@example.test", "wrong-password-xx")).status, 401, `failure ${i + 1}`);
+    const blocked = await login("limit@example.test", "staff-password-1");
+    assert.equal(blocked.status, 429, "even the right password waits");
+    assert.equal(blocked.body.error.code, "auth.rate_limited");
+    const wait = Number(blocked.headers.get("retry-after"));
+    assert.ok(wait > 0 && wait <= 900, `retry-after ${wait}`);
+    assert.equal(blocked.headers.get("set-cookie"), null);
+
+    for (let i = 0; i < 5; i++) assert.equal((await login("ghost@example.test", "wrong-password-xx")).status, 401);
+    assert.equal((await login("ghost@example.test", "wrong-password-xx")).status, 429, "an unknown email is limited the same way");
+
+    assert.equal((await login("owner@example.test", "owner-password-1")).status, 200, "other emails are not affected");
+    await k.post("/test/identity/attempts/backdate", {});
+    assert.equal((await login("limit@example.test", "staff-password-1")).status, 200, "after the window it works again");
+    await clearAttempts();
+  });
+
+  test("negative: repeated failed sign-ins from one IP are refused across emails; successful sign-ins do not count", async () => {
+    await clearAttempts();
+    for (let i = 0; i < 35; i++) assert.equal((await login("owner@example.test", "owner-password-1", "198.51.100.8")).status, 200, `success ${i + 1}`);
+    for (let i = 0; i < 30; i++) assert.equal((await login(`spray-${i}@example.test`, "wrong-password-xx", "198.51.100.7")).status, 401, `failure ${i + 1}`);
+    const blocked = await login("owner@example.test", "owner-password-1", "198.51.100.7");
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error.code, "auth.rate_limited");
+    assert.equal((await login("owner@example.test", "owner-password-1", "198.51.100.9")).status, 200, "another address is not affected");
+    await clearAttempts();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // CSRF and roles
 // ---------------------------------------------------------------------------
 
@@ -288,6 +449,7 @@ describe("roles: every route declares who may call it", () => {
       "POST /mcp/tokens/:id/revoke",
       "POST /plugins/:name/credentials/:credential",
       "POST /users",
+      "POST /users/:id/disable",
       "POST /users/:id/invite",
     ]);
     for (const r of ownerOnly) {

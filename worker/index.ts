@@ -19,6 +19,7 @@ export { ApprovalQueue } from "./kernel/approvals.ts";
 export { FakeCore } from "./kernel/fake-core.ts";
 export { EventWorkflow, PluginWorkflow, TicketWorkflow } from "./kernel/workflows.ts";
 import { runCrons } from "./kernel/workflows.ts";
+import { purgeExpired } from "./kernel/identity.ts";
 export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, WorkflowsStub } from "./kernel/stubs.ts";
 // Issue #7: the stubs a plugin preview gets instead (kernel/preview.ts).
 export { PreviewApprovalsStub, PreviewCrmStub, PreviewEventsStub, PreviewHttpStub, PreviewNotifyStub, PreviewWorkflowsStub } from "./kernel/preview.ts";
@@ -287,12 +288,16 @@ app.post("/spike/workflow/:id/sign-off", async (c) => {
 app.onError((err, c) => c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500));
 
 // Cron Triggers (wrangler.jsonc) call this every minute; it runs the plugin
-// crons whose schedule matches (kernel/workflows.ts runCrons).
+// crons whose schedule matches (kernel/workflows.ts runCrons), and deletes
+// expired sessions and old login attempts (kernel/identity.ts purgeExpired).
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runCrons(env, new Date(controller.scheduledTime)).then((runs) => {
       for (const r of runs) if (!r.ok) console.error(`cron ${r.plugin}/${r.cron} failed: ${r.error}`);
     }));
+    // The wall clock, not scheduledTime: a test can set scheduledTime to any
+    // date, and a future one would delete live sessions.
+    ctx.waitUntil(purgeExpired(env).catch((err) => console.error(`purge failed: ${err}`)));
   },
 } satisfies ExportedHandler<Env>;
