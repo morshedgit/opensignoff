@@ -830,7 +830,7 @@ describe("FakeCore is off unless the test harness turns it on", () => {
     assert.equal(msg.ok, true, JSON.stringify(msg));
     const sent = await real.post(`/test/approvals/${msg.value.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(sent.body.approval.state, "approved");
-    assert.deepEqual(sent.body.approval.result.value, { ok: false, error: "no sms channel is configured; nothing was sent" });
+    assert.deepEqual(sent.body.approval.result.value, { ok: false, error: "no sms channel is configured; nothing was sent", reason: "No text message (SMS) channel is connected yet, so nothing was sent." });
     const log = await real.get("/test/fake-core/log");
     assert.equal(log.status, 500, "FakeCore itself is unreachable");
   });

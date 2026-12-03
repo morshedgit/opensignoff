@@ -254,6 +254,9 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       scope: "notify.contact",
       title: `Send ${stored.message.channel} to contact ${stored.message.contactId}`,
       request: stored,
+      // Issue #52: the person who ran the action may follow the ticket, read
+      // only. It does not stop anyone from approving.
+      runBy: this.ctx.props.actor ?? null,
     });
   }
 }
@@ -276,6 +279,8 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       scope: "http.write",
       title: `${prepared.method} ${prepared.url}`,
       request: { ...prepared, purpose: request.purpose },
+      // Issue #52: read only, as for notify.contact above.
+      runBy: this.ctx.props.actor ?? null,
     });
   }
 }

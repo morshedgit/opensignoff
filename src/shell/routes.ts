@@ -5,6 +5,7 @@
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/approvals                 approvals waiting for a decision
 //   #/approvals/all             every approval
+//   #/approvals/requested       what you asked for, read only (issue #52)
 //   #/team                      workspace users and invites (Owner)
 //   #/tokens                    MCP tokens (Owner)
 //   #/sign-in                   sign in
@@ -25,7 +26,7 @@ import { h, type VNode } from "./vdom.ts";
 export type Route =
   | { kind: "home" }
   | { kind: "plugin"; plugin: string; page?: string }
-  | { kind: "approvals"; filter: "pending" | "all" }
+  | { kind: "approvals"; filter: "pending" | "all" | "requested" }
   | { kind: "team" }
   | { kind: "tokens" }
   | { kind: "sign-in" }
@@ -50,6 +51,7 @@ export function parseHash(hash: string): Route {
   if (parts.length === 1 && (SIMPLE as readonly string[]).includes(parts[0])) return { kind: parts[0] as (typeof SIMPLE)[number] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
+  if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
   if (parts[0] === "plugins" && NAME.test(parts[1] ?? "") && parts.length <= 3) {
     if (parts.length === 3 && parts[2] !== "" && !PAGE.test(parts[2])) return { kind: "not-found", hash };
     return { kind: "plugin", plugin: parts[1], page: parts[2] || undefined };

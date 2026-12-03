@@ -4,7 +4,7 @@
 // No real SMS or email provider is connected in this version. A contact
 // message is recorded as sent only when an OutboundChannel says it sent it.
 // Outside tests there is no channel, so an approved message ends with
-// `{ ok: false, error: "no sms channel is configured ..." }` and nothing is
+// `{ ok: false, error: "no sms channel is configured ...", reason }` and nothing is
 // recorded as sent. The test channel exists only in the test harness.
 import type { ContactMessage } from "../../contract/v0/types.ts";
 import * as crm from "./crm.ts";
@@ -64,6 +64,8 @@ export function outboundChannel(env: KernelEnv, channel: "email" | "sms"): Outbo
   return null;
 }
 
+export const noChannelReason = (channel: "email" | "sms") => `No ${channel === "sms" ? "text message (SMS)" : "email"} channel is connected yet, so nothing was sent.`;
+
 // Performs an approved notify.contact ticket.
 export async function deliverContactMessage(env: KernelEnv, plugin: string, approvalId: string, stored: StoredContactMessage) {
   const { message, recipient } = stored;
@@ -73,7 +75,10 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   const now = message.channel === "email" ? contact.email : contact.phone;
   if (!to || to !== now) throw new Error(`the contact's ${message.channel === "email" ? "email address" : "phone number"} changed after this was approved; nothing was sent`);
   const ch = outboundChannel(env, message.channel);
-  if (!ch) return { ok: false, error: `no ${message.channel} channel is configured; nothing was sent` };
+  // `reason` is the kernel's own words, shown as the failure reason in the
+  // inbox, over MCP and in the failure notice (issue #52). A provider's
+  // error (below) is upstream text and never becomes the reason.
+  if (!ch) return { ok: false, error: `no ${message.channel} channel is configured; nothing was sent`, reason: noChannelReason(message.channel) };
   const sent = await ch.send(to, message, { approvalId, plugin });
   if (!sent.ok) return { ok: false, error: sent.error };
   await crm.appendHistory(env, "core", recipient.contactId, {

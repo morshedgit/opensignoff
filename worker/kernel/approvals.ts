@@ -16,9 +16,10 @@ import { payloadDigest } from "../../src/shell/digest.ts";
 import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
 import { pluginLog, pluginText } from "./events.ts";
 import { gatewayFetch, gatewayTimeoutMs, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
-import { getUser, type User } from "./identity.ts";
-import { deliverContactMessage, type StoredContactMessage } from "./notify.ts";
+import { getUser, listUsers, type User } from "./identity.ts";
+import { deliverContactMessage, notifyUsers, type StoredContactMessage } from "./notify.ts";
 import { registryEntry } from "./registry.ts";
+import { database } from "./schema.ts";
 import { DAY_MS } from "./time.ts";
 
 // Who or what created a ticket: a gated scope ("notify.contact",
@@ -46,6 +47,12 @@ export type Approval = {
   // MCP, issue #27). Written by the kernel from the caller's own login, never
   // from request input. Absent on plugin and kernel tickets.
   requestedBy?: { userId: string };
+  // The workspace user who ran the plugin action that queued this gated send
+  // (notify.contact, http.write; issue #52). Written by the kernel from the
+  // call's actor. It lets them read the ticket and its outcome, never decide
+  // it, and unlike requestedBy it does not stop an Owner from approving a send
+  // their own action asked for. Absent for workflows, events and crons.
+  runBy?: { userId: string };
   decidedAt?: string;
   decidedBy?: { userId: string };
   comment?: { kind: "untrusted_text"; text: string; source: "approver_comment" };
@@ -64,6 +71,7 @@ type Row = {
   expires_at: string | null;
   approver: string | null;
   requested_by: string | null;
+  run_by: string | null;
   decided_at: string | null;
   decided_by: string | null;
   comment: string | null;
@@ -92,6 +100,7 @@ const fromRow = (r: Row): Approval => ({
   expiresAt: r.expires_at ?? new Date(Date.parse(r.created_at) + DEFAULT_EXPIRY_MS).toISOString(),
   ...(r.approver ? { approver: { userId: r.approver } } : {}),
   ...(requesterOf(r) ? { requestedBy: { userId: requesterOf(r)! } } : {}),
+  ...(r.run_by ? { runBy: { userId: r.run_by } } : {}),
   ...(r.decided_at ? { decidedAt: r.decided_at } : {}),
   ...(r.decided_by ? { decidedBy: { userId: r.decided_by } } : {}),
   ...(r.comment !== null ? { comment: { kind: "untrusted_text" as const, text: r.comment, source: "approver_comment" as const } } : {}),
@@ -131,6 +140,8 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     if (!cols.has("approver")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN approver TEXT");
     // Issue #27: who asked for an ad-hoc sign-off.
     if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
+    // Issue #52: who ran the plugin action that queued a gated send.
+    if (!cols.has("run_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN run_by TEXT");
     this.backfillRequesters();
   }
 
@@ -152,12 +163,12 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // Stores the ticket and starts its Workflow (expiry, notifications, telling
   // the plugin). If the Workflow cannot start, the ticket is removed again:
   // a ticket that can never expire or be announced is not created.
-  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; expiresInMs?: number }): Promise<ApprovalTicket> {
+  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; runBy?: string | null; expiresInMs?: number }): Promise<ApprovalTicket> {
     const id = crypto.randomUUID();
     const now = Date.now();
     const expiresAt = new Date(now + (input.expiresInMs ?? DEFAULT_EXPIRY_MS)).toISOString();
     this.ctx.storage.sql.exec(
-      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at, expires_at, approver, requested_by) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at, expires_at, approver, requested_by, run_by) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
       id,
       input.plugin,
       input.scope,
@@ -167,6 +178,7 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
       expiresAt,
       input.approver ?? null,
       input.requestedBy ?? null,
+      input.runBy ?? null,
     );
     try {
       await this.env.TICKETS.create({ id, params: { approvalId: id, expiresAt } });
@@ -184,13 +196,16 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
 
   // `pluginCreated` leaves out the kernel's own install and upgrade tickets.
   // `approver` keeps only tickets that name this user as approver.
-  list(filter: { plugin?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; approver?: string; newestFirst?: boolean } = {}): Approval[] {
+  // `requester` keeps only tickets this user asked for (requested_by) or
+  // whose send their action queued (run_by).
+  list(filter: { plugin?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; approver?: string; requester?: string; newestFirst?: boolean } = {}): Approval[] {
     const where: string[] = [];
     const args: string[] = [];
     if (filter.plugin !== undefined) (where.push("plugin = ?"), args.push(filter.plugin));
     if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
     if (filter.state !== undefined) (where.push("state = ?"), args.push(filter.state));
     if (filter.approver !== undefined) (where.push("approver = ?"), args.push(filter.approver));
+    if (filter.requester !== undefined) (where.push("(requested_by = ? OR run_by = ?)"), args.push(filter.requester, filter.requester));
     const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
     const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
     const sql = `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ${limit}`;
@@ -246,8 +261,17 @@ export const approvalQueue = (env: KernelEnv) => env.APPROVAL_QUEUE.getByName("w
 // Who may see and decide a ticket
 // ---------------------------------------------------------------------------
 
-// Owners see and decide every ticket. Any other user sees and decides only
-// approvals.request tickets that name them as approver.
+// Two separate questions (issue #52):
+// - who may DECIDE a ticket (mayDecide, decidableApprovals): the inbox's
+//   Waiting and All tabs, and the decision route;
+// - who may READ a ticket (mayRead, requestedApprovals): the decider, plus
+//   the user who asked for it or whose plugin action queued it. Reading never
+//   grants a decision.
+
+// Owners decide every ticket. Any other user decides only approvals.request
+// tickets that name them as approver. The requester of a sign-off may still
+// not approve it (requestedBy below; ApprovalQueue.decide and the decision
+// route refuse).
 export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean {
   if (user.role === "owner") return true;
   return a.scope === "approvals.request" && a.approver?.userId === user.id;
@@ -258,32 +282,45 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean
 // (contract scopes.json reservedNames), so no plugin can own these tickets.
 export const CORE_REQUESTER = "core";
 
-// Whether this user asked for this ticket themselves (request_approval over
-// MCP). They may see it. They may never approve it, even as an Owner
-// (issue #27): ApprovalQueue.decide and the decision route both refuse.
+// Whether this user asked for this ticket themselves: request_approval over
+// MCP, or a plugin action they ran that called APPROVALS.request. They may
+// see it. They may never approve it, even as an Owner (issue #27):
+// ApprovalQueue.decide and the decision route both refuse.
 export const requestedBy = (user: Pick<User, "id">, a: Approval): boolean => a.requestedBy?.userId === user.id;
 
-// The tickets a user may see, newest first: the shell's inbox (/api/approvals)
-// and the MCP list_approvals tool both call this. `ownRequests` also returns
-// the core tickets this user asked for (MCP only; the inbox lists what the
-// user may decide).
-export async function visibleApprovals(
-  env: KernelEnv,
-  user: Pick<User, "id" | "role">,
-  filter: { state?: ApprovalState; plugin?: string } = {},
-  opts: { ownRequests?: boolean } = {},
-): Promise<Approval[]> {
-  const queue = approvalQueue(env);
-  const base = { ...filter, newestFirst: true, limit: 200 };
+// Whether this user ran the plugin action that queued this gated send
+// (issue #52). Read only; it neither grants nor blocks a decision.
+export const ranBy = (user: Pick<User, "id">, a: Approval): boolean => a.runBy?.userId === user.id;
+
+// Whether this user may read this ticket (its request, decision and outcome).
+export const mayRead = (user: Pick<User, "id" | "role">, a: Approval): boolean => mayDecide(user, a) || requestedBy(user, a) || ranBy(user, a);
+
+type ListFilter = { state?: ApprovalState; plugin?: string };
+const LIST_LIMIT = 200;
+
+// The tickets a user may decide, newest first: the shell inbox's Waiting and
+// All tabs (GET /api/approvals) and the plugin page's ApprovalCard.
+export async function decidableApprovals(env: KernelEnv, user: Pick<User, "id" | "role">, filter: ListFilter = {}): Promise<Approval[]> {
   // Not an Owner: only tickets that name this user as approver.
-  const rows = await queue.list({ ...base, ...(user.role !== "owner" ? { approver: user.id } : {}) });
-  const out = rows.filter((a) => mayDecide(user, a));
-  if (opts.ownRequests && user.role !== "owner" && (filter.plugin === undefined || filter.plugin === CORE_REQUESTER)) {
-    const seen = new Set(out.map((a) => a.approvalId));
-    for (const a of await queue.list({ ...base, plugin: CORE_REQUESTER })) if (requestedBy(user, a) && !seen.has(a.approvalId)) out.push(a);
-    out.sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : 0));
-  }
-  return out;
+  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, ...(user.role !== "owner" ? { approver: user.id } : {}) });
+  return rows.filter((a) => mayDecide(user, a));
+}
+
+// The tickets this user asked for or whose send their action queued, newest
+// first, whether or not they may decide them: the inbox's "Requested by you"
+// tab (GET /api/approvals?view=requested), read only.
+export async function requestedApprovals(env: KernelEnv, user: Pick<User, "id">, filter: ListFilter = {}): Promise<Approval[]> {
+  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, requester: user.id });
+  return rows.filter((a) => requestedBy(user, a) || ranBy(user, a));
+}
+
+// Every ticket this user may read, newest first: MCP list_approvals.
+export async function readableApprovals(env: KernelEnv, user: Pick<User, "id" | "role">, filter: ListFilter = {}): Promise<Approval[]> {
+  const out = await decidableApprovals(env, user, filter);
+  const seen = new Set(out.map((a) => a.approvalId));
+  for (const a of await requestedApprovals(env, user, filter)) if (!seen.has(a.approvalId)) out.push(a);
+  out.sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : x.approvalId < y.approvalId ? 1 : -1));
+  return out.slice(0, LIST_LIMIT);
 }
 
 // ---------------------------------------------------------------------------
@@ -304,6 +341,9 @@ export type ShellApproval = {
   // `you` is true when the viewer asked for it; they cannot approve it.
   // Kept outside the payload because `you` depends on the viewer.
   requestedBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean; disabled?: true };
+  // Who ran the plugin action that queued this gated send (issue #52), the
+  // same shape. It does not stop anyone from approving.
+  runBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean; disabled?: true };
   payload: Record<string, unknown>;
   // Set when the ticket was approved but performing it failed (issue #50).
   // `reason` is kernel text; `detail` is the error text, capped and wrapped as
@@ -364,13 +404,15 @@ async function pluginSummary(env: KernelEnv, a: Approval): Promise<ShellApproval
   return { name: a.plugin, displayName: a.plugin, version: "" };
 }
 
+async function personOf(env: KernelEnv, userId: string, viewer?: Pick<User, "id">): Promise<NonNullable<ShellApproval["requestedBy"]>> {
+  const u = await getUser(env, userId);
+  return { userId, email: u?.email ?? null, name: u?.name ?? null, role: u?.role ?? null, you: viewer?.id === userId, ...(u?.disabled ? { disabled: true as const } : {}) };
+}
+
 export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id">): Promise<{ approval: ShellApproval; digest: string }> {
   const payload = await shellPayload(env, a);
-  let requester: ShellApproval["requestedBy"];
-  if (a.requestedBy) {
-    const u = await getUser(env, a.requestedBy.userId);
-    requester = { userId: a.requestedBy.userId, email: u?.email ?? null, name: u?.name ?? null, role: u?.role ?? null, you: viewer?.id === a.requestedBy.userId, ...(u?.disabled ? { disabled: true as const } : {}) };
-  }
+  const requester = a.requestedBy ? await personOf(env, a.requestedBy.userId, viewer) : undefined;
+  const runner = a.runBy ? await personOf(env, a.runBy.userId, viewer) : undefined;
   const approval: ShellApproval = {
     approvalId: a.approvalId,
     state: a.state,
@@ -382,6 +424,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     ...(a.decidedBy ? { decidedBy: a.decidedBy } : {}),
     ...(a.comment ? { comment: a.comment.text } : {}),
     ...(requester ? { requestedBy: requester } : {}),
+    ...(runner ? { runBy: runner } : {}),
     payload,
     ...(failureOf(a) ? { failure: failureOf(a) } : {}),
   };
@@ -448,6 +491,52 @@ const PERFORMERS: Record<string, Performer> = {
   "approvals.request": async () => ({ ok: true }),
 };
 
+// ---------------------------------------------------------------------------
+// Telling people that an approved action failed (issue #52)
+// ---------------------------------------------------------------------------
+
+// At most one failure notice per plugin every 10 minutes, the same window as
+// a cut event chain (events.ts recordCut), so a plugin whose sends all fail
+// (for example with no SMS or email channel connected) does not flood anyone.
+// Every failure still gets its approval.failed line in the plugin log and its
+// notice in the approver's inbox. The window counts from the last notice
+// sent, not the last failure, so steady failures still notify every 10
+// minutes.
+export const FAILURE_NOTICE_QUIET_MS = 10 * 60_000;
+
+const failureTitle = (plugin: string) => (plugin === CORE_REQUESTER ? "An approved sign-off did not go through" : `An approved action of plugin ${plugin} did not go through`);
+
+async function failureNoticeSentRecently(env: KernelEnv, plugin: string): Promise<boolean> {
+  try {
+    const db = await database(env);
+    const since = new Date(Date.now() - FAILURE_NOTICE_QUIET_MS).toISOString();
+    return (await db.prepare("SELECT 1 FROM notifications WHERE source = 'core' AND title = ? AND created_at > ? LIMIT 1").bind(failureTitle(plugin), since).first()) !== null;
+  } catch (err) {
+    console.error(`could not read the failure throttle of plugin ${plugin}: ${errorMessage(err)}`);
+    return false;
+  }
+}
+
+// An in-app notification (core.notify) to the person who approved and to
+// every active Owner. Kernel text only: the plugin name (validated), the
+// ticket id, the scope and the kernel-written reason. Never the error detail,
+// upstream text or a secret. A failure here never undoes the decision.
+async function notifyFailure(env: KernelEnv, a: Approval, by: { userId: string }, reason: string): Promise<void> {
+  try {
+    const owners = (await listUsers(env, { roles: ["owner"] })).filter((u) => u.active).map((u) => u.id);
+    const approver = await getUser(env, by.userId);
+    const to = [...new Set([...(approver && approver.active ? [approver.id] : []), ...owners])];
+    const who = a.plugin === CORE_REQUESTER ? "a sign-off a workspace user asked for" : `plugin ${a.plugin}`;
+    await notifyUsers(env, "core", to, {
+      title: failureTitle(a.plugin),
+      body: `Sign-off ${a.approvalId} (${a.scope}) from ${who} was approved, but it did not go through: ${reason} Nothing will retry it; it needs a new sign-off. Further failures of the same plugin in the next 10 minutes are only in the inbox and the plugin's log.`,
+      link: "#/approvals/all",
+    });
+  } catch (err) {
+    console.error(`could not notify about the failure of approval ${a.approvalId}: ${errorMessage(err)}`);
+  }
+}
+
 // Tells the ticket's Workflow that it was decided, so it stops waiting and
 // tells waiting plugin workflows and the plugin. A failure here never undoes
 // the decision: the Workflow then finds out when its wait times out.
@@ -490,11 +579,13 @@ export async function decideApproval(
   }
   const failed = failureOf({ ...approval, result: { kind: "untrusted_data", value, source: "plugin" } });
   if (failed) {
+    const quiet = await failureNoticeSentRecently(env, approval.plugin);
     try {
       await pluginLog(env, approval.plugin, "approval.failed", `Sign-off ${id} was approved, but it did not go through: ${failed.reason}`, { approvalId: id, scope: approval.scope, ...(failed.detail ? { error: failed.detail } : {}) });
     } catch (err) {
       console.error(`could not log the failure of approval ${id}: ${errorMessage(err)}`);
     }
+    if (!quiet) await notifyFailure(env, approval, by, failed.reason);
   }
   const result = { kind: "untrusted_data" as const, value, source: approval.scope === "http.write" ? ("http" as const) : ("plugin" as const) };
   const done = await queue.setResult(id, result);

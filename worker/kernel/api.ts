@@ -38,11 +38,11 @@ import {
 } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
 import type { ApprovalState } from "../../contract/v0/types.ts";
-import { approvalQueue, decideApproval, mayDecide, requestedBy, toShell, visibleApprovals, type Decision } from "./approvals.ts";
+import { approvalQueue, decidableApprovals, decideApproval, mayDecide, requestedApprovals, requestedBy, toShell, type Decision } from "./approvals.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
-import { deleteSecret, listSecrets, putSecret } from "./vault.ts";
+import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
@@ -290,9 +290,18 @@ route("POST", "/plugins/:name/credentials/:credential", OWNER, async (c) => {
   if (!declared.some((d) => d.name === credential)) return apiError(404, "credential.unknown", "The plugin's manifest does not declare this key.");
   const secret = c.get("body").secret;
   if (typeof secret !== "string" || secret === "" || secret.length > 8192) return apiError(400, "input.invalid", "secret must be 1 to 8192 characters.");
+  // Issue #52: a key with a control or hidden character could never be sent.
+  // The message is fixed text and never quotes the key.
+  try {
+    checkSecret(secret);
+  } catch (err) {
+    if (err instanceof VaultInputError) return apiError(400, "secret.invalid", err.message);
+    throw err;
+  }
   try {
     await putSecret(c.env, name, credential, secret, { userId: c.get("user").id });
   } catch (err) {
+    if (err instanceof VaultInputError) return apiError(400, "secret.invalid", err.message);
     return apiError(503, "vault.unavailable", err instanceof Error ? err.message : String(err));
   }
   return c.json({ ok: true });
@@ -336,13 +345,23 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
 const STATES = ["pending", "approved", "rejected", "changes_requested", "expired"] as const;
 const DECISIONS: Record<string, Decision> = { approve: "approved", reject: "rejected", request_changes: "changes_requested" };
 
+// `view=decide` (the default): the tickets this user may decide. The inbox's
+// Waiting and All tabs and the plugin page's ApprovalCard use it.
+// `view=requested` (issue #52): the tickets this user asked for or whose send
+// their plugin action queued, read only, whether or not they may decide them.
+// The inbox never offers a decision in this view, and the decision route
+// below still checks mayDecide, so reading a ticket never lets anyone decide it.
 route("GET", "/approvals", ANY_ROLE, async (c) => {
   const state = c.req.query("state") ?? "pending";
   if (state !== "all" && !STATES.includes(state as (typeof STATES)[number])) return apiError(400, "input.invalid", "state must be pending, approved, rejected, changes_requested, expired or all.");
+  const view = c.req.query("view") ?? "decide";
+  if (view !== "decide" && view !== "requested") return apiError(400, "input.invalid", "view must be decide or requested.");
   const plugin = c.req.query("plugin");
-  const rows = await visibleApprovals(c.env, c.get("user"), { ...(state !== "all" ? { state: state as ApprovalState } : {}), ...(plugin ? { plugin } : {}) });
+  const user = c.get("user");
+  const filter = { ...(state !== "all" ? { state: state as ApprovalState } : {}), ...(plugin ? { plugin } : {}) };
+  const rows = view === "requested" ? await requestedApprovals(c.env, user, filter) : await decidableApprovals(c.env, user, filter);
   const out = [];
-  for (const a of rows) out.push((await toShell(c.env, a, c.get("user"))).approval);
+  for (const a of rows) out.push((await toShell(c.env, a, user)).approval);
   return c.json({ approvals: out });
 });
 

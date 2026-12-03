@@ -17,6 +17,8 @@ const LIMIT_MS = 6000;
 // How long the plugin keeps trying before it gives up: far past the limit,
 // so a slow machine still sees the refusal.
 const TRY_FOR_MS = 30_000;
+// How often the prune test starts a fresh call (each one prunes).
+const POLL_MS = 1000;
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -149,14 +151,24 @@ describe("a call far past its deadline is forgotten, and its stubs are still ref
       .finally(() => {
         settled = true;
       });
-    while (!settled) {
-      await act(p, "call", { o: find });
-      await new Promise((r) => setTimeout(r, 1000));
+    try {
+      while (!settled) {
+        await act(p, "call", { o: find });
+        await new Promise((r) => setTimeout(r, POLL_MS));
+      }
+    } catch (err) {
+      // Let the slow call finish (it gives up by TRY_FOR_MS), so it does not
+      // outlive this test or end as an unhandled rejection.
+      await slow.catch(() => {});
+      throw err;
     }
     const res = await slow;
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const r = res.body.result;
-    assert.ok(r.ms >= LIMIT_MS - 500, `refused after ${r.ms} ms, before the ${LIMIT_MS} ms limit`);
+    // The id is forgotten only after the grace window (two limits), so a
+    // prune inside the window would show here as a refusal before 2 limits.
+    assert.ok(r.ms >= 2 * LIMIT_MS - 500, `refused as ended after ${r.ms} ms, inside the grace window of ${2 * LIMIT_MS} ms`);
+    assert.ok(r.ms < 3 * LIMIT_MS + POLL_MS, `refused as ended only after ${r.ms} ms; a call after ${2 * LIMIT_MS} ms should have pruned it`);
     assert.equal(r.last.ok, false, `its stub still worked: ${JSON.stringify(r)}`);
     assert.match(r.last.error, /that has ended/);
     assert.doesNotMatch(r.last.error, /call time limit/);

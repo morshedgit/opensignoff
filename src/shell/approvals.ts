@@ -22,6 +22,11 @@
 //
 // Approve is offered only when `approvalProblems` finds nothing: every part
 // of the payload has a known shape and was shown in full.
+//
+// The "Requested by you" tab (issue #52) lists, read only, the sign-offs the
+// signed-in user asked for and the sends their plugin actions queued, with
+// their outcome. It never shows a decision form, even for a ticket the user
+// could decide elsewhere; the kernel's decision route checks who may decide.
 import { CORE_EVENTS, SCOPES, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, Decision, KernelClient, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
@@ -33,7 +38,9 @@ import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
 
-export type InboxFilter = "pending" | "all";
+// "pending" and "all" list what the user may decide; "requested" lists what
+// they asked for, read only.
+export type InboxFilter = "pending" | "all" | "requested";
 
 export type InboxOptions = {
   client: KernelClient;
@@ -69,7 +76,7 @@ export class ApprovalInbox {
   async render(filter: InboxFilter = "pending"): Promise<VNode> {
     let approvals: ShellApproval[];
     try {
-      approvals = await this.#opts.client.listApprovals({ state: filter === "pending" ? "pending" : "all" });
+      approvals = await this.#opts.client.listApprovals(filter === "requested" ? { state: "all", view: "requested" } : { state: filter === "pending" ? "pending" : "all" });
     } catch (err) {
       return h("section", { class: "inbox" }, h("h1", {}, "Approvals"), errorBox("Could not load the approval queue.", [errorMessage(err)]));
     }
@@ -89,7 +96,10 @@ export class ApprovalInbox {
       { class: "tabs", "aria-label": "Filter" },
       h("a", { href: "#/approvals", class: filter === "pending" ? "tab active" : "tab", "aria-current": filter === "pending" ? "page" : null }, "Waiting"),
       h("a", { href: "#/approvals/all", class: filter === "all" ? "tab active" : "tab", "aria-current": filter === "all" ? "page" : null }, "All"),
+      h("a", { href: "#/approvals/requested", class: filter === "requested" ? "tab active" : "tab", "aria-current": filter === "requested" ? "page" : null }, "Requested by you"),
     );
+    const readOnly = filter === "requested";
+    const empty = filter === "pending" ? "Nothing is waiting for you." : filter === "requested" ? "You have not asked for any sign-offs, and no action you ran is waiting for one." : "No approvals yet.";
     return h(
       "section",
       { class: "inbox" },
@@ -107,15 +117,16 @@ export class ApprovalInbox {
         ),
       ),
       switcher,
-      approvals.length ? approvals.map((a) => this.#safeCard(a)) : h("p", { class: "muted" }, filter === "pending" ? "Nothing is waiting for you." : "No approvals yet."),
+      readOnly ? h("p", { class: "muted" }, "What you asked for, and the sends your actions asked for, with how they ended. You cannot decide them here.") : null,
+      approvals.length ? approvals.map((a) => this.#safeCard(a, readOnly)) : h("p", { class: "muted" }, empty),
     );
   }
 
   // One malformed approval must not take down the inbox. It is shown as an
   // error with Reject only.
-  #safeCard(a: ShellApproval): VNode {
+  #safeCard(a: ShellApproval, readOnly: boolean): VNode {
     try {
-      return this.#card(a);
+      return this.#card(a, readOnly);
     } catch (err) {
       const id = typeof a?.approvalId === "string" ? a.approvalId : null;
       if (id) this.#noApprove.add(id);
@@ -123,16 +134,18 @@ export class ApprovalInbox {
         "article",
         { class: "card approval", id: id ? `approval-${id}` : null },
         errorBox("This approval cannot be shown, so it cannot be approved here.", [errorMessage(err)]),
-        id && a.state === "pending" ? this.#decisionForm(a, false) : null,
+        id && a.state === "pending" && !readOnly ? this.#decisionForm(a, false) : null,
       );
     }
   }
 
-  #card(a: ShellApproval): VNode {
+  #card(a: ShellApproval, readOnly: boolean): VNode {
     const fmt = (s: string) => formatValue(s, "datetime", this.#opts.format);
     const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
     const hidden = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
     const requester = isObj(a.requestedBy) ? a.requestedBy : null;
+    // Who ran the plugin action that queued a gated send (issue #52).
+    const runner = isObj(a.runBy) && isStr(a.runBy.userId) ? a.runBy : null;
     const failure = failureView(a);
     // Asked for directly by a workspace user (plugin "core", a reserved name),
     // not by a plugin action that a person ran.
@@ -143,7 +156,7 @@ export class ApprovalInbox {
       direct
         ? [h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))]
         : [h("dt", {}, "Plugin"), h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`)],
-      requester && !direct ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(requester))] : null,
+      requester && !direct ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(requester))] : runner ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(runner))] : null,
       h("dt", {}, "Permission used"),
       h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing or updating a plugin)"),
       h("dt", {}, "Requested"),
@@ -160,8 +173,9 @@ export class ApprovalInbox {
       direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
       payloadView(a.payload, direct ? "requester" : "plugin"),
-      a.state === "pending" && problems.length ? errorBox("Approve is not offered because:", problems) : null,
-      a.state === "pending" ? this.#decisionForm(a, problems.length === 0) : null,
+      readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
+      a.state === "pending" && !readOnly && problems.length ? errorBox("Approve is not offered because:", problems) : null,
+      a.state === "pending" && !readOnly ? this.#decisionForm(a, problems.length === 0) : null,
     );
   }
 

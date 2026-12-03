@@ -9,7 +9,7 @@
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import { CONTRACT_VERSION, CORE_EVENTS, migrationFiles, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
-import { approvalQueue, CORE_REQUESTER, mayDecide, requestedBy, visibleApprovals, type Approval } from "./approvals.ts";
+import { approvalQueue, CORE_REQUESTER, mayDecide, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
 import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE } from "./contract-text.ts";
 import * as crm from "./crm.ts";
@@ -110,7 +110,7 @@ function actionView(a: Manifest["actions"][number]) {
 
 // An approval as the AI sees it. The title, the request and the result can
 // all hold text a plugin or a person wrote.
-function approvalView(a: Approval, detail: boolean) {
+function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"]) {
   const req = (a.request ?? {}) as Record<string, unknown>;
   let request: unknown;
   if (detail) {
@@ -130,6 +130,10 @@ function approvalView(a: Approval, detail: boolean) {
     plugin: a.plugin,
     ...(a.scope === "kernel.upgrade" && req.rollback ? { rollback: rollbackView(req.rollback as RollbackInfo & { fromVersion: string }) } : {}),
     ...(a.requestedBy ? { requestedBy: a.requestedBy } : {}),
+    ...(a.runBy ? { runBy: a.runBy } : {}),
+    // Issue #52: set when this user asked for it or their plugin action
+    // queued it. Reading a ticket never grants a decision.
+    ...(requestedBy(viewer, a) || ranBy(viewer, a) ? { youAskedForIt: true } : {}),
     title: untrustedText(a.title, a.plugin === CORE_REQUESTER ? "form" : "plugin"),
     createdAt: a.createdAt,
     expiresAt: a.expiresAt,
@@ -617,14 +621,15 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "list_approvals",
-    description: "Approval tickets this user may see, newest first, with their state: Owners see all; others see the ones they may decide and the ones they asked for. This tool cannot decide anything.",
+    description:
+      "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for, and the sends their plugin actions queued (youAskedForIt, read only). An approved ticket with `failure` did not go through. This tool cannot decide anything.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ state: { enum: ["pending", "approved", "rejected", "changes_requested", "expired", "all"] }, plugin: { type: "string", maxLength: 40 } }),
     handler: async (a, ctx) => {
       const state = (a.state as string | undefined) ?? "pending";
-      const rows = await visibleApprovals(ctx.env, ctx.user, { ...(state !== "all" ? { state: state as Approval["state"] } : {}), ...(a.plugin ? { plugin: a.plugin as string } : {}) }, { ownRequests: true });
-      return { inbox: inboxLink(ctx), approvals: rows.map((x) => approvalView(x, false)) };
+      const rows = await readableApprovals(ctx.env, ctx.user, { ...(state !== "all" ? { state: state as Approval["state"] } : {}), ...(a.plugin ? { plugin: a.plugin as string } : {}) });
+      return { inbox: inboxLink(ctx), approvals: rows.map((x) => approvalView(x, false, ctx.user)) };
     },
   },
   {
@@ -635,8 +640,8 @@ export const MCP_TOOLS: McpTool[] = [
     inputSchema: obj({ approvalId: { type: "string", minLength: 1, maxLength: 100 } }, ["approvalId"]),
     handler: async (a, ctx) => {
       const t = await approvalQueue(ctx.env).get(a.approvalId as string);
-      if (!t || !(mayDecide(ctx.user, t) || requestedBy(ctx.user, t))) throw new ToolError("approval.unknown", "No such approval.");
-      return { inbox: inboxLink(ctx), approval: approvalView(t, true) };
+      if (!t || !mayRead(ctx.user, t)) throw new ToolError("approval.unknown", "No such approval.");
+      return { inbox: inboxLink(ctx), approval: approvalView(t, true, ctx.user) };
     },
   },
   {
