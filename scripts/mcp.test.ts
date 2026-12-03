@@ -576,6 +576,20 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     assert.equal((await k.get(`/test/approvals/${lid}`)).body.state, "pending");
   });
 
+  test("the card shows that the requester has since been disabled (issue #35)", async () => {
+    const u = await A.addUser(owner, "marketer", "soon-disabled@example.test");
+    const c = await connect((await token(owner, u.user.id)).token);
+    const r = await ok(c, "request_approval", ASK({ userId: owner.user.id }, "From someone who leaves"));
+    const find = async () => (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
+    const before = await find();
+    assert.equal(before.requestedBy.disabled, undefined, "an active requester carries no flag");
+    assert.equal((await A.post(`/users/${u.user.id}/disable`, {}, owner)).status, 200);
+    const after = await find();
+    assert.equal(after.requestedBy.disabled, true);
+    assert.equal(after.requestedBy.email, "soon-disabled@example.test");
+    assert.equal(after.state, "pending", "the sign-off itself is untouched: an Owner may still decide it");
+  });
+
   test("a preview's APPROVALS.request reads nothing real: asset and approver ids are checked for shape only", async () => {
     const u = await A.addUser(owner, "marketer", "preview-reader@example.test");
     const c = await connect((await token(owner, u.user.id)).token);

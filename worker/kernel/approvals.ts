@@ -296,7 +296,7 @@ export type ShellApproval = {
   // Who asked for an ad-hoc sign-off (issue #27), from the users table.
   // `you` is true when the viewer asked for it; they cannot approve it.
   // Kept outside the payload because `you` depends on the viewer.
-  requestedBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean };
+  requestedBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean; disabled?: true };
   payload: Record<string, unknown>;
 };
 
@@ -347,7 +347,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
   let requester: ShellApproval["requestedBy"];
   if (a.requestedBy) {
     const u = await getUser(env, a.requestedBy.userId);
-    requester = { userId: a.requestedBy.userId, email: u?.email ?? null, name: u?.name ?? null, role: u?.role ?? null, you: viewer?.id === a.requestedBy.userId };
+    requester = { userId: a.requestedBy.userId, email: u?.email ?? null, name: u?.name ?? null, role: u?.role ?? null, you: viewer?.id === a.requestedBy.userId, ...(u?.disabled ? { disabled: true as const } : {}) };
   }
   const approval: ShellApproval = {
     approvalId: a.approvalId,

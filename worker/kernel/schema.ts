@@ -251,7 +251,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
 const ready = new WeakMap<object, Promise<void>>();
 
 // Exported, with the list as a parameter, for the upgrade tests in
-// scripts/schema.unit.test.ts.
+// scripts/identity.unit.test.ts.
 export async function migrate(db: D1Database, migrations = KERNEL_MIGRATIONS): Promise<void> {
   await db.prepare("CREATE TABLE IF NOT EXISTS _kernel_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)").run();
   const applied = async () => new Set((await db.prepare("SELECT name FROM _kernel_migrations").all<{ name: string }>()).results.map((r) => r.name));
