@@ -74,10 +74,22 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     return Date.now() > deadline ? "overtime" : "running";
   }
 
+  // A call that never settles would keep its entry until the supervisor
+  // restarts (issue #48). Entries well past their deadline are dropped when a
+  // new call starts; a dropped id reads "ended" and its stubs are still
+  // refused, only the reason in the message changes from "run longer than the
+  // limit" to "ended". The grace is the call limit itself, so an entry is
+  // dropped only after it has been "overtime" for that long.
+  #prune(): void {
+    const cutoff = Date.now() - callLimitMs(this.env);
+    for (const [id, deadline] of this.#calls) if (deadline < cutoff) this.#calls.delete(id);
+  }
+
   // Runs `fn` as one call: its id is running from now until `fn` settles,
   // and its stubs work until the call time limit.
   async #call<T>(fn: (call: string) => Promise<T>): Promise<T> {
     const call = crypto.randomUUID();
+    this.#prune();
     this.#calls.set(call, Date.now() + callLimitMs(this.env));
     try {
       return await fn(call);

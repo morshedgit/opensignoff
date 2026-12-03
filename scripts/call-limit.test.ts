@@ -43,7 +43,7 @@ function lingerBundle(name: string): Bundle {
   return bundle({
     name,
     scopes: ["crm.contacts.read"],
-    actions: ["linger", "call"],
+    actions: ["linger", "call", "sleepThenTry"],
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
     worker: `
 async function tryStub(env: any, o: any) {
@@ -67,6 +67,10 @@ export default {
       return { first, last, tries, ms: Date.now() - start };
     },
     call(input: any, ctx: any) { return tryStub(ctx.env, input.o); },
+    async sleepThenTry(input: any, ctx: any) {
+      await pause(input.o.sleepMs);
+      return tryStub(ctx.env, input.o);
+    },
   },
 };
 `,
@@ -114,6 +118,29 @@ describe("a call past the time limit: its stubs are refused while it is still ru
     assert.deepEqual(lines[0].data, { binding: "CRM", method: "findContacts", reason: "overtime" });
     const attention = (await A.get(`/plugins/${p}/log?attention=1`, owner)).body.log as { kind: string }[];
     assert.ok(!attention.some((l) => l.kind === "stub.refused"), "routine, not attention");
+  });
+});
+
+describe("a call far past its deadline is forgotten, and its stubs are still refused", () => {
+  const p = uniqueName("prune");
+
+  before(async () => {
+    await install(lingerBundle(p));
+  });
+
+  test("a later call prunes it, so its id reads as ended instead of overtime", async () => {
+    // Sleeps 2.5 limits without touching a stub, so its deadline is 1.5 limits
+    // old when it wakes; a call started at 2 limits finds it past the grace
+    // (one limit) and drops it from the supervisor's map.
+    const slow = k.post(`/test/plugins/${p}/actions/sleepThenTry`, { input: { o: { ...find, sleepMs: LIMIT_MS * 2.5 } } });
+    await new Promise((r) => setTimeout(r, LIMIT_MS * 2));
+    await act(p, "call", { o: find });
+    const res = await slow;
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const r = res.body.result;
+    assert.equal(r.ok, false, `its stub still worked: ${JSON.stringify(r)}`);
+    assert.match(r.error, /that has ended/);
+    assert.doesNotMatch(r.error, /call time limit/);
   });
 });
 

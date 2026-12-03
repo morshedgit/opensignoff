@@ -114,10 +114,18 @@ export function testOrigin(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_HTTP_ORIG
   return Object.hasOwn(map, host) ? map[host] : null;
 }
 
+// How long one gateway request may take, reading the body included (issue
+// #48). `admit` checks a call's time limit once, when a stub method starts, so
+// a request started just before the limit would otherwise run on with no
+// bound. Working assumption (owner-unconfirmed): a fixed 30 seconds, a tenth
+// of the 5-minute call limit. A request started at the deadline can still run
+// up to this long past it.
+export const GATEWAY_TIMEOUT_MS = 30_000;
+
 // Sends a request. It is prepared (checked and normalized) first; when
 // `expected` is given (a stored http.write request), the prepared request must
 // equal it, so what is sent is exactly what was approved.
-export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest): Promise<GatewayResponse> {
+export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = GATEWAY_TIMEOUT_MS): Promise<GatewayResponse> {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
@@ -135,10 +143,11 @@ export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpCon
     target = `${local}${url.pathname}${url.search}`;
     headers.set("x-test-original-host", host);
   }
-  const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual" });
+  const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
   const out: Record<string, string> = {};
+  const text = await res.text();
   res.headers.forEach((v, k) => {
     if (k !== "set-cookie") out[k] = v;
   });
-  return { status: res.status, headers: out, body: { kind: "untrusted_text", text: await res.text(), source: "http" } };
+  return { status: res.status, headers: out, body: { kind: "untrusted_text", text, source: "http" } };
 }

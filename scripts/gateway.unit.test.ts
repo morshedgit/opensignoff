@@ -44,3 +44,31 @@ test("negative: header values with control characters and header names that are 
     assert.throws(() => prepareRequest("p", http, { ...base, headers: { [name]: "v" } }), /is not allowed/, JSON.stringify(name));
   }
 });
+
+// Issue #48: the gateway fetch has a time limit, the body read included.
+test("gatewayFetch gives up on a server that is too slow, and works on a quick one", async () => {
+  const { createServer } = await import("node:http");
+  const { gatewayFetch, GATEWAY_TIMEOUT_MS } = await import("../worker/kernel/gateway.ts");
+  assert.equal(GATEWAY_TIMEOUT_MS, 30_000);
+  const server = createServer((req, res) => {
+    if (req.url === "/slow") setTimeout(() => res.end("late"), 3000);
+    else if (req.url === "/slow-body") { res.write("part"); setTimeout(() => res.end("late"), 3000); }
+    else res.end("quick");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const env = { SPIKE_ROUTES: "1", TEST_HTTP_ORIGINS: JSON.stringify({ "api.partner.test": `http://127.0.0.1:${port}` }) } as never;
+  const cfg = { allowedHosts: ["api.partner.test"], credentials: [] };
+  try {
+    const ok = await gatewayFetch(env, "p", cfg, { url: "https://api.partner.test/fast", method: "GET" }, undefined, 1000);
+    assert.equal(ok.body.text, "quick");
+    for (const path of ["/slow", "/slow-body"]) {
+      const t = Date.now();
+      await assert.rejects(gatewayFetch(env, "p", cfg, { url: `https://api.partner.test${path}`, method: "GET" }, undefined, 300), path);
+      assert.ok(Date.now() - t < 2000, `${path} was cut off after ${Date.now() - t} ms`);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
