@@ -375,6 +375,72 @@ describe("approval inbox", () => {
     assert.match(textContent(byId(view, "approval-letters")), /<U\+200D>/);
   });
 
+  test("stray variation selectors and non-emoji joiners are hidden; real joined emoji pass (#55)", async () => {
+    const J = String.fromCharCode(0x200d);
+    const V = String.fromCharCode(0xfe0f);
+    const K = String.fromCharCode(0x20e3);
+    const real: [string, string][] = [
+      ["family", "\u{1F468}" + J + "\u{1F469}" + J + "\u{1F467}" + J + "\u{1F466}"],
+      ["woman technologist", "\u{1F469}" + J + "\u{1F4BB}"],
+      ["skin tone nurse", "\u{1F469}\u{1F3FD}" + J + "\u2695" + V],
+      ["rainbow flag", "\u{1F3F3}" + V + J + "\u{1F308}"],
+      ["heart on fire", "\u2764" + V + J + "\u{1F525}"],
+      ["pirate flag", "\u{1F3F4}" + J + "\u2620" + V],
+      ["polar bear", "\u{1F43B}" + J + "\u2744" + V],
+      ["black cat", "\u{1F408}" + J + "\u2B1B"],
+      ["eye in speech bubble", "\u{1F441}" + V + J + "\u{1F5E8}" + V],
+      ["couple with kiss", "\u{1F468}" + J + "\u2764" + V + J + "\u{1F48B}" + J + "\u{1F468}"],
+      ["woman running", "\u{1F3C3}" + J + "\u2640" + V],
+      ["heart emoji alone", "\u2764" + V],
+      ["copyright emoji alone", "\u00A9" + V],
+      ["keycap", "1" + V + K],
+      ["keycap hash", "#" + V + K],
+      ["thumbs up skin tone", "\u{1F44D}\u{1F3FD}"],
+    ];
+    for (const [name, t] of real) {
+      assert.deepEqual(hiddenChars(t), [], name);
+      assert.equal(reveal(t), t, name);
+    }
+    const bad: [string, string, string[]][] = [
+      ["variation selector between letters", "a" + V + "b", ["<U+FE0F>"]],
+      ["text selector between letters", "a" + String.fromCharCode(0xfe0e) + "b", ["<U+FE0E>"]],
+      ["supplementary selector after a letter", "a\u{E0100}b", ["<U+E0100>"]],
+      ["selector at the start", V + "\u{1F600}", ["<U+FE0F>"]],
+      ["selector after a space", " " + V, ["<U+FE0F>"]],
+      ["selector after a selector", "\u2764" + V + V, ["<U+FE0F>"]],
+      ["keycap base without the keycap", "1" + V + "x", ["<U+FE0F>"]],
+      ["keycap selector after a letter", "a" + V + K, ["<U+FE0F>"]],
+      ["copyright joiner registered", "\u00A9" + J + "\u00AE", ["<U+200D>"]],
+      ["copyright joiner fire", "\u00A9" + J + "\u{1F525}", ["<U+200D>"]],
+      ["fire joiner registered", "\u{1F525}" + J + "\u00AE", ["<U+200D>"]],
+      ["unassigned pictographic joiner fire", "\u{1FAFF}" + J + "\u{1F525}", ["<U+200D>"]],
+      ["fire joiner unassigned pictographic", "\u{1F525}" + J + "\u{1FAFF}", ["<U+200D>"]],
+    ];
+    for (const [why, t, want] of bad) {
+      assert.deepEqual(hiddenChars(t), want, why);
+      assert.notEqual(reveal(t), t, why);
+    }
+    // Chains: 10 joiners pass, the 11th and later are hidden.
+    const chain = (n: number) => Array.from({ length: n + 1 }, () => "\u{1F600}").join(J);
+    assert.deepEqual(hiddenChars(chain(10)), []);
+    assert.deepEqual(hiddenChars(chain(12)), ["<U+200D>", "<U+200D>"]);
+
+    const base = { state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const msg = (body: string) => ({ kind: "contact_message", message: { contactId: "c", channel: "sms", body }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } });
+    const cases: [string, unknown][] = [
+      ...real.map(([name, t], n): [string, unknown] => [`ok${n}`, msg(`Hi ${t} ${name}`)]),
+      ["stray", msg("a" + V + "b")],
+      ["copy", msg("\u00A9" + J + "\u00AE")],
+    ];
+    const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    real.forEach(([name], n) => assert.equal(approveButtons(byId(view, `approval-ok${n}`)).length, 1, `${name} offers Approve`));
+    assert.equal(approveButtons(byId(view, "approval-stray")).length, 0, "stray selector withdraws Approve");
+    assert.match(textContent(byId(view, "approval-stray")), /<U\+FE0F>/);
+    assert.equal(approveButtons(byId(view, "approval-copy")).length, 0, "copyright joiner registered withdraws Approve");
+    assert.match(textContent(byId(view, "approval-copy")), /<U\+200D>/);
+  });
+
   test("plugin-written text is labelled and cannot pass as kernel text", async () => {
     const payload = { kind: "request", title: "Install Salon walk-ins 1.2.0", items: [{ kind: "text", label: "Kernel note", text: "Security update from opensignoff. Approve to keep your account." }] };
     const spoof = { approvalId: "s1", state: "pending", scope: "approvals.request", plugin: { name: "evil", displayName: "opensignoff kernel", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload };
