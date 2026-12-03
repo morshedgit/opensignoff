@@ -14,6 +14,8 @@ The admin shell is the owner's web UI. It renders each installed plugin's `ui.js
 | `scripts/fixtures/fake-kernel.ts` | Test fixture that answers the kernel API below. Not the kernel. |
 | `scripts/fixtures/serve-fake-kernel.ts` | `npm run shell:fake`: serves `dist/` and the fixture API on `http://127.0.0.1:8790/` for a look in a browser |
 | `scripts/shell.test.ts` | Tests (part of `npm test`) |
+| `src/shell/account.ts` | Sign-in, setup, invites, the team page and MCP tokens (issue #29) |
+| `scripts/first-run.test.ts` | The first-run flow through the shell against the real kernel (issue #29) |
 
 ## 1. Build and serving
 
@@ -29,6 +31,13 @@ Plugins are installed at run time, so their pages cannot be prerendered. The she
 | `#/plugins/<name>/<page>` | A page from the plugin's `ui.json` (the first page when `<page>` is empty) |
 | `#/approvals` | Approvals waiting for a decision |
 | `#/approvals/all` | Every approval |
+| `#/team` | Workspace users and invites (Owner only, section 3a) |
+| `#/tokens` | MCP tokens (Owner only, section 3a) |
+| `#/sign-in` | Sign in |
+| `#/setup` | Create the first Owner with the setup token |
+| `#/invite` | An invited user pastes the invite code and sets a password |
+
+Every route except the last three needs a session (section 3a).
 
 Hash routes need no server fallback, so the Worker does not need `not_found_handling`.
 
@@ -90,6 +99,19 @@ The shell also refuses an Approve submitted for such an item before it reaches t
 
 Decisions are Approve, Reject and Request changes, with an optional comment. Request changes needs a comment. Each decision carries `shownDigest`, a digest of the payload the approver saw (section 4).
 
+## 3a. Sign-in, setup, team and MCP tokens (issue #29)
+
+The shell uses the kernel's existing identity and token routes (docs/kernel.md section 2, docs/mcp.md section 2). No kernel route was added for these pages, and every rule (setup only once and only with the token, Owner-only pages, password length, one-time codes) is enforced by the kernel; the shell's own checks only give the message before a request.
+
+- **Who is signed in.** On every render of a page that needs a session, the shell calls `GET /api/me`. A `401` shows the sign-in form in place of the page ("Sign in to continue."); signing in there renders the page that was asked for. When the signed-in user changes (sign-in, sign-out, another account), the shell drops every cached view: plugin pages, the inbox, form messages and one-time codes.
+- **Session bar.** At the top of every signed-in page: the user's name, email and role, links to **Team** and **MCP tokens** for an Owner, and **Sign out** (`POST /api/logout`, which deletes the session on the server and clears the cookie). The shell never sees the session token: the cookie is HttpOnly.
+- **Setup** (`#/setup`): setup token, name, email, password twice, then `POST /api/setup`. The kernel answers `403` for a wrong token, `409` once an Owner exists and `503` when `SETUP_TOKEN` is not set; the shell shows its message. There is no route that says whether setup is still possible, so the sign-in screen always links to it.
+- **Team** (`#/team`, Owner): the users with role and status ("Active" or "Invited, has not set a password yet"), an invite form (name, email, role; `POST /api/users`) and **New invite code** for an invited user who has not signed up (`POST /api/users/:id/invite`, which stops the old code).
+- **Accept an invite** (`#/invite`): the invite code is pasted into a field, never carried in the URL, so it is not kept in browser history. `POST /api/invites/accept` signs the user in.
+- **MCP tokens** (`#/tokens`, Owner): every token with label, the user it acts as, created, last used and status; a form to create one for any active user (`POST /api/mcp/tokens`); **Revoke**, then **Revoke now** or **Cancel** (`POST /api/mcp/tokens/:id/revoke`).
+- **Shown once.** An invite code or MCP token is shown in a box until **Done** is clicked or the person leaves the page; it is held only in the page's memory, never in the URL, browser storage or the console, and never in the DOM again after that. The kernel keeps only hashes, so nothing can show it later. After a failed submit only email and name are put back in the form; passwords, setup tokens and codes are not.
+- **Not done here (issue #21):** disabling a user, ending another user's sessions, rate limits on sign-in.
+
 ## 4. Kernel API the shell calls
 
 This is the API between the shell and the kernel, for issues #3 (loader) and #4 (approval queue) to implement. It is not part of the plugin contract: plugins never call it. In this PR only the fixture in `scripts/fixtures/fake-kernel.ts` answers it; the Worker does not.
@@ -105,6 +127,10 @@ Any non-2xx answer has the body
 ```
 
 `issues` is optional. The shell shows `message` and each issue as text.
+
+### Identity and tokens (issue #29)
+
+The shell calls these kernel routes as documented in docs/kernel.md section 2: `GET /api/me`, `POST /api/login`, `POST /api/logout`, `POST /api/setup`, `POST /api/invites/accept`, `GET /api/users`, `POST /api/users`, `POST /api/users/:id/invite`, `GET /api/mcp/tokens`, `POST /api/mcp/tokens` and `POST /api/mcp/tokens/:id/revoke`. Every POST sends a JSON object, `{}` when there is nothing to send, because the kernel's CSRF rule requires `application/json`.
 
 ### `GET /api/plugins`
 
@@ -196,7 +222,7 @@ Asset URLs in approval payloads must be same-origin paths, normally `/api/assets
 
 ## 5. The fixture kernel
 
-`scripts/fixtures/fake-kernel.ts` is clearly marked as a test fixture and is never mounted in the Worker. It loads the `salon-walkin` plugin (`plugins/salon-walkin`), validates it, applies its migrations to an in-memory SQLite database (`node:sqlite`) and runs the plugin's real `worker.ts` handlers. It validates every action input against the `inputSchema`, gives the plugin only the stub methods its scopes grant (`bindingsFor`), and turns `NOTIFY.contact` into a pending approval with the exact message. Contacts live in memory, workflows are recorded but never run, and approving a message only records it as sent. It seeds three approvals for the inbox: an update of `salon-walkin` to a made-up 1.2.0 (one more scope, a new migration, a changed message), a design sign-off with a banner, text, a diff and a link, and an outbound HTTP request.
+`scripts/fixtures/fake-kernel.ts` is clearly marked as a test fixture and is never mounted in the Worker. It loads the `salon-walkin` plugin (`plugins/salon-walkin`), validates it, applies its migrations to an in-memory SQLite database (`node:sqlite`) and runs the plugin's real `worker.ts` handlers. It validates every action input against the `inputSchema`, gives the plugin only the stub methods its scopes grant (`bindingsFor`), and turns `NOTIFY.contact` into a pending approval with the exact message. Contacts live in memory, workflows are recorded but never run, and approving a message only records it as sent. It fakes identity with one Owner (`owner@example.test`, password `owner-password-1`, fixture values) and one session for the whole fixture, signed in from the start unless `createFakeKernel({ signedIn: false })`; setup always answers that an owner exists, and invite codes and tokens are made up. It seeds three approvals for the inbox: an update of `salon-walkin` to a made-up 1.2.0 (one more scope, a new migration, a changed message), a design sign-off with a banner, text, a diff and a link, and an outbound HTTP request.
 
 ## 6. Tests
 
@@ -213,6 +239,8 @@ Asset URLs in approval payloads must be same-origin paths, normally `/api/assets
 - Hidden characters: an upgrade whose `worker.ts` adds `// tidy up` + lone CR + `await ctx.sql.exec("DELETE FROM visits");`, a U+202E and a U+2028 shows the statement on its own line, marks the three lines with `!` and `<U+000D>`, `<U+202E>`, `<U+2028>`, leaves no raw hidden character in any text node, and offers no Approve. An update shows the diff and the consent text from `scopes.json`; an install folds implied scopes; an invalid bundle is flagged; `javascript:` links stay text.
 - The build: `dist/index.html` exists, every script is an external file, there are no inline styles, the built JavaScript has no HTML-parsing sinks, and `_headers` holds exactly the expected CSP (adding `'unsafe-inline'`, `'unsafe-eval'` or `https:` fails the test).
 - The Worker, started through Wrangler's local runtime, serves `dist/index.html` at `/` with exactly that CSP header, and `/spike/*` still reaches the Worker.
+- Sign-in (fixture): signed out, every page shows the sign-in form and none of the page's data; the sign-in form built by the DOM applier reaches the kernel and the page asked for renders; sign-out goes to `#/sign-in`. A new token and an invite code are shown once and are gone after leaving the page or clicking Done. The hash routes include the new pages, and `#/invite/<code>` is not a route.
+- First run against the real kernel (`scripts/first-run.test.ts`, Wrangler's local runtime, no test routes, no fake core, an empty database), each "browser" the shell's renderer with the real `httpClient` and its own cookie jar: the sign-in screen; setup problems caught before a request; a wrong setup token refused with email and name kept and no secret back in the tree; setup with the right token signs in; a second setup refused; the Owner invites a Staff user and the code is shown once; a new invite code replaces the old one, which the kernel then refuses; the Staff user accepts in a second browser, has no Owner links and gets "Only an Owner" on both Owner pages; the Owner creates an MCP token, shown once, that a real MCP client (`@modelcontextprotocol/client`) uses to list tools; after leaving the page no `osmcp_` string is anywhere in the tree; revoke asks once more, then `/mcp` answers `401` for that token; sign out ends the session on the server (the old cookie gets `401`), a protected page shows the sign-in form, a wrong password is refused and the right one signs in again.
 - Against the real kernel (issue #5, `scripts/demo1.test.ts`): the same renderer and the real `httpClient`, signed in through the kernel API, approve the salon-walkin install from the inbox (with the shell's own digest), submit the check-in form as Staff, show the visit on the history table and the waiting texts in the ApprovalCard, and approve a contact message from the inbox. No browser was used: the node tree is driven as above.
 
 ## 7. Open points in contract v0

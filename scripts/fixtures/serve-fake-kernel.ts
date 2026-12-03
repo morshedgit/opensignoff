@@ -37,4 +37,4 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end("not found");
   }
-}).listen(port, "127.0.0.1", () => console.log(`fake kernel and shell: http://127.0.0.1:${port}/`));
+}).listen(port, "127.0.0.1", () => console.log(`fake kernel and shell: http://127.0.0.1:${port}/ (sign in as owner@example.test with owner-password-1)`));

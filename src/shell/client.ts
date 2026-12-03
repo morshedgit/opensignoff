@@ -1,7 +1,6 @@
-// The shell's only way to talk to the kernel. docs/shell.md documents these
-// routes so the kernel (issues #3 and #4) can implement them. In this PR they
-// are served by a test fixture (scripts/fixtures/fake-kernel.ts), not by the
-// Worker.
+// The shell's only way to talk to the kernel. docs/shell.md section 4
+// documents these routes; the kernel serves them (worker/kernel/api.ts) and
+// the test fixture (scripts/fixtures/fake-kernel.ts) answers the same API.
 import type { ApprovalItem, ApprovalState, ContactMessage, HttpSendRequest } from "../../contract/v0/types.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
@@ -70,7 +69,32 @@ export type ShellApproval = {
 export type Decision = "approve" | "reject" | "request_changes";
 export type ApprovalFilter = { readonly state?: ApprovalState | "all"; readonly plugin?: string };
 
+// Identity (docs/kernel.md section 2). Owner, Marketer or Staff.
+export type Role = "owner" | "marketer" | "staff";
+// `active` is false for an invited user who has not set a password yet.
+export type WorkspaceUser = { readonly id: string; readonly email: string; readonly name: string; readonly role: Role; readonly createdAt: string; readonly active: boolean };
+// A one-time code from the kernel: an invite token or an MCP token. Shown
+// once and never stored by the shell.
+export type Invite = { readonly user: WorkspaceUser; readonly inviteToken: string; readonly expiresAt: string };
+export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null };
+export type SetupInput = { readonly token: string; readonly email: string; readonly name: string; readonly password: string };
+
 export interface KernelClient {
+  // The signed-in user. Rejects with status 401 when nobody is signed in.
+  me(): Promise<WorkspaceUser>;
+  // Each of these sets or clears the session cookie (HttpOnly; the shell
+  // never sees the session token).
+  login(email: string, password: string): Promise<WorkspaceUser>;
+  logout(): Promise<void>;
+  setup(input: SetupInput): Promise<WorkspaceUser>;
+  acceptInvite(token: string, password: string): Promise<WorkspaceUser>;
+  // Owner only.
+  listUsers(): Promise<WorkspaceUser[]>;
+  inviteUser(input: { email: string; name: string; role: Role }): Promise<Invite>;
+  reissueInvite(userId: string): Promise<Invite>;
+  listMcpTokens(): Promise<McpTokenInfo[]>;
+  createMcpToken(userId: string, label: string): Promise<{ token: string; info: McpTokenInfo }>;
+  revokeMcpToken(id: string): Promise<void>;
   listPlugins(): Promise<PluginSummary[]>;
   getPluginUi(plugin: string): Promise<PluginUi>;
   // Query and command actions alike. Resolves with the action's result.
@@ -140,6 +164,40 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
 
   return {
     kernelContract: () => kernelContract,
+    async me() {
+      return (await call<{ user: WorkspaceUser }>("GET", "/me")).user;
+    },
+    async login(email, password) {
+      return (await call<{ user: WorkspaceUser }>("POST", "/login", { email, password })).user;
+    },
+    async logout() {
+      // Every POST carries a JSON object (the kernel's CSRF rule).
+      await call("POST", "/logout", {});
+    },
+    async setup(input) {
+      return (await call<{ user: WorkspaceUser }>("POST", "/setup", { token: input.token, email: input.email, name: input.name, password: input.password })).user;
+    },
+    async acceptInvite(token, password) {
+      return (await call<{ user: WorkspaceUser }>("POST", "/invites/accept", { token, password })).user;
+    },
+    async listUsers() {
+      return (await call<{ users: WorkspaceUser[] }>("GET", "/users")).users;
+    },
+    async inviteUser(input) {
+      return call<Invite>("POST", "/users", { email: input.email, name: input.name, role: input.role });
+    },
+    async reissueInvite(userId) {
+      return call<Invite>("POST", `/users/${seg(userId)}/invite`, {});
+    },
+    async listMcpTokens() {
+      return (await call<{ tokens: McpTokenInfo[] }>("GET", "/mcp/tokens")).tokens;
+    },
+    async createMcpToken(userId, label) {
+      return call<{ token: string; info: McpTokenInfo }>("POST", "/mcp/tokens", { userId, label });
+    },
+    async revokeMcpToken(id) {
+      await call("POST", `/mcp/tokens/${seg(id)}/revoke`, {});
+    },
     async listPlugins() {
       return (await call<{ plugins: PluginSummary[] }>("GET", "/plugins")).plugins;
     },

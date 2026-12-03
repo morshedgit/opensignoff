@@ -36,6 +36,12 @@ async function render(): Promise<void> {
   }
 }
 
-const shell = new Shell(httpClient("/api"), () => void render());
+const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
+  origin: location.origin,
+  navigate: (hash) => {
+    if (location.hash === hash) void render();
+    else location.hash = hash;
+  },
+});
 window.addEventListener("hashchange", () => void render());
 void render();

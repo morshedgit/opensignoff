@@ -100,3 +100,9 @@ details > summary { cursor: pointer; }
 .headers { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 0.75rem; margin: 0; }
 .headers dd { margin: 0; }
 pre.diff .flag { outline: 2px solid var(--bad); }
+.session { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: flex-end; margin: 0 0 1rem; font-size: 0.95rem; }
+.session .notice { flex-basis: 100%; }
+.account .form { max-width: 28rem; }
+.one-time { border-color: var(--warn); }
+pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; font-size: 1rem; }
+.confirm { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }

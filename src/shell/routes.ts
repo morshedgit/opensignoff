@@ -5,7 +5,17 @@
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/approvals                 approvals waiting for a decision
 //   #/approvals/all             every approval
-import type { KernelClient } from "./client.ts";
+//   #/team                      workspace users and invites (Owner)
+//   #/tokens                    MCP tokens (Owner)
+//   #/sign-in                   sign in
+//   #/setup                     create the first Owner with the setup token
+//   #/invite                    an invited user sets a password
+//
+// Every route but the last three needs a session: the shell asks the kernel
+// who is signed in (GET /api/me) on each render and shows the sign-in form in
+// place of the page when nobody is.
+import { KernelApiError, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { AccountViews } from "./account.ts";
 import { ApprovalInbox } from "./approvals.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
@@ -16,7 +26,14 @@ export type Route =
   | { kind: "home" }
   | { kind: "plugin"; plugin: string; page?: string }
   | { kind: "approvals"; filter: "pending" | "all" }
+  | { kind: "team" }
+  | { kind: "tokens" }
+  | { kind: "sign-in" }
+  | { kind: "setup" }
+  | { kind: "invite" }
   | { kind: "not-found"; hash: string };
+
+const SIMPLE = ["team", "tokens", "sign-in", "setup", "invite"] as const;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -30,6 +47,7 @@ export function parseHash(hash: string): Route {
   } catch {
     return { kind: "not-found", hash };
   }
+  if (parts.length === 1 && (SIMPLE as readonly string[]).includes(parts[0])) return { kind: parts[0] as (typeof SIMPLE)[number] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "plugins" && NAME.test(parts[1] ?? "") && parts.length <= 3) {
@@ -39,25 +57,92 @@ export function parseHash(hash: string): Route {
   return { kind: "not-found", hash };
 }
 
+export type ShellOptions = {
+  // Opens a route (sets location.hash in the browser). Without it the shell
+  // only re-renders.
+  navigate?: (hash: string) => void;
+  // location.origin, for the addresses shown with an invite code or an MCP
+  // token.
+  origin?: string;
+};
+
 // Keeps per-view state (form messages, table pages) between re-renders of
-// the same route, and starts fresh when the route changes plugin.
+// the same route, and starts fresh when the route changes plugin or the
+// signed-in user changes.
 export class Shell {
   readonly #client: KernelClient;
   readonly #rerender: () => void;
   readonly #format?: FormatOptions;
+  readonly #navigate: (hash: string) => void;
+  readonly #account: AccountViews;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
+  #userId: string | null = null;
 
-  constructor(client: KernelClient, rerender: () => void, format?: FormatOptions) {
+  constructor(client: KernelClient, rerender: () => void, format?: FormatOptions, opts: ShellOptions = {}) {
     this.#client = client;
     this.#rerender = rerender;
     this.#format = format;
+    this.#navigate = opts.navigate ?? (() => rerender());
+    this.#account = new AccountViews({
+      client,
+      onChange: rerender,
+      format,
+      origin: opts.origin,
+      onSignedIn: (user, go) => {
+        this.#forget(user.id);
+        if (go) this.#navigate(go);
+        else rerender();
+      },
+      onSignedOut: () => {
+        this.#forget(null);
+        this.#navigate("#/sign-in");
+      },
+    });
+  }
+
+  // Drops every cached view when the signed-in user changes, so the next
+  // user never sees the last one's pages, messages or one-time codes.
+  #forget(userId: string | null): void {
+    if (userId === this.#userId) return;
+    this.#userId = userId;
+    this.#view = null;
+    this.#inbox = null;
+    this.#account.reset();
   }
 
   async render(route: Route): Promise<VNode> {
+    this.#account.leave(route.kind);
     switch (route.kind) {
+      case "sign-in":
+        return this.#account.signIn(undefined, "#/");
+      case "setup":
+        return this.#account.setup();
+      case "invite":
+        return this.#account.acceptInvite();
+    }
+    let me: WorkspaceUser;
+    try {
+      me = await this.#client.me();
+    } catch (err) {
+      if (err instanceof KernelApiError && err.status === 401) {
+        this.#forget(null);
+        return this.#account.signIn("Sign in to continue.");
+      }
+      return h("section", {}, h("h1", {}, "opensignoff"), errorBox("Could not reach the kernel API.", [errorMessage(err)]));
+    }
+    this.#forget(me.id);
+    return h("div", {}, this.#account.sessionBar(me), await this.#page(route, me));
+  }
+
+  async #page(route: Exclude<Route, { kind: "sign-in" | "setup" | "invite" }>, me: WorkspaceUser): Promise<VNode> {
+    switch (route.kind) {
+      case "team":
+        return this.#account.team(me);
+      case "tokens":
+        return this.#account.tokens(me);
       case "home":
-        return this.#home();
+        return this.#home(me);
       case "plugin":
         return this.#plugin(route.plugin, route.page);
       case "approvals":
@@ -85,7 +170,7 @@ export class Shell {
     }
   }
 
-  async #home(): Promise<VNode> {
+  async #home(me: WorkspaceUser): Promise<VNode> {
     let plugins;
     try {
       plugins = await this.#client.listPlugins();
@@ -100,6 +185,9 @@ export class Shell {
         ? h("ul", { class: "plugin-list" }, plugins.map((p) => h("li", { class: "card" }, h("a", { href: pageHref(p.name, "") }, p.displayName), " ", h("small", { class: "muted" }, `${p.name} ${p.version}`))))
         : h("p", { class: "muted" }, "No plugins are installed."),
       h("p", {}, h("a", { href: "#/approvals" }, "Open the approval inbox")),
+      me.role === "owner"
+        ? h("p", { class: "muted" }, "Owner: invite people on the ", h("a", { href: "#/team" }, "Team"), " page, and connect your AI client with a token from ", h("a", { href: "#/tokens" }, "MCP tokens"), ".")
+        : null,
     );
   }
 }

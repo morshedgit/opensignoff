@@ -58,9 +58,9 @@ At deploy time, also a Worker secret named like a test-only switch, and a missin
 
 ## 5. First deploy: the owner's commands
 
-Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the repo root. Windows PowerShell 5.1 breaks the single-quoted JSON arguments used below. Steps 1, 2 and 4 can ask questions (login, the workers.dev subdomain). If a question does not appear in Git Bash's own window (mintty), Wrangler may have taken a default answer without asking; run that command again from Windows Terminal with a Git Bash tab.
+Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the repo root. Windows PowerShell 5.1 breaks the quoting and pipes used below (step 3) and the single-quoted JSON arguments in section 6. Steps 1, 2 and 4 can ask questions (login, the workers.dev subdomain). If a question does not appear in Git Bash's own window (mintty), Wrangler may have taken a default answer without asking; run that command again from Windows Terminal with a Git Bash tab.
 
-No password, setup token or MCP token is ever typed into a command line, so none ends up in the shell history: each is read with `read -rs` (nothing echoed) into a variable, sent on standard input, and unset.
+No password, setup token or MCP token is ever typed into a command line, so none ends up in the shell history. The setup token is generated and piped straight into Wrangler (step 3); passwords, the setup token and MCP tokens are entered in the shell's own pages (steps 6 to 8, issue #29); the MCP token for Claude Code is read with `read -rs` (nothing echoed) and unset (step 9).
 
 1. Install and log in. The login opens a browser; nothing is written to the repo.
 
@@ -107,51 +107,19 @@ No password, setup token or MCP token is ever typed into a command line, so none
    B=https://opensignoff.<your-subdomain>.workers.dev
    ```
 
-5. Open the shell and check the deploy.
+5. Open the shell: open `$B/` in a browser. It shows the sign-in screen. (The manager's header and 404 checks for this deploy are in section 6.)
 
-   ```sh
-   curl -s -D - -o /dev/null $B/api/plugins | grep -i x-opensignoff-contract   # same value as contract/digest.ts
-   curl -s -o /dev/null -w "%{http_code}\n" -X POST $B/spike/compile          # 404: test routes are off
-   curl -s -o /dev/null -w "%{http_code}\n" $B/test/plugins                    # 404
-   ```
+6. Create the first Owner. On the sign-in screen click **Set up the workspace** (or open `$B/#/setup`). Paste the `SETUP_TOKEN` from step 3, enter your name and email, choose a password of 12 or more characters, type it again and click **Create the Owner**. You are signed in as the Owner.
 
-   Then open `$B/` in a browser: the shell loads.
+   This works only while the workspace has no users. A second try says the workspace already has an owner. The session cookie is `__Host-`, `Secure`, `SameSite=Strict`; **Sign out** is at the top right of every page.
 
-6. Create the first Owner with the setup token. This works only while the workspace has no users. Use a password of 12 or more characters. The session cookie goes to a temporary file outside the repo (`$J`), removed at the end of step 7.
+7. Invite a second person. Demo 2 needs one, because whoever asks for a sign-off can never approve it. Open **Team**, fill in **Invite someone** (name, email, role) and click **Create invite code**. The page shows the address to open (`$B/#/invite`) and a one-time invite code. Send both to the person privately, for example through a password manager, then click **Done, hide the code**. The code is not shown again. It works once and for 72 hours; if it is lost or expires, click **New invite code** on their row (the old code stops working).
 
-   ```sh
-   J=$(mktemp)
-   read -rp "Owner email: " OS_EMAIL
-   read -rsp "SETUP_TOKEN: " OS_TOKEN; echo
-   read -rsp "New Owner password (12+ characters): " OS_PASSWORD; echo
-   T="$OS_TOKEN" E="$OS_EMAIL" P="$OS_PASSWORD" node -e 'const v = process.env; process.stdout.write(JSON.stringify({ token: v.T, email: v.E, name: "Owner", password: v.P }))'      | curl -s -c "$J" -H 'content-type: application/json' -H "origin: $B" --data-binary @- $B/api/setup; echo
-   unset OS_TOKEN OS_PASSWORD
-   ```
+   The person opens `$B/#/invite`, pastes the code, chooses a password and is signed in.
 
-   The answer holds `user.id`.
+8. Create an MCP token for the user Claude should act as (yourself, the Owner, here). Open **MCP tokens**, choose the user under **Acts as**, enter a label such as `Claude` and click **Create token**. The token is shown once: copy it to your password manager, then click **Done, hide the token**. The page also shows the server URL, `$B/mcp`. To stop access later, click **Revoke** on the token's row, then **Revoke now**.
 
-   **The shell has no sign-in screen yet.** To sign in the browser, open `$B/`, open the developer console (F12) and paste the snippet below. It contains no secret: it adds a small email and password form to the top of the page, and you type into that form, not into the console.
-
-   ```js
-   { const f = document.createElement("form"), e = document.createElement("input"), p = document.createElement("input"), b = document.createElement("button");
-     e.type = "email"; e.placeholder = "Email"; p.type = "password"; p.placeholder = "Password"; b.textContent = "Sign in";
-     f.append(e, p, b); document.body.prepend(f);
-     f.addEventListener("submit", async (ev) => { ev.preventDefault();
-       const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: e.value, password: p.value }) });
-       p.value = ""; if (r.ok) location.reload(); else alert(`Sign-in failed (${r.status})`); }); }
-   ```
-
-   The page reloads signed in. The session cookie is `__Host-`, `Secure`, `SameSite=Strict`.
-
-7. Create an MCP token for the user Claude should act as (the Owner here), with the session from step 6. The token is printed once: copy it to your password manager. Then remove the cookie file.
-
-   ```sh
-   read -rp "User id (user.id from step 6): " OS_USER
-   U="$OS_USER" node -e 'process.stdout.write(JSON.stringify({ userId: process.env.U, label: "Claude" }))'      | curl -s -b "$J" -H 'content-type: application/json' -H "origin: $B" --data-binary @- $B/api/mcp/tokens; echo
-   rm -f "$J"; unset J OS_USER OS_EMAIL
-   ```
-
-8. Connect Claude (docs/mcp.md section 6).
+9. Connect Claude (docs/mcp.md section 6).
 
    - Claude Code (the token is read without echo, so it is not in the history):
 
@@ -170,6 +138,14 @@ Later deploys: `npm run deploy -- --workers-dev` again. Secrets stay; the databa
 ## 6. Post-deploy checks (manager, with the owner's login)
 
 Run from the repo root in Git Bash after step 4. Record the results in the files named.
+
+**The deploy itself.** `$B` is the URL from step 4.
+
+```sh
+curl -s -D - -o /dev/null $B/api/plugins | grep -i x-opensignoff-contract   # same value as contract/digest.ts
+curl -s -o /dev/null -w "%{http_code}\n" -X POST $B/spike/compile          # 404: test routes are off
+curl -s -o /dev/null -w "%{http_code}\n" $B/test/plugins                    # 404
+```
 
 **Workflow timeout shape (issue #10).** The spike's `approval-workflow` is deployed with the kernel. Its `isWaitTimeout` (and the kernel's, `worker/kernel/time.ts`) accepts the local shape; a deployed shape it does not match shows as `errored`, not a false pass.
 
@@ -226,3 +202,4 @@ Not verified, because nothing was deployed and no Cloudflare login was used:
 - D1 resolution by name on a real account, and whether an interactive deploy writes an id into `wrangler.deploy.json`.
 - `wrangler secret put` creating the placeholder Worker.
 - Every step from 5 on, the claude.ai connector, and the post-deploy checks in section 6.
+- The shell's setup, sign-in, team, invite and token pages (steps 5 to 8, issue #29) in a real browser. `scripts/first-run.test.ts` runs that whole flow through the shell's renderer and HTTP client against the kernel in Wrangler's local runtime, without a browser.
