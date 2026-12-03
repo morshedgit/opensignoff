@@ -61,8 +61,12 @@ export type ShellApproval = {
   readonly decidedAt?: string;
   readonly decidedBy?: { readonly userId: string };
   readonly comment?: string;
-  // Set for a sign-off a workspace user asked for (plugin "core").
+  // Who asked for the sign-off: a workspace user over MCP (plugin "core"), or
+  // the person whose plugin action called APPROVALS.request. They cannot approve it.
   readonly requestedBy?: Requester;
+  // Who ran the plugin action that queued this gated send (issue #52). Shown
+  // as "Action run by"; it does not block anyone from approving.
+  readonly runBy?: Requester;
   readonly payload: ApprovalPayload;
   // An approved ticket whose action then failed (issue #50). `reason` is kernel
   // text; `detail` is quoted data.
@@ -70,7 +74,10 @@ export type ShellApproval = {
 };
 
 export type Decision = "approve" | "reject" | "request_changes";
-export type ApprovalFilter = { readonly state?: ApprovalState | "all"; readonly plugin?: string };
+// `view`: "decide" (default) lists what the user may decide; "requested"
+// lists, read only, what they asked for or what their plugin action queued
+// (issue #52).
+export type ApprovalFilter = { readonly state?: ApprovalState | "all"; readonly plugin?: string; readonly view?: "decide" | "requested" };
 
 // Identity (docs/kernel.md section 2). Owner, Marketer or Staff.
 export type Role = "owner" | "marketer" | "staff";
@@ -233,6 +240,7 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       const q = new URLSearchParams();
       if (filter.state) q.set("state", filter.state);
       if (filter.plugin) q.set("plugin", filter.plugin);
+      if (filter.view && filter.view !== "decide") q.set("view", filter.view);
       const qs = q.toString();
       return (await call<{ approvals: ShellApproval[] }>("GET", `/approvals${qs ? "?" + qs : ""}`)).approvals;
     },

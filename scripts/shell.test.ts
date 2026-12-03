@@ -435,6 +435,42 @@ describe("approval inbox", () => {
     assert.doesNotMatch(planCard, /partner said no/, "the detail stays in the inbox");
   });
 
+  test("the Requested by you tab lists what the user's actions asked for, read only, with the outcome (issue #52)", async () => {
+    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Your refill is due." }, recipient: { contactId: "c1", name: "Walk-in", email: null, phone: "5550001234" } };
+    const runBy = { userId: "staff-1", email: "staff@example.test", name: "Staff", role: "staff", you: true };
+    const plugin = { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" };
+    const waiting = { approvalId: "q1", state: "pending", scope: "notify.contact", plugin, createdAt: "2026-12-02T10:00:00Z", payload, runBy };
+    const failed = { ...waiting, approvalId: "q2", state: "approved", decidedAt: "2026-12-02T10:01:00Z", failure: { reason: "No text message (SMS) channel is connected yet, so nothing was sent." } };
+    const asked: unknown[] = [];
+    const client = {
+      listApprovals: async (f?: unknown) => (asked.push(f), [waiting, failed]),
+      decide: async () => assert.fail("nothing can be decided from this tab"),
+      kernelContract: () => CONTRACT_DIGEST,
+    } as unknown as KernelClient;
+    const page = await new ApprovalInbox({ client, onChange() {} }).render("requested");
+    assert.deepEqual(asked, [{ state: "all", view: "requested" }]);
+    assert.equal(byTag(page, "form").length, 0, "no decision form at all, not even Reject or Request changes on a pending ticket");
+    assert.equal(byTag(page, "button").length, 0);
+    const tab = byTag(page, "a").find((a) => a.attrs.href === "#/approvals/requested");
+    assert.ok(tab && tab.attrs["aria-current"] === "page", "the tab is shown and current");
+    const one = textContent(byId(page, "approval-q1"));
+    assert.match(one, /Waiting for a decision\. You can follow it here, but not decide it\./);
+    assert.match(one, /Action run by\s*Staff, staff@example\.test \(staff\), that is you/);
+    assert.doesNotMatch(one, /Approve is not offered/);
+    const two = textContent(byId(page, "approval-q2"));
+    assert.match(two, /Approved, but it failed/);
+    assert.match(two, /No text message \(SMS\) channel is connected yet/);
+    assert.deepEqual(parseHash("#/approvals/requested"), { kind: "approvals", filter: "requested" });
+  });
+
+  test("a send whose action someone ran still offers Approve to the Owner who sees it (runBy is not requestedBy, issue #52)", async () => {
+    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" } };
+    const client = { listApprovals: async () => [{ approvalId: "q3", state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "o1", email: "owner@example.test", name: "Owner", role: "owner", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q3");
+    assert.ok(byTag(card, "button").some((b) => b.attrs.value === "approve"), "Approve is offered");
+    assert.match(textContent(card), /Action run by\s*Owner, owner@example\.test \(owner\), that is you/);
+  });
+
   test("a sign-off a workspace user asked for names them in the heading; the requester is not offered Approve (issue #27)", async () => {
     const payload = { kind: "request", title: "Holiday designs", items: [{ kind: "text", label: "Copy", text: "Sale" }] };
     const base = { state: "pending", scope: "approvals.request", plugin: { name: "core", displayName: "core", version: "" }, createdAt: "2026-12-02T10:00:00Z", payload };

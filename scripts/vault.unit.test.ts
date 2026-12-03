@@ -3,7 +3,7 @@
 // module on real D1 through the API and the gateway.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { putSecret, readSecret } from "../worker/kernel/vault.ts";
+import { putSecret, readSecret, VaultInputError } from "../worker/kernel/vault.ts";
 import { fakeD1 } from "./fake-d1.ts";
 
 const KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString("base64");
@@ -24,6 +24,22 @@ describe("vault", () => {
     assert.equal(rows.length, 1);
     assert.doesNotMatch(JSON.stringify(rows), /sk_live/);
     assert.equal(await readSecret(env, "plug", "missing"), null);
+  });
+
+  test("negative: a secret with a control or hidden character is refused before anything is stored (issue #52)", async () => {
+    const env = envWith(KEY);
+    for (const ch of ["\n", "\r", "\u0000", "\t", "\u007f", "\u0085", "\u2028", "\u2029", "\u202e", "\u2066", "\u200b", "\ufeff", "\u00ad"]) {
+      await assert.rejects(putSecret(env, "plug", "api-key", `${SECRET}${ch}x`, by), (err: unknown) => {
+        assert.ok(err instanceof VaultInputError, String(err));
+        assert.ok(!(err as Error).message.includes(SECRET), "the message quotes the secret");
+        return true;
+      }, `U+${ch.codePointAt(0)!.toString(16).padStart(4, "0")} was accepted`);
+    }
+    // Refused before the database was even opened.
+    assert.equal(env.DB.raw.prepare("SELECT name FROM sqlite_master WHERE name = 'vault'").all().length, 0);
+    // Ordinary key characters still pass.
+    await putSecret(env, "plug", "api-key", "sk_live-AZaz09._~+/=", by);
+    assert.equal(await readSecret(env, "plug", "api-key"), "sk_live-AZaz09._~+/=");
   });
 
   test("each write uses a fresh IV", async () => {

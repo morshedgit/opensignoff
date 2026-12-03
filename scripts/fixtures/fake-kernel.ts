@@ -315,6 +315,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     if (request.method === "GET" && path === "/api/approvals") {
       const state = url.searchParams.get("state") ?? "pending";
       const plugin = url.searchParams.get("plugin");
+      // The fake Owner asked for nothing and ran no plugin action that queued a send.
+      if (url.searchParams.get("view") === "requested") return json(200, { approvals: [] });
       const list = approvals.filter((a) => (state === "all" || a.state === state) && (!plugin || a.plugin.name === plugin));
       return json(200, { approvals: [...list].reverse() as never });
     }

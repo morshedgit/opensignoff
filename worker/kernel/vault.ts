@@ -32,8 +32,29 @@ async function vaultKey(env: Pick<KernelEnv, "VAULT_KEY">): Promise<CryptoKey> {
 // label still decrypt after KEY_VERSION changes for a key rotation.
 const aad = (plugin: string, name: string, version: number) => enc.encode(`opensignoff-vault-v${version}\n${plugin}\n${name}`);
 
+// A secret the vault refuses to store. The message is fixed text: it never
+// quotes the secret, a character of it or a position in it.
+export class VaultInputError extends Error {}
+
+// Control and format characters: C0 controls (NUL, tab, LF, CR and the rest),
+// DEL, C1 controls (all Cc), format characters such as bidi controls and
+// zero-width characters (Cf), and the line and paragraph separators U+2028
+// and U+2029 (Zl, Zp, not covered by Cc or Cf). A secret travels as an HTTP
+// header value, where these cannot be sent (workerd answers "Invalid header
+// value"), and some of them hide what was pasted. Issue #52.
+const HIDDEN_IN_SECRET = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
+export const SECRET_HIDDEN_CHARS_MESSAGE =
+  "This key contains a line break, tab or other hidden character, so it could never be sent. Copy the key again without spaces or line breaks around it and paste it again.";
+
+// The checks a secret must pass before it is stored. Throws VaultInputError.
+export function checkSecret(secret: unknown): asserts secret is string {
+  if (typeof secret !== "string" || secret === "" || secret.length > 8192) throw new VaultInputError("A key must be 1 to 8192 characters.");
+  if (HIDDEN_IN_SECRET.test(secret)) throw new VaultInputError(SECRET_HIDDEN_CHARS_MESSAGE);
+}
+
 export async function putSecret(env: KernelEnv, plugin: string, name: string, secret: string, by: { userId: string }): Promise<void> {
-  if (typeof secret !== "string" || secret === "" || secret.length > 8192) throw new Error("a secret must be 1 to 8192 characters");
+  checkSecret(secret);
   const key = await vaultKey(env);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(plugin, name, KEY_VERSION) }, key, enc.encode(secret)));
