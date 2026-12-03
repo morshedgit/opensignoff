@@ -355,6 +355,7 @@ describe("approval inbox", () => {
         // A plugin action that someone ran asked for it: still the plugin's ticket.
         { ...base, approvalId: "r-action", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, requestedBy: { ...requester, you: true } },
       ],
+      kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
     const other = byId(view, "approval-r-other");
@@ -390,6 +391,7 @@ describe("approval inbox", () => {
         { ...base, approvalId: "rb-bad", payload: { kind: "plugin_upgrade", installed, next, rollback: { restoredVersion: "1.1.0" } } },
         { ...base, approvalId: "up", payload: { kind: "plugin_upgrade", installed: readExampleBundle("salon-walkin"), next: installed } },
       ],
+      kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
     const rb = byId(view, "approval-rb");
