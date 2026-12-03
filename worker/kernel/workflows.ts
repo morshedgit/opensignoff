@@ -20,7 +20,7 @@ import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
 import { approvalQueue, CORE_REQUESTER, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
-import { loadEvent, pluginLog, pluginText, recordCut, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
+import { loadEvent, pluginLog, pluginText, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { getUser, listUsers } from "./identity.ts";
 import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
@@ -272,11 +272,12 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
     const ev = JSON.parse(text) as StoredEvent | null;
     if (!ev) return { delivered: [], failed: [] };
     // No echo: plugins whose handlers are already on the chain are left out,
-    // and that is written to their log.
+    // and that is written to their log as a routine line, with no
+    // notification (issue #23).
     const subs = await step.do("find subscribers", async () => {
       const all = await subscribersOf(this.env, ev.event.type);
       const echo = all.filter((n) => ev.chain.includes(n));
-      for (const n of echo) await recordCut(this.env, n, `The event ${ev.event.type} was not delivered back to plugin ${n}, whose own handler caused it.`, { eventId: ev.event.eventId, rootId: ev.rootId, chain: ev.chain });
+      for (const n of echo) await recordEcho(this.env, n, { type: ev.event.type, eventId: ev.event.eventId, rootId: ev.rootId, chain: ev.chain });
       return all.filter((n) => !ev.chain.includes(n));
     });
     const delivered: string[] = [];

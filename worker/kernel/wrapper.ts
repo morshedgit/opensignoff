@@ -22,13 +22,14 @@ export type PluginShape = {
 export type FacetApi = {
   osMigrate(statements: string[]): Promise<void>;
   osTables(): Promise<string[]>;
-  // `env`, when given, replaces the static env for this one call: the kernel
-  // passes stubs that carry the call's causation chain (events.ts).
-  osAction(name: string, input: unknown, meta: ActionMeta, env?: Record<string, unknown>): Promise<unknown>;
-  osEvent(type: string, event: unknown, meta: ActionMeta, env?: Record<string, unknown>): Promise<void>;
-  osCron(name: string, meta: ActionMeta): Promise<void>;
+  // `env` is the call's own stubs, minted for this one call (issue #23): they
+  // carry the call's causation chain (events.ts) and are refused once the
+  // call has ended. The Dynamic Worker's own env is empty.
+  osAction(name: string, input: unknown, meta: ActionMeta, env: Record<string, unknown>): Promise<unknown>;
+  osEvent(type: string, event: unknown, meta: ActionMeta, env: Record<string, unknown>): Promise<void>;
+  osCron(name: string, meta: ActionMeta, env: Record<string, unknown>): Promise<void>;
   // false when the plugin has no approvalDecided handler.
-  osApprovalDecided(status: unknown, meta: ActionMeta): Promise<boolean>;
+  osApprovalDecided(status: unknown, meta: ActionMeta, env: Record<string, unknown>): Promise<boolean>;
 };
 
 export type ActionMeta = {
@@ -74,7 +75,7 @@ export class ${FACET_CLASS} extends DurableObject {
   osContext(meta, env) {
     const sql = this.ctx.storage.sql;
     return Object.freeze({
-      env: env ?? this.env,
+      env: env ?? {},
       sql: Object.freeze({ exec: (query, ...bindings) => sql.exec(query, ...bindings) }),
       plugin: Object.freeze({ ...meta.plugin }),
       origin: meta.origin,
@@ -94,15 +95,15 @@ export class ${FACET_CLASS} extends DurableObject {
     await events[type](event, this.osContext(meta, env));
   }
 
-  async osCron(name, meta) {
+  async osCron(name, meta, env) {
     const crons = plugin.crons ?? {};
     if (!Object.hasOwn(crons, name) || typeof crons[name] !== "function") throw new Error("no handler for cron " + name);
-    await crons[name](this.osContext(meta));
+    await crons[name](this.osContext(meta, env));
   }
 
-  async osApprovalDecided(status, meta) {
+  async osApprovalDecided(status, meta, env) {
     if (typeof plugin.approvalDecided !== "function") return false;
-    await plugin.approvalDecided(status, this.osContext(meta));
+    await plugin.approvalDecided(status, this.osContext(meta, env));
     return true;
   }
 }

@@ -8,17 +8,25 @@
 //
 // Loops. A handler can emit, or write to the CRM (which emits a core event),
 // so a plugin can trigger itself or two plugins can trigger each other. The
-// kernel carries a causation chain (`Cause`) on every stub it hands to a
-// handler, and to every workflow step started from one, and applies three
-// rules (docs/kernel.md section 12):
+// kernel carries a causation chain (`Cause`) on the stubs it mints for each
+// handler call, and for every workflow step started from one, and applies
+// three rules (docs/kernel.md section 12):
 //   1. hop limit: an event MAX_HOPS or more handler hops from the first
 //      event of its chain is not delivered;
 //   2. no echo: an event is never delivered to a plugin whose handler is
 //      already on its chain;
 //   3. rate limit: a plugin may cause at most EMIT_LIMIT_PER_MINUTE events a
-//      minute (its own emits and the core events of its CRM writes).
-// A cut event is stored with status "cut", written to the plugin's log, and
-// the Owners are told (at most once per plugin every 10 minutes).
+//      minute (its own emits, and the core events of its CRM writes inside a
+//      chain). The core events of its CRM writes outside any chain (an
+//      import a person runs, a cron, a workflow) have their own, larger
+//      budget, WRITE_EVENT_LIMIT_PER_MINUTE (issue #23).
+// A cut event (rules 1 and 3) is stored with status "cut", written to the
+// plugin's log, and the Owners are told (at most once per plugin every 10
+// minutes). An echo (rule 2) is an expected part of a normal handler, so it
+// is only written to the log as a routine line (issue #23).
+// Stubs are minted per call and refused once their call has ended
+// (supervisor.ts #calls), so a plugin cannot keep a stub from a call outside
+// any chain and use it later to escape the chain (issue #23).
 import type { PluginEvent } from "../../contract/v0/types.ts";
 import { CORE_EVENTS, effectiveScopes } from "../../contract/v0/validate.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
@@ -40,9 +48,18 @@ export type Cause = { rootId: string; depth: number; chain: string[] };
 // stops after n hops anyway; this limit bounds chains through many plugins.
 export const MAX_HOPS = 5;
 // A walk-in salon or a small shop causes a few events a minute. 60 leaves
-// room for bursts (an import of a few dozen contacts) and stops a runaway
-// plugin within a minute.
+// room for bursts of a plugin's own emits and its handlers' writes, and stops
+// a runaway plugin within a minute. Imports have their own budget (below).
 export const EMIT_LIMIT_PER_MINUTE = 60;
+// The core events of a plugin's CRM writes outside any event chain (depth 0):
+// a person running an import action, a cron, a workflow not started by a
+// handler. A loop needs a handler, whose writes are on a chain, so these
+// rarely loop and get their own budget. (One exception: a stub kept from a
+// call that is still running, see docs/kernel.md section 12, "Limit".) Working assumption (issue #23): an
+// import of a few hundred contacts in a minute is normal for a small
+// business; 1000 events a minute, each one EventWorkflow instance, still
+// bounds the cost of a plugin that writes far more than that.
+export const WRITE_EVENT_LIMIT_PER_MINUTE = 1000;
 
 const MAX_PAYLOAD = 64 * 1024;
 
@@ -142,7 +159,19 @@ export async function prunePluginLog(env: KernelEnv, at: Date = new Date(), limi
   return routine.meta.changes + old.meta.changes;
 }
 
-// Records a cut chain and tells the Owners, at most once per plugin every
+// An echo: the event was not delivered back to a plugin whose own handler is
+// on its chain. That is the no-echo rule working as meant (a handler that
+// writes the contact it was told about), so it is a routine log line and the
+// Owners are not told (issue #23).
+export async function recordEcho(env: KernelEnv, plugin: string, data: Record<string, unknown> & { type: string }): Promise<void> {
+  try {
+    await pluginLog(env, plugin, "event.echo", `The event ${data.type} was not delivered back to plugin ${plugin}, whose own handler caused it.`, data);
+  } catch (err) {
+    console.error(`could not log an echo for ${plugin}: ${errorMessage(err)}`);
+  }
+}
+
+// Records a cut chain (hop limit or rate limit) and tells the Owners, at most once per plugin every
 // 10 minutes so a runaway plugin does not flood them.
 export async function recordCut(env: KernelEnv, plugin: string, reason: string, data: Record<string, unknown>): Promise<void> {
   try {
@@ -175,8 +204,15 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
   if (depth >= MAX_HOPS) cut = `The event ${type} was ${depth} handler steps away from the event that started the chain; the limit is ${MAX_HOPS}. It was not delivered.`;
   if (!cut && causedBy) {
     const since = new Date(now - 60_000).toISOString();
-    const { n } = (await db.prepare("SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ?").bind(causedBy, since).first<{ n: number }>())!;
-    if (n >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
+    // Two budgets per plugin: core events of writes outside any chain, and
+    // everything else (its emits, and its writes inside a chain).
+    const writes = source === "core" && depth === 0;
+    const sql = writes
+      ? "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND source = 'core' AND depth = 0"
+      : "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND NOT (source = 'core' AND depth = 0)";
+    const { n } = (await db.prepare(sql).bind(causedBy, since).first<{ n: number }>())!;
+    if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) cut = `The CRM writes of plugin ${causedBy} caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the write itself was saved.`;
+    if (!writes && n >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
   }
   await db
     .prepare("INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")

@@ -12,7 +12,7 @@ import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, type Cause, type StoredEvent } from "./events.ts";
 import { register } from "./registry.ts";
-import { STUB_CLASSES, type StubProps } from "./stubs.ts";
+import { endedCallError, STUB_CLASSES, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
@@ -57,6 +57,27 @@ const normalize = (s: string) => s.replace(/\r\n/g, "\n");
 export class PluginSupervisor extends DurableObject<KernelEnv> {
   // Set only while install() runs, so the facet callback loads the new code.
   #next: WorkerStub | null = null;
+  // Calls into the plugin that are running now, by call id (issue #23). Every
+  // call (action, event handler, cron, approvalDecided) gets stubs minted for
+  // it alone, carrying its id; `stubs.ts admit` asks `callRunning` on every
+  // stub method, so a stub the plugin kept after its call ended is refused.
+  // In memory only: a restarted supervisor has no running calls.
+  #calls = new Set<string>();
+
+  callRunning(call: string): boolean {
+    return this.#calls.has(call);
+  }
+
+  // Runs `fn` as one call: its id is running from now until `fn` settles.
+  async #call<T>(fn: (call: string) => Promise<T>): Promise<T> {
+    const call = crypto.randomUUID();
+    this.#calls.add(call);
+    try {
+      return await fn(call);
+    } finally {
+      this.#calls.delete(call);
+    }
+  }
 
   constructor(ctx: DurableObjectState, env: KernelEnv) {
     super(ctx, env);
@@ -111,11 +132,13 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     return this.#preview();
   }
 
-  // A preview stub's call, answered from the preview's own store.
-  previewCall(binding: string, method: string, args: unknown[]): unknown {
+  // A preview stub's call, answered from the preview's own store. `call` is
+  // the id of the call the stub was minted for; once it ended, refused.
+  previewCall(binding: string, method: string, args: unknown[], call: string): unknown {
     const p = this.#preview();
     const row = this.#row();
     if (!p || !row) throw new Error("not a preview");
+    if (!this.#calls.has(call)) throw endedCallError({ plugin: row.name }, binding, method);
     return previewOp(this.ctx.storage.sql, row.name, binding, method, args);
   }
 
@@ -300,8 +323,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // the action asks for records that person as requester and they cannot
     // approve it themselves (issue #27). Kernel-known, never from the input.
     const actor = meta.actor?.userId ?? null;
-    const env = cause || actor ? this.#stubs(manifest, cause, actor) : undefined;
-    const result = await this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
+    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor)));
     return { ok: true, result };
   }
 
@@ -314,7 +336,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const event = stored.event;
     if (!m || !(m.events?.subscribes ?? []).includes(event.type)) return { delivered: false };
     if (stored.chain.includes(m.name)) return { delivered: false };
-    await this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, causeForHandler(stored, m.name)));
+    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name))));
     return { delivered: true };
   }
 
@@ -323,7 +345,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const m = this.manifest();
     if (!m) throw new Error("plugin is not installed");
     if (!(m.crons ?? []).some((c) => c.name === name)) throw new Error(`plugin ${m.name} has no cron ${name}`);
-    await this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } });
+    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
   }
 
   // Tells the plugin a ticket it caused was decided or expired. Returns
@@ -331,7 +353,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   async approvalDecided(status: ApprovalStatus): Promise<boolean> {
     const m = this.manifest();
     if (!m) return false;
-    return this.#facet().osApprovalDecided(status, { origin: "approval", plugin: { name: m.name, version: m.version } });
+    return this.#call((call) => this.#facet().osApprovalDecided(status, { origin: "approval", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
   }
 
   #facet(): FacetApi {
@@ -348,9 +370,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 
   // The Dynamic Worker for one bundle version: compiled worker.ts plus the
-  // kernel wrapper, no network, and only the granted stubs.
+  // kernel wrapper, and no network. Its own env is empty: the stubs are
+  // minted per call and passed with the call (issue #23), so there is no
+  // long-lived stub in the plugin's isolate to keep or to reach with
+  // `import { env } from "cloudflare:workers"`.
   #worker(manifest: Manifest, hash: string, source: string): WorkerStub {
-    const env = this.#stubs(manifest);
     // A preview has its own loader id namespace, so a real install of the
     // same bundle never reuses the preview's Worker and its preview stubs.
     const p = this.#preview();
@@ -362,15 +386,16 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         compatibilityDate: COMPAT_DATE,
         mainModule: WRAPPER_MODULE,
         modules: { ...modules, [WRAPPER_MODULE]: wrapperSource(mainModule) },
-        env,
+        env: {},
         globalOutbound: null,
       };
     });
   }
 
   // One stub per granted binding, carrying the methods of the granted scopes
-  // in its props. Props are set here and never visible to the plugin.
-  #stubs(manifest: Manifest, cause: Cause | null = null, actor: string | null = null): Record<string, unknown> {
+  // in its props. Props are set here and never visible to the plugin. `call`
+  // is the running call the stubs belong to (see #calls).
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -389,6 +414,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
           cause,
           actor,
+          call,
           ...(p ? { preview: previewName(p.previewId) } : {}),
         },
       });

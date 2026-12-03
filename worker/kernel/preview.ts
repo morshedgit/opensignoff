@@ -218,7 +218,8 @@ export type PreviewStubProps = StubProps & { preview: string };
 abstract class PreviewStub extends WorkerEntrypoint<KernelEnv, PreviewStubProps> {
   protected op(binding: string, method: string, args: unknown[]): Promise<unknown> {
     allow(this.ctx.props, binding, method);
-    return (this.env.PLUGINS.getByName(this.ctx.props.preview) as unknown as Remote<PluginSupervisor>).previewCall(binding, method, args);
+    // The preview supervisor also refuses a stub whose call has ended.
+    return (this.env.PLUGINS.getByName(this.ctx.props.preview) as unknown as Remote<PluginSupervisor>).previewCall(binding, method, args, this.ctx.props.call);
   }
 }
 

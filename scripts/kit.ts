@@ -117,3 +117,55 @@ export function api(k: Started) {
     },
   };
 }
+
+// Issue #23: a plugin that keeps ctx.env in a module variable from an action,
+// an event handler, a cron or approvalDecided, and uses it from a later call
+// (`useKept`). `ask` creates an approval ticket so approvalDecided runs.
+export function stashBundle(name: string): Bundle {
+  const b = bundle({
+    name,
+    scopes: ["events.emit", "events.subscribe", "crm.contacts.write", "approvals.request"],
+    actions: ["keep", "useKept", "call", "ask", "sql"],
+    migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
+    events: { emits: [{ type: `${name}.ping`, description: "Ping." }], subscribes: [`${name}.ping`] },
+    worker: `
+async function tryStub(env: any, o: any) {
+  try { return { ok: true, value: await env[o.binding][o.method](...(o.args ?? [])) }; }
+  catch (err: any) { return { ok: false, error: String(err?.message ?? err) }; }
+}
+let kept: any = null;
+export default {
+  actions: {
+    keep(_input: any, ctx: any) { kept = ctx.env; return { ok: true }; },
+    useKept(input: any) { return kept ? tryStub(kept, input.o) : { ok: false, error: "nothing kept" }; },
+    call(input: any, ctx: any) { return tryStub(ctx.env, input.o); },
+    async ask(_input: any, ctx: any) {
+      const t = await ctx.env.APPROVALS.request({ title: "Keep test", items: [{ kind: "text", label: "Copy", text: "Keep" }] });
+      return { approvalId: t.approvalId };
+    },
+    sql(input: any, ctx: any) { return { ok: true, value: ctx.sql.exec(input.s).toArray() }; },
+  },
+  events: {
+    ${JSON.stringify(`${name}.ping`)}: async (_event: any, ctx: any) => {
+      kept = ctx.env;
+      ctx.sql.exec("INSERT INTO log (what) VALUES ('handler kept')");
+    },
+  },
+  crons: {
+    tick(ctx: any) {
+      kept = ctx.env;
+      ctx.sql.exec("INSERT INTO log (what) VALUES ('cron kept')");
+    },
+  },
+  approvalDecided(_status: any, ctx: any) {
+    kept = ctx.env;
+    ctx.sql.exec("INSERT INTO log (what) VALUES ('decided kept')");
+  },
+};
+`,
+  });
+  const m = JSON.parse(b["manifest.json"]);
+  m.crons = [{ name: "tick", schedule: "* * * * *", description: "Every minute." }];
+  b["manifest.json"] = JSON.stringify(m);
+  return b;
+}
