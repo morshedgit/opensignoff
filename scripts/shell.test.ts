@@ -24,7 +24,7 @@ import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
 import { findAll, h, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
-import { createFakeKernel, exampleUpgrade, readExampleBundle, type FakeKernel } from "./fixtures/fake-kernel.ts";
+import { createFakeKernel, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeKernel } from "./fixtures/fake-kernel.ts";
 import { startKernel } from "./harness.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -533,6 +533,56 @@ describe("shell plumbing", () => {
     assert.deepEqual(parseHash("#/approvals/all"), { kind: "approvals", filter: "all" });
     assert.equal(parseHash("#/plugins/..%2F/x").kind, "not-found");
     assert.equal(parseHash("#/plugins/salon-walkin/%E0").kind, "not-found");
+    for (const kind of ["team", "tokens", "sign-in", "setup", "invite"]) assert.deepEqual(parseHash(`#/${kind}`), { kind });
+    // An invite code never travels in the URL.
+    assert.equal(parseHash("#/invite/abc").kind, "not-found");
+  });
+
+  test("signed out, every page shows the sign-in form; signing in renders the page asked for (issue #29)", async () => {
+    const kernel = await createFakeKernel({ signedIn: false });
+    const client = httpClient("http://kernel.test/api", kernel.fetch);
+    const navigated: string[] = [];
+    const shell = new Shell(client, () => {}, FORMAT, { navigate: (h) => void navigated.push(h) });
+    for (const hash of ["#/", "#/approvals", "#/plugins/salon-walkin", "#/team", "#/tokens"]) {
+      const page = await shell.render(parseHash(hash));
+      assert.ok(findAll(page, (e) => e.attrs.id === "form-sign-in").length === 1, hash);
+      assert.doesNotMatch(textContent(page), /Ana Example|Holiday campaign|Signed in as/, hash);
+    }
+    // The DOM applier builds the sign-in form with text nodes only and its
+    // submit reaches the kernel.
+    const doc = new FakeDocument();
+    const dom = toDom(await shell.render(parseHash("#/approvals")), doc as unknown as Document) as unknown as FakeElement;
+    const form = dom.find((e) => e.getAttribute("id") === "form-sign-in")!;
+    form.find((e) => e.name === "email")!.value = FAKE_OWNER.email;
+    form.find((e) => e.name === "password")!.value = FAKE_OWNER.password;
+    await form.dispatch("submit", { submitter: null });
+    assert.equal(doc.htmlWrites, 0);
+    const page = await shell.render(parseHash("#/approvals"));
+    assert.match(textContent(byId(page, "session")), /Signed in as Owner/);
+    assert.match(textContent(page), /Holiday campaign/);
+    // Sign out goes to the sign-in route and the inbox is gone.
+    await byId(page, "sign-out").on.click!();
+    assert.deepEqual(navigated, ["#/sign-in"]);
+    assert.ok(findAll(await shell.render(parseHash("#/approvals")), (e) => e.attrs.id === "form-sign-in").length === 1);
+  });
+
+  test("the token page shows a new token once and the team page an invite code once (fixture, issue #29)", async () => {
+    const { shell } = await setup();
+    let page = await shell.render(parseHash("#/tokens"));
+    await byId(page, "form-new-token").on.submit!({ userId: "user_owner", label: "Claude" });
+    page = await shell.render(parseHash("#/tokens"));
+    const token = textContent(byId(page, "new-token"));
+    assert.match(token, /^osmcp_/);
+    await shell.render(parseHash("#/"));
+    assert.ok(!JSON.stringify(await shell.render(parseHash("#/tokens"))).includes(token));
+
+    page = await shell.render(parseHash("#/team"));
+    await byId(page, "form-invite-user").on.submit!({ name: "Mo Marketer", email: "mo@example.test", role: "marketer" });
+    page = await shell.render(parseHash("#/team"));
+    const code = textContent(byId(page, "invite-code"));
+    assert.match(textContent(page), /Mo Marketer.*Marketer.*Invited/);
+    await byId(page, "hide-invite").on.click!();
+    assert.ok(!JSON.stringify(await shell.render(parseHash("#/team"))).includes(code));
   });
 
   test("the node tree refuses script tags and handler attributes; URLs are filtered", () => {

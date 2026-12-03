@@ -33,7 +33,7 @@ The endpoint needs `Authorization: Bearer <token>`. A token belongs to one works
 
 **Why a token and not OAuth in v0.1.** Claude's custom connectors accept a fixed bearer token sent as a request header (Anthropic's custom connector guide, read 2026-12-02), and Claude Code takes one with `--header`. OAuth (`@cloudflare/workers-oauth-provider`) needs an authorization server, a consent page, client registration, refresh tokens and a KV namespace. That is more surface than v0.1 needs, and a revocable per-user token gives the same "acts as this user" property. OAuth can be added later in front of the same tools; the tools only see `ToolContext.user`.
 
-Tokens do not expire on their own; the Owner revokes them. There is no shell screen for tokens yet: the Owner calls the API (section 6).
+Tokens do not expire on their own; the Owner revokes them. The shell's **MCP tokens** page (`#/tokens`, issue #29) creates, shows once, lists and revokes them through these routes.
 
 ## 3. Tools
 
@@ -111,20 +111,16 @@ Steps 1 to 3 were run once against a local kernel on 2026-12-02 with Claude Code
    npx wrangler dev --port 8787 --var SETUP_TOKEN:<any long random string>      --var VAULT_KEY:$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")
    ```
 
-2. Create the first Owner (only once per database), then a token for the user Claude should act as. There is no shell screen for tokens yet, so call the API. Every POST needs `content-type: application/json` and an `Origin` equal to the kernel's own origin. curl keeps the `__Host-` session cookie for `http://localhost`:
+2. Open `http://localhost:8787/#/setup` in a browser and create the first Owner with the setup token (only once per database). Then open **MCP tokens** (`#/tokens`), choose the user Claude should act as, give the token a label and create it. The token is shown once on that page: copy it then. Before issue #29 these steps were curl calls to `/api/setup` and `/api/mcp/tokens`; the API is unchanged and still works that way (docs/kernel.md section 2). Not checked in a real browser over `http://localhost`: the session cookie is `__Host-` and `Secure`, which current browsers accept on localhost.
 
    ```sh
    B=http://localhost:8787
-   curl -s -c jar -H 'content-type: application/json' -H "origin: $B"      -d '{"token":"<SETUP_TOKEN>","email":"<owner email>","name":"Owner","password":"<12+ characters>"}' $B/api/setup
-   # later sessions: same body without token, sent to $B/api/login
-   curl -s -b jar -H 'content-type: application/json' -H "origin: $B"      -d '{"userId":"<user id from the answer above or GET /api/users>","label":"Claude"}' $B/api/mcp/tokens
    ```
 
-   Copy `token` from the answer. It is shown once.
 3. Claude Code: `claude mcp add --transport http opensignoff $B/mcp --header "Authorization: Bearer <token>"`, then `claude mcp list`.
 4. Claude (claude.ai or the desktop app): add a custom connector with the URL `https://<your domain>/mcp`, choose a fixed credential sent as a request header, and set `Authorization` to `Bearer <token>`. Claude connects from Anthropic's servers, so this needs a deployed kernel on a public HTTPS hostname; `localhost` does not work there. docs/deploy.md has the deploy steps (`npm run deploy -- --workers-dev` until a custom domain exists). Not verified.
 5. Ask: "Read the opensignoff contract and build me a plugin to check in walk-in nail clients." Claude calls `get_contract`, `validate_plugin`, `preview_plugin` and `request_install`. Open the inbox link it returns and approve.
-6. To stop access: `POST /api/mcp/tokens/<id>/revoke` (ids from `GET /api/mcp/tokens`).
+6. To stop access: **MCP tokens** in the shell, **Revoke** on the token's row, then **Revoke now**. The next request with that token is refused.
 
 ## 7. Untrusted text
 
@@ -136,6 +132,5 @@ The test seeds one marker string into contact names, notes and tags, a timeline 
 
 - **Code Mode** (the agent writes a script that runs in a Dynamic Worker against a typed API) is skipped in this change. The tools are typed one by one.
 - OAuth for remote MCP (section 2).
-- A shell screen to create and revoke tokens.
 - Uploading an asset over MCP.
 - Company records: the kernel has no company functions yet (docs/kernel.md section 5), so there is no company tool.

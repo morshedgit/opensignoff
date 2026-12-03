@@ -54,7 +54,10 @@ export type FakeKernel = {
   readonly approvals: { approvalId: string; payload: Record<string, unknown> }[];
 };
 
-export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date } = {}): Promise<FakeKernel> {
+// The fixture's one Owner. Test values, not secrets.
+export const FAKE_OWNER = { email: "owner@example.test", password: "owner-password-1" };
+
+export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date; signedIn?: boolean } = {}): Promise<FakeKernel> {
   const now = opts.now ?? (() => new Date());
   const plugins = new Map<string, Installed>();
   const approvals: ApprovalRecord[] = [];
@@ -192,11 +195,87 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date 
     }
   }
 
+  // Identity, faked: one session for the whole fixture (no cookies), signed
+  // in as the Owner unless `signedIn` is false. Setup always answers that the
+  // workspace has an owner. Invite codes and MCP tokens are made up and kept
+  // in plain text here; the real kernel keeps only hashes.
+  type User = { id: string; email: string; name: string; role: "owner" | "marketer" | "staff"; createdAt: string; active: boolean };
+  const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: "owner", createdAt: iso(), active: true }];
+  const invites = new Map<string, string>();
+  const tokens: { id: string; userId: string; label: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }[] = [];
+  let signedIn = opts.signedIn !== false;
+  const invite = (u: User) => {
+    for (const [code, userId] of invites) if (userId === u.id) invites.delete(code);
+    const code = `invite_${id("code")}`;
+    invites.set(code, u.id);
+    return json(200, { user: u, inviteToken: code, expiresAt: new Date(now().getTime() + 72 * 3600_000).toISOString() });
+  };
+
+  async function identity(request: Request, path: string): Promise<Response | null> {
+    const body = request.method === "POST" ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
+    let match: RegExpMatchArray | null;
+    if (request.method === "POST" && path === "/api/setup") return error(409, "setup.done", "This workspace already has an owner.");
+    if (request.method === "POST" && path === "/api/login") {
+      if (String(body.email).toLowerCase() !== FAKE_OWNER.email || body.password !== FAKE_OWNER.password) return error(401, "auth.failed", "The email or password is not correct.");
+      signedIn = true;
+      return json(200, { user: users[0] });
+    }
+    if (request.method === "POST" && path === "/api/invites/accept") {
+      const userId = invites.get(String(body.token));
+      const u = users.find((x) => x.id === userId);
+      if (!u) return error(403, "invite.invalid", "The invite is not valid or has expired.");
+      invites.delete(String(body.token));
+      u.active = true;
+      return json(200, { user: u });
+    }
+    if (!signedIn) return error(401, "auth.required", "Sign in first.");
+    if (request.method === "GET" && path === "/api/me") return json(200, { user: users[0] });
+    if (request.method === "POST" && path === "/api/logout") {
+      signedIn = false;
+      return json(200, { ok: true });
+    }
+    if (request.method === "GET" && path === "/api/users") return json(200, { users });
+    if (request.method === "POST" && path === "/api/users") {
+      const role = body.role as User["role"];
+      if (typeof body.email !== "string" || typeof body.name !== "string" || !["owner", "marketer", "staff"].includes(role)) return error(400, "input.invalid", "email, name and role are required.");
+      if (users.some((u) => u.email === String(body.email).toLowerCase())) return error(409, "user.exists", "A user with this email already exists.");
+      const u: User = { id: id("user"), email: String(body.email).toLowerCase(), name: body.name, role, createdAt: iso(), active: false };
+      users.push(u);
+      const r = invite(u);
+      return new Response(r.body, { status: 201, headers: r.headers });
+    }
+    if (request.method === "POST" && (match = path.match(/^\/api\/users\/([^/]+)\/invite$/))) {
+      const u = users.find((x) => x.id === decodeURIComponent(match![1]) && !x.active);
+      return u ? invite(u) : error(404, "invite.unknown", "No pending invite for this user.");
+    }
+    if (request.method === "GET" && path === "/api/mcp/tokens") return json(200, { tokens });
+    if (request.method === "POST" && path === "/api/mcp/tokens") {
+      const u = users.find((x) => x.id === body.userId && x.active);
+      if (!u) return error(404, "user.unknown", "No active user with this id.");
+      if (typeof body.label !== "string" || !body.label.trim()) return error(400, "input.invalid", "A label of 1 to 80 characters is required.");
+      const info = { id: id("tok"), userId: u.id, label: body.label.trim(), createdBy: users[0].id, createdAt: iso(), lastUsedAt: null, revokedAt: null };
+      tokens.push(info);
+      return json(201, { token: `osmcp_fake_${id("secret")}`, info });
+    }
+    if (request.method === "POST" && (match = path.match(/^\/api\/mcp\/tokens\/([^/]+)\/revoke$/))) {
+      const t = tokens.find((x) => x.id === decodeURIComponent(match![1]) && !x.revokedAt);
+      if (!t) return error(404, "token.unknown", "No active token with this id.");
+      t.revokedAt = iso();
+      return json(200, { ok: true });
+    }
+    return null;
+  }
+
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "");
     const m = (re: RegExp) => path.match(re);
     let match: RegExpMatchArray | null;
+    if (/^\/api\/(setup|login|logout|me|users|invites|mcp)(\/|$)/.test(path)) {
+      if (request.method === "POST" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
+      const r = await identity(request, path);
+      if (r) return r;
+    }
     if (request.method === "GET" && path === "/api/plugins") {
       return json(200, { plugins: [...plugins.values()].map(({ manifest: x }) => ({ name: x.name, displayName: x.displayName, version: x.version })) });
     }
