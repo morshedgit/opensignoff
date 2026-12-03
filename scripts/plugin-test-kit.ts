@@ -100,7 +100,7 @@ export async function pluginTestKernel(name: string, opts: { timeScale?: number 
     const out: { at: string; kind: string; message: string; data: any }[] = [];
     let before: string | null = null;
     do {
-      const r = await A.get(`/plugins/${name}/log${before ? `?before=${encodeURIComponent(before)}` : ""}`, owner);
+      const r: { status: number; body: any } = await A.get(`/plugins/${name}/log${before ? `?before=${encodeURIComponent(before)}` : ""}`, owner);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       out.push(...r.body.log);
       before = r.body.next;
