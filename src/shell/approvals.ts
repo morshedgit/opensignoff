@@ -58,6 +58,9 @@ export class ApprovalInbox {
   // Set when the kernel runs another contract than this page was built
   // from (contract-check.ts). Approve is then offered for nothing.
   #contract: string | null = null;
+  // Approvals just decided whose action then failed. Kept until dismissed, so
+  // a card that left the Waiting tab does not read as success.
+  readonly #failed = new Map<string, { title: string; failure: FailureView }>();
 
   constructor(opts: InboxOptions) {
     this.#opts = opts;
@@ -93,6 +96,16 @@ export class ApprovalInbox {
       h("h1", {}, "Approvals"),
       this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null,
       h("p", { class: "muted" }, "Each item shows exactly what will happen if you approve it. Text in dashed boxes marked \"Written by the plugin\" comes from the plugin, not from opensignoff."),
+      [...this.#failed].map(([id, f]) =>
+        hOn(
+          "form",
+          { class: "failed-notice", id: `failed-${id}` },
+          { submit: () => { this.#failed.delete(id); this.#opts.onChange(); } },
+          h("p", {}, h("strong", {}, reveal(f.title)), " ", h("a", { href: "#/approvals/all" }, "Open it in All")),
+          failureBox(f.failure),
+          h("button", { type: "submit" }, "Dismiss"),
+        ),
+      ),
       switcher,
       approvals.length ? approvals.map((a) => this.#safeCard(a)) : h("p", { class: "muted" }, filter === "pending" ? "Nothing is waiting for you." : "No approvals yet."),
     );
@@ -120,6 +133,7 @@ export class ApprovalInbox {
     const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
     const hidden = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
     const requester = isObj(a.requestedBy) ? a.requestedBy : null;
+    const failure = failureView(a);
     // Asked for directly by a workspace user (plugin "core", a reserved name),
     // not by a plugin action that a person ran.
     const direct = requester !== null && isCore(a);
@@ -140,7 +154,8 @@ export class ApprovalInbox {
     return h(
       "article",
       { class: "card approval", id: `approval-${a.approvalId}` },
-      h("header", {}, h("span", { class: `badge state-${a.state}` }, stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+      h("header", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+      failure ? failureBox(failure) : null,
       meta,
       direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
@@ -186,14 +201,46 @@ export class ApprovalInbox {
       this.#errors.set(approvalId, { message: "Say what should change before requesting changes.", comment });
     } else {
       try {
-        await this.#opts.client.decide(approvalId, decision as Decision, comment.trim() === "" ? undefined : comment, shown);
+        const done = await this.#opts.client.decide(approvalId, decision as Decision, comment.trim() === "" ? undefined : comment, shown);
         this.#errors.delete(approvalId);
+        const failure = isObj(done) ? failureView(done) : null;
+        if (failure) this.#failed.set(approvalId, { title: safeHeadline(done), failure });
       } catch (err) {
         this.#errors.set(approvalId, { message: errorMessage(err), comment });
       }
     }
     this.#opts.onChange();
   }
+}
+
+function safeHeadline(a: ShellApproval): string {
+  try {
+    return headline(a);
+  } catch {
+    return "An approval";
+  }
+}
+
+// ------------------------------------------------------------------ failure (issue #50)
+
+export type FailureView = { reason: string; detail: { text: string } | null };
+
+// The failure of an approved action, read defensively from the kernel's JSON.
+export function failureView(a: ShellApproval): FailureView | null {
+  const f = (a as { failure?: unknown }).failure;
+  if (!isObj(f) || typeof f.reason !== "string") return null;
+  return { reason: f.reason, detail: isObj(f.detail) && typeof f.detail.text === "string" ? { text: f.detail.text } : null };
+}
+
+export function failureBox(failure: FailureView): VNode {
+  return h(
+    "div",
+    { class: "notice error", role: "alert" },
+    h("strong", {}, "This was approved, but it did not go through."),
+    h("p", {}, reveal(failure.reason)),
+    failure.detail ? [h("p", {}, "Technical detail, quoted as data:"), h("pre", { class: "quote" }, reveal(failure.detail.text))] : null,
+    h("p", {}, "Nothing will retry it. To try again, the plugin or you must ask again, and that needs a new sign-off."),
+  );
 }
 
 // ------------------------------------------------------------------ framing

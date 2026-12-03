@@ -72,3 +72,12 @@ test("gatewayFetch gives up on a server that is too slow, and works on a quick o
     server.close();
   }
 });
+
+// Issue #50: tests can lower the gateway timeout, never raise it, and only in test mode.
+test("TEST_GATEWAY_TIMEOUT_MS lowers the gateway timeout but never raises it", async () => {
+  const { gatewayTimeoutMs, GATEWAY_TIMEOUT_MS } = await import("../worker/kernel/gateway.ts");
+  assert.equal(gatewayTimeoutMs({ SPIKE_ROUTES: "1", TEST_GATEWAY_TIMEOUT_MS: "1000" }), 1000);
+  assert.equal(gatewayTimeoutMs({ SPIKE_ROUTES: "1", TEST_GATEWAY_TIMEOUT_MS: "999999" }), GATEWAY_TIMEOUT_MS);
+  assert.equal(gatewayTimeoutMs({ TEST_GATEWAY_TIMEOUT_MS: "1000" }), GATEWAY_TIMEOUT_MS);
+  for (const bad of ["0", "-5", "abc", ""]) assert.equal(gatewayTimeoutMs({ SPIKE_ROUTES: "1", TEST_GATEWAY_TIMEOUT_MS: bad }), GATEWAY_TIMEOUT_MS, bad);
+});

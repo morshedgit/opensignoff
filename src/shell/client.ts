@@ -64,6 +64,9 @@ export type ShellApproval = {
   // Set for a sign-off a workspace user asked for (plugin "core").
   readonly requestedBy?: Requester;
   readonly payload: ApprovalPayload;
+  // An approved ticket whose action then failed (issue #50). `reason` is kernel
+  // text; `detail` is quoted data.
+  readonly failure?: { readonly reason: string; readonly detail?: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string } };
 };
 
 export type Decision = "approve" | "reject" | "request_changes";

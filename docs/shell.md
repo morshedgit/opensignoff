@@ -97,6 +97,8 @@ For installs and updates the shell computes everything from the two bundles itse
 
 The shell also refuses an Approve submitted for such an item before it reaches the kernel.
 
+**An approved item whose action failed (issue #50).** The decision stands, so the state is `approved`, but `ShellApproval.failure { reason, detail? }` says the action did not go through (docs/kernel.md section 9). `reason` is kernel text; `detail` is the error text, capped and shown only as quoted data (`<pre class="quote">`, hidden characters revealed). Three places show it: the card in the All tab has a "Approved, but it failed" badge and a red box with the reason and detail ("Nothing will retry it": a retry is a new ticket and a new sign-off); the person who clicked Approve gets a notice at the top of the inbox (`#failed-<id>`, with a link to the All tab) that stays until they press Dismiss, because the card itself leaves the Waiting tab and would otherwise read as success; and the plugin page's ApprovalCard shows the same badge and the reason, with a link to the All tab (the detail stays in the inbox). The notice is kept in the page's memory only: it is gone after a reload or sign-out, and the card in the All tab and the plugin log line remain.
+
 Decisions are Approve, Reject and Request changes, with an optional comment. Request changes needs a comment. Each decision carries `shownDigest`, a digest of the payload the approver saw (section 4).
 
 ## 3a. Sign-in, setup, team and MCP tokens (issue #29)

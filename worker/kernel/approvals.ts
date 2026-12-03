@@ -14,7 +14,8 @@ import type { ApprovalState, ApprovalStatus, ApprovalTicket } from "../../contra
 import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { payloadDigest } from "../../src/shell/digest.ts";
 import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
-import { gatewayFetch, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
+import { pluginLog, pluginText } from "./events.ts";
+import { gatewayFetch, gatewayTimeoutMs, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 import { getUser, type User } from "./identity.ts";
 import { deliverContactMessage, type StoredContactMessage } from "./notify.ts";
 import { registryEntry } from "./registry.ts";
@@ -304,7 +305,22 @@ export type ShellApproval = {
   // Kept outside the payload because `you` depends on the viewer.
   requestedBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean; disabled?: true };
   payload: Record<string, unknown>;
+  // Set when the ticket was approved but performing it failed (issue #50).
+  // `reason` is kernel text; `detail` is the error text, capped and wrapped as
+  // untrusted. The state stays "approved": the decision happened, the action did not.
+  failure?: { reason: string; detail?: { kind: "untrusted_text"; text: string; source: "plugin" } };
 };
+
+const FAILED_REASON = "The approved action did not complete.";
+
+// What went wrong when an approved action ran, read from the stored result.
+function failureOf(a: Approval): ShellApproval["failure"] | undefined {
+  const v = a.result?.value as { ok?: unknown; error?: unknown; reason?: unknown } | undefined;
+  if (!v || typeof v !== "object" || v.ok !== false) return undefined;
+  const reason = typeof v.reason === "string" ? v.reason : FAILED_REASON;
+  const error = typeof v.error === "string" && v.error !== reason ? v.error : undefined;
+  return { reason, ...(error !== undefined ? { detail: pluginText(error) } : {}) };
+}
 
 // The payload the approver is shown, built from the stored request. For an
 // upgrade, `installed` is the bundle installed now: if another version is
@@ -367,6 +383,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     ...(a.comment ? { comment: a.comment.text } : {}),
     ...(requester ? { requestedBy: requester } : {}),
     payload,
+    ...(failureOf(a) ? { failure: failureOf(a) } : {}),
   };
   return { approval, digest: await payloadDigest(payload) };
 }
@@ -389,6 +406,9 @@ async function stillGranted(env: KernelEnv, a: Approval): Promise<Manifest> {
   return manifest;
 }
 
+// A failure whose message is the kernel's own words (not upstream text).
+class PerformFailure extends Error {}
+
 const PERFORMERS: Record<string, Performer> = {
   "kernel.install": async (env, a) => {
     const { bundle } = a.request as { bundle: Bundle };
@@ -409,8 +429,20 @@ const PERFORMERS: Record<string, Performer> = {
   "http.write": async (env, a) => {
     const manifest = await stillGranted(env, a);
     const { purpose: _purpose, ...stored } = a.request as PreparedRequest & { purpose: string };
-    const res = await gatewayFetch(env, a.plugin, manifest.http ?? null, stored as GatewayRequest, stored);
-    return { ok: true, ...res };
+    const limit = gatewayTimeoutMs(env);
+    try {
+      const res = await gatewayFetch(env, a.plugin, manifest.http ?? null, stored as GatewayRequest, stored, limit);
+      return { ok: true, ...res };
+    } catch (err) {
+      // The gateway timeout (30 s) bounds an approved send too. The request
+      // may still have reached the other side, so the text does not claim
+      // that it was not sent. Kernel text only: no upstream text, no secret.
+      if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+        const host = (() => { try { return new URL(stored.url).host; } catch { return "the other service"; } })();
+        throw new PerformFailure(`${host} did not answer within ${limit / 1000} seconds. The request may still have reached it, so check there before asking again.`);
+      }
+      throw err;
+    }
   },
   // The decision is the outcome; there is nothing to perform.
   "approvals.request": async () => ({ ok: true }),
@@ -447,7 +479,22 @@ export async function decideApproval(
     const perform = PERFORMERS[approval.scope];
     value = perform ? await perform(env, approval) : { ok: false, error: `no performer for ${approval.scope}` };
   } catch (err) {
-    value = { ok: false, error: errorMessage(err) };
+    const msg = errorMessage(err);
+    value = err instanceof PerformFailure ? { ok: false, error: msg, reason: msg } : { ok: false, error: msg.length > 300 ? `${msg.slice(0, 300)} [cut]` : msg };
+  }
+  // The decision stands, but the action did not happen: say so where the
+  // owner and the plugin's people look (inbox card, plugin log, result).
+  if (value && typeof value === "object" && (value as { ok?: unknown }).ok === false && typeof (value as { error?: unknown }).error === "string") {
+    const e = (value as { error: string }).error;
+    if (e.length > 300) value = { ...(value as object), error: `${e.slice(0, 300)} [cut]` };
+  }
+  const failed = failureOf({ ...approval, result: { kind: "untrusted_data", value, source: "plugin" } });
+  if (failed) {
+    try {
+      await pluginLog(env, approval.plugin, "approval.failed", `Sign-off ${id} was approved, but it did not go through: ${failed.reason}`, { approvalId: id, scope: approval.scope, ...(failed.detail ? { error: failed.detail } : {}) });
+    } catch (err) {
+      console.error(`could not log the failure of approval ${id}: ${errorMessage(err)}`);
+    }
   }
   const result = { kind: "untrusted_data" as const, value, source: approval.scope === "http.write" ? ("http" as const) : ("plugin" as const) };
   const done = await queue.setResult(id, result);
