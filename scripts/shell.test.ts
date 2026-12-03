@@ -583,6 +583,62 @@ describe("shell plumbing", () => {
     assert.ok(findAll(await shell.render(parseHash("#/approvals")), (e) => e.attrs.id === "form-sign-in").length === 1);
   });
 
+  test("a one-time code that arrives after the person left the page or signed out is dropped (issue #33)", async () => {
+    const { client } = await setup();
+    // Holds each createMcpToken and inviteUser answer until released.
+    const held: Array<() => void> = [];
+    const slow = Object.create(client) as KernelClient;
+    slow.createMcpToken = (u, l) => new Promise((ok, no) => held.push(() => client.createMcpToken(u, l).then(ok, no)));
+    slow.inviteUser = (i) => new Promise((ok, no) => held.push(() => client.inviteUser(i).then(ok, no)));
+    const shell = new Shell(slow, () => {}, FORMAT);
+
+    // Token: left the page while the request was running.
+    let page = await shell.render(parseHash("#/tokens"));
+    const sent = byId(page, "form-new-token").on.submit!({ userId: "user_owner", label: "Late" });
+    await shell.render(parseHash("#/"));
+    held.pop()!();
+    await sent;
+    assert.ok(!JSON.stringify(await shell.render(parseHash("#/tokens"))).includes("osmcp_"), "token dropped after leaving the page");
+
+    // Token: the page stayed and nothing changed, so it is shown.
+    page = await shell.render(parseHash("#/tokens"));
+    const kept = byId(page, "form-new-token").on.submit!({ userId: "user_owner", label: "On time" });
+    held.pop()!();
+    await kept;
+    assert.match(textContent(byId(await shell.render(parseHash("#/tokens")), "new-token")), /^osmcp_/);
+
+    // Invite: signed out while the request was running.
+    page = await shell.render(parseHash("#/team"));
+    const invited = byId(page, "form-invite-user").on.submit!({ name: "Late Lee", email: "lee@example.test", role: "staff" });
+    await byId(await shell.render(parseHash("#/team")), "sign-out").on.click!();
+    held.pop()!();
+    await invited;
+    assert.ok(!JSON.stringify(await shell.render(parseHash("#/team"))).includes("invite-code"), "invite dropped after sign-out");
+  });
+
+  test("a signed-in person who opens sign-in, setup or invite is sent to the plugin list (issue #33)", async () => {
+    const kernel = await createFakeKernel();
+    const navigated: string[] = [];
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { navigate: (h) => void navigated.push(h) });
+    for (const hash of ["#/sign-in", "#/setup", "#/invite"]) {
+      const page = await shell.render(parseHash(hash));
+      assert.equal(navigated.at(-1), "#/", hash);
+      assert.ok(findAll(page, (e) => e.tag === "form" && /^form-(sign-in|setup|accept-invite)$/.test(e.attrs.id ?? "")).length === 0, `${hash} shows no account form`);
+      assert.match(textContent(byId(page, "session")), /Signed in as Owner/, hash);
+      assert.match(textContent(page), /Plugins/, hash);
+    }
+    // Signed out, the forms are still there.
+    const out = await createFakeKernel({ signedIn: false });
+    const shell2 = new Shell(httpClient("http://kernel.test/api", out.fetch), () => {}, FORMAT);
+    assert.ok(findAll(await shell2.render(parseHash("#/setup")), (e) => e.attrs.id === "form-setup").length === 1);
+  });
+
+  test("the setup token field is not offered to a password manager (issue #33)", async () => {
+    const out = await createFakeKernel({ signedIn: false });
+    const shell = new Shell(httpClient("http://kernel.test/api", out.fetch), () => {}, FORMAT);
+    assert.equal(byId(await shell.render(parseHash("#/setup")), "f-setup-token").attrs.autocomplete, "one-time-code");
+  });
+
   test("the token page shows a new token once and the team page an invite code once (fixture, issue #29)", async () => {
     const { shell } = await setup();
     let page = await shell.render(parseHash("#/tokens"));

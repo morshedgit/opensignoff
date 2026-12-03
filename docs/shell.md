@@ -103,7 +103,7 @@ Decisions are Approve, Reject and Request changes, with an optional comment. Req
 
 The shell uses the kernel's existing identity and token routes (docs/kernel.md section 2, docs/mcp.md section 2). No kernel route was added for these pages, and every rule (setup only once and only with the token, Owner-only pages, password length, one-time codes) is enforced by the kernel; the shell's own checks only give the message before a request.
 
-- **Who is signed in.** On every render of a page that needs a session, the shell calls `GET /api/me`. A `401` shows the sign-in form in place of the page ("Sign in to continue."); signing in there renders the page that was asked for. When the signed-in user changes (sign-in, sign-out, another account), the shell drops every cached view: plugin pages, the inbox, form messages and one-time codes.
+- **Who is signed in.** On every render of a page that needs a session, the shell calls `GET /api/me`. A `401` shows the sign-in form in place of the page ("Sign in to continue."); signing in there renders the page that was asked for. When the signed-in user changes (sign-in, sign-out, another account), the shell drops every cached view: plugin pages, the inbox, form messages and one-time codes. A person who is already signed in and opens `#/sign-in`, `#/setup` or `#/invite` is sent to the plugin list. A request for a one-time invite code or MCP token that finishes after the person left the page, or the signed-in user changed, is dropped, so the code is never held in memory.
 - **Session bar.** At the top of every signed-in page: the user's name, email and role, links to **Team** and **MCP tokens** for an Owner, and **Sign out** (`POST /api/logout`, which deletes the session on the server and clears the cookie). The shell never sees the session token: the cookie is HttpOnly.
 - **Setup** (`#/setup`): setup token, name, email, password twice, then `POST /api/setup`. The kernel answers `403` for a wrong token, `409` once an Owner exists and `503` when `SETUP_TOKEN` is not set; the shell shows its message. There is no route that says whether setup is still possible, so the sign-in screen always links to it.
 - **Team** (`#/team`, Owner): the users with role and status ("Active", "Invited, has not set a password yet" or "Disabled"), an invite form (name, email, role; `POST /api/users`) and **New invite code** for an invited user who has not signed up (`POST /api/users/:id/invite`, which stops the old code).
@@ -115,7 +115,7 @@ The shell uses the kernel's existing identity and token routes (docs/kernel.md s
 
 ## 4. Kernel API the shell calls
 
-This is the API between the shell and the kernel, for issues #3 (loader) and #4 (approval queue) to implement. It is not part of the plugin contract: plugins never call it. In this PR only the fixture in `scripts/fixtures/fake-kernel.ts` answers it; the Worker does not.
+This is the API between the shell and the kernel, for issues #3 (loader) and #4 (approval queue) to implement. It is not part of the plugin contract: plugins never call it. The Worker's kernel answers it (`worker/kernel/api.ts`, docs/kernel.md section 2); the fixture in `scripts/fixtures/fake-kernel.ts` answers it for the shell's own tests.
 
 The client is `src/shell/client.ts` (`httpClient("/api")`). It sends and expects JSON and uses same-origin cookies. Every request carries the shell's contract digest in `x-opensignoff-contract`, and every kernel answer carries the kernel's (docs/deploy.md section 1).
 
