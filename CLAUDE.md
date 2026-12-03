@@ -2,7 +2,16 @@
 
 Open-source, AI-first alternative to GoHighLevel for small businesses. A slim kernel that extends itself: when a business needs something the platform lacks, the owner describes it and the AI builds a sandboxed plugin that looks native. Nothing goes live without a human sign-off. Built on Cloudflare.
 
-**Status:** day zero. No code yet. This file is the handoff from the planning conversation (1–2 Dec 2026).
+**Status (2026-12-02, end of day one):** every v0.1 build step is merged and tested locally (`npm test`: 399 pass on `main` at d7001ca). Nothing is deployed yet. Next is the first deploy and the two acceptance demos (issue #8). See "Handoff" below.
+
+## Handoff (2026-12-02)
+
+- **Merged:** platform spike (#1), plugin contract v0 (#2), loader and permissions (#3), kernel (#4), salon-walkin (#5), Astro shell (#6), MCP server (#7), deploy path and contract digest (#17), pre-demo MCP and approval fixes (#27). Design docs: `docs/spike.md`, `contract.md`, `loader.md`, `kernel.md`, `shell.md`, `mcp.md`, `deploy.md`.
+- **In flight:** nothing. No open PRs, no worktrees.
+- **Waits on the owner:** the first deploy, by following `docs/deploy.md` (`wrangler login`, `d1 create opensignoff --update-config=false`, set `VAULT_KEY` and `SETUP_TOKEN`, `npm run deploy -- --workers-dev`, create the first Owner and an MCP token). Demo 2 needs a second workspace user, because a requester can never approve their own sign-off.
+- **Next for the manager, after the deploy:** run the post-deploy checks in `docs/deploy.md` section 6 (issue #10: Workflow timeout shape, status while parked, a 2-day approval wait; the PBKDF2 limit probe, then delete it; watch startup time), then run demos 1 and 2 for real (#8). Consider #29 (shell sign-in and token screens) before a non-technical owner runs the demos.
+- **Open follow-ups:** #10, #12, #14, #15, #18, #21 (user revoke, needed before more than one real user), #22, #23, #25, #29, #31.
+- **Not verified anywhere yet:** anything on deployed Cloudflare, real 24-hour and 18-day sleeps, a real SMS or email channel (none is connected), claude.ai connectors, layout in a real browser beyond spot checks.
 
 **Owner:** the maintainer (GitHub: morshedgit). The vision below is the source of truth. Where this file records a critique, it is a risk to design around, not a reason to change the vision.
 
