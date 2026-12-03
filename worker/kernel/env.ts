@@ -40,6 +40,9 @@ export interface KernelEnv {
   // when SPIKE_ROUTES is "1" (time.ts testSleepMs). "86400" makes a day one
   // second. Never in wrangler.jsonc.
   TEST_TIME_SCALE?: string;
+  // Test-only: the plugin call time limit in milliseconds (stubs.ts
+  // callLimitMs), only when SPIKE_ROUTES is "1". Never in wrangler.jsonc.
+  TEST_CALL_LIMIT_MS?: string;
 }
 
 export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";

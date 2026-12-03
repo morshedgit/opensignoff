@@ -56,7 +56,7 @@ async function act(plugin: string, action: string, input: unknown = {}) {
   return res.body.result;
 }
 const logOf = async (plugin: string) => ((await act(plugin, "sql", { s: "SELECT what FROM log ORDER BY id" })).value as { what: string }[]).map((r) => r.what);
-const pluginLog = async (plugin: string) => (await A.get(`/plugins/${plugin}/log`, owner)).body.log as { kind: string; message: string; data: any }[];
+const pluginLog = async (plugin: string) => (await A.get(`/plugins/${plugin}/log`, owner)).body.log as { at: string; kind: string; message: string; data: any }[];
 const cutNotes = async (plugin: string) =>
   ((await A.get("/notifications", owner)).body.notifications as { title: string }[]).filter((n) => n.title === `Stopped an event chain from plugin ${plugin}`);
 
@@ -120,12 +120,17 @@ describe("stubs belong to one call: a stub kept from a call that has ended is re
     assert.match(used.error, ended);
   });
 
-  test("a refusal writes one routine stub.refused line on the plugin's log, at most one a minute, and no notification", async () => {
+  test("a refusal writes a routine stub.refused line on the plugin's log, throttled, and no notification", async () => {
     const lines = (await pluginLog(p)).filter((l) => l.kind === "stub.refused");
-    // Several refusals above, inside one minute: one line.
-    assert.equal(lines.length, 1, JSON.stringify(lines));
+    // Several refusals above. The throttle allows one line a minute, so a
+    // slow machine that spent over a minute on them may show more than one
+    // (issue #46): at least one, and any two lines a minute apart.
+    assert.ok(lines.length >= 1, JSON.stringify(lines));
+    const at = lines.map((l) => Date.parse(l.at)).sort((a, b) => a - b);
+    for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= 60_000, `two lines within a minute: ${JSON.stringify(lines)}`);
     assert.match(lines[0].message, /refused because it used a stub from a call that had already ended/);
-    assert.deepEqual(Object.keys(lines[0].data).sort(), ["binding", "method"]);
+    assert.deepEqual(Object.keys(lines[0].data).sort(), ["binding", "method", "reason"]);
+    assert.equal(lines[0].data.reason, "ended");
     const attention = (await A.get(`/plugins/${p}/log?attention=1`, owner)).body.log as { kind: string }[];
     assert.ok(!attention.some((l) => l.kind === "stub.refused"), "routine, not attention");
     assert.equal((await cutNotes(p)).length, 0);
