@@ -65,7 +65,11 @@ Each item shows what will actually happen if it is approved (CLAUDE.md risk 3), 
 
 For installs and updates the shell computes everything from the two bundles itself, with `validateBundle` and `validateUpgrade` from `contract/v0/validate.ts`. Consent text comes from the shell's own copy of `contract/v0/scopes.json`, never from the payload. Write scopes imply their read scope, so the pair is shown as one line (docs/contract.md section 4). A bundle that fails the validator is shown with the errors. The approve button says how many new things the owner consents to ("Approve and grant 1 new permission"), counting new scopes, websites, keys, keys sent to a new website and event subscriptions.
 
-**Kernel text and plugin text.** The card heading and metadata are written by the shell from facts the kernel holds: the kind of request, the plugin id (`plugin.name`, checked against the name pattern), the scope used, and for HTTP the method and host. Examples: "Sign-off requested by plugin holiday-campaign", "Install plugin salon-walkin version 1.2.0". Every string the plugin wrote (the request title, item labels and contents, the plugin's display name, description and author, key descriptions, the message, the HTTP request and its `purpose`) is shown inside a dashed box tagged "Written by the plugin: ...", so a title such as "Install Salon walk-ins 1.2.0" or a display name such as "opensignoff kernel" cannot pass as kernel text.
+**Kernel text and plugin text.** The card heading and metadata are written by the shell from facts the kernel holds: the kind of request, the plugin id (`plugin.name`, checked against the name pattern), the scope used, and for HTTP the method and host. Examples: "Sign-off requested by plugin holiday-campaign", "Install plugin salon-walkin version 1.2.0".
+
+**Who asked (issue #27).** A sign-off a workspace user asked for through their AI client (MCP `request_approval`, plugin `core`) carries `requestedBy`, written by the kernel from the users table. Its heading names that user by email ("Sign-off requested by workspace user ana@example.test"), the metadata shows "Requested by" with name, email and role instead of a plugin, and the title and items sit in a box tagged "Written by the requester". The requester sees "(you)" in the heading and is not offered Approve; the kernel refuses that approval as well. A sign-off a plugin action asked for keeps its plugin heading and contents box, and adds an "Action run by" line naming the person who ran the action. That person is not offered Approve either.
+
+**Rollbacks (issue #27).** An update that restores an earlier version's code (MCP `rollback_plugin`) carries `rollback` in its payload, written by the kernel. Its heading says "Roll back plugin rb-probe: restore the code of version 1.0.0 as version 2.0.1 (installed now: 2.0.0)", the card says the plugin's data is not rolled back, and it lists every migration added after the restored version, which stays applied: the restored code was not written for those tables (a column added as NOT NULL makes the old inserts fail). This is a warning; Approve is still offered. Migrations are never reversed. Every string the plugin wrote (the request title, item labels and contents, the plugin's display name, description and author, key descriptions, the message, the HTTP request and its `purpose`) is shown inside a dashed box tagged "Written by the plugin: ...", so a title such as "Install Salon walk-ins 1.2.0" or a display name such as "opensignoff kernel" cannot pass as kernel text.
 
 **Hidden characters.** A lone carriage return, U+2028 and U+2029, bidirectional controls (U+202A to U+202E, U+2066 to U+2069), zero-width characters and every other control or format character (Unicode Cc and Cf, except tab and line feed) are shown as markers such as `<U+202E>` wherever plugin text appears (`src/shell/visible.ts`). The file diff splits lines on every JavaScript line terminator (CRLF, LF, lone CR, U+2028, U+2029), as the TypeScript compiler does, so code after a lone CR shows on its own line. Lines that contain such characters are marked `!` and outlined, and the card lists them by file and line. For gated calls and requests the card counts the hidden characters at the top.
 
@@ -73,6 +77,8 @@ For installs and updates the shell computes everything from the two bundles itse
 
 - the plugin id, version or display name is missing or the id does not match the name pattern;
 - the payload kind is unknown;
+- the signed-in user asked for this sign-off (`requestedBy.you`), or `requestedBy` is present but malformed;
+- `plugin_upgrade`: `rollback` is present but not complete (`restoredVersion`, `fromVersion`, a list of `newerMigrations`);
 - `contact_message`: the message has no body, contact or valid channel, the recipient is missing, or the contact has no phone number (SMS) or email address (email) on file;
 - `http_send`: the URL is not http(s), the method is not POST, PUT, PATCH or DELETE, the purpose is missing, or a header name or value contains a line break or hidden character;
 - `request`: the title or item list is missing, or any item has an unknown kind or misses a required field (`text` needs `text`; `link` needs `url`; `diff` needs `before` and `after`; `asset` needs `assetId`, `contentType` and a same-origin `url`). An asset whose `url` is not a same-origin path is not shown (the CSP allows images from the shell's own origin only) and cannot be approved;
@@ -144,6 +150,10 @@ type ShellApproval = {
   decidedAt?: string;
   decidedBy?: { userId: string };
   comment?: string;                // the approver's comment
+  // Issue #27: who asked for a sign-off through MCP (plugin "core"), from the
+  // users table. `you`: the signed-in user asked for it. Outside the payload,
+  // because it depends on the viewer.
+  requestedBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean };
   payload: ApprovalPayload;
 };
 
@@ -152,7 +162,9 @@ type ApprovalPayload =
   | { kind: "http_send"; request: HttpSendRequest }          // never the secret, only the credential name
   | { kind: "request"; title: string; items: ShellApprovalItem[] }
   | { kind: "plugin_install"; next: Bundle }
-  | { kind: "plugin_upgrade"; installed: Bundle; next: Bundle };
+  | { kind: "plugin_upgrade"; installed: Bundle; next: Bundle;
+      // Issue #27: set when the update restores an earlier version's code.
+      rollback?: { restoredVersion: string; fromVersion: string; newerMigrations: string[] } };
 
 // ApprovalItem from contract/v0/types.ts, with assets resolved to a URL:
 type ShellApprovalItem = ApprovalItem | { kind: "asset"; label: string; assetId: string; url: string; contentType: string };

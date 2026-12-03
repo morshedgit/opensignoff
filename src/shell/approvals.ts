@@ -6,9 +6,11 @@
 //
 // Kernel text and plugin text are kept apart. The card heading and the
 // metadata are written by the shell from facts the kernel holds (plugin id,
-// scope, kind). Every string the plugin wrote (titles, labels, display name,
-// message text, request, purpose) sits inside a region labelled "Written by
-// the plugin", so it cannot pass as kernel text.
+// scope, kind, the requester's email, a rollback label). Every string the
+// plugin wrote (titles, labels, display name, message text, request, purpose)
+// sits inside a region labelled "Written by the plugin", so it cannot pass as
+// kernel text. A sign-off a workspace user asked for (issue #27) has no
+// plugin: its contents are labelled "Written by the requester" instead.
 //
 // Hidden characters (lone CR, U+2028, bidi controls, zero-width and other
 // control or format characters) are shown as <U+XXXX> markers everywhere.
@@ -21,7 +23,7 @@
 // Approve is offered only when `approvalProblems` finds nothing: every part
 // of the payload has a known shape and was shown in full.
 import { CORE_EVENTS, SCOPES, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { ApprovalPayload, BundleFiles, Decision, KernelClient, ShellApproval, ShellApprovalItem } from "./client.ts";
+import type { ApprovalPayload, BundleFiles, Decision, KernelClient, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
 import { contractMismatch } from "./contract-check.ts";
@@ -117,11 +119,17 @@ export class ApprovalInbox {
     const fmt = (s: string) => formatValue(s, "datetime", this.#opts.format);
     const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
     const hidden = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
+    const requester = isObj(a.requestedBy) ? a.requestedBy : null;
+    // Asked for directly by a workspace user (plugin "core", a reserved name),
+    // not by a plugin action that a person ran.
+    const direct = requester !== null && isCore(a);
     const meta = h(
       "dl",
       { class: "meta" },
-      h("dt", {}, "Plugin"),
-      h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`),
+      direct
+        ? [h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))]
+        : [h("dt", {}, "Plugin"), h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`)],
+      requester && !direct ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(requester))] : null,
       h("dt", {}, "Permission used"),
       h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing or updating a plugin)"),
       h("dt", {}, "Requested"),
@@ -134,9 +142,9 @@ export class ApprovalInbox {
       { class: "card approval", id: `approval-${a.approvalId}` },
       h("header", {}, h("span", { class: `badge state-${a.state}` }, stateLabel(a.state)), " ", h("h2", {}, headline(a))),
       meta,
-      byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
+      direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
-      payloadView(a.payload),
+      payloadView(a.payload, direct ? "requester" : "plugin"),
       a.state === "pending" && problems.length ? errorBox("Approve is not offered because:", problems) : null,
       a.state === "pending" ? this.#decisionForm(a, problems.length === 0) : null,
     );
@@ -193,7 +201,21 @@ export class ApprovalInbox {
 // A region for text the plugin wrote. Styled apart (dashed border, tag) so
 // it cannot pass as kernel text.
 export function byPlugin(what: string, ...content: Child[]): VNode {
-  return h("div", { class: "plugin-text" }, h("small", { class: "plugin-tag" }, `Written by the plugin: ${what}`), content);
+  return byAuthor("plugin", what, ...content);
+}
+
+// The same region for an ad-hoc sign-off: the requester (through their AI
+// client) wrote the title and the items, not opensignoff.
+export function byAuthor(author: "plugin" | "requester", what: string, ...content: Child[]): VNode {
+  return h("div", { class: "plugin-text" }, h("small", { class: "plugin-tag" }, `Written by the ${author}: ${what}`), content);
+}
+
+// The requester, from kernel facts: name, email and role from the users
+// table. The name is what a person typed, so hidden characters are shown.
+export function requesterText(r: Requester): string {
+  const one = (s: unknown) => reveal(String(s), { newlines: false });
+  const who = r.email ? one(r.email) : `user ${one(r.userId)}`;
+  return `${r.name ? `${one(r.name)}, ` : ""}${who}${r.role ? ` (${one(r.role)})` : ""}${r.you ? ", that is you" : ""}`;
 }
 
 // Plugin text in a <pre>, hidden characters shown as markers.
@@ -212,10 +234,17 @@ export function headline(a: ShellApproval): string {
     case "http_send":
       return `${METHODS.has(p.request?.method) ? p.request.method : "HTTP"} request to ${hostOf(String(p.request?.url))}, requested by ${who}`;
     case "request":
+      if (isObj(a.requestedBy) && isCore(a)) {
+        const r = a.requestedBy;
+        return `Sign-off requested by workspace user ${r.email ? reveal(String(r.email), { newlines: false }) : reveal(String(r.userId), { newlines: false })}${r.you ? " (you)" : ""}`;
+      }
       return `Sign-off requested by ${who}`;
     case "plugin_install":
       return `Install ${who} version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}`;
     case "plugin_upgrade":
+      if (isObj(p.rollback)) {
+        return `Roll back ${who}: restore the code of version ${reveal(String(p.rollback.restoredVersion), { newlines: false })} as version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })} (installed now: ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })})`;
+      }
       return `Update ${who} from version ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })} to ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}`;
     default:
       return `Unknown request from ${who}`;
@@ -223,6 +252,8 @@ export function headline(a: ShellApproval): string {
 }
 
 // ------------------------------------------------------------------ shape checks
+
+const isCore = (a: ShellApproval) => a.plugin?.name === "core";
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -235,6 +266,11 @@ export function approvalProblems(a: ShellApproval): string[] {
   const out: string[] = [];
   if (!isObj(a.plugin) || !isStr(a.plugin.name) || !PLUGIN_NAME.test(a.plugin.name) || !isStr(a.plugin.version) || !isStr(a.plugin.displayName)) {
     out.push("The plugin's id, version or name is missing or not valid.");
+  }
+  if (a.requestedBy !== undefined) {
+    const r = a.requestedBy as unknown;
+    if (!isObj(r) || !isStr(r.userId) || typeof r.you !== "boolean") out.push("Who asked for this sign-off is not known.");
+    else if (r.you) out.push("You asked for this sign-off, so someone else must approve it.");
   }
   out.push(...payloadProblems(a.payload));
   // Bundles report hidden characters per line in payloadProblems.
@@ -281,6 +317,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!isBundle(p.next) || (p.kind === "plugin_upgrade" && !isBundle(p.installed))) return ["The plugin files are missing."];
       const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
       const out: string[] = [];
+      if (p.kind === "plugin_upgrade" && p.rollback !== undefined && !isRollback(p.rollback)) out.push("The rollback details are incomplete.");
       if (!c.report.ok) out.push("The bundle does not pass the contract validator.");
       const hidden = hiddenLines(p.next);
       if (hidden.length) out.push(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters (marked with ! in the diff).`);
@@ -308,6 +345,10 @@ function itemProblems(item: unknown): string[] {
     default:
       return [`unknown kind of item: ${reveal(String(item.kind), { newlines: false })}.`];
   }
+}
+
+function isRollback(v: unknown): v is RollbackLabel {
+  return isObj(v) && isStr(v.restoredVersion) && isStr(v.fromVersion) && Array.isArray(v.newerMigrations) && v.newerMigrations.every(isStr);
 }
 
 function isBundle(v: unknown): v is BundleFiles {
@@ -350,7 +391,7 @@ export function canApprove(p: ApprovalPayload): boolean {
 
 // ------------------------------------------------------------------ payloads
 
-export function payloadView(p: ApprovalPayload): VNode {
+export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" = "plugin"): VNode {
   switch (p?.kind) {
     case "contact_message":
       return contactMessageView(p);
@@ -360,12 +401,12 @@ export function payloadView(p: ApprovalPayload): VNode {
       return h(
         "div",
         { class: "payload" },
-        byPlugin("the title, labels and contents below", h("h3", { class: "plugin-title" }, reveal(String(p.title))), (Array.isArray(p.items) ? p.items : []).map(itemView)),
+        byAuthor(author, "the title, labels and contents below", h("h3", { class: "plugin-title" }, reveal(String(p.title))), (Array.isArray(p.items) ? p.items : []).map(itemView)),
       );
     case "plugin_install":
       return bundleView(null, p.next);
     case "plugin_upgrade":
-      return bundleView(p.installed, p.next);
+      return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined);
     default:
       return errorBox("Unknown approval type. It cannot be shown.", [reveal(String((p as { kind?: unknown })?.kind))]);
   }
@@ -537,10 +578,11 @@ export function consentLines(scopes: readonly string[]): string[] {
   return scopes.filter((s) => !implied.has(s));
 }
 
-export function bundleView(installed: BundleFiles | null, next: BundleFiles): VNode {
+export function bundleView(installed: BundleFiles | null, next: BundleFiles, rollback?: RollbackLabel): VNode {
   const c = bundleChanges(installed, next);
   const m = c.manifest;
   const sections: VNode[] = [];
+  if (rollback) sections.push(rollbackNotice(rollback));
 
   if (!c.report.ok) {
     sections.push(errorBox("This bundle does not pass the contract validator.", c.report.errors.map((e) => reveal(`${e.code} ${e.file}${e.path ? " " + e.path : ""}: ${e.message}`))));
@@ -658,6 +700,26 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles): VN
   );
 
   return h("div", { class: "payload bundle" }, sections);
+}
+
+// A rollback, in kernel words (issue #27). Data is never rolled back, and
+// migrations are not reversed: the warning lists the ones the restored code
+// was not written for.
+export function rollbackNotice(r: RollbackLabel): VNode {
+  const v = reveal(r.restoredVersion, { newlines: false });
+  return h(
+    "section",
+    { class: "rollback" },
+    h("p", { class: "notice" }, `This update is a rollback: it restores the code and screens of version ${v}. The plugin's data is not rolled back.`),
+    r.newerMigrations.length
+      ? h(
+          "div",
+          { class: "notice error", role: "alert" },
+          h("p", {}, `${r.newerMigrations.length === 1 ? "This migration was added after version " + v + " and stays applied." : "These migrations were added after version " + v + " and stay applied."} The restored code was not written for the tables they changed: for example, a column added as NOT NULL makes the old code's inserts fail. Check the plugin after approving.`),
+          h("ul", {}, r.newerMigrations.map((f) => h("li", {}, h("code", {}, reveal(f, { newlines: false }))))),
+        )
+      : h("p", { class: "muted" }, `No migration was added after version ${v}, so the restored code runs against the tables it was written for.`),
+  );
 }
 
 function scopeItem(name: string, m: Manifest | undefined): VNode {

@@ -42,6 +42,9 @@ export type StubProps = {
   // Set on stubs handed to one event handler call, or to a workflow step
   // whose run a handler started: what caused this call (events.ts).
   cause: Cause | null;
+  // The workspace user who ran the action this call belongs to (UI or MCP),
+  // set by the supervisor. Null for workflows, events, crons and previews.
+  actor?: string | null;
 };
 
 // Binding name to the kernel class that serves it.
@@ -161,6 +164,9 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       title: r.title,
       request: { title: r.title, items: r.items },
       approver: r.approver,
+      // Issue #27: the person who ran the action is the requester, so they
+      // cannot approve a sign-off their own action asked for.
+      requestedBy: this.ctx.props.actor ?? null,
       expiresInMs: r.expiresInMs,
     });
   }

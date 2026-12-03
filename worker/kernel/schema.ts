@@ -202,6 +202,26 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS mcp_tokens_user ON mcp_tokens (user_id)`,
     ],
   },
+  {
+    // Issue #27: live plugin previews per user, and every preview code load
+    // in the last hour, for the caps in preview-cap.ts.
+    name: "0007_previews",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS previews (
+        id TEXT PRIMARY KEY,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS previews_user ON previews (created_by, expires_at)`,
+      `CREATE TABLE IF NOT EXISTS preview_loads (
+        id TEXT PRIMARY KEY,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS preview_loads_user ON preview_loads (created_by, created_at)`,
+    ],
+  },
 ];
 
 // One migration run per database binding per isolate.

@@ -343,6 +343,73 @@ describe("approval inbox", () => {
     assert.match(textContent(card), /Written by the plugin: the name it shows for itself/);
   });
 
+  test("a sign-off a workspace user asked for names them in the heading; the requester is not offered Approve (issue #27)", async () => {
+    const payload = { kind: "request", title: "Holiday designs", items: [{ kind: "text", label: "Copy", text: "Sale" }] };
+    const base = { state: "pending", scope: "approvals.request", plugin: { name: "core", displayName: "core", version: "" }, createdAt: "2026-12-02T10:00:00Z", payload };
+    const requester = { userId: "u1", email: "ana@example.test", name: `Ana${RLO}`, role: "marketer" };
+    const client = {
+      listApprovals: async () => [
+        { ...base, approvalId: "r-other", requestedBy: { ...requester, you: false } },
+        { ...base, approvalId: "r-mine", requestedBy: { ...requester, you: true } },
+        { ...base, approvalId: "r-bad", requestedBy: { email: "x@example.test" } },
+        // A plugin action that someone ran asked for it: still the plugin's ticket.
+        { ...base, approvalId: "r-action", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, requestedBy: { ...requester, you: true } },
+      ],
+      kernelContract: () => CONTRACT_DIGEST,
+    } as unknown as KernelClient;
+    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const other = byId(view, "approval-r-other");
+    assert.equal(textContent(byTag(other, "h2")[0]), "Sign-off requested by workspace user ana@example.test");
+    assert.match(textContent(other), /Requested byAna<U\+202E>, ana@example\.test \(marketer\)/);
+    assert.match(textContent(other), /Written by the requester: the title, labels and contents below/);
+    assert.ok(!textContent(other).includes("Written by the plugin"), "no plugin wrote it");
+    assert.equal(approveButtons(other).length, 1);
+    const mine = byId(view, "approval-r-mine");
+    assert.equal(textContent(byTag(mine, "h2")[0]), "Sign-off requested by workspace user ana@example.test (you)");
+    assert.equal(approveButtons(mine).length, 0);
+    assert.match(textContent(mine), /You asked for this sign-off, so someone else must approve it/);
+    assert.equal(approveButtons(byId(view, "approval-r-bad")).length, 0, "a malformed requester blocks Approve");
+    const action = byId(view, "approval-r-action");
+    assert.equal(textContent(byTag(action, "h2")[0]), "Sign-off requested by plugin promo");
+    assert.match(textContent(action), /Action run byAna<U\+202E>, ana@example\.test \(marketer\), that is you/);
+    assert.match(textContent(action), /Written by the plugin: the title, labels and contents below/);
+    assert.equal(approveButtons(action).length, 0, "whoever ran the action cannot approve it");
+  });
+
+  test("a rollback is labelled, and migrations newer than the restored code are listed (issue #27)", async () => {
+    const installed = exampleUpgrade(readExampleBundle("salon-walkin"));
+    const next = { ...readExampleBundle("salon-walkin"), "migrations/0003_visit_notes.sql": installed["migrations/0003_visit_notes.sql"] };
+    const m = JSON.parse(next["manifest.json"]);
+    m.version = "1.2.1";
+    next["manifest.json"] = JSON.stringify(m, null, 2);
+    const rollback = { restoredVersion: "1.1.0", fromVersion: "1.2.0", newerMigrations: ["migrations/0003_visit_notes.sql"] };
+    const base = { state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon", version: "1.2.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const client = {
+      listApprovals: async () => [
+        { ...base, approvalId: "rb", payload: { kind: "plugin_upgrade", installed, next, rollback } },
+        { ...base, approvalId: "rb-none", payload: { kind: "plugin_upgrade", installed, next, rollback: { ...rollback, newerMigrations: [] } } },
+        { ...base, approvalId: "rb-bad", payload: { kind: "plugin_upgrade", installed, next, rollback: { restoredVersion: "1.1.0" } } },
+        { ...base, approvalId: "up", payload: { kind: "plugin_upgrade", installed: readExampleBundle("salon-walkin"), next: installed } },
+      ],
+      kernelContract: () => CONTRACT_DIGEST,
+    } as unknown as KernelClient;
+    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const rb = byId(view, "approval-rb");
+    assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin salon-walkin: restore the code of version 1.1.0 as version 1.2.1 (installed now: 1.2.0)");
+    assert.match(textContent(rb), /This update is a rollback: it restores the code and screens of version 1\.1\.0\. The plugin's data is not rolled back\./);
+    assert.match(textContent(rb), /This migration was added after version 1\.1\.0 and stays applied[\s\S]*NOT NULL[\s\S]*migrations\/0003_visit_notes\.sql/);
+    assert.equal(approveButtons(rb).length, 1, "a warning, not a block");
+    const none = byId(view, "approval-rb-none");
+    assert.match(textContent(none), /No migration was added after version 1\.1\.0/);
+    assert.ok(!/stays? applied/.test(textContent(none)));
+    const bad = byId(view, "approval-rb-bad");
+    assert.equal(approveButtons(bad).length, 0);
+    assert.match(textContent(bad), /The rollback details are incomplete/);
+    const up = byId(view, "approval-up");
+    assert.match(textContent(byTag(up, "h2")[0]), /^Update plugin salon-walkin from version 1\.1\.0 to 1\.2\.0$/);
+    assert.ok(!/rollback/i.test(textContent(up)), "a plain update is not labelled as a rollback");
+  });
+
   test("hidden characters in a message are shown as markers and counted", async () => {
     const payload = { kind: "contact_message", message: { contactId: "c", channel: "sms", body: `Pay at ${RLO}moc.evil` }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } };
     const client = { listApprovals: async () => [{ approvalId: "h1", state: "pending", scope: "notify.contact", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;

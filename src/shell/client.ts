@@ -40,7 +40,16 @@ export type ApprovalPayload =
   // Kernel install and upgrade: the full bundles. The shell diffs them and
   // reads consent text from its own copy of contract/v0/scopes.json.
   | { readonly kind: "plugin_install"; readonly next: BundleFiles }
-  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles };
+  // `rollback` is set by the kernel when the update restores an earlier
+  // version's code (MCP rollback_plugin). `newerMigrations` are the applied
+  // migrations the restored code was not written for; they stay applied.
+  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel };
+
+export type RollbackLabel = { readonly restoredVersion: string; readonly fromVersion: string; readonly newerMigrations: readonly string[] };
+
+// The workspace user who asked for an ad-hoc sign-off, from the kernel's
+// users table. `you` is true when the signed-in user asked for it.
+export type Requester = { readonly userId: string; readonly email: string | null; readonly name: string | null; readonly role: string | null; readonly you: boolean };
 
 export type ShellApproval = {
   readonly approvalId: string;
@@ -53,6 +62,8 @@ export type ShellApproval = {
   readonly decidedAt?: string;
   readonly decidedBy?: { readonly userId: string };
   readonly comment?: string;
+  // Set for a sign-off a workspace user asked for (plugin "core").
+  readonly requestedBy?: Requester;
   readonly payload: ApprovalPayload;
 };
 

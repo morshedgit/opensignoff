@@ -15,7 +15,7 @@ import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/v
 import { payloadDigest } from "../../src/shell/digest.ts";
 import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
 import { gatewayFetch, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
-import type { User } from "./identity.ts";
+import { getUser, type User } from "./identity.ts";
 import { deliverContactMessage, type StoredContactMessage } from "./notify.ts";
 import { registryEntry } from "./registry.ts";
 import { DAY_MS } from "./time.ts";
@@ -41,6 +41,10 @@ export type Approval = {
   // A workspace user who may decide besides the Owner (approvals.request
   // only). Absent: Owners only.
   approver?: { userId: string };
+  // The workspace user who asked for this sign-off (request_approval over
+  // MCP, issue #27). Written by the kernel from the caller's own login, never
+  // from request input. Absent on plugin and kernel tickets.
+  requestedBy?: { userId: string };
   decidedAt?: string;
   decidedBy?: { userId: string };
   comment?: { kind: "untrusted_text"; text: string; source: "approver_comment" };
@@ -58,6 +62,7 @@ type Row = {
   created_at: string;
   expires_at: string | null;
   approver: string | null;
+  requested_by: string | null;
   decided_at: string | null;
   decided_by: string | null;
   comment: string | null;
@@ -66,6 +71,14 @@ type Row = {
 
 // Contract ApprovalRequest: "Omitted: 30 days".
 export const DEFAULT_EXPIRY_MS = 30 * DAY_MS;
+
+// Tickets created before issue #27 kept the requester inside the request.
+function requesterOf(r: Row): string | null {
+  if (r.requested_by) return r.requested_by;
+  if (r.plugin !== CORE_REQUESTER) return null;
+  const id = (JSON.parse(r.request) as { requestedBy?: { userId?: unknown } } | null)?.requestedBy?.userId;
+  return typeof id === "string" ? id : null;
+}
 
 const fromRow = (r: Row): Approval => ({
   approvalId: r.id,
@@ -77,6 +90,7 @@ const fromRow = (r: Row): Approval => ({
   createdAt: r.created_at,
   expiresAt: r.expires_at ?? new Date(Date.parse(r.created_at) + DEFAULT_EXPIRY_MS).toISOString(),
   ...(r.approver ? { approver: { userId: r.approver } } : {}),
+  ...(requesterOf(r) ? { requestedBy: { userId: requesterOf(r)! } } : {}),
   ...(r.decided_at ? { decidedAt: r.decided_at } : {}),
   ...(r.decided_by ? { decidedBy: { userId: r.decided_by } } : {}),
   ...(r.comment !== null ? { comment: { kind: "untrusted_text" as const, text: r.comment, source: "approver_comment" as const } } : {}),
@@ -114,17 +128,29 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     const cols = new Set(ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(approvals)").toArray().map((c) => c.name));
     if (!cols.has("expires_at")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN expires_at TEXT");
     if (!cols.has("approver")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN approver TEXT");
+    // Issue #27: who asked for an ad-hoc sign-off.
+    if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
+    this.backfillRequesters();
+  }
+
+  // Tickets created before issue #27 kept the requester inside the request.
+  // Copied into the column, so the guard in decide() covers them too. Runs on
+  // every start; it touches only rows still missing the column.
+  backfillRequesters(): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE approvals SET requested_by = json_extract(request, '$.requestedBy.userId') WHERE requested_by IS NULL AND plugin = 'core' AND json_type(request, '$.requestedBy.userId') = 'text'",
+    );
   }
 
   // Stores the ticket and starts its Workflow (expiry, notifications, telling
   // the plugin). If the Workflow cannot start, the ticket is removed again:
   // a ticket that can never expire or be announced is not created.
-  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; expiresInMs?: number }): Promise<ApprovalTicket> {
+  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; expiresInMs?: number }): Promise<ApprovalTicket> {
     const id = crypto.randomUUID();
     const now = Date.now();
     const expiresAt = new Date(now + (input.expiresInMs ?? DEFAULT_EXPIRY_MS)).toISOString();
     this.ctx.storage.sql.exec(
-      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at, expires_at, approver) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at, expires_at, approver, requested_by) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
       id,
       input.plugin,
       input.scope,
@@ -133,6 +159,7 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
       new Date(now).toISOString(),
       expiresAt,
       input.approver ?? null,
+      input.requestedBy ?? null,
     );
     try {
       await this.env.TICKETS.create({ id, params: { approvalId: id, expiresAt } });
@@ -166,17 +193,21 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // Moves a pending ticket to a decision. `changed` is false when the ticket
   // was no longer pending (decided or expired): the caller must then perform
   // nothing. A ticket past its expiry cannot be decided even if its Workflow
-  // has not expired it yet.
+  // has not expired it yet. The user who asked for a sign-off cannot approve
+  // it (issue #27); the API route refuses that first with a clear error, and
+  // this guard holds for every other caller.
   decide(id: string, decision: Decision, by: { userId: string }, comment?: string): { changed: boolean; approval: Approval | null } {
     const now = new Date().toISOString();
     const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?)",
+      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?) AND NOT (? = 'approved' AND requested_by IS NOT NULL AND requested_by = ?)",
       decision,
       now,
       by.userId,
       comment ?? null,
       id,
       now,
+      decision,
+      by.userId,
     );
     return { changed: rowsWritten > 0, approval: this.get(id) };
   }
@@ -221,9 +252,9 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean
 export const CORE_REQUESTER = "core";
 
 // Whether this user asked for this ticket themselves (request_approval over
-// MCP). They may see it, not decide it, unless they are also its approver.
-export const requestedBy = (user: Pick<User, "id">, a: Approval): boolean =>
-  a.plugin === CORE_REQUESTER && (a.request as { requestedBy?: { userId?: string } } | null)?.requestedBy?.userId === user.id;
+// MCP). They may see it. They may never approve it, even as an Owner
+// (issue #27): ApprovalQueue.decide and the decision route both refuse.
+export const requestedBy = (user: Pick<User, "id">, a: Approval): boolean => a.requestedBy?.userId === user.id;
 
 // The tickets a user may see, newest first: the shell's inbox (/api/approvals)
 // and the MCP list_approvals tool both call this. `ownRequests` also returns
@@ -262,6 +293,10 @@ export type ShellApproval = {
   decidedAt?: string;
   decidedBy?: { userId: string };
   comment?: string;
+  // Who asked for an ad-hoc sign-off (issue #27), from the users table.
+  // `you` is true when the viewer asked for it; they cannot approve it.
+  // Kept outside the payload because `you` depends on the viewer.
+  requestedBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean };
   payload: Record<string, unknown>;
 };
 
@@ -284,7 +319,10 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       return { kind: "plugin_install", next: req.bundle };
     case "kernel.upgrade": {
       const installed = await plugins(env, a.plugin).installed();
-      return { kind: "plugin_upgrade", installed: installed?.bundle ?? {}, next: req.bundle };
+      const rb = req.rollback as { restoredVersion: string; fromVersion: string; newerMigrations: string[] } | undefined;
+      // A rollback (MCP rollback_plugin) says so, with the migrations that
+      // are newer than the restored code (issue #27). Kernel-written.
+      return { kind: "plugin_upgrade", installed: installed?.bundle ?? {}, next: req.bundle, ...(rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {}) };
     }
     default:
       return { kind: `unknown:${a.scope}` };
@@ -304,8 +342,13 @@ async function pluginSummary(env: KernelEnv, a: Approval): Promise<ShellApproval
   return { name: a.plugin, displayName: a.plugin, version: "" };
 }
 
-export async function toShell(env: KernelEnv, a: Approval): Promise<{ approval: ShellApproval; digest: string }> {
+export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id">): Promise<{ approval: ShellApproval; digest: string }> {
   const payload = await shellPayload(env, a);
+  let requester: ShellApproval["requestedBy"];
+  if (a.requestedBy) {
+    const u = await getUser(env, a.requestedBy.userId);
+    requester = { userId: a.requestedBy.userId, email: u?.email ?? null, name: u?.name ?? null, role: u?.role ?? null, you: viewer?.id === a.requestedBy.userId };
+  }
   const approval: ShellApproval = {
     approvalId: a.approvalId,
     state: a.state,
@@ -316,6 +359,7 @@ export async function toShell(env: KernelEnv, a: Approval): Promise<{ approval: 
     ...(a.decidedAt ? { decidedAt: a.decidedAt } : {}),
     ...(a.decidedBy ? { decidedBy: a.decidedBy } : {}),
     ...(a.comment ? { comment: a.comment.text } : {}),
+    ...(requester ? { requestedBy: requester } : {}),
     payload,
   };
   return { approval, digest: await payloadDigest(payload) };
@@ -345,8 +389,8 @@ const PERFORMERS: Record<string, Performer> = {
     return plugins(env, a.plugin).install(bundle, { mode: "install", consent: true });
   },
   "kernel.upgrade": async (env, a) => {
-    const { bundle, fromHash } = a.request as { bundle: Bundle; fromHash: string };
-    return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash });
+    const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
+    return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
   },
   // Sends through an outbound channel to the recipient stored in the ticket.
   // No real provider is connected yet (notify.ts).

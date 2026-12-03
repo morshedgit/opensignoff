@@ -66,7 +66,16 @@ export async function requestInstall(env: KernelEnv, bundle: unknown): Promise<R
   return { ok: true, ticket };
 }
 
-export async function requestUpgrade(env: KernelEnv, name: string, bundle: unknown): Promise<RequestResult> {
+// A rollback (MCP rollback_plugin, docs/mcp.md section 5) is an upgrade whose
+// files are an earlier version's. Only the kernel's rollback path passes this,
+// never a caller's input: the inbox and the MCP results label the ticket as a
+// rollback from it, and list the migrations newer than the restored code,
+// which stay applied (issue #27).
+// `codeMigrations` are the migrations the restored code was written for; the
+// install keeps them with the new version, so a later rollback to it knows.
+export type RollbackInfo = { restoredVersion: string; newerMigrations: string[]; codeMigrations: string[] };
+
+export async function requestUpgrade(env: KernelEnv, name: string, bundle: unknown, rollback?: RollbackInfo): Promise<RequestResult> {
   if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
   const current = await plugins(env, name).installed();
   if (!current) return { ok: false, status: 404, error: "plugin is not installed" };
@@ -76,8 +85,17 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
   const ticket = await approvalQueue(env).create({
     plugin: current.name,
     scope: "kernel.upgrade",
-    title: `Upgrade ${current.name} ${current.version} to ${manifest.version}${report.needsConsent ? " (new permissions)" : ""}`,
-    request: { bundle, fromHash: current.hash, fromVersion: current.version, report, items: await consentItems(env, manifest) },
+    title: rollback
+      ? `Roll back ${current.name} ${current.version} to the code of ${rollback.restoredVersion}, as ${manifest.version}${report.needsConsent ? " (new permissions)" : ""}`
+      : `Upgrade ${current.name} ${current.version} to ${manifest.version}${report.needsConsent ? " (new permissions)" : ""}`,
+    request: {
+      bundle,
+      fromHash: current.hash,
+      fromVersion: current.version,
+      report,
+      items: await consentItems(env, manifest),
+      ...(rollback ? { rollback: { restoredVersion: rollback.restoredVersion, fromVersion: current.version, newerMigrations: rollback.newerMigrations, codeMigrations: rollback.codeMigrations } } : {}),
+    },
   });
   return { ok: true, ticket, report };
 }

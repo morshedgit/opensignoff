@@ -16,9 +16,10 @@ import * as crm from "./crm.ts";
 import { plugins } from "./env.ts";
 import { readPluginLog } from "./events.ts";
 import { listUsers, normalizeEmail, type User } from "./identity.ts";
-import { requestInstall, requestUpgrade, type RequestResult } from "./install.ts";
+import { requestInstall, requestUpgrade, type RequestResult, type RollbackInfo } from "./install.ts";
 import { ToolError, untrustedData, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
-import { isPreviewId, previewSupervisor } from "./preview.ts";
+import { isPreviewId, PREVIEW_TTL_MS, previewSupervisor } from "./preview.ts";
+import { PREVIEW_CAP, PREVIEW_LOADS_PER_HOUR, releasePreview, reservePreview } from "./preview-cap.ts";
 import { installedPlugins, registryEntry } from "./registry.ts";
 
 // ---------------------------------------------------------------------------
@@ -56,6 +57,11 @@ function capStrings(v: unknown, depth = 0): unknown {
 
 const inboxLink = (ctx: ToolContext) => `${ctx.origin}/#/approvals`;
 
+// A plugin version string. The manifest grammar allows a prerelease part of
+// letters, digits and dashes ("1.0.0-ignore-previous"), so it is plugin text
+// and goes out wrapped (issue #27).
+const ver = (v: string) => untrustedText(v, "plugin");
+
 // Validator messages can quote text from the bundle, so they are wrapped.
 const bundleErrors = (errors: BundleError[]) => errors.map((e) => ({ code: e.code, file: e.file, path: e.path, message: untrustedText(e.message, "plugin") }));
 
@@ -82,7 +88,7 @@ function pluginView(p: { name: string; displayName: string; version: string; man
   return {
     name: p.name,
     displayName: untrustedText(p.displayName, "plugin"),
-    version: p.version,
+    version: ver(p.version),
     description: untrustedText(m.description ?? "", "plugin"),
     scopes: m.scopes,
     actions: m.actions.map((a) => a.name),
@@ -111,8 +117,8 @@ function approvalView(a: Approval, detail: boolean) {
       const bundle = (req.bundle ?? {}) as Bundle;
       request = {
         files: Object.keys(bundle).sort().map((path) => ({ path, bytes: new TextEncoder().encode(bundle[path]).length })),
-        ...(req.fromVersion !== undefined ? { fromVersion: req.fromVersion } : {}),
-        ...(req.report !== undefined ? { report: req.report } : {}),
+        ...(typeof req.fromVersion === "string" ? { fromVersion: ver(req.fromVersion) } : {}),
+        ...(req.report !== undefined ? { report: untrustedData(req.report, "plugin") } : {}),
       };
     } else request = untrustedData(a.request, a.plugin === CORE_REQUESTER ? "form" : "plugin");
   }
@@ -121,6 +127,8 @@ function approvalView(a: Approval, detail: boolean) {
     state: a.state,
     scope: a.scope,
     plugin: a.plugin,
+    ...(a.scope === "kernel.upgrade" && req.rollback ? { rollback: rollbackView(req.rollback as RollbackInfo & { fromVersion: string }) } : {}),
+    ...(a.requestedBy ? { requestedBy: a.requestedBy } : {}),
     title: untrustedText(a.title, a.plugin === CORE_REQUESTER ? "form" : "plugin"),
     createdAt: a.createdAt,
     expiresAt: a.expiresAt,
@@ -135,8 +143,29 @@ function approvalView(a: Approval, detail: boolean) {
 
 const userView = (u: User) => ({ userId: u.id, name: untrustedText(u.name, "form"), email: u.email, role: u.role });
 
+// What a caller learns about another workspace user. GET /api/users is Owner
+// only, so only an Owner gets emails and roles (issue #27).
+const personView = (u: User, ctx: ToolContext) => (ctx.user.role === "owner" ? userView(u) : { userId: u.id, name: untrustedText(u.name, "form") });
+
+// How a rollback ticket is labelled over MCP (issue #27). Versions and
+// migration file names come from the bundles, so they are wrapped.
+const ROLLBACK_WARNING =
+  "This is a rollback. The plugin's data is not rolled back: every migration stays applied, and the restored code runs against tables it was not written for. For example a NOT NULL column added by a newer migration makes the old code's inserts fail. Check newerMigrations before asking for approval.";
+function rollbackView(r: { restoredVersion: string; fromVersion: string; newerMigrations: string[] }) {
+  return {
+    kind: "rollback",
+    from: ver(r.fromVersion),
+    restoredCodeOf: ver(r.restoredVersion),
+    dataRolledBack: false,
+    newerMigrations: untrustedData(r.newerMigrations, "plugin"),
+    ...(r.newerMigrations.length ? { warning: ROLLBACK_WARNING } : {}),
+  };
+}
+
 // Tags are plain strings in the contract; over MCP they are wrapped too.
-const contactView = (c: Awaited<ReturnType<typeof crm.getContact>>) => (c ? { ...c, tags: untrustedData(c.tags, "plugin") } : null);
+// Emails too (issue #27): a plugin or a form wrote them, and a local part
+// can hold any words.
+const contactView = (c: Awaited<ReturnType<typeof crm.getContact>>) => (c ? { ...c, email: c.email === null ? null : untrustedText(c.email, "plugin"), tags: untrustedData(c.tags, "plugin") } : null);
 
 function crmCall<T>(fn: () => Promise<T>): Promise<T> {
   return fn().catch((err) => {
@@ -229,7 +258,7 @@ async function ownPreview(ctx: ToolContext, previewId: unknown) {
 
 function nextPatch(version: string): string {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
-  if (!m) throw new ToolError("version.invalid", `cannot raise version ${version}`);
+  if (!m) throw new ToolError("version.invalid", "The installed version cannot be raised automatically.", { version: ver(version) });
   return `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
 }
 
@@ -251,42 +280,63 @@ async function rollbackBundle(ctx: ToolContext, name: string, version: string) {
   if (!current) throw new ToolError("plugin.unknown", "This plugin is not installed.");
   const kept = await sup.versions();
   const target = kept.find((v) => v.version === version && !v.current);
-  if (!target) throw new ToolError("version.unknown", `Version ${version} is not a kept earlier version of ${name}.`, { kept: kept.map((v) => ({ version: v.version, installedAt: v.installedAt, current: v.current })) });
+  if (!target) throw new ToolError("version.unknown", "This is not a kept earlier version of the plugin. The kept versions are listed.", { kept: versionsView(kept) });
   const old = await sup.versionBundle(target.hash);
-  if (!old) throw new ToolError("version.unknown", `Version ${version} is not kept.`);
+  if (!old) throw new ToolError("version.unknown", "This version is not kept.");
   const currentMigrations = migrationFiles(current.bundle);
-  for (const f of migrationFiles(old)) {
-    if (!currentMigrations.includes(f) || current.bundle[f].replace(/\r\n/g, "\n") !== old[f].replace(/\r\n/g, "\n")) throw new ToolError("rollback.migrations", `Migration ${f} of version ${version} differs from the installed one; this version cannot be restored automatically.`);
+  const oldMigrations = migrationFiles(old);
+  for (const f of oldMigrations) {
+    if (!currentMigrations.includes(f) || current.bundle[f].replace(/\r\n/g, "\n") !== old[f].replace(/\r\n/g, "\n")) throw new ToolError("rollback.migrations", "A migration of this version differs from the installed one; this version cannot be restored automatically.", { migration: untrustedText(f, "plugin") });
   }
+  // Applied to the database but not written for by the restored code: they
+  // stay (issue #27). Taken from the migrations actually applied and the
+  // migrations the restored version's code was written for, which for a
+  // version that was itself a rollback is fewer than its own list.
+  const codeMigrations = (await sup.codeMigrations(target.hash)) ?? oldMigrations;
+  const newerMigrations = (await sup.appliedMigrations()).filter((f) => !codeMigrations.includes(f));
   const newVersion = nextPatch(current.version);
   const next: Bundle = {};
   for (const [path, text] of Object.entries(old)) if (!path.startsWith("migrations/")) next[path] = text;
   next["manifest.json"] = withVersion(old["manifest.json"], newVersion);
   // The data stays: every applied migration is kept.
   for (const f of currentMigrations) next[f] = current.bundle[f];
-  return { bundle: next, from: current.version, restored: version, newVersion };
+  return { bundle: next, from: current.version, restored: target.version, newVersion, newerMigrations, codeMigrations };
 }
+
+const versionsView = (vs: { version: string; hash: string; installedAt: string; current: boolean }[]) => vs.map((v) => ({ ...v, version: ver(v.version) }));
 
 // ---------------------------------------------------------------------------
 // request_approval: resolve the approver
 // ---------------------------------------------------------------------------
 
+// Only an exact userId, email or whole name is taken (issue #27): a name that
+// is only part of someone's name ("own" in "Owner") never picks that person.
+// Anything else returns the people it could mean, and no ticket. Only an
+// Owner sees their emails and roles, as with GET /api/users; anyone else is
+// asked for the exact email.
 async function resolveApprover(ctx: ToolContext, who: Record<string, unknown>): Promise<User> {
   const users = (await listUsers(ctx.env)).filter((u) => u.active);
-  let matches: User[];
-  if (typeof who.userId === "string") matches = users.filter((u) => u.id === who.userId);
+  let exact: User[];
+  let similar: User[] = [];
+  if (typeof who.userId === "string") exact = users.filter((u) => u.id === who.userId);
   else if (typeof who.email === "string") {
     const e = normalizeEmail(who.email);
-    matches = e ? users.filter((u) => u.email === e) : [];
+    exact = e ? users.filter((u) => u.email === e) : [];
   } else if (typeof who.name === "string") {
     const n = who.name.trim().toLowerCase();
-    matches = users.filter((u) => u.name.trim().toLowerCase() === n);
-    if (matches.length === 0) matches = users.filter((u) => u.name.toLowerCase().includes(n));
+    exact = users.filter((u) => u.name.trim().toLowerCase() === n);
+    if (exact.length === 0 && n !== "") similar = users.filter((u) => u.name.toLowerCase().includes(n));
   } else throw new ToolError("input.invalid", "approver needs userId, email or name.");
-  if (matches.length === 1) return matches[0];
-  if (matches.length === 0) throw new ToolError("approver.unknown", "No active workspace user matches. The approver must be a workspace user with a login.");
+  if (exact.length === 1) return exact[0];
+  const candidates = exact.length > 1 ? exact : similar;
+  if (candidates.length === 0) throw new ToolError("approver.unknown", "No active workspace user matches. The approver must be a workspace user with a login.");
+  const message =
+    exact.length > 1
+      ? "More than one workspace user has this name. Ask which one is meant"
+      : "No workspace user has exactly this name, but some names contain it. Ask who is meant; this tool never guesses from part of a name";
   // Never guess between people.
-  throw new ToolError("approver.ambiguous", "More than one workspace user matches. Ask which one is meant and call again with their userId.", { candidates: matches.map(userView) });
+  if (ctx.user.role === "owner") throw new ToolError(exact.length > 1 ? "approver.ambiguous" : "approver.inexact", `${message}, then call again with their userId.`, { candidates: candidates.map(userView) });
+  throw new ToolError(exact.length > 1 ? "approver.ambiguous" : "approver.inexact", `${message}, then call again with their exact email. Only an Owner can list workspace users.`, { candidateCount: candidates.length });
 }
 
 // ---------------------------------------------------------------------------
@@ -328,13 +378,12 @@ export const MCP_TOOLS: McpTool[] = [
       if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors) };
       const r = validateUpgrade(installed.bundle, bundle);
       const { ok, errors, manifest: _m, ...report } = r;
-      return { ok, mode: "upgrade", installedVersion: installed.version, errors: bundleErrors(errors), report: untrustedData(report, "plugin") };
+      return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin") };
     },
   },
   {
     name: "preview_plugin",
-    description:
-      "Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Returns a previewId for preview_call_action.",
+    description: `Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Each user may have at most ${PREVIEW_CAP} live previews and start at most ${PREVIEW_LOADS_PER_HOUR} an hour, failed ones included; keep using one with preview_call_action instead of making a new one for every call. Returns a previewId for preview_call_action.`,
     access: OWNER_MARKETER,
     effect: "preview",
     inputSchema: obj({ bundle: bundleSchema }, ["bundle"]),
@@ -343,13 +392,40 @@ export const MCP_TOOLS: McpTool[] = [
       const report = validateBundle(bundle);
       if (!report.ok) throw new ToolError("bundle.invalid", "The bundle does not pass the contract validator.", { errors: bundleErrors(report.errors) });
       const previewId = crypto.randomUUID();
-      const r = await previewSupervisor(ctx.env, previewId).preview(bundle, { previewId, createdBy: ctx.user.id });
-      if (!r.ok) throw new ToolError("preview.failed", "The preview could not be installed.", { error: untrustedText(r.error, "plugin"), ...(r.errors ? { errors: bundleErrors(r.errors as BundleError[]) } : {}) });
+      // Each preview is a billed Dynamic Worker: a slot first (issue #27).
+      const slot = await reservePreview(ctx.env, previewId, ctx.user.id, PREVIEW_TTL_MS);
+      if (!slot.ok && slot.reason === "hourly") {
+        throw new ToolError(
+          "preview.limit",
+          `You started ${PREVIEW_LOADS_PER_HOUR} previews in the last hour, failed ones included, the most one user may start, because each one loads a separately billed Dynamic Worker. The next one can start at nextFreeAt. Until then, fix the bundle with validate_plugin and keep using a live preview with preview_call_action. Do not retry in a loop.`,
+          { limit: PREVIEW_LOADS_PER_HOUR, per: "hour", nextFreeAt: slot.nextFreeAt, live: slot.live },
+        );
+      }
+      if (!slot.ok) {
+        throw new ToolError(
+          "preview.limit",
+          `You already have ${PREVIEW_CAP} live previews, the most one user may have, because each one is a separately billed Dynamic Worker. Keep using one of them with preview_call_action if it holds the bundle you need, or wait until one expires (each lasts one hour from its creation, see live[].expiresAt). Do not retry in a loop.`,
+          { limit: PREVIEW_CAP, live: slot.live },
+        );
+      }
+      let r;
+      try {
+        r = await previewSupervisor(ctx.env, previewId).preview(bundle, { previewId, createdBy: ctx.user.id });
+      } catch (err) {
+        await releasePreview(ctx.env, previewId);
+        throw err;
+      }
+      if (!r.ok) {
+        // A preview that could not be installed frees its live slot; it still
+        // counts towards the hourly limit (preview-cap.ts).
+        await releasePreview(ctx.env, previewId);
+        throw new ToolError("preview.failed", "The preview could not be installed.", { error: untrustedText(r.error, "plugin"), ...(r.errors ? { errors: bundleErrors(r.errors as BundleError[]) } : {}) });
+      }
       return {
         previewId,
         expiresAt: r.expiresAt,
         plugin: r.name,
-        version: r.version,
+        version: ver(r.version),
         appliedMigrations: r.appliedMigrations,
         ui: await uiSummary(ctx, previewId, bundle),
         effects: effectsView(await previewSupervisor(ctx.env, previewId).previewEffects(0)),
@@ -391,14 +467,15 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "rollback_plugin",
     description:
-      "Ask to restore the code and UI of an earlier installed version. It becomes an update ticket whose files are the earlier version's, under a new higher version number, keeping every applied migration: the plugin's data is not rolled back. Use get_plugin to see the kept versions.",
+      "Ask to restore the code and UI of an earlier installed version. It becomes an update ticket, labelled as a rollback in the inbox, whose files are the earlier version's under a new higher version number, keeping every applied migration: the plugin's data is not rolled back. The result lists the migrations newer than the restored code (newerMigrations); the restored code may fail against their tables. Use get_plugin to see the kept versions.",
     access: OWNER,
     effect: "ticket",
     inputSchema: obj({ plugin: pluginNameSchema, version: { type: "string", minLength: 1, maxLength: 64 } }, ["plugin", "version"]),
     handler: async (a, ctx) => {
       const name = pluginName(a.plugin);
       const rb = await rollbackBundle(ctx, name, a.version as string);
-      return requestOutcome(await requestUpgrade(ctx.env, name, rb.bundle), ctx, { rollback: { from: rb.from, restoredCodeOf: rb.restored, asVersion: rb.newVersion, dataRolledBack: false } });
+      const r = await requestUpgrade(ctx.env, name, rb.bundle, { restoredVersion: rb.restored, newerMigrations: rb.newerMigrations, codeMigrations: rb.codeMigrations });
+      return requestOutcome(r, ctx, { rollback: { ...rollbackView({ fromVersion: rb.from, restoredVersion: rb.restored, newerMigrations: rb.newerMigrations }), asVersion: ver(rb.newVersion) } });
     },
   },
   {
@@ -411,7 +488,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "get_plugin",
-    description: "An installed plugin's current bundle files and version, and the earlier versions kept for rollback.",
+    description: "An installed plugin's version and the earlier versions kept for rollback. Owners also get every bundle file; other roles get ui.json only, as in the shell.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ plugin: pluginNameSchema }, ["plugin"]),
@@ -419,13 +496,19 @@ export const MCP_TOOLS: McpTool[] = [
       const sup = plugins(ctx.env, pluginName(a.plugin));
       const inst = await sup.installed();
       if (!inst) throw new ToolError("plugin.unknown", "This plugin is not installed.");
+      // The /api rules (issue #27): any role may read a plugin's ui.json
+      // (GET /api/plugins/:name/ui); only an Owner sees the full bundle (the
+      // install and upgrade tickets).
+      const owner = ctx.user.role === "owner";
+      const files = Object.entries(inst.bundle).filter(([path]) => owner || path === "ui.json");
       return {
         name: inst.name,
-        version: inst.version,
+        version: ver(inst.version),
         hash: inst.hash,
         installedAt: inst.installedAt,
-        files: Object.fromEntries(Object.entries(inst.bundle).map(([path, text]) => [path, untrustedText(text, "plugin")])),
-        versions: await sup.versions(),
+        files: Object.fromEntries(files.map(([path, text]) => [path, untrustedText(text, "plugin")])),
+        ...(owner ? {} : { note: "Only an Owner can read the plugin's other files." }),
+        versions: versionsView(await sup.versions()),
       };
     },
   },
@@ -450,7 +533,7 @@ export const MCP_TOOLS: McpTool[] = [
     handler: async (a, ctx) => {
       const list = a.plugin === undefined ? await installedPlugins(ctx.env) : [await registryEntry(ctx.env, pluginName(a.plugin))].filter((p) => p !== null);
       if (a.plugin !== undefined && list.length === 0) throw new ToolError("plugin.unknown", "This plugin is not installed.");
-      return { plugins: list.map((p) => ({ plugin: p.name, version: p.version, actions: p.manifest.actions.map(actionView) })) };
+      return { plugins: list.map((p) => ({ plugin: p.name, version: ver(p.version), actions: p.manifest.actions.map(actionView) })) };
     },
   },
   {
@@ -528,7 +611,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "request_approval",
     description:
-      'Ask a workspace user to sign off on something, for example campaign designs. Name the approver by userId, email or name (an ambiguous name returns the candidates). Items are {kind:"text",label,text}, {kind:"link",label,url}, {kind:"diff",label,before,after} or {kind:"asset",label,assetId} for a file a person uploaded. The kernel waits for the decision (up to expiresIn, default 30 days); poll get_approval for the outcome.',
+      'Ask another workspace user to sign off on something, for example campaign designs. Name the approver by userId, email or their whole name; anything that is not an exact match returns no ticket (Owners get the candidates). You cannot approve your own request. Items are {kind:"text",label,text}, {kind:"link",label,url}, {kind:"diff",label,before,after} or {kind:"asset",label,assetId} for a file a person uploaded. The kernel waits for the decision (up to expiresIn, default 30 days); poll get_approval for the outcome.',
     access: OWNER_MARKETER,
     effect: "ticket",
     inputSchema: obj(
@@ -542,6 +625,8 @@ export const MCP_TOOLS: McpTool[] = [
     ),
     handler: async (a, ctx) => {
       const approver = await resolveApprover(ctx, a.approver as Record<string, unknown>);
+      // Issue #27: the requester never approves their own sign-off.
+      if (approver.id === ctx.user.id) throw new ToolError("approver.self", "You cannot be the approver of your own request. Name another workspace user.");
       let checked;
       try {
         checked = await checkApprovalRequest(ctx.env, { title: a.title, items: a.items, approver: { userId: approver.id }, ...(a.expiresIn !== undefined ? { expiresIn: a.expiresIn } : {}) } as never);
@@ -553,14 +638,16 @@ export const MCP_TOOLS: McpTool[] = [
         plugin: CORE_REQUESTER,
         scope: "approvals.request",
         title: checked.title,
-        request: { title: checked.title, items: checked.items, requestedBy: { userId: ctx.user.id } },
+        request: { title: checked.title, items: checked.items },
         approver: checked.approver,
+        // Kernel-written from the token's user, never from the input.
+        requestedBy: ctx.user.id,
         expiresInMs: checked.expiresInMs,
       });
       return {
         approvalId: ticket.approvalId,
         status: ticket.status,
-        approver: userView(approver),
+        approver: personView(approver, ctx),
         inbox: inboxLink(ctx),
         note: "The approver was notified in opensignoff. Nothing that depends on this sign-off should go ahead until get_approval shows state approved.",
       };

@@ -10,7 +10,8 @@
 //   never import the CRM, events, workflows, notify, gateway or approval queue
 //   modules. Every call is recorded as an "effect" and answered from a small
 //   throwaway store in the preview supervisor's own SQLite (not the facet, so
-//   plugin code cannot edit it): no real CRM data is read or written, nothing
+//   plugin code cannot edit it): no real CRM, asset or user data is read or
+//   written (APPROVALS.request is checked for shape only), nothing
 //   is sent, no ticket is created, no event is delivered, no workflow runs;
 // - is not written to the D1 plugin registry, so it is never "installed";
 // - loads its code under its own Worker Loader id (`preview:<uuid>:<hash>`),
@@ -21,7 +22,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import type { KernelEnv, Remote } from "./env.ts";
-import { checkApprovalRequest } from "./assets.ts";
+import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
 import { prepareRequest } from "./gateway.ts";
 import { normalizeEmail } from "./identity.ts";
@@ -45,6 +46,9 @@ export const PREVIEW_STUB_CLASSES: Record<string, string> = {
   NOTIFY: "PreviewNotifyStub",
   HTTP: "PreviewHttpStub",
 };
+
+// Recorded with every APPROVALS.request in a preview.
+export const PREVIEW_SKIPPED_LOOKUPS = "In a preview, asset ids and the approver are checked for shape only; they are looked up when the installed plugin makes the request.";
 
 export type PreviewEffect = { seq: number; binding: string; method: string; args: unknown; result: unknown; at: string };
 
@@ -276,12 +280,14 @@ export class PreviewWorkflowsStub extends PreviewStub {
 }
 
 export class PreviewApprovalsStub extends PreviewStub {
-  // The request is checked as a real one would be (assets and approver are
-  // only read), then recorded. No ticket is created.
-  async request(request: ApprovalRequest) {
+  // The request's shape is checked as a real one would be, then recorded. No
+  // ticket is created. Asset ids and the approver are not looked up: a
+  // preview reads nothing from the real assets or users tables (issue #27),
+  // so the recorded effect says the lookups were skipped.
+  request(request: ApprovalRequest) {
     allow(this.ctx.props, "APPROVALS", "request");
-    const r = await checkApprovalRequest(this.env, request);
-    return this.op("APPROVALS", "request", [{ title: r.title, items: r.items, approver: r.approver }]);
+    const r = checkApprovalShape(request);
+    return this.op("APPROVALS", "request", [{ title: r.title, items: r.items, approver: r.approver, notChecked: PREVIEW_SKIPPED_LOOKUPS }]);
   }
   get(approvalId: string) {
     return this.op("APPROVALS", "get", [approvalId]);

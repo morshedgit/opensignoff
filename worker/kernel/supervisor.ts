@@ -13,6 +13,7 @@ import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, type Cause, type StoredEvent } from "./events.ts";
 import { register } from "./registry.ts";
 import { STUB_CLASSES, type StubProps } from "./stubs.ts";
+import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
 
@@ -33,6 +34,10 @@ export type InstallOptions = {
   // For an upgrade: the installed bundle hash the report was made against.
   // If another version was installed since, the consent does not cover it.
   fromHash?: string;
+  // The migrations the bundle's code was written for, when that is not its
+  // own migration list: a rollback keeps every applied migration but runs
+  // older code (issue #27). Kept with the version for later rollbacks.
+  codeMigrations?: string[];
 };
 
 export type InstallResult = { ok: true; name: string; version: string; hash: string; appliedMigrations: string[] } | Refusal;
@@ -70,6 +75,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       -- code is loaded. Never set on a supervisor that holds an install.
       CREATE TABLE IF NOT EXISTS _os_preview (id INTEGER PRIMARY KEY CHECK (id = 1), preview_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
     `);
+    // Issue #27: the migrations each kept version's code was written for.
+    // NULL means the version's own migration list.
+    const cols = new Set(this.ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(_os_versions)").toArray().map((c) => c.name));
+    if (!cols.has("code_migrations")) this.ctx.storage.sql.exec("ALTER TABLE _os_versions ADD COLUMN code_migrations TEXT");
   }
 
   #row(): InstalledRow | null {
@@ -122,7 +131,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   // `alarm` cannot be called over RPC, so the test route calls this.
   async disposePreview(): Promise<void> {
-    if (!this.#preview()) return;
+    const p = this.#preview();
+    if (!p) return;
+    // Frees the user's preview slot (preview-cap.ts).
+    await releasePreview(this.env, p.previewId);
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAll();
     this.#schema();
@@ -138,6 +150,18 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       .exec<{ hash: string; version: string; installed_at: string }>("SELECT hash, version, installed_at FROM _os_versions ORDER BY installed_at DESC, hash")
       .toArray()
       .map((r) => ({ version: r.version, hash: r.hash, installedAt: r.installed_at, current: r.hash === current }));
+  }
+
+  // The migrations a kept version's code was written for (issue #27).
+  codeMigrations(hash: string): string[] | null {
+    const r = this.ctx.storage.sql.exec<{ bundle: string; code_migrations: string | null }>("SELECT bundle, code_migrations FROM _os_versions WHERE hash = ?", hash).toArray()[0];
+    if (!r) return null;
+    return r.code_migrations !== null ? (JSON.parse(r.code_migrations) as string[]) : migrationFiles(JSON.parse(r.bundle) as Bundle);
+  }
+
+  // Every migration applied to the plugin's database, in order.
+  appliedMigrations(): string[] {
+    return this.ctx.storage.sql.exec<{ name: string }>("SELECT name FROM _os_migrations ORDER BY name").toArray().map((r) => r.name);
   }
 
   versionBundle(hash: string): Bundle | null {
@@ -236,7 +260,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         now,
       );
       pending.forEach((f, i) => this.ctx.storage.sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", f, hashes[i], now));
-      this.ctx.storage.sql.exec("INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at) VALUES (?, ?, ?, ?)", hash, manifest.version, JSON.stringify(bundle), now);
+      this.ctx.storage.sql.exec(
+        "INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at, code_migrations) VALUES (?, ?, ?, ?, ?)",
+        hash,
+        manifest.version,
+        JSON.stringify(bundle),
+        now,
+        opts.codeMigrations ? JSON.stringify(opts.codeMigrations) : null,
+      );
     });
     // A preview is never registered: it is not installed, gets no events or
     // crons, and is not listed (preview.ts).
@@ -265,7 +296,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
     const errors = validateSchema(def.inputSchema as JsonSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
-    const result = await this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, cause ? this.#stubs(manifest, cause) : undefined);
+    // An action a person runs gets stubs that know who ran it, so a sign-off
+    // the action asks for records that person as requester and they cannot
+    // approve it themselves (issue #27). Kernel-known, never from the input.
+    const actor = meta.actor?.userId ?? null;
+    const env = cause || actor ? this.#stubs(manifest, cause, actor) : undefined;
+    const result = await this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
     return { ok: true, result };
   }
 
@@ -334,7 +370,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin.
-  #stubs(manifest: Manifest, cause: Cause | null = null): Record<string, unknown> {
+  #stubs(manifest: Manifest, cause: Cause | null = null, actor: string | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -352,6 +388,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           workflows: (manifest.workflows ?? []) as StubProps["workflows"],
           emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
           cause,
+          actor,
           ...(p ? { preview: previewName(p.previewId) } : {}),
         },
       });
