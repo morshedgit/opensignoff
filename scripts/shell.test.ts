@@ -16,6 +16,7 @@ import { ApprovalInbox, bundleView, canApprove, consentLines, payloadProblems, p
 import { canonicalJson, payloadDigest } from "../src/shell/digest.ts";
 import { formatValue } from "../src/shell/format.ts";
 import { httpClient, KernelApiError, type KernelClient } from "../src/shell/client.ts";
+import { hiddenChars, reveal } from "../src/shell/visible.ts";
 import { diffLines, hunks } from "../src/shell/diff.ts";
 import { toDom } from "../src/shell/dom.ts";
 import { formInput, PluginView } from "../src/shell/plugin-view.ts";
@@ -330,6 +331,48 @@ describe("approval inbox", () => {
       assert.match(textContent(card), /Approve is not offered because:/, id);
       assert.match(textContent(card), reason, id);
     }
+  });
+
+  test("emoji joiners do not withdraw Approve; the same characters elsewhere do (#18)", async () => {
+    const J = String.fromCharCode(0x200d);
+    const V = String.fromCharCode(0xfe0f);
+    const K = String.fromCharCode(0x20e3);
+    const family = "\u{1F469}" + J + "\u{1F469}" + J + "\u{1F467}"; // woman ZWJ woman ZWJ girl
+    const heart = "\u2764" + V; // red heart
+    const fire = "\u2764" + V + J + "\u{1F525}"; // heart on fire: VS16 then ZWJ
+    const nurse = "\u{1F469}\u{1F3FD}" + J + "\u2695" + V; // skin tone, ZWJ, medical symbol, VS16
+    
+    const ok = [`Thanks ${family} see you`, `Love ${heart}`, fire, nurse];
+    const bad = [
+      ["between letters", "a" + J + "b"],
+      ["at the start", J + "\u{1F469}"],
+      ["at the end", "\u{1F469}" + J],
+      ["doubled", "\u{1F469}" + J + J + "\u{1F469}"],
+      ["after a space", "\u{1F469} " + J + "\u{1F469}"],
+      ["zero width space", "\u{1F469}" + String.fromCharCode(0x200b) + "\u{1F469}"],
+      ["word joiner", "\u{1F469}" + String.fromCharCode(0x2060) + "\u{1F469}"],
+      ["bidi control", family + RLO],
+      ["line separator", family + LS],
+      ["lone CR", family + "\r" + "x"],
+    ];
+    for (const t of ok) {
+      assert.deepEqual(hiddenChars(t), [], t);
+      assert.equal(reveal(t), t, t);
+    }
+    for (const [why, t] of bad) {
+      assert.ok(hiddenChars(t).length > 0, why);
+      assert.notEqual(reveal(t), t, why);
+    }
+    assert.deepEqual(hiddenChars("a" + J + "b" + family), ["<U+200D>"]);
+
+    const base = { state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const msg = (body: string) => ({ kind: "contact_message", message: { contactId: "c", channel: "sms", body }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } });
+    const cases: [string, unknown][] = [["joined", msg(`Hi ${family} ${fire}`)], ["letters", msg("a" + J + "b")]];
+    const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    assert.equal(approveButtons(byId(view, "approval-joined")).length, 1, "joined emoji offers Approve");
+    assert.equal(approveButtons(byId(view, "approval-letters")).length, 0, "ZWJ between letters withdraws Approve");
+    assert.match(textContent(byId(view, "approval-letters")), /<U\+200D>/);
   });
 
   test("plugin-written text is labelled and cannot pass as kernel text", async () => {
