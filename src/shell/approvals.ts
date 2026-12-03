@@ -24,6 +24,7 @@ import { CORE_EVENTS, SCOPES, effectiveScopes, validateBundle, validateUpgrade, 
 import type { ApprovalPayload, BundleFiles, Decision, KernelClient, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
+import { contractMismatch } from "./contract-check.ts";
 import { payloadDigest } from "./digest.ts";
 import { formatValue } from "./format.ts";
 import type { FormatOptions } from "./format.ts";
@@ -52,6 +53,9 @@ export class ApprovalInbox {
   readonly #noApprove = new Set<string>();
   // Digest of the payload as shown, sent with the decision.
   readonly #shown = new Map<string, string>();
+  // Set when the kernel runs another contract than this page was built
+  // from (contract-check.ts). Approve is then offered for nothing.
+  #contract: string | null = null;
 
   constructor(opts: InboxOptions) {
     this.#opts = opts;
@@ -64,6 +68,7 @@ export class ApprovalInbox {
     } catch (err) {
       return h("section", { class: "inbox" }, h("h1", {}, "Approvals"), errorBox("Could not load the approval queue.", [errorMessage(err)]));
     }
+    this.#contract = contractMismatch(this.#opts.client.kernelContract());
     await Promise.all(
       approvals.map(async (a) => {
         if (typeof a?.approvalId !== "string") return;
@@ -84,6 +89,7 @@ export class ApprovalInbox {
       "section",
       { class: "inbox" },
       h("h1", {}, "Approvals"),
+      this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null,
       h("p", { class: "muted" }, "Each item shows exactly what will happen if you approve it. Text in dashed boxes marked \"Written by the plugin\" comes from the plugin, not from opensignoff."),
       switcher,
       approvals.length ? approvals.map((a) => this.#safeCard(a)) : h("p", { class: "muted" }, filter === "pending" ? "Nothing is waiting for you." : "No approvals yet."),
@@ -109,7 +115,7 @@ export class ApprovalInbox {
 
   #card(a: ShellApproval): VNode {
     const fmt = (s: string) => formatValue(s, "datetime", this.#opts.format);
-    const problems = approvalProblems(a);
+    const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
     const hidden = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
     const meta = h(
       "dl",
@@ -167,7 +173,7 @@ export class ApprovalInbox {
     if (!DECISIONS.has(decision)) {
       this.#errors.set(approvalId, { message: "Choose Approve, Request changes or Reject.", comment });
     } else if (decision === "approve" && (this.#noApprove.has(approvalId) || !shown)) {
-      this.#errors.set(approvalId, { message: "This item cannot be shown in full, so it cannot be approved here.", comment });
+      this.#errors.set(approvalId, { message: this.#contract ?? "This item cannot be shown in full, so it cannot be approved here.", comment });
     } else if (decision === "request_changes" && comment.trim() === "") {
       this.#errors.set(approvalId, { message: "Say what should change before requesting changes.", comment });
     } else {

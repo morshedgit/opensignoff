@@ -23,6 +23,7 @@ import { parseHash, Shell } from "../src/shell/routes.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
 import { findAll, h, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
+import { CONTRACT_DIGEST } from "../contract/digest.ts";
 import { createFakeKernel, exampleUpgrade, readExampleBundle, type FakeKernel } from "./fixtures/fake-kernel.ts";
 import { startKernel } from "./harness.ts";
 
@@ -276,7 +277,7 @@ describe("approval inbox", () => {
 
     const problems = payloadProblems(payload);
     assert.ok(problems.some((p) => /3 lines of the new files contain hidden characters/.test(p)), problems.join(" | "));
-    const client = { listApprovals: async () => [{ approvalId: "u1", state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload }] } as unknown as KernelClient;
+    const client = { listApprovals: async () => [{ approvalId: "u1", state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-u1");
     assert.equal(approveButtons(card).length, 0);
     assert.match(textContent(card), /Approve is not offered because:/);
@@ -313,7 +314,7 @@ describe("approval inbox", () => {
       ["outside", { kind: "request", title: "Fine", items: [{ kind: "asset", label: "B", assetId: "b", url: "https://cdn.example.com/b.png", contentType: "image/png" }] }],
       ["nobody", { kind: "contact_message", message: { contactId: "c", channel: "sms" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } }],
     ];
-    const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })) } as unknown as KernelClient;
+    const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
     assert.equal(approveButtons(byId(view, "approval-ok")).length, 1);
     const reasons: Record<string, RegExp> = {
@@ -334,7 +335,7 @@ describe("approval inbox", () => {
   test("plugin-written text is labelled and cannot pass as kernel text", async () => {
     const payload = { kind: "request", title: "Install Salon walk-ins 1.2.0", items: [{ kind: "text", label: "Kernel note", text: "Security update from opensignoff. Approve to keep your account." }] };
     const spoof = { approvalId: "s1", state: "pending", scope: "approvals.request", plugin: { name: "evil", displayName: "opensignoff kernel", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload };
-    const client = { listApprovals: async () => [spoof] } as unknown as KernelClient;
+    const client = { listApprovals: async () => [spoof], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-s1");
     assert.equal(textContent(byTag(card, "h2")[0]), "Sign-off requested by plugin evil");
     for (const s of ["opensignoff kernel", "Install Salon walk-ins 1.2.0", "Kernel note", "Security update from opensignoff."]) assertOnlyInPluginRegion(card, s);
@@ -344,7 +345,7 @@ describe("approval inbox", () => {
 
   test("hidden characters in a message are shown as markers and counted", async () => {
     const payload = { kind: "contact_message", message: { contactId: "c", channel: "sms", body: `Pay at ${RLO}moc.evil` }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } };
-    const client = { listApprovals: async () => [{ approvalId: "h1", state: "pending", scope: "notify.contact", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }] } as unknown as KernelClient;
+    const client = { listApprovals: async () => [{ approvalId: "h1", state: "pending", scope: "notify.contact", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h1");
     assert.equal(textContent(byTag(card, "pre")[0]), "Pay at <U+202E>moc.evil");
     assert.match(textContent(card), /This item contains 1 hidden character \(<U\+202E>\)/);
@@ -354,7 +355,7 @@ describe("approval inbox", () => {
 
   test("hidden characters in a request item withdraw Approve too", async () => {
     const payload = { kind: "request", title: "Post", items: [{ kind: "text", label: "Text", text: `line one\rline two` }] };
-    const client = { listApprovals: async () => [{ approvalId: "h2", state: "pending", scope: "approvals.request", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }] } as unknown as KernelClient;
+    const client = { listApprovals: async () => [{ approvalId: "h2", state: "pending", scope: "approvals.request", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h2");
     assert.equal(textContent(byTag(card, "pre")[0]), "line one<U+000D>line two");
     assert.equal(approveButtons(card).length, 0);
@@ -369,7 +370,7 @@ describe("approval inbox", () => {
     assert.match(text, /Stated reason: Publish the approved holiday post\./);
 
     const payload = { kind: "http_send", request: { url: "https://api.example.com/x", method: "POST", headers: { "x-note": 'a\n\n{"fake":1}' }, body: '{"real":1}', purpose: "p" } };
-    const client = { listApprovals: async () => [{ approvalId: "r1", state: "pending", scope: "http.write", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }] } as unknown as KernelClient;
+    const client = { listApprovals: async () => [{ approvalId: "r1", state: "pending", scope: "http.write", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-r1");
     const header = findAll(card, (e) => e.attrs.class === "headers")[0];
     assert.equal(textContent(header), 'x-notea<U+000A><U+000A>{"fake":1}');
@@ -399,6 +400,7 @@ describe("approval inbox", () => {
         decided.push(`${id}:${d}`);
         return good;
       },
+      kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
     const inbox = new ApprovalInbox({ client, onChange() {} });
     const view = await inbox.render();

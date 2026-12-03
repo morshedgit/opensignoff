@@ -22,6 +22,7 @@ import { validateSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { payloadDigest } from "../../src/shell/digest.ts";
 import { PLUGINS_DIR, readPluginBundle } from "../plugin-bundle.ts";
+import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
 // The bundle reader skips the plugin's tests/ folder (docs/contract.md
 // section 13).
@@ -303,7 +304,9 @@ export function exampleUpgrade(installed: Bundle): Bundle {
 }
 
 function json(status: number, body: Json): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+  // Like the kernel, every answer names the contract it was built from
+  // (contract/digest.ts), so the shell offers Approve.
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", [CONTRACT_HEADER]: CONTRACT_DIGEST } });
 }
 
 function error(status: number, code: string, message: string, issues?: { path: string; message: string }[]): Response {

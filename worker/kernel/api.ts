@@ -15,6 +15,7 @@
 // kernel does not require one.
 import { Hono, type Context } from "hono";
 import type { Bundle } from "../../contract/v0/validate.ts";
+import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import * as crm from "./crm.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import {
@@ -73,11 +74,28 @@ export function csrfProblem(req: Request): Response | null {
 
 export const api = new Hono<{ Bindings: KernelEnv; Variables: Vars }>();
 
+// Contract digest (docs/deploy.md section 1). Every answer carries the
+// digest of the contract/v0 this Worker was built from, so the shell can
+// refuse to offer Approve when it was built from another one. A
+// state-changing request that names a different digest is refused, so a
+// stale shell cannot decide either. Callers that send no digest (curl, tests)
+// are not affected.
+export function contractProblem(req: Request): Response | null {
+  if (!STATE_CHANGING.has(req.method)) return null;
+  const sent = req.headers.get(CONTRACT_HEADER);
+  if (sent === null || sent === CONTRACT_DIGEST) return null;
+  return apiError(409, "contract.mismatch", "This page was built for a different version of the plugin contract than the server runs. Reload the page.");
+}
+
 api.use("*", async (c, next) => {
-  const refused = csrfProblem(c.req.raw);
-  if (refused) return refused;
+  const refused = csrfProblem(c.req.raw) ?? contractProblem(c.req.raw);
+  if (refused) {
+    refused.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
+    return refused;
+  }
   await next();
   c.res.headers.set("cache-control", "no-store");
+  c.res.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
 });
 
 function route(method: Method, path: string, access: Access, handler: (c: C) => Promise<Response> | Response): void {

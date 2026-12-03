@@ -3,6 +3,7 @@
 // are served by a test fixture (scripts/fixtures/fake-kernel.ts), not by the
 // Worker.
 import type { ApprovalItem, ApprovalState, ContactMessage, HttpSendRequest } from "../../contract/v0/types.ts";
+import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
 export type PluginSummary = {
   readonly name: string;
@@ -67,6 +68,10 @@ export interface KernelClient {
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
+  // The contract digest the kernel sent with its last answer
+  // (x-opensignoff-contract), or null when it sent none. docs/deploy.md
+  // section 1.
+  kernelContract(): string | null;
 }
 
 export type Issue = { readonly path: string; readonly message: string };
@@ -90,19 +95,23 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 export function httpClient(base: string, fetchImpl: FetchLike = (input, init) => fetch(input, init)): KernelClient {
   const root = base.replace(/\/+$/, "");
   const seg = encodeURIComponent;
+  let kernelContract: string | null = null;
 
   async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     let res: Response;
     try {
       res = await fetchImpl(root + path, {
         method,
-        headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
+        // The shell's own contract digest: the kernel refuses a
+        // state-changing request built for another contract.
+        headers: body === undefined ? { accept: "application/json", [CONTRACT_HEADER]: CONTRACT_DIGEST } : { accept: "application/json", "content-type": "application/json", [CONTRACT_HEADER]: CONTRACT_DIGEST },
         body: body === undefined ? undefined : JSON.stringify(body),
         credentials: "same-origin",
       });
     } catch (err) {
       throw new KernelApiError(0, "network", `Could not reach the kernel API: ${(err as Error).message}`);
     }
+    kernelContract = res.headers.get(CONTRACT_HEADER);
     let parsed: unknown = undefined;
     const raw = await res.text();
     try {
@@ -119,6 +128,7 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
   }
 
   return {
+    kernelContract: () => kernelContract,
     async listPlugins() {
       return (await call<{ plugins: PluginSummary[] }>("GET", "/plugins")).plugins;
     },
