@@ -30,7 +30,8 @@ Plugins are installed at run time, so their pages cannot be prerendered. The she
 | `#/` | Installed plugins |
 | `#/plugins/<name>/<page>` | A page from the plugin's `ui.json` (the first page when `<page>` is empty) |
 | `#/approvals` | Approvals waiting for a decision |
-| `#/approvals/all` | Every approval |
+| `#/approvals/all` | Every approval the user may decide |
+| `#/approvals/requested` | Requested by you: what the user asked for and the sends their actions queued, read only (issue #52) |
 | `#/team` | Workspace users and invites (Owner only, section 3a) |
 | `#/tokens` | MCP tokens (Owner only, section 3a) |
 | `#/sign-in` | Sign in |
@@ -97,7 +98,9 @@ For installs and updates the shell computes everything from the two bundles itse
 
 The shell also refuses an Approve submitted for such an item before it reaches the kernel.
 
-**An approved item whose action failed (issue #50).** The decision stands, so the state is `approved`, but `ShellApproval.failure { reason, detail? }` says the action did not go through (docs/kernel.md section 9). `reason` is kernel text; `detail` is the error text, capped and shown only as quoted data (`<pre class="quote">`, hidden characters revealed). Three places show it: the card in the All tab has a "Approved, but it failed" badge and a red box with the reason and detail ("Nothing will retry it": a retry is a new ticket and a new sign-off); the person who clicked Approve gets a notice at the top of the inbox (`#failed-<id>`, with a link to the All tab) that stays until they press Dismiss, because the card itself leaves the Waiting tab and would otherwise read as success; and the plugin page's ApprovalCard shows the same badge and the reason, with a link to the All tab (the detail stays in the inbox). The notice is kept in the page's memory only: it is gone after a reload or sign-out, and the card in the All tab and the plugin log line remain.
+**An approved item whose action failed (issue #50).** The decision stands, so the state is `approved`, but `ShellApproval.failure { reason, detail? }` says the action did not go through (docs/kernel.md section 9). `reason` is kernel text; `detail` is the error text, capped and shown only as quoted data (`<pre class="quote">`, hidden characters revealed). Three places show it: the card in the All tab has a "Approved, but it failed" badge and a red box with the reason and detail ("Nothing will retry it": a retry is a new ticket and a new sign-off); the person who clicked Approve gets a notice at the top of the inbox (`#failed-<id>`, with a link to the All tab) that stays until they press Dismiss, because the card itself leaves the Waiting tab and would otherwise read as success; and the plugin page's ApprovalCard shows the same badge and the reason, with a link to the All tab (the detail stays in the inbox). The notice is kept in the page's memory only: it is gone after a reload or sign-out, and the card in the All tab and the plugin log line remain. The approver and the Owners also get an in-app notification (docs/kernel.md section 9, issue #52).
+
+**Requested by you (issue #52).** A third tab, `#/approvals/requested`, lists the sign-offs the signed-in user asked for and the sends their plugin actions queued (for example a Staff member who checked in a client), whatever their state, from `GET /api/approvals?view=requested&state=all`. It is read only: no card in it has a decision form, not even Reject or Request changes on a pending ticket (pending cards say "Waiting for a decision. You can follow it here, but not decide it."), and the kernel's decision route refuses anyone who may not decide. A failed send shows the same "Approved, but it failed" badge and reason as in the All tab. A gated send carries `runBy`, shown as "Action run by"; unlike `requestedBy` it does not stop the viewer from approving, so an Owner who ran the action is still offered Approve in the Waiting tab.
 
 Decisions are Approve, Reject and Request changes, with an optional comment. Request changes needs a comment. Each decision carries `shownDigest`, a digest of the payload the approver saw (section 4).
 
@@ -162,9 +165,9 @@ The kernel must:
 - call the handler with `ctx.origin = "ui"` and `ctx.actor` set to the signed-in user;
 - return the result as JSON. Query results feed DataTable and Kanban (`{ rows: [...] }`) and StatCard (one object).
 
-### `GET /api/approvals?state=<state>&plugin=<name>`
+### `GET /api/approvals?state=<state>&plugin=<name>&view=<view>`
 
-`state` is `pending` (the default), `approved`, `rejected`, `changes_requested`, `expired` or `all`. `plugin` is optional. Newest first.
+`state` is `pending` (the default), `approved`, `rejected`, `changes_requested`, `expired` or `all`. `plugin` is optional. `view` is `decide` (the default: what the user may decide) or `requested` (issue #52: what the user asked for or what their plugin action queued, read only; the inbox's "Requested by you" tab). Newest first.
 
 ```json
 { "approvals": [ShellApproval, ...] }
@@ -184,6 +187,9 @@ type ShellApproval = {
   // users table. `you`: the signed-in user asked for it. Outside the payload,
   // because it depends on the viewer.
   requestedBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean };
+  // Issue #52: who ran the plugin action that queued a gated send, same shape.
+  // Read only; it does not stop anyone from approving.
+  runBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean };
   payload: ApprovalPayload;
 };
 
