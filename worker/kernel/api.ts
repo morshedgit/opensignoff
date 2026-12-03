@@ -128,7 +128,10 @@ function route(method: Method, path: string, access: Access, handler: (c: C) => 
 }
 
 const withSession = async (c: C, user: User, status: 200 | 201 = 200) => {
-  const { token, expiresAt } = await createSession(c.env, user.id);
+  const session = await createSession(c.env, user.id);
+  // Null: the user was disabled after the check that let them in.
+  if (!session) return apiError(401, "auth.failed", "The email or password is not correct.");
+  const { token, expiresAt } = session;
   return new Response(JSON.stringify({ user, expiresAt }), { status, headers: { "content-type": "application/json", "set-cookie": sessionCookie(token) } });
 };
 
