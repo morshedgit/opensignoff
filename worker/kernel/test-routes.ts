@@ -11,6 +11,7 @@ import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
 import { database } from "./schema.ts";
+import { b64, hashPassword } from "./identity.ts";
 import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
@@ -75,6 +76,49 @@ app.post("/identity/expire", async (c) => {
       ? "UPDATE sessions SET expires_at = ? WHERE user_id = (SELECT id FROM users WHERE email = ?)"
       : "UPDATE users SET invite_expires_at = ? WHERE email = ? AND invite_hash IS NOT NULL";
   const r = await db.prepare(sql).bind(past, email).run();
+  return c.json({ changed: r.meta.changes });
+});
+
+// Issue #21. Stores a user's password hashed with older parameters, as a
+// database from before a change of PBKDF2_ITERATIONS or of the algorithm
+// would hold, to test the rehash on sign-in.
+app.post("/identity/legacy-hash", async (c) => {
+  const { email, password, iterations, algorithm } = await c.req.json<{ email: string; password: string; iterations: number; algorithm: string | null }>();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await hashPassword(password, salt, iterations);
+  const db = await database(c.env);
+  const r = await db
+    .prepare("UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, pw_algorithm = ? WHERE email = ?")
+    .bind(b64(hash), b64(salt), iterations, algorithm, email)
+    .run();
+  return c.json({ changed: r.meta.changes });
+});
+
+// The stored hash parameters and disable record of one user (never the hash).
+app.get("/identity/user-row", async (c) => {
+  const db = await database(c.env);
+  const row = await db
+    .prepare("SELECT pw_algorithm, pw_iterations, pw_salt, disabled_at, disabled_by, invite_hash FROM users WHERE email = ?")
+    .bind(c.req.query("email"))
+    .first();
+  return c.json({ row });
+});
+
+// Row counts for the purge test, and backdating every login attempt past the
+// rate-limit window.
+app.get("/identity/counts", async (c) => {
+  const db = await database(c.env);
+  const now = new Date().toISOString();
+  const n = async (sql: string, ...args: unknown[]) => (await db.prepare(sql).bind(...args).first<{ n: number }>())!.n;
+  return c.json({
+    sessions: await n("SELECT COUNT(*) AS n FROM sessions"),
+    expiredSessions: await n("SELECT COUNT(*) AS n FROM sessions WHERE expires_at <= ?", now),
+    loginAttempts: await n("SELECT COUNT(*) AS n FROM login_attempts"),
+  });
+});
+app.post("/identity/attempts/backdate", async (c) => {
+  const db = await database(c.env);
+  const r = await db.prepare("UPDATE login_attempts SET at = ?").bind(new Date(Date.now() - 16 * 60_000).toISOString()).run();
   return c.json({ changed: r.meta.changes });
 });
 
