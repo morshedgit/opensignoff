@@ -142,6 +142,12 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     );
   }
 
+  // Test routes only (issue #31): resets this object, so the next call runs
+  // the constructor again, as after an eviction or a deploy.
+  restartForTest(): void {
+    this.ctx.abort("restart for test");
+  }
+
   // Stores the ticket and starts its Workflow (expiry, notifications, telling
   // the plugin). If the Workflow cannot start, the ticket is removed again:
   // a ticket that can never expire or be announced is not created.

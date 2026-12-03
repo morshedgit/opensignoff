@@ -377,7 +377,11 @@ export const MCP_TOOLS: McpTool[] = [
       const installed = name && PLUGIN_NAME.test(name) ? await plugins(ctx.env, name).installed() : null;
       if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors) };
       const r = validateUpgrade(installed.bundle, bundle);
-      const { ok, errors, manifest: _m, ...report } = r;
+      const { ok, errors, manifest: _m, ...full } = r;
+      // Credential names are an Owner's business (GET /api/plugins/:name/
+      // credentials is Owner only), so other roles get the report without
+      // them (issue #31). needsConsent still says whether anything needs it.
+      const report = ctx.user.role === "owner" ? full : (({ addedCredentials: _a, changedCredentials: _c, ...rest }) => rest)(full);
       return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin") };
     },
   },

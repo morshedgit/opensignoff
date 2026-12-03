@@ -17,10 +17,11 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
+import { reveal } from "../../src/shell/visible.ts";
 import { approvalQueue, CORE_REQUESTER, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, recordCut, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
-import { listUsers } from "./identity.ts";
+import { getUser, listUsers } from "./identity.ts";
 import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
@@ -38,6 +39,13 @@ const waitMs = (until: string) => Math.max(1000, Math.min(MAX_WAIT_MS, Date.pars
 // Approval tickets
 // ---------------------------------------------------------------------------
 
+async function adHocTitle(env: KernelEnv, userId: string | undefined): Promise<string> {
+  if (!userId) return "Sign-off requested by a workspace user";
+  const u = await getUser(env, userId);
+  const one = (x: string) => reveal(x, { newlines: false });
+  return `Sign-off requested by workspace user ${one(u?.email ?? userId)}${u?.disabled ? " (this user is now disabled)" : ""}`;
+}
+
 export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> {
   async run(event: WorkflowEvent<TicketParams>, step: WorkflowStep): Promise<{ state: string }> {
     const { approvalId } = event.payload;
@@ -52,7 +60,10 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
       // plugin's.
       return notifyUsers(this.env, "core", to, {
         // A ticket a workspace user asked for over MCP has plugin "core".
-        title: a.plugin === CORE_REQUESTER ? "Sign-off requested by a workspace user" : `Sign-off requested by plugin ${a.plugin}`,
+        // The requester is named the way the inbox card names them (issue
+        // #31): by email, or the user id if the user is gone, with hidden
+        // characters shown. Plain text; nothing the user typed as a name.
+        title: a.plugin === CORE_REQUESTER ? await adHocTitle(this.env, a.requestedBy?.userId) : `Sign-off requested by plugin ${a.plugin}`,
         body: `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
         link: "#/approvals",
       });
