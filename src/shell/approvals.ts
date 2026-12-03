@@ -215,7 +215,7 @@ export function byAuthor(author: "plugin" | "requester", what: string, ...conten
 export function requesterText(r: Requester): string {
   const one = (s: unknown) => reveal(String(s), { newlines: false });
   const who = r.email ? one(r.email) : `user ${one(r.userId)}`;
-  return `${r.name ? `${one(r.name)}, ` : ""}${who}${r.role ? ` (${one(r.role)})` : ""}${r.you ? ", that is you" : ""}`;
+  return `${r.name ? `${one(r.name)}, ` : ""}${who}${r.role ? ` (${one(r.role)})` : ""}${r.you ? ", that is you" : ""}${r.disabled === true ? ", this user is now disabled" : ""}`;
 }
 
 // Plugin text in a <pre>, hidden characters shown as markers.

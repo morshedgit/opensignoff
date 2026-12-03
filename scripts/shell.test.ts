@@ -376,6 +376,23 @@ describe("approval inbox", () => {
     assert.equal(approveButtons(action).length, 0, "whoever ran the action cannot approve it");
   });
 
+  test("a card whose requester has since been disabled says so, and Approve is still offered to someone else (issue #35)", async () => {
+    const payload = { kind: "request", title: "Holiday designs", items: [{ kind: "text", label: "Copy", text: "Sale" }] };
+    const base = { state: "pending", scope: "approvals.request", plugin: { name: "core", displayName: "core", version: "" }, createdAt: "2026-12-02T10:00:00Z", payload };
+    const requester = { userId: "u1", email: "ana@example.test", name: "Ana", role: "marketer", you: false };
+    const client = {
+      listApprovals: async () => [
+        { ...base, approvalId: "r-gone", requestedBy: { ...requester, disabled: true } },
+        { ...base, approvalId: "r-here", requestedBy: requester },
+      ],
+      kernelContract: () => CONTRACT_DIGEST,
+    } as unknown as KernelClient;
+    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    assert.match(textContent(byId(view, "approval-r-gone")), /Requested byAna, ana@example\.test \(marketer\), this user is now disabled/);
+    assert.ok(!/now disabled/.test(textContent(byId(view, "approval-r-here"))));
+    assert.equal(approveButtons(byId(view, "approval-r-gone")).length, 1, "the decision stays with the Owner");
+  });
+
   test("a rollback is labelled, and migrations newer than the restored code are listed (issue #27)", async () => {
     const installed = exampleUpgrade(readExampleBundle("salon-walkin"));
     const next = { ...readExampleBundle("salon-walkin"), "migrations/0003_visit_notes.sql": installed["migrations/0003_visit_notes.sql"] };

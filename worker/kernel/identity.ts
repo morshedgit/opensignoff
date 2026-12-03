@@ -274,15 +274,25 @@ export async function checkLogin(env: KernelEnv, input: { email?: unknown; passw
 
   const ipKey = from.ip ? `ip:${await sha256(from.ip)}` : null;
   const emailKey = email ? `email:${await sha256(email)}` : null;
-  let ipAttempt: number | null = null;
-  if (ipKey) {
-    const a = await recordAttempt(db, ipKey, LOGIN_MAX_PER_IP, now);
-    if (!a.ok) return tooMany(a.retryAfter);
-    ipAttempt = a.id;
-  }
+  // The email key first, then the IP key. A refused attempt is not recorded
+  // under either key: an email already blocked refuses before the IP row is
+  // written, and an IP refusal removes the email row just written. So retries
+  // against a blocked email cannot use up the IP's limit for others behind
+  // the same address.
+  let emailAttempt: number | null = null;
   if (emailKey) {
     const a = await recordAttempt(db, emailKey, LOGIN_MAX_PER_EMAIL, now);
     if (!a.ok) return tooMany(a.retryAfter);
+    emailAttempt = a.id;
+  }
+  let ipAttempt: number | null = null;
+  if (ipKey) {
+    const a = await recordAttempt(db, ipKey, LOGIN_MAX_PER_IP, now);
+    if (!a.ok) {
+      if (emailAttempt !== null) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(emailAttempt).run();
+      return tooMany(a.retryAfter);
+    }
+    ipAttempt = a.id;
   }
 
   const failed = refuse(401, "auth.failed", "The email or password is not correct.");
@@ -356,11 +366,20 @@ export async function disableUser(
 }
 
 // Deletes expired sessions and login attempts older than the rate-limit
-// window. The Worker's scheduled handler runs it every minute.
-export async function purgeExpired(env: KernelEnv, at: Date = new Date()): Promise<{ sessions: number; loginAttempts: number }> {
+// window, at most `limit` of each per run, so one run stays short even after
+// a flood of attempts; the next run (a minute later) takes the rest. The
+// Worker's scheduled handler runs it every minute.
+export const PURGE_BATCH = 1000;
+export async function purgeExpired(env: KernelEnv, at: Date = new Date(), limit = PURGE_BATCH): Promise<{ sessions: number; loginAttempts: number }> {
   const db = await database(env);
-  const sessions = await db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(at.toISOString()).run();
-  const attempts = await db.prepare("DELETE FROM login_attempts WHERE at <= ?").bind(new Date(at.getTime() - WINDOW_MS).toISOString()).run();
+  const sessions = await db
+    .prepare("DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ?)")
+    .bind(at.toISOString(), limit)
+    .run();
+  const attempts = await db
+    .prepare("DELETE FROM login_attempts WHERE id IN (SELECT id FROM login_attempts WHERE at <= ? LIMIT ?)")
+    .bind(new Date(at.getTime() - WINDOW_MS).toISOString(), limit)
+    .run();
   return { sessions: sessions.meta.changes, loginAttempts: attempts.meta.changes };
 }
 

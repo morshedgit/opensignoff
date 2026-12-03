@@ -48,7 +48,7 @@ export type RollbackLabel = { readonly restoredVersion: string; readonly fromVer
 
 // The workspace user who asked for an ad-hoc sign-off, from the kernel's
 // users table. `you` is true when the signed-in user asked for it.
-export type Requester = { readonly userId: string; readonly email: string | null; readonly name: string | null; readonly role: string | null; readonly you: boolean };
+export type Requester = { readonly userId: string; readonly email: string | null; readonly name: string | null; readonly role: string | null; readonly you: boolean; readonly disabled?: boolean };
 
 export type ShellApproval = {
   readonly approvalId: string;

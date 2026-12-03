@@ -6,7 +6,7 @@
 // D1 through the API.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { b64, checkLogin, disableUser, hashPassword, PBKDF2_ITERATIONS, sessionUser, type User } from "../worker/kernel/identity.ts";
+import { b64, checkLogin, disableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
 import { database, KERNEL_MIGRATIONS, migrate } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
 import { mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
@@ -123,5 +123,66 @@ describe("disableUser: the last active Owner", () => {
     const last = await disableUser(env, actor, "o3");
     assert.equal(!last.ok && last.code, "user.last_owner", "o3 is now the last one");
     assert.equal((await disableUser(env, actor, "o-invited")).ok, true, "an invited Owner can always be disabled");
+  });
+});
+
+describe("login limit: a refused attempt is not recorded (issue #35)", () => {
+  const count = (db: ReturnType<typeof fakeD1>) => (db.raw.prepare("SELECT COUNT(*) AS n FROM login_attempts").get() as { n: number }).n;
+
+  test("negative: retries against a blocked email do not use up the IP's limit for other people behind it", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, { id: "u1", email: "blocked@example.test", role: "staff", password: "staff-password-1" });
+    await insertUser(db, { id: "u2", email: "other@example.test", role: "staff", password: "staff-password-2" });
+    const office = { ip: "198.51.100.7" };
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL; i++) assert.equal((await checkLogin(env, { email: "blocked@example.test", password: "wrong" }, office)).ok, false);
+    const before = count(db);
+    for (let i = 0; i < LOGIN_MAX_PER_IP + 10; i++) {
+      const r = await checkLogin(env, { email: "blocked@example.test", password: "wrong" }, office);
+      assert.equal(!r.ok && r.status, 429);
+    }
+    assert.equal(count(db), before, "refused attempts wrote nothing");
+    const other = await checkLogin(env, { email: "other@example.test", password: "staff-password-2" }, office);
+    assert.equal(other.ok, true, "someone else behind the same IP can still sign in");
+  });
+
+  test("negative: when the IP is the one over its limit, the email row just written is removed", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, { id: "u1", email: "u1@example.test", role: "staff", password: "staff-password-1" });
+    const ip = { ip: "198.51.100.8" };
+    // Fill the IP's limit with attempts under many different emails.
+    for (let i = 0; i < LOGIN_MAX_PER_IP; i++) await checkLogin(env, { email: `x${i}@example.test`, password: "wrong" }, ip);
+    const before = count(db);
+    const r = await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" }, ip);
+    assert.equal(!r.ok && r.status, 429);
+    assert.equal(count(db), before, "the refused attempt left no email row");
+    assert.equal((await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" }, { ip: "198.51.100.9" })).ok, true, "and the email is not penalised");
+  });
+});
+
+describe("purgeExpired is bounded per run (issue #35)", () => {
+  test("deletes at most `limit` rows of each table per run, then the next run takes the rest", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, { id: "u1", email: "u1@example.test", role: "owner", password: "owner-password-1" });
+    const old = new Date(Date.now() - 3600_000).toISOString();
+    const live = new Date(Date.now() + 3600_000).toISOString();
+    for (let i = 0; i < 7; i++) {
+      db.raw.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(`old${i}`, "u1", old, old);
+      db.raw.prepare("INSERT INTO login_attempts (key, at) VALUES (?, ?)").run(`k${i}`, old);
+    }
+    db.raw.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run("live", "u1", old, live);
+    db.raw.prepare("INSERT INTO login_attempts (key, at) VALUES (?, ?)").run("fresh", new Date().toISOString());
+    assert.deepEqual(await purgeExpired(env, new Date(), 3), { sessions: 3, loginAttempts: 3 });
+    assert.deepEqual(await purgeExpired(env, new Date(), 3), { sessions: 3, loginAttempts: 3 });
+    assert.deepEqual(await purgeExpired(env, new Date(), 3), { sessions: 1, loginAttempts: 1 });
+    assert.deepEqual(await purgeExpired(env, new Date(), 3), { sessions: 0, loginAttempts: 0 });
+    assert.equal((db.raw.prepare("SELECT COUNT(*) AS n FROM sessions").get() as { n: number }).n, 1, "the live session stays");
+    assert.equal((db.raw.prepare("SELECT COUNT(*) AS n FROM login_attempts").get() as { n: number }).n, 1, "the fresh attempt stays");
+    assert.equal(PURGE_BATCH, 1000);
   });
 });
