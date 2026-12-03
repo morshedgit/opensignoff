@@ -4,7 +4,7 @@
 // kernel's own check at delivery time, which does not rely on it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { subscribersOf } from "../worker/kernel/events.ts";
+import { EMIT_LIMIT_PER_MINUTE, emitEvent, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
 import { register } from "../worker/kernel/registry.ts";
 import { fakeD1 } from "./fake-d1.ts";
 
@@ -23,4 +23,33 @@ test("subscribersOf: only plugins that subscribe, hold events.subscribe and, for
   assert.deepEqual(await subscribersOf(env, "em.ping"), ["noread", "reader"]);
   assert.deepEqual(await subscribersOf(env, "em.none"), []);
   assert.deepEqual(await subscribersOf(env, "em.ping", ["reader"]), ["noread"], "no echo: a plugin on the chain is left out");
+});
+
+// Issue #23: two rate budgets per plugin. Core events of CRM writes outside
+// any chain (depth 0, an import) have their own, larger budget; the plugin's
+// own emits and its writes inside a chain keep EMIT_LIMIT_PER_MINUTE.
+test("emitEvent: core events of writes outside a chain have their own budget; emits and chained writes keep the plugin limit", async () => {
+  const created: string[] = [];
+  const env = { DB: fakeD1(), EVENT_DELIVERY: { create: async (o: { id: string }) => void created.push(o.id) } } as any;
+  const chain: Cause = { rootId: "root-1", depth: 0, chain: ["other"] };
+
+  // An import: WRITE_EVENT_LIMIT_PER_MINUTE core events, all delivered.
+  for (let i = 0; i < WRITE_EVENT_LIMIT_PER_MINUTE; i++) {
+    const r = await emitEvent(env, "core", "crm.contact.created", { i }, "imp", null);
+    assert.equal(r.delivered, true, `write event ${i}`);
+  }
+  const over = await emitEvent(env, "core", "crm.contact.created", { i: "over" }, "imp", null);
+  assert.equal(over.delivered, false);
+  assert.match(over.cut!, /CRM writes of plugin imp caused more than 1000 events in a minute/);
+
+  // The same plugin's own emits are on the other budget, untouched by the import.
+  for (let i = 0; i < EMIT_LIMIT_PER_MINUTE; i++) assert.equal((await emitEvent(env, "imp", "imp.ping", { i }, "imp", null)).delivered, true, `emit ${i}`);
+  const emitOver = await emitEvent(env, "imp", "imp.ping", {}, "imp", null);
+  assert.match(emitOver.cut!, /caused more than 60 events in a minute/);
+
+  // A write inside a chain (a handler's write) counts on the plugin budget.
+  for (let i = 0; i < EMIT_LIMIT_PER_MINUTE; i++) assert.equal((await emitEvent(env, "core", "crm.contact.updated", { i }, "handler", chain)).delivered, true);
+  const chained = await emitEvent(env, "core", "crm.contact.updated", {}, "handler", chain);
+  assert.match(chained.cut!, /Plugin handler caused more than 60 events in a minute/);
+  assert.equal(created.length, WRITE_EVENT_LIMIT_PER_MINUTE + 2 * EMIT_LIMIT_PER_MINUTE);
 });

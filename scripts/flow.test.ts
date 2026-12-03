@@ -735,7 +735,7 @@ async function stillResponsive() {
 }
 
 describe("event loops are cut by the kernel", () => {
-  test("a handler that re-emits its own event runs once; the echo is logged and the Owner told", async () => {
+  test("a handler that re-emits its own event runs once; the echo is logged, and the Owner is not told (issue #23)", async () => {
     const p = uniqueName("self");
     await install(loopBundle(p, [`${p}.ping`]));
     await stubOk(p, "EVENTS", "emit", [`${p}.ping`, { n: 1 }]);
@@ -743,9 +743,10 @@ describe("event loops are cut by the kernel", () => {
     await sleep(3000);
     assert.equal(await gotCount(p, `${p}.ping`), 1, "not delivered back to itself");
     const log = (await A.get(`/plugins/${p}/log`, owner)).body.log as { kind: string; message: string }[];
-    assert.ok(log.some((l) => l.kind === "event.cut" && /not delivered back to plugin/.test(l.message)), JSON.stringify(log));
+    assert.ok(log.some((l) => l.kind === "event.echo" && /not delivered back to plugin/.test(l.message)), JSON.stringify(log));
+    assert.ok(!log.some((l) => l.kind === "event.cut"), "an echo is not a cut");
     const notes = (await A.get("/notifications", owner)).body.notifications as { title: string }[];
-    assert.ok(notes.some((n) => n.title === `Stopped an event chain from plugin ${p}`));
+    assert.ok(!notes.some((n) => n.title === `Stopped an event chain from plugin ${p}`), "no notification for an echo");
     await stillResponsive();
   });
 

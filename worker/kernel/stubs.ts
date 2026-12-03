@@ -4,10 +4,12 @@
 // holds the stub and never sees the props.
 //
 // One class serves every scope that shares a binding (CRM serves six scopes),
-// so every public method starts with `allow()`, which checks the method
+// so every public method starts with `admit()`. It checks the method
 // against the methods of the scopes actually granted (props.methods, from
-// contract `bindingsFor`). A method that is not in the plugin's scopes is
-// rejected even though the class implements it.
+// contract `bindingsFor`): a method that is not in the plugin's scopes is
+// rejected even though the class implements it. It also checks that the call
+// the stub was minted for is still running (issue #23): stubs are minted per
+// call, and one a plugin kept after its call ended is refused.
 //
 // Methods of scopes with requiresApproval (NOTIFY.contact, HTTP.send) never
 // perform anything: they store the exact request in the approval queue and
@@ -18,7 +20,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
-import type { KernelEnv } from "./env.ts";
+import { plugins, type KernelEnv } from "./env.ts";
 import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
@@ -45,6 +47,10 @@ export type StubProps = {
   // The workspace user who ran the action this call belongs to (UI or MCP),
   // set by the supervisor. Null for workflows, events, crons and previews.
   actor?: string | null;
+  // The one call (action, handler, cron, approvalDecided) these stubs were
+  // minted for. The supervisor marks it ended when the call returns, and
+  // `admit` refuses the stub from then on (issue #23).
+  call: string;
 };
 
 // Binding name to the kernel class that serves it.
@@ -61,6 +67,17 @@ export function allow(props: StubProps, binding: string, method: string): void {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
 }
 
+export const endedCallError = (props: Pick<StubProps, "plugin">, binding: string, method: string) =>
+  new Error(`${binding}.${method} was refused: this stub belongs to a call of plugin ${props.plugin} that has ended. Use ctx.env of the call that is running.`);
+
+// `allow`, then: is the call this stub was minted for still running? The
+// supervisor of the plugin keeps the set of running calls in memory, so a
+// supervisor restart ends them all (fails closed).
+export async function admit(env: KernelEnv, props: StubProps, binding: string, method: string): Promise<void> {
+  allow(props, binding, method);
+  if (typeof props.call !== "string" || !(await plugins(env, props.plugin).callRunning(props.call))) throw endedCallError(props, binding, method);
+}
+
 // Test-only call log for stubs backed by real modules: records the call in
 // FakeCore when the harness turned it on, and does nothing otherwise. It never
 // changes what the stub does.
@@ -72,42 +89,42 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // The real business graph in D1 (crm.ts). The source of every write is the
   // plugin name from props, never from the input.
   async getContact(id: string) {
-    allow(this.ctx.props, "CRM", "getContact");
+    await admit(this.env, this.ctx.props, "CRM", "getContact");
     await spy(this.env, this.ctx.props, "CRM", "getContact", [id]);
     return crm.getContact(this.env, id);
   }
   async findContacts(query: ContactQuery) {
-    allow(this.ctx.props, "CRM", "findContacts");
+    await admit(this.env, this.ctx.props, "CRM", "findContacts");
     await spy(this.env, this.ctx.props, "CRM", "findContacts", [query ?? null]);
     return crm.findContacts(this.env, query);
   }
   async upsertContact(input: ContactInput) {
-    allow(this.ctx.props, "CRM", "upsertContact");
+    await admit(this.env, this.ctx.props, "CRM", "upsertContact");
     await spy(this.env, this.ctx.props, "CRM", "upsertContact", [input]);
     return crm.upsertContact(this.env, this.ctx.props.plugin, input, this.ctx.props.cause);
   }
   async getHistory(contactId: string, options?: { limit?: number; before?: string }) {
-    allow(this.ctx.props, "CRM", "getHistory");
+    await admit(this.env, this.ctx.props, "CRM", "getHistory");
     await spy(this.env, this.ctx.props, "CRM", "getHistory", [contactId, options ?? null]);
     return crm.getHistory(this.env, contactId, options);
   }
   async appendHistory(contactId: string, entry: HistoryInput) {
-    allow(this.ctx.props, "CRM", "appendHistory");
+    await admit(this.env, this.ctx.props, "CRM", "appendHistory");
     await spy(this.env, this.ctx.props, "CRM", "appendHistory", [contactId, entry]);
     return crm.appendHistory(this.env, this.ctx.props.plugin, contactId, entry, this.ctx.props.cause);
   }
   async getDeal(id: string) {
-    allow(this.ctx.props, "CRM", "getDeal");
+    await admit(this.env, this.ctx.props, "CRM", "getDeal");
     await spy(this.env, this.ctx.props, "CRM", "getDeal", [id]);
     return crm.getDeal(this.env, id);
   }
   async findDeals(query: DealQuery) {
-    allow(this.ctx.props, "CRM", "findDeals");
+    await admit(this.env, this.ctx.props, "CRM", "findDeals");
     await spy(this.env, this.ctx.props, "CRM", "findDeals", [query ?? null]);
     return crm.findDeals(this.env, query);
   }
   async upsertDeal(input: DealInput) {
-    allow(this.ctx.props, "CRM", "upsertDeal");
+    await admit(this.env, this.ctx.props, "CRM", "upsertDeal");
     await spy(this.env, this.ctx.props, "CRM", "upsertDeal", [input]);
     return (await crm.upsertDeal(this.env, this.ctx.props.plugin, input, this.ctx.props.cause)).deal;
   }
@@ -115,7 +132,7 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
 
 export class EventsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async emit(type: string, payload: JsonObject) {
-    allow(this.ctx.props, "EVENTS", "emit");
+    await admit(this.env, this.ctx.props, "EVENTS", "emit");
     if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
     const schema = this.ctx.props.emitSchemas[type];
     if (schema !== undefined) {
@@ -134,20 +151,20 @@ export class WorkflowsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // Only workflows the manifest declares; the steps come from the manifest
   // the stub was minted for, never from the plugin's call.
   async start(name: string, input: JsonObject, options?: { key?: string }) {
-    allow(this.ctx.props, "WORKFLOWS", "start");
+    await admit(this.env, this.ctx.props, "WORKFLOWS", "start");
     await spy(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input, options ?? null]);
     return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options, this.ctx.props.cause);
   }
   // Only this plugin's own runs.
   async get(instanceId: string): Promise<WorkflowStatus | null> {
-    allow(this.ctx.props, "WORKFLOWS", "get");
+    await admit(this.env, this.ctx.props, "WORKFLOWS", "get");
     const r = await runStatus(this.env, this.ctx.props.plugin, instanceId);
     if (!r) return null;
     // Exactly the contract's WorkflowStatus; the run's outcome is kernel-only.
     return { instanceId: r.instanceId, workflow: r.workflow, state: r.state, startedAt: r.startedAt };
   }
   async cancel(instanceId: string) {
-    allow(this.ctx.props, "WORKFLOWS", "cancel");
+    await admit(this.env, this.ctx.props, "WORKFLOWS", "cancel");
     await cancelRun(this.env, this.ctx.props.plugin, instanceId);
   }
 }
@@ -156,7 +173,7 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // Checked at creation: item kinds and fields, same-origin assets, and an
   // approver who is an active workspace user (assets.ts).
   async request(request: ApprovalRequest): Promise<ApprovalTicket> {
-    allow(this.ctx.props, "APPROVALS", "request");
+    await admit(this.env, this.ctx.props, "APPROVALS", "request");
     const r = await checkApprovalRequest(this.env, request);
     return approvalQueue(this.env).create({
       plugin: this.ctx.props.plugin,
@@ -173,12 +190,12 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // Only approvals this plugin's own calls created; not the kernel's install
   // and upgrade tickets, and nothing of other plugins.
   async get(approvalId: string): Promise<ApprovalStatus | null> {
-    allow(this.ctx.props, "APPROVALS", "get");
+    await admit(this.env, this.ctx.props, "APPROVALS", "get");
     const a = await approvalQueue(this.env).get(approvalId);
     return a && a.plugin === this.ctx.props.plugin && !isKernelScope(a.scope) ? toStatus(a) : null;
   }
   async list(filter?: { state?: ApprovalState; limit?: number }): Promise<ApprovalStatus[]> {
-    allow(this.ctx.props, "APPROVALS", "list");
+    await admit(this.env, this.ctx.props, "APPROVALS", "list");
     const rows = await approvalQueue(this.env).list({ plugin: this.ctx.props.plugin, state: filter?.state, limit: filter?.limit, pluginCreated: true });
     return rows.map(toStatus);
   }
@@ -187,14 +204,14 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
 export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // In-app notification to workspace users (default: Owners).
   async team(message: TeamMessage) {
-    allow(this.ctx.props, "NOTIFY", "team");
+    await admit(this.env, this.ctx.props, "NOTIFY", "team");
     await spy(this.env, this.ctx.props, "NOTIFY", "team", [message]);
     await notifyTeam(this.env, this.ctx.props.plugin, message as unknown as Record<string, unknown>);
   }
   // Gated (notify.contact requires approval): resolve the recipient, queue
   // the exact message and recipient, send nothing.
   async contact(message: ContactMessage): Promise<ApprovalTicket> {
-    allow(this.ctx.props, "NOTIFY", "contact");
+    await admit(this.env, this.ctx.props, "NOTIFY", "contact");
     const stored = await prepareContactMessage(this.env, message);
     return approvalQueue(this.env).create({
       plugin: this.ctx.props.plugin,
@@ -207,14 +224,14 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
 
 export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async get(request: { url: string; headers?: Record<string, string>; credential?: string }) {
-    allow(this.ctx.props, "HTTP", "get");
+    await admit(this.env, this.ctx.props, "HTTP", "get");
     const req: GatewayRequest = { url: request?.url, method: "GET", headers: request?.headers, credential: request?.credential };
     return gatewayFetch(this.env, this.ctx.props.plugin, this.ctx.props.http, req);
   }
   // Gated (http.write requires approval): check and normalize it, queue
   // exactly the request that will be sent, send nothing.
   async send(request: { url: string; method: "POST" | "PUT" | "PATCH" | "DELETE"; headers?: Record<string, string>; body?: string; credential?: string; purpose: string }): Promise<ApprovalTicket> {
-    allow(this.ctx.props, "HTTP", "send");
+    await admit(this.env, this.ctx.props, "HTTP", "send");
     if (!["POST", "PUT", "PATCH", "DELETE"].includes(request?.method)) throw new Error("method must be POST, PUT, PATCH or DELETE");
     if (typeof request.purpose !== "string" || request.purpose === "") throw new Error("purpose is required");
     const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);

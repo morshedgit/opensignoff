@@ -21,14 +21,14 @@ The kernel side of contract v0 (`docs/contract.md`): it takes a bundle, validate
 3. **Approve.** `decideApproval` moves the ticket from `pending` to `approved` once and calls `PluginSupervisor.install(bundle, { mode: "install", consent: true })`. Rejecting it does nothing else.
 4. **Compile and load.** The supervisor compiles `worker.ts` with `createWorker` and loads it through `LOADER.get("plugin:<name>:<bundle hash>", ...)` with:
    - `modules`: the compiled module plus `_os_host.js` (the wrapper), with `mainModule: "_os_host.js"`;
-   - `env`: only the stubs from `bindingsFor(manifest.scopes)`, each minted with `this.ctx.exports.<StubClass>({ props })` inside the supervisor Durable Object;
+   - `env`: empty. Since issue #23 the stubs are not in the Worker's own env: every call (action, event handler, cron, `approvalDecided`) gets its own set, only the stubs from `bindingsFor(manifest.scopes)`, each minted with `this.ctx.exports.<StubClass>({ props })` inside the supervisor Durable Object and passed with the call as `ctx.env`. A stub is refused once its call has ended (docs/kernel.md section 12, "Per-call stubs");
    - `globalOutbound: null`.
 5. **Check the handlers.** The wrapper also exports a `Describe` entrypoint. The supervisor calls it and refuses the install unless `worker.ts` default-exports an object whose `actions`, `events` and `crons` keys match the manifest exactly (contract section 12 left this to the loader).
 6. **Migrate.** The facet `app` is aborted and restarted on the new class. All pending migrations (files not yet recorded in the supervisor's `_os_migrations`) run in the facet in one `transactionSync`. Only after that succeeds does the supervisor record the install row and each migration's name and SHA-256 (CRLF normalized) in its own database. On failure the facet is aborted again, the data is as it was, and nothing is recorded.
 
 **The wrapper works.** A plain-object default export can be imported by a kernel-written module in the same Worker Loader `modules` map and wrapped in a `DurableObject` subclass that runs as a facet. The salon-walkin plugin (`plugins/salon-walkin`) installs and runs this way (`checkIn`, `listVisits`, `sendAftercare`).
 
-The wrapper runs inside the plugin's isolate, so it is not a guard. Every check that matters is in the kernel: the `env` given to `LOADER.get`, the method check in each stub, input validation and action dispatch in the supervisor, and the gateway.
+The wrapper runs inside the plugin's isolate, so it is not a guard. Every check that matters is in the kernel: the stubs minted for each call, the method and running-call check in each stub, input validation and action dispatch in the supervisor, and the gateway.
 
 **Calling an action.** `PluginSupervisor.callAction(action, input, { origin, actor })` refuses names that are not manifest actions (`404`), validates `input` against the action's `inputSchema` with the contract's interpreter (`400`), and only then calls the facet. The wrapper's own methods (`osMigrate`, `osTables`, `osAction`) are not reachable as actions.
 
@@ -38,7 +38,7 @@ The wrapper runs inside the plugin's isolate, so it is not a guard. Every check 
 2. A valid upgrade becomes a `kernel.upgrade` ticket with the report (`addedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `needsConsent`), the hash of the installed bundle it was made against, and the new bundle. The approver UI can build the real diff from it and the installed bundle. The old code keeps running.
 3. Approving it calls `install(bundle, { mode: "upgrade", consent: true, fromHash })`. The supervisor re-runs `validateUpgrade` against what is installed now, refuses if another version was installed since (`fromHash`), and **refuses to swap code when `needsConsent` is true and `consent` is false**. Then it compiles, checks handlers, aborts the facet, runs only the new migrations, and records the new version.
 
-The loader id is a hash of the whole bundle, so a manifest-only change (for example a dropped scope with the same `worker.ts`) still loads a new Worker with the new `env` (test: "dropping a scope removes its stub even when worker.ts is unchanged").
+The loader id is a hash of the whole bundle, so a manifest-only change (for example a dropped scope with the same `worker.ts`) still loads a new Worker, and each call mints its stubs from the installed manifest (test: "dropping a scope removes its stub even when worker.ts is unchanged").
 
 ## Enforcement
 
@@ -46,7 +46,8 @@ The loader id is a hash of the whole bundle, so a manifest-only change (for exam
 |------|-------|----------------------|
 | The test host map (`TEST_HTTP_ORIGINS`) is ignored unless `SPIKE_ROUTES` is `"1"` | `gateway.ts` `testOrigin` | "the test host map is ignored unless SPIKE_ROUTES is on" |
 | Only granted bindings in `env` | `supervisor.ts` `#stubs` | "an ungranted stub is absent from env" |
-| A stub allows only the methods of granted scopes | `stubs.ts` `allow()` at the top of every method | "a granted stub rejects methods outside the granted scopes", "HTTP.send is rejected for a plugin holding only http.read" |
+| A stub allows only the methods of granted scopes | `stubs.ts` `admit()` (which runs `allow()`) at the top of every method | "a granted stub rejects methods outside the granted scopes", "HTTP.send is rejected for a plugin holding only http.read" |
+| A stub works only while the call it was minted for runs | `stubs.ts` `admit()`, `supervisor.ts` `#calls` / `callRunning`, `previewCall` | `scripts/event-guard.test.ts`: "kept from an action ...", "kept from an event handler ...", "kept from a cron ..." |
 | No network from plugin code | `globalOutbound: null` | "fetch() from plugin code throws and reaches nothing" (the target is a real local server, so a working `fetch` would be recorded there) |
 | `HTTP` reaches only allowlisted hosts | `gateway.ts` `prepareRequest` | "a host outside the allowlist is refused and receives nothing", "a wildcard entry covers subdomains only" |
 | Credentials go only to their own hosts and are added by the kernel | `gateway.ts` | "a credential is only sent to its own hosts", "the plugin cannot set its own Authorization header" |

@@ -158,7 +158,7 @@ export default {
 - `worker.ts` default-exports a plain object. It may import only types, and only from `@opensignoff/contract/v0`, so the compiled module imports nothing (tested in workerd by `scripts/contract-compile.test.ts`).
 - The kernel wraps the object in its own Durable Object class, runs that class as the plugin's facet, and calls the handlers. So the plugin does not import `cloudflare:workers` (`DurableObject`, `WorkerEntrypoint`).
 - Handlers: `actions[name](input, ctx)` for each manifest action, `events[type](event, ctx)` for each subscribed event, `crons[name](ctx)` for each cron, and `approvalDecided(decision, ctx)`.
-- `ctx.env` has the stubs, `ctx.sql` the plugin's own SQLite, `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`), and `ctx.actor` is the signed-in user when there is one.
+- `ctx.env` has the stubs, minted for this one call: keep using the `ctx.env` of the call that is running, and `await` every stub call before the handler returns. A stub kept from an earlier call (for example in a module variable) is refused once that call has ended (kernel rule since issue #23, docs/kernel.md section 12). `ctx.sql` is the plugin's own SQLite, `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`), and `ctx.actor` is the signed-in user when there is one.
 - `PluginEnv<Scopes>` gives the env type for a scope list. Writing `ctx.env.NOTIFY.team(...)` when only `notify.contact` is granted is a type error, and the kernel stub rejects it at run time as well.
 - The npm scope `@opensignoff` is not registered (CLAUDE.md section 7). The name is only a path mapping in `tsconfig.json` and is erased at build time, so nothing is fetched.
 
