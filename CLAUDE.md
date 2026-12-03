@@ -124,6 +124,9 @@ Dated, with the owner's words where they were given.
 
 - **2026-12-02 Plugin actions by role.** Owner: "leave it". In v0.1 any workspace user, Staff included, may run any plugin action; sends, publishes and spends still wait for an approver. Per-action roles in the manifest are issue #22 (contract 0.2). Also 2026-12-02: the salon-walkin refill reminder counts from the visit and plugin workflows never pause for approvals (owner: "Count from the visit"); people upload assets and plugins refer to them by id (owner: "People upload, plugins refer").
 
+- **2026-12-03 First deploy split.** Owner chose "Split (recommended): owner does login + 2 secrets in own terminal; manager runs d1 create, predeploy check, deploy". The SETUP_TOKEN is never generated or printed in an agent session.
+- **2026-12-03 Login limits and disable (PR #34, issue #21).** Owner: "Keep 5 / 30 per 15 min" (5 failed sign-ins per email and 30 per IP in a 15-minute window). An Enable action to undo a disable comes later (owner: "Later, as a follow-up issue"), issue #36.
+
 ### Still open
 
 - **Trusted tier for first-party plugins** (risk 4).
