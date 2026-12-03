@@ -6,7 +6,7 @@
 // D1 through the API.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { b64, checkLogin, disableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
+import { b64, checkLogin, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
 import { database, KERNEL_MIGRATIONS, migrate } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
 import { mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
@@ -123,6 +123,30 @@ describe("disableUser: the last active Owner", () => {
     const last = await disableUser(env, actor, "o3");
     assert.equal(!last.ok && last.code, "user.last_owner", "o3 is now the last one");
     assert.equal((await disableUser(env, actor, "o-invited")).ok, true, "an invited Owner can always be disabled");
+  });
+});
+
+describe("enableUser (issue #36)", () => {
+  const actor = { id: "someone-else", role: "owner" } as User;
+
+  test("clears the disable and nothing else; a second call is refused", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, { id: "u1", email: "u1@example.test", role: "staff", password: "staff-password-1" });
+    const token = `${TOKEN_PREFIX}tok`;
+    db.raw.prepare("INSERT INTO mcp_tokens (id, user_id, token_hash, label, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run("t1", "u1", await sha256(token), "x", "u1", now());
+    assert.equal((await disableUser(env, actor, "u1")).ok, true);
+    const r = await enableUser(env, "u1");
+    assert.equal(r.ok, true);
+    assert.equal(r.ok && r.user.active, true);
+    assert.equal((db.raw.prepare("SELECT disabled_at, disabled_by FROM users WHERE id = 'u1'").get() as { disabled_at: string | null; disabled_by: string | null }).disabled_at, null);
+    assert.equal(await mcpTokenUser(env, token), null, "the token revoked at disable stays revoked");
+    assert.equal((await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" })).ok, true);
+    const twice = await enableUser(env, "u1");
+    assert.equal(!twice.ok && twice.code, "user.not_disabled");
+    const none = await enableUser(env, "nobody");
+    assert.equal(!none.ok && none.status, 404);
   });
 });
 

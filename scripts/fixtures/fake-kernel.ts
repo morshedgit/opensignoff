@@ -202,6 +202,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   type User = { id: string; email: string; name: string; role: "owner" | "marketer" | "staff"; createdAt: string; active: boolean; disabled: boolean };
   const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: "owner", createdAt: iso(), active: true, disabled: false }];
   const invites = new Map<string, string>();
+  const wasActive = new Set<string>();
   const tokens: { id: string; userId: string; label: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }[] = [];
   let signedIn = opts.signedIn !== false;
   const invite = (u: User) => {
@@ -254,11 +255,20 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (u.id === users[0].id) return error(409, "user.self", "You cannot disable your own account. Another Owner can.");
       if (u.disabled) return error(409, "user.disabled", "This user is already disabled.");
       u.disabled = true;
+      if (u.active) wasActive.add(u.id);
       u.active = false;
       for (const [code, userId] of invites) if (userId === u.id) invites.delete(code);
       let tokensRevoked = 0;
       for (const t of tokens) if (t.userId === u.id && !t.revokedAt) (t.revokedAt = iso()), tokensRevoked++;
       return json(200, { user: u, sessionsEnded: 0, tokensRevoked });
+    }
+    if (request.method === "POST" && (match = path.match(/^\/api\/users\/([^/]+)\/enable$/))) {
+      const u = users.find((x) => x.id === decodeURIComponent(match![1]));
+      if (!u) return error(404, "user.unknown", "No user with this id.");
+      if (!u.disabled) return error(409, "user.not_disabled", "This user is not disabled.");
+      u.disabled = false;
+      u.active = wasActive.delete(u.id);
+      return json(200, { user: u });
     }
     if (request.method === "GET" && path === "/api/mcp/tokens") return json(200, { tokens });
     if (request.method === "POST" && path === "/api/mcp/tokens") {

@@ -103,6 +103,8 @@ export interface KernelClient {
   reissueInvite(userId: string): Promise<Invite>;
   // Ends every session of the user and revokes their MCP tokens.
   disableUser(userId: string): Promise<{ user: WorkspaceUser; sessionsEnded: number; tokensRevoked: number }>;
+  // Clears a disable. Old sessions and tokens stay ended.
+  enableUser(userId: string): Promise<WorkspaceUser>;
   listMcpTokens(): Promise<McpTokenInfo[]>;
   createMcpToken(userId: string, label: string): Promise<{ token: string; info: McpTokenInfo }>;
   revokeMcpToken(id: string): Promise<void>;
@@ -202,6 +204,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async disableUser(userId) {
       return call<{ user: WorkspaceUser; sessionsEnded: number; tokensRevoked: number }>("POST", `/users/${seg(userId)}/disable`, {});
+    },
+    async enableUser(userId) {
+      return (await call<{ user: WorkspaceUser }>("POST", `/users/${seg(userId)}/enable`, {})).user;
     },
     async listMcpTokens() {
       return (await call<{ tokens: McpTokenInfo[] }>("GET", "/mcp/tokens")).tokens;
