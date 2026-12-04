@@ -603,4 +603,15 @@ describe("the publish check without a public origin", () => {
     const ok = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/holidays", title: "x", html: "<p>x</p>" });
     assert.equal(ok.ok, true);
   });
+
+  test("negative: a page that grows past the serialized cap when escaped is refused", async () => {
+    // 190 KiB of input passes the 200 KiB input limit, but every ">" is
+    // written "&gt;", so the output would be about 760 KiB.
+    const html = `<p>${">".repeat(190 * 1024)}</p>`;
+    const r = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/big", title: "x", html });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.ok ? [] : r.problems.map((p) => p.code), ["page.too-large"]);
+    const fits = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/big", title: "x", html: `<p>${"a".repeat(190 * 1024)}</p>` });
+    assert.equal(fits.ok, true);
+  });
 });

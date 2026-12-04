@@ -202,7 +202,7 @@ describe("roles: tools act as the token's user", () => {
     assert.equal((await allTickets()).length, before, "no ticket was created");
   });
 
-  test("negative: no tool can approve, reject or decide; tools are only read, preview, ticket or plugin_action", async () => {
+  test("negative: no tool can approve, reject or decide; tools are only read, preview, ticket, unpublish or plugin_action", async () => {
     const c = await connect(tokens.owner);
     const tools = (await c.listTools()).tools;
     for (const t of tools) assert.ok(!/approve|reject|decide|decision|install_now|grant/i.test(t.name), `suspicious tool name ${t.name}`);

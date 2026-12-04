@@ -796,8 +796,8 @@ function formsSections(c: BundleChanges, m: Manifest | undefined, upgrade: boole
     );
   }
   if (c.removedForms.length) {
-    // TODO(#76): list the live pages that place these forms (affectedPages,
-    // docs/public.md section 9). No page store exists yet, so only ids.
+    // TODO(#93): list the live pages that place these forms. The kernel sends
+    // them as payload.affectedPages since #76 (docs/kernel.md section 14).
     out.push(
       h(
         "section",

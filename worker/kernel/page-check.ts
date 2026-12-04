@@ -31,6 +31,9 @@ export type PreparedPage = {
 type Refused = { ok: false; problems: PageProblem[] };
 const refused = (code: string, message: string, where: string): Refused => ({ ok: false, problems: [{ code, message, where }] });
 
+export const SERIALIZED_MAX_BYTES = 250 * 1024;
+export const DOCUMENT_MAX_BYTES = 400 * 1024;
+
 const INPUT_KEYS = new Set(["path", "title", "description", "html", "css"]);
 
 export async function checkPageInput(env: { PUBLIC_ORIGIN?: string }, input: unknown): Promise<{ ok: true; page: Omit<PreparedPage, "assets"> & { assetIds: string[] } } | Refused> {
@@ -46,6 +49,14 @@ export async function checkPageInput(env: { PUBLIC_ORIGIN?: string }, input: unk
   if (!origin) return refused("page.origin", ORIGIN_NOT_CONFIGURED, "publicOrigin");
   const r = await checkPage({ html: o.html, title: o.title, description: o.description, css: o.css }, { publicOrigin: origin, path: o.path });
   if (!r.ok) return r;
+  // Escaping can make the output larger than the input (a ">" in text is
+  // written "&gt;"). The sign-off shows the serialized HTML and CSS, capped
+  // at 250 KiB per side (docs/public.md section 6), and the ticket row holds
+  // the page and its document, so the output is bounded too.
+  const bytes = (s: string) => new TextEncoder().encode(s).length;
+  if (bytes(r.fragment) + bytes(r.css) > SERIALIZED_MAX_BYTES || bytes(r.document) > DOCUMENT_MAX_BYTES) {
+    return refused("page.too-large", `The page is too large once written out: the HTML and CSS can be at most ${SERIALIZED_MAX_BYTES / 1024} KiB together after escaping (characters such as < > & and quotes take more room).`, "html");
+  }
   return {
     ok: true,
     page: {
