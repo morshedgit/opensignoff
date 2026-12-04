@@ -60,7 +60,7 @@ At deploy time, also a Worker secret named like a test-only switch, and a missin
 { "appDomain": "app.example.com", "publicOrigin": "https://example.com" }
 ```
 
-`npm run deploy` writes `routes: [{ "pattern": "<appDomain>", "custom_domain": true }]` and the var `PUBLIC_ORIGIN` into the temporary `wrangler.deploy.json`, and deploys without `--workers-dev` (the flag is refused while an `appDomain` is set). `publicOrigin` must be `https:` with no path. Without the file, the deploy is exactly as before.
+`npm run deploy` writes `routes: [{ "pattern": "<appDomain>", "custom_domain": true }]` and the var `PUBLIC_ORIGIN` into the temporary `wrangler.deploy.json`, and deploys without `--workers-dev` (the flag is refused while an `appDomain` is set). `publicOrigin` must be `https:` with no path. Without the file, the deploy is exactly as before, and the Worker has no `PUBLIC_ORIGIN`: every page a plugin checks or asks to publish is then refused with `page.origin` ("The public address of this workspace is not configured yet ...") and no ticket is made (issue #76). Nothing else depends on it.
 
 **Worker name.** The deployed Worker keeps the name `opensignoff`. Its secrets and Durable Object state belong to the Worker, so a deploy under another name would start with no `VAULT_KEY` or `SETUP_TOKEN` and empty approval queue, plugin supervisors and plugin databases. `deploy.local.json` may carry `"workerName"` for a new install only; the deploy stops unless `--new-worker` is passed, and `wrangler.jsonc` must keep `opensignoff` (design: docs/public.md section 10).
 

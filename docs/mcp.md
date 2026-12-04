@@ -42,9 +42,10 @@ Like `route()` in `api.ts`, every tool is declared with its roles, so a tool can
 - `read`: reads only;
 - `preview`: works only inside a throwaway preview (section 4);
 - `ticket`: creates an approval ticket and nothing else;
+- `unpublish`: takes a public page down at once (issue #76). It removes something from the public and publishes nothing, so it needs no sign-off, as in the shell;
 - `plugin_action`: runs one installed plugin action exactly as `POST /api/plugins/:name/actions/:action` does (manifest check, input schema, the plugin's own stubs), with `ctx.origin` `mcp` and the token's user as `ctx.actor`. Anything the action sends, publishes or spends becomes a ticket inside the stub.
 
-No tool approves, rejects or decides. `scripts/mcp.test.ts` checks the tool names and checks that the MCP modules never call `decideApproval`, `decide`, `expire`, `setResult` or `install`.
+No tool approves, rejects, decides or publishes. `scripts/mcp.test.ts` checks the tool names and checks that the MCP modules never call `decideApproval`, `decide`, `expire`, `setResult` or `install`.
 
 | Tool | Roles | Effect | Kernel function it calls |
 |------|-------|--------|--------------------------|
@@ -65,6 +66,10 @@ No tool approves, rejects or decides. `scripts/mcp.test.ts` checks the tool name
 | `list_approvals` | any | read | `readableApprovals`: what the user may decide plus what they asked for or their plugin action queued (issue #52) |
 | `get_approval` | any | read | `ApprovalQueue.get` with `mayRead` (`mayDecide`, `requestedBy` or `runBy`) |
 | `request_approval` | owner, marketer | ticket | `checkApprovalRequest`, `ApprovalQueue.create` |
+| `list_public_pages` | any | read | `livePages` (issue #76): path, URL, plugin, title (wrapped), approval, forms |
+| `unpublish_page` | owner, marketer | unpublish | `unpublishPage`, recorded with the token's user, like `POST /api/pages/unpublish` |
+
+`get_approval` on a `pages.publish` ticket also returns `preview`, the link to the rendered page (`/api/pages/preview/<id>`, signed in), and on a `kernel.upgrade` ticket `affectedPages` when the upgrade removes a form that a live page places. Publishing a page is a plugin action (`PAGES.requestPublish`), which makes a ticket.
 
 For a `kernel.install` or `kernel.upgrade` ticket an Owner's `get_approval` also returns `request.forms`: the declared public forms (all on an install, the new or changed ones on an upgrade) as `untrusted_data` with source `plugin`. They are Owner only because they come from `manifest.json`, which no other role can read; `changedForms` and `removedForms` (ids) are stripped for other roles with the hosts. One helper, `reportFor`, strips those fields from every consent report an MCP tool returns (`validate_plugin`, the `request_install`, `request_upgrade` and `rollback_plugin` results, and the report in a `kernel.install` or `kernel.upgrade` ticket from `get_approval`) unless the caller is an Owner (issue #61). Plugin views (`list_plugins`, `get_plugin`) never carry hosts: other roles get `ui.json` only.
 

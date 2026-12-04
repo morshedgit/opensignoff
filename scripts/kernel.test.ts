@@ -477,10 +477,13 @@ describe("roles: every route declares who may call it", () => {
     }
   });
 
-  test("only setup, login and accepting an invite are public", () => {
+  test("only setup, login, accepting an invite and the signed preview image links are public", () => {
+    // Issue #76: a sandboxed page preview may load its images without the
+    // session cookie, so each image link is signed for one preview and one
+    // asset and valid 15 minutes (scripts/pages.test.ts tests the refusals).
     assert.deepEqual(
       routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(),
-      ["POST /invites/accept", "POST /login", "POST /setup"],
+      ["GET /pages/preview/:ticketId/a/:assetId", "GET /pages/preview/p/:previewId/a/:assetId", "POST /invites/accept", "POST /login", "POST /setup"],
     );
   });
 
@@ -503,6 +506,7 @@ describe("roles: every route declares who may call it", () => {
       "POST /mcp/tokens",
       "POST /mcp/tokens/:id/revoke",
       "POST /plugins/:name/credentials/:credential",
+      "POST /settings/business",
       "POST /users",
       "POST /users/:id/disable",
       "POST /users/:id/enable",

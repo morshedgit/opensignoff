@@ -93,6 +93,7 @@ For installs and updates the shell computes everything from the two bundles itse
 - `http_send`: the URL is not http(s), the method is not POST, PUT, PATCH or DELETE, the purpose is missing, or a header name or value contains a line break or hidden character;
 - `request`: the title or item list is missing, or any item has an unknown kind or misses a required field (`text` needs `text`; `link` needs `url`; `diff` needs `before` and `after`; `asset` needs `assetId`, `contentType` and a same-origin `url`). An asset whose `url` is not a same-origin path is not shown (the CSP allows images from the shell's own origin only) and cannot be approved;
 - `plugin_install` and `plugin_upgrade`: the bundle fails the validator, or any line of the new files contains a hidden character;
+- `page_publish` (issue #76): not shown yet, so it is an unknown kind and Approve is not offered. The card for it is issue #93;
 - the card fails to render. One broken item does not stop the rest of the inbox from rendering;
 - the kernel runs another version of the plugin contract than the shell was built from, or did not say which (the `x-opensignoff-contract` header, docs/deploy.md section 1). Every card then says so.
 
