@@ -29,8 +29,8 @@ after(async () => {
   await worker?.dispose();
 });
 
-async function checkMany(inputs: PageInput[]): Promise<PageResult[]> {
-  const res = await fetch(new URL("/check", url), { method: "POST", body: JSON.stringify(inputs.map((input) => ({ input, opts: OPTS }))) });
+async function checkMany(inputs: PageInput[], opts = OPTS): Promise<PageResult[]> {
+  const res = await fetch(new URL("/check", url), { method: "POST", body: JSON.stringify(inputs.map((input) => ({ input, opts }))) });
   assert.equal(res.status, 200);
   return res.json() as Promise<PageResult[]>;
 }
@@ -109,7 +109,7 @@ test("a page using every allowed element and attribute passes, and the kernel wr
 
 test("the document has the layout of section 5 and the style hash covers the whole <style> text", async () => {
   const r = await ok({ html: "<p>Hi</p>", title: "T <1>", description: 'D "q"', css: "p{color:red}" });
-  const style = "@layer os-forms, os-base, plugin;\n@layer os-forms {}\n@layer os-base {body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}}\n@layer plugin {\np{color:red}\n}\n";
+  const style = "@layer os-forms, os-base, plugin;\n@layer os-forms {}\n@layer os-base {*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}}\n@layer plugin {\np{color:red}\n}\n";
   assert.equal(r.style, style);
   assert.equal(
     r.document,
@@ -393,4 +393,70 @@ test("checking the kernel's output again gives the same bytes", async () => {
   }
   const r = await ok(inputs[0]);
   assert.ok(r.fragment.startsWith(`<p class="a b">Tom &amp; Jerry © — &lt;tag&gt; "q"  </p>\n<pre>\n\nline</pre><pre>x</pre>`), r.fragment);
+});
+
+// --- Review of PR #87 --------------------------------------------------------------
+
+test("the worst inputs within the size limits finish well under a second each", async () => {
+  await check(html("<p>warm up</p>"));
+  const worst: [string, PageInput][] = [
+    ["205 KB of attributes on one tag", html("<p " + "a ".repeat(102360) + ">x</p>")],
+    ["16 refused attributes on each of 2,500 tags", html(`<p ${Array.from({ length: 16 }, (_, i) => `x${i}`).join(" ")}>x</p>`.repeat(2500).slice(0, 200 * 1024))],
+    ["51,182 unknown references", html("<p>" + "&zz;".repeat(51182) + "</p>")],
+    ["5,000 elements, each refused", html("<x></x>".repeat(5000))],
+    ["4,999 distinct links", html(Array.from({ length: 4999 }, (_, i) => `<a href="/p${i}">x</a>`).join(""))],
+    ["4,000 images of one asset", html(`<img src="asset:${A1}">`.repeat(4000))],
+    ["78 lists nested 64 levels deep", html(("<ul><li>".repeat(32) + "x" + "</li></ul>".repeat(32)).repeat(78))],
+    ["a 50 KB selector of descendants", css("a ".repeat(25590) + "{}")],
+    ["a 50 KB selector list", css("a,".repeat(25590) + "a{}")],
+    ["5,500 refused url() functions", css(".a{b:" + 'url("x")'.repeat(5500) + "}")],
+    ["950 asset url() functions", css(".a{b:" + `url("asset:${A1}") `.repeat(950) + "}")],
+    ["6,398 nested @media blocks", css("@media{".repeat(6398) + "}".repeat(6398))],
+    ["16 nested @media around 3,000 rules", css("@media{".repeat(16) + ".a{color:red}".repeat(3000) + "}".repeat(16))],
+    ["8,500 rules", css("p{a:b}".repeat(8500))],
+  ];
+  for (const [name, input] of worst) {
+    const t = performance.now();
+    const r = await check(input);
+    const ms = performance.now() - t;
+    assert.ok(typeof r.ok === "boolean", name);
+    assert.ok(ms < 1000, `${name} took ${Math.round(ms)} ms`);
+  }
+});
+
+test("deep CSS nesting is refused, not a stack overflow", async () => {
+  await refusedAll([css("@media{".repeat(6398) + "}".repeat(6398)), css("@media{".repeat(17) + "p{color:red}" + "}".repeat(17))], "css.too-deep");
+  await ok(css("@media{".repeat(16) + "p{color:red}" + "}".repeat(16)));
+  // HTML nesting has its cap too (64), tested above with "oversized input".
+  await refusedAll([html("<div>".repeat(5000) + "</div>".repeat(5000))], "page.too-deep");
+});
+
+test("the kernel's --os- custom properties and os- keyframes are reserved", async () => {
+  await refusedAll([css(".a{--os-accent:red}"), css(".a{color:var(--os-accent)}"), css(".a{--OS-x:1}"), css("@keyframes os-spin{from{opacity:0}}"), css('@keyframes "os-spin"{from{opacity:0}}'), css("@-webkit-keyframes OS-x{to{opacity:1}}")], "css.reserved");
+  await ok(css(".a{--accent:red;color:var(--accent)}@keyframes spin{to{opacity:1}}.b{animation:spin 1s}"));
+});
+
+test("type selectors name only elements a page can hold", async () => {
+  const refused = ["option", "optgroup", "fieldset", "legend", "datalist", "output", "meter", "progress", "svg", "iframe", "x-widget", "p:not(fieldset)", "div:is(option)", "li:nth-child(2 of option)", ".a > legend"];
+  await refusedAll(refused.map((s) => css(`${s}{color:red}`)), "css.selector", /only elements a page can hold/);
+  await ok(css(`html{color:#222}body{margin:0}main,section,article,table,td,th,details,summary,figcaption{color:red}p:lang(en){color:red}li:nth-child(odd){color:red}li:nth-child(2 of .x){color:red}`));
+});
+
+test("a public origin that is not https is refused", async () => {
+  for (const publicOrigin of ["http://localhost:8787", "example.com", "ftp://example.com", ""]) {
+    const [r] = await checkMany([html("<p>x</p>")], { publicOrigin, path: "/x" });
+    assert.ok(!r.ok && r.problems[0].code === "page.origin", publicOrigin);
+  }
+});
+
+test("Latin-1 named references are understood, by exact name and semicolon", async () => {
+  const r = await ok(html("<p>&eacute;&Eacute;&yuml;&iexcl;&not;&times;&divide;&szlig;&nbsp;&iquest;&AElig;&thorn;</p>"));
+  assert.equal(r.fragment, "<p>\u00e9\u00c9\u00ff\u00a1\u00ac\u00d7\u00f7\u00df\u00a0\u00bf\u00c6\u00fe</p>");
+  await refusedAll([html("<p>&notit;</p>"), html("<p>&eacute</p>"), html("<p>&Notin;</p>")], "page.entity");
+});
+
+test("refusals say how to fix the common mistakes", async () => {
+  await refusedAll([html("<table><tr><td>x</td></tr></table>")], "page.nesting", /wrap the rows in <tbody>/);
+  await refusedAll([html(`<a href="/p?a=1&b=2">x</a>`), html("<p>AT&T</p>")], "page.entity", /\?a=1&amp;b=2/);
+  await ok(html(`<a href="/p?a=1&amp;b=2">x</a><p>AT&amp;T</p>`));
 });

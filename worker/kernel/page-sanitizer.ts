@@ -125,14 +125,19 @@ const ELEMENT_ATTRS: Record<string, string[]> = {
 // Named character references the kernel understands. Each needs its `;`. Any
 // other name is refused rather than guessed: browsers know about 2,200 names,
 // and some of them match without a semicolon (`&notit;` reads as "¬it;").
+// The Latin-1 names, U+00A0 to U+00FF in order, as in HTML 4.
+const LATIN1 =
+  "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest " +
+  "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig " +
+  "agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
 const NAMED: Record<string, string> = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", shy: "­",
-  copy: "©", reg: "®", trade: "™", hellip: "…", mdash: "—", ndash: "–", lsquo: "‘", rsquo: "’",
-  ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", bull: "•", middot: "·", euro: "€", pound: "£",
-  yen: "¥", cent: "¢", deg: "°", times: "×", divide: "÷", sect: "§", para: "¶", plusmn: "±",
-  frac12: "½", frac14: "¼", frac34: "¾", sol: "/", bsol: "\\", colon: ":", Tab: "\t", NewLine: "\n",
+  ...Object.fromEntries(LATIN1.split(" ").map((name, i) => [name, String.fromCharCode(0xa0 + i)])),
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
+  trade: "\u2122", hellip: "\u2026", mdash: "\u2014", ndash: "\u2013", lsquo: "\u2018", rsquo: "\u2019",
+  ldquo: "\u201c", rdquo: "\u201d", bull: "\u2022", euro: "\u20ac",
+  sol: "/", bsol: "\\", colon: ":", Tab: "\t", NewLine: "\n",
   period: ".", comma: ",", excl: "!", num: "#", lpar: "(", rpar: ")", percnt: "%", ast: "*", plus: "+",
-  equals: "=", quest: "?", commat: "@", dollar: "$", larr: "←", rarr: "→", uarr: "↑", darr: "↓", check: "✓",
+  equals: "=", quest: "?", commat: "@", dollar: "$", larr: "\u2190", rarr: "\u2192", uarr: "\u2191", darr: "\u2193", check: "\u2713",
 };
 
 // --- Problems ----------------------------------------------------------------
@@ -147,11 +152,21 @@ class Problems {
   }
 }
 
-function lineCol(text: string, at: number): string {
-  let line = 1;
-  let last = -1;
-  for (let i = 0; i < at && i < text.length; i++) if (text.charCodeAt(i) === 10) (line++, (last = i));
-  return `line ${line}, column ${at - last}`;
+// Line starts are found once; each problem's position is a binary search, so
+// many problems in a large input stay linear (review of #75).
+function locator(text: string, prefix = ""): (at: number) => string {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  return (at) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    return `${prefix}line ${lo + 1}, column ${at - starts[lo] + 1}`;
+  };
 }
 
 // Control characters other than tab and line feed are refused everywhere,
@@ -174,6 +189,7 @@ function decode(raw: string, problems: Problems, where: (offset: number) => stri
   let out = "";
   let ok = true;
   for (let i = 0; i < raw.length; ) {
+    if (problems.full) return null;
     const c = raw[i];
     if (c !== "&") {
       out += c;
@@ -188,7 +204,7 @@ function decode(raw: string, problems: Problems, where: (offset: number) => stri
     }
     const m = /^&(#[xX][0-9A-Fa-f]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{0,31});/.exec(raw.slice(i, i + 40));
     if (!m) {
-      problems.add("page.entity", "A character reference must be `&name;`, `&#123;` or `&#x7b;` with its semicolon. Write a bare `&` as `&amp;`.", where(base + i));
+      problems.add("page.entity", "A character reference must be `&name;`, `&#123;` or `&#x7b;` with its semicolon. Write a bare `&` as `&amp;`, also inside link URLs such as `?a=1&amp;b=2`.", where(base + i));
       ok = false;
       i++;
       continue;
@@ -226,11 +242,22 @@ type Ctx = {
   base: URL;
   origin: string;
   links: PageLink[];
+  linkKeys: Set<string>;
   assets: string[];
   forms: string[];
 };
 
 const ATTR_VALUE_ONLY_NAME = /^[a-z][a-z0-9-]*$/;
+const MAX_ATTRIBUTES = 16;
+// Sticky expressions, matched at an index without copying the input.
+const TAG_OPEN = /<(\/?)([A-Za-z][A-Za-z0-9-]*)/y;
+const END_TAG_REST = /[\t\n\f ]*>/y;
+const SPACE = /[\t\n\f ]*/y;
+const ATTRIBUTE = /([A-Za-z][A-Za-z0-9-]*)(?:[\t\n\f ]*=[\t\n\f ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f "'=<>`]+)))?/y;
+const matchAt = (re: RegExp, src: string, i: number) => {
+  re.lastIndex = i;
+  return re.exec(src);
+};
 
 function parseFragment(src: string, ctx: Ctx): El {
   const { problems, where } = ctx;
@@ -299,7 +326,7 @@ function parseFragment(src: string, ctx: Ctx): El {
       i = end < 0 ? src.length : end + 1;
       continue;
     }
-    const tag = /^<(\/?)([A-Za-z][A-Za-z0-9-]*)/.exec(src.slice(i, i + 80));
+    const tag = matchAt(TAG_OPEN, src, i);
     if (!tag) {
       problems.add("page.markup", "A `<` that does not start a tag must be written `&lt;`.", where(at));
       i++;
@@ -310,7 +337,7 @@ function parseFragment(src: string, ctx: Ctx): El {
     const name = tag[2].toLowerCase();
     i += tag[0].length;
     if (closing) {
-      const m = /^[\t\n\f ]*>/.exec(src.slice(i, i + 256));
+      const m = matchAt(END_TAG_REST, src, i);
       if (!m) {
         problems.add("page.markup", `The end tag </${name}> is malformed: it takes no attributes and ends with \`>\`.`, where(at));
         const end = src.indexOf(">", i);
@@ -337,7 +364,14 @@ function parseFragment(src: string, ctx: Ctx): El {
     let selfClosing = false;
     let bad = false;
     for (;;) {
-      const ws = /^[\t\n\f ]*/.exec(src.slice(i, i + 4096))![0];
+      // More attributes than any element allows means a duplicate or an
+      // unknown one; refuse here instead of collecting them all.
+      if (problems.full || attrs.length > MAX_ATTRIBUTES) {
+        if (!problems.full) problems.add("page.attribute", `<${name}> has more attributes than any element allows.`, where(at));
+        bad = true;
+        break;
+      }
+      const ws = matchAt(SPACE, src, i)![0];
       i += ws.length;
       if (src.startsWith("/>", i)) {
         selfClosing = true;
@@ -353,7 +387,7 @@ function parseFragment(src: string, ctx: Ctx): El {
         bad = true;
         break;
       }
-      const a = /^([A-Za-z][A-Za-z0-9-]*)(?:[\t\n\f ]*=[\t\n\f ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f "'=<>`]+)))?/.exec(src.slice(i, i + PAGE_LIMITS.fragmentBytes));
+      const a = matchAt(ATTRIBUTE, src, i);
       // Each attribute follows whitespace: `<p a="1"b="2">` and `<p"x">` are refused.
       if (!a || ws === "") {
         problems.add("page.markup", `The start tag <${name}> is malformed: attributes are \`name="value"\`, separated by spaces.`, where(i));
@@ -399,6 +433,10 @@ function checkPlacement(name: string, stack: El[], ctx: Ctx, at: number) {
   const parent = stack[stack.length - 1];
   const only = ONLY_CHILDREN[parent.tag];
   if (only && !only.includes(name)) {
+    if (parent.tag === "table" && name === "tr") {
+      problems.add("page.nesting", "A <tr> cannot stand directly inside <table>: wrap the rows in <tbody> (or <thead> and <tfoot>).", where(at));
+      return;
+    }
     problems.add("page.nesting", `<${parent.tag}> can contain only ${only.map((t) => `<${t}>`).join(", ")}; a browser would move <${name}>.`, where(at));
     return;
   }
@@ -425,6 +463,7 @@ function checkAttributes(el: El, attrs: [string, string, number][], ctx: Ctx) {
   const seen = new Set<string>();
   const allowedHere = (n: string) => (el.tag === "os-form" ? n === "ref" : GLOBAL_ATTRS.has(n) || (ELEMENT_ATTRS[el.tag] ?? []).includes(n));
   for (const [name, raw, at] of attrs) {
+    if (problems.full) return;
     if (seen.has(name)) {
       problems.add("page.attribute", `The attribute ${name} appears twice on <${el.tag}>.`, where(at));
       continue;
@@ -513,7 +552,11 @@ function resolveHref(value: string, ctx: Ctx, at: number): string | null {
     return null;
   }
   const add = (link: PageLink) => {
-    if (!ctx.links.some((l) => JSON.stringify(l) === JSON.stringify(link))) ctx.links.push(link);
+    const key = JSON.stringify(link);
+    if (!ctx.linkKeys.has(key)) {
+      ctx.linkKeys.add(key);
+      ctx.links.push(link);
+    }
   };
   if (url.protocol === "mailto:" || url.protocol === "tel:") {
     add({ kind: url.protocol === "mailto:" ? "mailto" : "tel", url: url.href });
@@ -588,6 +631,9 @@ type Tok =
 const LOADERS = new Set(["url", "src", "image-set", "image", "cross-fade", "element", "expression"]);
 const FORM_TYPES = new Set(["form", "input", "label", "button", "select", "textarea"]);
 const ALLOWED_AT = new Set(["media", "supports", "container", "keyframes"]);
+// Nesting of at-rule blocks; checked before recursing, so deep input is
+// refused instead of overflowing the stack.
+export const CSS_MAX_DEPTH = 16;
 const unprefixed = (name: string) => name.toLowerCase().replace(/^-(webkit|moz|ms|o)-/, "");
 
 const isNameStart = (c: string) => /[A-Za-z_\u0080-￿]/.test(c);
@@ -690,18 +736,30 @@ function tokenizeCss(css: string, problems: Problems, where: (at: number) => str
 
 type CssCtx = { problems: Problems; where: (at: number) => string; assets: string[]; rewrites: { at: number; end: number; text: string }[] };
 
-// Every token, anywhere: no resource loads except url(asset:<id>).
+const significant = (x: Tok | undefined) => x !== undefined && x.t !== "ws" && x.t !== "comment";
+function nextSig(toks: Tok[], k: number): Tok | undefined {
+  for (let j = k + 1; j < toks.length; j++) if (significant(toks[j])) return toks[j];
+  return undefined;
+}
+function prevSig(toks: Tok[], k: number): Tok | undefined {
+  for (let j = k - 1; j >= 0; j--) if (significant(toks[j])) return toks[j];
+  return undefined;
+}
+
+// Every token, anywhere: no resource loads except url(asset:<id>), and no
+// custom property in the kernel's `--os-` namespace.
 function checkLoads(toks: Tok[], ctx: CssCtx) {
-  for (let k = 0; k < toks.length; k++) {
+  for (let k = 0; k < toks.length && !ctx.problems.full; k++) {
     const tk = toks[k];
     if (tk.t === "cdo" || tk.t === "cdc") ctx.problems.add("css.syntax", "`<!--` and `-->` are not allowed in CSS.", ctx.where(tk.at));
+    if ((tk.t === "ident" || tk.t === "function") && tk.v.toLowerCase().startsWith("--os-")) ctx.problems.add("css.reserved", "Custom properties starting with `--os-` are reserved for the kernel.", ctx.where(tk.at));
     if (tk.t === "url") assetUrl(tk.v, tk.at, tk.end, ctx);
     else if (tk.t === "function" && LOADERS.has(unprefixed(tk.v))) {
       if (tk.v.toLowerCase() === "url") {
         // url("asset:<id>") with nothing else inside.
-        const rest = toks.slice(k + 1).filter((x) => x.t !== "ws" && x.t !== "comment");
-        const s = rest[0];
-        const close = rest[1];
+        const s = nextSig(toks, k);
+        const sAt = s ? toks.indexOf(s, k + 1) : -1;
+        const close = sAt < 0 ? undefined : nextSig(toks, sAt);
         if (s?.t === "string" && close?.t === ")") {
           assetUrl(s.v, tk.at, close.end, ctx);
           continue;
@@ -722,15 +780,25 @@ function assetUrl(value: string, at: number, end: number, ctx: CssCtx) {
   ctx.rewrites.push({ at, end, text: `url(${ASSET_PATH}${m[1]})` });
 }
 
+// Type selectors may name only what a page can hold (manager, 2026-12-04):
+// anything else, such as <option> or <fieldset>, can only be in the kernel's
+// form markup.
+const SELECTOR_TYPES = new Set([...ALLOWED_ELEMENTS, "html", "body"].filter((t) => t !== "os-form"));
+// Pseudo-class functions whose argument is a selector list; :nth-child() and
+// :nth-last-child() take one after `of`.
+const SELECTOR_FUNCTIONS = new Set(["is", "where", "not", "matches", "any"]);
+const NTH_FUNCTIONS = new Set(["nth-child", "nth-last-child"]);
+
 // Selector checks for a style rule's prelude (docs/public.md section 5):
-// no `os-` names, no form-element types, no `*`, no attribute selectors, no
-// :has(). Stricter than the doc: every compound selector outside a function
-// needs a type, class or id (or is exactly :root), since a compound such as
-// `:checked` or `:not(.x)` matches every element like `*`.
+// no `os-` names, only page element types, no `*`, no attribute selectors, no
+// :has(), and every compound selector outside a function needs a type, class
+// or id (or is exactly :root), since a compound such as `:checked` or
+// `:not(.x)` matches every element like `*`.
 function checkSelector(toks: Tok[], ctx: CssCtx) {
   const { problems, where } = ctx;
   const at = toks[0]?.at ?? 0;
-  let depth = 0;
+  // One frame per open function or parenthesis: does it hold selectors?
+  const frames: { selectors: boolean; nth: boolean }[] = [];
   let anchored = false;
   let rootOnly = true;
   let started = false;
@@ -740,7 +808,8 @@ function checkSelector(toks: Tok[], ctx: CssCtx) {
     rootOnly = true;
     started = false;
   };
-  for (let k = 0; k < toks.length; k++) {
+  const comb = (x?: Tok) => x?.t === "," || (x?.t === "delim" && ">+~".includes(x.v));
+  for (let k = 0; k < toks.length && !problems.full; k++) {
     const tk = toks[k];
     const prev = toks[k - 1];
     if (tk.t === "[") problems.add("css.selector", "Attribute selectors are not allowed.", where(tk.at));
@@ -750,20 +819,32 @@ function checkSelector(toks: Tok[], ctx: CssCtx) {
     const nameLike = tk.t === "ident" || tk.t === "hash" || tk.t === "function";
     if (nameLike && tk.v.toLowerCase().startsWith("os-")) problems.add("css.selector", "Names starting with `os-` are reserved for the kernel.", where(tk.at));
     const afterColon = prev?.t === ":";
+    const top = frames[frames.length - 1];
+    if (tk.t === "ident" && top?.nth && tk.v.toLowerCase() === "of") {
+      top.selectors = true;
+      continue;
+    }
+    const inSelector = top === undefined || top.selectors;
     const isType = tk.t === "ident" && !afterColon && !(prev?.t === "delim" && prev.v === ".");
-    if (isType && FORM_TYPES.has(tk.v.toLowerCase())) problems.add("css.selector", `Selectors cannot name <${tk.v.toLowerCase()}>: the kernel owns the form.`, where(tk.at));
-    if (tk.t === "(" || tk.t === "function") depth++;
-    else if (tk.t === ")") depth--;
+    if (isType) {
+      const type = tk.v.toLowerCase();
+      if (FORM_TYPES.has(type)) problems.add("css.selector", `Selectors cannot name <${type}>: the kernel owns the form.`, where(tk.at));
+      else if (inSelector && !SELECTOR_TYPES.has(type)) problems.add("css.selector", `Selectors can name only elements a page can hold; <${type}> is not one.`, where(tk.at));
+    }
+    if (tk.t === "function") {
+      const fn = unprefixed(tk.v);
+      frames.push({ selectors: inSelector && afterColon && SELECTOR_FUNCTIONS.has(fn), nth: afterColon && NTH_FUNCTIONS.has(fn) });
+    } else if (tk.t === "(") frames.push({ selectors: false, nth: false });
+    else if (tk.t === ")") frames.pop();
+    const depth = frames.length;
     if (depth > 0 && !(tk.t === "function" && depth === 1)) continue;
     if (tk.t === "ws" || tk.t === "comment") {
       // A space is a descendant combinator unless next to another combinator.
-      const next = toks.slice(k + 1).find((x) => x.t !== "ws" && x.t !== "comment");
-      const prevSig = toks.slice(0, k).reverse().find((x) => x.t !== "ws" && x.t !== "comment");
-      const comb = (x?: Tok) => x?.t === "," || (x?.t === "delim" && ">+~".includes(x.v));
-      if (started && next && !comb(next) && !comb(prevSig)) endCompound(k);
+      const next = nextSig(toks, k);
+      if (started && next && !comb(next) && !comb(prevSig(toks, k))) endCompound(k);
       continue;
     }
-    if (tk.t === "," || (tk.t === "delim" && ">+~".includes(tk.v))) {
+    if (comb(tk)) {
       endCompound(k);
       continue;
     }
@@ -793,8 +874,12 @@ function checkCssStructure(toks: Tok[], ctx: CssCtx) {
   let k = 0;
   const sig = (x: Tok) => x.t !== "ws" && x.t !== "comment";
   // Reads a rule list until `}` (when nested) or the end.
-  const ruleList = (nested: boolean, keyframes: boolean): void => {
+  const ruleList = (nested: boolean, keyframes: boolean, depth: number): void => {
     for (;;) {
+      if (problems.full) {
+        k = toks.length;
+        return;
+      }
       while (k < toks.length && !sig(toks[k])) k++;
       if (k >= toks.length) {
         if (nested) problems.add("css.braces", "A `{` is never closed.", where(toks[toks.length - 1]?.at ?? 0));
@@ -820,8 +905,17 @@ function checkCssStructure(toks: Tok[], ctx: CssCtx) {
           k++;
           continue;
         }
+        if (depth >= CSS_MAX_DEPTH) {
+          problems.add("css.too-deep", `At-rules can be nested at most ${CSS_MAX_DEPTH} levels deep.`, where(first.at));
+          k = toks.length;
+          return;
+        }
+        if (unprefixed(name) === "keyframes") {
+          const id = prelude.find(significant);
+          if (id && (id.t === "ident" || id.t === "string") && id.v.toLowerCase().startsWith("os-")) problems.add("css.reserved", "Keyframes names starting with `os-` are reserved for the kernel.", where(id.at));
+        }
         k++;
-        ruleList(true, unprefixed(name) === "keyframes");
+        ruleList(true, unprefixed(name) === "keyframes", depth + 1);
         continue;
       }
       const start = k;
@@ -901,12 +995,12 @@ function checkCssStructure(toks: Tok[], ctx: CssCtx) {
     }
     problems.add("css.braces", "A `{` is never closed.", where(toks[toks.length - 1]?.at ?? 0));
   };
-  ruleList(false, false);
+  ruleList(false, false, 0);
 }
 
 function checkCss(css: string, problems: Problems, assets: string[]): { served: string } | null {
   const before = problems.list.length;
-  const where = (at: number) => `css ${lineCol(css, at)}`;
+  const where = locator(css, "css ");
   if (utf8Length(css) > PAGE_LIMITS.cssBytes) {
     problems.add("css.too-large", `The stylesheet can be at most ${PAGE_LIMITS.cssBytes / 1024} KiB.`, "css");
     return null;
@@ -942,7 +1036,7 @@ function checkCss(css: string, problems: Problems, assets: string[]): { served: 
 
 // The kernel's form rules arrive with the form markup (issue #77).
 export const OS_FORMS_CSS = "";
-export const OS_BASE_CSS = "body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}";
+export const OS_BASE_CSS = "*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}";
 
 export function pageStyle(pluginCss: string): string {
   return `@layer os-forms, os-base, plugin;\n@layer os-forms {${OS_FORMS_CSS}}\n@layer os-base {${OS_BASE_CSS}}\n@layer plugin {\n${pluginCss}\n}\n`;
@@ -983,8 +1077,17 @@ function plainText(field: "title" | "description", value: unknown, max: number, 
 
 export async function checkPage(input: PageInput, opts: PageOptions): Promise<PageResult> {
   const problems = new Problems();
-  const origin = new URL(opts.publicOrigin).origin;
-  const base = new URL(opts.path, origin + "/");
+  let origin: string;
+  let base: URL;
+  try {
+    const parsed = new URL(opts.publicOrigin);
+    if (parsed.protocol !== "https:") throw new Error("not https");
+    origin = parsed.origin;
+    base = new URL(opts.path, origin + "/");
+  } catch {
+    problems.add("page.origin", "The public origin must be an https: origin such as https://example.com (PUBLIC_ORIGIN), with a page path.", "publicOrigin");
+    return { ok: false, problems: problems.list };
+  }
 
   if (typeof input.html !== "string") problems.add("page.html", "html must be text: a body fragment.", "html");
   if (input.css !== undefined && typeof input.css !== "string") problems.add("css.type", "css must be text.", "css");
@@ -994,8 +1097,8 @@ export async function checkPage(input: PageInput, opts: PageOptions): Promise<Pa
 
   const html = normalize(input.html as string);
   const css = normalize((input.css as string | undefined) ?? "");
-  const where = (at: number) => lineCol(html, at);
-  const ctx: Ctx = { problems, where, base, origin, links: [], assets: [], forms: [] };
+  const where = locator(html);
+  const ctx: Ctx = { problems, where, base, origin, links: [], linkKeys: new Set(), assets: [], forms: [] };
 
   let tree: El | null = null;
   if (utf8Length(html) > PAGE_LIMITS.fragmentBytes) problems.add("page.too-large", `The HTML can be at most ${PAGE_LIMITS.fragmentBytes / 1024} KiB.`, "html");

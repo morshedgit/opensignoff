@@ -143,7 +143,24 @@ Not allowed, among others: `script`, `style` (CSS goes in the separate field), `
 
 The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, text and end-tag callbacks into the tree, or a small hand-written tokenizer if HTMLRewriter's callbacks cannot report everything the allowlist needs (for example comments and doctype inside the fragment, which must be refused). Build issue 3 decides by test.
 
-**Decided in build issue 3 (#75): a strict hand-written tokenizer** (`worker/kernel/page-sanitizer.ts`). In workerd, HTMLRewriter does report comments and doctypes, but a stray end tag (`</div>` with nothing open) produces no event, misnested end tags are reported under the wrong name (`<b><i>x</b></i>` gives the end of `b` twice and nothing for `</i>`), an unclosed element reports nothing, and text and attribute values arrive with character references undecoded. `scripts/page-sanitizer.test.ts` pins this. The kernel's grammar has no error recovery: it also refuses nesting a browser would rearrange (a block inside `p`, a link inside a link, a list item outside a list, table parts outside their parents), accepts only a short list of named character references (each with its `;`), and allows CSS at-rules from a short list (`@media`, `@supports`, `@container`, `@keyframes`) with no nested rules.
+**Decided in build issue 3 (#75): a strict hand-written tokenizer** (`worker/kernel/page-sanitizer.ts`). In workerd, HTMLRewriter does report comments and doctypes, but a stray end tag (`</div>` with nothing open) produces no event, misnested end tags are reported under the wrong name (`<b><i>x</b></i>` gives the end of `b` twice and nothing for `</i>`), an unclosed element reports nothing, and text and attribute values arrive with character references undecoded. `scripts/page-sanitizer.test.ts` pins this. The grammar has no error recovery.
+
+**Stricter than the lists above (decided by the manager on 2026-12-04, after the security review of PR #87).** The kernel refuses:
+
+- **Nesting a browser would rearrange.** A non-text-level element inside `p`, `h1` to `h6`, `pre`, `summary` or a text-level element; `a` inside `a`; `<os-form>` inside `p` or `a`, or with any content; `li` outside `ul`/`ol`, `dt`/`dd` outside `dl`, `summary` outside `details`, `figcaption` outside `figure`; `tr` outside `thead`/`tbody`/`tfoot` ("wrap the rows in `<tbody>`"), cells outside `tr`, and text or other elements directly in `table`, a row group, `tr`, `ul`, `ol` or `dl`.
+- **Loose markup.** `/>` except on `br`, `hr` and `img`; an end tag on those three; a bare `<` in text (write `&lt;`); attributes not separated by whitespace; a repeated attribute, or more than 16 on one element; control characters other than tab and line feed.
+- **Character references the kernel does not know.** Numeric references, the Latin-1 names (`&nbsp;` to `&yuml;`) and a short list of others (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&mdash;`, `&hellip;`, `&euro;`, `&Tab;`, `&colon;`, `&sol;` and so on) are accepted, each only as exactly `&name;` with its semicolon. Anything else is refused, including a bare `&` before a letter (write `&amp;`, also in link URLs such as `?a=1&amp;b=2`): browsers know about 2,200 names and match some of them without the semicolon. A numeric reference to NUL, a C1 control, a surrogate or a value out of range is refused.
+- **At-rules outside an allowlist.** Only `@media`, `@supports`, `@container` and `@keyframes` (and `@-webkit-keyframes`) are allowed, nested at most 16 deep (`css.too-deep`). Style rules hold declarations only: no nested rules. An unterminated comment, string or `url(`, unbalanced `(`, `[` or `{`, and `<!--` or `-->` are refused.
+- **Compound selectors with no type, class or id.** Every compound outside a function needs one, or is exactly `:root`, because `:checked`, `:not(.x)` or `.a > :first-child` reach the form's elements like `*`.
+- **Type selectors outside the page's own elements.** A type selector may name only an allowed element above, `html` or `body`. Anything else, such as `option`, `fieldset` or `legend`, can only be in the kernel's form markup. This is checked inside `:is()`, `:where()`, `:not()` and after `of` in `:nth-child()`.
+- **The kernel's `os-` names.** Class, id, element and keyframes names starting with `os-`, and custom properties starting with `--os-`.
+- **A long title or description.** Each is at most 200 and 500 characters, on one line.
+- **A malformed form id.** A form id in `ref` matches `[a-z0-9][a-z0-9-]{0,39}`, which the manifest validator must use too.
+- **A non-https public origin.** `PUBLIC_ORIGIN` must be `https:`.
+
+`os-base` starts with `*, *::before, *::after { box-sizing: border-box }`, because a plugin cannot write `*`.
+
+**Work bounds.** Each problem's position is found from line starts computed once, and the checks stop once 50 problems are listed. `scripts/page-sanitizer.test.ts` times the worst inputs found within the size limits; each must take well under a second.
 
 **Limits:** fragment at most 200 KiB, at most 5,000 elements, nesting at most 64 levels.
 
