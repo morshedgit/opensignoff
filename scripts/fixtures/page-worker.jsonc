@@ -1,0 +1,10 @@
+{
+  // A test-only Worker for scripts/page-sanitizer.test.ts: runs the kernel's
+  // page sanitizer (worker/kernel/page-sanitizer.ts) and HTMLRewriter in
+  // workerd. Never deployed.
+  "name": "opensignoff-page-sanitizer-test",
+  "main": "page-worker.ts",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": false,
+  "preview_urls": false
+}
