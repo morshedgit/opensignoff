@@ -137,6 +137,8 @@ Dated, with the owner's words where they were given.
   - A partner's 4xx or 5xx answer to an approved send counts as a failed send (a12, "approved"); the failure notice also goes to the person who ran the action (a13, "approved"). Both are issue #52 item 4.
   - Per-plugin limits stay at 5000 ms CPU and 500 subrequests per call (a14, "Yes, keep 5000 ms / 500"); install the limits probe on the deployed workspace although v0.1 cannot uninstall it (a15, "Yes, install it after deploy").
 
+- **2026-12-04 Public pages and forms design (issue #44).** Owner: "1.a 2. plugin written 3. honeypot 4. one per business 5. no signoff". Service Binding from the business site Worker; plugin-written page HTML served by the kernel in a strict sandbox; honeypot and timing spam check (no Turnstile for now); one opensignoff Worker per business; a form submission creates the contact without a sign-off (sends still wait).
+
 ### Still open
 
 - **Trusted tier for first-party plugins** (risk 4).
