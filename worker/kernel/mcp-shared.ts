@@ -25,6 +25,8 @@ export const UNTRUSTED_NOTE =
 //   "read"          reads only;
 //   "preview"       works only inside a throwaway preview (preview.ts);
 //   "ticket"        creates an approval ticket and nothing else;
+//   "unpublish"     takes a public page down at once (issue #76); it never
+//                   publishes anything;
 //   "plugin_action" runs one installed plugin action exactly as the shell's
 //                   action route does (same checks, same stubs): anything it
 //                   sends, publishes or spends becomes a ticket in the stub.
@@ -36,7 +38,7 @@ export type McpTool = {
   name: string;
   description: string;
   access: readonly Role[];
-  effect: "read" | "preview" | "ticket" | "plugin_action";
+  effect: "read" | "preview" | "ticket" | "unpublish" | "plugin_action";
   inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties: false };
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 };

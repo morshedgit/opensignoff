@@ -49,7 +49,7 @@ before(async () => {
   await new Promise<void>((r) => target.listen(0, "127.0.0.1", () => r()));
   const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`;
   const mapped = ["api.partner.test", "a.cdn.partner.test", "cdn.partner.test", "evilcdn.partner.test", "evil.test"];
-  k = await startKernel({ vars: { TEST_HTTP_ORIGINS: JSON.stringify(Object.fromEntries(mapped.map((h) => [h, origin]))) } });
+  k = await startKernel({ vars: { TEST_HTTP_ORIGINS: JSON.stringify(Object.fromEntries(mapped.map((h) => [h, origin]))), PUBLIC_ORIGIN: "https://example.com" } });
 });
 
 after(async () => {
@@ -530,13 +530,17 @@ const GATED: Record<string, Gated> = {
     call: (name, marker) => callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${marker}`, method: "POST", body: marker, purpose: "Book a slot.", credential: "partner-key" }]),
     performed: async (_name, marker) => hitsFor(`/${marker}`).length,
   },
-};
-
-// Gated scopes of contract 0.2 whose kernel stub is still a placeholder that
-// refuses every call (worker/kernel/stubs.ts, PagesStub). Issue #76 builds the
-// pages store and the publish ticket, and moves pages.publish into GATED.
-const GATED_NOT_BUILT: Record<string, { binding: string; method: string; issue: string }> = {
-  "pages.publish": { binding: "PAGES", method: "requestPublish", issue: "#76" },
+  // Issue #76: "performed" means the page is live at its path, as the
+  // plugin's own PAGES.list sees it.
+  "pages.publish": {
+    bundle: (name) => bundle({ name, contractVersion: "0.2", scopes: ["pages.publish"] }),
+    call: (name, marker) => callStub(name, "PAGES", "requestPublish", [{ path: `/${marker}`, title: marker, html: `<p>${marker}</p>` }]),
+    performed: async (name, marker) => {
+      const r = await callStub(name, "PAGES", "list");
+      assert.equal(r.ok, true, JSON.stringify(r));
+      return (r.value as { path: string; title: string }[]).filter((p) => p.path === `/${marker}` && p.title === marker).length;
+    },
+  },
 };
 
 // A contact the plugin itself creates (it needs crm.contacts.write).
@@ -550,19 +554,8 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
   test("the gated-scope table covers exactly the scopes with requiresApproval in scopes.json", () => {
     const gated = SCOPES.filter((s) => s.requiresApproval).map((s) => s.name).sort();
     assert.ok(gated.length > 0);
-    assert.deepEqual([...Object.keys(GATED), ...Object.keys(GATED_NOT_BUILT)].sort(), gated);
+    assert.deepEqual(Object.keys(GATED).sort(), gated);
   });
-
-  for (const [scope, g] of Object.entries(GATED_NOT_BUILT)) {
-    test(`${scope}: until issue ${g.issue}, the placeholder stub refuses and creates no ticket`, async () => {
-      const name = uniqueName("gate");
-      await install(bundle({ name, contractVersion: "0.2", scopes: [scope] }));
-      const r = await callStub(name, g.binding, g.method, [{ path: "/holidays", title: "Holidays", html: "<p>Hi</p>" }]);
-      assert.equal(r.ok, false, JSON.stringify(r));
-      assert.match(r.error, /is not available yet/);
-      assert.deepEqual(await approvalsOf(name), []);
-    });
-  }
 
   for (const [scope, g] of Object.entries(GATED)) {
     test(`${scope}: pending until approved, rejected does nothing, approved performs once`, async () => {

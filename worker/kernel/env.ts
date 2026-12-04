@@ -21,6 +21,10 @@ export interface KernelEnv {
   // SETUP_TOKEN: one-time token that lets the first Owner sign up.
   VAULT_KEY?: string;
   SETUP_TOKEN?: string;
+  // The business's public origin, such as https://example.com (docs/public.md
+  // section 10). Written into the deploy config from deploy.local.json, never
+  // committed. Unset: pages cannot be checked or published (pages.ts).
+  PUBLIC_ORIGIN?: string;
   // Test fake for the core CRM, events, workflows and notify delivery. See
   // fake-core.ts. Replaced by the real modules in later issues.
   FAKE_CORE: DurableObjectNamespace<FakeCore>;

@@ -62,6 +62,12 @@ export const PAGE_LIMITS = {
   titleChars: 200,
   descriptionChars: 500,
   problems: 50,
+  // Distinct links, images and forms on one page (security review of #94).
+  // The sign-off lists each one, and the kernel looks each up in the store,
+  // so a page cannot ask for an unbounded number of lookups.
+  links: 200,
+  images: 50,
+  forms: 10,
 };
 
 export const ASSET_PATH = "/_os/a/";
@@ -1106,6 +1112,9 @@ export async function checkPage(input: PageInput, opts: PageOptions): Promise<Pa
   else tree = parseFragment(html, ctx);
 
   const checked = problems.full ? null : checkCss(css, problems, ctx.assets);
+  if (ctx.links.length > PAGE_LIMITS.links) problems.add("page.too-many-links", `A page can have at most ${PAGE_LIMITS.links} different links; this one has ${ctx.links.length}.`, "html");
+  if (ctx.assets.length > PAGE_LIMITS.images) problems.add("page.too-many-images", `A page can use at most ${PAGE_LIMITS.images} different images; this one uses ${ctx.assets.length}.`, "html");
+  if (ctx.forms.length > PAGE_LIMITS.forms) problems.add("page.too-many-forms", `A page can place at most ${PAGE_LIMITS.forms} different forms; this one places ${ctx.forms.length}.`, "html");
   if (problems.list.length > 0 || !tree || !checked) return { ok: false, problems: problems.list };
 
   const style = pageStyle(checked.served);

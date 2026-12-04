@@ -124,3 +124,22 @@ export function reveal(s: string, opts: { newlines?: boolean } = {}): string {
   const keepNewlines = opts.newlines !== false;
   return s.replace(/\r\n/g, "\n").replace(HIDDEN, (ch, i: number, t: string) => (counts(ch, keepNewlines, t, i) ? marker(ch) : ch));
 }
+
+// Where each hidden character is in `s` (CRLF is first made LF): its UTF-16
+// index, line and column (both from 1) and its marker. The same rule as
+// `hiddenChars`; the kernel uses it to list them on a page sign-off (issue #76).
+export function hiddenPositions(s: string, opts: { newlines?: boolean } = {}): { index: number; line: number; column: number; marker: string }[] {
+  const keepNewlines = opts.newlines !== false;
+  const t = s.replace(/\r\n/g, "\n");
+  const out: { index: number; line: number; column: number; marker: string }[] = [];
+  let line = 1;
+  let lineStart = 0;
+  let scanned = 0;
+  for (const m of t.matchAll(HIDDEN)) {
+    if (!counts(m[0], keepNewlines, t, m.index!)) continue;
+    for (let i = scanned; i < m.index!; i++) if (t.charCodeAt(i) === 10) (line++, (lineStart = i + 1));
+    scanned = m.index!;
+    out.push({ index: m.index!, line, column: m.index! - lineStart + 1, marker: marker(m[0]) });
+  }
+  return out;
+}

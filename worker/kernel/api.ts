@@ -38,7 +38,8 @@ import {
 } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
 import type { ApprovalState } from "../../contract/v0/types.ts";
-import { approvalQueue, decidableApprovals, decideApproval, mayDecide, requestedApprovals, requestedBy, toShell, type Decision } from "./approvals.ts";
+import { approvalQueue, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, requestedBy, toShell, type Decision } from "./approvals.ts";
+import { draftPreview, getBusinessIdentity, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
@@ -414,6 +415,104 @@ route("POST", "/assets", ["owner", "marketer"], async (c) => {
     if (err instanceof ApprovalInputError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
+});
+
+// ---------------------------------------------------------------------------
+// Public pages (issue #76, docs/public.md sections 6 and 9a). Visitors reach
+// live pages through the PublicSite entrypoint (#77), never through /api.
+// ---------------------------------------------------------------------------
+
+const OWNER_MARKETER: readonly Role[] = ["owner", "marketer"];
+
+route("GET", "/pages", ANY_ROLE, async (c) => {
+  const pages = await livePages(c.env);
+  const origin = c.env.PUBLIC_ORIGIN?.trim() || null;
+  return c.json({
+    publicOrigin: origin,
+    pages: pages.map((p) => ({
+      path: p.path,
+      url: origin ? `${origin.replace(/\/$/, "")}${p.path}` : null,
+      plugin: p.plugin,
+      title: p.title,
+      publishedAt: p.publishedAt,
+      approvalId: p.approvalId,
+      approvedBy: p.approvedBy,
+      forms: p.forms,
+    })),
+  });
+});
+
+// Immediate, with no sign-off: it takes something down from the public.
+route("POST", "/pages/unpublish", OWNER_MARKETER, async (c) => {
+  const path = c.get("body").path;
+  if (typeof path !== "string") return apiError(400, "input.invalid", "path must be the path of a live page, such as /holidays.");
+  const done = await unpublishPage(c.env, path, { userId: c.get("user").id });
+  return done ? c.json({ ok: true, path: done.path, plugin: done.plugin }) : apiError(404, "page.unknown", "No page is live at this path.");
+});
+
+// The business name and address shown under every consent form. Owners edit
+// them; a page with a consent form cannot be published until they exist.
+route("GET", "/settings/business", ANY_ROLE, async (c) => c.json({ identity: await getBusinessIdentity(c.env) }));
+
+route("POST", "/settings/business", OWNER, async (c) => {
+  try {
+    return c.json({ identity: await setBusinessIdentity(c.env, c.get("body"), { userId: c.get("user").id }) });
+  } catch (err) {
+    if (err instanceof PageInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+// The sign-in preview of a page waiting for sign-off: the stored document,
+// with only its image URLs changed to capability links (below), under the
+// preview CSP. Whoever may read the ticket may see it.
+route("GET", "/pages/preview/:ticketId", ANY_ROLE, async (c) => {
+  const a = await approvalQueue(c.env).get(c.req.param("ticketId")!);
+  if (!a || a.scope !== PUBLISH_SCOPE || !mayRead(c.get("user"), a)) return apiError(404, "preview.unknown", "No such page preview.");
+  const page = (a.request as { page: PreparedPage }).page;
+  return previewResponse(c.env, { kind: "t", id: a.approvalId, document: page.document, pageUrl: page.url, appOrigin: new URL(c.req.url).origin });
+});
+
+// A one-hour draft preview (PAGES.check): the person who ran the action, or an Owner.
+route("GET", "/pages/preview/p/:previewId", ANY_ROLE, async (c) => {
+  const user = c.get("user");
+  const p = await draftPreview(c.env, c.req.param("previewId")!);
+  if (!p || (p.createdBy !== user.id && user.role !== "owner")) return apiError(404, "preview.unknown", "No such page preview, or it has expired.");
+  return previewResponse(c.env, { kind: "p", id: p.id, document: p.document, pageUrl: p.url, appOrigin: new URL(c.req.url).origin });
+});
+
+// Preview images. A sandboxed preview has an opaque origin and may not send
+// the session cookie with its image requests, so these need none: the link
+// itself is the permission, signed for one preview and one asset, valid 15
+// minutes. Only an asset the previewed page uses is served.
+async function previewImage(c: C, assets: PageAsset[] | null): Promise<Response> {
+  const assetId = c.req.param("assetId")!;
+  if (!assets || !assets.some((x) => x.assetId === assetId)) return apiError(404, "asset.unknown", "No such image on this preview.");
+  const asset = await getAsset(c.env, assetId);
+  if (!asset) return apiError(404, "asset.unknown", "No such image on this preview.");
+  return new Response(asset.bytes, {
+    headers: {
+      "content-type": asset.contentType,
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cache-control": "private, no-store",
+    },
+  });
+}
+
+const badLink = () => apiError(403, "preview.link", "This image link is not valid for this preview, or it has expired. Reload the preview.");
+
+route("GET", "/pages/preview/:ticketId/a/:assetId", "public", async (c) => {
+  const id = c.req.param("ticketId")!;
+  if (!UUID.test(id) || !(await verifyImageLink(c.env, "t", id, c.req.param("assetId")!, c.req.query("t")))) return badLink();
+  const a = await approvalQueue(c.env).get(id);
+  return previewImage(c, a && a.scope === PUBLISH_SCOPE ? (a.request as { page: PreparedPage }).page.assets : null);
+});
+
+route("GET", "/pages/preview/p/:previewId/a/:assetId", "public", async (c) => {
+  const id = c.req.param("previewId")!;
+  if (!UUID.test(id) || !(await verifyImageLink(c.env, "p", id, c.req.param("assetId")!, c.req.query("t")))) return badLink();
+  return previewImage(c, (await draftPreview(c.env, id))?.assets ?? null);
 });
 
 // ---------------------------------------------------------------------------
