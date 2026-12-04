@@ -49,6 +49,17 @@ function mentions(text: string, path: string): boolean {
   return false;
 }
 
+// Tests reach the Worker through wrangler.jsonc, plugins by name and the shell
+// through its build, not by imports, so these areas pick every test that uses
+// the harness or the kits (directly or through other files).
+const KITS = ["scripts/harness.ts", "scripts/kit.ts", "scripts/plugin-test-kit.ts"];
+const SHELL_TEST = "scripts/shell.test.ts";
+function areaRule(path: string): { why: string; shell: boolean } | undefined {
+  if (path.startsWith("worker/") || path.startsWith("plugins/") || path.startsWith("scripts/probes/")) return { why: `${path} is run by the harness, not imported`, shell: false };
+  if (path.startsWith("src/") || path === "scripts/build-shell.ts") return { why: `${path} is part of the shell build`, shell: true };
+  return undefined;
+}
+
 export function select(changes: Change[], tests: Map<string, TestInfo>): Selection {
   const picks = new Map<string, string>();
   for (const c of changes) {
@@ -63,6 +74,11 @@ export function select(changes: Change[], tests: Map<string, TestInfo>): Selecti
   for (const [t, info] of tests) if (info.deps.size === 0) add(t, "imports nothing from the repo, always runs");
   for (const c of changes) {
     if (tests.has(c.path)) add(c.path, "changed");
+    const area = areaRule(c.path);
+    if (area) {
+      for (const [t, info] of tests) if (KITS.some((k) => info.deps.has(k))) add(t, area.why);
+      if (area.shell && tests.has(SHELL_TEST)) add(SHELL_TEST, area.why);
+    }
     for (const [t, info] of tests) {
       if (info.deps.has(c.path)) add(t, `imports ${c.path}`);
       else if (mentions(info.text, c.path)) add(t, `names ${c.path} in a string`);
