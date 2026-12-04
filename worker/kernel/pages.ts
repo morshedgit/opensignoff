@@ -194,10 +194,12 @@ async function storeProblems(env: KernelEnv, plugin: string, page: { path: strin
   if (placed.some((p) => p.form?.consent) && !(await getBusinessIdentity(env))) {
     out.push(problem("page.identity-missing", "This page has a form that asks for consent. An Owner must first fill in the business name and address in the workspace settings; the kernel shows them under every consent form.", "forms"));
   }
+  const thanks = placed.flatMap(({ form }) => (form?.thanksPath !== undefined && form.thanksPath !== page.path ? [form.thanksPath] : []));
+  const liveThanks = await liveSet(env, thanks);
   for (const { id, form } of placed) {
     const t = form?.thanksPath;
     if (t === undefined || t === page.path) continue;
-    if (!(await livePage(env, t))) out.push(problem("page.thanks-path", `The form ${id} sends visitors to ${t} after they submit it, and no page is live there. Publish that page first.`, `form ${id}`));
+    if (!liveThanks.has(t)) out.push(problem("page.thanks-path", `The form ${id} sends visitors to ${t} after they submit it, and no page is live there. Publish that page first.`, `form ${id}`));
   }
   return out;
 }
@@ -280,9 +282,11 @@ export async function pagePayload(env: KernelEnv, approvalId: string, plugin: st
   const declared = new Map(formsOf(await plugins(env, plugin).manifest()).map((f) => [f.id, f]));
   const forms = page.forms.map((id) => ({ id, declaration: declared.get(id) ?? null }));
   const sameSite = [...new Set(page.links.flatMap((l) => (l.kind === "same-site" ? [new URL(l.path, "https://x.invalid").pathname] : [])))];
-  const notPublished: string[] = [];
-  for (const p of sameSite) if (p !== page.path && !(await livePage(env, p))) notPublished.push(p);
+  // One query for every link (security review of #94): never one per link.
+  const livePaths = await liveSet(env, sameSite);
+  const notPublished = sameSite.filter((p) => p !== page.path && !livePaths.has(p));
   const identity = forms.some((f) => f.declaration?.consent) ? await getBusinessIdentity(env) : null;
+  const hidden = hiddenCharacters(page);
   return {
     kind: "page_publish",
     url: page.url,
@@ -299,7 +303,9 @@ export async function pagePayload(env: KernelEnv, approvalId: string, plugin: st
     forms,
     ...(identity ? { businessIdentity: { name: identity.name, address: identity.address } } : {}),
     live: live ? { plugin: live.plugin, title: live.title, description: live.description, fragment: live.fragment, css: live.css, document: live.document, approvalId: live.approvalId, publishedAt: live.publishedAt } : null,
-    hiddenCharacters: hiddenCharacters(page),
+    // At most 200 listed, with the total, so the card can say "and N more".
+    hiddenCharacters: hidden.slice(0, MAX_HIDDEN_LISTED),
+    hiddenCharacterCount: hidden.length,
     preview: `/api/pages/preview/${approvalId}`,
   };
 }
@@ -311,13 +317,24 @@ export function hiddenCharacters(page: Pick<PreparedPage, "title" | "description
   const fields: [string, string | null][] = [["title", page.title], ["description", page.description], ["html", page.fragment], ["css", page.css]];
   for (const [field, text] of fields) {
     if (text === null) continue;
-    for (const p of hiddenPositions(text)) {
-      if (out.length >= MAX_HIDDEN_LISTED) return out;
-      out.push({ field, line: p.line, column: p.column, marker: p.marker });
-    }
+    for (const p of hiddenPositions(text)) out.push({ field, line: p.line, column: p.column, marker: p.marker });
   }
   return out;
 }
+
+// Which of these paths have a live page, in one query.
+async function liveSet(env: KernelEnv, paths: string[]): Promise<Set<string>> {
+  const unique = [...new Set(paths)];
+  if (unique.length === 0) return new Set();
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT path FROM pages WHERE path IN (SELECT value FROM json_each(?))").bind(JSON.stringify(unique)).all<{ path: string }>()).results;
+  return new Set(rows.map((r) => r.path));
+}
+
+// Pending pages.publish tickets one plugin may have at once (manager
+// decision on #94): each holds a whole page, so one plugin cannot fill the
+// inbox. ApprovalQueue.create enforces it in the queue's own transaction.
+export const MAX_PENDING_PUBLISH = 5;
 
 // ---------------------------------------------------------------------------
 // Draft previews (docs/public.md section 9a)

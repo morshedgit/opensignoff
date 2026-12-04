@@ -8,6 +8,10 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { checkPageInput, ORIGIN_NOT_CONFIGURED } from "../worker/kernel/page-check.ts";
+import { PAGE_LIMITS } from "../worker/kernel/page-sanitizer.ts";
+import { pagePayload } from "../worker/kernel/pages.ts";
+import { database } from "../worker/kernel/schema.ts";
+import { fakeD1 } from "./fake-d1.ts";
 import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
 
@@ -613,5 +617,86 @@ describe("the publish check without a public origin", () => {
     assert.deepEqual(r.ok ? [] : r.problems.map((p) => p.code), ["page.too-large"]);
     const fits = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/big", title: "x", html: `<p>${"a".repeat(190 * 1024)}</p>` });
     assert.equal(fits.ok, true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Bounds (security review of PR #94)
+// ---------------------------------------------------------------------------
+
+describe("bounds on page tickets", () => {
+  test("negative: a plugin can have at most 5 pending page tickets", async () => {
+    const name = uniqueName();
+    await install(pagesBundle(name));
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push(await publishTicket(name, { path: freshPath(), title: `T${i}`, html: "<p>x</p>" }));
+    assert.deepEqual(await refusedCodes(name, { path: freshPath(), title: "Sixth", html: "<p>x</p>" }), ["page.too-many-pending"]);
+    const pending = ((await k.get(`/test/approvals?plugin=${name}`)).body.approvals as { scope: string; state: string }[]).filter((a) => a.scope === "pages.publish" && a.state === "pending");
+    assert.equal(pending.length, 5);
+    // A decision frees a place.
+    const { digest } = await shown(ids[0]);
+    assert.equal((await decide(ids[0], owner, digest, "reject")).status, 200);
+    await publishTicket(name, { path: freshPath(), title: "Now", html: "<p>x</p>" });
+  });
+
+  test("hiddenCharacters lists at most 200 and gives the total", async () => {
+    const name = uniqueName();
+    await install(pagesBundle(name));
+    const rlo = String.fromCharCode(0x202e);
+    const id = await publishTicket(name, { path: freshPath(), title: "x", html: `<p>${`a${rlo}`.repeat(250)}</p>` });
+    const { payload } = await shown(id);
+    assert.equal(payload.hiddenCharacters.length, 200);
+    assert.equal(payload.hiddenCharacterCount, 250);
+  });
+
+  test("form declarations on a page sign-off are Owner only; the requester sees the form ids", async () => {
+    const name = uniqueName();
+    await install(pagesBundle(name, [form({ id: "signup" })]));
+    const id = await publishTicket(name, { path: freshPath(), title: "x", html: `<os-form ref="signup"></os-form>` }, staff);
+    const asOwner = await shown(id, owner);
+    assert.equal(asOwner.payload.forms[0].declaration.fields[0].label, "Email");
+    const requested = (await A.get("/approvals?state=all&view=requested", staff)).body.approvals as { approvalId: string; payload: any }[];
+    const mine = requested.find((a) => a.approvalId === id)!;
+    assert.deepEqual(mine.payload.forms, [{ id: "signup" }]);
+    // The Owner still approves what the Owner was shown.
+    await approveShown(id, owner);
+  });
+
+  test("negative: a page with thousands of links, or too many images or forms, is refused by the sanitizer", async () => {
+    const many = Array.from({ length: 3000 }, (_, i) => `<a href="/l${i}">x</a>`).join("");
+    const r = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/links", title: "x", html: `<p>${many}</p>` });
+    assert.deepEqual(r.ok ? [] : r.problems.map((p) => p.code), ["page.too-many-links"]);
+    const atCap = Array.from({ length: PAGE_LIMITS.links }, (_, i) => `<a href="/l${i}">x</a>`).join("");
+    assert.equal((await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/links", title: "x", html: `<p>${atCap}</p>` })).ok, true);
+    const imgs = Array.from({ length: PAGE_LIMITS.images + 1 }, (_, i) => `<img src="asset:00000000-0000-4000-8000-${String(i).padStart(12, "0")}" alt="x">`).join("");
+    const ri = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/imgs", title: "x", html: `<p>${imgs}</p>` });
+    assert.deepEqual(ri.ok ? [] : ri.problems.map((p) => p.code), ["page.too-many-images"]);
+    const forms = Array.from({ length: PAGE_LIMITS.forms + 1 }, (_, i) => `<os-form ref="f${i}"></os-form>`).join("");
+    const rf = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/forms", title: "x", html: forms });
+    assert.deepEqual(rf.ok ? [] : rf.problems.map((p) => p.code), ["page.too-many-forms"]);
+  });
+
+  test("the sign-off payload looks up every same-site link in a bounded number of queries", async () => {
+    // Plain Node on a node:sqlite stand-in for D1, counting statements.
+    const db = fakeD1() as any;
+    let queries = 0;
+    const prepare = db.prepare.bind(db);
+    db.prepare = (sql: string) => (queries++, prepare(sql));
+    const env = { DB: db, PLUGINS: { getByName: () => ({ manifest: async () => null }) } } as any;
+    await database(env);
+    const count = async (n: number) => {
+      const links = Array.from({ length: n }, (_, i) => `<a href="/l${i}">x</a>`).join("");
+      const r = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/links", title: "x", html: `<p>${links}</p>` });
+      assert.equal(r.ok, true);
+      const { assetIds: _a, ...page } = (r as Extract<typeof r, { ok: true }>).page;
+      queries = 0;
+      const payload = await pagePayload(env, "00000000-0000-4000-8000-000000000001", "p", { ...page, assets: [] });
+      assert.equal((payload.sameSiteNotPublished as string[]).length, n);
+      return queries;
+    };
+    const one = await count(1);
+    const atCap = await count(PAGE_LIMITS.links);
+    assert.equal(atCap, one, "the same number of queries for 1 link and for 200");
+    assert.ok(atCap <= 3, `at most 3 queries, got ${atCap}`);
   });
 });

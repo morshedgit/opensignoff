@@ -164,7 +164,14 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // Stores the ticket and starts its Workflow (expiry, notifications, telling
   // the plugin). If the Workflow cannot start, the ticket is removed again:
   // a ticket that can never expire or be announced is not created.
-  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; runBy?: string | null; expiresInMs?: number }): Promise<ApprovalTicket> {
+  // `maxPending`: refuse (PENDING_LIMIT_ERROR) when this plugin already has
+  // that many pending tickets of this scope. Checked and inserted with no
+  // await in between, so two calls cannot both take the last place.
+  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; runBy?: string | null; expiresInMs?: number; maxPending?: number }): Promise<ApprovalTicket> {
+    if (input.maxPending !== undefined) {
+      const { n } = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE plugin = ? AND scope = ? AND state = 'pending'", input.plugin, input.scope).one();
+      if (n >= input.maxPending) throw new Error(`${PENDING_LIMIT_ERROR}: ${n}`);
+    }
     const id = crypto.randomUUID();
     const now = Date.now();
     const expiresAt = new Date(now + (input.expiresInMs ?? DEFAULT_EXPIRY_MS)).toISOString();
@@ -255,6 +262,8 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
 }
 
 export const isKernelScope = (scope: string) => scope.startsWith("kernel.");
+
+export const PENDING_LIMIT_ERROR = "pending-limit";
 
 export const approvalQueue = (env: KernelEnv) => env.APPROVAL_QUEUE.getByName("workspace") as unknown as Remote<ApprovalQueue>;
 
@@ -424,8 +433,15 @@ async function personOf(env: KernelEnv, userId: string, viewer?: Pick<User, "id"
   return { userId, email: u?.email ?? null, name: u?.name ?? null, role: u?.role ?? null, you: viewer?.id === userId, ...(u?.disabled ? { disabled: true as const } : {}) };
 }
 
-export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id">): Promise<{ approval: ShellApproval; digest: string }> {
-  const payload = await shellPayload(env, a);
+// `viewer` with a role other than Owner gets the page sign-off without the
+// form declarations (as on the install and upgrade cards, #84, form details
+// are Owner only). The decision route computes the digest with no viewer, and
+// only Owners decide page tickets, so this never changes what is approved.
+export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id"> & { role?: User["role"] }): Promise<{ approval: ShellApproval; digest: string }> {
+  let payload = await shellPayload(env, a);
+  if (a.scope === PUBLISH_SCOPE && viewer?.role !== undefined && viewer.role !== "owner" && Array.isArray(payload.forms)) {
+    payload = { ...payload, forms: (payload.forms as { id: string }[]).map((f) => ({ id: f.id })) };
+  }
   const requester = a.requestedBy ? await personOf(env, a.requestedBy.userId, viewer) : undefined;
   const runner = a.runBy ? await personOf(env, a.runBy.userId, viewer) : undefined;
   const approval: ShellApproval = {

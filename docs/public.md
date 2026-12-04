@@ -162,7 +162,7 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 
 **Work bounds.** Each problem's position is found from line starts computed once, and the checks stop once 50 problems are listed. `scripts/page-sanitizer.test.ts` times the worst inputs found within the size limits; each must take well under a second.
 
-**Limits:** fragment at most 200 KiB, at most 5,000 elements, nesting at most 64 levels.
+**Limits:** fragment at most 200 KiB, at most 5,000 elements, nesting at most 64 levels. Added in the security review of PR #94: at most 200 different links (`page.too-many-links`), 50 different images (`page.too-many-images`) and 10 different forms (`page.too-many-forms`) on one page, because the sign-off lists each and the kernel looks each up; and at most 250 KiB of HTML and CSS once escaped (`page.too-large`).
 
 **Images and assets.** Plugins refer to uploaded assets by id, as today (owner, 2026-12-02: "People upload, plugins refer"). Only raster images go public: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`. SVG, PDF and text assets stay private: an SVG is a document that can carry script, and the others are not page images. An asset is public only while a live published page refers to it: `GET /_os/a/<assetId>` answers `404` otherwise, so publishing a page never exposes the other private approval assets. Served with its stored `content-type`, `x-content-type-options: nosniff`, `content-security-policy: default-src 'none'; sandbox`, and `cache-control: public, max-age=300`.
 

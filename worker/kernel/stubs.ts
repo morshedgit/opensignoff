@@ -20,7 +20,7 @@
 // workflows.ts, assets.ts, notify.ts, pages.ts. FakeCore (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
-import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
+import { approvalQueue, isKernelScope, PENDING_LIMIT_ERROR, toStatus } from "./approvals.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { CALL_LIMIT_MS, callLimitMs } from "./call-limit.ts";
 import { database } from "./schema.ts";
@@ -32,7 +32,7 @@ import { notifyTeam, prepareContactMessage } from "./notify.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
-import { createDraftPreview, livePages, preparePage, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
+import { createDraftPreview, livePages, MAX_PENDING_PUBLISH, preparePage, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
 
 export type StubProps = {
   plugin: string;
@@ -320,15 +320,24 @@ export class PagesStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "PAGES", "requestPublish", [input]);
     const r = await preparePage(this.env, this.ctx.props.plugin, input);
     if (!r.ok) return { ok: false, problems: r.problems };
-    return approvalQueue(this.env).create({
-      plugin: this.ctx.props.plugin,
-      scope: PUBLISH_SCOPE,
-      title: `Publish ${r.page.path}`,
-      request: { page: r.page },
-      // As for gated sends (issue #52): the person who ran the action may
-      // follow the ticket, and an Owner may approve a page their own action
-      // asked for (owner decision 5, docs/public.md section 13).
-      runBy: this.ctx.props.actor ?? null,
-    });
+    try {
+      return await approvalQueue(this.env).create({
+        plugin: this.ctx.props.plugin,
+        scope: PUBLISH_SCOPE,
+        title: `Publish ${r.page.path}`,
+        request: { page: r.page },
+        // As for gated sends (issue #52): the person who ran the action may
+        // follow the ticket, and an Owner may approve a page their own action
+        // asked for (owner decision 5, docs/public.md section 13).
+        runBy: this.ctx.props.actor ?? null,
+        maxPending: MAX_PENDING_PUBLISH,
+      });
+    } catch (err) {
+      if (!errorMessage(err).includes(PENDING_LIMIT_ERROR)) throw err;
+      return {
+        ok: false,
+        problems: [{ code: "page.too-many-pending", message: `This plugin already has ${MAX_PENDING_PUBLISH} pages waiting for sign-off. Wait until they are decided before asking for another.`, where: "plugin" }],
+      };
+    }
   }
 }
