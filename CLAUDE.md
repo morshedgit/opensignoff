@@ -2,18 +2,18 @@
 
 Open-source, AI-first alternative to GoHighLevel for small businesses. A slim kernel that extends itself: when a business needs something the platform lacks, the owner describes it and the AI builds a sandboxed plugin that looks native. Nothing goes live without a human sign-off. Built on Cloudflare.
 
-**Status (2026-12-04):** every v0.1 build step plus two days of hardening is merged and tested locally (`npm test`: 511 tests, 509 pass, 2 skipped, reviewer's run on the #63 head, merged unchanged as c47127e). First deployed to workers.dev on 2026-12-04. Next is the owner's first run in the shell, then the post-deploy checks and the two acceptance demos (issue #8). See "Handoff" below.
+**Status (2026-12-04):** every v0.1 build step plus two days of hardening is merged and tested locally (`npm test`: 536 tests, 534 pass, 2 skipped, reviewer's run on the #72 head, merged unchanged as b8baedc; the full run now takes about 1.5 to 2 minutes). Deployed to workers.dev; the live version is `main` at 04ab79a. Next is the owner's first run in the shell, then the post-deploy checks and the two acceptance demos (issue #8). See "Handoff" below.
 
 ## Handoff (2026-12-04)
 
 - **Merged 2026-12-02:** platform spike (#1), plugin contract v0 (#2), loader and permissions (#3), kernel (#4), salon-walkin (#5), Astro shell (#6), MCP server (#7), deploy path and contract digest (#17), pre-demo MCP and approval fixes (#27). Design docs: `docs/spike.md`, `contract.md`, `loader.md`, `kernel.md`, `shell.md`, `mcp.md`, `deploy.md`.
 - **Merged 2026-12-03:** shell sign-in, setup and token screens (#29, #33); users disable, session revoke, purge, rehash, login limits (#21, #35, #36, #38); approval follow-ups (#31); plugin log hardening (#25); event guard follow-ups with per-call stubs (#23); a 5-minute plugin call limit (#46, #48); visible failure for approved sends that time out (#50); approval outcomes (#52, PR #57); emoji joiners and hidden text (#18, #55); a flaky test (#54).
-- **Merged 2026-12-04:** MCP `youRanIt` flag and unused import (#52, PR #59); per-plugin limits `cpuMs` 5000 and `subRequests` 500 per call (#15, PR #60; local workerd enforces neither, so #15 stays open until the `docs/deploy.md` section 6 probe passes on the deployed Worker); hosts and removed scopes hidden from non-Owners over MCP (#61, PR #63).
-- **Deployed 2026-12-04** to workers.dev from `4f320d8` (before #63): the deploy ran 510 tests (508 pass, 2 skipped); `/` 200, `/api/me` 401, test and spike routes 404, security headers present. The URL is not recorded here because it contains a personal name.
-- **In flight:** #52 item 4 (partner 4xx/5xx is a failed send; notify who ran the action), then #62 (`@types/node`).
+- **Merged 2026-12-04:** MCP `youRanIt` flag and unused import (#52, PR #59); per-plugin limits `cpuMs` 5000 and `subRequests` 500 per call (#15, PR #60; local workerd enforces neither, so #15 stays open until the `docs/deploy.md` section 6 probe passes on the deployed Worker); hosts and removed scopes hidden from non-Owners over MCP (#61, PR #63); partner 4xx/5xx is a failed send and the person who ran it is notified (#52, PR #64); `@types/node` 22.20.7 (#62, PR #65); test files run 3 at a time sized by free memory (#67, PR #69); `npm run test:affected` for the worker loop (#68, PR #70); review cleanups (#71, PR #72).
+- **Deployed 2026-12-04** to workers.dev, first from `4f320d8` (the deploy ran 510 tests, 508 pass, 2 skipped), then redeployed from `04ab79a` with `--skip-tests` because a pass record existed for that exact tree. `/` 200, `/api/me` 401, test and spike routes 404, security headers present. The URL is not recorded here because it contains a personal name.
+- **In flight:** design PR #66 (`docs/public.md`, issue #44), approved by review; waits on the owner's answer to the last question (who may approve a publish), then the manager folds the answers in, merges, and creates the build issues listed in its section 14. Worktree `opensignoff-wt/issue-44-public-design`.
 - **Waits on the owner:** the first run in the deployed shell (`docs/deploy.md` section 5, steps 5 to 9): Owner account, a second user for demo 2, an MCP token, Claude connected.
-- **Next for the manager, after the first run:** redeploy with the merges since `4f320d8`, the post-deploy checks in `docs/deploy.md` section 6 (#10, and the limits probe for #15, which the owner approved installing), then demos 1 and 2 for real (#8).
-- **Open follow-ups:** #15 (deploy check; fix the section 6 reference to kernel.md), #12, #14, #22 (contract 0.2, not started without the owner's word), #44 (design for public pages and forms, five owner questions).
+- **Next for the manager, after the first run:** the post-deploy checks in `docs/deploy.md` section 6 (#10, and the limits probe for #15, which the owner approved installing), then demos 1 and 2 for real (#8).
+- **Open follow-ups:** #15 (deploy probe), #10, #8, #44 (design PR #66), #12, #14, #22 (now contract 0.3, owner 2026-12-04; not started without the owner's word).
 - **Not verified anywhere yet:** anything on deployed Cloudflare beyond the checks above, real 24-hour and 18-day sleeps, a real SMS or email channel (none is connected), claude.ai connectors, layout in a real browser beyond spot checks.
 
 **Owner:** the maintainer (GitHub: morshedgit). The vision below is the source of truth. Where this file records a critique, it is a risk to design around, not a reason to change the vision.
@@ -138,6 +138,8 @@ Dated, with the owner's words where they were given.
   - Per-plugin limits stay at 5000 ms CPU and 500 subrequests per call (a14, "Yes, keep 5000 ms / 500"); install the limits probe on the deployed workspace although v0.1 cannot uninstall it (a15, "Yes, install it after deploy").
 
 - **2026-12-04 Public pages and forms design (issue #44).** Owner: "1.a 2. plugin written 3. honeypot 4. one per business 5. no signoff". Service Binding from the business site Worker; plugin-written page HTML served by the kernel in a strict sandbox; honeypot and timing spam check (no Turnstile for now); one opensignoff Worker per business; a form submission creates the contact without a sign-off (sends still wait).
+
+- **2026-12-04 More dashboard answers.** Redeploy: "Retry now" (a16). Design follow-ups on #44: page paths "Any path on site 404 (recommended)" (a17); "Yes (recommended)" to ship pages and forms alone as contract 0.2 and move #12, #14, #22 to 0.3 (a18); "Yes (recommended)" to never fill email or phone on a matched contact (a19); "One plugin stylesheet (recommended)" (a20). Speed audit (/speedup): build both speed issues first (owner: "priortize the speed up issues first").
 
 ### Still open
 
