@@ -369,12 +369,40 @@ describe("contract 0.2: public.forms", () => {
   test("a form at exactly 6000 characters is valid", () => {
     const f = signupForm();
     f.fields = [
-      { name: "email", type: "email", label: "Email", required: true, contactField: "email", maxLength: 1000 },
+      { name: "email", type: "email", label: "Email", required: true, contactField: "email", maxLength: 200 },
       { name: "story", type: "textarea", label: "Story", maxLength: 5000 },
+      { name: "more", type: "text", label: "More", maxLength: 800 },
     ] as any;
     assert.deepEqual(validateBundle(withForms([f])).errors, []);
   });
 
+  const capCases: [number, string, number][] = [
+    [0, "name", 201],
+    [1, "email", 255],
+    [2, "phone", 41],
+  ];
+  for (const [i, contactField, length] of capCases) {
+    test(`a ${contactField} field longer than the contact list allows`, () =>
+      expectForm((f) => (f.fields[i].maxLength = length), "manifest.form-length", `/public/forms/0/fields/${i}/maxLength`));
+  }
+  test("contact fields at the contact list's limits are valid", () => {
+    const f: any = signupForm();
+    f.fields[0].maxLength = 200;
+    f.fields[1].maxLength = 254;
+    f.fields[2].maxLength = 40;
+    assert.deepEqual(validateBundle(withForms([f])).errors, []);
+  });
+  test("a phone field without maxLength counts 40 toward the 6000", () => {
+    const fields = [
+      { name: "phone", type: "tel", label: "Phone", required: true, contactField: "phone" },
+      { name: "story", type: "textarea", label: "Story", maxLength: 5000 },
+      ...["a", "b", "c", "d"].map((n) => ({ name: n, type: "text", label: n.toUpperCase() })),
+      { name: "e", type: "text", label: "E", maxLength: 160 },
+    ];
+    assert.deepEqual(validateBundle(withForms([{ id: "callback", title: "Call me back", submitLabel: "Send", fields }])).errors, []);
+    fields[6].maxLength = 161;
+    expectOnly(withForms([{ id: "callback", title: "Call me back", submitLabel: "Send", fields }]), "manifest.form-length", { path: "/public/forms/0/fields" });
+  });
   test("contactField that is not name, email or phone", () => expectForm((f) => (f.fields[3].contactField = "notes"), "schema.enum", "/public/forms/0/fields/3/contactField"));
   const typeCases: [string, string, string][] = [
     ["email", "text", "email on a text field"],

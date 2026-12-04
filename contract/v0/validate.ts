@@ -297,8 +297,19 @@ function checkManifest(m: Manifest, add: Add): void {
 
 const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
-// The field type each contact field must use (owner decision on PR #88).
+// The field type each contact field must use (manager decision on PR #88).
 const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };
+// The longest value a field that fills a contact field may accept, from the
+// CRM's own limits (worker/kernel/crm.ts LIMITS.name, identity.ts
+// normalizeEmail). A phone is stored as at most 15 digits; 40 leaves room for
+// spaces, brackets and dashes as people type them. Such a field without
+// maxLength gets the smaller of this and the general default.
+export const CONTACT_FIELD_MAX_LENGTH: Record<string, number> = { name: 200, email: 254, phone: 40 };
+export function formFieldMaxLength(field: { maxLength?: number; contactField?: string }): number {
+  if (field.maxLength !== undefined) return field.maxLength;
+  const cap = field.contactField ? CONTACT_FIELD_MAX_LENGTH[field.contactField] : undefined;
+  return cap === undefined ? FORM_FIELD_DEFAULT_MAX_LENGTH : Math.min(cap, FORM_FIELD_DEFAULT_MAX_LENGTH);
+}
 
 // Contract 0.2: public.forms (docs/public.md section 9).
 function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
@@ -327,10 +338,14 @@ function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
         if (field.type !== CONTACT_FIELD_TYPE[field.contactField]) {
           add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" goes on a field of type "${CONTACT_FIELD_TYPE[field.contactField]}", not "${field.type}"`);
         }
+        const cap = CONTACT_FIELD_MAX_LENGTH[field.contactField];
+        if (field.maxLength !== undefined && field.maxLength > cap) {
+          add("manifest.form-length", F, `${fat}/maxLength`, `a field that fills the contact's ${field.contactField} accepts at most ${cap} characters, the contact list's own limit`);
+        }
         if (mapped.has(field.contactField)) add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" is used twice in form ${form.id}`);
         mapped.add(field.contactField);
       }
-      total += field.maxLength ?? FORM_FIELD_DEFAULT_MAX_LENGTH;
+      total += formFieldMaxLength(field);
     });
     if (!mapped.has("email") && !mapped.has("phone")) {
       add("manifest.form-contact-field", F, `${at}/fields`, `form ${form.id} needs a field with contactField "email" or "phone", so every submission reaches one contact`);
