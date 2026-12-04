@@ -1,6 +1,6 @@
 # Public pages and forms (issue #44)
 
-How an approved landing page is served on the business's own domain, and how the form on it reaches the contact list. This is pillar 6 in CLAUDE.md (public pages and forms) and the base for the first-party "website and landing pages" plugin. It is a design: nothing here is built yet. The build issues are in section 13.
+How an approved landing page is served on the business's own domain, and how the form on it reaches the contact list. This is pillar 6 in CLAUDE.md (public pages and forms) and the base for the first-party "website and landing pages" plugin. It is a design: nothing here is built yet. New owner questions are in section 13, the build issues in section 14.
 
 Example names used throughout: the business site is `example.com`, served by the business's own Worker; opensignoff is a separate Worker called `example-signoff` in the same Cloudflare account; the admin shell and MCP live at `app.example.com`. No real domain or Worker name is ever committed (section 10).
 
@@ -146,7 +146,7 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 
 ## 6. Publish and unpublish
 
-**Publish is a sign-off ticket.** CLAUDE.md section 1: publishing waits in the approval queue. A plugin holding the new scope `pages.publish` calls `PAGES.requestPublish({ path, title, description?, html, css? })`. The kernel validates and serializes it (section 5), checks the path, and stores a ticket with the exact serialized document. Nothing is served yet.
+**Publish is a sign-off ticket.** CLAUDE.md section 1: publishing waits in the approval queue. A plugin holding the new scope `pages.publish` calls `PAGES.requestPublish({ path, title, description?, html, css? })`. The kernel validates and serializes it (section 5), checks the path, and stores a ticket with the exact serialized document. Nothing is served yet. Before that, a plugin holding `pages.manage` can call `PAGES.check` with the same input to get the problems, or the serialized HTML and a signed-in preview (section 9a), without creating a ticket.
 
 **Paths:** lowercase letters, digits, `-` and `/`, starting with `/`, at most 100 characters, no `//`, no trailing `/` except the root, not `/` itself, not under `/_os/`. One live page per path. Publishing to a path that holds another plugin's page is refused; publishing to its own path replaces the page once approved.
 
@@ -155,7 +155,9 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 **What the approver sees (risk 3).** The card is built by the kernel from the stored ticket:
 
 1. The full public URL (`https://example.com/holidays-landingpage`), from the deploy's `PUBLIC_ORIGIN` (section 10).
-2. **The real rendered page**, at desktop and phone widths, in a frame whose document is the exact bytes that will be served, from a session-gated kernel route (`GET /api/pages/preview/<ticketId>`). That route uses the same CSP as the public page, with `sandbox` and no `allow-forms`, plus `frame-ancestors 'self'`. The preview runs on `app.example.com`, the origin that holds the session cookie, so it gets at least the public page's isolation: opaque origin, no script, no forms. The only change in the preview is that image URLs point at a session-gated copy of the assets.
+2. **The real rendered page**, at desktop and phone widths, in a frame from a session-gated kernel route (`GET /api/pages/preview/<ticketId>`). Its document is the bytes that will be served with two differences: image URLs, and the form's per-request token and UTM fields (below). That route uses the same CSP as the public page, with `sandbox` and no `allow-forms`, plus `frame-ancestors 'self'`. The preview runs on `app.example.com`, the origin that holds the session cookie, so it gets at least the public page's isolation: opaque origin, no script, no forms.
+
+   **Preview images.** A document with an opaque origin probably does not send the `SameSite=Strict` session cookie with its image requests (not verified), so session-gated image URLs could show the approver broken images. The preview therefore does not rely on the cookie: each image URL is a capability link, `/api/pages/preview/<ticketId>/a/<assetId>?t=<hmac>`, signed for that ticket and asset and valid for 15 minutes, which serves the same bytes as the public `/_os/a/<assetId>`. The digest covers each asset's SHA-256, so the approver sees the same image the public will.
 3. **The real HTML diff:** the serialized HTML and CSS against the page live at that path now, or "new page". The kernel builds this item itself; plugin-supplied diff items keep their 100,000-character cap, the page item has its own 250 KiB cap per side, well inside the 2 MB ticket row.
 4. Every outbound link host, listed. Every same-site link that is not a published page, flagged.
 5. Every form on the page: its fields, which contact fields they fill, the event it starts, and the consent text, word for word.
@@ -181,6 +183,7 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 - Body at most 16 KiB, read with a hard cap, else `413`.
 - Only declared field names plus the kernel's own (`_os_t` token, `_os_hp` honeypot, `_os_consent`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`). Any other name, or a repeated name, is `400`.
 - Each value checked against its declaration: type (`text`, `email`, `tel`, `textarea`, `select`, `checkbox`), `required`, `maxLength` (at most 5,000, default 200), `options` for `select`. Email and phone are format-checked by the same code as `crm.ts`.
+- The validator caps the sum of a form's `maxLength` values at 6,000 characters, so the timeline entry (its `data` is at most 16 KiB, docs/kernel.md section 5) fits even with every value wrapped as untrusted text. If the wrapped entry would still be larger (for example text full of characters that JSON escapes), the post is refused with `413` before anything is written.
 - The form must be declared by an installed plugin and placed on a live page; otherwise `404`.
 
 **The render token.** When the kernel serves a page it writes into each form a token: the form id, the page path and the time it was rendered, signed with HMAC-SHA-256. The key is derived from `VAULT_KEY` with HKDF and a fixed label (`opensignoff-form-token-v1`), so no third secret is needed and the vault key itself is never used for anything else. On submit the kernel checks the signature, that the form id matches the URL, and the age. The token proves the post came from a page the kernel rendered; it replaces the `Origin` check, which cannot work from a sandboxed page. Requests that carry an `Origin` other than `null` or the public origin are refused as well.
@@ -214,7 +217,9 @@ Then a `303` to the form's declared thank-you page (a published path), or a plai
 
 **Budgets.** A public request never loads a plugin's Dynamic Worker, so a flood costs D1 writes and Worker CPU, not new plugin isolates. The CRM writes are chainless, so their core events count against the declaring plugin's existing write budget of 1000 a minute (docs/kernel.md section 12); the form limits above (300 an hour per form) keep a flood far below it. The form's own event counts against the plugin's emit budget of 60 a minute; over it, the submission is still saved and only the event is cut, with a line in the plugin log, as today.
 
-**Consent (CASL, risk 5).** A form may declare `consent: { purpose: "marketing", text }`. The kernel renders an unticked checkbox with that exact text; it is never ticked in advance and never required to submit. The kernel appends the business's identity line from the workspace settings (business name and a mailing address or web address, and that the person can unsubscribe at any time), and refuses to publish a page with a consent form until those settings are filled. When the box is ticked, the kernel stores in a new D1 table `consents`: contact id, purpose, the exact text shown (and its SHA-256), the form id, the page path and version, the time, and the declaring plugin. Unticked means no record; the contact is still created. Withdrawal is a later issue. This records consent; it does not yet stop a marketing send to someone without it. That check belongs on `notify.contact` and is listed as a follow-up (section 13, issue 11). This design is not legal advice.
+**Consent (CASL, risk 5).** A form may declare `consent: { purpose: "marketing", text }`. The kernel renders an unticked checkbox with that exact text; it is never ticked in advance and never required to submit. The kernel appends the business's identity line from the workspace settings (business name and a mailing address or web address, and that the person can unsubscribe at any time), and refuses to publish a page with a consent form until those settings are filled. When the box is ticked, the kernel stores in a new D1 table `consents`: contact id, purpose, the exact text shown (and its SHA-256), the form id, the page path and version, the time, and the declaring plugin. Unticked means no record; the contact is still created. Withdrawal is a later issue. This records consent; it does not yet stop a marketing send to someone without it. That check belongs on `notify.contact` and is listed as a follow-up (section 14, issue 11). This design is not legal advice.
+
+**Remaining risk: submissions are not proof of identity.** Anyone can type someone else's email, tick the consent box, and so create a contact, add the form's tags to an existing contact, and store a consent record in that person's name. The form cannot know who typed it. The record says so plainly (it stores "given through a public form", not "confirmed"), and a marketing send should not rely on it alone: a confirmation email (double opt-in) before the first marketing message is the usual answer, and it belongs with issue 11, behind the usual sign-off.
 
 ## 8. The public router
 
@@ -273,28 +278,40 @@ The contract is the product's main API, so this is a deliberate minor version: e
 }
 ```
 
-Rules the validator adds: form ids unique, lowercase, at most 40 characters; field names unique, not starting with `_os_` or `utm_`; at most 20 fields; `contactField` is `name`, `email` or `phone`, each at most once; a form needs an `email` or `phone` field mapped to the contact, so every submission reaches one contact; `options` only on `select`; no `pattern` (contract section 9); `event` starts with `<name>.` and is listed in `events.emits` (so subscribers see it at install), but the plugin does not need `events.emit` for it because the kernel emits it; `thanksPath` follows the path rules in section 6; `public.forms` needs the scope `forms.collect`.
+Rules the validator adds: form ids unique, lowercase, at most 40 characters; field names unique, not starting with `_os_` or `utm_`; at most 20 fields; `contactField` is `name`, `email` or `phone`, each at most once; a form needs an `email` or `phone` field mapped to the contact, so every submission reaches one contact; `options` only on `select`; no `pattern` (contract section 9); `event` starts with `<name>.` and is listed in `events.emits` (so subscribers see it at install), and the existing rule that `events.emits` needs `events.emit` (`manifest.scope-missing`) stays as it is, so a form with an event needs that scope too, although the kernel is the one that emits it; `thanksPath` follows the path rules in section 6; `public.forms` needs the scope `forms.collect`.
 
 **Pages are not files in the bundle.** Page HTML is runtime data: the plugin keeps drafts in its own SQLite and passes HTML to `PAGES.requestPublish`. So `bundle.unknown-file` does not change, and a bundle that ships `.html` files is still refused.
 
-**Two new scopes** in `scopes.json`:
+**Three new scopes** in `scopes.json`. Contract section 4 says a gated scope's methods return a ticket, and the per-scope test is driven by `scopes.json`, so the gated method sits alone in its own scope:
 
 | Scope | Stub | Methods | Approval | Consent text |
 |-------|------|---------|----------|--------------|
-| `pages.publish` | `PAGES` | `check`, `requestPublish`, `list`, `unpublish` | **yes** | Prepare web pages to be shown to the public on your website, at addresses it chooses that your own site does not already use. Nothing is published until you approve it in your approval queue, where you see the page itself. Pages cannot run code or read your website's cookies. It can take its own pages down at once. |
+| `pages.manage` | `PAGES` | `check`, `list`, `unpublish` | no | Check draft web pages, list the pages it has published on your website, and take its own pages down at once. It cannot publish anything with this permission. |
+| `pages.publish` | `PAGES` | `requestPublish` (and the `pages.manage` methods) | **yes** | Prepare web pages to be shown to the public on your website. Nothing is published until you approve it in your approval queue, where you see the page itself. Includes checking, listing and taking down its own pages. |
 | `forms.collect` | none | (the kernel serves the forms listed below) | no | Collect the details listed below from visitors through forms on your published pages. Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval. |
 
-The consent screen lists every declared form under `forms.collect` with its fields, the contact fields they fill, its consent text and its event. `pages.publish` sets `requiresApproval: true`, as the existing test requires for any publish scope. `check(input)` returns the problems or the serialized HTML without creating a ticket, so the AI can fix a page before asking. `requestPublish` returns an `ApprovalTicket`. `unpublish(path)` works only on the plugin's own pages.
+`pages.publish` implies `pages.manage` (`implies` in `scopes.json`, as the CRM write scopes imply read); a gated scope implying an ungated one keeps the existing rule that no scope implies a gated one. The consent texts promise only what the kernel itself enforces; browser behaviour that is not yet verified (section 12) is not promised there. The consent screen lists every declared form under `forms.collect` with its fields, the contact fields they fill, its consent text and its event. `pages.publish` sets `requiresApproval: true`, as the existing test requires for any publish scope. `check(input)` returns the problems, or the serialized HTML and a preview id, without creating a ticket. `requestPublish` returns an `ApprovalTicket`. `unpublish(path)` works only on the plugin's own pages.
 
 **Types and digest:** `types.ts` gains `PagesStub`, `PublicForm`, `PublishInput` and `PublishProblem`; `types-check.ts` proves `PAGES` is absent without the scope. `contract/digest.ts` changes, so the shell and kernel must be deployed together (docs/deploy.md section 1 already enforces this).
 
 **Upgrades:** an added or changed form (new field, changed consent text, changed contact mapping) is listed by `validateUpgrade` as `changedForms` and needs consent, like a new scope.
 
+## 9a. The first-party pages plugin
+
+`plugins/pages`, on the same contract as any generated plugin (CLAUDE.md section 4, "website and landing pages"). Scopes: `pages.publish` (with `pages.manage`), `forms.collect`, `events.emit`. It is the plugin an owner gets by default; a campaign plugin the AI writes can do the same with its own forms.
+
+- **Drafts and versions** live in its own SQLite: path, title, HTML, CSS, which forms it places, and every saved version. Actions: `saveDraft`, `listDrafts`, `getDraft`, `checkDraft`, `requestPublish`, `unpublish`. Every action is an MCP tool, so the owner's AI client writes and edits drafts in plain language.
+- **Signed-in preview.** `checkDraft` calls `PAGES.check`. When the draft passes, the kernel keeps the serialized page for one hour as a preview and returns its id. The preview is shown by the same sandboxed preview route as a ticket (`/api/pages/preview/p/<previewId>`, session-gated, images through capability links) to the person who ran the action or an Owner. The shell shows it from the kernel's Pages view, and over MCP the AI gets the problems or the serialized HTML. ui.json gets no new component for this in v1: the plugin's own pages list drafts in a DataTable, and the rendered view is kernel-owned. A `PagePreview` ui component is left for later.
+- **Publish** is `requestPublish`, the sign-off of section 6. The card shows the diff against what is live, so an edit to a live page is reviewed as a change.
+- **Roll back.** The plugin keeps every draft version and the kernel keeps every published version (`page_versions`). Rolling back publishes an earlier version, which is a ticket like any publish.
+- **Forms.** It ships two declared forms: a contact form (name, email, phone, message) and a newsletter form (email, marketing consent). A different form is a plugin upgrade, with consent for the new fields.
+
 ## 10. Deploy config stays out of the repo
 
 The business domain and the Worker name must never be committed (owner, 2026-12-02). docs/deploy.md section 4 currently says to add `routes` to `wrangler.jsonc` once a domain exists. That would commit the domain, so it changes (build issue 1):
 
-- A local file, `deploy.local.json`, gitignored, holds `{ "workerName": "example-signoff", "appDomain": "app.example.com", "publicOrigin": "https://example.com" }`.
+- A local file, `deploy.local.json`, gitignored, holds `{ "appDomain": "app.example.com", "publicOrigin": "https://example.com" }` and, only for a fresh install, an optional `"workerName": "example-signoff"`.
+- **Worker name.** The deployed Worker today is `opensignoff`, the generic name already in `wrangler.jsonc`, and it should keep that name. Secrets and Durable Object state belong to the Worker: deploying under another name creates a new Worker with no `VAULT_KEY` or `SETUP_TOKEN` (the deploy's secret check stops it) and with empty Durable Objects, so the approval queue, the plugin supervisors and every plugin's own database would start empty. The D1 database is found by its name and would be shared. So `workerName` is for a new install only: when it is set to anything but `opensignoff`, the deploy stops unless `--new-worker` is passed, and says why. The site binding's `service` is whatever name is deployed.
 - `npm run deploy` reads it and writes the name, `routes: [{ "pattern": "<appDomain>", "custom_domain": true }]` and the var `PUBLIC_ORIGIN` into the temporary `wrangler.deploy.json` it already generates and deletes. With `appDomain` set, `workers_dev` stays false and the `--workers-dev` flag is refused.
 - `npm run predeploy:check` refuses: `routes`, `route` or `PUBLIC_ORIGIN` in `wrangler.jsonc`; a `name` other than `opensignoff` in it; `deploy.local.json` tracked by git or not ignored; a `publicOrigin` that is not `https:` with no path.
 - The site snippet holds only the binding name `SIGNOFF`. The service name goes in the site's own Wrangler config, in the owner's site repo, which is the owner's business.
@@ -326,19 +343,27 @@ Not verified, each with where it gets checked:
 2. `cf-connecting-ip` reaches `PublicSite` through the binding (post-deploy: two submissions from two networks land in two IP rows).
 3. Browser behaviour, all of it (build issue 9, in current Chrome, Firefox and Safari): a top-level document with CSP `sandbox allow-forms` has an opaque origin (`document.cookie` throws or is empty) and runs no script; its form post carries `Origin: null`; `form-action` with a path blocks a post elsewhere on the same site; the `303` after a post is not blocked by `form-action`; images from the full-origin `img-src` load inside the sandbox; the business site's `SameSite=Lax` cookies are not attached to the post. Section 4's table says what still holds if any of these fails.
 4. Whether HTMLRewriter reports comments and stray doctype inside a fragment in a way the allowlist can refuse (build issue 3).
+5. Whether a sandboxed preview document sends the `SameSite=Strict` session cookie with its image requests. The design assumes it does not and uses capability links (section 6), so either answer is safe; build issue 4 tests that the links work without the cookie.
 
-## 13. Build issues
+## 13. New questions for the owner
+
+1. **Where page paths live.** Recommended: any path, served only when the business site itself answers `404` (the site always wins, no list to keep in sync). The alternative is a fixed prefix such as `/p/`, forwarded before the site runs; needed only for sites that never answer `404`. The snippet supports both; which is the default?
+2. **Contract version number.** "0.2" is already named for #12, #14 and #22, which wait for your word. Recommended: this addition ships alone as 0.2 and those move to 0.3, so public pages are not held up by them.
+3. **Existing contacts and public forms.** Recommended: a public submission fills empty fields only and never overwrites a stored name, email or phone; differences go to the timeline. The alternative is today's upsert rule, which lets anyone who knows an email change that contact's details.
+4. **Plugin CSS on public pages.** Recommended: allow one plugin stylesheet (hashed, no outside URLs, no fonts), because a landing page without styling will not look like the business. The alternative is a fixed kernel theme with a few colour settings: safer (plugin CSS cannot hide the consent text) but plain.
+
+## 14. Build issues
 
 Proposed; the manager creates them after the owner agrees. Sizes: S about a day, M a few days, L a week or more.
 
 1. **Deploy config outside the repo.**
-   Change: `deploy.local.json` (gitignored) for Worker name, app Custom Domain and `PUBLIC_ORIGIN`; `npm run deploy` writes them into `wrangler.deploy.json`; predeploy refusals from section 10; fix docs/deploy.md section 4.
+   Change: `deploy.local.json` (gitignored) for the app Custom Domain, `PUBLIC_ORIGIN` and, for a new install only, a Worker name behind `--new-worker`; `npm run deploy` writes them into `wrangler.deploy.json`; predeploy refusals from section 10; fix docs/deploy.md section 4.
    Done when: a deploy dry run with an `example.com` local file shows the route and var in the generated config and none in git; each refusal has a failing test case.
    Size: S. Depends on: nothing.
 
-2. **Contract minor version: `public.forms`, `pages.publish`, `forms.collect`.**
+2. **Contract minor version: `public.forms`, `pages.manage`, `pages.publish`, `forms.collect`.**
    Change: manifest schema, `scopes.json` (consent texts above), `types.ts`, `types-check.ts`, validator rules and codes, `validateUpgrade` `changedForms`, digest, docs/contract.md.
-   Done when: salon-walkin still validates unchanged; each new rule has a failing case; the publish scope test sees `pages.publish` gated; `tsc` refuses `PAGES` without the scope.
+   Done when: salon-walkin still validates unchanged; each new rule has a failing case; the per-scope test sees `pages.publish` gated with `requestPublish` as its only method and `pages.manage` ungated; `tsc` refuses `PAGES` without either scope and `requestPublish` with only `pages.manage`.
    Size: M. Depends on: owner question 2.
 
 3. **Kernel page sanitizer and serializer.**
@@ -347,8 +372,8 @@ Proposed; the manager creates them after the owner agrees. Sizes: S about a day,
    Size: M. Depends on: nothing.
 
 4. **Pages store, publish tickets, unpublish, and the sign-off card.**
-   Change: D1 `pages` and `page_versions`; the `PAGES` stub and its preview stub; publish ticket with the kernel-built page item and digest; `GET /api/pages/preview/:ticketId`; the shell's preview frame node, `frame-src 'self'` in the pinned CSP, the HTML diff, link hosts and form list on the card; a Pages view with Unpublish; MCP tools `list_public_pages` and `unpublish_page`.
-   Done when: a plugin's publish creates a ticket and serves nothing; approving serves it; the shell digest covers the served bytes and a changed page is refused with `approval.changed`; the preview route sends the sandbox CSP; unpublish is `404` on the next request; an Owner approves a page their own action requested.
+   Change: D1 `pages` and `page_versions`; the `PAGES` stub and its preview stub; publish ticket with the kernel-built page item and digest; `GET /api/pages/preview/:ticketId` and the one-hour draft previews of section 9a, with images through signed capability links; the shell's preview frame node, `frame-src 'self'` in the pinned CSP, the HTML diff, link hosts and form list on the card; a Pages view with Unpublish; MCP tools `list_public_pages` and `unpublish_page`.
+   Done when: a plugin's publish creates a ticket and serves nothing; approving serves it; preview images load without the session cookie and a capability link for another ticket or an expired one is refused; the shell digest covers the served bytes and a changed page is refused with `approval.changed`; the preview route sends the sandbox CSP; unpublish is `404` on the next request; an Owner approves a page their own action requested.
    Size: L. Depends on: 2, 3.
 
 5. **`PublicSite` entrypoint and public router.**
@@ -367,7 +392,7 @@ Proposed; the manager creates them after the owner agrees. Sizes: S about a day,
    Size: S. Depends on: 5.
 
 8. **First-party pages plugin.**
-   Change: `plugins/pages`: drafts and versions in its SQLite, actions `saveDraft`, `listDrafts`, `checkDraft`, `requestPublish`, `unpublish`; a contact form and a newsletter form with consent; ui.json pages; its own tests (contract section 13).
+   Change: `plugins/pages` as in section 9a: drafts and versions in its SQLite, actions `saveDraft`, `listDrafts`, `getDraft`, `checkDraft`, `requestPublish`, `unpublish`; a contact form and a newsletter form with consent; ui.json pages; its own tests (contract section 13).
    Done when: from a sentence over MCP, the AI drafts a page, checks it, requests publish; the Owner approves in the inbox; the page serves through the stand-in site; a submission reaches the contact and the timeline.
    Size: M. Depends on: 4, 6.
 
@@ -382,13 +407,6 @@ Proposed; the manager creates them after the owner agrees. Sizes: S about a day,
     Size: M. Depends on: 6.
 
 11. **Consent check on marketing sends (later).**
-    Change: `notify.contact` tickets for a marketing purpose show the contact's consent record, or a warning when there is none; withdrawal (unsubscribe) records `withdrawn_at`.
+    Change: `notify.contact` tickets for a marketing purpose show the contact's consent record, or a warning when there is none; a confirmation email (double opt-in) for consent given through a public form, itself a gated send; withdrawal (unsubscribe) records `withdrawn_at`.
     Done when: the approval card shows consent status, and a withdrawn contact's marketing send is refused when it is created.
     Size: M. Depends on: 6.
-
-## 14. New questions for the owner
-
-1. **Where page paths live.** Recommended: any path, served only when the business site itself answers `404` (the site always wins, no list to keep in sync). The alternative is a fixed prefix such as `/p/`, forwarded before the site runs; needed only for sites that never answer `404`. The snippet supports both; which is the default?
-2. **Contract version number.** "0.2" is already named for #12, #14 and #22, which wait for your word. Recommended: this addition ships alone as 0.2 and those move to 0.3, so public pages are not held up by them.
-3. **Existing contacts and public forms.** Recommended: a public submission fills empty fields only and never overwrites a stored name, email or phone; differences go to the timeline. The alternative is today's upsert rule, which lets anyone who knows an email change that contact's details.
-4. **Plugin CSS on public pages.** Recommended: allow one plugin stylesheet (hashed, no outside URLs, no fonts), because a landing page without styling will not look like the business. The alternative is a fixed kernel theme with a few colour settings: safer (plugin CSS cannot hide the consent text) but plain.
