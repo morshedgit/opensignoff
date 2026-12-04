@@ -4,9 +4,11 @@
 // call is stopped and the failure reaches the caller.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import type { Bundle } from "../contract/v0/validate.ts";
 import { PLUGIN_LIMITS } from "../worker/kernel/plugin-limits.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { bundle } from "./kit.ts";
+
 
 let k: Started;
 before(async () => {
@@ -16,40 +18,25 @@ after(async () => {
   await k?.stop();
 });
 
-const name = `limits-${process.pid % 1000}`;
+const name = "limits-probe";
+
+// The probe bundle is a real directory so the post-deploy check installs the
+// same files (docs/deploy.md section 6).
+function readProbe(): Bundle {
+  const root = new URL("./probes/limits-probe/", import.meta.url);
+  const files: Bundle = {};
+  const walk = (rel: string) => {
+    for (const e of readdirSync(new URL(rel || ".", root)).sort()) {
+      if (statSync(new URL(rel + e, root)).isDirectory()) walk(`${rel}${e}/`);
+      else files[rel + e] = readFileSync(new URL(rel + e, root), "utf8");
+    }
+  };
+  walk("");
+  return files;
+}
 
 async function install() {
-  const res = await k.post("/test/plugins/install", {
-    bundle: bundle({
-      name,
-      scopes: ["crm.contacts.read"],
-      actions: ["quick", "burn", "spam"],
-      migrations: ["CREATE TABLE t (id INTEGER PRIMARY KEY);"],
-      worker: `
-export default {
-  actions: {
-    quick() { return { ok: true }; },
-    // Busy loop: CPU time, not wall time. Far past cpuMs.
-    burn(input: any) {
-      const end = Date.now() + input.o.ms;
-      let n = 0;
-      while (Date.now() < end) n++;
-      return { n };
-    },
-    // Many stub calls: each one is a subrequest.
-    async spam(input: any, ctx: any) {
-      let done = 0;
-      for (let i = 0; i < input.o.count; i++) {
-        await ctx.env.CRM.findContacts({ email: "nobody@example.test" });
-        done++;
-      }
-      return { done };
-    },
-  },
-};
-`,
-    }),
-  });
+  const res = await k.post("/test/plugins/install", { bundle: readProbe() });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
   assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
@@ -79,10 +66,25 @@ describe("plugin resource limits", () => {
   // reason instead of faking a pass. Enforcement is a post-deploy check
   // (docs/deploy.md section 6).
   test("a plugin that burns CPU past cpuMs is stopped", async (t) => {
-    const r = await run("burn", { o: { ms: PLUGIN_LIMITS.cpuMs + 1500 } });
-    if (r.status === 200) return t.skip(`local workerd does not enforce cpuMs: ${JSON.stringify(r.body)}`);
+    // Calibrate with a small bounded loop, then ask for about 3x the limit.
+    const small = 20_000_000;
+    const t0 = Date.now();
+    const c = await run("burn", { o: { n: small } });
+    assert.equal(c.status, 200, JSON.stringify(c.body));
+    const perIter = Math.max(Date.now() - t0, 1) / small;
+    const n = Math.ceil((PLUGIN_LIMITS.cpuMs * 3) / perIter);
+    const r = await run("burn", { o: { n } });
+    if (r.status === 200) return t.skip(`local workerd does not enforce cpuMs (${n} iterations completed): ${JSON.stringify(r.body)}`);
     assert.notEqual(r.status, 400, JSON.stringify(r.body));
     assert.ok(r.body.error, JSON.stringify(r.body));
+  });
+
+  test("the wiring: PLUGIN_LIMITS is passed to the Worker Loader code and to getDurableObjectClass", () => {
+    // Local workerd does not enforce the limits, so nothing else fails if the
+    // wiring is removed.
+    const src = readFileSync(new URL("../worker/kernel/supervisor.ts", import.meta.url), "utf8");
+    assert.match(src, /globalOutbound: null,\s*limits: \{ \.\.\.PLUGIN_LIMITS \}/, "loader code must carry limits");
+    assert.match(src, /getDurableObjectClass\(FACET_CLASS,\s*\{\s*limits:\s*\{\s*\.\.\.PLUGIN_LIMITS\s*\}\s*\}\)/);
   });
 
   test("a plugin that makes more stub calls than subRequests is stopped", async (t) => {

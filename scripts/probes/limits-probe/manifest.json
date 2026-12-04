@@ -1,0 +1,14 @@
+{
+  "contractVersion": "0.1",
+  "name": "limits-probe",
+  "displayName": "Limits probe",
+  "version": "1.0.0",
+  "description": "Throwaway probe for the plugin CPU and subrequest limits (issue #15). Not a product plugin.",
+  "author": { "name": "morshedgit" },
+  "scopes": ["crm.contacts.read"],
+  "actions": [
+    { "name": "quick", "kind": "command", "description": "Returns at once.", "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} } },
+    { "name": "burn", "kind": "command", "description": "Runs a bounded CPU loop of o.n iterations.", "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "o": { "type": "object" } } } },
+    { "name": "spam", "kind": "command", "description": "Makes o.count CRM stub calls (each is a subrequest).", "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "o": { "type": "object" } } } }
+  ]
+}

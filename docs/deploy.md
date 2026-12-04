@@ -147,7 +147,16 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST $B/spike/compile          # 404
 curl -s -o /dev/null -w "%{http_code}\n" $B/test/plugins                    # 404
 ```
 
-**Plugin resource limits (issue #15).** `PLUGIN_LIMITS` (5000 ms CPU, 500 subrequests) is set on every plugin Worker but local workerd does not enforce it. After installing a probe plugin (the `burn` and `spam` actions in `scripts/plugin-limits.test.ts`), run `burn` with `{"o":{"ms":8000}}` and `spam` with `{"o":{"count":600}}` through the actions API. Expected: each call fails with an error rather than returning a result, and the plugin works on the next call. If either completes, the limit is not enforced on Cloudflare: record that in docs/loader.md and tell the owner.
+**Plugin resource limits (issue #15).** `PLUGIN_LIMITS` (5000 ms CPU, 500 subrequests) is set on every plugin Worker but local workerd does not enforce it. The probe plugin is the real bundle in `scripts/probes/limits-probe/` (manifest, ui.json, one migration, `worker.ts`; scope `crm.contacts.read`; actions `quick`, `burn`, `spam`). Test routes are 404 on a deploy, so use the MCP tools (a Claude Code session connected as in step 9; the token stays out of the command line as in section 5):
+
+1. Read the four files of `scripts/probes/limits-probe/` and pass them as the `bundle` of `request_install` (keys `manifest.json`, `ui.json`, `migrations/0001_init.sql`, `worker.ts`). Nothing is installed by that call.
+2. The owner approves the ticket in the shell's approval inbox (a requester cannot approve their own sign-off).
+3. `call_plugin_action` `limits-probe` `quick` with `{}`: expect `{ok:true}`.
+4. CPU. The loop is bounded by iteration count, not by the clock: on deployed Workers the clock does not advance during synchronous code, so a clock loop would only stop at the platform's own 30 s CPU limit and prove nothing about 5 s. Calibrate: call `burn` with `{"o":{"n":20000000}}` and time the call from the client (the plugin's own `ms` can read 0). Suppose it takes T seconds of mostly CPU; then scale `n` to about 2 x 5 / T x 20000000 (roughly 10 s of CPU) and call again. If the first call already fails, halve `n` until one completes, then scale. Expected: the scaled call fails with an error at roughly 5 s, well before 30 s. If it completes, the limit is not enforced; if it fails only near 30 s, the limit is not 5 s. Record the result in docs/loader.md.
+5. Subrequests: call `spam` with `{"o":{"count":600}}`. Expected: an error rather than `{done:600}`. Try `{"o":{"count":100}}` first: it must complete.
+6. `quick` still works afterwards.
+
+There is no uninstall in v0.1 (docs/kernel.md section on installs), so the probe stays installed afterwards. It has only the read-only `crm.contacts.read` scope and no network; note in the deploy log that `limits-probe` is a throwaway.
 
 **Workflow timeout shape (issue #10).** The spike's `approval-workflow` is deployed with the kernel. Its `isWaitTimeout` (and the kernel's, `worker/kernel/time.ts`) accepts the local shape; a deployed shape it does not match shows as `errored`, not a false pass.
 
