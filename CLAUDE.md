@@ -153,6 +153,7 @@ Dated, with the owner's words where they were given.
 - The plugin contract is the product's main API. Change it deliberately and version it.
 - Look up current Cloudflare docs before using Dynamic Workers, Facets, Workflows or Agents SDK APIs; several are beta and signatures move.
 - Write tests for the plugin loader, permission enforcement and the approval paths before adding modules.
+- `npm test` runs test files up to 3 at a time through `scripts/run-tests.ts` (issue #67); it picks fewer when free memory is short, and `TEST_CONCURRENCY=1` forces one at a time. A test file that starts a runtime must use `startKernel` (random port, no persisted state), so files never share one.
 - Do not narrow or reorder the vision in section 1 without asking the owner.
 
 ## 9. Naming and positioning
