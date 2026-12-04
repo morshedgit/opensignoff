@@ -10,6 +10,8 @@ import { payloadDigest } from "../src/shell/digest.ts";
 import { checkPageInput, ORIGIN_NOT_CONFIGURED } from "../worker/kernel/page-check.ts";
 import { PAGE_LIMITS } from "../worker/kernel/page-sanitizer.ts";
 import { pagePayload } from "../worker/kernel/pages.ts";
+import { pageSummary, shellLookups, shellPeople } from "../worker/kernel/approval-view.ts";
+import type { Approval } from "../worker/kernel/approvals.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
 import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
@@ -97,11 +99,14 @@ async function refusedCodes(name: string, page: Record<string, unknown>): Promis
 const live = async (path: string) => (await k.get(`/test/pages/live?path=${encodeURIComponent(path)}`)).body.page;
 const ticket = async (id: string) => (await k.get(`/test/approvals/${id}`)).body;
 
-// What the shell shows for a ticket, and the digest it would send.
+// What the shell shows for a ticket once its card is opened (the list holds
+// a summary only, issue #93), and the digest it would send.
 async function shown(id: string, as: Session = owner) {
   const list = (await A.get("/approvals?state=all", as)).body.approvals as { approvalId: string; payload: any }[];
-  const a = list.find((x) => x.approvalId === id);
-  assert.ok(a, `approval ${id} is not in the inbox of ${as.user.role}`);
+  assert.ok(list.some((x) => x.approvalId === id), `approval ${id} is not in the inbox of ${as.user.role}`);
+  const r = await A.get(`/approvals/${id}`, as);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const a = r.body.approval as { payload: any };
   return { payload: a.payload, digest: await payloadDigest(a.payload) };
 }
 
@@ -656,7 +661,8 @@ describe("bounds on page tickets", () => {
     const asOwner = await shown(id, owner);
     assert.equal(asOwner.payload.forms[0].declaration.fields[0].label, "Email");
     const requested = (await A.get("/approvals?state=all&view=requested", staff)).body.approvals as { approvalId: string; payload: any }[];
-    const mine = requested.find((a) => a.approvalId === id)!;
+    assert.ok(requested.some((a) => a.approvalId === id));
+    const mine = (await A.get(`/approvals/${id}`, staff)).body.approval;
     assert.deepEqual(mine.payload.forms, [{ id: "signup" }]);
     // The Owner still approves what the Owner was shown.
     await approveShown(id, owner);
@@ -698,5 +704,90 @@ describe("bounds on page tickets", () => {
     const atCap = await count(PAGE_LIMITS.links);
     assert.equal(atCap, one, "the same number of queries for 1 link and for 200");
     assert.ok(atCap <= 3, `at most 3 queries, got ${atCap}`);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The inbox list and one ticket in full (issue #93)
+// ---------------------------------------------------------------------------
+
+describe("the inbox list carries a summary of a page sign-off; the card loads it in full", () => {
+  test("the list has url, path and title only; GET /api/approvals/:id has the page, the diff's before and the preview", async () => {
+    const name = uniqueName();
+    await install(pagesBundle(name));
+    const path = freshPath();
+    await publishLive(name, { path, title: "Old", html: "<p>Old</p>" });
+    const id = await publishTicket(name, { path, title: "New", html: "<p>New</p>" });
+    const listed = ((await A.get("/approvals?state=all", owner)).body.approvals as { approvalId: string; payload: any }[]).find((a) => a.approvalId === id)!;
+    assert.deepEqual(listed.payload, { kind: "page_publish_summary", url: `${ORIGIN}${path}`, path, title: "New" });
+    const raw = JSON.stringify(listed);
+    for (const k of ["document", "fragment", "css", "live", "links", "hiddenCharacters"]) assert.ok(!raw.includes(`"${k}"`), `the list carries no ${k}`);
+
+    const full = await A.get(`/approvals/${id}`, owner);
+    assert.equal(full.status, 200);
+    assert.equal(full.body.approval.payload.kind, "page_publish");
+    assert.match(full.body.approval.payload.document, /<p>New<\/p>/);
+    assert.match(full.body.approval.payload.live.fragment, /Old/);
+    assert.equal(full.body.approval.payload.preview, `/api/pages/preview/${id}`);
+    // The digest the decision route checks is the one of the full payload.
+    const summaryDigest = await payloadDigest(listed.payload);
+    assert.equal((await decide(id, owner, summaryDigest)).status, 409, "approving the summary is refused");
+    await approveShown(id);
+  });
+
+  test("negative: a ticket the user may not read is unknown; the Staff member who ran it can read it", async () => {
+    const name = uniqueName();
+    await install(pagesBundle(name));
+    const id = await publishTicket(name, { path: freshPath(), title: "Staff", html: "<p>x</p>" }, staff);
+    assert.equal((await A.get(`/approvals/${id}`, staff)).status, 200);
+    const other = await A.get(`/approvals/${id}`, marketer);
+    assert.equal(other.status, 404);
+    assert.equal(other.body.error.code, "approval.unknown");
+    assert.equal((await A.get("/approvals/00000000-0000-4000-8000-00000000abcd", owner)).status, 404);
+  });
+
+  test("listing many page tickets costs the same number of D1 queries as listing one", async () => {
+    // Plain Node on a node:sqlite stand-in for D1, counting statements.
+    const db = fakeD1() as any;
+    let queries = 0;
+    const prepare = db.prepare.bind(db);
+    db.prepare = (sql: string) => (queries++, prepare(sql));
+    const env = { DB: db } as any;
+    await database(env);
+    const r = await checkPageInput({ PUBLIC_ORIGIN: ORIGIN }, { path: "/many", title: "x", html: `<p><a href="/a">a</a></p>` });
+    assert.equal(r.ok, true);
+    const { assetIds: _a, ...page } = (r as Extract<typeof r, { ok: true }>).page;
+    const tickets = (n: number): Approval[] =>
+      Array.from({ length: n }, (_, i) => ({
+        approvalId: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        plugin: "p",
+        scope: "pages.publish",
+        title: "x",
+        request: { page: { ...page, assets: [] } },
+        state: "approved",
+        createdAt: new Date(0).toISOString(),
+        expiresAt: new Date(0).toISOString(),
+        runBy: { userId: `u${i % 3}` },
+        decidedBy: { userId: "owner-1" },
+      })) as unknown as Approval[];
+    const list = async (n: number) => {
+      queries = 0;
+      const lookups = shellLookups();
+      // What toShell does for each listed page ticket (worker/kernel/approvals.ts).
+      for (const a of tickets(n)) {
+        assert.equal(pageSummary(a).kind, "page_publish_summary");
+        const people = await shellPeople(env, a, { id: "owner-1" }, lookups);
+        assert.equal(people.runner?.userId, a.runBy!.userId);
+      }
+      return queries;
+    };
+    const three = await list(3);
+    const many = await list(200);
+    assert.equal(many, three, "the same number of queries for 3 tickets and for 200");
+    assert.ok(many <= 4, `at most 4 queries, got ${many}`);
+    // Without the shared lookups it would be one plugin query and one user query per ticket.
+    queries = 0;
+    for (const a of tickets(20)) await shellPeople(env, a, undefined, shellLookups());
+    assert.ok(queries >= 40, `the unshared baseline is per ticket (${queries})`);
   });
 });

@@ -38,7 +38,7 @@ import {
 } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
 import type { ApprovalState } from "../../contract/v0/types.ts";
-import { approvalQueue, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, requestedBy, toShell, type Decision } from "./approvals.ts";
+import { approvalQueue, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { draftPreview, getBusinessIdentity, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
@@ -361,9 +361,23 @@ route("GET", "/approvals", ANY_ROLE, async (c) => {
   const user = c.get("user");
   const filter = { ...(state !== "all" ? { state: state as ApprovalState } : {}), ...(plugin ? { plugin } : {}) };
   const rows = view === "requested" ? await requestedApprovals(c.env, user, filter) : await decidableApprovals(c.env, user, filter);
+  // Issue #93: a page sign-off is listed as a summary (no page, no D1 query),
+  // and the plugins and people are looked up once for the whole list.
+  const lookups = shellLookups();
   const out = [];
-  for (const a of rows) out.push((await toShell(c.env, a, user)).approval);
+  for (const a of rows) out.push((await toShell(c.env, a, user, { summary: true, lookups })).approval);
   return c.json({ approvals: out });
+});
+
+// One ticket in full, for whoever may read it (issue #93): the inbox loads a
+// page sign-off's document, diff, links, forms and images only when the
+// approver opens its card, and sends the digest of this payload with the
+// decision. A ticket this user may not read is reported as unknown.
+route("GET", "/approvals/:id", ANY_ROLE, async (c) => {
+  const user = c.get("user");
+  const a = await approvalQueue(c.env).get(c.req.param("id")!);
+  if (!a || !mayRead(user, a)) return apiError(404, "approval.unknown", "No such approval.");
+  return c.json({ approval: (await toShell(c.env, a, user)).approval });
 });
 
 route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
