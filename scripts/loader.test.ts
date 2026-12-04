@@ -293,6 +293,18 @@ describe("only the stubs the granted scopes allow", () => {
     assert.deepEqual(await act(b, "envKeys"), []);
   });
 
+  test("contract 0.2: a bundle with a public form installs, and forms.collect adds no stub", async () => {
+    const name = uniqueName();
+    const files = bundle({ name, scopes: ["forms.collect", "crm.contacts.read"] });
+    const manifest = JSON.parse(files["manifest.json"]);
+    manifest.contractVersion = "0.2";
+    manifest.public = { forms: [{ id: "signup", title: "Sign up", submitLabel: "Send", fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }] }] };
+    files["manifest.json"] = JSON.stringify(manifest);
+    files["ui.json"] = JSON.stringify({ contractVersion: "0.2", pages: [] });
+    await install(files);
+    assert.deepEqual(await act(name, "envKeys"), ["CRM"]);
+  });
+
   test("every method of every scope in scopes.json is implemented by its kernel stub", async () => {
     const name = uniqueName();
     const all = SCOPES.map((sc) => sc.name);

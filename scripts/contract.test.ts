@@ -636,6 +636,58 @@ describe("upgrades", () => {
     assert.deepEqual(narrowed.changedCredentials, []);
     assert.equal(narrowed.needsConsent, false);
   });
+  // Contract 0.2: changedForms (docs/public.md section 9).
+  const formsNext = (forms: any[], change: (p: Parts) => void = () => {}) => withForms(forms, (p) => ((p.manifest.version = "1.2.0"), change(p)));
+  test("adding a public form to a 0.1 plugin lists it in changedForms and needs consent", () => {
+    const report = validateUpgrade(example(), formsNext([signupForm()]));
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.changedForms, ["signup"]);
+    assert.deepEqual(report.addedScopes, ["forms.collect"]);
+    assert.equal(report.needsConsent, true);
+  });
+  test("changing an installed form needs consent even with no new scope", () => {
+    const changes: [string, (f: any) => void][] = [
+      ["consent text", (f) => (f.consent.text = "Send me offers by email and text.")],
+      ["new field", (f) => f.fields.push({ name: "birthday", type: "text", label: "Birthday" })],
+      ["contact mapping", (f) => delete f.fields[0].contactField],
+      ["event", (f) => delete f.event],
+      ["label", (f) => (f.fields[1].label = "Email address")],
+    ];
+    for (const [what, change] of changes) {
+      const f: any = signupForm();
+      change(f);
+      const report = validateUpgrade(withForms([signupForm()]), formsNext([f]));
+      assert.deepEqual(report.errors, [], what);
+      assert.deepEqual(report.addedScopes, [], what);
+      assert.deepEqual(report.changedForms, ["signup"], what);
+      assert.equal(report.needsConsent, true, what);
+    }
+  });
+  test("the same form with its keys in another order is not a change", () => {
+    const f: any = signupForm();
+    const reordered = Object.fromEntries(Object.entries(f).reverse());
+    reordered.fields = f.fields.map((x: any) => Object.fromEntries(Object.entries(x).reverse()));
+    const report = validateUpgrade(withForms([f]), formsNext([reordered]));
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.changedForms, []);
+    assert.equal(report.needsConsent, false);
+  });
+  test("removing a form and forms.collect needs no consent", () => {
+    const report = validateUpgrade(
+      withForms([signupForm()]),
+      next((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"))),
+    );
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.changedForms, []);
+    assert.deepEqual(report.removedScopes, ["forms.collect"]);
+    assert.equal(report.needsConsent, false);
+  });
+  test("a second form added next to an unchanged one lists only the new one", () => {
+    const callback = { id: "callback", title: "Call me back", submitLabel: "Send", fields: [{ name: "phone", type: "tel", label: "Phone", required: true, contactField: "phone" }] };
+    const report = validateUpgrade(withForms([signupForm()]), formsNext([signupForm(), callback]));
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.changedForms, ["callback"]);
+  });
   test("version decreased", () => expectUpgrade(mutate((p) => (p.manifest.version = "1.1.0-beta.1")), "upgrade.version-not-greater"));
 });
 

@@ -7,5 +7,5 @@
 // notify, ...). Conservative on purpose: a handler is small glue (SQL, JSON,
 // a few stub calls). The 5 minute CALL_LIMIT_MS is wall time and mostly waits
 // on stubs, so CPU is far lower. Owner assumption: raise per plugin only on
-// request (contract 0.2).
+// request (a later contract minor version).
 export const PLUGIN_LIMITS = { cpuMs: 5_000, subRequests: 500 } as const;
