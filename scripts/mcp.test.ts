@@ -539,6 +539,9 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     assert.deepEqual(raw.requestedBy, { userId: owner.user.id });
     assert.equal(raw.request.requestedBy, undefined, "not part of the request input");
     assert.equal((await ok(oc, "get_approval", { approvalId: r.approvalId })).approval.requestedBy.userId, owner.user.id);
+    const asked = (await ok(oc, "get_approval", { approvalId: r.approvalId })).approval;
+    assert.equal(asked.youAskedForIt, true, "the requester sees youAskedForIt");
+    assert.equal(asked.youRanIt, undefined);
 
     // The Owner, who asked, sees it marked as theirs and is not offered Approve.
     const mine = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
