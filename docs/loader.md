@@ -32,6 +32,8 @@ The wrapper runs inside the plugin's isolate, so it is not a guard. Every check 
 
 **Calling an action.** `PluginSupervisor.callAction(action, input, { origin, actor })` refuses names that are not manifest actions (`404`), validates `input` against the action's `inputSchema` with the contract's interpreter (`400`), and only then calls the facet. The wrapper's own methods (`osMigrate`, `osTables`, `osAction`) are not reachable as actions.
 
+**No uninstall in v0.1.** The kernel has no way to remove an installed plugin: an install or upgrade is the only change to the supervisor's install rows, and a throwaway plugin stays installed. Removal waits for a later contract version.
+
 ## Upgrade path
 
 1. `requestUpgrade` (called by `POST /test/plugins/<name>/upgrade`) runs `validateUpgrade(installed, next)`. Errors (for example `upgrade.migration-changed`) come back `422` with no ticket.

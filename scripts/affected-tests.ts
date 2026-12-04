@@ -60,6 +60,12 @@ function areaRule(path: string): { why: string; shell: boolean } | undefined {
   return undefined;
 }
 
+// Files no test imports, but that share their code with a fake the tests use:
+// a change to the key picks every test that imports the value.
+const SAME_AS: Record<string, string> = {
+  "scripts/fixtures/serve-fake-kernel.ts": "scripts/fixtures/fake-kernel.ts",
+};
+
 export function select(changes: Change[], tests: Map<string, TestInfo>): Selection {
   const picks = new Map<string, string>();
   for (const c of changes) {
@@ -79,6 +85,8 @@ export function select(changes: Change[], tests: Map<string, TestInfo>): Selecti
       for (const [t, info] of tests) if (KITS.some((k) => info.deps.has(k))) add(t, area.why);
       if (area.shell && tests.has(SHELL_TEST)) add(SHELL_TEST, area.why);
     }
+    const same = SAME_AS[c.path];
+    if (same) for (const [t, info] of tests) if (info.deps.has(same)) add(t, `${c.path} serves the fake kernel that ${same} builds`);
     for (const [t, info] of tests) {
       if (info.deps.has(c.path)) add(t, `imports ${c.path}`);
       else if (mentions(info.text, c.path)) add(t, `names ${c.path} in a string`);

@@ -156,7 +156,7 @@ curl -s -o /dev/null -w "%{http_code}\n" $B/test/plugins                    # 40
 5. Subrequests: call `spam` with `{"o":{"count":600}}`. Expected: an error rather than `{done:600}`. Try `{"o":{"count":100}}` first: it must complete.
 6. `quick` still works afterwards.
 
-There is no uninstall in v0.1 (docs/kernel.md section on installs), so the probe stays installed afterwards. It has only the read-only `crm.contacts.read` scope and no network; note in the deploy log that `limits-probe` is a throwaway.
+There is no uninstall in v0.1 (docs/loader.md, "Install path"), so the probe stays installed afterwards. It has only the read-only `crm.contacts.read` scope and no network; note in the deploy log that `limits-probe` is a throwaway.
 
 **Workflow timeout shape (issue #10).** The spike's `approval-workflow` is deployed with the kernel. Its `isWaitTimeout` (and the kernel's, `worker/kernel/time.ts`) accepts the local shape; a deployed shape it does not match shows as `errored`, not a false pass.
 

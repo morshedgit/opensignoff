@@ -105,6 +105,9 @@ describe("the real repo", () => {
   test("scripts/probes/ files pick plugin-limits", () => {
     need("scripts/probes/limits-probe/worker.ts", ["scripts/plugin-limits.test.ts", ...integration]);
   });
+  test("the fake kernel server picks the tests that use the fake kernel", () => {
+    need("scripts/fixtures/serve-fake-kernel.ts", ["scripts/shell.test.ts", "scripts/deploy.test.ts"]);
+  });
   test("shell sources and the shell build pick shell.test.ts", () => {
     for (const f of ["src/shell/app.ts", "src/pages/index.astro", "src/styles/shell.css", "scripts/build-shell.ts"]) need(f, ["scripts/shell.test.ts"]);
   });
