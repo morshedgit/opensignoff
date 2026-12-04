@@ -201,6 +201,20 @@ app.get("/pages/live", async (c) => c.json({ page: await livePage(c.env, c.req.q
 // default entrypoint, never by PublicSite itself.
 app.get("/public-routes", (c) => c.json({ routes: PUBLIC_ROUTES, registered: publicApp.routes.map((r) => ({ method: r.method, path: r.path })) }));
 
+// Issue #77: one request to the PublicSite entrypoint in-process, through the
+// ctx.exports loopback (no dev registry hop), with the raw path given here.
+// Answers what came back, read inside workerd.
+app.post("/public-loopback", async (c) => {
+  const { path, method = "GET", headers = {} } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string> }>();
+  const site = (c.executionCtx as unknown as { exports: { PublicSite: Fetcher } }).exports.PublicSite;
+  const req = new Request(`https://example.com${path}`, { method, headers });
+  const res = await site.fetch(req);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  let body = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) body += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return c.json({ status: res.status, headers: [...res.headers], setCookies: res.headers.getSetCookie(), body: btoa(body), seenPath: new URL(req.url).pathname });
+});
+
 app.get("/fake-core/log", async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));
 
 export default app;

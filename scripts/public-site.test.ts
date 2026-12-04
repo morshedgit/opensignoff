@@ -395,27 +395,36 @@ describe("path spellings through the binding", () => {
     for (const s of spellings) assertRouter404(await pub(s), JSON.stringify(s.length > 80 ? `${s.slice(0, 80)}... (${s.length})` : s));
   });
 
-  test("a double slash never reaches a page by itself: the router refuses it, and the local binding hop collapses it first", async (t) => {
+  test("through the local dev registry, a double slash is collapsed before PublicSite runs (a transport artifact)", async () => {
     // Observed with wrangler 4.170.0: the stand-in site sees "//x", and the
-    // request that reaches PublicSite through the dev registry has "/x". So
-    // locally "//x" answers like "/x" (the same page, the same headers),
-    // decided before any kernel code runs; the router's own refusal of "//"
-    // is pinned in Node below. Whether the deployed binding collapses it too
-    // is a post-deploy check (docs/public.md section 12).
+    // request that reaches PublicSite across the dev registry hop has "/x",
+    // so "//x" answers exactly like "/x". In-process, with no registry hop
+    // (next test), the same path reaches PublicSite as "//x" and is the
+    // router's 404. Whether the deployed binding keeps "//" is a post-deploy
+    // check (docs/public.md section 12, point 1).
     for (const [spelling, canonical] of [[`/${pagePath}`, pagePath], [`/_os/a//${pageImage}`, `/_os/a/${pageImage}`]]) {
       const r = await pub(spelling);
       assert.equal(r.seenPath, spelling, "the site saw the double slash");
-      if (r.status === 404) {
-        assertRouter404(r, spelling);
-        t.diagnostic(`${spelling}: 404 from the router`);
-      } else {
-        const c = await pub(canonical);
-        assert.equal(r.status, c.status, spelling);
-        assert.deepEqual(r.headers, c.headers, spelling);
-        assert.ok(r.bytes.equals(c.bytes), spelling);
-        t.diagnostic(`${spelling}: collapsed to ${canonical} before PublicSite`);
-      }
+      const c = await pub(canonical);
+      assert.equal(c.status, 200);
+      assert.equal(r.status, c.status, spelling);
+      assert.deepEqual(r.headers, c.headers, spelling);
+      assert.ok(r.bytes.equals(c.bytes), spelling);
     }
+  });
+
+  test("in-process (ctx.exports, no registry hop): a double slash is the router's 404, and the page header set is the same", async () => {
+    const loop = async (path: string, method = "GET") => toPub((await k.post("/test/public-loopback", { path, method })).body);
+    for (const s of [`/${pagePath}`, `${pagePath}//`, `/pub/${pagePath}`.replace("/pub/", "/pub//"), `/_os/a//${pageImage}`]) {
+      const r = await loop(s);
+      assert.equal(r.seenPath, s, "the double slash reached the entrypoint");
+      assertRouter404(r, `in-process ${s}`);
+    }
+    const viaBinding = await pub(pagePath);
+    const inProcess = await loop(pagePath);
+    assert.equal(inProcess.status, 200);
+    assert.deepEqual(inProcess.headers, viaBinding.headers);
+    assert.ok(inProcess.bytes.equals(viaBinding.bytes));
   });
 
   test("dot segments, also as %2e, are resolved by the URL parser before the router, as a browser resolves them", async () => {
