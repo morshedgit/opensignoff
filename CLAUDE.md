@@ -2,7 +2,7 @@
 
 Open-source, AI-first alternative to GoHighLevel for small businesses. A slim kernel that extends itself: when a business needs something the platform lacks, the owner describes it and the AI builds a sandboxed plugin that looks native. Nothing goes live without a human sign-off. Built on Cloudflare.
 
-**Status (2026-12-04):** every v0.1 build step plus a day of hardening is merged and tested locally (`npm test`: 510 tests, 508 pass, 2 skipped on the #60 branch head, merged unchanged as 879f1d6 on `main`). Nothing is deployed yet. Next is the first deploy and the two acceptance demos (issue #8). See "Handoff" below.
+**Status (2026-12-04):** every v0.1 build step plus two days of hardening is merged and tested locally (`npm test`: 511 tests, 509 pass, 2 skipped, reviewer's run on the #63 head, merged unchanged as c47127e). First deployed to workers.dev on 2026-12-04. Next is the owner's first run in the shell, then the post-deploy checks and the two acceptance demos (issue #8). See "Handoff" below.
 
 ## Handoff (2026-12-04)
 
