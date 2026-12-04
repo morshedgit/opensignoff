@@ -66,6 +66,17 @@ const ver = (v: string) => untrustedText(v, "plugin");
 // Validator messages can quote text from the bundle, so they are wrapped.
 const bundleErrors = (errors: BundleError[]) => errors.map((e) => ({ code: e.code, file: e.file, path: e.path, message: untrustedText(e.message, "plugin") }));
 
+// A consent report as a role may see it (issues #31, #61). Credential names
+// and hosts, and the scopes an upgrade removes, are an Owner's business, so
+// every other role gets the report without them. needsConsent stays, so they
+// can still tell that something needs consent. Every MCP tool that returns a
+// consent report goes through here.
+const OWNER_ONLY_REPORT_FIELDS = ["addedCredentials", "changedCredentials", "addedHosts", "removedScopes"];
+function reportFor<T extends object>(report: T, role: ToolContext["user"]["role"]): Partial<T> {
+  if (role === "owner") return report;
+  return Object.fromEntries(Object.entries(report).filter(([k]) => !OWNER_ONLY_REPORT_FIELDS.includes(k))) as Partial<T>;
+}
+
 function requestOutcome(r: RequestResult, ctx: ToolContext, extra: Record<string, unknown> = {}) {
   if (!r.ok) {
     const code = r.status === 422 ? "bundle.invalid" : r.status === 404 ? "plugin.unknown" : r.status === 409 ? "plugin.conflict" : "input.invalid";
@@ -76,7 +87,7 @@ function requestOutcome(r: RequestResult, ctx: ToolContext, extra: Record<string
     status: r.ticket.status,
     inbox: inboxLink(ctx),
     // Host and credential names come from the bundle.
-    ...(r.report ? { report: untrustedData(r.report, "plugin") } : {}),
+    ...(r.report ? { report: untrustedData(reportFor(r.report, ctx.user.role), "plugin") } : {}),
     ...extra,
     note: "Nothing was installed or changed. An Owner must approve this ticket in the opensignoff approval inbox.",
   };
@@ -119,7 +130,7 @@ function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"])
       request = {
         files: Object.keys(bundle).sort().map((path) => ({ path, bytes: new TextEncoder().encode(bundle[path]).length })),
         ...(typeof req.fromVersion === "string" ? { fromVersion: ver(req.fromVersion) } : {}),
-        ...(req.report !== undefined ? { report: untrustedData(req.report, "plugin") } : {}),
+        ...(req.report !== undefined ? { report: untrustedData(req.report && typeof req.report === "object" ? reportFor(req.report, viewer.role) : req.report, "plugin") } : {}),
       };
     } else request = untrustedData(a.request, a.plugin === CORE_REQUESTER ? "form" : "plugin");
   }
@@ -398,10 +409,9 @@ export const MCP_TOOLS: McpTool[] = [
       if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors) };
       const r = validateUpgrade(installed.bundle, bundle);
       const { ok, errors, manifest: _m, ...full } = r;
-      // Credential names are an Owner's business (GET /api/plugins/:name/
-      // credentials is Owner only), so other roles get the report without
-      // them (issue #31). needsConsent still says whether anything needs it.
-      const report = ctx.user.role === "owner" ? full : (({ addedCredentials: _a, changedCredentials: _c, ...rest }) => rest)(full);
+      // Credential names, hosts and removed scopes are an Owner's business
+      // (issues #31, #61); needsConsent still says whether anything needs it.
+      const report = reportFor(full, ctx.user.role);
       return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin") };
     },
   },

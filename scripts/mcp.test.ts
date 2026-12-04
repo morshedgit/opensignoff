@@ -626,7 +626,44 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
       assert.equal(r.report.value.changedCredentials, undefined, who);
       assert.ok(!r.text?.includes("old-key") && !JSON.stringify(r).includes("old-key") && !JSON.stringify(r).includes("new-key"), `${who}: no credential name anywhere`);
       assert.equal(r.report.value.needsConsent, true, "the rest of the report is unchanged");
-      assert.deepEqual(r.report.value.addedHosts, ["api.other.test"]);
+      assert.equal(r.report.value.addedHosts, undefined, who);
+      assert.ok(!JSON.stringify(r).includes("api.other.test"), `${who}: no host anywhere`);
+    }
+    assert.deepEqual(asOwner.report.value.addedHosts, ["api.other.test"]);
+  });
+
+  test("hosts and removed scopes are Owner only on every tool that returns a consent report (issue #61)", async () => {
+    const http = (hosts: string[]) => ({ allowedHosts: hosts });
+    await installViaTestRoute(bundle({ name: "scope-probe", version: "1.0.0", scopes: ["http.read", "crm.contacts.read"], http: http(["old.example.test"]) }));
+    // 2.0.0 drops crm.read and adds a host.
+    const next = bundle({ name: "scope-probe", version: "2.0.0", scopes: ["http.read"], http: http(["old.example.test", "new.example.test"]) });
+    const owner = await connect(tokens.owner);
+    const v = await ok(owner, "validate_plugin", { bundle: next });
+    assert.deepEqual(v.report.value.addedHosts, ["new.example.test"]);
+    assert.deepEqual(v.report.value.removedScopes, ["crm.contacts.read"]);
+    for (const who of ["marketer", "staff"]) {
+      const r = await ok(await connect(tokens[who]), "validate_plugin", { bundle: next });
+      assert.equal(r.report.value.removedScopes, undefined, who);
+      assert.equal(r.report.value.addedHosts, undefined, who);
+      assert.equal(r.report.value.needsConsent, true, who);
+      assert.ok(!JSON.stringify(r).includes("new.example.test") && !JSON.stringify(r).includes("crm.contacts.read"), `${who}: nothing leaks`);
+    }
+    // request_upgrade and get_approval are Owner only: an Owner sees both.
+    const up = await ok(owner, "request_upgrade", { plugin: "scope-probe", bundle: next });
+    assert.deepEqual(up.report.value.addedHosts, ["new.example.test"]);
+    assert.deepEqual(up.report.value.removedScopes, ["crm.contacts.read"]);
+    const detail = (await ok(owner, "get_approval", { approvalId: up.approvalId })).approval;
+    assert.deepEqual(detail.request.report.value.addedHosts, ["new.example.test"]);
+    // Other roles cannot call the request tools or read the ticket.
+    for (const who of ["marketer", "staff"]) {
+      const c = await connect(tokens[who]);
+      await fails(c, "request_upgrade", { plugin: "scope-probe", bundle: next }, "auth.forbidden");
+      await fails(c, "get_approval", { approvalId: up.approvalId }, "approval.unknown");
+      const list = await ok(c, "list_approvals", { state: "all" });
+      assert.ok(!JSON.stringify(list).includes("new.example.test"), `${who}: list_approvals`);
+      const lp = await ok(c, "list_plugins", {});
+      assert.ok(!JSON.stringify(lp).includes("old.example.test"), `${who}: list_plugins`);
+      assert.ok(!JSON.stringify(await ok(c, "get_plugin", { plugin: "scope-probe" })).includes("old.example.test"), `${who}: get_plugin`);
     }
   });
 
