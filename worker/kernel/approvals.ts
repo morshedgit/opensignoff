@@ -475,6 +475,18 @@ const PERFORMERS: Record<string, Performer> = {
     const limit = gatewayTimeoutMs(env);
     try {
       const res = await gatewayFetch(env, a.plugin, manifest.http ?? null, stored as GatewayRequest, stored, limit);
+      // A 4xx or 5xx answer is a failed send (issue #52, owner decision
+      // 2026-12-04): the request reached the partner and was not accepted.
+      // The reason is kernel text with the host and the status code only. The
+      // partner's answer (status, headers, body as untrusted text) stays in
+      // the result as quoted data, never in the reason. A 3xx is not a
+      // failure: the gateway does not follow redirects (redirect: "manual"),
+      // so a 3xx is returned as the partner's answer and counted as sent.
+      if (res.status >= 400) {
+        const host = (() => { try { return new URL(stored.url).host; } catch { return "the other service"; } })();
+        const reason = `${host} answered ${res.status}. The request reached it but was not accepted; check there before asking again.`;
+        return { ok: false, error: reason, reason, ...res };
+      }
       return { ok: true, ...res };
     } catch (err) {
       // The gateway timeout (30 s) bounds an approved send too. The request
@@ -517,15 +529,23 @@ async function failureNoticeSentRecently(env: KernelEnv, plugin: string): Promis
   }
 }
 
-// An in-app notification (core.notify) to the person who approved and to
-// every active Owner. Kernel text only: the plugin name (validated), the
+// An in-app notification (core.notify) to the person who approved, every
+// active Owner, the workspace user who ran the plugin action that queued the
+// send (runBy) and the requester of a sign-off (requestedBy), each once and
+// only while active. Kernel text only: the plugin name (validated), the
 // ticket id, the scope and the kernel-written reason. Never the error detail,
 // upstream text or a secret. A failure here never undoes the decision.
 async function notifyFailure(env: KernelEnv, a: Approval, by: { userId: string }, reason: string): Promise<void> {
   try {
     const owners = (await listUsers(env, { roles: ["owner"] })).filter((u) => u.active).map((u) => u.id);
     const approver = await getUser(env, by.userId);
-    const to = [...new Set([...(approver && approver.active ? [approver.id] : []), ...owners])];
+    const involved: string[] = [];
+    for (const id of [a.runBy?.userId, a.requestedBy?.userId]) {
+      if (!id) continue;
+      const u = await getUser(env, id);
+      if (u && u.active) involved.push(u.id);
+    }
+    const to = [...new Set([...(approver && approver.active ? [approver.id] : []), ...owners, ...involved])];
     const who = a.plugin === CORE_REQUESTER ? "a sign-off a workspace user asked for" : `plugin ${a.plugin}`;
     await notifyUsers(env, "core", to, {
       title: failureTitle(a.plugin),
