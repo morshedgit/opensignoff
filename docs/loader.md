@@ -72,7 +72,7 @@ Every guard in this table was broken on purpose once, and the named test failed.
 
 Every plugin Dynamic Worker is created with `limits: { cpuMs: 5000, subRequests: 500 }` (`PLUGIN_LIMITS` in `worker/kernel/plugin-limits.ts`), also passed to `getDurableObjectClass`. Per the Dynamic Workers "Custom resource limits" docs, the limits apply per invocation, `cpuMs` is CPU milliseconds (not wall time), `subRequests` counts outbound calls, and a Worker that reaches either throws an exception at once; where limits are given twice the lower applies. Plugins have no network, so every subrequest is a kernel stub call.
 
-These are working assumptions, not owner decisions: a handler is small glue, so 5 s of CPU is generous next to the 5 minute wall limit on stub use (`CALL_LIMIT_MS`, which mostly waits), and 500 stub calls covers a large import loop. Per-plugin overrides would come with contract 0.2.
+These are working assumptions, not owner decisions: a handler is small glue, so 5 s of CPU is generous next to the 5 minute wall limit on stub use (`CALL_LIMIT_MS`, which mostly waits), and 500 stub calls covers a large import loop. Per-plugin overrides would come with a later minor version of the contract.
 
 Local workerd does not enforce them: with `cpuMs: 200` a 600 ms busy loop completed, and with `subRequests: 20` a plugin made 120 stub calls. `scripts/plugin-limits.test.ts` therefore probes and skips those two checks with that reason; if a future workerd enforces, they start asserting that the call fails. Enforcement on Cloudflare is a post-deploy check (`docs/deploy.md` section 6).
 

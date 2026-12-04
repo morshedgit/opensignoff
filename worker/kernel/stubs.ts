@@ -64,6 +64,7 @@ export const STUB_CLASSES: Record<string, string> = {
   APPROVALS: "ApprovalsStub",
   NOTIFY: "NotifyStub",
   HTTP: "HttpStub",
+  PAGES: "PagesStub",
 };
 
 export function allow(props: StubProps, binding: string, method: string): void {
@@ -282,5 +283,30 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       // Issue #52: read only, as for notify.contact above.
       runBy: this.ctx.props.actor ?? null,
     });
+  }
+}
+
+// Contract 0.2 adds the PAGES binding (pages.manage, pages.publish). The pages
+// store, the publish ticket and the sanitizer are issue #76; until then every
+// method is granted as the contract says but refuses with this message, so a
+// plugin gets a clear error, never a ticket or a silent success.
+export const PAGES_NOT_BUILT = "is not available yet: this kernel accepts contract 0.2 but does not serve public pages until issue #76";
+
+export class PagesStub extends WorkerEntrypoint<KernelEnv, StubProps> {
+  private async refuse(method: string): Promise<never> {
+    await admit(this.env, this.ctx.props, "PAGES", method);
+    throw new Error(`PAGES.${method} ${PAGES_NOT_BUILT}`);
+  }
+  check(_input: unknown) {
+    return this.refuse("check");
+  }
+  list() {
+    return this.refuse("list");
+  }
+  unpublish(_path: unknown) {
+    return this.refuse("unpublish");
+  }
+  requestPublish(_input: unknown) {
+    return this.refuse("requestPublish");
   }
 }

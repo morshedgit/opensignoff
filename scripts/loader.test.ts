@@ -293,10 +293,20 @@ describe("only the stubs the granted scopes allow", () => {
     assert.deepEqual(await act(b, "envKeys"), []);
   });
 
+  test("contract 0.2: a bundle with a public form installs, and forms.collect adds no stub", async () => {
+    const name = uniqueName();
+    const files = bundle({ name, contractVersion: "0.2", scopes: ["forms.collect", "crm.contacts.read"] });
+    const manifest = JSON.parse(files["manifest.json"]);
+    manifest.public = { forms: [{ id: "signup", title: "Sign up", submitLabel: "Send", fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }] }] };
+    files["manifest.json"] = JSON.stringify(manifest);
+    await install(files);
+    assert.deepEqual(await act(name, "envKeys"), ["CRM"]);
+  });
+
   test("every method of every scope in scopes.json is implemented by its kernel stub", async () => {
     const name = uniqueName();
     const all = SCOPES.map((sc) => sc.name);
-    await install(bundle({ name, scopes: all, http: { allowedHosts: ["api.partner.test"] } }));
+    await install(bundle({ name, contractVersion: "0.2", scopes: all, http: { allowedHosts: ["api.partner.test"] } }));
     const env = await act(name, "envKeys");
     const bindings = [...new Set(SCOPES.map((sc) => sc.binding).filter((b): b is string => b !== null))].sort();
     assert.deepEqual(env, bindings);
@@ -522,6 +532,13 @@ const GATED: Record<string, Gated> = {
   },
 };
 
+// Gated scopes of contract 0.2 whose kernel stub is still a placeholder that
+// refuses every call (worker/kernel/stubs.ts, PagesStub). Issue #76 builds the
+// pages store and the publish ticket, and moves pages.publish into GATED.
+const GATED_NOT_BUILT: Record<string, { binding: string; method: string; issue: string }> = {
+  "pages.publish": { binding: "PAGES", method: "requestPublish", issue: "#76" },
+};
+
 // A contact the plugin itself creates (it needs crm.contacts.write).
 async function contactFor(name: string): Promise<string> {
   const r = await callStub(name, "CRM", "upsertContact", [{ phone: "5550007777", name: "Gate Contact" }]);
@@ -533,8 +550,19 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
   test("the gated-scope table covers exactly the scopes with requiresApproval in scopes.json", () => {
     const gated = SCOPES.filter((s) => s.requiresApproval).map((s) => s.name).sort();
     assert.ok(gated.length > 0);
-    assert.deepEqual(Object.keys(GATED).sort(), gated);
+    assert.deepEqual([...Object.keys(GATED), ...Object.keys(GATED_NOT_BUILT)].sort(), gated);
   });
+
+  for (const [scope, g] of Object.entries(GATED_NOT_BUILT)) {
+    test(`${scope}: until issue ${g.issue}, the placeholder stub refuses and creates no ticket`, async () => {
+      const name = uniqueName("gate");
+      await install(bundle({ name, contractVersion: "0.2", scopes: [scope] }));
+      const r = await callStub(name, g.binding, g.method, [{ path: "/holidays", title: "Holidays", html: "<p>Hi</p>" }]);
+      assert.equal(r.ok, false, JSON.stringify(r));
+      assert.match(r.error, /is not available yet/);
+      assert.deepEqual(await approvalsOf(name), []);
+    });
+  }
 
   for (const [scope, g] of Object.entries(GATED)) {
     test(`${scope}: pending until approved, rejected does nothing, approved performs once`, async () => {

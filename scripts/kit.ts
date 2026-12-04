@@ -42,6 +42,8 @@ export default {
 
 export type BundleOpts = {
   name: string;
+  // Default "0.1"; a bundle that uses a 0.2 scope or field must say "0.2".
+  contractVersion?: "0.1" | "0.2";
   version?: string;
   scopes?: string[];
   http?: unknown;
@@ -53,7 +55,7 @@ export type BundleOpts = {
 
 export function bundle(o: BundleOpts): Bundle {
   const manifest: Record<string, unknown> = {
-    contractVersion: "0.1",
+    contractVersion: o.contractVersion ?? "0.1",
     name: o.name,
     displayName: `Test ${o.name}`,
     version: o.version ?? "1.0.0",
@@ -66,7 +68,7 @@ export function bundle(o: BundleOpts): Bundle {
   if (o.events) manifest.events = o.events;
   const files: Bundle = {
     "manifest.json": JSON.stringify(manifest, null, 2),
-    "ui.json": JSON.stringify({ contractVersion: "0.1", pages: [] }),
+    "ui.json": JSON.stringify({ contractVersion: o.contractVersion ?? "0.1", pages: [] }),
     "worker.ts": o.worker ?? probeWorker(),
   };
   (o.migrations ?? ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);"]).forEach((sql, i) => {
