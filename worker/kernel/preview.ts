@@ -26,7 +26,7 @@ import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
 import { prepareRequest } from "./gateway.ts";
 import { normalizeEmail } from "./identity.ts";
-import { allow, type StubProps } from "./stubs.ts";
+import { allow, PAGES_NOT_BUILT, type StubProps } from "./stubs.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
 export const PREVIEW_TTL_MS = 60 * 60 * 1000;
@@ -45,6 +45,7 @@ export const PREVIEW_STUB_CLASSES: Record<string, string> = {
   APPROVALS: "PreviewApprovalsStub",
   NOTIFY: "PreviewNotifyStub",
   HTTP: "PreviewHttpStub",
+  PAGES: "PreviewPagesStub",
 };
 
 // Recorded with every APPROVALS.request in a preview.
@@ -320,5 +321,25 @@ export class PreviewHttpStub extends PreviewStub {
     allow(this.ctx.props, "HTTP", "send");
     const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
     return this.op("HTTP", "send", [{ ...prepared, purpose: request?.purpose }]);
+  }
+}
+
+// Contract 0.2: the placeholder for PAGES in a preview, as in stubs.ts.
+export class PreviewPagesStub extends PreviewStub {
+  private refuse(method: string): Promise<never> {
+    allow(this.ctx.props, "PAGES", method);
+    return Promise.reject(new Error(`PAGES.${method} ${PAGES_NOT_BUILT}`));
+  }
+  check(_input: unknown) {
+    return this.refuse("check");
+  }
+  list() {
+    return this.refuse("list");
+  }
+  unpublish(_path: unknown) {
+    return this.refuse("unpublish");
+  }
+  requestPublish(_input: unknown) {
+    return this.refuse("requestPublish");
   }
 }

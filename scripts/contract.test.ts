@@ -12,6 +12,7 @@ import {
   bindingsFor,
   cronProblem,
   effectiveScopes,
+  pagePathProblem,
   SCOPES,
   validateBundle,
   validateUpgrade,
@@ -165,7 +166,12 @@ describe("manifest.json schema", () => {
 });
 
 describe("manifest.json cross-field rules", () => {
-  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"))), "manifest.contract-version", { path: "/contractVersion" }));
+  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.3"), (p.ui.contractVersion = "0.3"))), "manifest.contract-version", { path: "/contractVersion" }));
+  test("the kernel accepts contract 0.2 and still accepts 0.1", () => {
+    assert.equal(JSON.parse(example()["manifest.json"]).contractVersion, "0.1", "salon-walkin stays a 0.1 bundle");
+    assert.deepEqual(validateBundle(example()).errors, []);
+    assert.deepEqual(validateBundle(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2")))).errors, []);
+  });
   test("emits events without events.emit", () =>
     expectOnly(mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "events.emit"))), "manifest.scope-missing", { path: "/events/emits" }));
   test("subscribes without events.subscribe", () =>
@@ -257,6 +263,193 @@ describe("manifest.json cross-field rules", () => {
     expectOnly(mutate((p) => (p.manifest.crons = [{ name: "digest", schedule: "0 0 9 * * 1", description: "Daily digest" }])), "manifest.cron-schedule"));
   test("workflow calls an unknown action", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[1] = { call: "sendPostcard" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
   test("workflow calls a query action", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[1] = { call: "listVisits" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
+});
+
+// ---------------------------------------------------------------------------
+// Contract 0.2: public.forms and the pages scopes (issue #74, docs/public.md
+// section 9)
+// ---------------------------------------------------------------------------
+
+// The form from docs/public.md section 9, under salon-walkin's name.
+const signupForm = () => ({
+  id: "signup",
+  title: "Holiday offer sign-up",
+  submitLabel: "Send",
+  fields: [
+    { name: "name", type: "text", label: "Your name", required: true, maxLength: 100, contactField: "name" },
+    { name: "email", type: "email", label: "Email", required: true, contactField: "email" },
+    { name: "phone", type: "tel", label: "Phone", contactField: "phone" },
+    { name: "shade", type: "select", label: "Favourite shade", options: ["red", "nude", "pink"] },
+  ],
+  tags: ["holiday-2026"],
+  consent: { purpose: "marketing", text: "Send me holiday offers by email." },
+  event: "salon-walkin.signup_submitted",
+  thanksPath: "/holidays-thanks",
+});
+
+// salon-walkin as a 0.2 bundle with forms.collect, the form's event listed
+// in events.emits, and the given forms.
+function withForms(forms: any[], change: (p: Parts) => void = () => {}): Bundle {
+  return mutate((p) => {
+    p.manifest.contractVersion = "0.2";
+    p.ui.contractVersion = "0.2";
+    p.manifest.scopes.push("forms.collect");
+    p.manifest.events.emits.push({ type: "salon-walkin.signup_submitted", description: "A visitor sent the holiday sign-up form." });
+    p.manifest.public = { forms };
+    change(p);
+  });
+}
+// The section 9 form plus one change, expected to fail for exactly `code`.
+const expectForm = (change: (f: any) => void, code: string, path: string) => {
+  const f: any = signupForm();
+  change(f);
+  expectOnly(withForms([f]), code, { path });
+};
+
+describe("contract 0.2: public.forms", () => {
+  test("the form from docs/public.md section 9 is valid", () => assert.deepEqual(validateBundle(withForms([signupForm()])).errors, []));
+
+  test("the two forms of the first-party pages plugin (docs/public.md section 9a) are valid", () => {
+    const contact = {
+      id: "contact",
+      title: "Contact us",
+      submitLabel: "Send",
+      fields: [
+        { name: "name", type: "text", label: "Your name", required: true, contactField: "name" },
+        { name: "email", type: "email", label: "Email", required: true, contactField: "email" },
+        { name: "phone", type: "tel", label: "Phone", contactField: "phone" },
+        { name: "message", type: "textarea", label: "Message", required: true, maxLength: 2000 },
+      ],
+    };
+    const newsletter = {
+      id: "newsletter",
+      title: "Newsletter",
+      submitLabel: "Subscribe",
+      fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }],
+      consent: { purpose: "marketing", text: "Send me the newsletter by email." },
+    };
+    assert.deepEqual(validateBundle(withForms([contact, newsletter])).errors, []);
+  });
+
+  test("a form mapped to the contact by phone only is valid", () =>
+    assert.deepEqual(validateBundle(withForms([{ id: "callback", title: "Call me back", submitLabel: "Send", fields: [{ name: "phone", type: "tel", label: "Phone", required: true, contactField: "phone" }] }])).errors, []));
+
+  test("public.forms without forms.collect", () =>
+    expectOnly(withForms([signupForm()], (p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "forms.collect"))), "manifest.scope-missing", { path: "/public/forms" }));
+  test("a form's event still needs events.emit, although the kernel emits it", () =>
+    expectOnly(withForms([signupForm()], (p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "events.emit"))), "manifest.scope-missing", { path: "/events/emits" }));
+  test("public without forms", () => expectOnly(withForms([signupForm()], (p) => (p.manifest.public = {})), "schema.required", { path: "/public" }));
+  test("an empty form list", () => expectOnly(withForms([]), "schema.minItems", { path: "/public/forms" }));
+  test("a property public does not have", () => expectOnly(withForms([signupForm()], (p) => (p.manifest.public.pages = [])), "schema.additionalProperties", { path: "/public/pages" }));
+
+  test("form id twice", () => expectOnly(withForms([signupForm(), signupForm()]), "manifest.duplicate-name", { path: "/public/forms/1/id" }));
+  test("form id not lowercase", () => expectForm((f) => (f.id = "SignUp"), "schema.pattern", "/public/forms/0/id"));
+  test("form id longer than 40 characters", () => expectForm((f) => (f.id = `s${"x".repeat(40)}`), "schema.pattern", "/public/forms/0/id"));
+  test("form without a submit label", () => expectForm((f) => delete f.submitLabel, "schema.required", "/public/forms/0"));
+
+  test("field name twice", () => expectForm((f) => f.fields.push({ name: "shade", type: "text", label: "Shade again" }), "manifest.duplicate-name", "/public/forms/0/fields/4/name"));
+  test("field name starting with utm_ (the kernel's attribution fields)", () =>
+    expectForm((f) => f.fields.push({ name: "utm_source", type: "text", label: "Source" }), "manifest.form-field-name", "/public/forms/0/fields/4/name"));
+  test("field name starting with _os_ (the kernel's token, honeypot and consent fields)", () =>
+    expectForm((f) => f.fields.push({ name: "_os_hp", type: "text", label: "Trap" }), "schema.pattern", "/public/forms/0/fields/4/name"));
+  test("more than 20 fields", () =>
+    expectForm((f) => {
+      for (let i = f.fields.length; i < 21; i++) f.fields.push({ name: `extra${i}`, type: "checkbox", label: `Extra ${i}`, maxLength: 1 });
+    }, "schema.maxItems", "/public/forms/0/fields"));
+  test("field type outside the list", () => expectForm((f) => (f.fields[3].type = "date"), "schema.enum", "/public/forms/0/fields/3/type"));
+  test("field with a pattern (contract section 9: no pattern)", () => expectForm((f) => (f.fields[0].pattern = "^(a+)+$"), "schema.additionalProperties", "/public/forms/0/fields/0/pattern"));
+  test("maxLength over 5000", () => expectForm((f) => (f.fields[0].maxLength = 5001), "schema.maximum", "/public/forms/0/fields/0/maxLength"));
+  test("maxLength values that add up to more than 6000 characters", () =>
+    expectForm((f) => f.fields.push({ name: "story", type: "textarea", label: "Story", maxLength: 5000 }, { name: "more", type: "textarea", label: "More", maxLength: 500 }), "manifest.form-length", "/public/forms/0/fields"));
+  test("fields without maxLength count 200 each toward the 6000", () =>
+    expectForm((f) => {
+      f.fields = [f.fields[1]];
+      f.fields.push({ name: "story", type: "textarea", label: "Story", maxLength: 5000 }, { name: "a", type: "text", label: "A" }, { name: "b", type: "text", label: "B" }, { name: "c", type: "text", label: "C" }, { name: "d", type: "text", label: "D" }, { name: "e", type: "text", label: "E" });
+    }, "manifest.form-length", "/public/forms/0/fields"));
+  test("a form at exactly 6000 characters is valid", () => {
+    const f = signupForm();
+    f.fields = [
+      { name: "email", type: "email", label: "Email", required: true, contactField: "email", maxLength: 1000 },
+      { name: "story", type: "textarea", label: "Story", maxLength: 5000 },
+    ] as any;
+    assert.deepEqual(validateBundle(withForms([f])).errors, []);
+  });
+
+  test("contactField that is not name, email or phone", () => expectForm((f) => (f.fields[3].contactField = "notes"), "schema.enum", "/public/forms/0/fields/3/contactField"));
+  test("contactField used twice", () => expectForm((f) => (f.fields[3].contactField = "email"), "manifest.form-contact-field", "/public/forms/0/fields/3/contactField"));
+  test("no field mapped to the contact's email or phone", () =>
+    expectForm((f) => {
+      delete f.fields[1].contactField;
+      delete f.fields[2].contactField;
+    }, "manifest.form-contact-field", "/public/forms/0/fields"));
+  test("a form mapped only to the contact's name", () => expectForm((f) => (f.fields = [f.fields[0]]), "manifest.form-contact-field", "/public/forms/0/fields"));
+
+  test("options on a field that is not a select", () => expectForm((f) => (f.fields[0].options = ["a"]), "manifest.form-options", "/public/forms/0/fields/0/options"));
+  test("select field without options", () => expectForm((f) => delete f.fields[3].options, "manifest.form-options", "/public/forms/0/fields/3"));
+
+  test("consent with a purpose other than marketing", () => expectForm((f) => (f.consent.purpose = "sales"), "schema.enum", "/public/forms/0/consent/purpose"));
+  test("consent without text", () => expectForm((f) => delete f.consent.text, "schema.required", "/public/forms/0/consent"));
+
+  test("event without the plugin-name prefix", () => expectForm((f) => (f.event = "other-plugin.signup"), "manifest.event-prefix", "/public/forms/0/event"));
+  test("event not listed in events.emits", () => expectForm((f) => (f.event = "salon-walkin.unlisted"), "manifest.form-event", "/public/forms/0/event"));
+  test("a form without an event or a thank-you page is valid", () =>
+    assert.deepEqual(validateBundle(withForms([{ ...signupForm(), event: undefined, thanksPath: undefined }])).errors, []));
+
+  const badPaths: [string, RegExp][] = [
+    ["holidays-thanks", /starts with \//],
+    ["/", /cannot be \/ itself/],
+    ["/Holidays", /lowercase/],
+    ["/holidays_thanks", /lowercase/],
+    ["/_os/f/signup", /lowercase/],
+    ["/holidays thanks", /lowercase/],
+    ["/holidays//thanks", /no \/\//],
+    ["/holidays/", /does not end with \//],
+  ];
+  for (const [path, why] of badPaths) {
+    test(`thanksPath ${JSON.stringify(path)}`, () => {
+      expectForm((f) => (f.thanksPath = path), "manifest.form-path", "/public/forms/0/thanksPath");
+      assert.match(pagePathProblem(path)!, why);
+    });
+  }
+  test("thanksPath longer than 100 characters", () => expectForm((f) => (f.thanksPath = `/${"a".repeat(100)}`), "schema.maxLength", "/public/forms/0/thanksPath"));
+  test("page paths the rules allow", () => {
+    for (const path of ["/holidays-thanks", "/a", "/offers/2026/winter", `/${"a".repeat(99)}`]) assert.equal(pagePathProblem(path), null, path);
+    assert.match(pagePathProblem(`/${"a".repeat(100)}`)!, /at most 100/);
+  });
+
+});
+
+describe("contract 0.2: the pages and forms scopes", () => {
+  const scope = (name: string) => SCOPES.find((s) => s.name === name)!;
+  test("pages.publish is gated, requestPublish is its only method, and it includes pages.manage", () => {
+    assert.equal(scope("pages.publish").requiresApproval, true);
+    assert.equal(scope("pages.publish").effect, "publish");
+    assert.deepEqual(scope("pages.publish").methods, ["requestPublish"]);
+    assert.deepEqual(scope("pages.publish").implies, ["pages.manage"]);
+    assert.deepEqual(bindingsFor(["pages.publish"]), { PAGES: ["check", "list", "requestPublish", "unpublish"] });
+  });
+  test("pages.manage is not gated and cannot publish", () => {
+    assert.equal(scope("pages.manage").requiresApproval, false);
+    assert.deepEqual(bindingsFor(["pages.manage"]), { PAGES: ["check", "list", "unpublish"] });
+  });
+  test("forms.collect is not gated and adds no stub", () => {
+    assert.equal(scope("forms.collect").requiresApproval, false);
+    assert.deepEqual(bindingsFor(["forms.collect"]), {});
+  });
+  test("the scopes validate in a 0.2 manifest", () =>
+    assert.deepEqual(validateBundle(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"), p.manifest.scopes.push("pages.publish", "pages.manage")))).errors, []));
+  test("pages.publish makes ApprovalCard valid", () =>
+    assert.deepEqual(
+      validateBundle(
+        mutate((p) => {
+          p.manifest.contractVersion = "0.2";
+          p.ui.contractVersion = "0.2";
+          p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "notify.contact");
+          p.manifest.scopes.push("pages.publish");
+        }),
+      ).errors,
+      [],
+    ));
 });
 
 describe("ui.json", () => {

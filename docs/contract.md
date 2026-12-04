@@ -17,11 +17,18 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 
 ## 1. Versioning
 
-- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.1`.
+- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.2`. The kernel accepts `0.1` and `0.2` bundles; a `0.1` bundle such as salon-walkin validates unchanged.
 - The major version is the directory: `contract/v0`, later `contract/v1`. A breaking change (a removed or renamed field, scope or method, or a stricter rule that rejects a bundle that used to pass) starts a new major directory. The kernel keeps loading the old major until every installed plugin has moved.
 - A minor version only adds things: new optional fields, new scopes, new components, new stub methods. A kernel that implements `0.N` accepts any `0.M` with `M <= N`, and rejects a newer minor with `manifest.contract-version` so that a plugin never relies on something the kernel does not have.
 - `ui.json` must name the same `contractVersion` as `manifest.json`.
 - The plugin's own `version` (semver) is separate. An upgrade must raise it.
+
+**What 0.2 added** (issue #74, design in docs/public.md section 9; owner decision 2026-12-04: pages and forms ship alone as 0.2, and #12, #14 and #22 move to 0.3). Every addition is optional:
+
+- A manifest field `public.forms`: forms the kernel renders on published pages (section 3).
+- Three scopes: `pages.manage` and `pages.publish` (stub `PAGES`) and `forms.collect` (section 4).
+- Types: `PagesManage`, `PagesPublish`, `PagesStub`, `PublishInput`, `PublishProblem`, `PageCheck`, `PublishedPage`, `PublicForm`, `PublicFormField`.
+- Validator codes `manifest.form-field-name`, `manifest.form-options`, `manifest.form-contact-field`, `manifest.form-length`, `manifest.form-event` and `manifest.form-path`, and `changedForms` in `validateUpgrade` (section 9).
 
 ## 2. The bundle
 
@@ -61,7 +68,7 @@ Full definition: `contract/v0/manifest.schema.json`. The reference example is `p
 
 | Field | Required | Meaning |
 |-------|----------|---------|
-| `contractVersion` | yes | `"0.1"` |
+| `contractVersion` | yes | `"0.1"` or `"0.2"` |
 | `name` | yes | Plugin id: lowercase letters, digits and hyphens, 2 to 40 characters. Every event the plugin emits starts with `<name>.`. It cannot change in an upgrade. |
 | `displayName` | yes | Name shown in the shell |
 | `version` | yes | Semver without build metadata |
@@ -73,8 +80,49 @@ Full definition: `contract/v0/manifest.schema.json`. The reference example is `p
 | `events` | no | `emits`: events the plugin announces, each with a description and an optional `payloadSchema`. `subscribes`: event types delivered to its `events` handlers. |
 | `crons` | no | `{ name, schedule, description }`. `schedule` is a five-field numeric cron expression in UTC. Crons need no scope. |
 | `workflows` | no | Durable follow-up sequences: `steps` is a list of `{ "sleep": "24 hours" }` and `{ "call": "<command action>" }`. Started with `WORKFLOWS.start`. |
+| `public` | no (0.2) | `forms`: forms the kernel renders on the business's public pages. Needs `forms.collect`. See below. |
 
 `workflows` is new surface that neither the issue nor CLAUDE.md names. A plugin cannot define its own Cloudflare Workflow class, because Workflow bindings are fixed in the kernel's `wrangler.jsonc`. So the kernel runs one generic workflow that interprets these steps. Declaring the steps in the manifest makes them visible on the consent screen and in the approval diff. The step types are the minimum demo 1 needs (wait 24 hours, run an action, wait until day 18, run an action). Waiting for an approval is not a step: a step that calls a gated stub gets a ticket, and the kernel sends the message only after sign-off.
+
+### `public.forms` (contract 0.2)
+
+A plugin declares its forms; it never writes form HTML. A published page places one with `<os-form ref="<id>">`, and the kernel renders the fields, the honeypot, the render token and the consent checkbox, checks every post against the declaration and writes the contact, the timeline entry, the consent record and the event itself. No plugin code runs on a public request. The full design is docs/public.md section 7.
+
+```json
+"public": {
+  "forms": [{
+    "id": "signup",
+    "title": "Holiday offer sign-up",
+    "submitLabel": "Send",
+    "fields": [
+      { "name": "name", "type": "text", "label": "Your name", "required": true, "maxLength": 100, "contactField": "name" },
+      { "name": "email", "type": "email", "label": "Email", "required": true, "contactField": "email" },
+      { "name": "phone", "type": "tel", "label": "Phone", "contactField": "phone" },
+      { "name": "shade", "type": "select", "label": "Favourite shade", "options": ["red", "nude", "pink"] }
+    ],
+    "tags": ["holiday-2026"],
+    "consent": { "purpose": "marketing", "text": "Send me holiday offers by email." },
+    "event": "salon-walkin.signup_submitted",
+    "thanksPath": "/holidays-thanks"
+  }]
+}
+```
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `id` | yes | Lowercase letters, digits and hyphens, starting with a letter, at most 40 characters; unique in the manifest. Posts go to `/_os/f/<id>`. |
+| `title`, `submitLabel` | yes | 1 to 80 characters |
+| `fields` | yes | 1 to 20 fields, below |
+| `tags` | no | Up to 20 tags of 1 to 40 characters, added to the contact on every submission |
+| `consent` | no | `{ "purpose": "marketing", "text" }` (text up to 500 characters): an unticked checkbox with exactly this text |
+| `event` | no | Emitted by the kernel on each submission. Starts with `<name>.` and is listed in `events.emits`, so it needs `events.emit` like any emitted event. |
+| `thanksPath` | no | Path of a published page to send the visitor to; the page path rules below |
+
+Each field: `name` (lowercase letters, digits and `_`, starting with a letter, at most 40 characters, unique in the form, not starting with `utm_`; `_os_` cannot start a name either), `type` (`text`, `email`, `tel`, `textarea`, `select`, `checkbox`), `label` (1 to 200 characters), and optionally `required`, `maxLength` (1 to 5000; default 200), `contactField` (`name`, `email` or `phone`, each at most once per form) and `options` (only on, and required on, `select`: 1 to 50 distinct strings of up to 80 characters). There is no `pattern` (section 9). A form needs a field mapped to `email` or `phone`, so every submission reaches one contact. The `maxLength` values of a form, 200 for each field without one, add up to at most 6000, so one submission's timeline entry fits its 16 KiB limit.
+
+**Page paths** (`thanksPath` here, and the `path` a plugin publishes at): lowercase letters, digits, `-` and `/`; starting with `/`; at most 100 characters; no `//`; no trailing `/`; not `/` itself. `_` is not allowed, so nothing can sit under the kernel's `/_os/`. `pagePathProblem` in `validate.ts` is the one implementation.
+
+**Pages are not files in the bundle.** Page HTML is runtime data: the plugin keeps drafts in its own SQLite and passes HTML to `PAGES.requestPublish`. A bundle that ships `.html` files is still refused with `bundle.unknown-file`.
 
 ## 4. Scopes
 
@@ -82,7 +130,7 @@ A plugin declares scopes. The kernel gives it exactly the stubs those scopes gra
 
 **Approval.** Any scope whose effect is to send, spend, publish or install has `requiresApproval: true` in `scopes.json`. Its methods do not do the thing. They return an `ApprovalTicket`. The kernel stores the exact request, shows the approver the real content (not a summary, risk 3), and performs the request only after sign-off. The flag belongs to the scope, not the plugin: `manifest.json` only lists scope names, and the schema rejects any attempt to attach settings to them. A test enforces that every send, spend, publish or install scope requires approval and that no scope implies a gated one.
 
-v0.1 has no publish, spend or install scopes yet. Installing a plugin is a kernel action that always goes through the approval queue; it is never a plugin scope. Paying through an outside API counts as `http.write`, which is gated. When later modules add scopes such as publishing a page or spending on ads, they must set `requiresApproval: true`, and the test above fails if they do not.
+Contract 0.2 adds the first publish scope, `pages.publish`. There are no spend or install scopes yet. Installing a plugin is a kernel action that always goes through the approval queue; it is never a plugin scope. Paying through an outside API counts as `http.write`, which is gated. When later modules add scopes such as spending on ads, they must set `requiresApproval: true`, and the test above fails if they do not.
 
 | Scope | Stub (`ctx.env`) | Methods | Approval | Consent text |
 |-------|------------------|---------|----------|--------------|
@@ -100,8 +148,11 @@ v0.1 has no publish, spend or install scopes yet. Installing a plugin is a kerne
 | `notify.contact` | `NOTIFY` | `contact` | **yes** | Prepare emails or text messages to your contacts. Nothing is sent until you approve it in your approval queue. |
 | `http.read` | `HTTP` | `get` | no | Fetch information from the websites listed below, using keys you connect. It can include details in its requests to those websites, so only allow websites you trust. It cannot reach any other website. |
 | `http.write` | `HTTP` | `send` | **yes** | Prepare changes on the websites listed below, such as posting, booking or paying, using keys you connect. Nothing is sent until you approve it in your approval queue. |
+| `pages.manage` (0.2) | `PAGES` | `check`, `list`, `unpublish` | no | Check draft web pages, list the pages it has published on your website, and take its own pages down at once. It cannot publish anything with this permission. |
+| `pages.publish` (0.2) | `PAGES` | `requestPublish` (and the `pages.manage` methods) | **yes** | Prepare web pages to be shown to the public on your website. Nothing is published until you approve it in your approval queue, where you see the page itself. Includes checking, listing and taking down its own pages. |
+| `forms.collect` (0.2) | none | (the kernel serves the forms listed below) | no | Collect the details listed below from visitors through forms on your published pages. Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval. |
 
-For the two http scopes, the consent screen lists `http.allowedHosts` and the `credentials` descriptions under the text.
+For the two http scopes, the consent screen lists `http.allowedHosts` and the `credentials` descriptions under the text. For `forms.collect` it lists every declared form with its fields, the contact fields they fill, its consent text and its event.
 
 Notes on specific scopes:
 
@@ -113,6 +164,9 @@ Notes on specific scopes:
 - `approvals.request` lets a plugin ask for sign-off on anything (demo 2: approval on designs). It does not need its own approval because it only adds to the queue. In 0.1 the approver must be a workspace user (`{ userId }`). Asking a contact outside the workspace would mean sending them plugin-written text with no sign-off, so it is left for a later minor version, behind an approval. For demo 2 this means the person who approves the designs needs a workspace login. Every plugin is told about decisions on the tickets it caused through its `approvalDecided` handler, and that needs no scope.
 - `notify.team` is not gated. It only reaches the owner and staff inside opensignoff, and section 1 of CLAUDE.md is about what leaves the business (publishing, sending to customers, spending, installing). If the owner sees it differently, `notify.team` can be gated by flipping its flag in `scopes.json`.
 - `http.read` is not gated, but requests can still carry data out (in a query string, for example). That is why its consent text says so and why the allowlist is required.
+- `pages.publish` holds only `requestPublish`, because the per-scope tests read `scopes.json` and a gated scope's methods all return a ticket. It implies `pages.manage`, so the consent screen shows one line; a gated scope implying an ungated one keeps the rule that no scope implies a gated one. `check(input)` returns the problems, or the serialized page and a preview id, without a ticket. `requestPublish(input)` returns an `ApprovalTicket`; the page goes live only after sign-off (docs/public.md section 6). `list()` and `unpublish(path)` see only the plugin's own pages; unpublishing is immediate, with no sign-off. The consent texts promise only what the kernel itself enforces.
+- `forms.collect` has no stub: the kernel serves the declared forms. A submission creates or fills in a contact with no sign-off (owner answer 5 in docs/public.md); anything sent to that person still waits for one.
+- **Kernel status.** The kernel accepts the three scopes from contract 0.2 on, but the `PAGES` stub is a placeholder until issue #76 builds the pages store and the publish ticket: every `PAGES` method refuses with "is not available yet". The public form endpoint is issue #78.
 - There is no scope for the plugin's own database. Each plugin has its own facet SQLite (spike point 3), which is reached through `ctx.sql`.
 
 ### Network: `globalOutbound` and the gateway
@@ -133,7 +187,7 @@ Full definition: `contract/v0/ui.schema.json`. A plugin ships no HTML, CSS or cl
 | `StatCard` | `source`: a query action returning one object; `field` | |
 | `ApprovalCard` | The approvals this plugin caused, filtered by `status` | Approvers decide in the shell's approval view, which shows the full request |
 
-`ApprovalCard` needs a scope that creates approvals (`approvals.request`, `notify.contact` or `http.write`).
+`ApprovalCard` needs a scope that creates approvals (`approvals.request`, `notify.contact`, `http.write` or `pages.publish`).
 
 Risk 4 (rich editors that do not fit a declarative UI) is still open. v0 does not add a trusted tier.
 
@@ -184,7 +238,7 @@ Text that a person or an outside system wrote is data, never instructions (risk 
 
 ## 9. Validator
 
-`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations` and `needsConsent`, which the update consent screen shows. Any new scope, host, credential or subscribed event needs the owner's consent again. Credentials are compared by name and host set: an existing credential that will now be sent to a host it was not sent to before is listed in `changedCredentials` and needs consent, even when that host was already allowed. Narrowing a credential to fewer hosts does not.
+`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `changedForms` and `needsConsent`, which the update consent screen shows. Any new scope, host, credential, subscribed event or changed form needs the owner's consent again. `changedForms` lists the ids of public forms that are new or whose declaration changed in any way (a field, a contact mapping, the consent text, the event; key order does not count). A removed form needs no consent; which live pages it breaks (`affectedPages` in docs/public.md section 9) needs the pages store, so the kernel works it out, not the validator. Credentials are compared by name and host set: an existing credential that will now be sent to a host it was not sent to before is listed in `changedCredentials` and needs consent, even when that host was already allowed. Narrowing a credential to fewer hosts does not.
 
 The validator has no dependencies and uses no Node or Workers APIs beyond `TextEncoder`, so the kernel can run it in workerd and the tests run it in Node.
 
@@ -206,14 +260,20 @@ The validator has no dependencies and uses no Node or Workers APIs beyond `TextE
 | `schema.<keyword>` | JSON Schema failures, for example `schema.required`, `schema.enum`, `schema.additionalProperties` |
 | `schema.depth` | A JSON file nests deeper than 64 levels |
 | `manifest.contract-version` | `contractVersion` is not newer than the kernel |
-| `manifest.scope-missing` | `events.emits` needs `events.emit`, `events.subscribes` needs `events.subscribe`, `workflows` needs `workflows.run`, a core event needs its read scope |
+| `manifest.scope-missing` | `events.emits` needs `events.emit`, `events.subscribes` needs `events.subscribe`, `workflows` needs `workflows.run`, a core event needs its read scope, `public.forms` needs `forms.collect` |
 | `manifest.event-unknown` | A subscribed event under a core area is a known core event |
 | `manifest.name-reserved` | `name` is not a core area such as `crm` |
 | `manifest.http-hosts-required` | An http scope needs `http.allowedHosts` |
 | `manifest.http-without-scope` | `http` needs an http scope |
 | `manifest.credential-host` | Credential hosts are in `allowedHosts` |
-| `manifest.event-prefix` | Emitted events start with `<name>.` |
-| `manifest.duplicate-name` | Action, cron, workflow and event names are unique |
+| `manifest.event-prefix` | Emitted events, and a form's `event`, start with `<name>.` |
+| `manifest.duplicate-name` | Action, cron, workflow and event names are unique; form ids, and field names within a form |
+| `manifest.form-field-name` | A form field name does not start with `utm_` (0.2) |
+| `manifest.form-options` | A `select` form field has `options`; other fields do not (0.2) |
+| `manifest.form-contact-field` | Each `contactField` at most once per form, and one field maps to `email` or `phone` (0.2) |
+| `manifest.form-length` | A form's `maxLength` values, 200 for each field without one, add up to at most 6000 (0.2) |
+| `manifest.form-event` | A form's `event` is listed in `events.emits` (0.2) |
+| `manifest.form-path` | `thanksPath` follows the page path rules (0.2) |
 | `manifest.plugin-schema` | `inputSchema` and `payloadSchema` use the supported subset without `$ref`, `$defs` or `pattern`, at most 64 levels deep; `inputSchema` is a closed object |
 | `manifest.cron-schedule` | Five numeric fields within range |
 | `manifest.workflow-call` | A `call` step names a command action |

@@ -25,6 +25,22 @@ asker.APPROVALS.request({ title: "Designs", items: [], approver: { userId: "u1" 
 // @ts-expect-error an outside contact cannot be the approver (that would message them without sign-off)
 asker.APPROVALS.request({ title: "Designs", items: [], approver: { contactId: "c1" } });
 
+// Contract 0.2: PAGES. Without either pages scope there is no PAGES binding.
+declare const noPages: PluginEnv<"crm.contacts.write" | "forms.collect">;
+// @ts-expect-error neither pages.manage nor pages.publish, so no PAGES binding
+noPages.PAGES;
+declare const manager: PluginEnv<"pages.manage">;
+const draft = { path: "/holidays", title: "Holidays", html: "<p>Hi</p>" };
+manager.PAGES.check(draft);
+manager.PAGES.list();
+manager.PAGES.unpublish("/holidays");
+// @ts-expect-error pages.manage cannot publish; requestPublish needs pages.publish
+manager.PAGES.requestPublish(draft);
+declare const publisher: PluginEnv<"pages.publish">;
+// Publishing is gated: a ticket, not a result. pages.publish includes the manage methods.
+export const publishTicket: Promise<ApprovalTicket> = publisher.PAGES.requestPublish(draft);
+publisher.PAGES.unpublish("/holidays");
+
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs
 none.CRM;

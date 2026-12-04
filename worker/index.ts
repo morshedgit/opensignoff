@@ -21,9 +21,9 @@ export { EventWorkflow, PluginWorkflow, TicketWorkflow } from "./kernel/workflow
 import { runCrons } from "./kernel/workflows.ts";
 import { prunePluginLog } from "./kernel/events.ts";
 import { purgeExpired } from "./kernel/identity.ts";
-export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, WorkflowsStub } from "./kernel/stubs.ts";
+export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, PagesStub, WorkflowsStub } from "./kernel/stubs.ts";
 // Issue #7: the stubs a plugin preview gets instead (kernel/preview.ts).
-export { PreviewApprovalsStub, PreviewCrmStub, PreviewEventsStub, PreviewHttpStub, PreviewNotifyStub, PreviewWorkflowsStub } from "./kernel/preview.ts";
+export { PreviewApprovalsStub, PreviewCrmStub, PreviewEventsStub, PreviewHttpStub, PreviewNotifyStub, PreviewPagesStub, PreviewWorkflowsStub } from "./kernel/preview.ts";
 
 export interface Env extends KernelEnv {
   PLUGIN_HOST: DurableObjectNamespace<PluginHost>;

@@ -18,7 +18,8 @@
 // Versions and JSON
 // ---------------------------------------------------------------------------
 
-export type ContractVersion = "0.1";
+// A kernel that implements 0.2 accepts bundles written for 0.1 or 0.2.
+export type ContractVersion = "0.1" | "0.2";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -316,6 +317,85 @@ export interface HttpWrite {
 }
 
 // ---------------------------------------------------------------------------
+// core.pages (contract 0.2): public pages on the business's website
+//
+// A page is a body fragment the plugin writes (HTML from the kernel's
+// allowlist, docs/public.md section 5) plus an optional stylesheet. The
+// kernel refuses anything outside the allowlist with a list of problems and
+// never strips it silently. Publishing is gated: requestPublish returns a
+// ticket and the page goes live only after a person approves the exact page.
+// Forms are not written as HTML: a page places <os-form ref="<id>"> for a
+// form declared under manifest public.forms, and the kernel renders it.
+// ---------------------------------------------------------------------------
+
+export interface PublishInput {
+  // Lowercase letters, digits, - and /; starts with /; not / itself; at most
+  // 100 characters; not under /_os/.
+  readonly path: string;
+  readonly title: string;
+  readonly description?: string;
+  // A body fragment: no <html>, <head> or <body>.
+  readonly html: string;
+  readonly css?: string;
+}
+
+// Why the kernel refused a page, in the manner of the bundle validator: a
+// stable code and a message the AI can act on.
+export interface PublishProblem {
+  readonly code: string;
+  readonly message: string;
+}
+
+export type PageCheck =
+  | { readonly ok: false; readonly problems: PublishProblem[] }
+  // The document the kernel would serve, and a signed-in preview of it.
+  | { readonly ok: true; readonly html: string; readonly previewId: string };
+
+export interface PublishedPage {
+  readonly path: string;
+  readonly title: string;
+  readonly publishedAt: Timestamp;
+}
+
+export interface PagesManage {
+  // Validates and serializes without creating a ticket.
+  check(input: PublishInput): Promise<PageCheck>;
+  // Only this plugin's live pages.
+  list(): Promise<PublishedPage[]>;
+  // Takes one of this plugin's own pages down at once; no sign-off.
+  unpublish(path: string): Promise<void>;
+}
+export interface PagesPublish {
+  // Gated: queued for approval with the exact serialized page, published by
+  // the kernel after sign-off.
+  requestPublish(input: PublishInput): Promise<ApprovalTicket>;
+}
+export type PagesStub = PagesManage & PagesPublish;
+
+// A form declared under manifest public.forms. The kernel renders it, checks
+// each post against it and writes the contact, timeline entry, consent record
+// and event; no plugin code runs on a public request.
+export interface PublicFormField {
+  readonly name: string;
+  readonly type: "text" | "email" | "tel" | "textarea" | "select" | "checkbox";
+  readonly label: string;
+  readonly required?: boolean;
+  readonly maxLength?: number;
+  readonly contactField?: "name" | "email" | "phone";
+  readonly options?: readonly string[];
+}
+export interface PublicForm {
+  readonly id: string;
+  readonly title: string;
+  readonly submitLabel: string;
+  readonly fields: readonly PublicFormField[];
+  readonly tags?: readonly string[];
+  readonly consent?: { readonly purpose: "marketing"; readonly text: string };
+  readonly event?: string;
+  readonly thanksPath?: string;
+}
+
+// ---------------------------------------------------------------------------
 // Scopes to env. scripts/contract.test.ts checks this matches scopes.json.
 // ---------------------------------------------------------------------------
 
@@ -334,6 +414,9 @@ export interface ScopeBindings {
   "notify.contact": { NOTIFY: NotifyContact };
   "http.read": { HTTP: HttpRead };
   "http.write": { HTTP: HttpWrite };
+  "pages.manage": { PAGES: PagesManage };
+  "pages.publish": { PAGES: PagesManage & PagesPublish };
+  "forms.collect": {};
 }
 
 export type ScopeName = keyof ScopeBindings;
