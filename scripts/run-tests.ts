@@ -22,23 +22,30 @@ const PER_FILE_MB = 800;
 const SPARE_MB = 1024;
 const FILES = ["scripts/**/*.test.ts", "plugins/*/tests/**/*.test.ts"];
 
-function concurrency(freeMb: number): number {
-  const set = process.env.TEST_CONCURRENCY;
+// Throws on a bad TEST_CONCURRENCY; the caller prints it and exits 2.
+export function concurrency(freeMb: number, set: string | undefined = process.env.TEST_CONCURRENCY): number {
   if (set !== undefined && set !== "") {
     const n = Number(set);
     if (!Number.isInteger(n) || n < 1) {
-      console.error(`TEST_CONCURRENCY must be a whole number of at least 1, got ${JSON.stringify(set)}`);
-      process.exit(2);
+      throw new Error(`TEST_CONCURRENCY must be a whole number of at least 1, got ${JSON.stringify(set)}`);
     }
     return n;
   }
   return Math.max(1, Math.min(MAX, Math.floor((freeMb - SPARE_MB) / PER_FILE_MB)));
 }
 
-const freeMb = Math.round(freemem() / 1048576);
-const n = concurrency(freeMb);
-const files = process.argv.length > 2 ? process.argv.slice(2) : FILES;
-console.log(`run-tests: ${n} file(s) at a time (${freeMb} MB free${process.env.TEST_CONCURRENCY ? ", set by TEST_CONCURRENCY" : ""})`);
-const r = spawnSync(process.execPath, ["--test", `--test-concurrency=${n}`, ...files], { stdio: "inherit" });
-if (r.error) throw r.error;
-process.exit(r.status ?? 1);
+if (import.meta.main) {
+  const freeMb = Math.round(freemem() / 1048576);
+  let n: number;
+  try {
+    n = concurrency(freeMb);
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(2);
+  }
+  const files = process.argv.length > 2 ? process.argv.slice(2) : FILES;
+  console.log(`run-tests: ${n} file(s) at a time (${freeMb} MB free${process.env.TEST_CONCURRENCY ? ", set by TEST_CONCURRENCY" : ""})`);
+  const r = spawnSync(process.execPath, ["--test", `--test-concurrency=${n}`, ...files], { stdio: "inherit" });
+  if (r.error) throw r.error;
+  process.exit(r.status ?? 1);
+}

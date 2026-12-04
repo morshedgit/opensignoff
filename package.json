@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node scripts/build-shell.ts",
     "typecheck": "tsc -p . && tsc -p tsconfig.shell.json && tsc -p tsconfig.plugin-tests.json",
+    "test:affected": "node scripts/affected-tests.ts",
     "test": "node scripts/build-shell.ts && tsc -p . && tsc -p tsconfig.shell.json && tsc -p tsconfig.plugin-tests.json && node scripts/run-tests.ts",
     "dev": "node scripts/build-shell.ts && wrangler dev",
     "shell:fake": "node scripts/build-shell.ts && node scripts/fixtures/serve-fake-kernel.ts",
