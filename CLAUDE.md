@@ -2,16 +2,17 @@
 
 Open-source, AI-first alternative to GoHighLevel for small businesses. A slim kernel that extends itself: when a business needs something the platform lacks, the owner describes it and the AI builds a sandboxed plugin that looks native. Nothing goes live without a human sign-off. Built on Cloudflare.
 
-**Status (2026-12-04):** every v0.1 build step plus a day of hardening is merged and tested locally (`npm test`: 504 pass on `main` at 77a6be0). Nothing is deployed yet. Next is the first deploy and the two acceptance demos (issue #8). See "Handoff" below.
+**Status (2026-12-04):** every v0.1 build step plus a day of hardening is merged and tested locally (`npm test`: 510 tests, 508 pass, 2 skipped on the #60 branch head, merged unchanged as 879f1d6 on `main`). Nothing is deployed yet. Next is the first deploy and the two acceptance demos (issue #8). See "Handoff" below.
 
 ## Handoff (2026-12-04)
 
 - **Merged 2026-12-02:** platform spike (#1), plugin contract v0 (#2), loader and permissions (#3), kernel (#4), salon-walkin (#5), Astro shell (#6), MCP server (#7), deploy path and contract digest (#17), pre-demo MCP and approval fixes (#27). Design docs: `docs/spike.md`, `contract.md`, `loader.md`, `kernel.md`, `shell.md`, `mcp.md`, `deploy.md`.
 - **Merged 2026-12-03:** shell sign-in, setup and token screens (#29, #33); users disable, session revoke, purge, rehash, login limits (#21, #35, #36, #38); approval follow-ups (#31); plugin log hardening (#25); event guard follow-ups with per-call stubs (#23); a 5-minute plugin call limit (#46, #48); visible failure for approved sends that time out (#50); approval outcomes (#52, PR #57); emoji joiners and hidden text (#18, #55); a flaky test (#54).
+- **Merged 2026-12-04:** MCP `youRanIt` flag and unused import (#52, PR #59); per-plugin limits `cpuMs` 5000 and `subRequests` 500 per call (#15, PR #60; values await the owner's OK; local workerd enforces neither, so #15 stays open until the `docs/deploy.md` section 6 probe passes on deploy).
 - **In flight:** nothing. No open PRs, no worktrees.
-- **Waits on the owner:** the first deploy (split chosen 2026-12-03, section 7): the owner runs `npx wrangler login` and the two secret commands in `docs/deploy.md` section 5 in their own terminal; then the manager runs `d1 create`, `npm run predeploy:check -- --workers-dev` and `npm run deploy -- --workers-dev`. Demo 2 needs a second workspace user, because a requester can never approve their own sign-off.
-- **Next for the manager, after the deploy:** the post-deploy checks in `docs/deploy.md` section 6 (#10), then demos 1 and 2 for real (#8).
-- **Open follow-ups:** #52 (small MCP follow-ups: a `youRanIt` flag, an unused import), #15, #12, #14, #22 (contract 0.2, not started without the owner's word), #44 (design for public pages and forms, five owner questions).
+- **Waits on the owner:** the first deploy (split chosen 2026-12-03, section 7): Wrangler is already logged in (checked 2026-12-04); the owner runs the two secret commands in `docs/deploy.md` section 5 in their own terminal; then the manager runs `d1 create`, `npm run predeploy:check -- --workers-dev` and `npm run deploy -- --workers-dev`. Demo 2 needs a second workspace user, because a requester can never approve their own sign-off.
+- **Next for the manager, after the deploy:** the post-deploy checks in `docs/deploy.md` section 6 (#10, and the limits probe for #15, soon after deploy because the probe plugin cannot be uninstalled), then demos 1 and 2 for real (#8).
+- **Open follow-ups:** #52 item 4 (owner decision on partner 4xx/5xx), #15 (deploy check; fix the section 6 reference to kernel.md), #12, #14, #22 (contract 0.2, not started without the owner's word), #44 (design for public pages and forms, five owner questions).
 - **Not verified anywhere yet:** anything on deployed Cloudflare, real 24-hour and 18-day sleeps, a real SMS or email channel (none is connected), claude.ai connectors, layout in a real browser beyond spot checks.
 
 **Owner:** the maintainer (GitHub: morshedgit). The vision below is the source of truth. Where this file records a critique, it is a risk to design around, not a reason to change the vision.
