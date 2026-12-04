@@ -23,12 +23,18 @@
 // Approve is offered only when `approvalProblems` finds nothing: every part
 // of the payload has a known shape and was shown in full.
 //
+// A page sign-off (issue #93) is listed as a summary: the list carries no
+// page. Its card loads the full ticket (GET /api/approvals/:id) when the
+// approver opens it, again on every render while it is open, and the digest
+// sent with the decision is the one of that full payload. The card itself is
+// in page-signoff.ts.
+//
 // The "Requested by you" tab (issue #52) lists, read only, the sign-offs the
 // signed-in user asked for and the sends their plugin actions queued, with
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { CORE_EVENTS, SCOPES, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { ApprovalPayload, BundleFiles, Decision, KernelClient, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
+import type { AffectedPage, ApprovalPayload, BundleFiles, Decision, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
 import { contractMismatch } from "./contract-check.ts";
@@ -37,6 +43,7 @@ import { formatValue } from "./format.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
+import { pageApproveProblems, pagePublishView, pageShapeProblems, previewPath } from "./page-signoff.ts";
 
 // "pending" and "all" list what the user may decide; "requested" lists what
 // they asked for, read only.
@@ -68,6 +75,10 @@ export class ApprovalInbox {
   // Approvals just decided whose action then failed. Kept until dismissed, so
   // a card that left the Waiting tab does not read as success.
   readonly #failed = new Map<string, { title: string; failure: FailureView }>();
+  // Page sign-offs the approver opened (issue #93), and why loading one
+  // failed on the last render.
+  readonly #open = new Set<string>();
+  #loadFailed = new Map<string, string>();
 
   constructor(opts: InboxOptions) {
     this.#opts = opts;
@@ -80,10 +91,30 @@ export class ApprovalInbox {
     } catch (err) {
       return h("section", { class: "inbox" }, h("h1", {}, "Approvals"), errorBox("Could not load the approval queue.", [errorMessage(err)]));
     }
+    // Opened page sign-offs, loaded in full; the others stay summaries.
+    const listed = new Set(approvals.map((a) => a?.approvalId));
+    for (const id of this.#open) if (!listed.has(id)) this.#open.delete(id);
+    const loadFailed = new Map<string, string>();
+    approvals = await Promise.all(
+      approvals.map(async (a) => {
+        if (a?.payload?.kind !== "page_publish_summary" || !this.#open.has(a.approvalId)) return a;
+        try {
+          const full = await this.#opts.client.getApproval(a.approvalId);
+          if (full?.approvalId === a.approvalId) return full;
+          loadFailed.set(a.approvalId, "The kernel answered with another approval.");
+        } catch (err) {
+          loadFailed.set(a.approvalId, errorMessage(err));
+        }
+        return a;
+      }),
+    );
+    this.#loadFailed = loadFailed;
     this.#contract = contractMismatch(this.#opts.client.kernelContract());
     await Promise.all(
       approvals.map(async (a) => {
         if (typeof a?.approvalId !== "string") return;
+        // A summary was not shown in full: nothing to approve against.
+        if (a.payload?.kind === "page_publish_summary") return void this.#shown.delete(a.approvalId);
         try {
           this.#shown.set(a.approvalId, await payloadDigest(a.payload));
         } catch {
@@ -142,7 +173,9 @@ export class ApprovalInbox {
   #card(a: ShellApproval, readOnly: boolean): VNode {
     const fmt = (s: string) => formatValue(s, "datetime", this.#opts.format);
     const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
-    const hidden = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
+    // Bundles and pages show their hidden characters in their own views.
+    const hidden = ownHiddenRule(a.payload) ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
+    const summary = a.payload?.kind === "page_publish_summary";
     const requester = isObj(a.requestedBy) ? a.requestedBy : null;
     // Who ran the plugin action that queued a gated send (issue #52).
     const runner = isObj(a.runBy) && isStr(a.runBy.userId) ? a.runBy : null;
@@ -172,11 +205,55 @@ export class ApprovalInbox {
       meta,
       direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
-      payloadView(a.payload, direct ? "requester" : "plugin"),
+      summary ? this.#pageSummary(a) : a.payload?.kind === "page_publish" ? this.#pageView(a) : payloadView(a.payload, direct ? "requester" : "plugin"),
       readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
-      a.state === "pending" && !readOnly && problems.length ? errorBox("Approve is not offered because:", problems) : null,
-      a.state === "pending" && !readOnly ? this.#decisionForm(a, problems.length === 0) : null,
+      a.state === "pending" && !readOnly && !summary && problems.length ? errorBox("Approve is not offered because:", problems) : null,
+      a.state === "pending" && !readOnly && !summary ? this.#decisionForm(a, problems.length === 0) : null,
     );
+  }
+
+  // A page sign-off in the list: what the ticket says, and a button that
+  // loads the page, its diff, links, forms and images (issue #93).
+  #pageSummary(a: ShellApproval): VNode {
+    const p = a.payload as Extract<ApprovalPayload, { kind: "page_publish_summary" }>;
+    const failed = this.#loadFailed.get(a.approvalId);
+    return h(
+      "div",
+      { class: "payload page-summary" },
+      h("dl", { class: "meta" }, h("dt", {}, "Public address"), h("dd", {}, h("code", {}, reveal(String(p.url), { newlines: false })))),
+      byPlugin("the page's title", h("p", {}, reveal(String(p.title)))),
+      failed ? errorBox("The page could not be loaded.", [failed]) : null,
+      hOn(
+        "button",
+        { type: "button", class: "primary", id: `open-${a.approvalId}` },
+        { click: () => this.open(a.approvalId) },
+        failed ? "Try again" : a.state === "pending" ? "Open the page to review it" : "Open the page",
+      ),
+      a.state === "pending" ? h("p", { class: "muted" }, "You decide after you have seen the page, its changes, links, forms and images.") : null,
+    );
+  }
+
+  #pageView(a: ShellApproval): VNode {
+    // A payload of the wrong shape is not drawn at all; its problems are.
+    const shape = pageShapeProblems(a.payload as unknown as Record<string, unknown>);
+    return h(
+      "div",
+      {},
+      shape.length ? errorBox("This page sign-off cannot be shown in full.", shape) : pagePublishView(a.approvalId, a.payload as PagePublishPayload, this.#opts.format),
+      hOn("button", { type: "button", id: `close-${a.approvalId}` }, { click: () => this.close(a.approvalId) }, "Close the page"),
+    );
+  }
+
+  // Public so tests can drive them the same way the DOM applier does.
+  open(approvalId: string): void {
+    this.#open.add(approvalId);
+    this.#opts.onChange();
+  }
+
+  close(approvalId: string): void {
+    this.#open.delete(approvalId);
+    this.#shown.delete(approvalId);
+    this.#opts.onChange();
   }
 
   #decisionForm(a: ShellApproval, approvable: boolean): VNode {
@@ -307,6 +384,9 @@ export function headline(a: ShellApproval): string {
         return `Roll back ${who}: restore the code of version ${reveal(String(p.rollback.restoredVersion), { newlines: false })} as version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })} (installed now: ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })})`;
       }
       return `Update ${who} from version ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })} to ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}`;
+    case "page_publish":
+    case "page_publish_summary":
+      return `Publish the public page ${reveal(String(p.path), { newlines: false })}, requested by ${who}`;
     default:
       return `Unknown request from ${who}`;
   }
@@ -334,8 +414,11 @@ export function approvalProblems(a: ShellApproval): string[] {
     else if (r.you) out.push("You asked for this sign-off, so someone else must approve it.");
   }
   out.push(...payloadProblems(a.payload));
-  // Bundles report hidden characters per line in payloadProblems.
-  if (isObj(a.payload) && a.payload.kind !== "plugin_install" && a.payload.kind !== "plugin_upgrade") {
+  // The preview frame shows /api/pages/preview/<this ticket>, and only that.
+  if (isObj(a.payload) && a.payload.kind === "page_publish" && a.payload.preview !== previewPath(String(a.approvalId))) out.push("The page preview address is not the one for this approval.");
+  // Bundles report hidden characters per line in payloadProblems, pages
+  // in theirs (page-signoff.ts, owner ask a23).
+  if (isObj(a.payload) && !ownHiddenRule(a.payload)) {
     const hidden = allStrings(a.payload).flatMap((s) => hiddenChars(s));
     if (hidden.length) out.push(`The plugin's text contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}). They can hide text or reorder what is displayed.`);
   }
@@ -380,13 +463,24 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       const out: string[] = [];
       if (p.kind === "plugin_upgrade" && p.rollback !== undefined && !isRollback(p.rollback)) out.push("The rollback details are incomplete.");
       if (!c.report.ok) out.push("The bundle does not pass the contract validator.");
+      if (p.kind === "plugin_upgrade" && p.affectedPages !== undefined && !isAffectedPages(p.affectedPages)) out.push("The list of live pages this update affects is not in a known shape.");
       const hidden = hiddenLines(p.next);
       if (hidden.length) out.push(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters (marked with ! in the diff).`);
       return out;
     }
+    case "page_publish": {
+      const shape = pageShapeProblems(p as unknown as Record<string, unknown>);
+      return shape.length ? shape : pageApproveProblems(p);
+    }
+    case "page_publish_summary":
+      return ["Open the page to review it before deciding."];
     default:
       return [`Unknown kind of request: ${reveal(String((p as { kind?: unknown }).kind), { newlines: false })}.`];
   }
+}
+
+function isAffectedPages(v: unknown): v is AffectedPage[] {
+  return Array.isArray(v) && v.every((x) => isObj(x) && isStr(x.path) && Array.isArray(x.forms) && x.forms.every(isStr));
 }
 
 function itemProblems(item: unknown): string[] {
@@ -437,6 +531,12 @@ export function hiddenLines(files: BundleFiles): string[] {
   return out;
 }
 
+// Payloads whose views find and show hidden characters themselves.
+function ownHiddenRule(p: unknown): boolean {
+  const kind = isObj(p) ? p.kind : undefined;
+  return kind === "plugin_install" || kind === "plugin_upgrade" || kind === "page_publish" || kind === "page_publish_summary";
+}
+
 // Every string inside a JSON value, keys included.
 function allStrings(v: unknown): string[] {
   if (typeof v === "string") return [v];
@@ -467,7 +567,7 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
     case "plugin_install":
       return bundleView(null, p.next);
     case "plugin_upgrade":
-      return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined);
+      return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, isAffectedPages(p.affectedPages) ? p.affectedPages : []);
     default:
       return errorBox("Unknown approval type. It cannot be shown.", [reveal(String((p as { kind?: unknown })?.kind))]);
   }
@@ -645,7 +745,9 @@ export function consentLines(scopes: readonly string[]): string[] {
   return scopes.filter((s) => !implied.has(s));
 }
 
-export function bundleView(installed: BundleFiles | null, next: BundleFiles, rollback?: RollbackLabel): VNode {
+// `affectedPages`: the live pages that place a form this update removes
+// (from the kernel, issue #76).
+export function bundleView(installed: BundleFiles | null, next: BundleFiles, rollback?: RollbackLabel, affectedPages: readonly AffectedPage[] = []): VNode {
   const c = bundleChanges(installed, next);
   const m = c.manifest;
   const sections: VNode[] = [];
@@ -738,7 +840,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
     );
   }
 
-  sections.push(...formsSections(c, m, installed !== null));
+  sections.push(...formsSections(c, m, installed !== null, affectedPages));
 
   // Workflows: the real steps.
   if (m?.workflows?.length) {
@@ -771,7 +873,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   return h("div", { class: "payload bundle" }, sections);
 }
 
-type FormDecl = { id: string; title?: unknown; submitLabel?: unknown; fields?: unknown; tags?: unknown; consent?: unknown; event?: unknown; thanksPath?: unknown };
+export type FormDecl = { id: string; title?: unknown; submitLabel?: unknown; fields?: unknown; tags?: unknown; consent?: unknown; event?: unknown; thanksPath?: unknown };
 
 function formsOf(m: Manifest | undefined): FormDecl[] {
   const f = (m as { public?: { forms?: unknown } } | undefined)?.public?.forms;
@@ -781,7 +883,7 @@ function formsOf(m: Manifest | undefined): FormDecl[] {
 // Public forms: what visitors are asked for, which contact fields it fills,
 // the consent text and the event. Everything but the ids is plugin text,
 // shown as text in the plugin region (never as HTML).
-function formsSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
+function formsSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean, affectedPages: readonly AffectedPage[]): VNode[] {
   const shown = formsOf(m).filter((f) => c.changedForms.includes(f.id));
   const out: VNode[] = [];
   if (shown.length) {
@@ -796,22 +898,31 @@ function formsSections(c: BundleChanges, m: Manifest | undefined, upgrade: boole
     );
   }
   if (c.removedForms.length) {
-    // TODO(#93): list the live pages that place these forms. The kernel sends
-    // them as payload.affectedPages since #76 (docs/kernel.md section 14).
+    // The live pages that place them come from the kernel (affectedPages,
+    // docs/kernel.md section 14). Paths and form ids only, as text.
+    const one = (v: unknown) => reveal(String(v), { newlines: false });
     out.push(
       h(
         "section",
         { class: "consent forms" },
         h("h3", {}, "Forms this update removes"),
-        h("p", { class: "muted" }, "Pages that place these forms will show \"This form is no longer available.\" and visitors can no longer submit them. Which live pages are affected is not listed yet."),
-        h("ul", {}, c.removedForms.map((id) => h("li", {}, h("code", {}, reveal(String(id), { newlines: false })), upgrade ? h("span", { class: "badge state-rejected" }, " removed") : null))),
+        h("p", { class: "muted" }, "Pages that place these forms will show \"This form is no longer available.\" and visitors can no longer submit them."),
+        h("ul", {}, c.removedForms.map((id) => h("li", {}, h("code", {}, one(id)), upgrade ? h("span", { class: "badge state-rejected" }, " removed") : null))),
+        affectedPages.length
+          ? h(
+              "div",
+              { class: "notice error", role: "alert", id: "affected-pages" },
+              h("strong", {}, `${affectedPages.length} live page${affectedPages.length === 1 ? " places" : "s place"} a form this update removes:`),
+              h("ul", {}, affectedPages.map((pg) => h("li", {}, h("code", {}, one(pg.path)), ` (form${pg.forms.length === 1 ? "" : "s"} ${pg.forms.map(one).join(", ")})`))),
+            )
+          : h("p", { class: "muted" }, "No live page places these forms."),
       ),
     );
   }
   return out;
 }
 
-function formView(f: FormDecl): VNode {
+export function formView(f: FormDecl): VNode {
   const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
   const fields = Array.isArray(f.fields) ? f.fields.filter(isObj) : [];
   const consent = isObj(f.consent) ? f.consent : null;

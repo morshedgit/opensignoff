@@ -7,6 +7,9 @@ import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
+import { httpClient } from "../src/shell/client.ts";
+import { parseHash, Shell } from "../src/shell/routes.ts";
+import { findAll, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { checkPageInput, ORIGIN_NOT_CONFIGURED } from "../worker/kernel/page-check.ts";
 import { PAGE_LIMITS } from "../worker/kernel/page-sanitizer.ts";
 import { pagePayload } from "../worker/kernel/pages.ts";
@@ -789,5 +792,54 @@ describe("the inbox list carries a summary of a page sign-off; the card loads it
     queries = 0;
     for (const a of tickets(20)) await shellPeople(env, a, undefined, shellLookups());
     assert.ok(queries >= 40, `the unshared baseline is per ticket (${queries})`);
+  });
+});
+
+// The shell against this kernel (not the fixture): what the card is built
+// from is the kernel's real payload.
+describe("the shell's page sign-off against the real kernel (issue #93)", () => {
+  function shellAs(session: Session): Shell {
+    const client = httpClient(`${k.url.origin}/api`, async (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("cookie", session.cookie);
+      if ((init?.method ?? "GET") !== "GET") headers.set("origin", k.url.origin);
+      return fetch(input, { ...init, headers });
+    });
+    return new Shell(client, () => {}, { locale: "en-US", timeZone: "UTC" });
+  }
+  const byId = (n: VNode, id: string): VElement => {
+    const [found] = findAll(n, (e) => e.attrs.id === id);
+    assert.ok(found, `no element with id ${id} in: ${textContent(n).slice(0, 400)}`);
+    return found;
+  };
+
+  test("open the card, see the frame, the diff and the flagged link, approve; the Pages view unpublishes", async () => {
+    const name = uniqueName();
+    await install(pagesBundle(name));
+    const path = freshPath();
+    const id = await publishTicket(name, { path, title: "Shell", html: `<h1>Shell page</h1><p><a href="/nowhere">x</a> <a href="https://elsewhere.example.net/">y</a></p>` });
+    const shell = shellAs(owner);
+    const listed = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(findAll(listed, (e) => e.attrs.id === `decide-${id}`).length, 0);
+    await byId(listed, `open-${id}`).on.click!();
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const frames = findAll(card, (e) => e.tag === "iframe");
+    assert.deepEqual(frames.map((f) => [f.attrs.src, f.attrs.sandbox]), [[`/api/pages/preview/${id}`, ""], [`/api/pages/preview/${id}`, ""]]);
+    assert.equal((await A.get(`/pages/preview/${id}`, owner)).status, 200, "the frame's source serves the page");
+    const text = textContent(card);
+    assert.ok(text.includes(`${ORIGIN}${path}`));
+    assert.ok(findAll(card, (e) => e.tag === "ins").some((e) => textContent(e).includes("Shell page")));
+    assert.ok(textContent(byId(card, "links-not-published")).includes("/nowhere"));
+    assert.ok(text.includes("elsewhere.example.net"));
+    const approve = findAll(card, (e) => e.tag === "button" && e.attrs.value === "approve");
+    assert.equal(approve.length, 1, textContent(card).slice(0, 2000));
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.ok(await live(path), "approved through the shell, the page is live");
+
+    let pagesView = await shell.render(parseHash("#/pages"));
+    await byId(pagesView, `unpublish-${path}`).on.click!();
+    pagesView = await shell.render(parseHash("#/pages"));
+    await byId(pagesView, `unpublish-now-${path}`).on.click!();
+    assert.equal(await live(path), null);
   });
 });

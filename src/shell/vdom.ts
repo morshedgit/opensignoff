@@ -29,7 +29,9 @@ export type VText = { readonly kind: "text"; readonly text: string };
 export type VNode = VElement | VText;
 
 // Elements the shell may create. No script, style, iframe, object, embed,
-// svg or template: nothing that can run code or parse markup.
+// svg or template: nothing that can run code or parse markup. The one frame
+// the shell shows (a page sign-off's preview, issue #93) is built only by
+// previewFrame below, never by h().
 const TAGS = new Set([
   "a", "article", "aside", "button", "caption", "code", "dd", "del", "details", "div", "dl", "dt", "em", "fieldset",
   "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "header", "img", "input", "ins", "label", "legend",
@@ -84,6 +86,24 @@ function flatten(children: readonly Child[]): VNode[] {
     else out.push(c as VNode);
   }
   return out;
+}
+
+// The kernel's preview of a page waiting for sign-off (docs/public.md
+// section 6): GET /api/pages/preview/<ticketId>, same origin. The kernel
+// serves it under its own CSP with `sandbox` (opaque origin, no script, no
+// forms) and only its own signed image links.
+const PREVIEW_PATH = /^\/api\/pages\/preview\/[A-Za-z0-9_-]{1,100}$/;
+
+export function isPreviewPath(value: string): boolean {
+  return PREVIEW_PATH.test(value);
+}
+
+// The only way to make a frame: the source must be a preview path and the
+// `sandbox` attribute is fixed to the empty value (every restriction on).
+// dom.ts checks both again. Throws on any other source.
+export function previewFrame(src: string, title: string, cls: string): VElement {
+  if (!isPreviewPath(src)) throw new Error("shell: a frame may only show /api/pages/preview/<id>");
+  return { kind: "el", tag: "iframe", attrs: { src, sandbox: "", title, class: cls, referrerpolicy: "no-referrer", loading: "lazy" }, on: {}, children: [] };
 }
 
 // href and src: only http(s) URLs and same-origin absolute paths. Anything

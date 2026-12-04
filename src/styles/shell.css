@@ -106,3 +106,21 @@ pre.diff .flag { outline: 2px solid var(--bad); }
 .one-time { border-color: var(--warn); }
 pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; font-size: 1rem; }
 .confirm { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+/* Page sign-off (issue #93): the real page at desktop and phone widths in
+   sandboxed frames, the notice listing hidden characters beside them. */
+.page-preview { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) minmax(14rem, 22rem); align-items: start; margin: 0.5rem 0 1rem; }
+.page-preview:not(:has(.hidden-chars)) { grid-template-columns: minmax(0, 1fr); }
+.preview-frames { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) max-content; align-items: start; }
+.preview { margin: 0; }
+.preview figcaption { color: var(--muted); font-size: 0.9rem; margin-bottom: 0.25rem; }
+.frame-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
+.preview-frame { display: block; border: 0; background: #fff; height: 40rem; }
+.preview-frame.desktop { width: 1280px; }
+.preview-frame.phone { width: 390px; }
+.hidden-chars { margin: 0; }
+.hidden-chars ul { max-height: 20rem; overflow-y: auto; }
+.page-image-list { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
+.hash { overflow-wrap: anywhere; font-size: 0.8rem; }
+@media (max-width: 60rem) {
+  .page-preview, .preview-frames { grid-template-columns: minmax(0, 1fr); }
+}

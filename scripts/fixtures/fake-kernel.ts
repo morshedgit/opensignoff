@@ -17,6 +17,10 @@
 //
 // What it fakes: contacts live in a Map, workflows are recorded but never
 // run, events are recorded, approving a message only records it as sent.
+// Public pages (issue #93): a test queues a page sign-off with a payload it
+// writes itself (examplePagePayload); the list carries its summary, GET
+// /api/approvals/:id the whole payload, approving makes it live, and the
+// Pages view and the business identity screen have their routes.
 import { DatabaseSync } from "node:sqlite";
 import { validateSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
@@ -52,12 +56,21 @@ export type FakeKernel = {
   readonly events: { type: string; payload: unknown }[];
   // The stored approvals, so a test can change one after it was shown.
   readonly approvals: { approvalId: string; payload: Record<string, unknown> }[];
+  // Queues a page sign-off (scope pages.publish) with this exact payload;
+  // `preview` is set to the ticket's preview path when left out.
+  queuePage(payload: Record<string, unknown>): string;
+  readonly livePages: { path: string; url: string; plugin: string; title: string; publishedAt: string; approvalId: string; approvedBy: string; forms: string[] }[];
+  readonly unpublished: string[];
+  identity: { name: string; address: string; updatedAt: string; updatedBy: string } | null;
+  // Every request the fixture answered, as "GET /api/..." (for tests).
+  readonly requests: string[];
 };
 
 // The fixture's one Owner. Test values, not secrets.
 export const FAKE_OWNER = { email: "owner@example.test", password: "owner-password-1" };
 
-export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date; signedIn?: boolean } = {}): Promise<FakeKernel> {
+// `role`: the signed-in fixture user's role (Owner by default).
+export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date; signedIn?: boolean; role?: "owner" | "marketer" | "staff" } = {}): Promise<FakeKernel> {
   const now = opts.now ?? (() => new Date());
   const plugins = new Map<string, Installed>();
   const approvals: ApprovalRecord[] = [];
@@ -200,7 +213,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   // workspace has an owner. Invite codes and MCP tokens are made up and kept
   // in plain text here; the real kernel keeps only hashes.
   type User = { id: string; email: string; name: string; role: "owner" | "marketer" | "staff"; createdAt: string; active: boolean; disabled: boolean };
-  const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: "owner", createdAt: iso(), active: true, disabled: false }];
+  const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: opts.role ?? "owner", createdAt: iso(), active: true, disabled: false }];
   const invites = new Map<string, string>();
   const wasActive = new Set<string>();
   const tokens: { id: string; userId: string; label: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }[] = [];
@@ -288,14 +301,67 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     return null;
   }
 
+  const livePages: FakeKernel["livePages"] = [];
+  const unpublished: string[] = [];
+  const state = { identity: null as FakeKernel["identity"] };
+  const requests: string[] = [];
+  const pageSummary = (a: ApprovalRecord) =>
+    a.payload.kind === "page_publish" ? { ...a, payload: { kind: "page_publish_summary", url: a.payload.url, path: a.payload.path, title: a.payload.title } } : a;
+
+  function queuePage(payload: Record<string, unknown>): string {
+    const plugin = { name: "holiday-campaign", displayName: "Holiday campaign", version: "0.1.0" } as Installed["manifest"];
+    const approvalId = queueApproval(plugin, "pages.publish", payload);
+    const a = approvals.find((x) => x.approvalId === approvalId)!;
+    if (a.payload.preview === undefined) a.payload = { ...payload, preview: `/api/pages/preview/${approvalId}` };
+    return approvalId;
+  }
+
+  async function pagesRoutes(request: Request, path: string): Promise<Response | null> {
+    const role = users[0].role;
+    if (request.method === "GET" && path === "/api/pages") return json(200, { publicOrigin: "https://example.com", pages: livePages as never });
+    if (request.method === "POST" && path === "/api/pages/unpublish") {
+      if (role !== "owner" && role !== "marketer") return error(403, "auth.forbidden", "Owners and Marketers only.");
+      const body = (await request.json().catch(() => ({}))) as { path?: unknown };
+      const i = livePages.findIndex((p) => p.path === body.path);
+      if (i < 0) return error(404, "page.unknown", "No page is live at this path.");
+      const [gone] = livePages.splice(i, 1);
+      unpublished.push(gone.path);
+      return json(200, { ok: true, path: gone.path, plugin: gone.plugin });
+    }
+    if (request.method === "GET" && path === "/api/settings/business") return json(200, { identity: state.identity });
+    if (request.method === "POST" && path === "/api/settings/business") {
+      if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (typeof body.name !== "string" || !body.name.trim() || typeof body.address !== "string" || !body.address.trim()) return error(400, "input.invalid", "name and address are required.");
+      state.identity = { name: body.name.trim(), address: body.address.trim(), updatedAt: iso(), updatedBy: users[0].id };
+      return json(200, { identity: state.identity });
+    }
+    let match: RegExpMatchArray | null;
+    // The stored document under the preview CSP, for a look in a browser.
+    if (request.method === "GET" && (match = path.match(/^\/api\/pages\/preview\/([^/]+)$/))) {
+      const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]) && x.payload.kind === "page_publish");
+      if (!a) return error(404, "preview.unknown", "No such page preview.");
+      return new Response(String(a.payload.document), {
+        headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'; sandbox" },
+      });
+    }
+    return null;
+  }
+
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    requests.push(`${request.method} ${url.pathname}${url.search}`);
     const path = url.pathname.replace(/\/+$/, "");
     const m = (re: RegExp) => path.match(re);
     let match: RegExpMatchArray | null;
     if (/^\/api\/(setup|login|logout|me|users|invites|mcp)(\/|$)/.test(path)) {
       if (request.method === "POST" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
       const r = await identity(request, path);
+      if (r) return r;
+    }
+    if (/^\/api\/(pages|settings)(\/|$)/.test(path)) {
+      if (request.method === "POST" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
+      const r = await pagesRoutes(request, path);
       if (r) return r;
     }
     if (request.method === "GET" && path === "/api/plugins") {
@@ -318,7 +384,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       // The fake Owner asked for nothing and ran no plugin action that queued a send.
       if (url.searchParams.get("view") === "requested") return json(200, { approvals: [] });
       const list = approvals.filter((a) => (state === "all" || a.state === state) && (!plugin || a.plugin.name === plugin));
-      return json(200, { approvals: [...list].reverse() as never });
+      // Like the kernel (issue #93): a page sign-off is listed as a summary.
+      return json(200, { approvals: [...list].reverse().map(pageSummary) as never });
+    }
+    if (request.method === "GET" && (match = m(/^\/api\/approvals\/([^/]+)$/))) {
+      const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]));
+      if (!a) return error(404, "approval.unknown", "No such approval.");
+      return json(200, { approval: a as never });
     }
     if (request.method === "POST" && (match = m(/^\/api\/approvals\/([^/]+)\/decision$/))) {
       if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
@@ -339,6 +411,12 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       a.decidedBy = { userId: "owner" };
       if (comment) a.comment = comment;
       if (a.state === "approved" && (a.payload.kind === "contact_message" || a.payload.kind === "http_send")) sent.push({ approvalId: a.approvalId, payload: a.payload });
+      if (a.state === "approved" && a.payload.kind === "page_publish") {
+        const p = a.payload as { path: string; url: string; title: string; forms: { id: string }[] };
+        const i = livePages.findIndex((x) => x.path === p.path);
+        if (i >= 0) livePages.splice(i, 1);
+        livePages.push({ path: p.path, url: p.url, plugin: a.plugin.name, title: p.title, publishedAt: iso(), approvalId: a.approvalId, approvedBy: users[0].id, forms: p.forms.map((f) => f.id) });
+      }
       return json(200, { approval: a as never });
     }
     if (request.method === "GET" && (match = m(/^\/api\/assets\/([^/]+)$/))) {
@@ -360,6 +438,16 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     workflows,
     events,
     approvals,
+    queuePage,
+    livePages,
+    unpublished,
+    get identity() {
+      return state.identity;
+    },
+    set identity(v) {
+      state.identity = v;
+    },
+    requests,
   };
 }
 
@@ -414,4 +502,62 @@ function json(status: number, body: Json): Response {
 
 function error(status: number, code: string, message: string, issues?: { path: string; message: string }[]): Response {
   return json(status, { error: issues ? { code, message, issues } : { code, message } });
+}
+
+// A page sign-off payload in the kernel's shape (docs/kernel.md section 14),
+// made up for tests: a holiday landing page with an off-site link, a mailto
+// and a tel link, a same-site link to a page that is not published, a form
+// with consent text and an image. `live` is the page at that path now.
+export function examplePagePayload(o: { fragment?: string; css?: string; title?: string; live?: Record<string, unknown> | null; hidden?: { field: string; line: number; column: number; marker: string }[]; hiddenCount?: number } = {}): Record<string, unknown> {
+  const fragment =
+    o.fragment ??
+    [
+      "<h1>Holiday nails</h1>",
+      "<p>20% off gel sets until Dec 24.</p>",
+      '<p><a href="https://booking.example.net/salon" rel="noopener noreferrer">Book online</a></p>',
+      '<p><a href="mailto:hello@example.com">Email us</a> or <a href="tel:+15550101">call</a>.</p>',
+      '<p><a href="/gift-cards">Gift cards</a> <a href="/about">About us</a></p>',
+      '<os-form ref="signup"></os-form>',
+      '<img src="/_os/a/asset_banner" alt="Banner">',
+    ].join("\n");
+  const css = o.css ?? "h1 { color: #b3261e; }";
+  const title = o.title ?? "Holiday nails";
+  const hidden = o.hidden ?? [];
+  return {
+    kind: "page_publish",
+    url: "https://example.com/holidays",
+    path: "/holidays",
+    title,
+    description: "Holiday offers",
+    document: `<!doctype html><html><head><title>${title}</title><style>${css}</style></head><body>\n${fragment}\n</body></html>`,
+    fragment,
+    css,
+    links: [
+      { kind: "off-site", url: "https://booking.example.net/salon", host: "booking.example.net" },
+      { kind: "mailto", url: "mailto:hello@example.com" },
+      { kind: "tel", url: "tel:+15550101" },
+      { kind: "same-site", path: "/gift-cards" },
+      { kind: "same-site", path: "/about" },
+    ],
+    offSiteHosts: ["booking.example.net"],
+    sameSiteNotPublished: ["/gift-cards"],
+    assets: [{ assetId: "asset_banner", contentType: "image/png", sha256: "a".repeat(64) }],
+    forms: [
+      {
+        id: "signup",
+        declaration: {
+          id: "signup",
+          title: "Holiday offer sign-up",
+          submitLabel: "Send",
+          fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }],
+          consent: { purpose: "marketing", text: "Send me holiday offers by email." },
+          event: "holiday-campaign.signup_submitted",
+        },
+      },
+    ],
+    businessIdentity: { name: "Example Salon", address: "1 Example Street" },
+    live: o.live === undefined ? null : o.live,
+    hiddenCharacters: hidden,
+    hiddenCharacterCount: o.hiddenCount ?? hidden.length,
+  };
 }

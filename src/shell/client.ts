@@ -42,7 +42,77 @@ export type ApprovalPayload =
   // `rollback` is set by the kernel when the update restores an earlier
   // version's code (MCP rollback_plugin). `newerMigrations` are the applied
   // migrations the restored code was not written for; they stay applied.
-  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel };
+  // `affectedPages` (issue #76): the live pages that place a form this
+  // update removes. Present only when there are some.
+  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel; readonly affectedPages?: readonly AffectedPage[] }
+  // pages.publish (docs/kernel.md section 14): the page exactly as it will be
+  // served and the page live at that path now. Only from GET
+  // /api/approvals/:id; the list carries page_publish_summary instead.
+  | PagePublishPayload
+  // The inbox list's stand-in for a page sign-off (issue #93). The card
+  // loads the full payload when it is opened; Approve is never offered here.
+  | { readonly kind: "page_publish_summary"; readonly url: string; readonly path: string; readonly title: string };
+
+export type AffectedPage = { readonly path: string; readonly forms: readonly string[] };
+
+export type PageLink =
+  | { readonly kind: "same-site"; readonly path: string }
+  | { readonly kind: "off-site"; readonly url: string; readonly host: string }
+  | { readonly kind: "mailto"; readonly url: string }
+  | { readonly kind: "tel"; readonly url: string };
+
+export type PageHiddenCharacter = { readonly field: string; readonly line: number; readonly column: number; readonly marker: string };
+
+export type PagePublishPayload = {
+  readonly kind: "page_publish";
+  readonly url: string;
+  readonly path: string;
+  readonly title: string;
+  readonly description: string | null;
+  readonly document: string;
+  readonly fragment: string;
+  readonly css: string;
+  readonly links: readonly PageLink[];
+  readonly offSiteHosts: readonly string[];
+  readonly sameSiteNotPublished: readonly string[];
+  readonly assets: readonly { readonly assetId: string; readonly contentType: string; readonly sha256: string }[];
+  // `declaration` is the installed manifest's form (Owners only; other
+  // viewers get the id alone), or null when the installed version does not
+  // declare it.
+  readonly forms: readonly { readonly id: string; readonly declaration?: Record<string, unknown> | null }[];
+  readonly businessIdentity?: { readonly name: string; readonly address: string };
+  readonly live: {
+    readonly plugin: string;
+    readonly title: string;
+    readonly description: string | null;
+    readonly fragment: string;
+    readonly css: string;
+    readonly document: string;
+    readonly approvalId: string;
+    readonly publishedAt: string;
+  } | null;
+  // At most 200 listed; hiddenCharacterCount is the total.
+  readonly hiddenCharacters: readonly PageHiddenCharacter[];
+  readonly hiddenCharacterCount: number;
+  readonly preview: string;
+};
+
+// GET /api/pages: the live public pages.
+export type LivePageInfo = {
+  readonly path: string;
+  readonly url: string | null;
+  readonly plugin: string;
+  readonly title: string;
+  readonly publishedAt: string;
+  readonly approvalId: string;
+  readonly approvedBy: string;
+  readonly forms: readonly string[];
+};
+export type LivePages = { readonly publicOrigin: string | null; readonly pages: readonly LivePageInfo[] };
+
+// The business name and address shown under every consent form. Null until
+// an Owner sets them.
+export type BusinessIdentity = { readonly name: string; readonly address: string; readonly updatedAt: string; readonly updatedBy: string };
 
 export type RollbackLabel = { readonly restoredVersion: string; readonly fromVersion: string; readonly newerMigrations: readonly string[] };
 
@@ -123,6 +193,14 @@ export interface KernelClient {
   // Query and command actions alike. Resolves with the action's result.
   runAction(plugin: string, action: string, input: Record<string, unknown>): Promise<unknown>;
   listApprovals(filter?: ApprovalFilter): Promise<ShellApproval[]>;
+  // One ticket in full (issue #93): the inbox opens a page sign-off with it.
+  getApproval(approvalId: string): Promise<ShellApproval>;
+  // Public pages (docs/kernel.md section 14). Unpublish: Owner or Marketer;
+  // the identity is read by anyone and set by an Owner.
+  listPages(): Promise<LivePages>;
+  unpublishPage(path: string): Promise<{ path: string; plugin: string }>;
+  getBusinessIdentity(): Promise<BusinessIdentity | null>;
+  setBusinessIdentity(input: { name: string; address: string }): Promise<BusinessIdentity>;
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
@@ -243,6 +321,21 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       if (filter.view && filter.view !== "decide") q.set("view", filter.view);
       const qs = q.toString();
       return (await call<{ approvals: ShellApproval[] }>("GET", `/approvals${qs ? "?" + qs : ""}`)).approvals;
+    },
+    async getApproval(approvalId) {
+      return (await call<{ approval: ShellApproval }>("GET", `/approvals/${seg(approvalId)}`)).approval;
+    },
+    async listPages() {
+      return call<LivePages>("GET", "/pages");
+    },
+    async unpublishPage(path) {
+      return call<{ path: string; plugin: string }>("POST", "/pages/unpublish", { path });
+    },
+    async getBusinessIdentity() {
+      return (await call<{ identity: BusinessIdentity | null }>("GET", "/settings/business")).identity;
+    },
+    async setBusinessIdentity(input) {
+      return (await call<{ identity: BusinessIdentity }>("POST", "/settings/business", { name: input.name, address: input.address })).identity;
     },
     async decide(approvalId, decision, comment, shownDigest) {
       const body: Record<string, string> = { decision };
