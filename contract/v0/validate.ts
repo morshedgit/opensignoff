@@ -19,7 +19,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 
 // Contract versions this validator (and the kernel that embeds it) accepts.
 // Minor versions within v0 only add things, so 0.N accepts every 0.M, M <= N.
-export const CONTRACT_VERSION = "0.1";
+export const CONTRACT_VERSION = "0.2";
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 
@@ -66,7 +66,38 @@ export type Manifest = {
   crons?: { name: string; schedule: string }[];
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
+  public?: { forms: PublicForm[] };
 };
+
+// Contract 0.2: a form the kernel renders on published pages (docs/public.md
+// sections 7 and 9).
+export type PublicFormField = {
+  name: string;
+  type: "text" | "email" | "tel" | "textarea" | "select" | "checkbox";
+  label: string;
+  required?: boolean;
+  maxLength?: number;
+  contactField?: "name" | "email" | "phone";
+  options?: string[];
+};
+export type PublicForm = {
+  id: string;
+  title: string;
+  submitLabel: string;
+  fields: PublicFormField[];
+  tags?: string[];
+  consent?: { purpose: "marketing"; text: string };
+  event?: string;
+  thanksPath?: string;
+};
+
+// A field without maxLength accepts this many characters.
+export const FORM_FIELD_DEFAULT_MAX_LENGTH = 200;
+// The sum of a form's maxLength values, so the timeline entry of one
+// submission fits in its 16 KiB data limit (docs/public.md section 7).
+export const FORM_MAX_TOTAL_LENGTH = 6000;
+// Field names the kernel uses in its own form markup.
+const RESERVED_FIELD_PREFIXES = ["_os_", "utm_"];
 
 type Ui = {
   contractVersion: string;
@@ -250,6 +281,101 @@ function checkManifest(m: Manifest, add: Add): void {
       else if (target.kind !== "command") add("manifest.workflow-call", F, `/workflows/${i}/steps/${j}/call`, `"${step.call}" is a query; workflow steps call command actions`);
     }),
   );
+
+  if (m.public) checkForms(m, scopes, add);
+
+  // A bundle that uses a 0.2 feature says 0.2, so a 0.1 kernel refuses it by
+  // version rather than with a schema error.
+  if (minorOf(m.contractVersion) < 2) {
+    const why = (what: string) => `${what} is new in contract 0.2; set "contractVersion": "0.2" in manifest.json and ui.json`;
+    if (m.public) add("manifest.contract-feature", F, "/public", why("public"));
+    m.scopes.forEach((s, i) => {
+      if (SCOPES_SINCE_0_2.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
+    });
+  }
+}
+
+const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
+const minorOf = (v: string) => Number(v.split(".")[1]);
+// The field type each contact field must use (manager decision on PR #88).
+const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };
+// The longest value a field that fills a contact field may accept, from the
+// CRM's own limits (worker/kernel/crm.ts LIMITS.name, identity.ts
+// normalizeEmail). A phone is stored as at most 15 digits; 40 leaves room for
+// spaces, brackets and dashes as people type them. Such a field without
+// maxLength gets the smaller of this and the general default.
+export const CONTACT_FIELD_MAX_LENGTH: Record<string, number> = { name: 200, email: 254, phone: 40 };
+export function formFieldMaxLength(field: { maxLength?: number; contactField?: string }): number {
+  if (field.maxLength !== undefined) return field.maxLength;
+  const cap = field.contactField ? CONTACT_FIELD_MAX_LENGTH[field.contactField] : undefined;
+  return cap === undefined ? FORM_FIELD_DEFAULT_MAX_LENGTH : Math.min(cap, FORM_FIELD_DEFAULT_MAX_LENGTH);
+}
+
+// Contract 0.2: public.forms (docs/public.md section 9).
+function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
+  const F = "manifest.json";
+  const forms = m.public?.forms ?? [];
+  if (!scopes.has("forms.collect")) add("manifest.scope-missing", F, "/public/forms", 'public.forms requires the scope "forms.collect"');
+  const emits = new Set((m.events?.emits ?? []).map((e) => e.type));
+  const ids = new Set<string>();
+  forms.forEach((form, i) => {
+    const at = `/public/forms/${i}`;
+    if (ids.has(form.id)) add("manifest.duplicate-name", F, `${at}/id`, `form "${form.id}" is declared twice`);
+    ids.add(form.id);
+
+    const names = new Set<string>();
+    const mapped = new Set<string>();
+    let total = 0;
+    form.fields.forEach((field, j) => {
+      const fat = `${at}/fields/${j}`;
+      if (names.has(field.name)) add("manifest.duplicate-name", F, `${fat}/name`, `field "${field.name}" is declared twice in form ${form.id}`);
+      names.add(field.name);
+      const prefix = RESERVED_FIELD_PREFIXES.find((p) => field.name.startsWith(p));
+      if (prefix) add("manifest.form-field-name", F, `${fat}/name`, `field names starting with ${prefix} are the kernel's own form fields`);
+      if (field.type === "select" && !field.options) add("manifest.form-options", F, fat, "a select field needs options");
+      if (field.type !== "select" && field.options) add("manifest.form-options", F, `${fat}/options`, "options are only for select fields");
+      if (field.contactField) {
+        if (field.type !== CONTACT_FIELD_TYPE[field.contactField]) {
+          add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" goes on a field of type "${CONTACT_FIELD_TYPE[field.contactField]}", not "${field.type}"`);
+        }
+        const cap = CONTACT_FIELD_MAX_LENGTH[field.contactField];
+        if (field.maxLength !== undefined && field.maxLength > cap) {
+          add("manifest.form-length", F, `${fat}/maxLength`, `a field that fills the contact's ${field.contactField} accepts at most ${cap} characters, the contact list's own limit`);
+        }
+        if (mapped.has(field.contactField)) add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" is used twice in form ${form.id}`);
+        mapped.add(field.contactField);
+      }
+      total += formFieldMaxLength(field);
+    });
+    if (!mapped.has("email") && !mapped.has("phone")) {
+      add("manifest.form-contact-field", F, `${at}/fields`, `form ${form.id} needs a field with contactField "email" or "phone", so every submission reaches one contact`);
+    }
+    if (total > FORM_MAX_TOTAL_LENGTH) {
+      add("manifest.form-length", F, `${at}/fields`, `the fields of form ${form.id} accept ${total} characters in all (maxLength, default ${FORM_FIELD_DEFAULT_MAX_LENGTH} each); the limit is ${FORM_MAX_TOTAL_LENGTH}`);
+    }
+    if (form.event !== undefined) {
+      if (!form.event.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `${at}/event`, `a form's event starts with "${m.name}."`);
+      else if (!emits.has(form.event)) add("manifest.form-event", F, `${at}/event`, `"${form.event}" is not listed in events.emits; list it there so subscribers see it at install`);
+    }
+    if (form.thanksPath !== undefined) {
+      const problem = pagePathProblem(form.thanksPath);
+      if (problem) add("manifest.form-path", F, `${at}/thanksPath`, problem);
+    }
+  });
+}
+
+// The rules for a public page path (docs/public.md section 6). Shared with the
+// kernel's publish check, so a thanksPath is always a path a page can have.
+export const MAX_PAGE_PATH = 100;
+export function pagePathProblem(path: string): string | null {
+  if (!path.startsWith("/")) return "a page path starts with /";
+  if (path === "/") return "a page path cannot be / itself";
+  if (path.length > MAX_PAGE_PATH) return `a page path is at most ${MAX_PAGE_PATH} characters`;
+  // No "_", so nothing can be under the kernel's reserved /_os/ prefix.
+  if (!/^[a-z0-9\/-]+$/.test(path)) return "a page path uses only lowercase letters, digits, - and /";
+  if (path.includes("//")) return "a page path has no //";
+  if (path.endsWith("/")) return "a page path does not end with /";
+  return null;
 }
 
 function checkPluginSchema(schema: Record<string, unknown>, path: string, add: Add, isInput = false): void {
@@ -519,6 +645,12 @@ export type UpgradeReport = BundleReport & {
   // Event types the plugin newly receives.
   addedSubscriptions: string[];
   addedMigrations: string[];
+  // Contract 0.2: ids of public forms that are new or whose declaration
+  // changed in any way (fields, contact mapping, consent text, event, ...).
+  changedForms: string[];
+  // Ids of installed public forms the new version no longer declares. Pages
+  // that place them stop showing a working form; no consent is needed.
+  removedForms: string[];
   needsConsent: boolean;
 };
 
@@ -556,6 +688,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     .map((c) => c.name);
   const oldSubscriptions = new Set(before?.events?.subscribes ?? []);
   const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
+  const oldForms = new Map((before?.public?.forms ?? []).map((f) => [f.id, canonicalJson(f)]));
+  const changedForms = (after?.public?.forms ?? []).filter((f) => oldForms.get(f.id) !== canonicalJson(f)).map((f) => f.id);
   return {
     ok: errors.length === 0,
     errors,
@@ -567,7 +701,9 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     changedCredentials,
     addedSubscriptions,
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
-    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length > 0,
+    changedForms,
+    removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f) => f.id === id)),
+    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length > 0,
   };
 }
 
@@ -577,6 +713,18 @@ function safeManifest(files: Bundle): Manifest | undefined {
   } catch {
     return undefined;
   }
+}
+
+// JSON with object keys sorted, so key order is not a change.
+function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v);
 }
 
 // Line endings differ between checkouts (CRLF on Windows); content does not.

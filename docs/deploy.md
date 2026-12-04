@@ -25,10 +25,10 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 ## 2. What `npm run deploy` does
 
 1. `npm test`, which builds the shell first. With `--skip-tests`: the build and both typechecks only.
-2. Writes `wrangler.deploy.json` (gitignored, removed when the script ends) next to `wrangler.jsonc`: the same config, with `workers_dev` true only when `--workers-dev` was passed. Wrangler deploys from this file, so if Wrangler writes a provisioned D1 id back into its config, it lands there and not in git.
+2. Writes `wrangler.deploy.json` (gitignored, removed when the script ends) next to `wrangler.jsonc`: the same config, with `workers_dev` true only when `--workers-dev` was passed. When `deploy.local.json` exists (section 4), it also adds the app domain route, the `PUBLIC_ORIGIN` var and, with `--new-worker`, the Worker name. Wrangler deploys from this file, so if Wrangler writes a provisioned D1 id back into its config, it lands there and not in git.
 3. The pre-deploy checks (section 3) on `wrangler.jsonc`, on `wrangler.deploy.json` and on `dist/`.
 4. `wrangler secret list`: stops when `VAULT_KEY` or `SETUP_TOKEN` is not set on the Worker, or when a secret is named like a test-only switch.
-5. `wrangler deploy --config wrangler.deploy.json`. The script accepts only `--workers-dev`, `--dry-run` and `--skip-tests` and passes nothing else to Wrangler: no `--var`, no `--define`, no `--keep-vars`. Without `--keep-vars`, Wrangler removes any var that is not in the config, including one added in the dashboard.
+5. `wrangler deploy --config wrangler.deploy.json`. The script accepts only `--workers-dev`, `--dry-run`, `--skip-tests` and `--new-worker` and passes nothing else to Wrangler: no `--var`, no `--define`, no `--keep-vars`. Without `--keep-vars`, Wrangler removes any var that is not in the config, including one added in the dashboard.
 
 `npm run deploy -- --dry-run` runs everything except the secret check and the upload and needs no login. It was run for this PR (section 7).
 
@@ -44,13 +44,25 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 - `workers_dev` not `false` in `wrangler.jsonc`; in the deploy config, `workers_dev` not matching the `--workers-dev` flag; `preview_urls` not `false` in either.
 - `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`.
 - `keep_vars` other than false (a var set in the dashboard, a test switch for example, would survive every deploy, and `wrangler secret list` does not show vars); any `env` section; `CLOUDFLARE_ENV` set in the environment (Wrangler would deploy that env section even though the script passes no `--env`).
+- In `wrangler.jsonc`: `routes`, `route`, `PUBLIC_ORIGIN` anywhere, or a `name` other than `opensignoff`.
+- `deploy.local.json` (section 4) tracked by git or not ignored; unknown keys; a `publicOrigin` that is not `https:` with no path; a bad `appDomain`; `--workers-dev` together with an `appDomain`; a `workerName` other than `opensignoff` without `--new-worker`, or `--new-worker` without one.
 - `contract/digest.ts` out of date with `contract/v0`; `dist/` missing; `dist/` without the current digest (a stale shell).
 
 At deploy time, also a Worker secret named like a test-only switch, and a missing required secret.
 
 ## 4. Decisions in this PR
 
-**`workers_dev`.** `wrangler.jsonc` keeps `workers_dev` and `preview_urls` false. With no custom domain and no route, a Worker deployed that way has no URL at all, and Claude's connector needs a public HTTPS hostname. The npm scope and domain are not registered yet (CLAUDE.md section 7), so the first deploy needs workers.dev. It is an explicit flag: `npm run deploy -- --workers-dev`. The flag must be passed on every deploy: a deploy without it turns workers.dev off again. The `/spike` and `/test` routes stay unmounted either way, because `SPIKE_ROUTES` is never set (a post-deploy check in section 5 confirms the 404). Once a domain is on Cloudflare, add `"routes": [{ "pattern": "<host>", "custom_domain": true }]` to `wrangler.jsonc` and deploy without the flag.
+**`workers_dev`.** `wrangler.jsonc` keeps `workers_dev` and `preview_urls` false. With no custom domain and no route, a Worker deployed that way has no URL at all, and Claude's connector needs a public HTTPS hostname. The npm scope and domain are not registered yet (CLAUDE.md section 7), so the first deploy needs workers.dev. It is an explicit flag: `npm run deploy -- --workers-dev`. The flag must be passed on every deploy: a deploy without it turns workers.dev off again. The `/spike` and `/test` routes stay unmounted either way, because `SPIKE_ROUTES` is never set (a post-deploy check in section 5 confirms the 404).
+
+**App domain and origin: `deploy.local.json`, never `wrangler.jsonc`.** The business domain must never be committed (CLAUDE.md section 7), so a route in `wrangler.jsonc` is refused. Once a domain is on Cloudflare, create `deploy.local.json` in the repo root. It is gitignored and the pre-deploy check refuses it if git tracks it or does not ignore it:
+
+```json
+{ "appDomain": "app.example.com", "publicOrigin": "https://example.com" }
+```
+
+`npm run deploy` writes `routes: [{ "pattern": "<appDomain>", "custom_domain": true }]` and the var `PUBLIC_ORIGIN` into the temporary `wrangler.deploy.json`, and deploys without `--workers-dev` (the flag is refused while an `appDomain` is set). `publicOrigin` must be `https:` with no path. Without the file, the deploy is exactly as before.
+
+**Worker name.** The deployed Worker keeps the name `opensignoff`. Its secrets and Durable Object state belong to the Worker, so a deploy under another name would start with no `VAULT_KEY` or `SETUP_TOKEN` and empty approval queue, plugin supervisors and plugin databases. `deploy.local.json` may carry `"workerName"` for a new install only; the deploy stops unless `--new-worker` is passed, and `wrangler.jsonc` must keep `opensignoff` (design: docs/public.md section 10).
 
 **D1 id.** No `database_id` is committed, and none needs to be supplied. Wrangler 4.170.0 resolves a D1 binding with a `database_name` and no id itself: it reuses the database the deployed Worker is already bound to, otherwise connects to the database with that name (`opensignoff`), otherwise creates it (Wrangler's provisioning code, `D1Handler`). A D1 database id is not a secret: it is useless without an API token for the account, and committing it would be safe. It is still left out, because a committed id would point every fork of this public repo at the owner's database and fail their deploys. Recommendation: commit nothing, create the database by name (step 2 below).
 

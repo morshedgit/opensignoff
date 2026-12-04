@@ -1,6 +1,6 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
-  "contractVersion": "0.1",
+  "contractVersion": "0.2",
   "reservedNames": ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
   "coreEvents": [
     { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
@@ -149,6 +149,36 @@
       "requiresApproval": true,
       "title": "Send to listed websites (with your approval)",
       "consent": "Prepare changes on the websites listed below, such as posting, booking or paying, using keys you connect. Nothing is sent until you approve it in your approval queue."
+    },
+    {
+      "name": "pages.manage",
+      "binding": "PAGES",
+      "methods": ["check", "list", "unpublish"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Check and take down its own web pages",
+      "consent": "Check draft web pages, list the pages it has published on your website, and take its own pages down at once. It cannot publish anything with this permission."
+    },
+    {
+      "name": "pages.publish",
+      "binding": "PAGES",
+      "methods": ["requestPublish"],
+      "implies": ["pages.manage"],
+      "effect": "publish",
+      "requiresApproval": true,
+      "title": "Publish web pages (with your approval)",
+      "consent": "Prepare web pages to be shown to the public on your website. Nothing is published until you approve it in your approval queue, where you see the page itself. Includes checking, listing and taking down its own pages."
+    },
+    {
+      "name": "forms.collect",
+      "binding": null,
+      "methods": [],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Collect details through forms on your pages",
+      "consent": "Collect the details listed below from visitors through forms on your published pages. Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval."
     }
   ]
 }
