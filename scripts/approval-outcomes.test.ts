@@ -147,7 +147,7 @@ describe("a Staff member follows the send their action queued, and everyone who 
     assert.equal(mine.failure.reason, NO_CHANNEL);
   });
 
-  test("the approver and every Owner get one notice with the kernel reason and a link to the inbox; the requester's view is the inbox", async () => {
+  test("the approver, every Owner and the person who ran the action get one notice with the kernel reason and a link to the inbox; the requester's view is the inbox", async () => {
     for (const s of [owner, owner2]) {
       const n = await notices(s, SMS);
       assert.equal(n.length, 1, `${s.user.email}: ${JSON.stringify(n)}`);
@@ -156,7 +156,8 @@ describe("a Staff member follows the send their action queued, and everyone who 
       assert.equal(n[0].link, "#/approvals/all");
       assert.equal(n[0].source, "core");
     }
-    assert.equal((await notices(staff, SMS)).length, 0, "the notice goes to the approver and the Owners");
+    assert.equal((await notices(staff, SMS)).length, 1, "the person who ran the action is told too (a13)");
+    assert.equal((await notices(staff2, SMS)).length, 0, "nobody else is");
   });
 
   test("a second failure of the same plugin within 10 minutes is logged and shown, but sends no second notice", async () => {
