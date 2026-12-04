@@ -176,7 +176,8 @@ describe("a Staff member follows the send their action queued, and everyone who 
     assert.equal(listed.isError, false, JSON.stringify(listed.body));
     const a = listed.body.approvals.find((x: any) => x.approvalId === id);
     assert.ok(a, JSON.stringify(listed.body));
-    assert.equal(a.youAskedForIt, true);
+    assert.equal(a.youRanIt, true);
+    assert.equal(a.youAskedForIt, undefined, "running an action is not asking for a sign-off");
     assert.deepEqual(a.runBy, { userId: staff.user.id });
     assert.equal(a.failure.reason, NO_CHANNEL);
     const got = await tool("get_approval", { approvalId: id });
@@ -199,6 +200,9 @@ describe("a Staff member follows the send their action queued, and everyone who 
     const r = await approveInShell(owner, mine);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.approval.state, "approved");
+    const viaMcp = (await (await mcpAs(owner))("get_approval", { approvalId: mine })).body.approval;
+    assert.equal(viaMcp.youRanIt, true);
+    assert.equal(viaMcp.youAskedForIt, undefined, "an Owner who ran it may decide it, so it is not youAskedForIt");
     assert.ok((await list(owner, "view=requested&state=all")).some((a) => a.approvalId === mine), "and follows it under Requested by you");
   });
 

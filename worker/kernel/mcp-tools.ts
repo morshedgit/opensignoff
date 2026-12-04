@@ -9,7 +9,7 @@
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import { CONTRACT_VERSION, CORE_EVENTS, migrationFiles, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
-import { approvalQueue, CORE_REQUESTER, mayDecide, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
+import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
 import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE } from "./contract-text.ts";
 import * as crm from "./crm.ts";
@@ -131,9 +131,11 @@ function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"])
     ...(a.scope === "kernel.upgrade" && req.rollback ? { rollback: rollbackView(req.rollback as RollbackInfo & { fromVersion: string }) } : {}),
     ...(a.requestedBy ? { requestedBy: a.requestedBy } : {}),
     ...(a.runBy ? { runBy: a.runBy } : {}),
-    // Issue #52: set when this user asked for it or their plugin action
-    // queued it. Reading a ticket never grants a decision.
-    ...(requestedBy(viewer, a) || ranBy(viewer, a) ? { youAskedForIt: true } : {}),
+    // Issue #52: youAskedForIt = this user requested the sign-off (they may
+    // never approve it). youRanIt = their plugin action queued it (an Owner
+    // may still decide that one). Reading a ticket never grants a decision.
+    ...(requestedBy(viewer, a) ? { youAskedForIt: true } : {}),
+    ...(ranBy(viewer, a) ? { youRanIt: true } : {}),
     title: untrustedText(a.title, a.plugin === CORE_REQUESTER ? "form" : "plugin"),
     createdAt: a.createdAt,
     expiresAt: a.expiresAt,
@@ -622,7 +624,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "list_approvals",
     description:
-      "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for, and the sends their plugin actions queued (youAskedForIt, read only). An approved ticket with `failure` did not go through. This tool cannot decide anything.",
+      "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for (youAskedForIt: they can never approve those), and the sends their plugin actions queued (youRanIt: a Staff member can only read these, an Owner may still decide them). An approved ticket with `failure` did not go through. This tool cannot decide anything.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ state: { enum: ["pending", "approved", "rejected", "changes_requested", "expired", "all"] }, plugin: { type: "string", maxLength: 40 } }),
