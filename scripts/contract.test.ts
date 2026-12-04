@@ -20,7 +20,8 @@ import {
   type BundleError,
 } from "../contract/v0/validate.ts";
 
-const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
+// LF-normalised so the regexes below hold in a CRLF checkout (issue #90).
+const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 // The reference bundle is the salon-walkin plugin (issue #5).
 function example(): Bundle {
   return readPluginBundle("salon-walkin");
