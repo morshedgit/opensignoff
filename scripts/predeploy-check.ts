@@ -46,10 +46,18 @@ export type LocalConfig = { appDomain: string; publicOrigin: string; workerName?
 
 // Extra refusals for the committed wrangler.jsonc only: the domain, the
 // origin and a new Worker's name must live in deploy.local.json.
+// The vars the committed wrangler.jsonc may carry. Today it carries none: a
+// var is a place a domain or a switch can hide. A new var is added here on
+// purpose, in a reviewed change.
+export const COMMITTED_VARS: readonly string[] = [];
+
 export function committedConfigProblems(config: Record<string, unknown>): string[] {
   const out: string[] = [];
   if (config.routes !== undefined || config.route !== undefined) out.push("routes and route must not be committed. Put the app domain in deploy.local.json (docs/deploy.md section 4).");
   if ((config.vars as Record<string, unknown> | undefined)?.PUBLIC_ORIGIN !== undefined || JSON.stringify(config).includes("PUBLIC_ORIGIN")) out.push("PUBLIC_ORIGIN must not be committed. Put publicOrigin in deploy.local.json.");
+  const vars = config.vars;
+  if (vars !== undefined && (vars === null || typeof vars !== "object" || Array.isArray(vars))) out.push("vars must be an object with only allowlisted names.");
+  else for (const k of Object.keys((vars as Record<string, unknown> | undefined) ?? {})) if (!COMMITTED_VARS.includes(k)) out.push(`var ${k} is not on the allowlist for the committed config (COMMITTED_VARS in scripts/predeploy-check.ts). Values such as domains do not belong in wrangler.jsonc.`);
   if (config.name !== WORKER_NAME) out.push(`name must be "${WORKER_NAME}" in the committed config. A new install's Worker name goes in deploy.local.json.`);
   return out;
 }
