@@ -5,13 +5,19 @@
 //   npm run deploy -- --dry-run        everything except the upload; needs
 //                                      no Cloudflare login
 //   npm run deploy -- --skip-tests     build and typecheck instead of npm test
+//   npm run deploy -- --new-worker     a new install only: deploy under the
+//                                      workerName in deploy.local.json
+//   npm run deploy -- --new-worker     a new install only: deploy under the
+//                                      workerName in deploy.local.json
 //
 // Steps:
 //   1. `npm test`, which builds the shell (and regenerates
 //      contract/digest.ts) before it typechecks and tests. With --skip-tests:
 //      the build and both typechecks only.
 //   2. Writes wrangler.deploy.json (gitignored) next to wrangler.jsonc: the
-//      same config, with workers_dev true only for --workers-dev. Wrangler
+//      same config, with workers_dev true only for --workers-dev and, when
+//      deploy.local.json exists, its route, PUBLIC_ORIGIN var and (with
+//      --new-worker) Worker name. Wrangler
 //      reads it instead of wrangler.jsonc, so if Wrangler writes a provisioned
 //      D1 id back into its config, it lands in this file, not in git.
 //   3. The pre-deploy checks (scripts/predeploy-check.ts) on wrangler.jsonc,
@@ -27,17 +33,17 @@
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { configProblems, deployConfig, digestProblems, environmentProblems, readWranglerConfig, ROOT, secretProblems } from "./predeploy-check.ts";
+import { committedConfigProblems, configProblems, deployConfig, digestProblems, environmentProblems, localConfigProblems, localFileGitProblems, readLocalConfig, readWranglerConfig, ROOT, secretProblems } from "./predeploy-check.ts";
 
 export const DEPLOY_CONFIG = "wrangler.deploy.json";
-const FLAGS = new Set(["--workers-dev", "--dry-run", "--skip-tests"]);
+const FLAGS = new Set(["--workers-dev", "--dry-run", "--skip-tests", "--new-worker"]);
 
-export type DeployArgs = { workersDev: boolean; dryRun: boolean; skipTests: boolean };
+export type DeployArgs = { workersDev: boolean; dryRun: boolean; skipTests: boolean; newWorker: boolean };
 
 export function parseDeployArgs(argv: readonly string[]): DeployArgs | { error: string } {
   const unknown = argv.filter((a) => !FLAGS.has(a));
   if (unknown.length) return { error: `Unknown argument: ${unknown.join(" ")}. Allowed: ${[...FLAGS].join(", ")}.` };
-  return { workersDev: argv.includes("--workers-dev"), dryRun: argv.includes("--dry-run"), skipTests: argv.includes("--skip-tests") };
+  return { workersDev: argv.includes("--workers-dev"), dryRun: argv.includes("--dry-run"), skipTests: argv.includes("--skip-tests"), newWorker: argv.includes("--new-worker") };
 }
 
 // The exact arguments handed to Wrangler for the deploy.
@@ -83,7 +89,10 @@ async function main(): Promise<void> {
   }
 
   const raw = await readWranglerConfig();
-  const config = deployConfig(raw, args);
+  const { config: local, problems: localReadProblems } = readLocalConfig();
+  // Stop before writing anything when the local file is unusable.
+  failWith([...localReadProblems, ...localConfigProblems(local, args), ...localFileGitProblems()]);
+  const config = deployConfig(raw, args, local);
   const configPath = join(ROOT, DEPLOY_CONFIG);
   writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
   // Removed however the script ends (fail() exits the process).
@@ -91,6 +100,7 @@ async function main(): Promise<void> {
   console.log(`\n> pre-deploy checks (workers_dev ${args.workersDev})`);
   failWith([
     ...configProblems(raw).map((p) => `wrangler.jsonc: ${p}`),
+    ...committedConfigProblems(raw).map((p) => `wrangler.jsonc: ${p}`),
     ...configProblems(await readWranglerConfig(configPath), args).map((p) => `${DEPLOY_CONFIG}: ${p}`),
     ...digestProblems(),
     ...environmentProblems(),

@@ -9,6 +9,8 @@ dist/
 *.log
 .DS_Store
 wrangler.deploy.json
+# App domain, public origin and a new install's Worker name (docs/public.md section 10)
+deploy.local.json
 # Cookie jars from the curl steps in docs/deploy.md, in case one lands here
 jar
 cookies.txt
