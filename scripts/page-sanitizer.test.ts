@@ -152,7 +152,7 @@ test("every attribute outside the allowlist is refused, and allowed ones only on
 test("class and id are letters, digits, - and _, and os- is reserved", async () => {
   await refusedAll([html(`<p class="os-form">x</p>`), html(`<p class="a OS-x">x</p>`), html(`<p class="a.b">x</p>`), html(`<p class="">x</p>`), html(`<p class="é">x</p>`)], "page.class");
   await refusedAll([html(`<p id="os-x">x</p>`), html(`<p id="a b">x</p>`), html(`<p id="">x</p>`)], "page.id");
-  await refusedAll([html(`<os-form ref="Sign Up"></os-form>`), html(`<os-form ref="${"a".repeat(41)}"></os-form>`)], "page.form");
+  await refusedAll([html(`<os-form ref="Sign Up"></os-form>`), html(`<os-form ref="1signup"></os-form>`), html(`<os-form ref="${"a".repeat(41)}"></os-form>`)], "page.form");
 });
 
 // --- javascript: and other schemes ---------------------------------------------------

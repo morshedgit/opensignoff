@@ -66,7 +66,7 @@ export const PAGE_LIMITS = {
 
 export const ASSET_PATH = "/_os/a/";
 const ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const FORM_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const FORM_ID = /^[a-z][a-z0-9-]{0,39}$/; // as the manifest schema (contract 0.2)
 const NAME_TOKEN = /^[A-Za-z0-9_-]+$/;
 
 // --- The allowlist -----------------------------------------------------------
@@ -519,7 +519,7 @@ function attributeValue(el: El, name: string, value: string, ctx: Ctx, at: numbe
       return "";
     case "ref":
       if (!FORM_ID.test(value)) {
-        problems.add("page.form", "ref must be a form id: lowercase letters, digits and `-`, at most 40 characters.", where(at));
+        problems.add("page.form", "ref must be a form id: a lowercase letter, then lowercase letters, digits and `-`, at most 40 characters.", where(at));
         return null;
       }
       if (!ctx.forms.includes(value)) ctx.forms.push(value);

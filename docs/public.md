@@ -155,7 +155,7 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 - **Type selectors outside the page's own elements.** A type selector may name only an allowed element above, `html` or `body`. Anything else, such as `option`, `fieldset` or `legend`, can only be in the kernel's form markup. This is checked inside `:is()`, `:where()`, `:not()` and after `of` in `:nth-child()`.
 - **The kernel's `os-` names.** Class, id, element and keyframes names starting with `os-`, and custom properties starting with `--os-`.
 - **A long title or description.** Each is at most 200 and 500 characters, on one line.
-- **A malformed form id.** A form id in `ref` matches `[a-z0-9][a-z0-9-]{0,39}`, which the manifest validator must use too.
+- **A malformed form id.** A form id in `ref` matches `^[a-z][a-z0-9-]{0,39}$`, the manifest schema's pattern for form ids.
 - **A non-https public origin.** `PUBLIC_ORIGIN` must be `https:`.
 
 `os-base` starts with `*, *::before, *::after { box-sizing: border-box }`, because a plugin cannot write `*`.
