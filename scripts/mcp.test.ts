@@ -667,6 +667,45 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     }
   });
 
+  test("get_approval returns the declared forms wrapped as plugin text, to an Owner only (issue #84)", async () => {
+    const form = (consent: string) => ({ id: "signup", title: "Sign up <b>now</b>", submitLabel: "Send", fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }], consent: { purpose: "marketing", text: consent }, event: "forms-probe.signup_submitted" });
+    const mk = (version: string, forms: unknown[]) => {
+      const b = bundle({ name: "forms-probe", version, contractVersion: "0.2", scopes: forms.length ? ["forms.collect", "events.emit"] : ["events.emit"] });
+      const m = JSON.parse(b["manifest.json"]);
+      m.events = { emits: [{ type: "forms-probe.signup_submitted", description: "A visitor signed up." }] };
+      if (forms.length) m.public = { forms };
+      b["manifest.json"] = JSON.stringify(m);
+      return b;
+    };
+    const oc = await connect(tokens.owner);
+    const inst = await ok(oc, "request_install", { bundle: mk("1.0.0", [form("Send me offers.")]) });
+    const d1 = (await ok(oc, "get_approval", { approvalId: inst.approvalId })).approval;
+    assert.equal(d1.request.forms.kind, "untrusted_data");
+    assert.equal(d1.request.forms.source, "plugin");
+    assert.equal(d1.request.forms.value[0].consent.text, "Send me offers.");
+    assert.equal(d1.request.forms.value[0].title, "Sign up <b>now</b>");
+    await approveAsPerson(owner, inst.approvalId);
+    // A changed consent text is listed; an unchanged form is not.
+    const up = await ok(oc, "request_upgrade", { plugin: "forms-probe", bundle: mk("1.1.0", [form("Send me offers by email AND text.")]) });
+    assert.deepEqual(up.report.value.changedForms, ["signup"]);
+    assert.equal(up.report.value.needsConsent, true);
+    const d2 = (await ok(oc, "get_approval", { approvalId: up.approvalId })).approval;
+    assert.equal(d2.request.forms.value[0].consent.text, "Send me offers by email AND text.");
+    assert.deepEqual(d2.request.report.value.changedForms, ["signup"]);
+    // A removed form is an id in the report; no form text.
+    const gone = await ok(oc, "request_upgrade", { plugin: "forms-probe", bundle: mk("1.2.0", []) });
+    assert.deepEqual(gone.report.value.removedForms, ["signup"]);
+    assert.equal((await ok(oc, "get_approval", { approvalId: gone.approvalId })).approval.request.forms, undefined);
+    // Other roles: no form data, no form ids, in validate_plugin or anywhere.
+    for (const who of ["marketer", "staff"]) {
+      const r = await ok(await connect(tokens[who]), "validate_plugin", { bundle: mk("1.3.0", [form("Different consent.")]) });
+      assert.equal(r.report.value.needsConsent, true, who);
+      assert.equal(r.report.value.changedForms, undefined, who);
+      assert.equal(r.report.value.removedForms, undefined, who);
+      assert.ok(!JSON.stringify(r).includes("Different consent."), who);
+    }
+  });
+
   test("the card shows that the requester has since been disabled (issue #35)", async () => {
     const u = await A.addUser(owner, "marketer", "soon-disabled@example.test");
     const c = await connect((await token(owner, u.user.id)).token);

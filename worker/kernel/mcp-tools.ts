@@ -71,7 +71,9 @@ const bundleErrors = (errors: BundleError[]) => errors.map((e) => ({ code: e.cod
 // every other role gets the report without them. needsConsent stays, so they
 // can still tell that something needs consent. Every MCP tool that returns a
 // consent report goes through here.
-const OWNER_ONLY_REPORT_FIELDS = ["addedCredentials", "changedCredentials", "addedHosts", "removedScopes"];
+// Form ids are listed too: the forms are declared in manifest.json, which
+// only an Owner can read (issue #84).
+const OWNER_ONLY_REPORT_FIELDS = ["addedCredentials", "changedCredentials", "addedHosts", "removedScopes", "changedForms", "removedForms"];
 function reportFor<T extends object>(report: T, role: ToolContext["user"]["role"]): Partial<T> {
   if (role === "owner") return report;
   return Object.fromEntries(Object.entries(report).filter(([k]) => !OWNER_ONLY_REPORT_FIELDS.includes(k))) as Partial<T>;
@@ -119,6 +121,17 @@ function actionView(a: Manifest["actions"][number]) {
   };
 }
 
+function formsForConsent(bundle: Bundle, report: unknown) {
+  let forms: unknown[] = [];
+  try {
+    const f = JSON.parse(bundle["manifest.json"] ?? "")?.public?.forms;
+    if (Array.isArray(f)) forms = f;
+  } catch {}
+  const changed = report && typeof report === "object" && Array.isArray((report as { changedForms?: unknown }).changedForms) ? ((report as { changedForms: unknown[] }).changedForms) : null;
+  const shown = changed ? forms.filter((f) => changed.includes((f as { id?: unknown })?.id)) : forms;
+  return shown.length ? { forms: untrustedData(shown, "plugin") } : {};
+}
+
 // An approval as the AI sees it. The title, the request and the result can
 // all hold text a plugin or a person wrote.
 function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"]) {
@@ -131,6 +144,10 @@ function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"])
         files: Object.keys(bundle).sort().map((path) => ({ path, bytes: new TextEncoder().encode(bundle[path]).length })),
         ...(typeof req.fromVersion === "string" ? { fromVersion: ver(req.fromVersion) } : {}),
         ...(req.report !== undefined ? { report: untrustedData(req.report && typeof req.report === "object" ? reportFor(req.report, viewer.role) : req.report, "plugin") } : {}),
+        // The public forms the Owner consents to (issue #84): all of them on
+        // an install, the new or changed ones on an upgrade. Owner only, like
+        // hosts: they come from manifest.json, which no other role can read.
+        ...(viewer.role === "owner" ? formsForConsent(bundle, req.report) : {}),
       };
     } else request = untrustedData(a.request, a.plugin === CORE_REQUESTER ? "form" : "plugin");
   }

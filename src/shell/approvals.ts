@@ -593,6 +593,10 @@ export type BundleChanges = {
   addedCredentials: string[];
   changedCredentials: string[];
   addedSubscriptions: string[];
+  // Public forms (contract 0.2): on an install every declared form, on an
+  // upgrade the ones that are new or changed. removedForms are ids only.
+  changedForms: string[];
+  removedForms: string[];
   needsConsent: boolean;
 };
 
@@ -616,20 +620,22 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     addedCredentials: (manifest?.http?.credentials ?? []).map((c) => c.name),
     changedCredentials: [],
     addedSubscriptions: manifest?.events?.subscribes ?? [],
+    changedForms: formsOf(manifest).map((f) => f.id),
+    removedForms: [],
     needsConsent: true,
   };
 }
 
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent };
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
 // subscriptions: everything the owner consents to again.
 function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
   const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length;
+  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.changedForms.length;
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
@@ -683,7 +689,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       "section",
       { class: "consent" },
       h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
-      newLines.length ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m))) : h("p", { class: "muted" }, "No new permissions."),
+      newLines.length ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m))) : c.changedForms.length ? h("p", { class: "muted" }, "No new permission scopes, but forms changed. They need your consent: see Forms below.") : h("p", { class: "muted" }, "No new permissions."),
       c.removedScopes.length ? [h("h4", {}, "Permissions it gives up"), h("ul", {}, c.removedScopes.map((s) => h("li", {}, h("code", {}, s), " ", SCOPE_BY_NAME.get(s)?.title ?? "")))] : null,
       installed && m
         ? h(
@@ -732,6 +738,8 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
     );
   }
 
+  sections.push(...formsSections(c, m, installed !== null));
+
   // Workflows: the real steps.
   if (m?.workflows?.length) {
     sections.push(
@@ -761,6 +769,93 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   );
 
   return h("div", { class: "payload bundle" }, sections);
+}
+
+type FormDecl = { id: string; title?: unknown; submitLabel?: unknown; fields?: unknown; tags?: unknown; consent?: unknown; event?: unknown; thanksPath?: unknown };
+
+function formsOf(m: Manifest | undefined): FormDecl[] {
+  const f = (m as { public?: { forms?: unknown } } | undefined)?.public?.forms;
+  return Array.isArray(f) ? f.filter((x): x is FormDecl => isObj(x) && isStr(x.id)) : [];
+}
+
+// Public forms: what visitors are asked for, which contact fields it fills,
+// the consent text and the event. Everything but the ids is plugin text,
+// shown as text in the plugin region (never as HTML).
+function formsSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
+  const shown = formsOf(m).filter((f) => c.changedForms.includes(f.id));
+  const out: VNode[] = [];
+  if (shown.length) {
+    out.push(
+      h(
+        "section",
+        { class: "consent forms" },
+        h("h3", {}, upgrade ? "Forms this update adds or changes (you consent to these again)" : "Forms visitors can fill in on your public pages"),
+        h("p", { class: "muted" }, "Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval."),
+        shown.map(formView),
+      ),
+    );
+  }
+  if (c.removedForms.length) {
+    // TODO(#76): list the live pages that place these forms (affectedPages,
+    // docs/public.md section 9). No page store exists yet, so only ids.
+    out.push(
+      h(
+        "section",
+        { class: "consent forms" },
+        h("h3", {}, "Forms this update removes"),
+        h("p", { class: "muted" }, "Pages that place these forms will show \"This form is no longer available.\" and visitors can no longer submit them. Which live pages are affected is not listed yet."),
+        h("ul", {}, c.removedForms.map((id) => h("li", {}, h("code", {}, reveal(String(id), { newlines: false })), upgrade ? h("span", { class: "badge state-rejected" }, " removed") : null))),
+      ),
+    );
+  }
+  return out;
+}
+
+function formView(f: FormDecl): VNode {
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  const fields = Array.isArray(f.fields) ? f.fields.filter(isObj) : [];
+  const consent = isObj(f.consent) ? f.consent : null;
+  const maps = fields.filter((x) => isStr(x.contactField)).map((x) => `${one(x.label)} fills the contact's ${one(x.contactField)}`);
+  return h(
+    "article",
+    { class: "form-decl" },
+    h("h4", {}, h("code", {}, one(f.id))),
+    byPlugin(
+      "this form's title, labels, consent text and event",
+      h(
+        "dl",
+        { class: "meta" },
+        h("dt", {}, "Title"),
+        h("dd", {}, one(f.title)),
+        h("dt", {}, "Submit button"),
+        h("dd", {}, one(f.submitLabel)),
+        h("dt", {}, "Fields"),
+        h(
+          "dd",
+          {},
+          h(
+            "ul",
+            {},
+            fields.map((x) =>
+              h(
+                "li",
+                {},
+                one(x.label),
+                ` (${one(x.type)}${x.required === true ? ", required" : ""}${isStr(x.contactField) ? `, fills contact ${one(x.contactField)}` : ""}${Array.isArray(x.options) ? `, options: ${x.options.map(one).join(" / ")}` : ""})`,
+              ),
+            ),
+          ),
+        ),
+        h("dt", {}, "Contact fields filled"),
+        h("dd", {}, maps.length ? maps.join("; ") : "none"),
+        h("dt", {}, "Consent text"),
+        h("dd", {}, consent ? h("pre", { class: "message" }, reveal(String(consent.text ?? ""))) : "none (no consent checkbox)"),
+        h("dt", {}, "Event emitted"),
+        h("dd", {}, isStr(f.event) ? h("code", {}, one(f.event)) : "none"),
+        Array.isArray(f.tags) && f.tags.length ? [h("dt", {}, "Tags added"), h("dd", {}, f.tags.map(one).join(", "))] : null,
+      ),
+    ),
+  );
 }
 
 // A rollback, in kernel words (issue #27). Data is never rolled back, and
