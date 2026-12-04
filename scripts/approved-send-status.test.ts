@@ -108,13 +108,14 @@ describe("an approved send the partner answers with an error status", () => {
   });
 
   test("a 200 still succeeds, with no failure and no log line", async () => {
+    const before = (await logLines()).length;
     const id = await queue(staff, "/s200");
     const a = await approve(owner, id);
     assert.equal(a.failure, undefined);
     const v = (await k.get(`/test/approvals/${id}`)).body.result.value;
     assert.equal(v.ok, true);
     assert.equal(v.status, 200);
-    assert.equal((await logLines()).length, 2);
+    assert.equal((await logLines()).length, before, "no new log line");
   });
 
   test("a 302 is not a failure: the gateway does not follow it and returns it as the answer", async () => {
