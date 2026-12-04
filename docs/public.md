@@ -110,7 +110,8 @@ How option C stays safe if one browser fact turns out wrong (none of them is ver
 
 Smaller remaining risks:
 
-- **Plugin CSS can mislead within its own page.** It can hide or cover text, including the kernel's consent wording. The kernel's form CSS comes last with `!important` on the consent label and checkbox, and the approver sees the rendered result, but CSS is powerful. Owner question 4 offers to drop plugin CSS.
+- **Plugin CSS can mislead within its own page.** It can hide or cover text. The kernel's form rules sit in a cascade layer that plugin CSS cannot beat (section 5), so the consent wording, the checkbox and the hidden honeypot hold, but the plugin can still hide or cover its own text, and an element placed over the form can mislead. The approver sees the rendered result. Owner question 4 offers to drop plugin CSS.
+- **Links open in the same tab only.** The sandbox does not grant `allow-popups`, so in some browsers a ctrl-click or middle-click on a link does nothing. If popups are ever allowed, `allow-popups-to-escape-sandbox` must come with them, or the outside site opens sandboxed and broken.
 - **Same-site links.** A link on the page to `/account/delete?yes=1` on the business site is a top-level `GET` that carries the business's cookies. A well-built site does not change state on `GET`. The card flags every same-site link that is not a published page.
 - **The snippet runs in the business's code.** If the owner edits it to forward more, the named entrypoint still serves only the three public routes.
 
@@ -122,7 +123,7 @@ Option C puts every plugin, first-party included, on a no-script tier for public
 
 **Refuse, do not strip.** `PAGES.requestPublish` (section 9) returns a list of problems instead of a ticket when the HTML uses anything outside the allowlist, the way `validateBundle` does. Silent stripping would make the served page differ from what the AI meant and could hide that a plugin tried something. A refused publish never reaches the queue.
 
-**What the plugin supplies.** A body fragment (no `<html>`, `<head>` or `<body>`), an optional title and description, and an optional stylesheet as text. The kernel writes the document around it: doctype, `<meta charset>`, viewport, title, the kernel's base CSS, the plugin's CSS, then the fragment.
+**What the plugin supplies.** A body fragment (no `<html>`, `<head>` or `<body>`), an optional title and description, and an optional stylesheet as text. The kernel writes the document around it: doctype, `<meta charset>`, viewport, title, one kernel `<style>` element (the layer order, the kernel's form rules and base CSS, then the plugin's CSS wrapped in the last layer), then the fragment.
 
 **Allowed elements:** `h1` to `h6`, `p`, `br`, `hr`, `a`, `strong`, `em`, `b`, `i`, `u`, `s`, `small`, `mark`, `sub`, `sup`, `abbr`, `blockquote`, `q`, `cite`, `code`, `pre`, `ul`, `ol`, `li`, `dl`, `dt`, `dd`, `img`, `figure`, `figcaption`, `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, `section`, `article`, `header`, `footer`, `nav`, `main`, `aside`, `div`, `span`, `details`, `summary`, `address`, `time`, and the kernel placeholder `<os-form ref="<formId>"></os-form>`.
 
@@ -130,11 +131,13 @@ Not allowed, among others: `script`, `style` (CSS goes in the separate field), `
 
 **Allowed attributes:** `class`, `id`, `lang`, `dir`, `title`, `alt`, `width`, `height`, `colspan`, `rowspan`, `scope`, `datetime`, `open` (on `details`), `href` (on `a`), `src` (on `img`). No `style`, no `on*`, no `target`, no `srcset`, no `data-*` in v1.
 
-- `href`: `https:` URLs, `mailto:`, `tel:`, a path on the same site, or `#fragment`. Nothing else (`javascript:`, `data:`, `http:` are refused). The kernel adds `rel="noopener noreferrer"` to external links.
+- `href`: classified only after parsing. The kernel resolves every `href` with the WHATWG URL parser (the `URL` class in workerd, the same algorithm browsers use) against `PUBLIC_ORIGIN` plus the page path, and decides by the **resolved** URL, never by the string: scheme `https:` (same origin or not), `mailto:` or `tel:` pass; everything else (`javascript:`, `data:`, `http:`, `blob:`, `file:`, any other) is refused. A URL with a username or password is refused. The kernel then serves the resolved URL it classified, not the plugin's spelling: same-origin links as a path, others as the full serialized URL, with `rel="noopener noreferrer"` on off-site links. So `/\evil.test/x`, a slash, tab, slash form and character-entity spellings all resolve, by the browser's own rules, to `evil.test`, and are listed on the card as off-site links to `evil.test`; `https://example.com@evil.test/` resolves to host `evil.test` with a username and is refused.
 - `src` on `img`: only `asset:<assetId>`, which the kernel rewrites to `/_os/a/<assetId>`. External images are refused: they would tell a third party about every visitor.
 - `class` and `id`: letters, digits, `-` and `_`. The prefix `os-` is reserved for the kernel.
 
-**CSS:** at most 50 KiB. No `@import`, no `@font-face`, no `url()` except `url(asset:<assetId>)`, no `</`, no `\` escapes, no `expression(`. Selectors may not name the `os-` prefix. The CSP allows exactly this stylesheet and the kernel's by SHA-256 hash.
+**CSS:** at most 50 KiB, checked on CSS tokens, not on text. Refused: `@import`, `@font-face`, `@layer`, `@namespace`; `</`; `\` escapes; `expression(`; every function or string that can load a resource (`url()`, `image-set()`, `-webkit-image-set()`, `src()`, `image()`, `cross-fade()`, `element()`) except `url(asset:<assetId>)`, which the kernel rewrites; selectors that name the `os-` prefix or the types `form`, `input`, `label`, `button`, `select` and `textarea`. CSP would block an outside load anyway, but this first layer holds on its own.
+
+**Cascade layers.** The kernel's `<style>` starts with `@layer os-forms, os-base, plugin;`. The kernel's form rules (the consent label and checkbox visible, the honeypot off-screen, the submit button usable) are in `os-forms` with `!important`; the base CSS is in `os-base`; the plugin's CSS is wrapped by the kernel in `@layer plugin { ... }`. An important declaration in an earlier layer beats an important declaration in a later layer, whatever the specificity, so a plugin rule such as `#wrap .x { display: none !important }` cannot hide the consent text or show the honeypot. The CSP allows exactly this one `<style>` by its SHA-256 hash, computed over the text the kernel wrote.
 
 **Serializer.** The kernel parses the fragment into its own small tree of allowed nodes, then writes the output itself: every text node escaped, every attribute value quoted and escaped, every element closed explicitly. The served HTML is the kernel's serialization, never the plugin's bytes. Because the output contains no raw-text element (`script`, `style` inside the body, `textarea`, `title` in the body), no comments and no foreign content (`svg`, `math`), a browser parses it the same way the kernel built it. That closes the parser-difference tricks that defeat strip-based sanitizers.
 
@@ -155,11 +158,11 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 **What the approver sees (risk 3).** The card is built by the kernel from the stored ticket:
 
 1. The full public URL (`https://example.com/holidays-landingpage`), from the deploy's `PUBLIC_ORIGIN` (section 10).
-2. **The real rendered page**, at desktop and phone widths, in a frame from a session-gated kernel route (`GET /api/pages/preview/<ticketId>`). Its document is the bytes that will be served with two differences: image URLs, and the form's per-request token and UTM fields (below). That route uses the same CSP as the public page, with `sandbox` and no `allow-forms`, plus `frame-ancestors 'self'`. The preview runs on `app.example.com`, the origin that holds the session cookie, so it gets at least the public page's isolation: opaque origin, no script, no forms.
+2. **The real rendered page**, at desktop and phone widths, in a frame from a session-gated kernel route (`GET /api/pages/preview/<ticketId>`). Its document is the bytes that will be served with two differences: image URLs, and the form's per-request token and UTM fields (below). That route uses the public page's CSP with three changes: `sandbox` without `allow-forms`, `frame-ancestors 'self'`, and `img-src` set to the preview's own image path on the app origin (`https://app.example.com/api/pages/preview/<ticketId>/a/`) instead of `/_os/a/`. The preview runs on `app.example.com`, the origin that holds the session cookie, so it gets at least the public page's isolation: opaque origin, no script, no forms.
 
    **Preview images.** A document with an opaque origin probably does not send the `SameSite=Strict` session cookie with its image requests (not verified), so session-gated image URLs could show the approver broken images. The preview therefore does not rely on the cookie: each image URL is a capability link, `/api/pages/preview/<ticketId>/a/<assetId>?t=<hmac>`, signed for that ticket and asset and valid for 15 minutes, which serves the same bytes as the public `/_os/a/<assetId>`. The digest covers each asset's SHA-256, so the approver sees the same image the public will.
 3. **The real HTML diff:** the serialized HTML and CSS against the page live at that path now, or "new page". The kernel builds this item itself; plugin-supplied diff items keep their 100,000-character cap, the page item has its own 250 KiB cap per side, well inside the 2 MB ticket row.
-4. Every outbound link host, listed. Every same-site link that is not a published page, flagged.
+4. Every link, classified by its resolved URL (section 5): every off-site host listed, each `mailto:` and `tel:` target listed, and every same-site link that is not a published page flagged.
 5. Every form on the page: its fields, which contact fields they fill, the event it starts, and the consent text, word for word.
 6. Every image used, shown.
 
@@ -186,36 +189,59 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 - The validator caps the sum of a form's `maxLength` values at 6,000 characters, so the timeline entry (its `data` is at most 16 KiB, docs/kernel.md section 5) fits even with every value wrapped as untrusted text. If the wrapped entry would still be larger (for example text full of characters that JSON escapes), the post is refused with `413` before anything is written.
 - The form must be declared by an installed plugin and placed on a live page; otherwise `404`.
 
-**The render token.** When the kernel serves a page it writes into each form a token: the form id, the page path and the time it was rendered, signed with HMAC-SHA-256. The key is derived from `VAULT_KEY` with HKDF and a fixed label (`opensignoff-form-token-v1`), so no third secret is needed and the vault key itself is never used for anything else. On submit the kernel checks the signature, that the form id matches the URL, and the age. The token proves the post came from a page the kernel rendered; it replaces the `Origin` check, which cannot work from a sandboxed page. Requests that carry an `Origin` other than `null` or the public origin are refused as well.
+**The render token.** When the kernel serves a page it writes into each form a token: the form id, the page path and the time it was rendered, signed with HMAC-SHA-256. The key is derived from `VAULT_KEY` with HKDF and a fixed label (`opensignoff-form-token-v1`), so no third secret is needed and the vault key itself is never used for anything else. On submit the kernel checks the signature, that the form id matches the URL, and the age. The token shows the post came from a page the kernel rendered at some point in the last 24 hours; it replaces the `Origin` check, which cannot work from a sandboxed page. It is a spam heuristic, not proof of each post: a token can be reused until it expires, so the 3-second check stops only bots that post without waiting. The rate limits below do the real bounding. Requests that carry an `Origin` other than `null` or the public origin are refused as well.
 
 **Spam (owner answer 3).**
 
-- **Honeypot.** A text field named `_os_hp`, labelled "Leave this field empty", moved off-screen by the kernel's CSS, with `tabindex="-1"` and `autocomplete="off"`. A non-empty value is answered with the normal thank-you page and nothing is stored, so a bot learns nothing.
+- **Honeypot.** A text field named `_os_hp`, labelled "Leave this field empty", moved off-screen by a kernel rule in the `os-forms` layer (section 5, so plugin CSS cannot reveal it and make real visitors fill it), with `tabindex="-1"` and `autocomplete="off"`. A non-empty value is answered with the normal thank-you page and nothing is stored, so a bot learns nothing.
 - **Minimum time to submit.** A token younger than 3 seconds is answered the same way. Older than 24 hours is `400` with "This form has expired. Reload the page and try again."
 - **Turnstile hook.** The checks run as a list (`spamChecks`), so Turnstile can be added later as one more check. It would need script on the page: the CSP would gain one kernel-hashed script and `https://challenges.cloudflare.com` in `script-src` and `frame-src`, and the sandbox would gain `allow-scripts`. Plugin HTML would still carry no script (the sanitizer is unchanged), but the second barrier against script would then be the hashes alone. That is why it waits for the owner.
 
-**Rate limits.** In D1, like the login limit (`login_attempts`, docs/kernel.md section 2): SHA-256 keys, conditional inserts, purged by the scheduled handler. Working assumptions for the owner to change:
+**Order of checks: cheap first, D1 last.** D1 is the kernel's only database, shared with sign-in, the shell and every plugin's CRM writes, so a refused post must cost as little as possible.
+
+1. Method, `content-type` and `content-length`; the body read with a hard 16 KiB cap. No I/O.
+2. Parse the body: at most 30 names, no repeated name, every value at most 5,000 characters. No I/O.
+3. The render token: HMAC check (the derived key is cached per isolate), form id matches the URL, age between 3 seconds and 24 hours. The honeypot. No I/O.
+4. The Workers rate-limit binding, a coarse front gate (below). No D1.
+5. One D1 batch: the form is declared and placed on a live page, and the exact counters (below).
+6. Field values against the form's declaration, then the writes.
+
+A post refused at steps 1 to 4 costs Worker CPU only, with no D1 query. A post refused at step 5 costs one D1 batch. A honeypot or too-fast post is answered at step 3 with the normal thank-you page, so it learns nothing and costs nothing more.
+
+**Who counts as one client.** The client IP from `cf-connecting-ip`; an IPv6 address is keyed by its /64 prefix, because one client usually holds a whole /64 and could rotate through it. IPv4 is keyed by the full address. Keys are stored as SHA-256 hashes.
+
+**Front gate: the Workers rate-limit binding.** Cloudflare documents its counts as per location and approximate, with periods of 10 or 60 seconds. That is fine for a gate: it is cheap, it is not D1, and it stops a burst from one client before the database sees it. Working assumption: 10 posts a minute per client key, and 60 a minute per form. Its `namespace_id` is an account-unique integer, not a secret, and goes in `wrangler.jsonc`.
+
+**Exact limits: fixed-window counters in D1.** One row per key and window, `(key, window_start, n)`, incremented with `INSERT ... ON CONFLICT (key, window_start) DO UPDATE SET n = n + 1 WHERE n < <limit>`, all keys of one post in one batch. A post costs one row write per key, never a count over many rows. The scheduled handler deletes windows that have ended. Working assumptions for the owner to change:
 
 | Key | Limit |
 |-----|-------|
-| Client IP, per form | 5 in 10 minutes |
-| Client IP, all forms | 20 in an hour |
+| Client, per form | 5 in 10 minutes |
+| Client, all forms | 20 in an hour |
+| Posts with no client IP, per form | 30 in an hour |
 | Per form | 300 in an hour, 2,000 in a day |
 
-Over a limit: `429` with a plain page and `Retry-After`. When a form hits its hourly or daily cap, the Owners get one `notify.team` notice per form per day. The Workers rate-limit binding was considered and not used: Cloudflare documents its counts as per location and approximate, with periods of only 10 or 60 seconds.
+Over a limit: `429` with a plain page and `Retry-After`. When a form hits its hourly or daily cap, the Owners get one `notify.team` notice per form per day.
 
-The client IP is read from `cf-connecting-ip`. **Not verified:** that this header arrives unchanged through the binding when the snippet forwards the original request. Cloudflare documents that same-zone subrequests keep the client IP in `CF-Connecting-IP`; the docs we read do not cover service bindings. Without the header (some local setups, or if the binding drops it) only the per-form limits apply and the kernel logs once per hour that IP limits are off. A post-deploy check confirms it (section 12).
+**When the visitor IP is missing.** **Not verified:** that `cf-connecting-ip` arrives unchanged through the binding when the snippet forwards the original request. Cloudflare documents that same-zone subrequests keep the client IP in `CF-Connecting-IP`; the docs we read do not cover service bindings. Without the header, every such post shares one "no IP" key per form with its own small limit (30 an hour, table above). So clients without an IP can use up only that bucket, never the form's whole hourly or daily cap, and visitors whose IP is present keep getting through. The kernel logs once per hour that posts arrive without an IP. A post-deploy check confirms the header (section 12).
 
 **What a submission writes (owner answer 5).** All of it is kernel code; no plugin code runs on a public request.
 
-1. **The contact, fill only.** `upsertContact` today replaces given fields. On a public form that would let anyone change a contact's name or phone by knowing their email. So public submissions use a new kernel mode of the CRM write: match by email, then phone, as today; **fill fields that are empty, never overwrite a stored value**; add the form's tags. When the email and the phone match two different contacts, the email's contact wins and the phone is not stored on it. Values that differ from what is stored go only into the timeline entry, so the owner can see "submitted name X, stored name Y". This is a kernel rule in `crm.ts`, not a contract change.
+1. **The contact: identifiers are never added to an existing contact.** `upsertContact` today replaces given fields. On a public form that would let anyone change a contact's details by knowing their email. Filling only empty fields is not enough either: many salon walk-ins have a phone and no email, so a stranger who types a new email with that person's phone would attach their own email to the contact, and a later `notify.contact` ticket reads the recipient from the contact (`notify.ts`, `prepareContactMessage`), so the approver would see a plausible address and the message would go to the stranger. The same holds the other way round for a newsletter contact with an email and no phone. So public submissions use a new kernel mode of the CRM write:
+   - Match by email, then phone, as today.
+   - **No match:** create the contact with the submitted name, email and phone.
+   - **Match:** never write `email` or `phone` on it, even when the field is empty. Any submitted identifier that is not already the contact's own goes only into the timeline entry ("submitted email X"), for the owner to add by hand if it is right. `name` is filled only when the stored name is empty, never overwritten. The form's tags are added.
+   - When the email and the phone match two different contacts, the email's contact is used, and the phone goes only to its timeline entry.
+   - Every value that differs from what is stored is in the timeline entry, so the owner sees "submitted name X, stored name Y".
+
+   This is a kernel rule in `crm.ts`, not a contract change.
 2. **A timeline entry** on that contact: `source` the declaring plugin, `kind` `form.submitted`, `data` holding the form id, page path, every submitted value, and the UTM fields. All submitted text is untrusted (risk 2): stored and returned as `UntrustedText` and `UntrustedData` with source `form` (contract section 8), shown as text in the shell and as quoted data over MCP.
 3. **A consent record** if the form declares consent and the box was ticked (below).
 4. **The form's event,** `<plugin>.<event>` as declared, with the contact id, form id, page path and the submitted values (wrapped as untrusted). Workflows and subscribers start from it. The plugin itself learns about the submission through this event, not by being called.
 
-Then a `303` to the form's declared thank-you page (a published path), or a plain kernel thank-you page.
+Then a `303` to the form's declared thank-you page, or a plain kernel thank-you page. `thanksPath` must be a live page when a page placing the form is published (else the publish is refused with that problem); if it is unpublished later, the kernel thank-you page is used.
 
-**Budgets.** A public request never loads a plugin's Dynamic Worker, so a flood costs D1 writes and Worker CPU, not new plugin isolates. The CRM writes are chainless, so their core events count against the declaring plugin's existing write budget of 1000 a minute (docs/kernel.md section 12); the form limits above (300 an hour per form) keep a flood far below it. The form's own event counts against the plugin's emit budget of 60 a minute; over it, the submission is still saved and only the event is cut, with a line in the plugin log, as today.
+**Budgets.** A public request never loads a plugin's Dynamic Worker, so a flood costs Worker CPU and, past the front gate, D1, not new plugin isolates. A refused post costs at most one D1 batch (the order of checks above). The CRM writes are chainless, so their core events count against the declaring plugin's existing write budget of 1000 a minute (docs/kernel.md section 12); the form limits above (300 an hour per form) keep a flood far below it. The form's own event counts against the plugin's emit budget of 60 a minute; over it, the submission is still saved and only the event is cut, with a line in the plugin log, as today.
 
 **Consent (CASL, risk 5).** A form may declare `consent: { purpose: "marketing", text }`. The kernel renders an unticked checkbox with that exact text; it is never ticked in advance and never required to submit. The kernel appends the business's identity line from the workspace settings (business name and a mailing address or web address, and that the person can unsubscribe at any time), and refuses to publish a page with a consent form until those settings are filled. When the box is ticked, the kernel stores in a new D1 table `consents`: contact id, purpose, the exact text shown (and its SHA-256), the form id, the page path and version, the time, and the declaring plugin. Unticked means no record; the contact is still created. Withdrawal is a later issue. This records consent; it does not yet stop a marketing send to someone without it. That check belongs on `notify.contact` and is listed as a follow-up (section 14, issue 11). This design is not legal advice.
 
@@ -243,12 +269,13 @@ content-type: text/html; charset=utf-8
 content-security-policy: default-src 'none'; img-src https://example.com/_os/a/; style-src 'sha256-<kernel css>' 'sha256-<plugin css>'; form-action https://example.com/_os/f/; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms
 x-content-type-options: nosniff
 referrer-policy: no-referrer
-cross-origin-opener-policy: same-origin
 permissions-policy: camera=(), microphone=(), geolocation=(), payment=()
 cache-control: no-store
 ```
 
-The origin in the CSP is the public origin, taken from the deploy's `PUBLIC_ORIGIN`, not from the request's `Host`. `no-store` because each page with a form carries a fresh render token, and because it makes unpublish immediate. A small business's page traffic is well within what the Worker can render per request. Edge caching of form-free pages can come later.
+The origin in the CSP is the public origin, taken from the deploy's `PUBLIC_ORIGIN`, not from the request's `Host`.
+
+**No `Cross-Origin-Opener-Policy`.** The HTML Standard ("create navigation params by fetching") turns a top-level navigation into a network error when the response's sandbox flags are not empty and its COOP is anything but `unsafe-none`. With the CSP `sandbox` directive, `cross-origin-opener-policy: same-origin` would make every published page fail to load for visitors, while the sign-off preview (a frame, where COOP does not apply) still looked fine. COOP would add nothing here anyway: no script runs, popups are not allowed, and off-site links carry `noopener`. Build issue 5's test pins this exact header set, so COOP cannot come back by accident. `no-store` because each page with a form carries a fresh render token, and because it makes unpublish immediate. A small business's page traffic is well within what the Worker can render per request. Edge caching of form-free pages can come later.
 
 **One Worker per business (owner answer 4).** The `pages` table has no workspace column, and paths are global to the deploy.
 
@@ -296,6 +323,11 @@ Rules the validator adds: form ids unique, lowercase, at most 40 characters; fie
 
 **Upgrades:** an added or changed form (new field, changed consent text, changed contact mapping) is listed by `validateUpgrade` as `changedForms` and needs consent, like a new scope.
 
+Removals, and what happens to live pages:
+
+- **A form removed, or `forms.collect` dropped.** `validateUpgrade` lists the live pages that place the form as `affectedPages`, and the upgrade card warns that their forms stop working. After the upgrade, a page's `<os-form>` for a form that no longer exists renders a fixed kernel line, "This form is no longer available.", and posts to it are `404`. The page itself stays live until someone unpublishes it.
+- **`pages.publish` and `pages.manage` dropped.** Approved pages stay live: they were signed off as content, and taking them down is a separate, immediate act. The upgrade card lists them. The plugin can no longer publish, list or unpublish; Owners and Marketers still unpublish from the shell.
+
 ## 9a. The first-party pages plugin
 
 `plugins/pages`, on the same contract as any generated plugin (CLAUDE.md section 4, "website and landing pages"). Scopes: `pages.publish` (with `pages.manage`), `forms.collect`, `events.emit`. It is the plugin an owner gets by default; a campaign plugin the AI writes can do the same with its own forms.
@@ -333,7 +365,7 @@ Checked in the Cloudflare docs on 2026-12-04 (each page's "Last updated" date in
 - Routes (Oct 18, 2026): routes cannot be the target of a same-zone `fetch()`; not used here.
 - Static assets, routing and `run_worker_first` (Nov 12, 2026): asset matches are served before the Worker runs; `run_worker_first` changes that. Nothing about bindings to named entrypoints.
 - HTTP headers, "CF-Connecting-IP in Worker subrequests": same-zone subrequests reflect the client IP; cross-zone ones do not. Nothing about service bindings.
-- Rate Limiting binding (and its changelog of Nov 4, 2026): per location, approximate, periods of 10 or 60 seconds.
+- Rate Limiting binding (and its changelog of Nov 4, 2026): per location, approximate, periods of 10 or 60 seconds; used only as the front gate in section 7.
 - HTMLRewriter (Apr 23, 2026): a streaming rewriter with element, text and comment handlers.
 - Workers cache between Workers: the callee's cache is used on a binding only if the callee enables caching; this design does not.
 
@@ -341,16 +373,18 @@ Not verified, each with where it gets checked:
 
 1. A binding to the named entrypoint does not serve static assets (build issue 5 locally; post-deploy check: `/index.html` and `/_astro/*` through the site are `404`).
 2. `cf-connecting-ip` reaches `PublicSite` through the binding (post-deploy: two submissions from two networks land in two IP rows).
-3. Browser behaviour, all of it (build issue 9, in current Chrome, Firefox and Safari): a top-level document with CSP `sandbox allow-forms` has an opaque origin (`document.cookie` throws or is empty) and runs no script; its form post carries `Origin: null`; `form-action` with a path blocks a post elsewhere on the same site; the `303` after a post is not blocked by `form-action`; images from the full-origin `img-src` load inside the sandbox; the business site's `SameSite=Lax` cookies are not attached to the post. Section 4's table says what still holds if any of these fails.
+3. Browser behaviour, all of it (build issue 9, in current Chrome, Firefox and Safari): a top-level document with CSP `sandbox allow-forms` has an opaque origin (`document.cookie` throws or is empty) and runs no script; its form post carries `Origin: null`; `form-action` with a path blocks a post elsewhere on the same site; the `303` after a post is not blocked by `form-action`; images from the full-origin `img-src` load inside the sandbox; the business site's `SameSite=Lax` cookies are not attached to the post; **the page loads at top level with exactly the header set of section 8** (in particular, with no COOP); a ctrl-click on a link. Section 4's table says what still holds if any of these fails.
 4. Whether HTMLRewriter reports comments and stray doctype inside a fragment in a way the allowlist can refuse (build issue 3).
 5. Whether a sandboxed preview document sends the `SameSite=Strict` session cookie with its image requests. The design assumes it does not and uses capability links (section 6), so either answer is safe; build issue 4 tests that the links work without the cookie.
+6. The headers that reach the visitor on the real site. The page's answer travels back through the business site's Worker, and a zone Transform Rule or the site's own header middleware could replace or drop the CSP. The sanitizer would still hold, but the second layer would be gone without anyone noticing. Post-deploy check: fetch a published page through the real site URL and compare every header with section 8, byte for byte.
 
 ## 13. New questions for the owner
 
 1. **Where page paths live.** Recommended: any path, served only when the business site itself answers `404` (the site always wins, no list to keep in sync). The alternative is a fixed prefix such as `/p/`, forwarded before the site runs; needed only for sites that never answer `404`. The snippet supports both; which is the default?
 2. **Contract version number.** "0.2" is already named for #12, #14 and #22, which wait for your word. Recommended: this addition ships alone as 0.2 and those move to 0.3, so public pages are not held up by them.
-3. **Existing contacts and public forms.** Recommended: a public submission fills empty fields only and never overwrites a stored name, email or phone; differences go to the timeline. The alternative is today's upsert rule, which lets anyone who knows an email change that contact's details.
-4. **Plugin CSS on public pages.** Recommended: allow one plugin stylesheet (hashed, no outside URLs, no fonts), because a landing page without styling will not look like the business. The alternative is a fixed kernel theme with a few colour settings: safer (plugin CSS cannot hide the consent text) but plain.
+3. **Existing contacts and public forms.** Recommended: a submission that matches an existing contact never adds or changes its email or phone, even when one is empty; any new identifier goes only to the timeline entry for you to add by hand. Its name is filled only when empty. A submission that matches nobody creates the contact in full. Otherwise a stranger could type someone's phone plus their own email and receive that person's messages. The alternative is today's upsert rule, which lets anyone who knows an email or phone change that contact's details.
+4. **Plugin CSS on public pages.** Recommended: allow one plugin stylesheet (hashed, in a cascade layer below the kernel's form rules, no outside URLs, no fonts), because a landing page without styling will not look like the business. The alternative is a fixed kernel theme with a few colour settings: safer (plugin CSS cannot hide or cover any text) but plain.
+5. **Who may approve a publish.** A publish is the action most exposed to prompt injection (risk 2): the AI client that drafts the page reads outside text. Under today's gated-send rule, the Owner whose own AI client asked for the publish may approve it alone. Recommended: keep that rule for v1, because many small businesses have one Owner and would otherwise never publish, and the card shows the real page, every link and every form. A second-person rule (a different Owner, or an Owner plus a Marketer) would be a new rule for publish tickets only; it could come later as a workspace setting for businesses with two or more Owners.
 
 ## 14. Build issues
 
@@ -368,23 +402,23 @@ Proposed; the manager creates them after the owner agrees. Sizes: S about a day,
 
 3. **Kernel page sanitizer and serializer.**
    Change: a kernel module that parses a fragment and CSS against section 5's allowlist, refuses with listed problems, and writes canonical HTML; asset rewriting.
-   Done when: tests run in workerd and cover each refused element and attribute, `javascript:` in every spelling (entities, case, whitespace), comments, mismatched tags, nested-form and `noscript` parser tricks, oversized input; serializing the output again gives the same bytes.
+   Done when: tests run in workerd and cover each refused element and attribute, `javascript:` in every spelling (entities, case, whitespace), comments, mismatched tags, nested-form and `noscript` parser tricks, oversized input; links are classified and served by their resolved URL, including `/\evil.test/x`, slash-tab-slash and entity spellings, each listed as an off-site link to `evil.test`, and `https://example.com@evil.test/` refused for its username; CSS refuses `image-set()`, `-webkit-image-set()` and `src()` with string URLs, `@layer`, and form-element selectors; serializing the output again gives the same bytes.
    Size: M. Depends on: nothing.
 
 4. **Pages store, publish tickets, unpublish, and the sign-off card.**
-   Change: D1 `pages` and `page_versions`; the `PAGES` stub and its preview stub; publish ticket with the kernel-built page item and digest; `GET /api/pages/preview/:ticketId` and the one-hour draft previews of section 9a, with images through signed capability links; the shell's preview frame node, `frame-src 'self'` in the pinned CSP, the HTML diff, link hosts and form list on the card; a Pages view with Unpublish; MCP tools `list_public_pages` and `unpublish_page`.
-   Done when: a plugin's publish creates a ticket and serves nothing; approving serves it; preview images load without the session cookie and a capability link for another ticket or an expired one is refused; the shell digest covers the served bytes and a changed page is refused with `approval.changed`; the preview route sends the sandbox CSP; unpublish is `404` on the next request; an Owner approves a page their own action requested.
+   Change: D1 `pages` and `page_versions`; the business identity settings (name and mailing or web address) in the workspace, editable by Owners, and the publish check that refuses a page with a consent form until they are filled; the `PAGES` stub and its preview stub; publish ticket with the kernel-built page item and digest; `GET /api/pages/preview/:ticketId` and the one-hour draft previews of section 9a, with images through signed capability links; the shell's preview frame node, `frame-src 'self'` in the pinned CSP, the HTML diff, link hosts and form list on the card; a Pages view with Unpublish; MCP tools `list_public_pages` and `unpublish_page`.
+   Done when (tested on the store directly; the public router is issue 5): a plugin's publish creates a ticket and stores nothing live; approving makes it the live version that the store returns for its path; unpublish removes it at once; preview images load without the session cookie and a capability link for another ticket or an expired one is refused; the shell digest covers the stored document and a changed page is refused with `approval.changed`; the preview route sends the preview CSP of section 6; a consent-form page is refused until the identity settings exist; an Owner approves a page their own action requested.
    Size: L. Depends on: 2, 3.
 
 5. **`PublicSite` entrypoint and public router.**
    Change: the named entrypoint, its route table, headers, error handler, public assets, cookie stripping; local test of a second Worker binding to it.
-   Done when: through the binding, pages and images serve with the exact headers; `/api/me`, `/mcp`, `/index.html`, `/_astro/*`, `/test/*` are `404`; no response sets a cookie; a request with business cookies behaves the same as one without.
+   Done when: through the binding, an approved page and its images serve, and the test pins the exact header set of section 8 (no COOP, nothing added or missing); an unpublished page is `404` on the next request; `/api/me`, `/mcp`, `/index.html`, `/_astro/*`, `/test/*` are `404`; no response sets a cookie; a request with business cookies behaves the same as one without.
    Size: M. Depends on: 4.
 
 6. **Form endpoint.**
-   Change: section 7 in full: request limits, render token, honeypot, timing, D1 rate limits and purge, the fill-only CRM write, timeline entry, consent record and workspace identity settings, event, thank-you, notices on caps.
-   Done when: tests cover each refusal code; a known email cannot overwrite a stored name or phone; submitted markup comes back as untrusted text over the API and MCP; the event starts a workflow; a flood stops at the per-form limit with one Owner notice; consent stores the exact text shown.
-   Size: L. Depends on: 2, 5.
+   Change: section 7 in full: the order of checks, request limits, render token, honeypot, timing, the rate-limit binding as front gate, fixed-window D1 counters and their purge, IPv6 keyed by /64, the no-IP bucket, the public CRM write rule, timeline entry, consent record (using issue 4's identity settings), event, thank-you, notices on caps.
+   Done when: tests cover each refusal code; posts refused at the token, honeypot and timing steps make no D1 query; a known email cannot overwrite a stored name; a submission matching a contact by phone never adds its email, and one matching by email never adds its phone, both landing in the timeline entry instead; posts without an IP cannot use up the form's hourly cap; submitted markup comes back as untrusted text over the API and MCP; the event starts a workflow; a flood stops at the per-form limit with one Owner notice; consent stores the exact text shown.
+   Size: L. Depends on: 2, 4, 5.
 
 7. **Site forwarding snippet and setup guide.**
    Change: the one-file snippet (fallback and prefix modes, cookie stripping), a section in docs/deploy.md for the binding and the Custom Domain.
@@ -394,12 +428,12 @@ Proposed; the manager creates them after the owner agrees. Sizes: S about a day,
 8. **First-party pages plugin.**
    Change: `plugins/pages` as in section 9a: drafts and versions in its SQLite, actions `saveDraft`, `listDrafts`, `getDraft`, `checkDraft`, `requestPublish`, `unpublish`; a contact form and a newsletter form with consent; ui.json pages; its own tests (contract section 13).
    Done when: from a sentence over MCP, the AI drafts a page, checks it, requests publish; the Owner approves in the inbox; the page serves through the stand-in site; a submission reaches the contact and the timeline.
-   Size: M. Depends on: 4, 6.
+   Size: M. Depends on: 4, 6, 12.
 
-9. **Browser checks for the sandbox.**
-   Change: a manual (or Playwright, if the owner allows a dev dependency) check of every browser fact in section 12 point 3 against a local or deployed page; results recorded in this file.
-   Done when: each fact is marked verified or not for Chrome, Firefox and Safari, and any failure has an issue.
-   Size: S. Depends on: 5, 6.
+9. **Browser spike for the sandbox, early.**
+   Change: before issues 3 and 4, a half-day spike: a throwaway local Worker serves one hand-written page and one form endpoint with exactly the headers of section 8, and someone checks every browser fact in section 12 point 3 by hand (or with Playwright, if the owner allows a dev dependency). Results recorded in this file. The same checks run again on the real pages once issues 5 and 6 are merged.
+   Done when: each fact is marked verified or not for Chrome, Firefox and Safari, including "the page loads at top level with this header set", and any failure has an issue or a change to this design.
+   Size: S. Depends on: nothing; do it first.
 
 10. **Attribution (later).**
     Change: UTM on the contact and deal; Analytics Engine page counts; a StatCard source for page views.
@@ -410,3 +444,8 @@ Proposed; the manager creates them after the owner agrees. Sizes: S about a day,
     Change: `notify.contact` tickets for a marketing purpose show the contact's consent record, or a warning when there is none; a confirmation email (double opt-in) for consent given through a public form, itself a gated send; withdrawal (unsubscribe) records `withdrawn_at`.
     Done when: the approval card shows consent status, and a withdrawn contact's marketing send is refused when it is created.
     Size: M. Depends on: 6.
+
+12. **Consent screens for forms at install and upgrade.**
+    Change: the shell's install card lists each declared form under `forms.collect` (fields, the contact fields they fill, consent text, event); the upgrade card shows `changedForms` and `affectedPages` (section 9); MCP `get_approval` returns the same.
+    Done when: shell tests render both cards from a bundle with forms, a changed consent text shows as a change needing consent, and a removed form lists the live pages it breaks.
+    Size: S. Depends on: 2.
