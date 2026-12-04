@@ -50,7 +50,7 @@ No tool approves, rejects or decides. `scripts/mcp.test.ts` checks the tool name
 |------|-------|--------|--------------------------|
 | `whoami` | any | read | |
 | `get_contract` | any | read | `SCOPES`, `CORE_EVENTS`, the two schema files, `contract-text.ts` |
-| `validate_plugin` | any | read | `validateBundle`, `validateUpgrade` when the plugin is installed. Only an Owner gets `addedCredentials` and `changedCredentials` in the report, as `GET /api/plugins/:name/credentials` is Owner only (issue #31) |
+| `validate_plugin` | any | read | `validateBundle`, `validateUpgrade` when the plugin is installed. Only an Owner gets `addedCredentials`, `changedCredentials`, `addedHosts` and `removedScopes` in the report (credentials: `GET /api/plugins/:name/credentials` is Owner only, issue #31; hosts and removed scopes: issue #61); `needsConsent` stays for every role |
 | `preview_plugin` | owner, marketer | preview | `PluginSupervisor.preview` on `preview:<uuid>` |
 | `preview_call_action` | owner, marketer | preview | `PluginSupervisor.callAction` on the preview |
 | `request_install` | owner | ticket | `requestInstall` |
@@ -65,6 +65,8 @@ No tool approves, rejects or decides. `scripts/mcp.test.ts` checks the tool name
 | `list_approvals` | any | read | `readableApprovals`: what the user may decide plus what they asked for or their plugin action queued (issue #52) |
 | `get_approval` | any | read | `ApprovalQueue.get` with `mayRead` (`mayDecide`, `requestedBy` or `runBy`) |
 | `request_approval` | owner, marketer | ticket | `checkApprovalRequest`, `ApprovalQueue.create` |
+
+One helper, `reportFor`, strips those four fields from every consent report an MCP tool returns (`validate_plugin`, the `request_install`, `request_upgrade` and `rollback_plugin` results, and the report in a `kernel.install` or `kernel.upgrade` ticket from `get_approval`) unless the caller is an Owner (issue #61). Plugin views (`list_plugins`, `get_plugin`) never carry hosts: other roles get `ui.json` only.
 
 Roles follow the API: reads are open to every role as in `/api/contacts` and `/api/plugins`, but `get_plugin` returns every bundle file only to an Owner (other roles get `ui.json`, as `GET /api/plugins/:name/ui` gives them), and only an Owner learns other users' emails and roles from `request_approval` (`GET /api/users` is Owner only) (issue #27); plugin actions are open to every role (owner decision "leave it", 2026-12-02); install, upgrade, rollback and the plugin log are Owner only, like the matching tickets and `GET /api/plugins/:name/log`; previews and ad-hoc sign-offs are Owner and Marketer, like asset uploads.
 
