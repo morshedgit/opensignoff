@@ -147,6 +147,8 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST $B/spike/compile          # 404
 curl -s -o /dev/null -w "%{http_code}\n" $B/test/plugins                    # 404
 ```
 
+**Plugin resource limits (issue #15).** `PLUGIN_LIMITS` (5000 ms CPU, 500 subrequests) is set on every plugin Worker but local workerd does not enforce it. After installing a probe plugin (the `burn` and `spam` actions in `scripts/plugin-limits.test.ts`), run `burn` with `{"o":{"ms":8000}}` and `spam` with `{"o":{"count":600}}` through the actions API. Expected: each call fails with an error rather than returning a result, and the plugin works on the next call. If either completes, the limit is not enforced on Cloudflare: record that in docs/loader.md and tell the owner.
+
 **Workflow timeout shape (issue #10).** The spike's `approval-workflow` is deployed with the kernel. Its `isWaitTimeout` (and the kernel's, `worker/kernel/time.ts`) accepts the local shape; a deployed shape it does not match shows as `errored`, not a false pass.
 
 ```sh
