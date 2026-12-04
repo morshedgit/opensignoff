@@ -1,7 +1,7 @@
 // Compile-time checks for types.ts, run by `tsc` in `npm test`. Each line
 // below an expect-error directive must fail to compile; if the types ever
 // allow it, tsc reports an unused directive and the test run fails.
-import type { ApprovalTicket, Plugin, PluginContext, PluginEnv, UntrustedText } from "./types.ts";
+import type { ApprovalTicket, Plugin, PublishRefused, PluginContext, PluginEnv, UntrustedText } from "./types.ts";
 
 declare const readOnly: PluginEnv<"crm.contacts.read">;
 readOnly.CRM.getContact("c1");
@@ -37,8 +37,11 @@ manager.PAGES.unpublish("/holidays");
 // @ts-expect-error pages.manage cannot publish; requestPublish needs pages.publish
 manager.PAGES.requestPublish(draft);
 declare const publisher: PluginEnv<"pages.publish">;
-// Publishing is gated: a ticket, not a result. pages.publish includes the manage methods.
-export const publishTicket: Promise<ApprovalTicket> = publisher.PAGES.requestPublish(draft);
+// Publishing is gated: a ticket or the refusal's problems, never a result.
+// pages.publish includes the manage methods.
+export const publishTicket: Promise<ApprovalTicket | PublishRefused> = publisher.PAGES.requestPublish(draft);
+// @ts-expect-error a refused publish has no ticket, so the answer must be checked
+export const notOnlyTicket: Promise<ApprovalTicket> = publisher.PAGES.requestPublish(draft);
 publisher.PAGES.unpublish("/holidays");
 
 declare const none: PluginEnv<never>;

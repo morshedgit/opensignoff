@@ -283,7 +283,22 @@ function checkManifest(m: Manifest, add: Add): void {
   );
 
   if (m.public) checkForms(m, scopes, add);
+
+  // A bundle that uses a 0.2 feature says 0.2, so a 0.1 kernel refuses it by
+  // version rather than with a schema error.
+  if (minorOf(m.contractVersion) < 2) {
+    const why = (what: string) => `${what} is new in contract 0.2; set "contractVersion": "0.2" in manifest.json and ui.json`;
+    if (m.public) add("manifest.contract-feature", F, "/public", why("public"));
+    m.scopes.forEach((s, i) => {
+      if (SCOPES_SINCE_0_2.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
+    });
+  }
 }
+
+const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
+const minorOf = (v: string) => Number(v.split(".")[1]);
+// The field type each contact field must use (owner decision on PR #88).
+const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };
 
 // Contract 0.2: public.forms (docs/public.md section 9).
 function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
@@ -309,6 +324,9 @@ function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
       if (field.type === "select" && !field.options) add("manifest.form-options", F, fat, "a select field needs options");
       if (field.type !== "select" && field.options) add("manifest.form-options", F, `${fat}/options`, "options are only for select fields");
       if (field.contactField) {
+        if (field.type !== CONTACT_FIELD_TYPE[field.contactField]) {
+          add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" goes on a field of type "${CONTACT_FIELD_TYPE[field.contactField]}", not "${field.type}"`);
+        }
         if (mapped.has(field.contactField)) add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" is used twice in form ${form.id}`);
         mapped.add(field.contactField);
       }
@@ -615,6 +633,9 @@ export type UpgradeReport = BundleReport & {
   // Contract 0.2: ids of public forms that are new or whose declaration
   // changed in any way (fields, contact mapping, consent text, event, ...).
   changedForms: string[];
+  // Ids of installed public forms the new version no longer declares. Pages
+  // that place them stop showing a working form; no consent is needed.
+  removedForms: string[];
   needsConsent: boolean;
 };
 
@@ -666,6 +687,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     addedSubscriptions,
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
     changedForms,
+    removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f) => f.id === id)),
     needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length > 0,
   };
 }

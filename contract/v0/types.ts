@@ -340,14 +340,22 @@ export interface PublishInput {
 }
 
 // Why the kernel refused a page, in the manner of the bundle validator: a
-// stable code and a message the AI can act on.
+// stable code, a message the AI can act on, and where in the input it is
+// (for example "html line 3, column 5" or "css").
 export interface PublishProblem {
   readonly code: string;
   readonly message: string;
+  readonly where: string;
+}
+
+// A page outside the allowlist is refused, never stripped: no ticket is made.
+export interface PublishRefused {
+  readonly ok: false;
+  readonly problems: PublishProblem[];
 }
 
 export type PageCheck =
-  | { readonly ok: false; readonly problems: PublishProblem[] }
+  | PublishRefused
   // The document the kernel would serve, and a signed-in preview of it.
   | { readonly ok: true; readonly html: string; readonly previewId: string };
 
@@ -367,8 +375,9 @@ export interface PagesManage {
 }
 export interface PagesPublish {
   // Gated: queued for approval with the exact serialized page, published by
-  // the kernel after sign-off.
-  requestPublish(input: PublishInput): Promise<ApprovalTicket>;
+  // the kernel after sign-off. A page the kernel refuses returns its problems
+  // instead, and nothing is queued (docs/public.md section 5).
+  requestPublish(input: PublishInput): Promise<ApprovalTicket | PublishRefused>;
 }
 export type PagesStub = PagesManage & PagesPublish;
 

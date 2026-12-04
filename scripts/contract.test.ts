@@ -376,7 +376,30 @@ describe("contract 0.2: public.forms", () => {
   });
 
   test("contactField that is not name, email or phone", () => expectForm((f) => (f.fields[3].contactField = "notes"), "schema.enum", "/public/forms/0/fields/3/contactField"));
-  test("contactField used twice", () => expectForm((f) => (f.fields[3].contactField = "email"), "manifest.form-contact-field", "/public/forms/0/fields/3/contactField"));
+  const typeCases: [string, string, string][] = [
+    ["email", "text", "email on a text field"],
+    ["email", "tel", "email on a tel field"],
+    ["phone", "text", "phone on a text field"],
+    ["phone", "email", "phone on an email field"],
+    ["name", "textarea", "name on a textarea"],
+    ["name", "email", "name on an email field"],
+  ];
+  for (const [contactField, type, what] of typeCases) {
+    test(`contactField ${what}`, () =>
+      expectForm((f) => {
+        const i = f.fields.findIndex((x: any) => x.contactField === contactField);
+        f.fields[i].type = type;
+      }, "manifest.form-contact-field", `/public/forms/0/fields/${["name", "email", "phone"].indexOf(contactField)}/contactField`));
+  }
+  test("contactField on a select or checkbox", () => {
+    expectForm((f) => (f.fields[3].contactField = "name"), "manifest.form-contact-field", "/public/forms/0/fields/3/contactField");
+    expectForm((f) => {
+      f.fields[3] = { name: "agree", type: "checkbox", label: "Agree", contactField: "phone" };
+      delete f.fields[2].contactField;
+    }, "manifest.form-contact-field", "/public/forms/0/fields/3/contactField");
+  });
+  test("contactField used twice", () =>
+    expectForm((f) => f.fields.push({ name: "email2", type: "email", label: "Email again", contactField: "email" }), "manifest.form-contact-field", "/public/forms/0/fields/4/contactField"));
   test("no field mapped to the contact's email or phone", () =>
     expectForm((f) => {
       delete f.fields[1].contactField;
@@ -394,6 +417,12 @@ describe("contract 0.2: public.forms", () => {
   test("event not listed in events.emits", () => expectForm((f) => (f.event = "salon-walkin.unlisted"), "manifest.form-event", "/public/forms/0/event"));
   test("a form without an event or a thank-you page is valid", () =>
     assert.deepEqual(validateBundle(withForms([{ ...signupForm(), event: undefined, thanksPath: undefined }])).errors, []));
+
+  test("a 0.1 bundle cannot declare public.forms", () =>
+    expectOnly(withForms([signupForm()], (p) => {
+      p.manifest.contractVersion = "0.1";
+      p.ui.contractVersion = "0.1";
+    }), "manifest.contract-feature", { path: "/public" }));
 
   const badPaths: [string, RegExp][] = [
     ["holidays-thanks", /starts with \//],
@@ -438,6 +467,9 @@ describe("contract 0.2: the pages and forms scopes", () => {
   });
   test("the scopes validate in a 0.2 manifest", () =>
     assert.deepEqual(validateBundle(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"), p.manifest.scopes.push("pages.publish", "pages.manage")))).errors, []));
+  for (const name of ["pages.manage", "pages.publish", "forms.collect"]) {
+    test(`a 0.1 bundle cannot hold ${name}`, () => expectOnly(mutate((p) => p.manifest.scopes.push(name)), "manifest.contract-feature", { path: "/scopes/5" }));
+  }
   test("pages.publish makes ApprovalCard valid", () =>
     assert.deepEqual(
       validateBundle(
@@ -680,6 +712,7 @@ describe("upgrades", () => {
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.changedForms, []);
     assert.deepEqual(report.removedScopes, ["forms.collect"]);
+    assert.deepEqual(report.removedForms, ["signup"]);
     assert.equal(report.needsConsent, false);
   });
   test("a second form added next to an unchanged one lists only the new one", () => {
@@ -687,6 +720,7 @@ describe("upgrades", () => {
     const report = validateUpgrade(withForms([signupForm()]), formsNext([signupForm(), callback]));
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.changedForms, ["callback"]);
+    assert.deepEqual(report.removedForms, []);
   });
   test("version decreased", () => expectUpgrade(mutate((p) => (p.manifest.version = "1.1.0-beta.1")), "upgrade.version-not-greater"));
 });
@@ -771,9 +805,13 @@ describe("contract files stay consistent", () => {
   });
 
   test("every method of an approval scope returns a ticket, not a result", () => {
+    // pages.publish may also refuse the page outright, with its problems and
+    // no ticket (docs/public.md section 5); it never returns a result.
+    const refusal: Record<string, string> = { "pages.publish": " \\| PublishRefused" };
     for (const s of SCOPES.filter((x) => x.requiresApproval)) {
-      for (const m of s.methods) assert.match(types, new RegExp(`\\n  ${m}\\([^\\n]*\\): Promise<ApprovalTicket>;`), `${s.name} ${m}`);
+      for (const m of s.methods) assert.match(types, new RegExp(`\\n  ${m}\\([^\\n]*\\): Promise<ApprovalTicket${refusal[s.name] ?? ""}>;`), `${s.name} ${m}`);
     }
+    assert.match(types, /export interface PublishRefused \{\n  readonly ok: false;\n  readonly problems: PublishProblem\[\];\n\}/);
   });
 
   test("docs/contract.md shows each scope's consent text exactly", () => {

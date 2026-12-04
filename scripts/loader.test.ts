@@ -295,12 +295,10 @@ describe("only the stubs the granted scopes allow", () => {
 
   test("contract 0.2: a bundle with a public form installs, and forms.collect adds no stub", async () => {
     const name = uniqueName();
-    const files = bundle({ name, scopes: ["forms.collect", "crm.contacts.read"] });
+    const files = bundle({ name, contractVersion: "0.2", scopes: ["forms.collect", "crm.contacts.read"] });
     const manifest = JSON.parse(files["manifest.json"]);
-    manifest.contractVersion = "0.2";
     manifest.public = { forms: [{ id: "signup", title: "Sign up", submitLabel: "Send", fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }] }] };
     files["manifest.json"] = JSON.stringify(manifest);
-    files["ui.json"] = JSON.stringify({ contractVersion: "0.2", pages: [] });
     await install(files);
     assert.deepEqual(await act(name, "envKeys"), ["CRM"]);
   });
@@ -308,7 +306,7 @@ describe("only the stubs the granted scopes allow", () => {
   test("every method of every scope in scopes.json is implemented by its kernel stub", async () => {
     const name = uniqueName();
     const all = SCOPES.map((sc) => sc.name);
-    await install(bundle({ name, scopes: all, http: { allowedHosts: ["api.partner.test"] } }));
+    await install(bundle({ name, contractVersion: "0.2", scopes: all, http: { allowedHosts: ["api.partner.test"] } }));
     const env = await act(name, "envKeys");
     const bindings = [...new Set(SCOPES.map((sc) => sc.binding).filter((b): b is string => b !== null))].sort();
     assert.deepEqual(env, bindings);
@@ -558,7 +556,7 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
   for (const [scope, g] of Object.entries(GATED_NOT_BUILT)) {
     test(`${scope}: until issue ${g.issue}, the placeholder stub refuses and creates no ticket`, async () => {
       const name = uniqueName("gate");
-      await install(bundle({ name, scopes: [scope] }));
+      await install(bundle({ name, contractVersion: "0.2", scopes: [scope] }));
       const r = await callStub(name, g.binding, g.method, [{ path: "/holidays", title: "Holidays", html: "<p>Hi</p>" }]);
       assert.equal(r.ok, false, JSON.stringify(r));
       assert.match(r.error, /is not available yet/);
