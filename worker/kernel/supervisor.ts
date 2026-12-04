@@ -4,6 +4,7 @@
 // (spike point 3). Connected credentials are in the vault (vault.ts). It
 // runs the plugin as facet "app" with only the stubs the plugin's scopes
 // grant.
+import { PLUGIN_LIMITS } from "./plugin-limits.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
@@ -386,7 +387,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         const bundle = JSON.parse(row.bundle) as Bundle;
         worker = this.#worker(JSON.parse(bundle["manifest.json"]) as Manifest, row.hash, bundle["worker.ts"]);
       }
-      return { class: worker.getDurableObjectClass(FACET_CLASS) };
+      return { class: worker.getDurableObjectClass(FACET_CLASS, { limits: { ...PLUGIN_LIMITS } }) };
     }) as unknown as FacetApi;
   }
 
@@ -409,6 +410,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         modules: { ...modules, [WRAPPER_MODULE]: wrapperSource(mainModule) },
         env: {},
         globalOutbound: null,
+        limits: { ...PLUGIN_LIMITS },
       };
     });
   }

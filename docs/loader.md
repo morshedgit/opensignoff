@@ -66,6 +66,14 @@ The loader id is a hash of the whole bundle, so a manifest-only change (for exam
 
 Every guard in this table was broken on purpose once, and the named test failed. The PR lists each mutation and the result.
 
+## Resource limits (issue #15)
+
+Every plugin Dynamic Worker is created with `limits: { cpuMs: 5000, subRequests: 500 }` (`PLUGIN_LIMITS` in `worker/kernel/plugin-limits.ts`), also passed to `getDurableObjectClass`. Per the Dynamic Workers "Custom resource limits" docs, the limits apply per invocation, `cpuMs` is CPU milliseconds (not wall time), `subRequests` counts outbound calls, and a Worker that reaches either throws an exception at once; where limits are given twice the lower applies. Plugins have no network, so every subrequest is a kernel stub call.
+
+These are working assumptions, not owner decisions: a handler is small glue, so 5 s of CPU is generous next to the 5 minute wall limit on stub use (`CALL_LIMIT_MS`, which mostly waits), and 500 stub calls covers a large import loop. Per-plugin overrides would come with contract 0.2.
+
+Local workerd does not enforce them: with `cpuMs: 200` a 600 ms busy loop completed, and with `subRequests: 20` a plugin made 120 stub calls. `scripts/plugin-limits.test.ts` therefore probes and skips those two checks with that reason; if a future workerd enforces, they start asserting that the call fails. Enforcement on Cloudflare is a post-deploy check (`docs/deploy.md` section 6).
+
 ## HTTP gateway
 
 - The host check runs on the URL the plugin sent. The hostname is lowercased and a trailing dot is removed. `*.x.test` matches `a.x.test` and `a.b.x.test`, not `x.test` or `evilx.test`.
@@ -130,6 +138,6 @@ Issue #4 extended this queue: Workflow waits, expiry, `changes_requested`, appro
 - Anything on deployed Cloudflare. Miniflare is not a hardened sandbox, so these tests prove the API contract, not the production isolation boundary.
 - That the Durable Object SQL API refuses `ATTACH` or transaction statements in a migration (the validator rejects them; the loader does not rely on it but did not test the runtime either).
 - `events` and `crons` handlers are checked against the manifest, but nothing delivers events or runs crons yet.
-- Resource limits (`limits.cpuMs`, `subRequests`) are not set on plugin Workers (tracked separately).
+- That the limits below are enforced. They are set, but local workerd does not enforce them (see Resource limits).
 - Two upgrades of one plugin approved at the same moment. `blockConcurrencyWhile` serializes them and `fromHash` makes the second one fail (tested one after the other, not concurrently).
 - Large bundles near the 1 MiB limit stored in a ticket row.
