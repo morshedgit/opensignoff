@@ -26,7 +26,7 @@ import { findAll, h, previewFrame, safeUrl, textContent, type VElement, type VNo
 import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
 import { createFakeKernel, examplePagePayload, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeKernel } from "./fixtures/fake-kernel.ts";
-import { APPROVE_PAGE_WITH_HIDDEN_CHARACTERS } from "../src/shell/page-signoff.ts";
+import { APPROVE_PAGE_WITH_HIDDEN_CHARACTERS, pageApproveProblems } from "../src/shell/page-signoff.ts";
 import { startKernel } from "./harness.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -935,6 +935,10 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.equal(byTag(card, "button").filter((b) => b.attrs.value === "reject").length, 1);
     await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.livePages.length, 0, "a forced approve is refused in the shell");
+    // The other answer to a23 (switch on): no problem from the rule, the notice still shown.
+    const payload = kernel.approvals.find((a) => a.approvalId === id)!.payload as never;
+    assert.equal(pageApproveProblems(payload, false).length, 1);
+    assert.deepEqual(pageApproveProblems(payload, true), []);
   });
 
   test("hidden characters the kernel did not list are still counted; the old live page's do not block a clean page", async () => {

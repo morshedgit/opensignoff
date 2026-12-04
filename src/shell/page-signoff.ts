@@ -101,10 +101,11 @@ export function pageHiddenCount(p: PagePublishPayload): number {
   return Math.max(isNum(p.hiddenCharacterCount) ? p.hiddenCharacterCount : 0, own) + forms;
 }
 
-// The Approve rule for a page (a23 above).
-export function pageApproveProblems(p: PagePublishPayload): string[] {
+// The Approve rule for a page (a23 above). `keepApprove` is for tests of
+// the other branch; the inbox always uses the switch.
+export function pageApproveProblems(p: PagePublishPayload, keepApprove = APPROVE_PAGE_WITH_HIDDEN_CHARACTERS): string[] {
   const n = pageHiddenCount(p);
-  if (n === 0 || APPROVE_PAGE_WITH_HIDDEN_CHARACTERS) return [];
+  if (n === 0 || keepApprove) return [];
   return [`The page contains ${n} hidden character${n === 1 ? "" : "s"} (listed beside the preview). They can hide text or reorder what is displayed.`];
 }
 

@@ -836,6 +836,20 @@ describe("the shell's page sign-off against the real kernel (issue #93)", () => 
     await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
     assert.ok(await live(path), "approved through the shell, the page is live");
 
+    // A republish at the same path with a hidden character: the diff against
+    // the live page, the notice beside the frame, and no Approve (a23 open).
+    const rlo = String.fromCharCode(0x202e);
+    const id2 = await publishTicket(name, { path, title: "Shell", html: `<h1>Shell ${rlo}page</h1>` });
+    const listed2 = byId(await shell.render(parseHash("#/approvals")), `approval-${id2}`);
+    await byId(listed2, `open-${id2}`).on.click!();
+    const card2 = byId(await shell.render(parseHash("#/approvals")), `approval-${id2}`);
+    assert.match(textContent(card2), /Changes against the page live at this address now/);
+    assert.ok(findAll(card2, (e) => e.tag === "del").some((e) => textContent(e).includes("Shell page")));
+    assert.ok(findAll(card2, (e) => e.tag === "ins").some((e) => textContent(e).includes("Shell <U+202E>page")));
+    assert.match(textContent(byId(card2, `hidden-${id2}`)), /1 hidden character.*HTML, line 1, column \d+: <U\+202E>/s);
+    assert.equal(findAll(card2, (e) => e.tag === "button" && e.attrs.value === "approve").length, 0);
+    await byId(card2, `decide-${id2}`).on.submit!({ decision: "reject", comment: "" });
+
     let pagesView = await shell.render(parseHash("#/pages"));
     await byId(pagesView, `unpublish-${path}`).on.click!();
     pagesView = await shell.render(parseHash("#/pages"));
