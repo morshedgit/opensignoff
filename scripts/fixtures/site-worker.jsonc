@@ -1,0 +1,11 @@
+{
+  // A test-only stand-in for the business site's Worker (issue #77,
+  // scripts/public-site.test.ts). Its one binding, SIGNOFF, reaches the
+  // kernel's named entrypoint PublicSite; the test sets the service name to
+  // the kernel it started. Never deployed.
+  "name": "opensignoff-site-test",
+  "main": "site-worker.ts",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": false,
+  "preview_urls": false
+}

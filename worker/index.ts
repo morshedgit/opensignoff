@@ -11,6 +11,7 @@ import type { KernelEnv } from "./kernel/env.ts";
 import testRoutes from "./kernel/test-routes.ts";
 import kernelApi from "./kernel/api.ts";
 import { serveMcp } from "./kernel/mcp.ts";
+import { servePublic } from "./kernel/public-site.ts";
 
 // Kernel classes for issue #3. They must be exported from the main module so
 // that bindings and `ctx.exports` can reach them.
@@ -70,6 +71,20 @@ export class CoreApi extends WorkerEntrypoint<Env, CoreProps> {
 export class DenyAllGateway extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
     return new Response(`gateway refused ${new URL(request.url).hostname}`, { status: 451 });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Issue #77: the public site. The business site's Worker binds to this named
+// entrypoint ({ "service": "<this Worker>", "entrypoint": "PublicSite" }) and
+// forwards published page paths and /_os/* to it (docs/public.md section 3).
+// It serves only the public router (kernel/public-site.ts): no /api, no /mcp,
+// no shell, no test routes. It has no method but fetch, so the binding offers
+// nothing else over RPC.
+// ---------------------------------------------------------------------------
+export class PublicSite extends WorkerEntrypoint<Env> {
+  async fetch(request: Request): Promise<Response> {
+    return servePublic(request, this.env, this.ctx);
   }
 }
 
