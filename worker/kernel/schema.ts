@@ -253,6 +253,63 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS plugin_log_at ON plugin_log (at)`,
     ],
   },
+  {
+    // Issue #76 (docs/public.md sections 6 and 9a): the pages store, the
+    // business identity settings and the one-hour draft previews. One live
+    // page per path (`pages`); every approved version is kept in
+    // `page_versions`, with who approved it and, once taken down, who
+    // unpublished it. The kernel serves the stored `document`, never the
+    // plugin's bytes.
+    name: "0010_pages",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS page_versions (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT,
+        fragment TEXT NOT NULL,
+        css TEXT NOT NULL,
+        document TEXT NOT NULL,
+        style_hash TEXT NOT NULL,
+        assets TEXT NOT NULL,
+        forms TEXT NOT NULL,
+        links TEXT NOT NULL,
+        approval_id TEXT NOT NULL UNIQUE,
+        approved_by TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        unpublished_at TEXT,
+        unpublished_by TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS page_versions_path ON page_versions (path, published_at)`,
+      `CREATE TABLE IF NOT EXISTS pages (
+        path TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        version_id TEXT NOT NULL REFERENCES page_versions (id),
+        published_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS pages_plugin ON pages (plugin)`,
+      `CREATE TABLE IF NOT EXISTS page_previews (
+        id TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        created_by TEXT,
+        path TEXT NOT NULL,
+        url TEXT NOT NULL,
+        document TEXT NOT NULL,
+        assets TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS page_previews_plugin ON page_previews (plugin, expires_at)`,
+      `CREATE TABLE IF NOT EXISTS business_identity (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        name TEXT NOT NULL,
+        address TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // One migration run per database binding per isolate.

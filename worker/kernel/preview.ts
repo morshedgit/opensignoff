@@ -26,7 +26,8 @@ import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
 import { prepareRequest } from "./gateway.ts";
 import { normalizeEmail } from "./identity.ts";
-import { allow, PAGES_NOT_BUILT, type StubProps } from "./stubs.ts";
+import { allow, type StubProps } from "./stubs.ts";
+import { checkPageInput } from "./page-check.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
 export const PREVIEW_TTL_MS = 60 * 60 * 1000;
@@ -196,6 +197,18 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return [];
       case "NOTIFY.team":
         return null;
+      // PAGES (issue #76): the stub ran the pure checks and passes their
+      // outcome in; nothing here reads or writes a page.
+      case "PAGES.check":
+        return obj(args[0], "call").result;
+      case "PAGES.requestPublish": {
+        const refused = obj(args[0], "call").refused;
+        return refused ?? previewTicket();
+      }
+      case "PAGES.list":
+        return [];
+      case "PAGES.unpublish":
+        return null;
       default:
         throw new Error(`${key} is not available in a preview`);
     }
@@ -324,22 +337,30 @@ export class PreviewHttpStub extends PreviewStub {
   }
 }
 
-// Contract 0.2: the placeholder for PAGES in a preview, as in stubs.ts.
+// Contract 0.2: PAGES in a preview (issue #76). The pure checks run as for a
+// real call (input shape, path, public origin, the sanitizer); nothing is
+// read from the real store, manifest, assets or settings, so declared forms,
+// images, the business identity, thanksPath and who holds the path are not
+// checked, and the recorded effect says so. No preview row and no ticket is
+// created; nothing is published or taken down.
+export const PREVIEW_PAGES_NOT_CHECKED = "In a preview, only the page itself is checked. Declared forms, images, the business identity, thanksPath and who holds the path are checked when the installed plugin makes the call.";
+
 export class PreviewPagesStub extends PreviewStub {
-  private refuse(method: string): Promise<never> {
-    allow(this.ctx.props, "PAGES", method);
-    return Promise.reject(new Error(`PAGES.${method} ${PAGES_NOT_BUILT}`));
-  }
-  check(_input: unknown) {
-    return this.refuse("check");
+  async check(input: unknown) {
+    allow(this.ctx.props, "PAGES", "check");
+    const r = await checkPageInput(this.env, input);
+    const result = r.ok ? { ok: true, html: r.page.document, previewId: `preview-${crypto.randomUUID()}` } : { ok: false, problems: r.problems };
+    return this.op("PAGES", "check", [{ input, notChecked: PREVIEW_PAGES_NOT_CHECKED, result }]);
   }
   list() {
-    return this.refuse("list");
+    return this.op("PAGES", "list", []);
   }
-  unpublish(_path: unknown) {
-    return this.refuse("unpublish");
+  unpublish(path: unknown) {
+    return this.op("PAGES", "unpublish", [path]);
   }
-  requestPublish(_input: unknown) {
-    return this.refuse("requestPublish");
+  async requestPublish(input: unknown) {
+    allow(this.ctx.props, "PAGES", "requestPublish");
+    const r = await checkPageInput(this.env, input);
+    return this.op("PAGES", "requestPublish", [{ input, notChecked: PREVIEW_PAGES_NOT_CHECKED, ...(r.ok ? {} : { refused: { ok: false, problems: r.problems } }) }]);
   }
 }
