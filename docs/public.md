@@ -1,6 +1,6 @@
 # Public pages and forms (issue #44)
 
-How an approved landing page is served on the business's own domain, and how the form on it reaches the contact list. This is pillar 6 in CLAUDE.md (public pages and forms) and the base for the first-party "website and landing pages" plugin. It is a design: nothing here is built yet. New owner questions are in section 13, the build issues in section 14.
+How an approved landing page is served on the business's own domain, and how the form on it reaches the contact list. This is pillar 6 in CLAUDE.md (public pages and forms) and the base for the first-party "website and landing pages" plugin. It is a design: nothing here is built yet. The owner's decisions on the open points are in section 13, the build issues in section 14.
 
 Example names used throughout: the business site is `example.com`, served by the business's own Worker; opensignoff is a separate Worker called `example-signoff` in the same Cloudflare account; the admin shell and MCP live at `app.example.com`. No real domain or Worker name is ever committed (section 10).
 
@@ -42,11 +42,11 @@ This split is the main structural guard. A mistake in the site's forwarding (for
 Two kinds of path:
 
 - **`/_os/*`, always.** Form posts and page images. The prefix is reserved: no page may be published under it.
-- **Published page paths, such as `/holidays-landingpage`.** The recommended way (owner question 1): the site handles the request first, and only when its own answer is `404` for a `GET` or `HEAD` does it ask opensignoff. If opensignoff also answers `404`, the site's own `404` goes back to the visitor.
+- **Published page paths, such as `/holidays-landingpage`.** Owner decision 1 (section 13): the site handles the request first, and only when its own answer is `404` for a `GET` or `HEAD` does it ask opensignoff. If opensignoff also answers `404`, the site's own `404` goes back to the visitor.
 
 Why the site goes first: the business's own pages always win. A plugin can never shadow `/login`, `/checkout` or any other real page by publishing at that path, and a new page needs no change to the site Worker. The cost is one extra binding call on the site's own 404s. Cloudflare documents that service bindings add no latency and no extra cost; the opensignoff Worker's own CPU still counts.
 
-A site that never answers `404` (a single-page app that serves `index.html` for every path) cannot use the fallback. For that case the snippet also supports a fixed prefix the owner chooses once, for example `/p/*`, forwarded before the site runs.
+This 404 fallback is the default. Only a site that never answers `404` (a single-page app that serves `index.html` for every path) cannot use it; for such a site the snippet has one switch, a fixed prefix chosen once (for example `/p/*`) and forwarded before the site runs.
 
 **The snippet.** opensignoff publishes one small file for the site's repo (build issue 7). In outline:
 
@@ -110,7 +110,7 @@ How option C stays safe if one browser fact turns out wrong (none of them is ver
 
 Smaller remaining risks:
 
-- **Plugin CSS can mislead within its own page.** It can hide or cover text, the form included. The kernel's cascade layer (section 5) only stops plugin CSS from overriding the properties the kernel pins on the form's own elements. Styles on the form's ancestors (`opacity`, `clip-path`, `filter`, `transform`, a zero height with `overflow: hidden`) or an element placed over the form can still hide or cover the consent text and checkbox, and nothing in CSS can stop that. The control for this is the rendered page on the sign-off card: the approver sees what visitors will see. Owner question 4 offers to drop plugin CSS.
+- **Plugin CSS can mislead within its own page.** It can hide or cover text, the form included. The kernel's cascade layer (section 5) only stops plugin CSS from overriding the properties the kernel pins on the form's own elements. Styles on the form's ancestors (`opacity`, `clip-path`, `filter`, `transform`, a zero height with `overflow: hidden`) or an element placed over the form can still hide or cover the consent text and checkbox, and nothing in CSS can stop that. The control for this is the rendered page on the sign-off card: the approver sees what visitors will see. The owner chose to allow one plugin stylesheet knowing this (decision 4).
 - **Links open in the same tab only.** The sandbox does not grant `allow-popups`, so in some browsers a ctrl-click or middle-click on a link does nothing. If popups are ever allowed, `allow-popups-to-escape-sandbox` must come with them, or the outside site opens sandboxed and broken.
 - **Same-site links.** A link on the page to `/account/delete?yes=1` on the business site is a top-level `GET` that carries the business's cookies. A well-built site does not change state on `GET`. The card flags every same-site link that is not a published page.
 - **The snippet runs in the business's code.** If the owner edits it to forward more, the named entrypoint still serves only the three public routes.
@@ -137,7 +137,7 @@ Not allowed, among others: `script`, `style` (CSS goes in the separate field), `
 
 **CSS:** at most 50 KiB, checked on CSS tokens, not on text. Refused: `@import`, `@font-face`, `@layer`, `@namespace`; `</`; `\` escapes; `expression(`; every function or string that can load a resource (`url()`, `image-set()`, `-webkit-image-set()`, `src()`, `image()`, `cross-fade()`, `element()`) except `url(asset:<assetId>)`, which the kernel rewrites; selectors that name the `os-` prefix or the types `form`, `input`, `label`, `button`, `select` and `textarea`, and the universal selector `*`, attribute selectors and `:has()`, which would reach the form's elements without naming them; unbalanced `{` and `}`, so a stray `}` cannot close the kernel's `@layer plugin { ... }` wrapper early. CSP would block an outside load anyway, but this first layer holds on its own.
 
-**Cascade layers.** The kernel's `<style>` starts with `@layer os-forms, os-base, plugin;`. The kernel's form rules (the consent label and checkbox visible, the honeypot off-screen, the submit button usable) are in `os-forms` with `!important`; the base CSS is in `os-base`; the plugin's CSS is wrapped by the kernel in `@layer plugin { ... }`. An important declaration in an earlier layer beats an important declaration in a later layer, whatever the specificity, so a plugin rule cannot override a property the kernel pins with `!important` on the form's own elements: the consent label's and checkbox's `display`, `visibility`, `opacity`, `transform`, `clip-path`, `position` and size, and the honeypot's off-screen position. That is all the layer gives. Normal declarations go the other way (later layers win), so any property the kernel does not pin is the plugin's to set, and styles on the form's ancestors or an overlay can still hide or cover the form (section 4). The rendered preview on the sign-off card is the control for that. The CSP allows exactly this one `<style>` by one SHA-256 hash, computed over the whole text the kernel wrote (the plugin's CSS included).
+**Cascade layers.** The kernel's `<style>` starts with `@layer os-forms, os-base, plugin;`. The kernel's form rules (the consent label and checkbox visible, the honeypot off-screen, the submit button usable) are in `os-forms` with `!important`; the base CSS is in `os-base`; the plugin's CSS is wrapped by the kernel in `@layer plugin { ... }`. An important declaration in an earlier layer beats an important declaration in a later layer, whatever the specificity, so a plugin rule cannot override a property the kernel pins with `!important` on the form's own elements: the consent label's and checkbox's `display`, `visibility`, `opacity`, `transform`, `clip-path`, `position` and size, plus the label's `color` and `font-size` (so the text cannot be made invisible against the background or too small to read), and the honeypot's off-screen position. That is all the layer gives. Normal declarations go the other way (later layers win), so any property the kernel does not pin is the plugin's to set, and styles on the form's ancestors or an overlay can still hide or cover the form (section 4). The rendered preview on the sign-off card is the control for that. The CSP allows exactly this one `<style>` by one SHA-256 hash, computed over the whole text the kernel wrote (the plugin's CSS included).
 
 **Serializer.** The kernel parses the fragment into its own small tree of allowed nodes, then writes the output itself: every text node escaped, every attribute value quoted and escaped, every element closed explicitly. The served HTML is the kernel's serialization, never the plugin's bytes. Because the output contains no raw-text element (`script`, `style` inside the body, `textarea`, `title` in the body), no comments and no foreign content (`svg`, `math`), a browser parses it the same way the kernel built it. That closes the parser-difference tricks that defeat strip-based sanitizers.
 
@@ -153,7 +153,7 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 
 **Paths:** lowercase letters, digits, `-` and `/`, starting with `/`, at most 100 characters, no `//`, no trailing `/` except the root, not `/` itself, not under `/_os/`. One live page per path. Publishing to a path that holds another plugin's page is refused; publishing to its own path replaces the page once approved.
 
-**Who decides.** The same rule as other scope tickets: `mayDecide` in `approvals.ts` lets Owners decide. The person who ran the action is recorded like `run_by` on a gated send (issue #52): they can read the ticket and its outcome, and it does not block them. A one-Owner business can publish its own page. When an AI client asks through `request_approval` instead, the existing `requested_by` rule applies and that user cannot approve it.
+**Who decides.** The same rule as other scope tickets: `mayDecide` in `approvals.ts` lets Owners decide. The person who ran the action is recorded like `run_by` on a gated send (issue #52): they can read the ticket and its outcome, and it does not block them. A one-Owner business can publish its own page: the Owner may approve a publish their own action or AI client asked for, alone (owner decision 5). When an AI client asks through `request_approval` instead, the existing `requested_by` rule applies and that user cannot approve it.
 
 **What the approver sees (risk 3).** The card is built by the kernel from the stored ticket:
 
@@ -286,7 +286,7 @@ The origin in the CSP is the public origin, taken from the deploy's `PUBLIC_ORIG
 
 ## 9. Contract addition
 
-The contract is the product's main API, so this is a deliberate minor version: every addition is optional, so existing bundles keep validating. The version number is owner question 2, because "0.2" is already named for issues #12, #14 and #22.
+The contract is the product's main API, so this is a deliberate minor version: every addition is optional, so existing bundles keep validating. It is contract **0.2** (owner decision 2): pages and forms ship alone as 0.2, and issues #12, #14 and #22, which were named for 0.2, move to 0.3.
 
 **Manifest:** a new optional `public` object.
 
@@ -383,27 +383,29 @@ Not verified, each with where it gets checked:
 5. Whether a sandboxed preview document sends the `SameSite=Strict` session cookie with its image requests. The design assumes it does not and uses capability links (section 6), so either answer is safe; build issue 4 tests that the links work without the cookie.
 6. The headers that reach the visitor on the real site. The page's answer travels back through the business site's Worker, and a zone Transform Rule or the site's own header middleware could replace or drop the CSP. The sanitizer would still hold, but the second layer would be gone without anyone noticing. Post-deploy check: fetch a published page through the real site URL and compare every header with section 8, byte for byte.
 
-## 13. New questions for the owner
+## 13. Owner decisions (2026-12-04)
 
-1. **Where page paths live.** Recommended: any path, served only when the business site itself answers `404` (the site always wins, no list to keep in sync). The alternative is a fixed prefix such as `/p/`, forwarded before the site runs; needed only for sites that never answer `404`. The snippet supports both; which is the default?
-2. **Contract version number.** "0.2" is already named for #12, #14 and #22, which wait for your word. Recommended: this addition ships alone as 0.2 and those move to 0.3, so public pages are not held up by them.
-3. **Existing contacts and public forms.** Recommended: a submission that matches an existing contact never adds or changes its email or phone, even when one is empty; any new identifier goes only to the timeline entry for you to add by hand. Its name is filled only when empty. A submission that matches nobody creates the contact in full. Otherwise a stranger could type someone's phone plus their own email and receive that person's messages. The alternative is today's upsert rule, which lets anyone who knows an email or phone change that contact's details.
-4. **Plugin CSS on public pages.** Recommended: allow one plugin stylesheet (hashed, no outside URLs, no fonts, below the kernel's pinned form rules), because a landing page without styling will not look like the business. Know the limit: plugin CSS can still hide or cover the form, consent text included, through the form's ancestors or an overlay; the kernel cannot prevent that, and the control is you seeing the rendered page on the sign-off card. The alternative is a fixed kernel theme with a few colour settings: it closes that gap, but the pages look plain.
-5. **Who may approve a publish.** A publish is the action most exposed to prompt injection (risk 2): the AI client that drafts the page reads outside text. Under today's gated-send rule, the Owner whose own AI client asked for the publish may approve it alone. Recommended: keep that rule for v1, because many small businesses have one Owner and would otherwise never publish, and the card shows the real page, every link and every form. A second-person rule (a different Owner, or an Owner plus a Marketer) would be a new rule for publish tickets only; it could come later as a workspace setting for businesses with two or more Owners.
+The owner answered the five open points on the dashboard on 2026-12-04, each as recommended. The sections above are written to these decisions.
+
+1. **Where page paths live:** "Any path on site 404 (recommended)". A page is served at any path the business site answers with `404` (section 3); the site always wins. The fixed-prefix mode stays only as the snippet's switch for sites that never answer `404`.
+2. **Contract version number:** "Yes (recommended)". Pages and forms ship alone as contract 0.2; #12, #14 and #22 move to 0.3 (section 9).
+3. **Existing contacts and public forms:** "Yes (recommended)". A submission that matches an existing contact never adds or changes its email or phone, even when one is empty; a new identifier goes only to the timeline entry, for the owner to add by hand. The name is filled only when empty. A submission that matches nobody creates the contact in full (section 7).
+4. **Plugin CSS on public pages:** "One plugin stylesheet (recommended)". One hashed plugin stylesheet, no outside URLs, no fonts, in a layer below the kernel's pinned form rules (section 5). Accepted with its limit: plugin CSS on the form's ancestors or an overlay can still hide or cover the form, and the control is the rendered page on the sign-off card (section 4).
+5. **Who may approve a publish:** "Owner may approve alone (today's rule)". The gated-send rule applies: an Owner may approve a publish that their own action or AI client asked for (section 6).
 
 ## 14. Build issues
 
-Proposed; the manager creates them after the owner agrees. Sizes: S about a day, M a few days, L a week or more.
+Proposed; the manager creates them from this list, with the owner's decisions in section 13. Sizes: S about a day, M a few days, L a week or more.
 
 1. **Deploy config outside the repo.**
    Change: `deploy.local.json` (gitignored) for the app Custom Domain, `PUBLIC_ORIGIN` and, for a new install only, a Worker name behind `--new-worker`; `npm run deploy` writes them into `wrangler.deploy.json`; predeploy refusals from section 10; fix docs/deploy.md section 4.
    Done when: a deploy dry run with an `example.com` local file shows the route and var in the generated config and none in git; each refusal has a failing test case.
    Size: S. Depends on: nothing.
 
-2. **Contract minor version: `public.forms`, `pages.manage`, `pages.publish`, `forms.collect`.**
-   Change: manifest schema, `scopes.json` (consent texts above), `types.ts`, `types-check.ts`, validator rules and codes, `validateUpgrade` `changedForms`, digest, docs/contract.md.
+2. **Contract 0.2: `public.forms`, `pages.manage`, `pages.publish`, `forms.collect`.**
+   Change: `contractVersion` `0.2` accepted by the kernel; manifest schema, `scopes.json` (consent texts above), `types.ts`, `types-check.ts`, validator rules and codes, `validateUpgrade` `changedForms`, digest, docs/contract.md.
    Done when: salon-walkin still validates unchanged; each new rule has a failing case; the per-scope test sees `pages.publish` gated with `requestPublish` as its only method and `pages.manage` ungated; `tsc` refuses `PAGES` without either scope and `requestPublish` with only `pages.manage`.
-   Size: M. Depends on: owner question 2.
+   Size: M. Depends on: nothing (owner decision 2: this is contract 0.2).
 
 3. **Kernel page sanitizer and serializer.**
    Change: a kernel module that parses a fragment and CSS against section 5's allowlist, refuses with listed problems, and writes canonical HTML; asset rewriting.
@@ -421,8 +423,8 @@ Proposed; the manager creates them after the owner agrees. Sizes: S about a day,
    Size: M. Depends on: 4.
 
 6. **Form endpoint.**
-   Change: section 7 in full: the order of checks, request limits, render token, honeypot, timing, the rate-limit binding as front gate, fixed-window D1 counters and their purge, IPv6 keyed by /64, the no-IP bucket, the public CRM write rule, timeline entry, consent record (using issue 4's identity settings), event, thank-you, notices on caps.
-   Done when: tests cover each refusal code; posts refused at the token, honeypot and timing steps make no D1 query; a known email cannot overwrite a stored name; a submission matching a contact by phone never adds its email, and one matching by email never adds its phone, both landing in the timeline entry instead; posts without an IP cannot use up the form's hourly cap; a client over its own limit does not move the form's counters (a refused post increments no key); submitted markup comes back as untrusted text over the API and MCP; the event starts a workflow; a flood stops at the per-form limit with one Owner notice; consent stores the exact text shown.
+   Change: the kernel's form markup and its `os-forms` rules (section 5, with `color` and `font-size` pinned on the consent label); section 7 in full: the order of checks, request limits, render token, honeypot, timing, the rate-limit binding as front gate, fixed-window D1 counters and their purge, IPv6 keyed by /64, the no-IP bucket, the public CRM write rule, timeline entry, consent record (using issue 4's identity settings), event, thank-you, notices on caps.
+   Done when: tests cover each refusal code; posts refused at the token, honeypot and timing steps make no D1 query; a known email cannot overwrite a stored name; a submission matching a contact by phone never adds its email, and one matching by email never adds its phone, both landing in the timeline entry instead; posts without an IP cannot use up the form's hourly cap; a client over its own limit does not move the form's counters (a refused post increments no key); the counter edge cases are pinned: one key at its limit minus one and another at its limit, then neither moves; every key at its limit minus one, then all move; the kernel's form rules keep the consent label's `color` and `font-size` against a plugin rule that sets them; submitted markup comes back as untrusted text over the API and MCP; the event starts a workflow; a flood stops at the per-form limit with one Owner notice; consent stores the exact text shown.
    Size: L. Depends on: 2, 4, 5.
 
 7. **Site forwarding snippet and setup guide.**
