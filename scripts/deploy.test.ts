@@ -15,7 +15,7 @@ import { findAll, textContent, type VNode } from "../src/shell/vdom.ts";
 import { createFakeKernel } from "./fixtures/fake-kernel.ts";
 import { committedDigest, contractDigest, digestModule, GENERATED } from "./gen-contract-digest.ts";
 import { DEPLOY_CONFIG, parseDeployArgs, wranglerDeployArgs } from "./deploy.ts";
-import { configProblems, deployConfig, digestProblems, environmentProblems, readWranglerConfig, ROOT, secretProblems, TEST_ONLY } from "./predeploy-check.ts";
+import { committedConfigProblems, configProblems, deployConfig, digestProblems, environmentProblems, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY } from "./predeploy-check.ts";
 import { startKernel, type Started } from "./harness.ts";
 
 const OTHER = "0".repeat(64);
@@ -256,13 +256,13 @@ describe("pre-deploy checks", () => {
   });
 
   test("npm run deploy takes only its own flags and hands Wrangler a fixed argument list", () => {
-    assert.deepEqual(parseDeployArgs([]), { workersDev: false, dryRun: false, skipTests: false });
-    assert.deepEqual(parseDeployArgs(["--workers-dev", "--dry-run"]), { workersDev: true, dryRun: true, skipTests: false });
+    assert.deepEqual(parseDeployArgs([]), { workersDev: false, dryRun: false, skipTests: false, newWorker: false });
+    assert.deepEqual(parseDeployArgs(["--workers-dev", "--dry-run"]), { workersDev: true, dryRun: true, skipTests: false, newWorker: false });
     for (const bad of [["--var", "SPIKE_ROUTES:1"], ["--keep-vars"], ["--define", "X:1"], ["--config", "other.jsonc"], ["--env", "x"]]) {
       assert.ok("error" in parseDeployArgs(bad), bad.join(" "));
     }
-    assert.deepEqual(wranglerDeployArgs({ workersDev: true, dryRun: false, skipTests: false }), ["deploy", "--config", DEPLOY_CONFIG]);
-    assert.deepEqual(wranglerDeployArgs({ workersDev: false, dryRun: true, skipTests: false }), ["deploy", "--config", DEPLOY_CONFIG, "--dry-run"]);
+    assert.deepEqual(wranglerDeployArgs({ workersDev: true, dryRun: false, skipTests: false, newWorker: false }), ["deploy", "--config", DEPLOY_CONFIG]);
+    assert.deepEqual(wranglerDeployArgs({ workersDev: false, dryRun: true, skipTests: false, newWorker: false }), ["deploy", "--config", DEPLOY_CONFIG, "--dry-run"]);
     assert.match(readFileSync(join(ROOT, ".gitignore"), "utf8"), new RegExp(`^${DEPLOY_CONFIG.replace(".", "\\.")}$`, "m"));
   });
 
@@ -274,5 +274,118 @@ describe("pre-deploy checks", () => {
     assert.equal(withFlag.status, 0, withFlag.stderr);
     const bad = spawnSync(process.execPath, [join(ROOT, "scripts", "predeploy-check.ts"), "--var"], { cwd: ROOT, encoding: "utf8" });
     assert.equal(bad.status, 2);
+  });
+});
+
+describe("deploy.local.json (docs/public.md section 10)", () => {
+  const good = { appDomain: "app.example.com", publicOrigin: "https://example.com" };
+  const inTemp = <T>(fn: (dir: string) => T): T => {
+    const dir = mkdtempSync(join(tmpdir(), "oslocal-"));
+    try {
+      return fn(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const read = (obj: unknown) =>
+    inTemp((dir) => {
+      writeFileSync(join(dir, LOCAL_CONFIG), typeof obj === "string" ? obj : JSON.stringify(obj));
+      return readLocalConfig(join(dir, LOCAL_CONFIG));
+    });
+
+  test("with no local file the generated config is exactly what it was before", async () => {
+    const raw = await readWranglerConfig();
+    for (const workersDev of [false, true]) {
+      const config = deployConfig(raw, { workersDev });
+      assert.deepEqual(config, { ...raw, workers_dev: workersDev, preview_urls: false });
+      assert.deepEqual(deployConfig(raw, { workersDev }, null), config);
+      assert.equal(config.name, "opensignoff");
+      assert.equal("routes" in config, false);
+      assert.equal("vars" in config, false);
+    }
+    assert.deepEqual(readLocalConfig(join(tmpdir(), "no-such-dir", LOCAL_CONFIG)), { config: null, problems: [] });
+    assert.deepEqual(localConfigProblems(null, { workersDev: true }), []);
+    assert.deepEqual(localConfigProblems(null, {}), []);
+  });
+
+  test("an example.com file puts the route and the var in the deploy config and keeps the name", async () => {
+    const raw = await readWranglerConfig();
+    const { config: local, problems } = read(good);
+    assert.deepEqual(problems, []);
+    const config = deployConfig(raw, {}, local);
+    assert.deepEqual(config.routes, [{ pattern: "app.example.com", custom_domain: true }]);
+    assert.deepEqual(config.vars, { PUBLIC_ORIGIN: "https://example.com" });
+    assert.equal(config.workers_dev, false);
+    assert.equal(config.name, "opensignoff");
+    assert.deepEqual(configProblems(config), []);
+    assert.deepEqual(committedConfigProblems(raw), [], "nothing of it is in wrangler.jsonc");
+    assert.equal("routes" in raw, false);
+    assert.equal(JSON.stringify(raw).includes("PUBLIC_ORIGIN"), false);
+  });
+
+  test("the Worker name is used only with --new-worker, and only for a name other than opensignoff", async () => {
+    const raw = await readWranglerConfig();
+    const local = read({ ...good, workerName: "example-signoff" }).config;
+    assert.match(localConfigProblems(local, {}).join("\n"), /new, empty Worker.*--new-worker/);
+    assert.deepEqual(localConfigProblems(local, { newWorker: true }), []);
+    assert.equal(deployConfig(raw, { newWorker: true }, local).name, "example-signoff");
+    assert.equal(deployConfig(raw, {}, local).name, "opensignoff");
+    assert.match(localConfigProblems(read(good).config, { newWorker: true }).join("\n"), /--new-worker needs a workerName/);
+    assert.match(localConfigProblems(read({ ...good, workerName: "opensignoff" }).config, { newWorker: true }).join("\n"), /--new-worker needs a workerName/);
+    assert.deepEqual(localConfigProblems(read({ ...good, workerName: "opensignoff" }).config, {}), []);
+    assert.deepEqual(parseDeployArgs(["--new-worker"]), { workersDev: false, dryRun: false, skipTests: false, newWorker: true });
+  });
+
+  test("an appDomain refuses --workers-dev", () => {
+    assert.match(localConfigProblems(read(good).config, { workersDev: true }).join("\n"), /--workers-dev cannot be used/);
+    assert.deepEqual(localConfigProblems(read(good).config, {}), []);
+  });
+
+  test("the committed wrangler.jsonc may not carry routes, PUBLIC_ORIGIN or another name", async () => {
+    const raw = await readWranglerConfig();
+    assert.match(committedConfigProblems({ ...raw, routes: [{ pattern: "x", custom_domain: true }] }).join("\n"), /routes and route/);
+    assert.match(committedConfigProblems({ ...raw, route: "x/*" }).join("\n"), /routes and route/);
+    assert.match(committedConfigProblems({ ...raw, vars: { PUBLIC_ORIGIN: "https://example.com" } }).join("\n"), /PUBLIC_ORIGIN/);
+    assert.match(committedConfigProblems({ ...raw, define: { X: "PUBLIC_ORIGIN" } }).join("\n"), /PUBLIC_ORIGIN/);
+    assert.match(committedConfigProblems({ ...raw, name: "example-signoff" }).join("\n"), /name must be "opensignoff"/);
+    const noName = { ...raw };
+    delete noName.name;
+    assert.match(committedConfigProblems(noName).join("\n"), /name must be/);
+  });
+
+  for (const [label, value, pattern] of [
+    ["a publicOrigin with http:", { ...good, publicOrigin: "http://example.com" }, /publicOrigin must be https/],
+    ["a publicOrigin with a path", { ...good, publicOrigin: "https://example.com/site" }, /publicOrigin must be https/],
+    ["a publicOrigin with a trailing slash", { ...good, publicOrigin: "https://example.com/" }, /publicOrigin must be https/],
+    ["a publicOrigin that is not a URL", { ...good, publicOrigin: "example.com" }, /publicOrigin must be https/],
+    ["no publicOrigin", { appDomain: "app.example.com" }, /publicOrigin must be https/],
+    ["an appDomain with a scheme", { ...good, appDomain: "https://app.example.com" }, /appDomain must be a bare/],
+    ["an appDomain with a path", { ...good, appDomain: "app.example.com/x" }, /appDomain must be a bare/],
+    ["a wildcard appDomain", { ...good, appDomain: "*.example.com" }, /appDomain must be a bare/],
+    ["a bad workerName", { ...good, workerName: "Bad Name" }, /workerName must be/],
+    ["an unknown key", { ...good, routes: [] }, /unknown key routes/],
+    ["invalid JSON", "{nope", /not valid JSON/],
+    ["a JSON array", "[]", /must be a JSON object/],
+  ] as const) {
+    test(`${label} is refused`, () => {
+      const { config, problems } = read(value);
+      assert.equal(config, null);
+      assert.match(problems.join("\n"), pattern);
+    });
+  }
+
+  test("the file must be ignored by git and not tracked", () => {
+    const git = (dir: string, ...argv: string[]) => spawnSync("git", argv, { cwd: dir, encoding: "utf8" });
+    inTemp((dir) => {
+      assert.deepEqual(localFileGitProblems(dir), [], "no file, nothing to check");
+      git(dir, "init", "-q");
+      writeFileSync(join(dir, LOCAL_CONFIG), JSON.stringify(good));
+      assert.match(localFileGitProblems(dir).join("\n"), /not ignored by git/);
+      writeFileSync(join(dir, ".gitignore"), `${LOCAL_CONFIG}\n`);
+      assert.deepEqual(localFileGitProblems(dir), []);
+      git(dir, "add", "-f", LOCAL_CONFIG);
+      assert.match(localFileGitProblems(dir).join("\n"), /tracked by git/);
+    });
+    assert.match(readFileSync(join(ROOT, ".gitignore"), "utf8"), new RegExp(`^${LOCAL_CONFIG.replace(".", "\\.")}$`, "m"));
   });
 });
