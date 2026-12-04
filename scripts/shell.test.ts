@@ -50,7 +50,91 @@ async function setup(): Promise<{ kernel: FakeKernel; client: KernelClient; shel
   return { kernel, client, shell, renders };
 }
 
+
+// Contract 0.2 public forms on the salon-walkin example (issue #84).
+const signupForm = () => ({
+  id: "signup",
+  title: "Holiday offer sign-up",
+  submitLabel: "Send",
+  fields: [
+    { name: "name", type: "text", label: "Your name", required: true, maxLength: 100, contactField: "name" },
+    { name: "email", type: "email", label: "Email", required: true, contactField: "email" },
+    { name: "shade", type: "select", label: "Favourite shade", options: ["red", "nude"] },
+  ],
+  tags: ["holiday-2026"],
+  consent: { purpose: "marketing", text: "Send me holiday offers by email." },
+  event: "salon-walkin.signup_submitted",
+});
+function withForms(forms: unknown[], version = "1.2.0") {
+  const files = { ...readExampleBundle("salon-walkin") };
+  const m = JSON.parse(files["manifest.json"]);
+  const ui = JSON.parse(files["ui.json"]);
+  m.contractVersion = "0.2";
+  ui.contractVersion = "0.2";
+  m.version = version;
+  if (forms.length) {
+    m.scopes.push("forms.collect");
+    m.events.emits.push({ type: "salon-walkin.signup_submitted", description: "A visitor sent the holiday sign-up form." });
+    m.public = { forms };
+  }
+  files["manifest.json"] = JSON.stringify(m, null, 2);
+  files["ui.json"] = JSON.stringify(ui, null, 2);
+  return files;
+}
+
 const CHECK_IN = { name: "Ana Example", phone: "5550101", email: "", service: "gel", shade: "Ruby red" };
+
+describe("forms on the install and upgrade cards (issue #84)", () => {
+  test("the install card lists each form: fields, contact fields, consent text, event, and the forms.collect consent", () => {
+    const view = bundleView(null, withForms([signupForm()], "1.1.0"));
+    const text = textContent(view);
+    assert.ok(text.includes(consentOf("forms.collect")));
+    for (const t of ["Holiday offer sign-up", "Your name (text, required, fills contact name)", "Email (email, required, fills contact email)", "options: red / nude", "Send me holiday offers by email.", "salon-walkin.signup_submitted", "holiday-2026"]) assert.ok(text.includes(t), t);
+    assert.ok(text.includes("Your name fills the contact's name; Email fills the contact's email"));
+    assert.ok(findAll(view, (e) => e.attrs.class === "plugin-text").some((e) => textContent(e).includes("Send me holiday offers by email.")), "the form text sits in the plugin region");
+  });
+
+  test("a form-only upgrade needs consent: no 'No new permissions', and the approve button counts it", async () => {
+    const installed = withForms([signupForm()]);
+    const f: any = signupForm();
+    f.consent.text = "Send me offers by email AND text.";
+    const next = withForms([f], "1.3.0");
+    const text = textContent(bundleView(installed, next));
+    assert.ok(!text.includes("No new permissions."));
+    assert.ok(text.includes("Send me offers by email AND text."));
+    assert.ok(text.includes("you consent to these again"));
+    const { shell, kernel } = await setup();
+    kernel.approvals.length = 0;
+    kernel.approvals.push({ approvalId: "form-up", payload: { kind: "plugin_upgrade", installed, next } } as never);
+    const rec = kernel.approvals[0] as Record<string, unknown>;
+    Object.assign(rec, { state: "pending", scope: "kernel.upgrade", plugin: { name: "salon-walkin", displayName: "Salon", version: "1.2.0" }, createdAt: "2026-12-04T00:00:00Z" });
+    const buttons = byTag(await shell.render(parseHash("#/approvals")), "button").map(textContent);
+    assert.ok(buttons.includes("Approve and grant 1 new permission"), buttons.join(" | "));
+  });
+
+  test("an unchanged form is not listed again, and a removed form is listed with a clear note", () => {
+    const installed = withForms([signupForm()]);
+    const same = textContent(bundleView(installed, withForms([signupForm()], "1.3.0")));
+    assert.ok(!same.includes("Holiday offer sign-up"));
+    const removed = bundleView(installed, withForms([], "1.3.0"));
+    const text = textContent(removed);
+    assert.ok(text.includes("Forms this update removes"));
+    assert.ok(findAll(removed, (e) => e.tag === "li").some((e) => textContent(e).startsWith("signup")));
+    assert.ok(text.includes("This form is no longer available."));
+    assert.ok(text.includes("No new permissions."), "removing needs no consent");
+  });
+
+  test("markup in form text is shown as text, and hidden characters are marked", () => {
+    const f: any = signupForm();
+    f.title = '<img src=x onerror=alert(1)>';
+    f.consent.text = "I agree <b>yes</b>‮reversed";
+    const view = bundleView(null, withForms([f], "1.1.0"));
+    assert.equal(findAll(view, (e) => e.tag === "img" || e.tag === "b").length, 0);
+    const text = textContent(view);
+    assert.ok(text.includes("<img src=x onerror=alert(1)>") && text.includes("<b>yes</b>"));
+    assert.ok(text.includes("<U+202E>"));
+  });
+});
 
 describe("ui.json validation", () => {
   test("the salon-walkin ui.json passes and every component is renderable", () => {
