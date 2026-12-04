@@ -238,3 +238,16 @@ docs/public.md sections 6 and 9a are the design; this is what the kernel does. T
 
 Tests: `scripts/pages.test.ts`, and `pages.publish` in the gated-scope table of `scripts/loader.test.ts`.
 
+
+## 15. Public router (issue #77)
+
+docs/public.md sections 2, 3, 5 and 8 are the design. `worker/index.ts` exports a named entrypoint, `PublicSite`, whose only method is `fetch`; the business site's Worker binds to it with `{ "binding": "SIGNOFF", "service": "<this Worker>", "entrypoint": "PublicSite" }`. Nothing in `wrangler.jsonc` routes to it: it is reachable only through such a binding. The default entrypoint (shell, `/api`, `/mcp`) does not serve the public routes.
+
+- **The router** (`worker/kernel/public-site.ts`) is its own Hono app with the table `PUBLIC_ROUTES`: `GET`/`HEAD` `/_os/a/:assetId` and `GET`/`HEAD` `/*`. Anything else is a fixed plain `404` (`Not found.`, `content-type: text/plain; charset=utf-8`, `nosniff`, `no-store`). The form endpoint `POST /_os/f/:formId` is issue #78; until then it is `404` like any other path. A page that places `<os-form>` is served with the inert placeholder until #78 writes the form markup.
+- **Classification on the raw path** (`publicTarget`), before any D1 query: `/_os/a/` followed by exactly a lowercase UUID is an image; any other `/_os` path is `404`; anything else is a page only when it passes `pagePathProblem` exactly (no case folding, no trailing slash, no `//`, no `%`-escapes, no dots, at most 100 characters), and is then looked up as is. The URL parser resolves `.` and `..` (also `%2e`) before the Worker runs, as a browser does. Locally, the dev-registry hop of the binding also collapses `//` to `/` before `PublicSite` runs; the router itself refuses `//` (tested in Node).
+- **A page** is the live version's stored `document`, byte for byte, with exactly the header set of docs/public.md section 8: the CSP's `img-src` and `form-action` from `PUBLIC_ORIGIN` (never the request's `Host`), `style-src` the version's stored style hash, and no `Cross-Origin-Opener-Policy`. If `PUBLIC_ORIGIN` is unset or not `https:`, no page is served (`404`, logged). `cache-control: no-store`, so an unpublished page is `404` on the next request.
+- **An image** is served only while a live page's version lists it (from its HTML or its CSS), it is a PNG, JPEG, GIF, WebP or AVIF, and its bytes still have the SHA-256 recorded at publish; one query. Headers as section 5: its stored `content-type`, `nosniff`, `content-security-policy: default-src 'none'; sandbox`, `cache-control: public, max-age=300`.
+- **No cookies.** `servePublic` drops `Cookie` and `Authorization` before the router runs and removes any `Set-Cookie` from the answer. Neither header is ever logged.
+- **Errors.** Its own handler: a fixed plain `500` page; the detail goes to the Worker log only.
+
+Tests: `scripts/public-site.test.ts` starts the kernel under its own Worker name in a private dev registry and a stand-in business site (`scripts/fixtures/site-worker.ts`) bound to `PublicSite`, and sends every public request through that binding.

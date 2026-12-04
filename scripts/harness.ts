@@ -33,7 +33,11 @@ export function pluginSource(name: string): string {
 // docs/loader.md). They are test-only and never in wrangler.jsonc.
 // `fakeCore: false` leaves FakeCore off even with the test routes on.
 // `secrets` overrides TEST_SECRETS; a null value leaves that secret unset.
-export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null> } = {}): Promise<Started> {
+// `name` and `registry` (issue #77): run the kernel under another Worker name
+// and register it in a private dev registry directory, so a second local
+// Worker started with the same registry can bind to it (and never to a kernel
+// another test run started at the same time).
+export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null>; name?: string; registry?: string } = {}): Promise<Started> {
   const { spikeRoutes = true, fakeCore = true, vars = {} } = opts;
   const bindings: Record<string, { type: "plain_text" | "secret_text"; value: string }> = {};
   if (spikeRoutes) bindings.SPIKE_ROUTES = { type: "plain_text", value: "1" };
@@ -42,8 +46,10 @@ export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: bool
   for (const [name, value] of Object.entries({ ...TEST_SECRETS, ...opts.secrets })) if (value !== null) bindings[name] = { type: "secret_text", value };
   const worker = await unstable_startWorker({
     config: `${root}wrangler.jsonc`,
+    ...(opts.name ? { name: opts.name } : {}),
     bindings,
     dev: {
+      ...(opts.registry ? { registry: opts.registry } : {}),
       server: { hostname: "127.0.0.1", port: 0 },
       inspector: false,
       watch: false,

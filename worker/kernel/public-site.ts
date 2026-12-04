@@ -1,0 +1,167 @@
+// The public router (issue #77, docs/public.md sections 2, 3, 5 and 8). It is
+// mounted only in the `PublicSite` named entrypoint (worker/index.ts), which
+// the business site's Worker reaches through a service binding. The default
+// entrypoint (the admin shell, /api, /mcp) never serves these routes, and
+// this app has no /api, no /mcp, no shell files and no test routes, whatever
+// path the site forwards.
+//
+// - GET/HEAD <page path>   the live page at exactly that path, or 404
+// - GET/HEAD /_os/a/<id>    an image a live page uses, or 404
+// - anything else           404, plain text. The form endpoint
+//                           POST /_os/f/<formId> is issue #78; until then it
+//                           is 404 like any other path.
+//
+// Requests are classified on the raw URL path, before any database query: a
+// page path must be exactly a valid page path (contract pagePathProblem), so
+// a different spelling (case, a trailing slash, //, %-escapes, a dot) is never
+// mapped onto a page. No cookie or Authorization header is read or logged,
+// and no response sets a cookie.
+import { Hono } from "hono";
+import { pagePathProblem } from "../../contract/v0/validate.ts";
+import { errorMessage, type KernelEnv } from "./env.ts";
+import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
+import { ASSET_PATH } from "./page-sanitizer.ts";
+import { database } from "./schema.ts";
+
+export type PublicRoute = { method: "GET"; path: string; serves: string };
+
+// The route table. HEAD is answered by Hono from the GET handler (same
+// status and headers, no body). A test compares this with what Hono
+// registered (scripts/public-site.test.ts).
+export const PUBLIC_ROUTES: PublicRoute[] = [
+  { method: "GET", path: "/_os/a/:assetId", serves: "an image used by a live page" },
+  { method: "GET", path: "/*", serves: "the live page at exactly this path" },
+];
+
+const ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export type PublicTarget = { kind: "page"; path: string } | { kind: "asset"; assetId: string } | null;
+
+// What a raw URL path (URL.pathname, never decoded) may serve. Exported for
+// a unit test with raw strings: by the time a request reaches the Worker the
+// URL parser has already resolved "." and ".." segments, as a browser does.
+export function publicTarget(pathname: string): PublicTarget {
+  if (pathname.startsWith(ASSET_PATH)) {
+    const id = pathname.slice(ASSET_PATH.length);
+    return ASSET_ID.test(id) ? { kind: "asset", assetId: id } : null;
+  }
+  // The kernel's reserved prefix. A page path cannot hold "_" anyway.
+  if (pathname.startsWith("/_os/") || pathname === "/_os") return null;
+  return pagePathProblem(pathname) === null ? { kind: "page", path: pathname } : null;
+}
+
+// The public origin for the page CSP, from the deploy's PUBLIC_ORIGIN, never
+// from the request's Host. Null when it is unset or not https: (fail closed).
+export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
+  const raw = env.PUBLIC_ORIGIN?.trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+// docs/public.md section 8, exactly: no Cross-Origin-Opener-Policy (with the
+// CSP sandbox it would make every page fail to load at top level), nothing
+// added, nothing missing. scripts/public-site.test.ts pins this set.
+export function pageHeaders(origin: string, styleHash: string): Record<string, string> {
+  return {
+    "content-type": "text/html; charset=utf-8",
+    "content-security-policy": `default-src 'none'; img-src ${origin}${ASSET_PATH}; style-src ${styleHash}; form-action ${origin}/_os/f/; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`,
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "cache-control": "no-store",
+  };
+}
+
+// docs/public.md section 5: an image on a public page.
+export function imageHeaders(contentType: string): Record<string, string> {
+  return {
+    "content-type": contentType,
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+    "cache-control": "public, max-age=300",
+  };
+}
+
+const PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
+export const NOT_FOUND_TEXT = "Not found.\n";
+export const ERROR_TEXT = "Something went wrong on our side. Please try again later.\n";
+export const notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, headers: PLAIN });
+
+const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+// The image, if a live page uses it (in its HTML or its CSS: both are in the
+// version's assets list), it is still a public raster type, and its bytes are
+// the ones the approver saw (the SHA-256 recorded at publish). One query.
+async function liveImage(env: KernelEnv, assetId: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
+  const db = await database(env);
+  const r = await db
+    .prepare(
+      "SELECT a.content_type AS content_type, a.bytes AS bytes, json_extract(j.value, '$.sha256') AS sha256 FROM pages p JOIN page_versions v ON v.id = p.version_id JOIN json_each(v.assets) j JOIN assets a ON a.id = json_extract(j.value, '$.assetId') WHERE json_extract(j.value, '$.assetId') = ? LIMIT 1",
+    )
+    .bind(assetId)
+    .first<{ content_type: string; bytes: ArrayBuffer | number[]; sha256: string }>();
+  if (!r || !PUBLIC_IMAGE_TYPES.includes(r.content_type)) return null;
+  const bytes = r.bytes instanceof ArrayBuffer ? r.bytes : new Uint8Array(r.bytes).buffer;
+  if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== r.sha256) {
+    console.error(`public router: the bytes of asset ${assetId} differ from the SHA-256 recorded when its page was published; not served`);
+    return null;
+  }
+  return { contentType: r.content_type, bytes };
+}
+
+export const publicApp = new Hono<{ Bindings: KernelEnv }>();
+
+publicApp.get("/_os/a/:assetId", async (c) => {
+  const t = publicTarget(new URL(c.req.url).pathname);
+  if (t?.kind !== "asset") return notFound();
+  const img = await liveImage(c.env, t.assetId);
+  return img ? new Response(img.bytes, { headers: imageHeaders(img.contentType) }) : notFound();
+});
+
+publicApp.get("/*", async (c) => {
+  const t = publicTarget(new URL(c.req.url).pathname);
+  if (t?.kind !== "page") return notFound();
+  const origin = publicOrigin(c.env);
+  if (!origin) {
+    console.error("public router: PUBLIC_ORIGIN is not set to an https: origin, so no page is served");
+    return notFound();
+  }
+  const page = await livePage(c.env, t.path);
+  if (!page) return notFound();
+  // The stored bytes, exactly as approved (the sign-off digest covers them).
+  return new Response(page.document, { headers: pageHeaders(origin, page.styleHash) });
+});
+
+publicApp.notFound(() => notFound());
+
+// Not the default Worker's handler, which answers with the error's name and
+// message: a fixed page, and the detail in the Worker's own log only.
+publicApp.onError((err) => {
+  console.error(`public router: ${errorMessage(err)}`);
+  return new Response(ERROR_TEXT, { status: 500, headers: PLAIN });
+});
+
+// The entrypoint's whole fetch. The business site's cookies and credentials
+// are for the business site: they are dropped before the router runs, so no
+// handler can read them, and any Set-Cookie is removed from the answer.
+export async function servePublic(request: Request, env: KernelEnv, ctx: ExecutionContext): Promise<Response> {
+  const headers = new Headers(request.headers);
+  headers.delete("cookie");
+  headers.delete("authorization");
+  const stripped = new Request(request, { headers });
+  let res: Response;
+  try {
+    res = await publicApp.fetch(stripped, env, ctx);
+  } catch (err) {
+    console.error(`public router: ${errorMessage(err)}`);
+    res = new Response(ERROR_TEXT, { status: 500, headers: PLAIN });
+  }
+  const out = new Response(res.body, res);
+  out.headers.delete("set-cookie");
+  return out;
+}

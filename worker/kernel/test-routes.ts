@@ -16,6 +16,7 @@ import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
+import { publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -194,6 +195,11 @@ app.post("/previews/:id/expire", async (c) => {
 // Issue #76: what the pages store holds live at a path, as the public router
 // (#77) will read it.
 app.get("/pages/live", async (c) => c.json({ page: await livePage(c.env, c.req.query("path") ?? "") }));
+
+// Issue #77: the public router's declared route table and what Hono
+// registered, for the route-table test. Served here, on the test-gated
+// default entrypoint, never by PublicSite itself.
+app.get("/public-routes", (c) => c.json({ routes: PUBLIC_ROUTES, registered: publicApp.routes.map((r) => ({ method: r.method, path: r.path })) }));
 
 app.get("/fake-core/log", async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));
 
