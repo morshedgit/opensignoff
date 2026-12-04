@@ -44,7 +44,7 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 - `workers_dev` not `false` in `wrangler.jsonc`; in the deploy config, `workers_dev` not matching the `--workers-dev` flag; `preview_urls` not `false` in either.
 - `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`.
 - `keep_vars` other than false (a var set in the dashboard, a test switch for example, would survive every deploy, and `wrangler secret list` does not show vars); any `env` section; `CLOUDFLARE_ENV` set in the environment (Wrangler would deploy that env section even though the script passes no `--env`).
-- In `wrangler.jsonc`: `routes`, `route`, `PUBLIC_ORIGIN` anywhere, or a `name` other than `opensignoff`.
+- In `wrangler.jsonc`: `routes`, `route`, `PUBLIC_ORIGIN` anywhere, any var at all (the allowlist `COMMITTED_VARS` is empty; a new var is added there in a reviewed change), or a `name` other than `opensignoff`.
 - `deploy.local.json` (section 4) tracked by git or not ignored; unknown keys; a `publicOrigin` that is not `https:` with no path; a bad `appDomain`; `--workers-dev` together with an `appDomain`; a `workerName` other than `opensignoff` without `--new-worker`, or `--new-worker` without one.
 - `contract/digest.ts` out of date with `contract/v0`; `dist/` missing; `dist/` without the current digest (a stale shell).
 
