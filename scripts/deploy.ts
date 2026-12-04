@@ -7,8 +7,6 @@
 //   npm run deploy -- --skip-tests     build and typecheck instead of npm test
 //   npm run deploy -- --new-worker     a new install only: deploy under the
 //                                      workerName in deploy.local.json
-//   npm run deploy -- --new-worker     a new install only: deploy under the
-//                                      workerName in deploy.local.json
 //
 // Steps:
 //   1. `npm test`, which builds the shell (and regenerates

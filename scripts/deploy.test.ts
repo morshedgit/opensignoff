@@ -347,6 +347,9 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.match(committedConfigProblems({ ...raw, route: "x/*" }).join("\n"), /routes and route/);
     assert.match(committedConfigProblems({ ...raw, vars: { PUBLIC_ORIGIN: "https://example.com" } }).join("\n"), /PUBLIC_ORIGIN/);
     assert.match(committedConfigProblems({ ...raw, define: { X: "PUBLIC_ORIGIN" } }).join("\n"), /PUBLIC_ORIGIN/);
+    assert.match(committedConfigProblems({ ...raw, vars: { SITE: "https://example.com" } }).join("\n"), /var SITE is not on the allowlist/);
+    assert.match(committedConfigProblems({ ...raw, vars: ["x"] }).join("\n"), /vars must be an object/);
+    assert.deepEqual(committedConfigProblems({ ...raw, vars: {} }), []);
     assert.match(committedConfigProblems({ ...raw, name: "example-signoff" }).join("\n"), /name must be "opensignoff"/);
     const noName = { ...raw };
     delete noName.name;
