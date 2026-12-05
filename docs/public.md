@@ -23,7 +23,7 @@ visitor ──> example.com (business site Worker)
                                                        └── opensignoff Worker, entrypoint PublicSite
                                                              ├── GET  <page path>       a published page
                                                              ├── GET  /_os/a/<assetId>   an image on a published page
-                                                             └── POST /_os/f/<formId>    a form submission
+                                                             └── POST /_os/f/<plugin>/<formId>    a form submission
 
 owner, AI ──> app.example.com (Custom Domain on the same opensignoff Worker, default entrypoint)
                  ├── /          admin shell (static assets)
@@ -199,9 +199,11 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 
 ## 7. Forms
 
-**Declared in the manifest, rendered by the kernel.** A plugin declares its forms under `public.forms` (section 9). A page places one with `<os-form ref="<formId>">`. The kernel renders the form: `method="post"`, `action="/_os/f/<formId>"`, one labelled input per declared field, the honeypot, the hidden render token, the hidden UTM fields, the consent checkbox if declared, and a submit button with the declared label. A form can change only through a plugin upgrade, which is a sign-off with consent for what changed.
+**Declared in the manifest, rendered by the kernel.** A plugin declares its forms under `public.forms` (section 9). A page places one with `<os-form ref="<formId>">`. The kernel renders the form: `method="post"`, `action="/_os/f/<plugin>/<formId>"` (built in #78 with the plugin name in the path, so form ids may repeat across plugins; docs/kernel.md section 16), one labelled input per declared field, the honeypot, the hidden render token, the hidden UTM fields, the consent checkbox if declared, and a submit button with the declared label. A form can change only through a plugin upgrade, which is a sign-off with consent for what changed.
 
-**Request limits on `POST /_os/f/<formId>`:**
+**Built in issue #78** (docs/kernel.md section 16): the form is rendered into the stored document at publish, so the approver sees the form visitors get; only the token and UTM fields are added per request; a form whose declaration changes after approval is served as "This form is no longer available." rather than re-rendered.
+
+**Request limits on `POST /_os/f/<plugin>/<formId>`:**
 
 - `content-type: application/x-www-form-urlencoded` only (no multipart, no file uploads in v1), else `415`.
 - Body at most 16 KiB, read with a hard cap, else `413`.
@@ -281,7 +283,7 @@ Then a `303` to the form's declared thank-you page, or a plain kernel thank-you 
 |-------|--------|
 | `GET`/`HEAD` `<page path>` | The live page, or `404` |
 | `GET` `/_os/a/:assetId` | A public image (section 5), or `404` |
-| `POST` `/_os/f/:formId` | Section 7 |
+| `POST` `/_os/f/:plugin/:formId` | Section 7 |
 | anything else | `404`, plain text |
 
 - **No session, no cookies.** It never reads `Cookie` or `Authorization` and never sets a cookie. It has no access to identity routes.
@@ -351,7 +353,7 @@ Rules the validator adds: form ids unique, lowercase, at most 40 characters; fie
 
 Removals, and what happens to live pages:
 
-- **A form removed, or `forms.collect` dropped.** `validateUpgrade` lists the live pages that place the form as `affectedPages`, and the upgrade card warns that their forms stop working. After the upgrade, a page's `<os-form>` for a form that no longer exists renders a fixed kernel line, "This form is no longer available.", and posts to it are `404`. The page itself stays live until someone unpublishes it.
+- **A form removed, or `forms.collect` dropped.** `validateUpgrade` lists the live pages that place the form as `affectedPages`, and the upgrade card warns that their forms stop working. After the upgrade, a page's `<os-form>` for a form that no longer exists renders a fixed kernel line, "This form is no longer available.", and posts to it are `404`. The page itself stays live until someone unpublishes it. Since #78 the same holds for a form the upgrade **changes**: a live page shows its form exactly as approved and is never re-rendered, so it serves that line until the page is published again, and `affectedPages` lists it.
 - **`pages.publish` and `pages.manage` dropped.** Approved pages stay live: they were signed off as content, and taking them down is a separate, immediate act. The upgrade card lists them. The plugin can no longer publish, list or unpublish; Owners and Marketers still unpublish from the shell.
 
 ## 9a. The first-party pages plugin
