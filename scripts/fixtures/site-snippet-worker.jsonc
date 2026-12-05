@@ -1,0 +1,11 @@
+{
+  // A test-only business site for scripts/site-snippet.test.ts (issue #79).
+  // It wraps its own pages with the real snippets/site-forward.ts and binds
+  // SIGNOFF to the kernel's PublicSite entrypoint (the test sets the service
+  // name). Never deployed.
+  "name": "opensignoff-site-snippet-test",
+  "main": "site-snippet-worker.ts",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": false,
+  "preview_urls": false
+}
