@@ -25,8 +25,10 @@
 //
 // A page sign-off (issue #93) is listed as a summary: the list carries no
 // page. Its card loads the full ticket (GET /api/approvals/:id) when the
-// approver opens it, again on every render while it is open, and the digest
-// sent with the decision is the one of that full payload. The card itself is
+// approver opens it and keeps it while the card stays open: it loads it
+// again when the card is reopened, when the listed ticket changes (state or
+// decision) and after a decision on it fails. The digest sent with the
+// decision is the one of that full payload. The card itself is
 // in page-signoff.ts.
 //
 // The "Requested by you" tab (issue #52) lists, read only, the sign-offs the
@@ -53,7 +55,13 @@ export type InboxOptions = {
   client: KernelClient;
   onChange: () => void;
   format?: FormatOptions;
+  // Owner ask a23 (page-signoff.ts): for tests of the other answer only. The
+  // shell leaves it out and APPROVE_PAGE_WITH_HIDDEN_CHARACTERS applies.
+  approvePageWithHiddenCharacters?: boolean;
 };
+
+// Options of the Approve rule.
+export type ProblemOptions = { approvePageWithHiddenCharacters?: boolean };
 
 const SCOPE_BY_NAME = new Map(SCOPES.map((s) => [s.name, s]));
 const DECISIONS = new Set<string>(["approve", "reject", "request_changes"]);
@@ -78,6 +86,8 @@ export class ApprovalInbox {
   // Page sign-offs the approver opened (issue #93), and why loading one
   // failed on the last render.
   readonly #open = new Set<string>();
+  // The full ticket of each open page card, as loaded.
+  readonly #full = new Map<string, ShellApproval>();
   #loadFailed = new Map<string, string>();
 
   constructor(opts: InboxOptions) {
@@ -94,13 +104,22 @@ export class ApprovalInbox {
     // Opened page sign-offs, loaded in full; the others stay summaries.
     const listed = new Set(approvals.map((a) => a?.approvalId));
     for (const id of this.#open) if (!listed.has(id)) this.#open.delete(id);
+    for (const id of this.#full.keys()) if (!this.#open.has(id)) this.#full.delete(id);
     const loadFailed = new Map<string, string>();
     approvals = await Promise.all(
       approvals.map(async (a) => {
         if (a?.payload?.kind !== "page_publish_summary" || !this.#open.has(a.approvalId)) return a;
+        // Up to about 1.3 MB per page: loaded once while the card stays open,
+        // again only when the listed ticket changed.
+        const kept = this.#full.get(a.approvalId);
+        if (kept && kept.state === a.state && kept.decidedAt === a.decidedAt) return kept;
+        this.#full.delete(a.approvalId);
         try {
           const full = await this.#opts.client.getApproval(a.approvalId);
-          if (full?.approvalId === a.approvalId) return full;
+          if (full?.approvalId === a.approvalId) {
+            this.#full.set(a.approvalId, full);
+            return full;
+          }
           loadFailed.set(a.approvalId, "The kernel answered with another approval.");
         } catch (err) {
           loadFailed.set(a.approvalId, errorMessage(err));
@@ -172,7 +191,8 @@ export class ApprovalInbox {
 
   #card(a: ShellApproval, readOnly: boolean): VNode {
     const fmt = (s: string) => formatValue(s, "datetime", this.#opts.format);
-    const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
+    const rule: ProblemOptions = { approvePageWithHiddenCharacters: this.#opts.approvePageWithHiddenCharacters };
+    const problems = this.#contract ? [...approvalProblems(a, rule), this.#contract] : approvalProblems(a, rule);
     // Bundles and pages show their hidden characters in their own views.
     const hidden = ownHiddenRule(a.payload) ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
     const summary = a.payload?.kind === "page_publish_summary";
@@ -246,12 +266,14 @@ export class ApprovalInbox {
 
   // Public so tests can drive them the same way the DOM applier does.
   open(approvalId: string): void {
+    this.#full.delete(approvalId);
     this.#open.add(approvalId);
     this.#opts.onChange();
   }
 
   close(approvalId: string): void {
     this.#open.delete(approvalId);
+    this.#full.delete(approvalId);
     this.#shown.delete(approvalId);
     this.#opts.onChange();
   }
@@ -298,6 +320,8 @@ export class ApprovalInbox {
         if (failure) this.#failed.set(approvalId, { title: safeHeadline(done), failure });
       } catch (err) {
         this.#errors.set(approvalId, { message: errorMessage(err), comment });
+        // The ticket may have changed (409 approval.changed): load it again.
+        this.#full.delete(approvalId);
       }
     }
     this.#opts.onChange();
@@ -403,7 +427,7 @@ const strOrNull = (v: unknown) => v === null || isStr(v);
 
 // Why Approve cannot be offered. Empty means every part of the approval has
 // a known shape and is shown in full.
-export function approvalProblems(a: ShellApproval): string[] {
+export function approvalProblems(a: ShellApproval, opts: ProblemOptions = {}): string[] {
   const out: string[] = [];
   if (!isObj(a.plugin) || !isStr(a.plugin.name) || !PLUGIN_NAME.test(a.plugin.name) || !isStr(a.plugin.version) || !isStr(a.plugin.displayName)) {
     out.push("The plugin's id, version or name is missing or not valid.");
@@ -413,7 +437,7 @@ export function approvalProblems(a: ShellApproval): string[] {
     if (!isObj(r) || !isStr(r.userId) || typeof r.you !== "boolean") out.push("Who asked for this sign-off is not known.");
     else if (r.you) out.push("You asked for this sign-off, so someone else must approve it.");
   }
-  out.push(...payloadProblems(a.payload));
+  out.push(...payloadProblems(a.payload, opts));
   // The preview frame shows /api/pages/preview/<this ticket>, and only that.
   if (isObj(a.payload) && a.payload.kind === "page_publish" && a.payload.preview !== previewPath(String(a.approvalId))) out.push("The page preview address is not the one for this approval.");
   // Bundles report hidden characters per line in payloadProblems, pages
@@ -425,7 +449,7 @@ export function approvalProblems(a: ShellApproval): string[] {
   return out;
 }
 
-export function payloadProblems(p: ApprovalPayload): string[] {
+export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): string[] {
   if (!isObj(p)) return ["The request is missing."];
   switch (p.kind) {
     case "contact_message": {
@@ -470,7 +494,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
     }
     case "page_publish": {
       const shape = pageShapeProblems(p as unknown as Record<string, unknown>);
-      return shape.length ? shape : pageApproveProblems(p);
+      return shape.length ? shape : opts.approvePageWithHiddenCharacters === undefined ? pageApproveProblems(p) : pageApproveProblems(p, opts.approvePageWithHiddenCharacters);
     }
     case "page_publish_summary":
       return ["Open the page to review it before deciding."];

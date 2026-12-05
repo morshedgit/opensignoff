@@ -941,6 +941,39 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.deepEqual(pageApproveProblems(payload, true), []);
   });
 
+  test("a23 answered 'keep Approve': through the inbox, Approve stays with the notice and the markers", async () => {
+    const fragment = `<h1>Holiday nails</h1>\n<p>abc${RLO}def</p>`;
+    const { kernel, client, id } = await pageSetup(examplePagePayload({ fragment, hidden: [{ field: "html", line: 2, column: 7, marker: "<U+202E>" }] }));
+    const inbox = new ApprovalInbox({ client, onChange: () => {}, format: FORMAT, approvePageWithHiddenCharacters: true });
+    await byId(await inbox.render(), `open-${id}`).on.click!();
+    const card = byId(await inbox.render(), `approval-${id}`);
+    assert.match(textContent(byId(card, `hidden-${id}`)), /1 hidden character/);
+    assert.ok(byTag(card, "ins").some((e) => e.attrs.class === "flag" && textContent(e).includes("abc<U+202E>def")));
+    assert.equal(approveButtons(card).length, 1);
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.deepEqual(kernel.livePages.map((p) => p.path), ["/holidays"]);
+  });
+
+  test("an open card keeps the loaded page across renders; reopening or a failed decision loads it again", async () => {
+    const { kernel, shell, id } = await pageSetup();
+    const loads = () => kernel.requests.filter((r) => r === `GET /api/approvals/${id}`).length;
+    const card = await openCard(shell, id);
+    await shell.render(parseHash("#/approvals"));
+    await shell.render(parseHash("#/approvals"));
+    assert.equal(loads(), 1, "loaded once while the card stays open");
+    // The ticket changes: the approve with the old digest fails, and the next render loads it again.
+    const stored = kernel.approvals.find((a) => a.approvalId === id)!;
+    stored.payload = { ...stored.payload, fragment: "<p>Changed</p>" };
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    const again = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(loads(), 2);
+    assert.ok(byTag(again, "ins").some((e) => textContent(e).includes("<p>Changed</p>")));
+    // Close and reopen: loaded again.
+    await byId(again, `close-${id}`).on.click!();
+    await openCard(shell, id);
+    assert.equal(loads(), 3);
+  });
+
   test("hidden characters the kernel did not list are still counted; the old live page's do not block a clean page", async () => {
     const sneaky = await pageSetup(examplePagePayload({ title: `Sale ${RLO}gnp.exe` }));
     const card = await openCard(sneaky.shell, sneaky.id);
