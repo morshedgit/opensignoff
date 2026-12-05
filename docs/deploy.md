@@ -230,3 +230,54 @@ Not verified, because nothing was deployed and no Cloudflare login was used:
 - `wrangler secret put` creating the placeholder Worker.
 - Every step from 5 on, the claude.ai connector, and the post-deploy checks in section 6.
 - The shell's setup, sign-in, team, invite and token pages (steps 5 to 8, issue #29) in a real browser. `scripts/first-run.test.ts` runs that whole flow through the shell's renderer and HTTP client against the kernel in Wrangler's local runtime, without a browser.
+
+## 8. Connecting the business site (issue #79)
+
+Published pages are served by the business's own site, not by opensignoff's address. The site's Worker forwards the requests opensignoff should answer, through a service binding to opensignoff's `PublicSite` entrypoint (design: docs/public.md section 3). Everything below uses placeholders: `example.com` is the business's site, `app.example.com` is opensignoff's address from `deploy.local.json` (section 4), and `opensignoff` is the deployed Worker's name. Both Workers must be in the same Cloudflare account.
+
+1. **Deploy opensignoff with its public origin.** `deploy.local.json` carries `{ "appDomain": "app.example.com", "publicOrigin": "https://example.com" }` (section 4). Until `publicOrigin` is set, no page can be published. `PublicSite` has no route and no domain of its own: only a service binding reaches it.
+
+2. **Copy the snippet into the site's repo.** `snippets/site-forward.ts` is one file with no imports. Wrap the site Worker's handler with it:
+
+   ```ts
+   import { withSignoff } from "./site-forward.ts";
+
+   export default withSignoff({
+     fetch: (request, env, ctx) => handleMySite(request, env, ctx), // the site's existing code
+   });
+   ```
+
+   For a site that is a Worker with static assets and no code of its own, the "existing code" is `env.ASSETS.fetch(request)`. If the site's handler is a `WorkerEntrypoint` class or a Hono app, pass an object with a `fetch(request, env, ctx)` method that calls it.
+
+3. **Add the binding to the site's Wrangler config** (the site's repo, not this one):
+
+   ```jsonc
+   {
+     "services": [
+       { "binding": "SIGNOFF", "service": "opensignoff", "entrypoint": "PublicSite" }
+     ]
+   }
+   ```
+
+   `service` is the name the opensignoff Worker was deployed under (`opensignoff` unless this install used `--new-worker`). The type for the binding is `SIGNOFF: Fetcher`.
+
+4. **Put the site Worker on the business's Custom Domain.** In the site's Wrangler config:
+
+   ```jsonc
+   { "routes": [{ "pattern": "example.com", "custom_domain": true }] }
+   ```
+
+   Cloudflare creates the DNS record and certificate for the hostname. The site's zone must be in the same account. `www.example.com` needs its own entry if the site uses it.
+
+5. **Deploy the site** (`npx wrangler deploy` in its repo), then run the post-deploy checks for the public side (docs/public.md section 12, items 1 and 6): `https://example.com/index.html`, `https://example.com/_astro/` files and `https://example.com//<page path>` must answer `404` from the site, and a published page fetched at `https://example.com/<page path>` must carry exactly the headers of docs/public.md section 8.
+
+**What the snippet does.**
+
+- Default (fallback) mode: the site runs first. Only when it answers `404` to a `GET` or `HEAD` does the request go to opensignoff, and if opensignoff answers `404` too the visitor gets the site's own `404`. The site's pages always win: a page published at `/login` is never served. A new page needs no change to the site.
+- `/_os/*` always goes to opensignoff, for every method: form posts and page images.
+- Prefix mode, only for a site that never answers `404` (a single-page app serving `index.html` for every path): `withSignoff(site, { prefix: "/p/" })` forwards every path under `/p/` before the site runs, with the path unchanged, so a page is published at `/p/holidays`. Pages outside the prefix are not served.
+- `Cookie` and `Authorization` are deleted before forwarding, and every `Set-Cookie` is deleted from what comes back. The kernel ignores both on its own side as well (docs/public.md section 3).
+- A path containing `//` is never forwarded: through a binding the local runtime collapses `//` to `/`, which would serve one page at two URLs. Under `/_os/` or the prefix the snippet answers its own `404`; elsewhere the site's own answer stands.
+- Cost: every `404` the site answers for a `GET` or `HEAD` is one extra call to opensignoff (bots probing `/wp-login.php` included). A site that cares can answer its known-bad paths itself before the snippet runs.
+
+Verified locally by `scripts/site-snippet.test.ts` (a stand-in site wearing the real snippet, bound to a local opensignoff): the site's pages win, an unknown path falls through to a published page, `/_os/*` reaches opensignoff, no cookie crosses and `//` answers `404`. Not verified: the real binding, the Custom Domain and the checks in step 5 on Cloudflare.
