@@ -1040,7 +1040,7 @@ function checkCss(css: string, problems: Problems, assets: string[]): { served: 
 
 // --- The document ----------------------------------------------------------------
 
-// The kernel's form rules arrive with the form markup (issue #77).
+// The kernel's form rules arrive with the form markup (issue #78).
 export const OS_FORMS_CSS = "";
 export const OS_BASE_CSS = "*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}";
 
