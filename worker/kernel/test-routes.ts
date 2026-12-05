@@ -17,6 +17,7 @@ import { runStatus } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
 import { publicApp, PUBLIC_ROUTES } from "./public-site.ts";
+import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -213,6 +214,30 @@ app.post("/public-loopback", async (c) => {
   let body = "";
   for (let i = 0; i < bytes.length; i += 0x8000) body += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return c.json({ status: res.status, headers: [...res.headers], setCookies: res.headers.getSetCookie(), body: btoa(body), seenPath: new URL(req.url).pathname });
+});
+
+// Issue #78: the form counters and consent records, read and set directly,
+// so the counter edge cases are pinned on real D1.
+app.get("/forms/counters", async (c) => {
+  const db = await database(c.env);
+  const prefix = c.req.query("prefix") ?? "";
+  return c.json({ rows: (await db.prepare("SELECT * FROM form_counters WHERE substr(key, 1, length(?)) = ? ORDER BY key").bind(prefix, prefix).all()).results });
+});
+app.post("/forms/count", async (c) => {
+  const { keys } = await c.req.json<{ keys: CounterKey[] }>();
+  const counted = await countPost(c.env, keys);
+  return c.json({ counted, rows: await counterRows(await database(c.env), keys) });
+});
+app.post("/forms/counters/set", async (c) => {
+  const { key, windowStart, n } = await c.req.json<{ key: string; windowStart: number; n: number }>();
+  const db = await database(c.env);
+  await db.prepare("UPDATE form_counters SET n = ? WHERE key = ? AND window_start = ?").bind(n, key, windowStart).run();
+  return c.json({ ok: true });
+});
+app.post("/forms/purge", async (c) => c.json({ deleted: await purgeFormCounters(c.env, (await c.req.json<{ now: number }>()).now) }));
+app.get("/forms/consents", async (c) => {
+  const db = await database(c.env);
+  return c.json({ consents: (await db.prepare("SELECT * FROM consents WHERE contact_id = ? ORDER BY given_at").bind(c.req.query("contactId") ?? "").all()).results });
 });
 
 app.get("/fake-core/log", async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));

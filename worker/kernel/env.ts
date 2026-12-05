@@ -49,6 +49,15 @@ export interface KernelEnv {
   TEST_CALL_LIMIT_MS?: string;
   // Lowers the gateway fetch timeout (never raises it); see gateway.ts.
   TEST_GATEWAY_TIMEOUT_MS?: string;
+  // Test-only: a JSON map that lowers the public form limits (forms.ts
+  // formLimits), only when SPIKE_ROUTES is "1". Never in wrangler.jsonc.
+  TEST_FORM_LIMITS?: string;
+  // The public form endpoint's front gate (issue #78, docs/public.md section
+  // 7): Workers Rate Limiting bindings, approximate and per Cloudflare
+  // location. FORM_CLIENT_GATE: 10 posts a minute per client key (and per
+  // form for posts without a client IP); FORM_GATE: 60 a minute per form.
+  FORM_CLIENT_GATE?: RateLimit;
+  FORM_GATE?: RateLimit;
 }
 
 export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";

@@ -597,8 +597,8 @@ function resolveHref(value: string, ctx: Ctx, at: number): string | null {
 
 // --- The serializer -------------------------------------------------------------
 
-const escText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const escAttr = (s: string) => escText(s).replace(/"/g, "&quot;");
+export const escText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const escAttr = (s: string) => escText(s).replace(/"/g, "&quot;");
 
 // `served` writes what the public gets: images as /_os/a/<id> and off-site
 // links with rel="noopener noreferrer". Without it, the canonical fragment in
@@ -1040,8 +1040,42 @@ function checkCss(css: string, problems: Problems, assets: string[]): { served: 
 
 // --- The document ----------------------------------------------------------------
 
-// The kernel's form rules arrive with the form markup (issue #78).
-export const OS_FORMS_CSS = "";
+// The kernel's form rules (issue #78, docs/public.md section 5). They style
+// only the kernel's own form markup (forms.ts), whose elements (form,
+// fieldset, legend, label, input, select, option, textarea, button) plugin
+// CSS can never name: those types, the os- prefix, `*`, attribute selectors
+// and bare pseudo-classes are refused by the CSS check. As a second layer the
+// properties that keep the consent text, its checkbox and the submit button
+// readable and usable are pinned here with !important in the first layer,
+// which beats an important declaration in the plugin's later layer. Every
+// pinned value is a literal (px, a fixed colour): no var(), no em or rem
+// (a plugin can set the root font size) and nothing inherited, because a
+// plugin can set inheritable properties on the form's ancestors. The consent
+// label's own background is pinned with its colour, so the text keeps its
+// contrast whatever the plugin paints behind it. Styles on the form's
+// ancestors can still hide or cover it (section 4, owner decision 4); the
+// rendered preview on the sign-off card is the control for that.
+const PIN_TEXT =
+  "display:block!important;visibility:visible!important;opacity:1!important;transform:none!important;clip-path:none!important;filter:none!important;position:static!important;" +
+  "width:auto!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;margin:12px 0!important;padding:8px!important;" +
+  "color:#1a1a1a!important;-webkit-text-fill-color:#1a1a1a!important;background:#ffffff!important;font-size:16px!important;line-height:22px!important;" +
+  "font-family:system-ui,sans-serif!important;font-weight:400!important;font-style:normal!important;letter-spacing:normal!important;word-spacing:normal!important;" +
+  "text-indent:0!important;text-transform:none!important;text-shadow:none!important;text-align:start!important;writing-mode:horizontal-tb!important;" +
+  "pointer-events:auto!important;cursor:default!important;user-select:text!important;";
+const PIN_CONTROL =
+  "visibility:visible!important;opacity:1!important;transform:none!important;clip-path:none!important;filter:none!important;position:static!important;pointer-events:auto!important;";
+export const OS_FORMS_CSS =
+  ".os-form{display:block;margin:16px 0}" +
+  ".os-fieldset{border:0;margin:0;padding:0;min-width:0}" +
+  ".os-legend{font-weight:600;padding:0;margin:0 0 8px}" +
+  ".os-label{display:block;margin:12px 0 4px}" +
+  ".os-input{display:block;width:100%;max-width:480px;font:inherit;padding:6px}" +
+  ".os-check{display:block;margin:12px 0}" +
+  `.os-consent,.os-identity{${PIN_TEXT}}` +
+  `.os-consent-box{${PIN_CONTROL}display:inline-block!important;width:20px!important;height:20px!important;min-width:20px!important;min-height:20px!important;margin:0 8px 0 0!important;padding:0!important;appearance:auto!important;-webkit-appearance:checkbox!important;vertical-align:middle!important}` +
+  `.os-submit{${PIN_CONTROL}display:inline-block!important;width:auto!important;height:auto!important;min-height:32px!important;margin:16px 0 0!important;padding:8px 20px!important;font-size:16px!important;line-height:20px!important;color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;background:#1a1a1a!important;border:1px solid #1a1a1a!important;cursor:pointer!important}` +
+  ".os-hp{position:absolute!important;left:-10000px!important;top:auto!important;width:1px!important;height:1px!important;overflow:hidden!important}" +
+  ".os-form-gone{display:block;margin:16px 0;font-style:italic}";
 export const OS_BASE_CSS = "*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}";
 
 export function pageStyle(pluginCss: string): string {

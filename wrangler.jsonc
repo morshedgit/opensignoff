@@ -48,6 +48,14 @@
     { "name": "plugin-workflow", "binding": "PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" },
     { "name": "event-delivery", "binding": "EVENT_DELIVERY", "class_name": "EventWorkflow" }
   ],
+  // Issue #78: the public form endpoint's front gate (docs/public.md section
+  // 7). Counts are approximate and per Cloudflare location; the exact limits
+  // are D1 counters (worker/kernel/forms.ts). A namespace_id is an integer
+  // unique in the Cloudflare account, not a secret.
+  "ratelimits": [
+    { "name": "FORM_CLIENT_GATE", "namespace_id": "7801", "simple": { "limit": 10, "period": 60 } },
+    { "name": "FORM_GATE", "namespace_id": "7802", "simple": { "limit": 60, "period": 60 } }
+  ],
   // Every minute: run the plugin crons whose schedule matches.
   "triggers": { "crons": ["* * * * *"] }
 }

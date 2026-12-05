@@ -3,6 +3,7 @@
 // it (preview.ts never imports the store). pages.ts adds the checks that need
 // the store.
 import { pagePathProblem } from "../../contract/v0/validate.ts";
+import type { FormSnapshot } from "./forms.ts";
 import { checkPage, type PageLink, type PageProblem } from "./page-sanitizer.ts";
 
 export const ORIGIN_NOT_CONFIGURED =
@@ -26,6 +27,10 @@ export type PreparedPage = {
   offSiteHosts: string[];
   assets: PageAsset[];
   forms: string[];
+  // Each placed form as the kernel rendered it into `document` (issue #78,
+  // forms.ts). Absent in the pure half (a plugin preview), where the
+  // document keeps the <os-form> placeholder.
+  formSnapshots?: FormSnapshot[];
 };
 
 type Refused = { ok: false; problems: PageProblem[] };

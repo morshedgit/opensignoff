@@ -310,6 +310,46 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #78 (docs/public.md section 7): the public form endpoint.
+    // - page_versions.form_snapshots: each placed form as the kernel rendered
+    //   it into the stored document at publish (its declaration, that
+    //   declaration's hash, the consent text and identity line shown).
+    // - form_counters: fixed-window counters, one row per key and window,
+    //   with that key's limit; `ends_at` (ms) lets the cron delete ended
+    //   windows. Client keys hold a SHA-256 of the client IP, never the IP.
+    // - consents: what a visitor agreed to, with the exact text shown.
+    // - timeline.origin: "form" for entries the kernel wrote from a public
+    //   form, so they come back as untrusted text with source "form".
+    name: "0011_forms",
+    statements: [
+      `ALTER TABLE page_versions ADD COLUMN form_snapshots TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE timeline ADD COLUMN origin TEXT`,
+      `CREATE TABLE IF NOT EXISTS form_counters (
+        key TEXT NOT NULL,
+        window_start INTEGER NOT NULL,
+        lim INTEGER NOT NULL,
+        n INTEGER NOT NULL,
+        ends_at INTEGER NOT NULL,
+        PRIMARY KEY (key, window_start)
+      )`,
+      `CREATE INDEX IF NOT EXISTS form_counters_ends ON form_counters (ends_at)`,
+      `CREATE TABLE IF NOT EXISTS consents (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL REFERENCES contacts (id),
+        purpose TEXT NOT NULL,
+        text TEXT NOT NULL,
+        text_sha256 TEXT NOT NULL,
+        method TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        form_id TEXT NOT NULL,
+        page_path TEXT NOT NULL,
+        page_version_id TEXT NOT NULL,
+        given_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS consents_contact ON consents (contact_id, given_at)`,
+    ],
+  },
 ];
 
 // One migration run per database binding per isolate.

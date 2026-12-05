@@ -23,7 +23,7 @@ visitor ──> example.com (business site Worker)
                                                        └── opensignoff Worker, entrypoint PublicSite
                                                              ├── GET  <page path>       a published page
                                                              ├── GET  /_os/a/<assetId>   an image on a published page
-                                                             └── POST /_os/f/<formId>    a form submission
+                                                             └── POST /_os/f/<plugin>/<formId>    a form submission
 
 owner, AI ──> app.example.com (Custom Domain on the same opensignoff Worker, default entrypoint)
                  ├── /          admin shell (static assets)
@@ -199,9 +199,11 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 
 ## 7. Forms
 
-**Declared in the manifest, rendered by the kernel.** A plugin declares its forms under `public.forms` (section 9). A page places one with `<os-form ref="<formId>">`. The kernel renders the form: `method="post"`, `action="/_os/f/<formId>"`, one labelled input per declared field, the honeypot, the hidden render token, the hidden UTM fields, the consent checkbox if declared, and a submit button with the declared label. A form can change only through a plugin upgrade, which is a sign-off with consent for what changed.
+**Declared in the manifest, rendered by the kernel.** A plugin declares its forms under `public.forms` (section 9). A page places one with `<os-form ref="<formId>">`. The kernel renders the form: `method="post"`, `action="/_os/f/<plugin>/<formId>"` (built in #78 with the plugin name in the path, so form ids may repeat across plugins; docs/kernel.md section 16), one labelled input per declared field, the honeypot, the hidden render token, the hidden UTM fields, the consent checkbox if declared, and a submit button with the declared label. A form can change only through a plugin upgrade, which is a sign-off with consent for what changed.
 
-**Request limits on `POST /_os/f/<formId>`:**
+**Built in issue #78** (docs/kernel.md section 16): the form is rendered into the stored document at publish, so the approver sees the form visitors get; only the token and UTM fields are added per request; a form whose declaration changes after approval is served as "This form is no longer available." rather than re-rendered.
+
+**Request limits on `POST /_os/f/<plugin>/<formId>`:**
 
 - `content-type: application/x-www-form-urlencoded` only (no multipart, no file uploads in v1), else `415`.
 - Body at most 16 KiB, read with a hard cap, else `413`.
@@ -210,7 +212,7 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 - The validator caps the sum of a form's `maxLength` values at 6,000 characters, so the timeline entry (its `data` is at most 16 KiB, docs/kernel.md section 5) fits even with every value wrapped as untrusted text. If the wrapped entry would still be larger (for example text full of characters that JSON escapes), the post is refused with `413` before anything is written.
 - The form must be declared by an installed plugin and placed on a live page; otherwise `404`.
 
-**The render token.** When the kernel serves a page it writes into each form a token: the form id, the page path and the time it was rendered, signed with HMAC-SHA-256. The key is derived from `VAULT_KEY` with HKDF and a fixed label (`opensignoff-form-token-v1`), so no third secret is needed and the vault key itself is never used for anything else. On submit the kernel checks the signature, that the form id matches the URL, and the age. The token shows the post came from a page the kernel rendered at some point in the last 24 hours; it replaces the `Origin` check, which cannot work from a sandboxed page. It is a spam heuristic, not proof of each post: a token can be reused until it expires, so the 3-second check stops only bots that post without waiting. The rate limits below do the real bounding. Requests that carry an `Origin` other than `null` or the public origin are refused as well.
+**The render token.** When the kernel serves a page it writes into each form a token, `_os_t` = `v1.<page version id>.<rendered at, ms>.<thanksPath or empty>.<HMAC-SHA-256>`, the HMAC over the plugin name, the form id, the page version id, the time and the thanks path (as built in #78; docs/kernel.md section 16). The page version binds a post to the exact document, and so the consent text, the visitor saw; a token for a version that is no longer live is `404`. The key is derived from `VAULT_KEY` with HKDF and a fixed label (`opensignoff-form-token-v1`), so no third secret is needed and the vault key itself is never used for anything else. On submit the kernel checks the signature against the plugin and form id in the URL, and the age. The token shows the post came from a page the kernel rendered at some point in the last 24 hours; it replaces the `Origin` check, which cannot work from a sandboxed page. It is a spam heuristic, not proof of each post: a token can be reused until it expires, so the 3-second check stops only bots that post without waiting. The rate limits below do the real bounding. Requests that carry an `Origin` other than `null` or the public origin are refused as well.
 
 **Spam (owner answer 3).**
 
@@ -222,16 +224,16 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 
 1. Method, `content-type` and `content-length`; the body read with a hard 16 KiB cap. No I/O.
 2. Parse the body: at most 30 names, no repeated name, every value at most 5,000 characters. No I/O.
-3. The render token: HMAC check (the derived key is cached per isolate), form id matches the URL, age between 3 seconds and 24 hours. The honeypot. No I/O.
+3. The render token: HMAC check (the derived key is cached per isolate) for the plugin and form id in the URL, age between 3 seconds and 24 hours. The honeypot. No I/O.
 4. The Workers rate-limit binding, a coarse front gate (below). No D1.
-5. One D1 batch: the form is declared and placed on a live page, and the exact counters (below).
+5. D1: one read, the page version named by the token (live, placing this form, the form still declared exactly as rendered, the plugin still holding `forms.collect`), so a post for a form that is gone moves no counter; then one batch for the exact counters (below), whose guard checks again that the version is live and places the form.
 6. Field values against the form's declaration, then the writes.
 
 A post refused at steps 1 to 4 costs Worker CPU only, with no D1 query. A post refused at step 5 costs one D1 batch. A honeypot or too-fast post is answered at step 3 with the normal thank-you page, so it learns nothing and costs nothing more.
 
-**Who counts as one client.** The client IP from `cf-connecting-ip`; an IPv6 address is keyed by its /64 prefix, because one client usually holds a whole /64 and could rotate through it. IPv4 is keyed by the full address. Keys are stored as SHA-256 hashes.
+**Who counts as one client.** The client IP from `cf-connecting-ip`; an IPv6 address is keyed by its /64 prefix, because one client usually holds a whole /64 and could rotate through it. IPv4 is keyed by the full address, IPv4-mapped IPv6 as IPv4. Keys are never the address: the client part of a key is an HMAC-SHA-256 of the address, truncated to 32 hex characters, with a key derived from `VAULT_KEY` by HKDF (label `opensignoff-form-client-v1`).
 
-**Front gate: the Workers rate-limit binding.** Cloudflare documents its counts as per location and approximate, with periods of 10 or 60 seconds. That is fine for a gate: it is cheap, it is not D1, and it stops a burst from one client before the database sees it. Working assumption: 10 posts a minute per client key, and 60 a minute per form for posts that carry an IP. The gate asks the client key first and asks the form key only when the client key passes, so a client over its own gate does not use up the form's gate. Posts without an IP have no client key, so they use their own per-form gate key (`noip:<formId>`, 10 a minute) and never the per-form key that visitors with an IP share. Its `namespace_id` is an account-unique integer, not a secret, and goes in `wrangler.jsonc`.
+**Front gate: the Workers rate-limit binding.** Cloudflare documents its counts as per location and approximate, with periods of 10 or 60 seconds. That is fine for a gate: it is cheap, it is not D1, and it stops a burst from one client before the database sees it. Working assumption: 10 posts a minute per client key, and 60 a minute per form for posts that carry an IP. The gate asks the client key first and asks the form key only when the client key passes, so a client over its own gate does not use up the form's gate. Posts without an IP have no client key, so they use their own per-form gate key (`n:<HMAC of the plugin and form>`, 10 a minute) and never the per-form key that visitors with an IP share (`f:<HMAC of the plugin and form>`); the client key is `c:<HMAC of the address>`. Rate Limiting counters are shared by every Worker in the account that uses the same `namespace_id`, and each business runs its own Worker, so every gate key is an HMAC under the deploy's own `VAULT_KEY`-derived key: one business's flood on a form named `contact` never uses up another business's gate. Two bindings (`FORM_CLIENT_GATE`, 10 a minute, and `FORM_GATE`, 60 a minute); their `namespace_id`s are account-unique integers, not secrets, and go in `wrangler.jsonc`.
 
 **Exact limits: fixed-window counters in D1.** One row per key and window, `(key, window_start, lim, n)`, where `lim` is that key's limit. A post counts against every one of its keys, or against none: a post refused by any key increments nothing, so a client over its own limit, or a post without an IP over the no-IP limit, never moves the form's hourly or daily counter. One D1 batch (a transaction) does it in two statements:
 
@@ -281,7 +283,7 @@ Then a `303` to the form's declared thank-you page, or a plain kernel thank-you 
 |-------|--------|
 | `GET`/`HEAD` `<page path>` | The live page, or `404` |
 | `GET` `/_os/a/:assetId` | A public image (section 5), or `404` |
-| `POST` `/_os/f/:formId` | Section 7 |
+| `POST` `/_os/f/:plugin/:formId` | Section 7 |
 | anything else | `404`, plain text |
 
 - **No session, no cookies.** It never reads `Cookie` or `Authorization` and never sets a cookie. It has no access to identity routes.
@@ -351,7 +353,7 @@ Rules the validator adds: form ids unique, lowercase, at most 40 characters; fie
 
 Removals, and what happens to live pages:
 
-- **A form removed, or `forms.collect` dropped.** `validateUpgrade` lists the live pages that place the form as `affectedPages`, and the upgrade card warns that their forms stop working. After the upgrade, a page's `<os-form>` for a form that no longer exists renders a fixed kernel line, "This form is no longer available.", and posts to it are `404`. The page itself stays live until someone unpublishes it.
+- **A form removed, or `forms.collect` dropped.** `validateUpgrade` lists the live pages that place the form as `affectedPages`, and the upgrade card warns that their forms stop working. After the upgrade, a page's `<os-form>` for a form that no longer exists renders a fixed kernel line, "This form is no longer available.", and posts to it are `404`. The page itself stays live until someone unpublishes it. Since #78 the same holds for a form the upgrade **changes**: a live page shows its form exactly as approved and is never re-rendered, so it serves that line until the page is published again, and `affectedPages` lists it.
 - **`pages.publish` and `pages.manage` dropped.** Approved pages stay live: they were signed off as content, and taking them down is a separate, immediate act. The upgrade card lists them. The plugin can no longer publish, list or unpublish; Owners and Marketers still unpublish from the shell.
 
 ## 9a. The first-party pages plugin

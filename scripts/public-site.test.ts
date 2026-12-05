@@ -178,10 +178,10 @@ async function publishFixture() {
 // ---------------------------------------------------------------------------
 
 describe("the route table", () => {
-  test("Hono registered exactly the declared routes, and no form route yet (#78)", async () => {
+  test("Hono registered exactly the declared routes, the form endpoint among them (#78)", async () => {
     const r = (await k.get("/test/public-routes")).body as { routes: { method: string; path: string }[]; registered: { method: string; path: string }[] };
     const declared = r.routes.map((x) => `${x.method} ${x.path}`).sort();
-    assert.deepEqual(declared, ["GET /*", "GET /_os/a/:assetId"]);
+    assert.deepEqual(declared, ["GET /*", "GET /_os/a/:assetId", "POST /_os/f/:plugin/:formId"]);
     assert.deepEqual(r.registered.map((x) => `${x.method} ${x.path}`).sort(), declared);
   });
 

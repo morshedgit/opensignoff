@@ -15,13 +15,13 @@
 // - Unpublish is immediate and recorded with who did it.
 // - Previews show the stored document with only the image URLs changed (to
 //   signed capability links) under the preview CSP of section 6.
-import type { PublicForm } from "../../contract/v0/types.ts";
 import type { Bundle, Manifest } from "../../contract/v0/validate.ts";
 import { hiddenChars, hiddenPositions } from "../../src/shell/visible.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { unb64 } from "./identity.ts";
-import { checkPageInput, type PageAsset, type PreparedPage } from "./page-check.ts";
+import { checkPageInput, DOCUMENT_MAX_BYTES, type PageAsset, type PreparedPage } from "./page-check.ts";
+import { canonicalJson, declarationHash, formsOf, identityLine, renderPageForms, snapshotTexts, type FormSnapshot } from "./forms.ts";
 import { ASSET_PATH, styleHash, type PageProblem } from "./page-sanitizer.ts";
 import { database } from "./schema.ts";
 
@@ -93,6 +93,11 @@ export type LivePage = {
   styleHash: string;
   assets: PageAsset[];
   forms: string[];
+  // Each placed form as rendered into `document` at publish (issue #78).
+  formSnapshots: FormSnapshot[];
+  // The plugin's installed manifest now (null when it is not installed), so
+  // the router can tell whether a rendered form is still declared as shown.
+  manifest: Manifest | null;
   approvalId: string;
   approvedBy: string;
   publishedAt: string;
@@ -110,6 +115,8 @@ type VersionRow = {
   style_hash: string;
   assets: string;
   forms: string;
+  form_snapshots: string;
+  plugin_manifest: string | null;
   approval_id: string;
   approved_by: string;
   published_at: string;
@@ -127,12 +134,14 @@ const fromVersion = (r: VersionRow): LivePage => ({
   styleHash: r.style_hash,
   assets: JSON.parse(r.assets),
   forms: JSON.parse(r.forms),
+  formSnapshots: JSON.parse(r.form_snapshots ?? "[]"),
+  manifest: r.plugin_manifest ? (JSON.parse(r.plugin_manifest) as Manifest) : null,
   approvalId: r.approval_id,
   approvedBy: r.approved_by,
   publishedAt: r.published_at,
 });
 
-const LIVE_SQL = "SELECT v.* FROM pages p JOIN page_versions v ON v.id = p.version_id";
+const LIVE_SQL = "SELECT v.*, pl.manifest AS plugin_manifest FROM pages p JOIN page_versions v ON v.id = p.version_id LEFT JOIN plugins pl ON pl.name = v.plugin";
 
 // The live page at a path, or null. What the public router (#77) serves.
 export async function livePage(env: KernelEnv, path: string): Promise<LivePage | null> {
@@ -176,13 +185,13 @@ export async function unpublishPage(env: KernelEnv, path: string, by: { userId: 
 // The publish check
 // ---------------------------------------------------------------------------
 
-function formsOf(m: Manifest | null): PublicForm[] {
-  return ((m as { public?: { forms?: PublicForm[] } } | null)?.public?.forms ?? []) as PublicForm[];
-}
-
 // The checks that read the store and the plugin's installed manifest. Run when
-// the plugin asks (check, requestPublish) and again when a ticket is approved.
-async function storeProblems(env: KernelEnv, plugin: string, page: { path: string; forms: string[] }): Promise<PageProblem[]> {
+// the plugin asks (check, requestPublish) and again when a ticket is approved;
+// on approval the page carries the forms as rendered into its document
+// (`formSnapshots`), and each must still match the installed declaration and
+// the business identity, or the stored document would not be what the
+// kernel renders now (issue #78).
+async function storeProblems(env: KernelEnv, plugin: string, page: { path: string; forms: string[]; formSnapshots?: FormSnapshot[] }): Promise<PageProblem[]> {
   const out: PageProblem[] = [];
   const holder = await livePage(env, page.path);
   if (holder && holder.plugin !== plugin) out.push(problem("page.path-taken", `Another plugin (${holder.plugin}) has a live page at ${page.path}. A plugin can only replace its own pages.`, "path"));
@@ -191,8 +200,17 @@ async function storeProblems(env: KernelEnv, plugin: string, page: { path: strin
   for (const { id, form } of placed) {
     if (!form) out.push(problem("page.form-unknown", `<os-form ref="${id}"> places a form this plugin does not declare under public.forms in its manifest.`, `form ${id}`));
   }
-  if (placed.some((p) => p.form?.consent) && !(await getBusinessIdentity(env))) {
+  const identity = placed.some((p) => p.form?.consent) ? await getBusinessIdentity(env) : null;
+  if (placed.some((p) => p.form?.consent) && !identity) {
     out.push(problem("page.identity-missing", "This page has a form that asks for consent. An Owner must first fill in the business name and address in the workspace settings; the kernel shows them under every consent form.", "forms"));
+  }
+  for (const s of page.formSnapshots ?? []) {
+    const form = declared.get(s.id);
+    if (!form) continue;
+    const line = form.consent && identity ? identityLine(identity) : null;
+    if ((await declarationHash(form)) !== s.hash || line !== s.identityLine) {
+      out.push(problem("page.form-changed", `The form ${s.id} or the business name and address under it changed after this page was checked, so the page no longer shows the form as it is now. Ask for the page to be published again.`, `form ${s.id}`));
+    }
   }
   const thanks = placed.flatMap(({ form }) => (form?.thanksPath !== undefined && form.thanksPath !== page.path ? [form.thanksPath] : []));
   const liveThanks = await liveSet(env, thanks);
@@ -234,7 +252,17 @@ export async function preparePage(env: KernelEnv, plugin: string, input: unknown
   const { assets, problems } = await pageAssets(env, assetIds);
   problems.push(...(await storeProblems(env, plugin, rest)));
   if (problems.length) return { ok: false, problems };
-  return { ok: true, page: { ...rest, assets } };
+  if (rest.forms.length === 0) return { ok: true, page: { ...rest, assets, formSnapshots: [] } };
+  // The kernel renders each placed form into the document now, from the
+  // installed declaration and the business identity, so the stored document
+  // (what the approver sees and the digest covers) is what visitors get.
+  const declared = new Map(formsOf(await plugins(env, plugin).manifest()).map((f) => [f.id, f]));
+  const identity = await getBusinessIdentity(env);
+  const r = await renderPageForms({ document: rest.document, forms: rest.forms, plugin, origin: new URL(rest.url).origin, declared, identity });
+  if (new TextEncoder().encode(r.document).length > DOCUMENT_MAX_BYTES) {
+    return { ok: false, problems: [problem("page.too-large", `The page is too large once its forms are written out: the document can be at most ${DOCUMENT_MAX_BYTES / 1024} KiB.`, "html")] };
+  }
+  return { ok: true, page: { ...rest, assets, document: r.document, formSnapshots: r.snapshots } };
 }
 
 // ---------------------------------------------------------------------------
@@ -254,9 +282,9 @@ export async function publishFromTicket(env: KernelEnv, plugin: string, approval
   await db.batch([
     db
       .prepare(
-        "INSERT INTO page_versions (id, path, plugin, title, description, fragment, css, document, style_hash, assets, forms, links, approval_id, approved_by, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO page_versions (id, path, plugin, title, description, fragment, css, document, style_hash, assets, forms, links, approval_id, approved_by, published_at, form_snapshots) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .bind(id, page.path, plugin, page.title, page.description, page.fragment, page.css, page.document, page.styleHash, JSON.stringify(page.assets), JSON.stringify(page.forms), JSON.stringify(page.links), approvalId, by.userId, now),
+      .bind(id, page.path, plugin, page.title, page.description, page.fragment, page.css, page.document, page.styleHash, JSON.stringify(page.assets), JSON.stringify(page.forms), JSON.stringify(page.links), approvalId, by.userId, now, JSON.stringify(page.formSnapshots ?? [])),
     // One live page per path, and only the plugin that holds it may replace it.
     db
       .prepare("INSERT INTO pages (path, plugin, version_id, published_at) VALUES (?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET version_id = excluded.version_id, published_at = excluded.published_at WHERE pages.plugin = excluded.plugin")
@@ -312,9 +340,11 @@ export async function pagePayload(env: KernelEnv, approvalId: string, plugin: st
 
 // Bidi and other format controls pass the sanitizer (right-to-left text needs
 // them), so the sign-off lists every hidden character with where it is.
-export function hiddenCharacters(page: Pick<PreparedPage, "title" | "description" | "fragment" | "css">): { field: string; line: number; column: number; marker: string }[] {
+// The kernel's rendered forms are part of the page too (issue #78): their
+// titles, labels, options, consent text and the business identity line.
+export function hiddenCharacters(page: Pick<PreparedPage, "title" | "description" | "fragment" | "css" | "formSnapshots">): { field: string; line: number; column: number; marker: string }[] {
   const out: { field: string; line: number; column: number; marker: string }[] = [];
-  const fields: [string, string | null][] = [["title", page.title], ["description", page.description], ["html", page.fragment], ["css", page.css]];
+  const fields: [string, string | null][] = [["title", page.title], ["description", page.description], ["html", page.fragment], ["css", page.css], ...(page.formSnapshots ?? []).flatMap(snapshotTexts)];
   for (const [field, text] of fields) {
     if (text === null) continue;
     for (const p of hiddenPositions(text)) out.push({ field, line: p.line, column: p.column, marker: p.marker });
@@ -472,19 +502,23 @@ export async function previewResponse(env: Pick<KernelEnv, "VAULT_KEY">, o: { ki
 // Upgrades: live pages that place a form the new version removes
 // ---------------------------------------------------------------------------
 
-function bundleForms(b: Bundle | undefined): string[] {
+function bundleForms(b: Bundle | undefined): Map<string, string> {
   try {
-    return formsOf(JSON.parse(b?.["manifest.json"] ?? "null") as Manifest).map((f) => f.id);
+    return new Map(formsOf(JSON.parse(b?.["manifest.json"] ?? "null") as Manifest).map((f) => [f.id, canonicalJson(f)]));
   } catch {
-    return [];
+    return new Map();
   }
 }
 
 // docs/public.md section 9: `affectedPages`, the live pages of this plugin
-// whose forms stop working after the upgrade.
+// whose forms stop working after the upgrade: a form the new version removes,
+// or one it changes, because a live page shows the form exactly as it was
+// approved and the kernel never re-renders it (issue #78); such a form is
+// served as "This form is no longer available." until the page is published
+// again.
 export async function affectedPages(env: KernelEnv, plugin: string, installed: Bundle | undefined, next: Bundle | undefined): Promise<{ path: string; forms: string[] }[]> {
-  const kept = new Set(bundleForms(next));
-  const removed = bundleForms(installed).filter((id) => !kept.has(id));
+  const kept = bundleForms(next);
+  const removed = [...bundleForms(installed)].filter(([id, json]) => kept.get(id) !== json).map(([id]) => id);
   if (removed.length === 0) return [];
   return (await livePages(env, { plugin }))
     .map((p) => ({ path: p.path, forms: p.forms.filter((f) => removed.includes(f)) }))

@@ -7,9 +7,8 @@
 //
 // - GET/HEAD <page path>   the live page at exactly that path, or 404
 // - GET/HEAD /_os/a/<id>    an image a live page uses, or 404
-// - anything else           404, plain text. The form endpoint
-//                           POST /_os/f/<formId> is issue #78; until then it
-//                           is 404 like any other path.
+// - POST /_os/f/<plugin>/<formId>   a form submission (forms.ts, issue #78)
+// - anything else           404, plain text
 //
 // Requests are classified on the raw URL path, before any database query: a
 // page path must be exactly a valid page path (contract pagePathProblem), so
@@ -19,21 +18,25 @@
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
+import { handleFormPost, serveForms, type FormEnv } from "./forms.ts";
 import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
 import { ASSET_PATH } from "./page-sanitizer.ts";
 import { database } from "./schema.ts";
 
-export type PublicRoute = { method: "GET"; path: string; serves: string };
+export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string };
 
 // The route table. HEAD is answered by Hono from the GET handler (same
 // status and headers, no body). A test compares this with what Hono
 // registered (scripts/public-site.test.ts).
 export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "GET", path: "/_os/a/:assetId", serves: "an image used by a live page" },
+  { method: "POST", path: "/_os/f/:plugin/:formId", serves: "a submission of a form placed on a live page" },
   { method: "GET", path: "/*", serves: "the live page at exactly this path" },
 ];
 
 const ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// The manifest's patterns for a plugin name and a form id.
+const FORM_TARGET = /^\/_os\/f\/([a-z][a-z0-9-]{0,38}[a-z0-9])\/([a-z][a-z0-9-]{0,39})$/;
 
 export type PublicTarget = { kind: "page"; path: string } | { kind: "asset"; assetId: string } | null;
 
@@ -123,6 +126,19 @@ publicApp.get("/_os/a/:assetId", async (c) => {
   return img ? new Response(img.bytes, { headers: imageHeaders(img.contentType) }) : notFound();
 });
 
+publicApp.post("/_os/f/:plugin/:formId", async (c) => {
+  // On the raw path, like every public route: exactly a plugin name and a
+  // form id, no other spelling.
+  const m = FORM_TARGET.exec(new URL(c.req.url).pathname);
+  if (!m) return notFound();
+  const origin = publicOrigin(c.env);
+  if (!origin) {
+    console.error("public router: PUBLIC_ORIGIN is not set to an https: origin, so no form is accepted");
+    return notFound();
+  }
+  return handleFormPost(c.req.raw, c.env as FormEnv, m[1], m[2], origin);
+});
+
 publicApp.get("/*", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);
   if (t?.kind !== "page") return notFound();
@@ -133,8 +149,12 @@ publicApp.get("/*", async (c) => {
   }
   const page = await livePage(c.env, t.path);
   if (!page) return notFound();
-  // The stored bytes, exactly as approved (the sign-off digest covers them).
-  return new Response(page.document, { headers: pageHeaders(origin, page.styleHash) });
+  // The stored bytes, exactly as approved (the sign-off digest covers them),
+  // with only the per-request render token and UTM fields added inside the
+  // kernel's own form markup (forms.ts serveForms).
+  const url = new URL(c.req.url);
+  const doc = await serveForms(c.env, { document: page.document, plugin: page.plugin, versionId: page.versionId, snapshots: page.formSnapshots, manifest: page.manifest, utm: url.searchParams });
+  return new Response(doc, { headers: pageHeaders(origin, page.styleHash) });
 });
 
 publicApp.notFound(() => notFound());

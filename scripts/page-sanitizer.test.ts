@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { unstable_startWorker } from "wrangler";
-import type { PageInput, PageOk, PageResult } from "../worker/kernel/page-sanitizer.ts";
+import { OS_FORMS_CSS, type PageInput, type PageOk, type PageResult } from "../worker/kernel/page-sanitizer.ts";
 
 const ORIGIN = "https://example.com";
 const OPTS = { publicOrigin: ORIGIN, path: "/holidays" };
@@ -109,7 +109,7 @@ test("a page using every allowed element and attribute passes, and the kernel wr
 
 test("the document has the layout of section 5 and the style hash covers the whole <style> text", async () => {
   const r = await ok({ html: "<p>Hi</p>", title: "T <1>", description: 'D "q"', css: "p{color:red}" });
-  const style = "@layer os-forms, os-base, plugin;\n@layer os-forms {}\n@layer os-base {*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}}\n@layer plugin {\np{color:red}\n}\n";
+  const style = "@layer os-forms, os-base, plugin;\n@layer os-forms {" + OS_FORMS_CSS + "}\n@layer os-base {*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}}\n@layer plugin {\np{color:red}\n}\n";
   assert.equal(r.style, style);
   assert.equal(
     r.document,
