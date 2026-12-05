@@ -58,8 +58,11 @@ export async function pluginTestKernel(name: string, opts: { timeScale?: number 
   // A decision as the shell sends it: with the digest of the payload shown.
   async function decide(approvalId: string, decision: "approve" | "reject" | "request_changes", o: { as?: Session; comment?: string } = {}) {
     const as = o.as ?? owner;
-    const shown = (await approvals(as)).find((a) => a.approvalId === approvalId);
-    assert.ok(shown, `approval ${approvalId} is not visible`);
+    assert.ok((await approvals(as)).some((a) => a.approvalId === approvalId), `approval ${approvalId} is not visible`);
+    // The card as opened (GET /api/approvals/:id): a page sign-off is a summary in the list (issue #93).
+    const one = await A.get(`/approvals/${encodeURIComponent(approvalId)}`, as);
+    assert.equal(one.status, 200, JSON.stringify(one.body));
+    const shown = one.body.approval;
     const body: Record<string, unknown> = { decision, shownDigest: await payloadDigest(shown.payload) };
     if (o.comment !== undefined) body.comment = o.comment;
     return A.post(`/approvals/${approvalId}/decision`, body, as);

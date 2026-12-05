@@ -1,7 +1,10 @@
 // Turns a shell node tree (vdom.ts) into DOM nodes. It uses createElement,
 // createTextNode, setAttribute, appendChild and addEventListener only and
 // never parses HTML, so text stays text.
-import { safeUrl, type FormValues, type VNode } from "./vdom.ts";
+import { isPreviewPath, safeUrl, type FormValues, type VNode } from "./vdom.ts";
+
+// The attributes a preview frame keeps (vdom.ts previewFrame).
+const FRAME_ATTRS = new Set(["title", "class", "referrerpolicy", "loading"]);
 
 // The subset of the DOM this module touches. Typed narrowly so tests can pass
 // a small fake document.
@@ -9,6 +12,7 @@ export type DocLike = Pick<Document, "createElement" | "createTextNode">;
 
 export function toDom(node: VNode, doc: DocLike): Node {
   if (node.kind === "text") return doc.createTextNode(node.text);
+  if (node.tag === "iframe") return previewFrameDom(node.attrs, doc);
   const el = doc.createElement(node.tag);
   for (const [name, value] of Object.entries(node.attrs)) {
     if ((name === "href" || name === "src") && !safeUrl(value)) continue;
@@ -31,6 +35,19 @@ export function toDom(node: VNode, doc: DocLike): Node {
       void click();
     });
   }
+  return el;
+}
+
+// A page preview frame, checked again here: a same-origin preview path and
+// an empty `sandbox`, set before the source so the frame never loads without
+// it. Anything else becomes a text note, never a frame.
+function previewFrameDom(attrs: Readonly<Record<string, string>>, doc: DocLike): Node {
+  const src = attrs.src ?? "";
+  if (!isPreviewPath(src)) return doc.createTextNode("(preview not shown: not a page preview address)");
+  const el = doc.createElement("iframe");
+  el.setAttribute("sandbox", "");
+  for (const [name, value] of Object.entries(attrs)) if (FRAME_ATTRS.has(name)) el.setAttribute(name, value);
+  el.setAttribute("src", src);
   return el;
 }
 

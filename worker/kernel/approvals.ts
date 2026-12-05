@@ -17,9 +17,10 @@ import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
 import { pluginLog, pluginText } from "./events.ts";
 import { gatewayFetch, gatewayTimeoutMs, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 import { getUser, listUsers, type User } from "./identity.ts";
+import { pageSummary, shellLookups, shellPeople, type ShellLookups } from "./approval-view.ts";
+export { shellLookups } from "./approval-view.ts";
 import { deliverContactMessage, notifyUsers, type StoredContactMessage } from "./notify.ts";
 import { affectedPages, pagePayload, publishFromTicket, PUBLISH_SCOPE, type PreparedPage } from "./pages.ts";
-import { registryEntry } from "./registry.ts";
 import { database } from "./schema.ts";
 import { DAY_MS } from "./time.ts";
 
@@ -415,40 +416,23 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
   }
 }
 
-async function pluginSummary(env: KernelEnv, a: Approval): Promise<ShellApproval["plugin"]> {
-  const entry = await registryEntry(env, a.plugin);
-  if (entry) return { name: entry.name, displayName: entry.displayName, version: entry.version };
-  const bundle = (a.request as { bundle?: Bundle }).bundle;
-  if (bundle?.["manifest.json"]) {
-    try {
-      const m = JSON.parse(bundle["manifest.json"]) as Manifest & { displayName?: string };
-      return { name: a.plugin, displayName: m.displayName ?? a.plugin, version: m.version };
-    } catch {}
-  }
-  return { name: a.plugin, displayName: a.plugin, version: "" };
-}
-
-async function personOf(env: KernelEnv, userId: string, viewer?: Pick<User, "id">): Promise<NonNullable<ShellApproval["requestedBy"]>> {
-  const u = await getUser(env, userId);
-  return { userId, email: u?.email ?? null, name: u?.name ?? null, role: u?.role ?? null, you: viewer?.id === userId, ...(u?.disabled ? { disabled: true as const } : {}) };
-}
-
 // `viewer` with a role other than Owner gets the page sign-off without the
 // form declarations (as on the install and upgrade cards, #84, form details
 // are Owner only). The decision route computes the digest with no viewer, and
 // only Owners decide page tickets, so this never changes what is approved.
-export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id"> & { role?: User["role"] }): Promise<{ approval: ShellApproval; digest: string }> {
-  let payload = await shellPayload(env, a);
+// `summary` (the inbox list) gives a page sign-off as pageSummary above.
+export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id"> & { role?: User["role"] }, opts: { summary?: boolean; lookups?: ShellLookups } = {}): Promise<{ approval: ShellApproval; digest: string }> {
+  const lookups = opts.lookups ?? shellLookups();
+  let payload = opts.summary && a.scope === PUBLISH_SCOPE ? pageSummary(a) : await shellPayload(env, a);
+  const { plugin, requester, runner } = await shellPeople(env, a, viewer, lookups);
   if (a.scope === PUBLISH_SCOPE && viewer?.role !== undefined && viewer.role !== "owner" && Array.isArray(payload.forms)) {
     payload = { ...payload, forms: (payload.forms as { id: string }[]).map((f) => ({ id: f.id })) };
   }
-  const requester = a.requestedBy ? await personOf(env, a.requestedBy.userId, viewer) : undefined;
-  const runner = a.runBy ? await personOf(env, a.runBy.userId, viewer) : undefined;
   const approval: ShellApproval = {
     approvalId: a.approvalId,
     state: a.state,
     scope: isKernelScope(a.scope) ? null : a.scope,
-    plugin: await pluginSummary(env, a),
+    plugin,
     createdAt: a.createdAt,
     expiresAt: a.expiresAt,
     ...(a.decidedAt ? { decidedAt: a.decidedAt } : {}),

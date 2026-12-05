@@ -131,8 +131,9 @@ async function publishTicket(name: string, page: Record<string, unknown>): Promi
 
 async function approve(id: string) {
   const list = (await A.get("/approvals?state=all", owner)).body.approvals as { approvalId: string; payload: any }[];
-  const a = list.find((x) => x.approvalId === id);
-  assert.ok(a, `approval ${id} is in the inbox`);
+  assert.ok(list.some((x) => x.approvalId === id), `approval ${id} is in the inbox`);
+  // The digest of the card as opened: the list carries a page sign-off as a summary (issue #93).
+  const a = (await A.get(`/approvals/${id}`, owner)).body.approval as { payload: any };
   const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(a.payload) }, owner);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.approval.state, "approved");
