@@ -30,7 +30,7 @@ export default {
     if (ip === "none") headers.delete("cf-connecting-ip");
     else if (ip !== null) headers.set("cf-connecting-ip", ip);
     const hasBody = method !== "GET" && method !== "HEAD";
-    const res = await env.SIGNOFF.fetch(new Request(request.url, { method, headers, body: hasBody ? await request.arrayBuffer() : null }));
+    const res = await env.SIGNOFF.fetch(new Request(request.url, { method, headers, body: hasBody ? await request.arrayBuffer() : null, redirect: "manual" }));
     const body = new Uint8Array(await res.arrayBuffer());
     return Response.json({
       status: res.status,
