@@ -23,21 +23,29 @@ export function fakeD1(): D1Like {
         const r = db.prepare(sql).run(...(args as never[]));
         return { meta: { changes: Number(r.changes) } };
       },
+      // What D1's batch returns for this statement: rows for a SELECT or a
+      // RETURNING clause, as D1 does.
+      async batchResult() {
+        if (/^\s*select\b/i.test(sql) || /\breturning\b/i.test(sql)) return { results: db.prepare(sql).all(...(args as never[])), meta: { changes: 0 } };
+        const r = db.prepare(sql).run(...(args as never[]));
+        return { results: [], meta: { changes: Number(r.changes) } };
+      },
     };
     return stmt;
   };
   return {
     prepare,
-    async batch(stmts: { run(): Promise<unknown> }[]) {
+    async batch(stmts: { batchResult(): Promise<unknown> }[]) {
+      const out: unknown[] = [];
       db.exec("BEGIN");
       try {
-        for (const s of stmts) await s.run();
+        for (const s of stmts) out.push(await s.batchResult());
         db.exec("COMMIT");
       } catch (err) {
         db.exec("ROLLBACK");
         throw err;
       }
-      return [];
+      return out;
     },
     raw: db,
   };

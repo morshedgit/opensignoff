@@ -22,6 +22,7 @@ export { EventWorkflow, PluginWorkflow, TicketWorkflow } from "./kernel/workflow
 import { runCrons } from "./kernel/workflows.ts";
 import { prunePluginLog } from "./kernel/events.ts";
 import { purgeExpired } from "./kernel/identity.ts";
+import { purgeFormCounters } from "./kernel/forms.ts";
 export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, PagesStub, WorkflowsStub } from "./kernel/stubs.ts";
 // Issue #7: the stubs a plugin preview gets instead (kernel/preview.ts).
 export { PreviewApprovalsStub, PreviewCrmStub, PreviewEventsStub, PreviewHttpStub, PreviewNotifyStub, PreviewPagesStub, PreviewWorkflowsStub } from "./kernel/preview.ts";
@@ -317,5 +318,7 @@ export default {
     // date, and a future one would delete live sessions.
     ctx.waitUntil(purgeExpired(env).catch((err) => console.error(`purge failed: ${err}`)));
     ctx.waitUntil(prunePluginLog(env).catch((err) => console.error(`log prune failed: ${err}`)));
+    // Issue #78: form counter windows that have ended.
+    ctx.waitUntil(purgeFormCounters(env).catch((err) => console.error(`form counter purge failed: ${err}`)));
   },
 } satisfies ExportedHandler<Env>;

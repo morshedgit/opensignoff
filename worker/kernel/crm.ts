@@ -157,20 +157,91 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   return { contact: (await getContact(env, existing.id))!, created: false };
 }
 
-type HistoryRow = { id: string; contact_id: string; source: string; kind: string; summary: string; data: string | null; at: string };
-const toHistory = (r: HistoryRow): HistoryEntry => ({
-  id: r.id,
-  contactId: r.contact_id,
-  source: r.source,
-  kind: r.kind,
-  summary: { kind: "untrusted_text", text: r.summary, source: r.source === "core" ? "event" : "plugin" },
-  data: r.data === null ? null : { kind: "untrusted_data", value: JSON.parse(r.data), source: "plugin" },
-  at: r.at,
-});
+// The public form mode of the contact write (issue #78, docs/public.md
+// section 7, owner decision 3 of 2026-12-04). A visitor's submission is not
+// proof of who they are, so:
+// - it matches by email, then phone, as upsertContact does;
+// - no match: the contact is created with the submitted name, email, phone;
+// - a match: email and phone are never written, even when empty; name is
+//   filled only when the stored one is empty; the form's tags are added;
+// - email and phone matching two different contacts: the email's contact;
+// - every submitted value that differs from what is stored is returned in
+//   `differences`, for the timeline entry, never written on the contact.
+export type PublicContactInput = { name?: string; email?: string; phone?: string; tags: readonly string[] };
+export type PublicContactResult = { contactId: string; created: boolean; differences: { field: "name" | "email" | "phone"; submitted: string; stored: string | null; note: string }[] };
+
+export async function publicFormContact(env: KernelEnv, plugin: string, input: PublicContactInput): Promise<PublicContactResult> {
+  try {
+    return await publicFormContactOnce(env, plugin, input);
+  } catch (err) {
+    // Two posts creating the same new contact at once: the loser's INSERT
+    // hits the UNIQUE index; once more, it now matches, and so writes no
+    // identifier.
+    if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
+    return publicFormContactOnce(env, plugin, input);
+  }
+}
+
+async function publicFormContactOnce(env: KernelEnv, plugin: string, input: PublicContactInput): Promise<PublicContactResult> {
+  const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
+  const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone) ?? bad("phone must be 7 to 15 digits, optionally starting with +"));
+  if (email === undefined && phone === undefined) bad("a contact needs an email or a phone");
+  const name = input.name === undefined || input.name.trim() === "" ? undefined : optText(input.name, "name", LIMITS.name);
+  const tags = checkTags([...input.tags]) ?? [];
+  const db = await database(env);
+  const byEmail = email ? await db.prepare("SELECT * FROM contacts WHERE email = ?").bind(email).first<ContactRow>() : null;
+  const byPhone = phone ? await db.prepare("SELECT * FROM contacts WHERE phone = ?").bind(phone).first<ContactRow>() : null;
+  const existing = byEmail ?? byPhone;
+  const now = new Date().toISOString();
+  if (!existing) {
+    const id = crypto.randomUUID();
+    await db
+      .prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)")
+      .bind(id, name ?? null, email ?? null, phone ?? null, JSON.stringify(tags), plugin, now, now)
+      .run();
+    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: plugin }, plugin, null);
+    return { contactId: id, created: true, differences: [] };
+  }
+  const differences: PublicContactResult["differences"] = [];
+  if (email !== undefined && email !== existing.email) {
+    differences.push({ field: "email", submitted: email, stored: existing.email, note: existing.email ? `submitted email ${email}, stored email ${existing.email}` : `submitted email ${email}, not added to the contact` });
+  }
+  if (phone !== undefined && phone !== existing.phone) {
+    const other = byPhone && byPhone.id !== existing.id ? " (it belongs to another contact)" : "";
+    differences.push({ field: "phone", submitted: phone, stored: existing.phone, note: existing.phone ? `submitted phone ${phone}${other}, stored phone ${existing.phone}` : `submitted phone ${phone}${other}, not added to the contact` });
+  }
+  const storedName = existing.name !== null && existing.name.trim() !== "" ? existing.name : null;
+  if (name !== undefined && storedName !== null && name !== storedName) differences.push({ field: "name", submitted: name, stored: storedName, note: `submitted name ${name}, stored name ${storedName}` });
+  const nextName = storedName === null && name !== undefined ? name : existing.name;
+  const mergedTags = JSON.stringify([...new Set([...(JSON.parse(existing.tags) as string[]), ...tags])].slice(0, LIMITS.tags * 2));
+  if (nextName !== existing.name || mergedTags !== existing.tags) {
+    // Only the name (when empty) and the tags; never email or phone.
+    await db.prepare("UPDATE contacts SET name = ?, tags = ?, updated_at = ? WHERE id = ?").bind(nextName, mergedTags, now, existing.id).run();
+    await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: plugin }, plugin, null);
+  }
+  return { contactId: existing.id, created: false, differences };
+}
+
+type HistoryRow = { id: string; contact_id: string; source: string; kind: string; summary: string; data: string | null; at: string; origin?: string | null };
+// An entry the kernel wrote from a public form (origin "form", issue #78)
+// holds what a visitor typed: its text comes back with source "form".
+const toHistory = (r: HistoryRow): HistoryEntry => {
+  const from: UntrustedSource = r.origin === "form" ? "form" : r.source === "core" ? "event" : "plugin";
+  return {
+    id: r.id,
+    contactId: r.contact_id,
+    source: r.source,
+    kind: r.kind,
+    summary: { kind: "untrusted_text", text: r.summary, source: from },
+    data: r.data === null ? null : { kind: "untrusted_data", value: JSON.parse(r.data), source: r.origin === "form" ? "form" : "plugin" },
+    at: r.at,
+  };
+};
 
 // Append only. `source` is the plugin name (set by the kernel from the stub's
-// props, never from the input) or "core".
-export async function appendHistory(env: KernelEnv, source: string, contactId: unknown, entry: HistoryInput, cause: Cause | null = null): Promise<HistoryEntry> {
+// props, never from the input) or "core". `origin` "form" marks an entry the
+// kernel wrote from a public form submission (forms.ts); no stub can set it.
+export async function appendHistory(env: KernelEnv, source: string, contactId: unknown, entry: HistoryInput, cause: Cause | null = null, origin: "form" | null = null): Promise<HistoryEntry> {
   if (typeof contactId !== "string") return bad("contactId must be a string");
   if (!isPlainObject(entry)) return bad("entry must be an object");
   for (const k of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k)) bad(`unknown field ${k}`);
@@ -187,8 +258,8 @@ export async function appendHistory(env: KernelEnv, source: string, contactId: u
   if (!(await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first())) bad(`contact ${contactId} does not exist`);
   const id = crypto.randomUUID();
   await db
-    .prepare("INSERT INTO timeline (id, contact_id, source, kind, summary, data, at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline))")
-    .bind(id, contactId, source, entry.kind, entry.summary, data, at)
+    .prepare("INSERT INTO timeline (id, contact_id, source, kind, summary, data, at, seq, origin) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline), ?)")
+    .bind(id, contactId, source, entry.kind, entry.summary, data, at, origin)
     .run();
   const row = await db.prepare("SELECT * FROM timeline WHERE id = ?").bind(id).first<HistoryRow>();
   await emitCoreEvent(env, "crm.timeline.appended", { contactId, entryId: id, kind: entry.kind, by: source }, source === "core" ? null : source, cause);
