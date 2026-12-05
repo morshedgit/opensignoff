@@ -22,15 +22,18 @@ import { toDom } from "../src/shell/dom.ts";
 import { formInput, PluginView } from "../src/shell/plugin-view.ts";
 import { parseHash, Shell } from "../src/shell/routes.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
-import { findAll, h, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
+import { findAll, h, previewFrame, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
-import { createFakeKernel, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeKernel } from "./fixtures/fake-kernel.ts";
+import { createFakeKernel, examplePagePayload, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeKernel } from "./fixtures/fake-kernel.ts";
+import { APPROVE_PAGE_WITH_HIDDEN_CHARACTERS, pageApproveProblems } from "../src/shell/page-signoff.ts";
 import { startKernel } from "./harness.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FORMAT = { locale: "en-US", timeZone: "UTC" };
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+// frame-src 'self' (issue #93): the page sign-off's preview frame, same
+// origin only (/api/pages/preview/, under its own sandboxing CSP).
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'";
 const salonUi = () => JSON.parse(readExampleBundle("salon-walkin")["ui.json"]);
 const consentOf = (name: string) => SCOPES.find((s) => s.name === name)!.consent;
 
@@ -812,6 +815,292 @@ function assertOnlyInPluginRegion(root: VNode, s: string): void {
   assert.ok(seen > 0, `"${s}" not shown`);
 }
 
+// ---------------------------------------------------------------- issue #93
+
+describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
+  const RLO = String.fromCharCode(0x202e);
+  const approveButtons = (card: VNode) => byTag(card, "button").filter((b) => b.attrs.value === "approve");
+
+  async function pageSetup(payload = examplePagePayload(), role?: "owner" | "marketer" | "staff") {
+    const kernel = await createFakeKernel({ seed: false, role });
+    const client = httpClient("http://kernel.test/api", kernel.fetch);
+    const shell = new Shell(client, () => {}, FORMAT);
+    const id = kernel.queuePage(payload);
+    return { kernel, client, shell, id };
+  }
+
+  // The card as the approver sees it after pressing Open.
+  async function openCard(shell: Shell, id: string, hash = "#/approvals"): Promise<VElement> {
+    const listed = byId(await shell.render(parseHash(hash)), `approval-${id}`);
+    await byId(listed, `open-${id}`).on.click!();
+    return byId(await shell.render(parseHash(hash)), `approval-${id}`);
+  }
+
+  test("the inbox list carries a summary only; the card offers no decision until it is opened", async () => {
+    const { kernel, client, shell, id } = await pageSetup();
+    const [listed] = await client.listApprovals();
+    assert.deepEqual(Object.keys(listed.payload).sort(), ["kind", "path", "title", "url"]);
+    assert.equal(listed.payload.kind, "page_publish_summary");
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(textContent(byTag(card, "h2")[0]), "Publish the public page /holidays, requested by plugin holiday-campaign");
+    assert.equal(byTag(card, "iframe").length, 0, "no page in the list");
+    assert.equal(findAll(card, (e) => e.attrs.id === `decide-${id}`).length, 0, "no decision form before the page is seen");
+    assert.ok(!kernel.requests.some((r) => r === `GET /api/approvals/${id}`), "the full ticket is not loaded yet");
+    assertOnlyInPluginRegion(card, "Holiday nails");
+  });
+
+  test("opened, the card shows the address, the page at two widths, the diff, links, forms and images; Approve publishes it", async () => {
+    const { kernel, shell, id } = await pageSetup();
+    const card = await openCard(shell, id);
+    assert.ok(kernel.requests.includes(`GET /api/approvals/${id}`));
+    const text = textContent(card);
+    assert.match(text, /https:\/\/example\.com\/holidays/);
+
+    // The preview: two frames of the kernel's preview route, sandboxed.
+    const frames = byTag(card, "iframe");
+    assert.equal(frames.length, 2);
+    for (const f of frames) {
+      assert.equal(f.attrs.src, `/api/pages/preview/${id}`);
+      assert.equal(f.attrs.sandbox, "");
+    }
+    assert.deepEqual(frames.map((f) => f.attrs.class), ["preview-frame desktop", "preview-frame phone"]);
+
+    // The diff: a new page, every line added, as text.
+    assert.match(text, /New page: nothing is live/);
+    const added = byTag(card, "ins").map(textContent).join("");
+    assert.ok(added.includes("<h1>Holiday nails</h1>"), "the HTML lines");
+    assert.ok(added.includes("h1 { color: #b3261e; }"), "the CSS");
+    assertOnlyInPluginRegion(card, '<a href="https://booking.example.net/salon"');
+
+    // Links: the off-site host, mailto and tel, and the same-site link that is not a published page.
+    const links = findAll(card, (e) => (e.attrs.class ?? "").includes("page-links"))[0];
+    const lt = textContent(links);
+    assert.match(lt, /Other websites it links to \(1\)/);
+    assert.ok(lt.includes("booking.example.net"));
+    assert.ok(lt.includes("Email: mailto:hello@example.com") && lt.includes("Phone: tel:+15550101"));
+    const flagged = byId(card, "links-not-published");
+    assert.ok(textContent(flagged).includes("/gift-cards"));
+    assert.ok(!textContent(flagged).includes("/about"), "a link to a published page is not flagged");
+    assert.match(lt, /Links to published pages on your site.*\/about/s);
+
+    // Forms: fields and consent text word for word; the business identity.
+    assert.ok(text.includes("Send me holiday offers by email."));
+    assert.ok(text.includes("Email (email, required, fills contact email)"));
+    assert.ok(text.includes("Example Salon"));
+    // Images: shown from the kernel's asset route, with their hash.
+    const img = byTag(card, "img").find((e) => e.attrs.src === "/api/assets/asset_banner");
+    assert.ok(img, "the image is shown");
+    assert.ok(text.includes("a".repeat(64)));
+
+    // No hidden characters: Approve is offered and publishes the page.
+    assert.equal(approveButtons(card).length, 1);
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.deepEqual(kernel.livePages.map((p) => p.path), ["/holidays"]);
+  });
+
+  test("against a live page the diff shows what is removed and what is added", async () => {
+    const live = { plugin: "holiday-campaign", title: "Fall nails", description: null, fragment: "<h1>Fall nails</h1>\n<p>Book now.</p>", css: "", document: "<!doctype html>", approvalId: "apr_0000", publishedAt: "2026-11-01T10:00:00.000Z" };
+    const { shell, id } = await pageSetup(examplePagePayload({ live }));
+    const card = await openCard(shell, id);
+    assert.match(textContent(card), /Changes against the page live at this address now/);
+    assert.match(textContent(card), /published by plugin holiday-campaign/);
+    const removed = byTag(card, "del").map(textContent).join("");
+    assert.ok(removed.includes("<h1>Fall nails</h1>") && removed.includes("Fall nails"));
+    assert.ok(byTag(card, "ins").map(textContent).join("").includes("<h1>Holiday nails</h1>"));
+  });
+
+  test("hidden characters: markers in the diff, a notice beside the frame with 'and N more', and Approve withdrawn (rule until a23)", async () => {
+    const fragment = `<h1>Holiday nails</h1>\n<p>abc${RLO}def</p>`;
+    const hidden = [{ field: "html", line: 2, column: 7, marker: "<U+202E>" }];
+    const { kernel, shell, id } = await pageSetup(examplePagePayload({ fragment, hidden, hiddenCount: 250 }));
+    const card = await openCard(shell, id);
+    // The frame still shows the exact served page.
+    assert.equal(byTag(card, "iframe").length, 2);
+    const notice = byId(card, `hidden-${id}`);
+    const nt = textContent(notice);
+    assert.match(nt, /This page contains 250 hidden characters/);
+    assert.ok(nt.includes("HTML, line 2, column 7: <U+202E>"));
+    assert.match(nt, /and 249 more\./);
+    // The notice sits beside the frames, in the same preview block.
+    const preview = findAll(card, (e) => e.attrs.class === "page-preview")[0];
+    assert.ok(findAll(preview, (e) => e.attrs.id === `hidden-${id}`).length === 1);
+    // The diff marks the line and shows the marker, never the raw character.
+    const flaggedLine = byTag(card, "ins").find((e) => e.attrs.class === "flag");
+    assert.ok(flaggedLine && textContent(flaggedLine).includes("abc<U+202E>def"));
+    assert.ok(!textContent(card).includes(RLO));
+    // Today's rule (owner ask a23 open): Approve withdrawn, Reject and Request changes stay.
+    assert.equal(APPROVE_PAGE_WITH_HIDDEN_CHARACTERS, false);
+    assert.equal(approveButtons(card).length, 0);
+    assert.match(textContent(card), /Approve is not offered because:.*250 hidden characters/s);
+    assert.equal(byTag(card, "button").filter((b) => b.attrs.value === "reject").length, 1);
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.equal(kernel.livePages.length, 0, "a forced approve is refused in the shell");
+    // The other answer to a23 (switch on): no problem from the rule, the notice still shown.
+    const payload = kernel.approvals.find((a) => a.approvalId === id)!.payload as never;
+    assert.equal(pageApproveProblems(payload, false).length, 1);
+    assert.deepEqual(pageApproveProblems(payload, true), []);
+  });
+
+  test("a23 answered 'keep Approve': through the inbox, Approve stays with the notice and the markers", async () => {
+    const fragment = `<h1>Holiday nails</h1>\n<p>abc${RLO}def</p>`;
+    const { kernel, client, id } = await pageSetup(examplePagePayload({ fragment, hidden: [{ field: "html", line: 2, column: 7, marker: "<U+202E>" }] }));
+    const inbox = new ApprovalInbox({ client, onChange: () => {}, format: FORMAT, approvePageWithHiddenCharacters: true });
+    await byId(await inbox.render(), `open-${id}`).on.click!();
+    const card = byId(await inbox.render(), `approval-${id}`);
+    assert.match(textContent(byId(card, `hidden-${id}`)), /1 hidden character/);
+    assert.ok(byTag(card, "ins").some((e) => e.attrs.class === "flag" && textContent(e).includes("abc<U+202E>def")));
+    assert.equal(approveButtons(card).length, 1);
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.deepEqual(kernel.livePages.map((p) => p.path), ["/holidays"]);
+  });
+
+  test("an open card keeps the loaded page across renders; reopening or a failed decision loads it again", async () => {
+    const { kernel, shell, id } = await pageSetup();
+    const loads = () => kernel.requests.filter((r) => r === `GET /api/approvals/${id}`).length;
+    const card = await openCard(shell, id);
+    await shell.render(parseHash("#/approvals"));
+    await shell.render(parseHash("#/approvals"));
+    assert.equal(loads(), 1, "loaded once while the card stays open");
+    // The ticket changes: the approve with the old digest fails, and the next render loads it again.
+    const stored = kernel.approvals.find((a) => a.approvalId === id)!;
+    stored.payload = { ...stored.payload, fragment: "<p>Changed</p>" };
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    const again = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(loads(), 2);
+    assert.ok(byTag(again, "ins").some((e) => textContent(e).includes("<p>Changed</p>")));
+    // Close and reopen: loaded again.
+    await byId(again, `close-${id}`).on.click!();
+    await openCard(shell, id);
+    assert.equal(loads(), 3);
+  });
+
+  test("hidden characters the kernel did not list are still counted; the old live page's do not block a clean page", async () => {
+    const sneaky = await pageSetup(examplePagePayload({ title: `Sale ${RLO}gnp.exe` }));
+    const card = await openCard(sneaky.shell, sneaky.id);
+    assert.equal(approveButtons(card).length, 0);
+    assert.match(textContent(byId(card, `hidden-${sneaky.id}`)), /1 hidden character/);
+
+    const live = { plugin: "holiday-campaign", title: `Old${RLO}`, description: null, fragment: `<p>old${RLO}</p>`, css: "", document: `<p>old${RLO}</p>`, approvalId: "apr_0000", publishedAt: "2026-11-01T10:00:00.000Z" };
+    const clean = await pageSetup(examplePagePayload({ live }));
+    const card2 = await openCard(clean.shell, clean.id);
+    assert.equal(findAll(card2, (e) => e.attrs.id === `hidden-${clean.id}`).length, 0);
+    assert.equal(approveButtons(card2).length, 1, "what is replaced does not withdraw Approve");
+  });
+
+  test("plugin HTML is text: no element is made from it, and the DOM gets a sandboxed frame and text nodes only", async () => {
+    const fragment = '<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n<iframe src="https://evil.example"></iframe>';
+    const { shell, id } = await pageSetup(examplePagePayload({ fragment }));
+    const card = await openCard(shell, id);
+    assert.equal(findAll(card, (e) => e.tag === "script").length, 0);
+    assert.ok(byTag(card, "iframe").every((f) => f.attrs.src === `/api/pages/preview/${id}`));
+    assert.ok(textContent(card).includes('<iframe src="https://evil.example"></iframe>'));
+    const doc = new FakeDocument();
+    const root = toDom(card, doc as unknown as Document) as unknown as FakeElement;
+    assert.equal(doc.htmlWrites, 0);
+    const iframes = root.findAll((e) => e.tagName === "IFRAME");
+    assert.equal(iframes.length, 2);
+    for (const f of iframes) {
+      assert.equal(f.getAttribute("sandbox"), "");
+      assert.equal(f.getAttribute("src"), `/api/pages/preview/${id}`);
+    }
+  });
+
+  test("the frame node: only a preview path, sandbox fixed; h() still refuses iframe", () => {
+    assert.throws(() => h("iframe", { src: "/api/pages/preview/x" }), /not allowed/);
+    assert.throws(() => h("div", { sandbox: "" }), /not allowed/);
+    for (const bad of ["https://evil.example/", "/api/assets/x", "/api/pages/preview/../x", "/api/pages/preview/p/x", "//evil.example/api/pages/preview/x", "/api/pages/preview/"]) {
+      assert.throws(() => previewFrame(bad, "t", "c"), /only show/, bad);
+    }
+    // A forged node (not from previewFrame) never becomes a frame without a sandbox.
+    const doc = new FakeDocument();
+    const forged = { kind: "el", tag: "iframe", attrs: { src: "https://evil.example/", sandbox: "allow-scripts" }, on: {}, children: [] } as unknown as VNode;
+    assert.ok(!(toDom(forged, doc as unknown as Document) instanceof FakeElement));
+    const allowed = { kind: "el", tag: "iframe", attrs: { src: "/api/pages/preview/apr_1", sandbox: "allow-scripts allow-same-origin", onload: "x" }, on: {}, children: [] } as unknown as VNode;
+    const el = toDom(allowed, doc as unknown as Document) as unknown as FakeElement;
+    assert.equal(el.getAttribute("sandbox"), "");
+    assert.equal(el.getAttribute("onload"), null);
+  });
+
+  test("a payload that cannot be shown in full offers no Approve: another preview address, an undeclared form, a missing diff", async () => {
+    const cases: [string, Record<string, unknown>, RegExp][] = [
+      ["preview", { ...examplePagePayload(), preview: "/api/pages/preview/someone-else" }, /preview address is not the one for this approval/],
+      ["form", { ...examplePagePayload(), forms: [{ id: "signup", declaration: null }] }, /not declared by the plugin's installed version/],
+      ["live", { ...examplePagePayload(), live: { fragment: 1 } }, /diff cannot be shown/],
+      ["links", { ...examplePagePayload(), links: [{ kind: "javascript", url: "javascript:x" }] }, /links are missing or not in a known shape/],
+    ];
+    for (const [name, payload, problem] of cases) {
+      const { shell, id } = await pageSetup(payload);
+      const listed = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+      await byId(listed, `open-${id}`).on.click!();
+      const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+      assert.equal(approveButtons(card).length, 0, name);
+      assert.match(textContent(card), problem, name);
+    }
+  });
+
+  test("Approve sends the digest of the full page as shown; a page changed since is refused", async () => {
+    const { kernel, shell, id } = await pageSetup();
+    const card = await openCard(shell, id);
+    const stored = kernel.approvals.find((a) => a.approvalId === id)!;
+    stored.payload = { ...stored.payload, fragment: "<p>Something else</p>" };
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.equal(kernel.livePages.length, 0);
+    assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${id}`)), /changed after it was shown/);
+  });
+
+  test("the Pages view lists live pages and unpublishes after a confirm step; Staff cannot", async () => {
+    const { kernel, shell, id } = await pageSetup();
+    await byId(await openCard(shell, id), `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    let view = await shell.render(parseHash("#/pages"));
+    const row = byId(view, "page-/holidays");
+    assert.ok(textContent(row).includes("https://example.com/holidays"));
+    assert.ok(textContent(row).includes("Holiday nails"));
+    await byId(row, "unpublish-/holidays").on.click!();
+    view = await shell.render(parseHash("#/pages"));
+    assert.equal(kernel.unpublished.length, 0, "nothing happens before the confirm step");
+    await byId(view, "unpublish-now-/holidays").on.click!();
+    assert.deepEqual(kernel.unpublished, ["/holidays"]);
+    view = await shell.render(parseHash("#/pages"));
+    assert.match(textContent(view), /The page \/holidays is no longer public\./);
+    assert.match(textContent(view), /No page is live\./);
+
+    const staff = await pageSetup(examplePagePayload(), "staff");
+    staff.kernel.livePages.push({ path: "/x", url: "https://example.com/x", plugin: "p", title: "X", publishedAt: "2026-12-01T00:00:00.000Z", approvalId: "a", approvedBy: "u", forms: [] });
+    const sv = await staff.shell.render(parseHash("#/pages"));
+    assert.ok(byId(sv, "page-/x"));
+    assert.equal(findAll(sv, (e) => (e.attrs.id ?? "").startsWith("unpublish-")).length, 0);
+  });
+
+  test("the business identity screen saves for an Owner; other roles read it only", async () => {
+    const { kernel, shell } = await pageSetup();
+    let view = await shell.render(parseHash("#/settings/business"));
+    await byId(view, "form-business").on.submit!({ name: "  ", address: "x" });
+    view = await shell.render(parseHash("#/settings/business"));
+    assert.match(textContent(view), /Fill in both the name and the address\./);
+    assert.equal(kernel.identity, null);
+    await byId(view, "form-business").on.submit!({ name: "Example Salon", address: "1 Example Street" });
+    assert.equal(kernel.identity?.name, "Example Salon");
+    view = await shell.render(parseHash("#/settings/business"));
+    assert.match(textContent(view), /Saved\./);
+    assert.equal(findAll(view, (e) => e.attrs.name === "name")[0].attrs.value, "Example Salon");
+
+    const m = await pageSetup(examplePagePayload(), "marketer");
+    m.kernel.identity = { name: "Example Salon", address: "1 Example Street", updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: "u" };
+    const mv = await m.shell.render(parseHash("#/settings/business"));
+    assert.equal(findAll(mv, (e) => e.tag === "form" && e.attrs.id === "form-business").length, 0);
+    assert.match(textContent(byId(mv, "business-identity")), /Example Salon.*1 Example Street/s);
+  });
+
+  test("the upgrade card lists the live pages that place a removed form (affectedPages)", () => {
+    const installed = withForms([signupForm()]);
+    const view = payloadView({ kind: "plugin_upgrade", installed, next: withForms([], "1.3.0"), affectedPages: [{ path: "/holidays", forms: ["signup"] }] });
+    assert.match(textContent(byId(view, "affected-pages")), /1 live page places a form this update removes:.*\/holidays \(form signup\)/s);
+    const none = payloadView({ kind: "plugin_upgrade", installed, next: withForms([], "1.3.0") });
+    assert.match(textContent(none), /No live page places these forms\./);
+    assert.ok(payloadProblems({ kind: "plugin_upgrade", installed, next: withForms([], "1.3.0"), affectedPages: [{ path: 1 }] } as never).some((p) => /not in a known shape/.test(p)));
+  });
+});
+
 describe("formatting", () => {
   test("date-only values keep their day in every time zone", () => {
     assert.equal(formatValue("2026-12-02", "date", { locale: "en-US", timeZone: "America/Vancouver" }), "Dec 2, 2026");
@@ -828,7 +1117,8 @@ describe("shell plumbing", () => {
     assert.deepEqual(parseHash("#/approvals/all"), { kind: "approvals", filter: "all" });
     assert.equal(parseHash("#/plugins/..%2F/x").kind, "not-found");
     assert.equal(parseHash("#/plugins/salon-walkin/%E0").kind, "not-found");
-    for (const kind of ["team", "tokens", "sign-in", "setup", "invite"]) assert.deepEqual(parseHash(`#/${kind}`), { kind });
+    for (const kind of ["team", "tokens", "pages", "sign-in", "setup", "invite"]) assert.deepEqual(parseHash(`#/${kind}`), { kind });
+    assert.deepEqual(parseHash("#/settings/business"), { kind: "business" });
     // An invite code never travels in the URL.
     assert.equal(parseHash("#/invite/abc").kind, "not-found");
   });

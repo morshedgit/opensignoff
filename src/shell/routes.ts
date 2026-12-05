@@ -8,6 +8,8 @@
 //   #/approvals/requested       what you asked for, read only (issue #52)
 //   #/team                      workspace users and invites (Owner)
 //   #/tokens                    MCP tokens (Owner)
+//   #/pages                     live public pages, with Unpublish (issue #93)
+//   #/settings/business         business name and address (Owner sets it)
 //   #/sign-in                   sign in
 //   #/setup                     create the first Owner with the setup token
 //   #/invite                    an invited user sets a password
@@ -20,6 +22,7 @@ import { AccountViews } from "./account.ts";
 import { ApprovalInbox } from "./approvals.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
+import { PagesViews } from "./pages-view.ts";
 import { PluginView, pageHref } from "./plugin-view.ts";
 import { h, type VNode } from "./vdom.ts";
 
@@ -29,12 +32,14 @@ export type Route =
   | { kind: "approvals"; filter: "pending" | "all" | "requested" }
   | { kind: "team" }
   | { kind: "tokens" }
+  | { kind: "pages" }
+  | { kind: "business" }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["team", "tokens", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["team", "tokens", "pages", "sign-in", "setup", "invite"] as const;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -49,6 +54,7 @@ export function parseHash(hash: string): Route {
     return { kind: "not-found", hash };
   }
   if (parts.length === 1 && (SIMPLE as readonly string[]).includes(parts[0])) return { kind: parts[0] as (typeof SIMPLE)[number] };
+  if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
@@ -77,6 +83,7 @@ export class Shell {
   readonly #format?: FormatOptions;
   readonly #navigate: (hash: string) => void;
   readonly #account: AccountViews;
+  #pages: PagesViews;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
   #userId: string | null = null;
@@ -86,6 +93,7 @@ export class Shell {
     this.#rerender = rerender;
     this.#format = format;
     this.#navigate = opts.navigate ?? (() => rerender());
+    this.#pages = new PagesViews({ client, onChange: rerender, format });
     this.#account = new AccountViews({
       client,
       onChange: rerender,
@@ -110,11 +118,13 @@ export class Shell {
     this.#userId = userId;
     this.#view = null;
     this.#inbox = null;
+    this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#account.reset();
   }
 
   async render(route: Route): Promise<VNode> {
     this.#account.leave(route.kind);
+    this.#pages.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
       // list. Any failure to ask (not signed in, network) shows the form.
@@ -152,6 +162,10 @@ export class Shell {
         return this.#account.team(me);
       case "tokens":
         return this.#account.tokens(me);
+      case "pages":
+        return this.#pages.pages(me);
+      case "business":
+        return this.#pages.business(me);
       case "home":
         return this.#home(me);
       case "plugin":

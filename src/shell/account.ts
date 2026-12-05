@@ -255,6 +255,7 @@ export class AccountViews {
       "div",
       { class: "session", id: "session" },
       h("span", {}, "Signed in as ", h("strong", {}, me.name), ` (${me.email}), ${ROLE_LABEL[me.role] ?? me.role}`),
+      me.role === "owner" ? h("a", { href: "#/settings/business" }, "Business") : null,
       me.role === "owner" ? h("a", { href: "#/team" }, "Team") : null,
       me.role === "owner" ? h("a", { href: "#/tokens" }, "MCP tokens") : null,
       hOn("button", { type: "button", id: "sign-out" }, { click: () => this.signOut() }, "Sign out"),
