@@ -220,7 +220,7 @@
       "required": ["id", "title", "submitLabel", "fields"],
       "additionalProperties": false,
       "properties": {
-        "id": { "description": "Form id, unique in the manifest. Lowercase letters, digits and hyphens, at most 40 characters. Posts go to /_os/f/<id>.", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+        "id": { "description": "Form id, unique in the manifest. Lowercase letters, digits and hyphens, at most 40 characters. Posts go to /_os/f/<plugin>/<id>.", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
         "submitLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
         "fields": {

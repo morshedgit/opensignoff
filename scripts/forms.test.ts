@@ -203,6 +203,17 @@ async function contactByEmail(email: string) {
 
 const counters = async (prefix: string) => (await k.get(`/test/forms/counters?prefix=${encodeURIComponent(prefix)}`)).body.rows as { key: string; window_start: number; lim: number; n: number }[];
 
+// The counters and the local rate limiter use fixed windows. A test that
+// counts posts first waits out the last seconds of a window, so its posts
+// do not straddle two (minute windows for the gate, hour windows in D1).
+async function awayFromWindowEdge() {
+  const now = Date.now();
+  const toMinute = 60_000 - (now % 60_000);
+  const toHour = 3600_000 - (now % 3600_000);
+  if (toHour < 60_000) await new Promise((r) => setTimeout(r, toHour + 500));
+  else if (toMinute < 20_000) await new Promise((r) => setTimeout(r, toMinute + 500));
+}
+
 async function until<T>(what: string, fn: () => Promise<T | null | undefined | false>, ms = 20000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
@@ -401,6 +412,7 @@ describe("limits", () => {
   });
 
   test("a flood stops at the per-form limit with one Owner notice", async () => {
+    await awayFromWindowEdge();
     const { name, path } = await setup();
     const t = await aged(path);
     const statuses: number[] = [];
@@ -412,6 +424,7 @@ describe("limits", () => {
   });
 
   test("posts without an IP cannot use up the form's hourly cap; a client over its own limit moves no form counter", async () => {
+    await awayFromWindowEdge();
     const { name, path } = await setup();
     const t = await aged(path);
     const noIp: number[] = [];
@@ -432,6 +445,7 @@ describe("limits", () => {
   });
 
   test("locally: the Rate Limiting binding is simulated (10 a minute per client key), and cf-connecting-ip as the runtime sets it", async () => {
+    await awayFromWindowEdge();
     const { name, path } = await setup();
     const t = await aged(path);
     assert.equal((await A.post("/pages/unpublish", { path }, owner)).status, 200);
