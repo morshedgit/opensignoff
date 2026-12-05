@@ -371,6 +371,7 @@ describe("refusals", () => {
     assert.ok(served.text.includes(`<p class="os-form-gone">${GONE_LINE}</p>`));
     assert.ok(!served.text.includes("<form"));
     assertRefused(await formPost(name, { _os_t: t, email: "a@example.com" }), "form.unknown");
+    assert.deepEqual(await counters(`fh:${name}/`), [], "refused before the counters: no counter row at all");
   });
 
   test("a form changed between the publish request and its approval fails the approval", async () => {

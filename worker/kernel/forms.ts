@@ -29,8 +29,9 @@
 //   3. the render token (HMAC, form, age 3 s to 24 h) and the honeypot (no
 //      I/O); a filled honeypot or a too-fast post gets the normal thank-you;
 //   4. the Workers Rate Limiting bindings, a coarse front gate (no D1);
-//   5. one D1 batch: the page version is live and places the form, and the
-//      fixed-window counters, all keys or none;
+//   5. D1: one read (the page version is live, places the form, and the form
+//      is still declared as rendered), then one batch for the fixed-window
+//      counters, all keys or none;
 //   6. the values against the declaration the page was rendered with, then
 //      the writes: contact (public mode, crm.ts), timeline entry, consent
 //      record, event; then the thank-you.
@@ -344,6 +345,16 @@ function expandV6(h: string): number[] | null {
   return out.length === 8 && out.every((g) => Number.isInteger(g) && g >= 0 && g <= 0xffff) ? out : null;
 }
 
+// The front gate's keys. Rate Limiting counters are shared by every Worker in
+// the Cloudflare account that uses the same namespace_id, and each business
+// runs its own opensignoff Worker, so every key is an HMAC under this deploy's
+// VAULT_KEY-derived key: one business's flood on its `pages/contact` form
+// never uses up another business's gate for a form of the same name.
+export async function gateKeys(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, formId: string, address: string | null): Promise<{ client: string; form: string | null }> {
+  const form = await clientHash(env, `form:${plugin}/${formId}`);
+  return address === null ? { client: `n:${form}`, form: null } : { client: `c:${await clientHash(env, address)}`, form: `f:${form}` };
+}
+
 async function clientHash(env: Pick<KernelEnv, "VAULT_KEY">, address: string): Promise<string> {
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, CLIENT_LABEL), new TextEncoder().encode(address)));
   return hex(sig.buffer).slice(0, 32);
@@ -545,37 +556,40 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
     console.log("form endpoint: a post arrived without a client IP (cf-connecting-ip); it counts in the form's no-IP bucket");
   }
   if (env.FORM_CLIENT_GATE && env.FORM_GATE) {
-    const first = await env.FORM_CLIENT_GATE.limit({ key: client === null ? `n:${formKey}` : `c:${client}` });
-    if (!first.success) return refuse("form.rate", "", { "retry-after": "60" });
-    if (client !== null && !(await env.FORM_GATE.limit({ key: `f:${formKey}` })).success) return refuse("form.rate", "", { "retry-after": "60" });
+    const g = await gateKeys(env, plugin, formId, address);
+    if (!(await env.FORM_CLIENT_GATE.limit({ key: g.client })).success) return refuse("form.rate", "", { "retry-after": "60" });
+    if (g.form !== null && !(await env.FORM_GATE.limit({ key: g.form })).success) return refuse("form.rate", "", { "retry-after": "60" });
   } else if (!warnedNoGate) {
     warnedNoGate = true;
     console.error("form endpoint: the rate limiting bindings FORM_CLIENT_GATE and FORM_GATE are missing; only the D1 counters limit posts");
   }
 
-  // 5. One D1 batch: the page version is live and places the form, and the
-  // counters, every key or none.
+  // 5. D1: first one read, the page version the token names (live, placing
+  // this form, rendered as the plugin still declares it, the plugin still
+  // holding forms.collect), so a post for a form that is gone moves no
+  // counter; then one batch for the counters, every key or none. The batch's
+  // guard checks again that the version is live and places the form, for a
+  // page taken down in between.
   const db = await database(env);
+  const page = await db
+    .prepare(
+      "SELECT v.path AS path, v.forms AS forms, v.form_snapshots AS snapshots, pl.manifest AS manifest, (SELECT 1 FROM pages WHERE path = ?) AS thanks_live FROM pages p JOIN page_versions v ON v.id = p.version_id LEFT JOIN plugins pl ON pl.name = v.plugin WHERE p.version_id = ? AND v.plugin = ?",
+    )
+    .bind(claims.thanks, claims.versionId, plugin)
+    .first<{ path: string; forms: string; snapshots: string; manifest: string | null; thanks_live: number | null }>();
+  if (!page || !(JSON.parse(page.forms) as string[]).includes(formId)) return refuse("form.unknown");
+  const snapshot = (JSON.parse(page.snapshots) as FormSnapshot[]).find((s) => s.id === formId);
+  if (!snapshot || !(await formStillValid(snapshot, page.manifest ? (JSON.parse(page.manifest) as Manifest) : null))) return refuse("form.unknown");
   const t = now();
   const keys = counterKeys(formLimits(env), formKey, client, t);
-  const placed = { versionId: claims.versionId, plugin, formId };
-  const [pageRes, , updRes] = await db.batch([
-    db
-      .prepare(
-        "SELECT v.path AS path, v.forms AS forms, v.form_snapshots AS snapshots, pl.manifest AS manifest, (SELECT 1 FROM pages WHERE path = ?) AS thanks_live FROM pages p JOIN page_versions v ON v.id = p.version_id LEFT JOIN plugins pl ON pl.name = v.plugin WHERE p.version_id = ? AND v.plugin = ?",
-      )
-      .bind(claims.thanks, claims.versionId, plugin),
-    ...counterStatements(db, keys, placed),
-  ]);
-  const page = (pageRes.results as { path: string; forms: string; snapshots: string; manifest: string | null; thanks_live: number | null }[])[0];
-  if (!page || !(JSON.parse(page.forms) as string[]).includes(formId)) return refuse("form.unknown");
+  const [, updRes] = await db.batch(counterStatements(db, keys, { versionId: claims.versionId, plugin, formId }));
   const moved = (updRes.results as { key: string }[]).length;
   if (moved !== keys.length) {
     if (moved !== 0) console.error(`form endpoint: ${moved} of ${keys.length} counters moved for ${formKey}; refused`);
+    // None moved and the version is gone now: taken down in between.
+    if (moved === 0 && !(await db.prepare("SELECT 1 FROM pages WHERE version_id = ?").bind(claims.versionId).first())) return refuse("form.unknown");
     return overLimit(env, db, keys, plugin, formId, t);
   }
-  const snapshot = (JSON.parse(page.snapshots) as FormSnapshot[]).find((s) => s.id === formId);
-  if (!snapshot || !(await formStillValid(snapshot, page.manifest ? (JSON.parse(page.manifest) as Manifest) : null))) return refuse("form.unknown");
 
   // 6. The values against the declaration this page was rendered with (the
   // installed one, checked just above), then the writes.
@@ -657,7 +671,7 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
   }
   if (decl.event) {
     try {
-      await emitEvent(env as KernelEnv, plugin, decl.event, { contactId: who.contactId, formId, pagePath: page.path, values: { kind: "untrusted_data", value: answers, source: "form" }, utm, consent: consented }, plugin, null);
+      await emitEvent(env as KernelEnv, plugin, decl.event, { contactId: who.contactId, formId, pagePath: page.path, values: { kind: "untrusted_data", value: answers, source: "form" }, utm: { kind: "untrusted_data", value: utm, source: "form" }, consent: consented }, plugin, null);
     } catch (err) {
       // The submission is saved; only the event is lost.
       console.error(`form endpoint: the event ${decl.event} of ${formKey} was not emitted: ${errorMessage(err)}`);

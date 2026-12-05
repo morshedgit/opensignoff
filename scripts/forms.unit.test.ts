@@ -14,6 +14,7 @@ import {
   declarationHash,
   FORM_LIMITS,
   formLimits,
+  gateKeys,
   handleFormPost,
   identityLine,
   REFUSALS,
@@ -153,15 +154,33 @@ describe("steps 1 to 4 refuse a post without touching D1", () => {
     assert.equal(form.calls.length, 0, "a client over its own gate does not use up the form's gate");
     const form2 = gate(() => true);
     await assertRefused(await send(post({ _os_t: t }), env({ FORM_GATE: form2 })), "form.rate");
-    assert.deepEqual(form2.calls, [`f:${PLUGIN}/signup`]);
+    assert.deepEqual(form2.calls, [(await gateKeys(env(), PLUGIN, "signup", "203.0.113.7")).form]);
+    assert.match(form2.calls[0], /^f:[0-9a-f]{32}$/);
     // No IP: only the no-IP key, never the form key visitors with an IP share.
     const c3 = gate(() => true);
     const f3 = gate();
     const req = post({ _os_t: t });
     req.headers.delete("cf-connecting-ip");
     await assertRefused(await send(req, env({ FORM_CLIENT_GATE: c3, FORM_GATE: f3 })), "form.rate");
-    assert.deepEqual(c3.calls, [`n:${PLUGIN}/signup`]);
+    assert.deepEqual(c3.calls, [(await gateKeys(env(), PLUGIN, "signup", null)).client]);
+    assert.match(c3.calls[0], /^n:[0-9a-f]{32}$/);
     assert.deepEqual(f3.calls, []);
+  });
+});
+
+describe("gate keys are specific to one deploy", () => {
+  test("two deploys with different vault keys get different gate keys for the same plugin, form and client", async () => {
+    const a = { VAULT_KEY: TEST_SECRETS.VAULT_KEY };
+    const b = { VAULT_KEY: Buffer.alloc(32, 7).toString("base64") };
+    for (const ip of ["203.0.113.7", null]) {
+      const ka = await gateKeys(a, "pages", "contact", ip);
+      const kb = await gateKeys(b, "pages", "contact", ip);
+      assert.notEqual(ka.client, kb.client);
+      assert.notEqual(ka.form, ip === null ? undefined : kb.form);
+      assert.deepEqual(await gateKeys(a, "pages", "contact", ip), ka, "stable within one deploy");
+      assert.ok(!JSON.stringify(ka).includes("contact") && !JSON.stringify(ka).includes("203.0.113.7"), "no plain form name or IP");
+    }
+    assert.notEqual((await gateKeys(a, "pages", "contact", null)).client, (await gateKeys(a, "pages", "signup", null)).client);
   });
 });
 
@@ -265,6 +284,7 @@ describe("steps 5 and 6", () => {
     const ev = (await db.prepare("SELECT * FROM events WHERE type = ?").bind(FORM.event).first<Record<string, string>>())!;
     assert.equal(ev.source, PLUGIN);
     assert.deepEqual(JSON.parse(ev.payload).values, { kind: "untrusted_data", value: data.values, source: "form" });
+    assert.deepEqual(JSON.parse(ev.payload).utm, { kind: "untrusted_data", value: { utm_source: "flyer" }, source: "form" });
     assert.ok(created.includes(ev.id), "the event was handed to delivery");
   });
 
@@ -312,10 +332,13 @@ describe("steps 5 and 6", () => {
   });
 
   test("a form that changed or was removed since the page was rendered, or lost forms.collect, is 404; a token for an older version is 404", async () => {
+    const moved = async (db: D1Database) => (await db.prepare("SELECT COUNT(*) AS n FROM form_counters").first<{ n: number }>())!.n;
     const changed = await seeded({ manifestForm: { ...FORM, submitLabel: "Go" } });
     await assertRefused(await send(post({ _os_t: await token(), email: "a@example.com" }), changed.e), "form.unknown");
+    assert.equal(await moved(changed.db), 0, "a changed form is refused before the counters");
     const noScope = await seeded({ scopes: ["events.emit"] });
     await assertRefused(await send(post({ _os_t: await token(), email: "a@example.com" }), noScope.e), "form.unknown");
+    assert.equal(await moved(noScope.db), 0, "a plugin without forms.collect is refused before the counters");
     const ok = await seeded();
     await assertRefused(await send(post({ _os_t: await token({ versionId: "00000000-0000-4000-8000-000000000000" }), email: "a@example.com" }), ok.e), "form.unknown");
     // Nothing was counted for a post the guard found no live page for.
