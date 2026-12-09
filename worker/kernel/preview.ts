@@ -26,7 +26,7 @@ import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
 import { prepareRequest } from "./gateway.ts";
 import { normalizeEmail } from "./identity.ts";
-import { allow, type StubProps } from "./stubs.ts";
+import { allow, takeDownRefusal, type StubProps } from "./stubs.ts";
 import { checkPageInput } from "./page-check.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
@@ -208,7 +208,7 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
       case "PAGES.list":
         return [];
       case "PAGES.unpublish":
-        return null;
+        return obj(args[0], "call").refused ?? null;
       default:
         throw new Error(`${key} is not available in a preview`);
     }
@@ -345,6 +345,8 @@ export class PreviewHttpStub extends PreviewStub {
 // created; nothing is published or taken down.
 export const PREVIEW_PAGES_NOT_CHECKED = "In a preview, only the page itself is checked. Declared forms, images, the business identity, thanksPath and who holds the path are checked when the installed plugin makes the call.";
 
+export const PREVIEW_UNPUBLISH_NOT_CHECKED = "In a preview, only the role of the person who ran the action is checked (Owner or Marketer). Whether a page is live at the path is checked when the installed plugin makes the call.";
+
 export class PreviewPagesStub extends PreviewStub {
   async check(input: unknown) {
     allow(this.ctx.props, "PAGES", "check");
@@ -355,8 +357,13 @@ export class PreviewPagesStub extends PreviewStub {
   list() {
     return this.op("PAGES", "list", []);
   }
-  unpublish(path: unknown) {
-    return this.op("PAGES", "unpublish", [path]);
+  // The role rule is the real one (issue #119): the user who ran the action
+  // is read from the real users table. Whether a page is live at the path is
+  // not looked up.
+  async unpublish(path: unknown) {
+    allow(this.ctx.props, "PAGES", "unpublish");
+    const refused = await takeDownRefusal(this.env, this.ctx.props.actor ?? null);
+    return this.op("PAGES", "unpublish", [{ path, notChecked: PREVIEW_UNPUBLISH_NOT_CHECKED, ...(refused ? { refused } : {}) }]);
   }
   async requestPublish(input: unknown) {
     allow(this.ctx.props, "PAGES", "requestPublish");

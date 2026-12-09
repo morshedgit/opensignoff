@@ -289,6 +289,15 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   }
 }
 
+// The role rule for PAGES.unpublish, shared with the preview stub (issue #119):
+// null when the user who ran the action is an active Owner or Marketer,
+// otherwise the refusal.
+export async function takeDownRefusal(env: KernelEnv, actor: string | null): Promise<PublishRefused | null> {
+  const user = actor === null ? null : await getUser(env, actor);
+  if (user && user.active && (user.role === "owner" || user.role === "marketer")) return null;
+  return { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down. This action was not run by one.", where: "actor" }] };
+}
+
 // Contract 0.2: the PAGES binding (pages.manage, pages.publish; issue #76,
 // docs/public.md sections 6 and 9a). A page outside the allowlist, or one that
 // fails a store check, is refused with its problems and no ticket; a page
@@ -317,11 +326,9 @@ export class PagesStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async unpublish(path: string): Promise<void | PublishRefused> {
     await admit(this.env, this.ctx.props, "PAGES", "unpublish");
     await spy(this.env, this.ctx.props, "PAGES", "unpublish", [path]);
-    const actor = this.ctx.props.actor ?? null;
-    const user = actor === null ? null : await getUser(this.env, actor);
-    if (!user || !user.active || (user.role !== "owner" && user.role !== "marketer")) {
-      return { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down. This action was not run by one.", where: "actor" }] };
-    }
+    const refused = await takeDownRefusal(this.env, this.ctx.props.actor ?? null);
+    if (refused) return refused;
+    const user = (await getUser(this.env, this.ctx.props.actor!))!;
     const done = await unpublishPage(this.env, path, { plugin: this.ctx.props.plugin, actor: user.id });
     if (!done) throw new Error(`plugin ${this.ctx.props.plugin} has no live page at ${typeof path === "string" ? path : "that path"}`);
   }
