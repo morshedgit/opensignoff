@@ -203,15 +203,25 @@ async function contactByEmail(email: string) {
 
 const counters = async (prefix: string) => (await k.get(`/test/forms/counters?prefix=${encodeURIComponent(prefix)}`)).body.rows as { key: string; window_start: number; lim: number; n: number }[];
 
-// The counters and the local rate limiter use fixed windows. A test that
-// counts posts first waits out the last seconds of a window, so its posts
-// do not straddle two (minute windows for the gate, hour windows in D1).
-async function awayFromWindowEdge() {
-  const now = Date.now();
-  const toMinute = 60_000 - (now % 60_000);
-  const toHour = 3600_000 - (now % 3600_000);
-  if (toHour < 60_000) await new Promise((r) => setTimeout(r, toHour + 500));
-  else if (toMinute < 20_000) await new Promise((r) => setTimeout(r, toMinute + 500));
+// The counters and the local rate limiter use fixed windows, aligned on
+// multiples of their length from the epoch: a minute for the gate, ten
+// minutes for one client per form, an hour for the form and the no-IP
+// bucket, a day for the daily caps. A test that counts posts calls this
+// right before its first counted post, with the shortest window its
+// assertions depend on: when that window ends within the margin, it waits
+// for the next one, so its posts do not straddle two. Every longer window
+// ends on a boundary of the shorter ones, so it is covered too.
+const MINUTE = 60_000;
+const TEN_MINUTES = 600_000;
+const HOUR = 3600_000;
+// The margins: a minute for an hour window, 30 seconds for ten minutes and
+// 20 seconds for a minute, far more than the posts take on a loaded machine.
+const MARGIN: Record<number, number> = { [MINUTE]: 20_000, [TEN_MINUTES]: 30_000, [HOUR]: 60_000 };
+async function awayFromWindowEdge(windowMs: number) {
+  const toEdge = windowMs - (Date.now() % windowMs);
+  if (toEdge >= MARGIN[windowMs]) return;
+  console.log(`waiting ${toEdge + 500} ms for the next ${windowMs / 60_000}-minute window`);
+  await new Promise((r) => setTimeout(r, toEdge + 500));
 }
 
 async function until<T>(what: string, fn: () => Promise<T | null | undefined | false>, ms = 20000): Promise<T> {
@@ -414,9 +424,10 @@ describe("limits", () => {
   });
 
   test("a flood stops at the per-form limit with one Owner notice", async () => {
-    await awayFromWindowEdge();
     const { name, path } = await setup();
     const t = await aged(path);
+    // Each post from a fresh IP: only the form's hour window counts.
+    await awayFromWindowEdge(HOUR);
     const statuses: number[] = [];
     for (let i = 0; i < LIMITS.formHour + 4; i++) statuses.push((await formPost(name, { _os_t: t, email: `flood${i}-${name}@example.com` })).status);
     assert.deepEqual(statuses, [...Array(LIMITS.formHour).fill(200), 429, 429, 429, 429]);
@@ -426,9 +437,12 @@ describe("limits", () => {
   });
 
   test("posts without an IP cannot use up the form's hourly cap; a client over its own limit moves no form counter", async () => {
-    await awayFromWindowEdge();
-    const { name, path } = await setup();
-    const t = await aged(path);
+    // Two forms, set up and aged side by side.
+    const [{ name, path }, { name: n2, path: p2 }] = await Promise.all([setup(), setup()]);
+    const [t, t2] = await Promise.all([aged(path), aged(p2)]);
+    // The hour windows of the first form, and one client's ten-minute
+    // window on the second.
+    await awayFromWindowEdge(TEN_MINUTES);
     const noIp: number[] = [];
     for (let i = 0; i < LIMITS.noIp + 2; i++) noIp.push((await formPost(name, { _os_t: t, email: `noip${i}-${name}@example.com` }, { ip: "none" })).status);
     assert.deepEqual(noIp, [200, 200, 429, 429]);
@@ -436,8 +450,6 @@ describe("limits", () => {
     const hour = (await counters(`fh:${name}/`))[0];
     assert.equal(hour.n, LIMITS.noIp + 1);
     // One client: 5 in 10 minutes per form; the 6th is refused and moves nothing.
-    const { name: n2, path: p2 } = await setup();
-    const t2 = await aged(p2);
     const ip = freshIp();
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) statuses.push((await formPost(n2, { _os_t: t2, email: `one${i}-${n2}@example.com` }, { ip })).status);
@@ -447,11 +459,11 @@ describe("limits", () => {
   });
 
   test("the deploy-wide daily cap on real D1 (issue #101): at the cap every form refuses like a per-form cap, no contact is created, and the Owners get one notice", async () => {
-    await awayFromWindowEdge();
-    const one = await setup();
-    const two = await setup();
-    const t1 = await aged(one.path);
-    const t2 = await aged(two.path);
+    const [one, two] = await Promise.all([setup(), setup()]);
+    const [t1, t2] = await Promise.all([aged(one.path), aged(two.path)]);
+    // The day window of the deploy-wide key and the hour window of the
+    // second form; a day ends on an hour boundary.
+    await awayFromWindowEdge(HOUR);
     assert.equal((await formPost(one.name, { _os_t: t1, email: `before-${one.name}@example.com` })).status, 200);
     const [row] = await counters(DEPLOY_DAY_KEY);
     assert.equal(row.lim, 5000);
@@ -475,10 +487,11 @@ describe("limits", () => {
   });
 
   test("locally: the Rate Limiting binding is simulated (10 a minute per client key), and cf-connecting-ip as the runtime sets it", async () => {
-    await awayFromWindowEdge();
     const { name, path } = await setup();
     const t = await aged(path);
     assert.equal((await A.post("/pages/unpublish", { path }, owner)).status, 200);
+    // The gate's minute window.
+    await awayFromWindowEdge(MINUTE);
     // Every post passes the gate and reaches D1, which answers 404 (no live
     // page) and counts nothing; the 11th from the same client is the gate's.
     const ip = freshIp();

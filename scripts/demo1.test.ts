@@ -11,8 +11,9 @@
 // reminder 18 days after the visit, each as its own approval-gated ticket.
 //
 // Time: the manifest's real durations ("24 hours", "17 days") are kept, and
-// this kernel runs with the test-only TEST_TIME_SCALE=86400, so a day lasts
-// one second. Real 24-hour and 18-day sleeps were not run.
+// this kernel runs with the test-only TEST_TIME_SCALE=172800, so a day lasts
+// half a second (a workflow sleep never lasts under one second, so the
+// 24-hour wait takes one). Real 24-hour and 18-day sleeps were not run.
 //
 // No browser: the shell's renderer returns a node tree (src/shell/vdom.ts),
 // and the test calls the form handlers the DOM applier would call.
@@ -26,8 +27,10 @@ import { pluginTestKernel, type PluginTestKernel } from "./plugin-test-kit.ts";
 const AFTERCARE = "Thanks for visiting! Keep your nails dry for the next few hours and use cuticle oil daily.";
 const REFILL = "It has been a little over two weeks since your visit. Reply to book your refill.";
 const FORMAT = { locale: "en-US", timeZone: "UTC" };
-// One day lasts one second in this test kernel.
-const SCALE = 86_400;
+// One day lasts half a second in this test kernel (issue #112: the refill
+// reminder arrives about 9.5 seconds after the visit, not 18). The steps
+// between the visits and the "no refill ticket yet" check take a few seconds.
+const SCALE = 172_800;
 
 let t: PluginTestKernel;
 
@@ -145,7 +148,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
         recipient: { contactId: v.contactId, name: v.name, email: v.name.endsWith("A") ? "a@example.test" : null, phone: v.phone },
       });
     }
-    // The refill reminder is 17 more days (17 seconds here) away.
+    // The refill reminder is 17 more days (8.5 seconds here) away.
     for (const v of Object.values(visits)) assert.equal((await messagesFor(v.contactId)).length, 1, `only the aftercare ticket for ${v.name}`);
     assert.deepEqual(await t.sent(), [], "nothing is sent before a decision");
   });
@@ -194,15 +197,17 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
       assert.equal(refill.state, "pending");
       assert.deepEqual(refill.payload.recipient, { contactId: v.contactId, name: v.name, email: v.name.endsWith("A") ? "a@example.test" : null, phone: v.phone });
     }
-    // Counted from the visit: at this scale 24 hours is 1 second and 18 days
-    // is 18 seconds after the check-in, whatever the aftercare decision was.
+    // Counted from the visit: at this scale 24 hours is 1 second (the
+    // shortest sleep) and 17 more days 8.5 seconds, so the refill ticket is
+    // at least 18 days (9 seconds) after the check-in, whatever the
+    // aftercare decision was.
     const { rows } = await t.act("listVisits", {});
     for (const v of Object.values(visits)) {
       const visitedAt = Date.parse(rows.find((r: any) => r.contactId === v.contactId).visitedAt);
       const at = (body: string) => Date.parse(ticketsOf(v).find((a) => a.payload.message.body === body).createdAt) - visitedAt;
       assert.ok(at(AFTERCARE) >= (1 * 86_400_000) / SCALE, `aftercare for ${v.name} after ${at(AFTERCARE)} ms`);
       assert.ok(at(REFILL) >= (18 * 86_400_000) / SCALE, `refill for ${v.name} after ${at(REFILL)} ms`);
-      assert.ok(at(REFILL) < (19 * 86_400_000) / SCALE + 5000, `refill for ${v.name} after ${at(REFILL)} ms`);
+      assert.ok(at(REFILL) < (19 * 86_400_000) / SCALE + 2500, `refill for ${v.name} after ${at(REFILL)} ms`);
     }
     // The aftercare decisions are unchanged: approved, rejected, still waiting.
     const states = await Promise.all(
