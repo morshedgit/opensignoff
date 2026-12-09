@@ -1,0 +1,48 @@
+{
+  "$schema": "../../contract/v0/ui.schema.json",
+  "contractVersion": "0.2",
+  "pages": [
+    {
+      "id": "drafts",
+      "title": "Drafts",
+      "components": [
+        {
+          "type": "DataTable",
+          "id": "draft-list",
+          "title": "Page drafts",
+          "source": "listDrafts",
+          "pageSize": 25,
+          "columns": [
+            { "field": "path", "label": "Path" },
+            { "field": "title", "label": "Title" },
+            { "field": "version", "label": "Version", "format": "number" },
+            { "field": "forms", "label": "Forms" },
+            { "field": "status", "label": "Status", "format": "badge" },
+            { "field": "updatedAt", "label": "Saved", "format": "datetime" }
+          ]
+        },
+        { "type": "ApprovalCard", "id": "waiting", "title": "Pages waiting for approval", "status": "pending" }
+      ]
+    },
+    {
+      "id": "edit",
+      "title": "Edit",
+      "components": [
+        {
+          "type": "Form",
+          "id": "save-draft",
+          "title": "Save a draft",
+          "action": "saveDraft",
+          "submitLabel": "Save draft",
+          "fields": [
+            { "name": "path", "label": "Path", "input": "text", "required": true, "placeholder": "/holidays" },
+            { "name": "title", "label": "Title", "input": "text", "required": true },
+            { "name": "description", "label": "Description", "input": "text" },
+            { "name": "html", "label": "Page HTML", "input": "textarea", "required": true },
+            { "name": "css", "label": "Stylesheet", "input": "textarea" }
+          ]
+        }
+      ]
+    }
+  ]
+}

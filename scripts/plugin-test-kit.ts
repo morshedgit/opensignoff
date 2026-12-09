@@ -27,11 +27,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // `timeScale` divides every workflow sleep (test-only TEST_TIME_SCALE,
 // docs/kernel.md section 10): 86400 makes "24 hours" one second. The
-// manifest keeps its real durations.
-export async function pluginTestKernel(name: string, opts: { timeScale?: number } = {}) {
-  const vars: Record<string, string> = {};
+// manifest keeps its real durations. `vars`, `workerName` and `registry` go
+// to startKernel: for example PUBLIC_ORIGIN for a plugin that publishes
+// pages, and a Worker name and private dev registry so a stand-in business
+// site can bind to the kernel's PublicSite entrypoint (issue #80).
+export async function pluginTestKernel(name: string, opts: { timeScale?: number; vars?: Record<string, string>; workerName?: string; registry?: string } = {}) {
+  const vars: Record<string, string> = { ...opts.vars };
   if (opts.timeScale !== undefined) vars.TEST_TIME_SCALE = String(opts.timeScale);
-  const k: Started = await startKernel({ vars });
+  const k: Started = await startKernel({ vars, name: opts.workerName, registry: opts.registry });
   const A = api(k);
   const owner = await A.setup("owner@example.test");
   const staff = await A.addUser(owner, "staff", "front-desk@example.test");
