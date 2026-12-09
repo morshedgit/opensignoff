@@ -39,7 +39,7 @@ import {
 import { installedPlugins } from "./registry.ts";
 import type { ApprovalState } from "../../contract/v0/types.ts";
 import { approvalQueue, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
-import { draftPreview, getBusinessIdentity, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
+import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
@@ -454,6 +454,13 @@ route("GET", "/pages", ANY_ROLE, async (c) => {
       forms: p.forms,
     })),
   });
+});
+
+// The unexpired draft previews (PAGES.check) the caller may open: an Owner
+// sees all, a Marketer only their own. Read-only; no document is sent.
+route("GET", "/pages/previews", OWNER_MARKETER, async (c) => {
+  const user = c.get("user");
+  return c.json({ previews: await listDraftPreviews(c.env, { id: user.id, role: user.role }) });
 });
 
 // Immediate, with no sign-off: it takes something down from the public.

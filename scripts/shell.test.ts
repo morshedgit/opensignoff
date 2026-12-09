@@ -1075,6 +1075,33 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.equal(findAll(sv, (e) => (e.attrs.id ?? "").startsWith("unpublish-")).length, 0);
   });
 
+  test("the Pages view lists draft previews for Owners and Marketers, read-only, each linking to its preview route; Staff gets no list", async () => {
+    const { kernel, shell } = await pageSetup();
+    let view = await shell.render(parseHash("#/pages"));
+    assert.match(textContent(view), /Draft previews.*No draft preview is open\./s);
+    const id = "0b7d6f1e-1c2a-4f3b-9d4e-5a6b7c8d9e0f";
+    kernel.draftPreviews.push({ id, plugin: "pages", path: "/offers", createdBy: "u", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-01T11:00:00.000Z", preview: `/api/pages/preview/p/${id}` });
+    view = await shell.render(parseHash("#/pages"));
+    const row = byId(view, `draft-preview-${id}`);
+    assert.ok(textContent(row).includes("/offers"));
+    assert.ok(textContent(row).includes("pages"));
+    const link = byId(row, `open-preview-${id}`);
+    assert.equal(link.tag, "a");
+    assert.equal(link.attrs.href, `/api/pages/preview/p/${id}`);
+    assert.equal(link.attrs.target, "_blank");
+    assert.match(String(link.attrs.rel), /noopener/);
+    assert.equal(findAll(row, (e) => e.tag === "button" || e.tag === "form").length, 0, "read-only");
+
+    const m = await pageSetup(examplePagePayload(), "marketer");
+    m.kernel.draftPreviews.push({ id, plugin: "pages", path: "/offers", createdBy: "u", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-01T11:00:00.000Z", preview: `/api/pages/preview/p/${id}` });
+    assert.ok(byId(await m.shell.render(parseHash("#/pages")), `draft-preview-${id}`));
+
+    const staff = await pageSetup(examplePagePayload(), "staff");
+    const sv = await staff.shell.render(parseHash("#/pages"));
+    assert.doesNotMatch(textContent(sv), /Draft previews/);
+    assert.ok(!staff.kernel.requests.some((r) => r.includes("/api/pages/previews")), "Staff never asks for the list");
+  });
+
   test("the business identity screen saves for an Owner; other roles read it only", async () => {
     const { kernel, shell } = await pageSetup();
     let view = await shell.render(parseHash("#/settings/business"));

@@ -523,6 +523,37 @@ describe("the preview routes", () => {
     const expired = await forgeLink("p", pid, asset, Date.now() - 1);
     assert.equal((await noCookie(`/api/pages/preview/p/${pid}/a/${asset}?t=${expired}`)).status, 403);
   });
+
+  test("GET /api/pages/previews lists the unexpired draft previews the caller may open: all for an Owner, their own for a Marketer, none for Staff", async () => {
+    const name = uniqueName();
+    await install(pagesBundle(name));
+    const mPath = freshPath();
+    const oPath = freshPath();
+    const mine = await pages(name, "check", [{ path: mPath, title: "M", html: "<p>M</p>" }], marketer);
+    const theirs = await pages(name, "check", [{ path: oPath, title: "O", html: "<p>O</p>" }], owner);
+    assert.equal(mine.value.ok, true, JSON.stringify(mine.value));
+    assert.equal(theirs.value.ok, true, JSON.stringify(theirs.value));
+    const mid = mine.value.previewId as string;
+    const oid = theirs.value.previewId as string;
+
+    const asOwner = await A.get("/pages/previews", owner);
+    assert.equal(asOwner.status, 200, JSON.stringify(asOwner.body));
+    const o1 = asOwner.body.previews.find((p: any) => p.id === mid);
+    assert.deepEqual(o1, { id: mid, plugin: name, path: mPath, createdBy: marketer.user.id, createdAt: o1.createdAt, expiresAt: o1.expiresAt, preview: `/api/pages/preview/p/${mid}` });
+    assert.ok(asOwner.body.previews.some((p: any) => p.id === oid));
+    assert.ok(Date.parse(o1.expiresAt) - Date.parse(o1.createdAt) === 3600_000);
+    assert.ok(asOwner.body.previews.every((p: any) => !("document" in p)), "the list carries no document");
+
+    const asMarketer = await A.get("/pages/previews", marketer);
+    assert.equal(asMarketer.status, 200);
+    assert.ok(asMarketer.body.previews.some((p: any) => p.id === mid));
+    assert.ok(!asMarketer.body.previews.some((p: any) => p.id === oid), "a Marketer sees only the previews they may open");
+    assert.ok(asMarketer.body.previews.every((p: any) => p.createdBy === marketer.user.id));
+    // Every listed link opens for the person it was listed to.
+    for (const p of asMarketer.body.previews) assert.equal((await k.request("GET", p.preview, { headers: { cookie: marketer.cookie } })).status, 200);
+
+    assert.equal((await A.get("/pages/previews", staff)).status, 403);
+  });
 });
 
 // ---------------------------------------------------------------------------
