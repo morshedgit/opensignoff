@@ -55,8 +55,9 @@ export type InboxOptions = {
   client: KernelClient;
   onChange: () => void;
   format?: FormatOptions;
-  // Owner ask a23 (page-signoff.ts): for tests of the other answer only. The
-  // shell leaves it out and APPROVE_PAGE_WITH_HIDDEN_CHARACTERS applies.
+  // Owner ask a23 (page-signoff.ts): for tests of the other branch (false
+  // withdraws Approve). The shell leaves it out and
+  // APPROVE_PAGE_WITH_HIDDEN_CHARACTERS applies.
   approvePageWithHiddenCharacters?: boolean;
 };
 
