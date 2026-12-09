@@ -41,25 +41,6 @@
             { "name": "html", "label": "Page HTML", "input": "textarea", "required": true },
             { "name": "css", "label": "Stylesheet", "input": "textarea" }
           ]
-        },
-        {
-          "type": "Form",
-          "id": "request-publish",
-          "title": "Ask to publish",
-          "action": "requestPublish",
-          "submitLabel": "Ask for approval",
-          "fields": [
-            { "name": "path", "label": "Path", "input": "text", "required": true },
-            { "name": "version", "label": "Version (empty for the newest)", "input": "number" }
-          ]
-        },
-        {
-          "type": "Form",
-          "id": "unpublish",
-          "title": "Take a page down",
-          "action": "unpublish",
-          "submitLabel": "Take down now",
-          "fields": [{ "name": "path", "label": "Path", "input": "text", "required": true }]
         }
       ]
     }

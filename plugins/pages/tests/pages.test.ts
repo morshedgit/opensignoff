@@ -181,6 +181,11 @@ describe("pages: drafts", () => {
     const ui = await t.A.get("/plugins/pages/ui", t.staff);
     assert.equal(ui.status, 200, JSON.stringify(ui.body));
     assert.deepEqual(ui.body.ui.pages.map((p: any) => p.id), ["drafts", "edit"]);
+    // Only saveDraft has a form: the shell's Form reports "Saved." for any
+    // answer that is not an error, so a refused publish or take-down would
+    // look done. Those run over MCP, and pages come down from the Pages view.
+    const forms = ui.body.ui.pages.flatMap((p: any) => p.components.filter((c: any) => c.type === "Form").map((c: any) => c.action));
+    assert.deepEqual(forms, ["saveDraft"]);
   });
 
   test("saveDraft keeps every version; saving the same content again makes none; getDraft reads any version; listDrafts shows the newest", async () => {
