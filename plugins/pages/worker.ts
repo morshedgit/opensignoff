@@ -175,8 +175,11 @@ export default {
     async unpublish(input: { path: string }, ctx: Ctx): Promise<JsonObject> {
       // The kernel's own unpublish (the shell's Pages view and MCP
       // unpublish_page) is for Owners and Marketers; this action keeps the
-      // same rule, although any workspace user may run a plugin action.
-      if (ctx.actor?.role === "staff") {
+      // same rule, although any workspace user may run a plugin action. An
+      // allowlist: a call with no actor (not run by a signed-in person) is
+      // refused too.
+      const role = ctx.actor?.role;
+      if (role !== "owner" && role !== "marketer") {
         return { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down.", where: "actor" }] };
       }
       const live = await livePaths(ctx);

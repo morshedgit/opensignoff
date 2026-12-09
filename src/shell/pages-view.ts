@@ -7,10 +7,15 @@
 // first, like Disable on the team page. Titles are plugin text: shown as text,
 // hidden characters as markers.
 //
+// Draft previews (Owners and Marketers): the unexpired one-hour previews a
+// plugin's check made (PAGES.check, docs/public.md section 9a) that this
+// person may open, read-only, each linking to the kernel's sandboxed preview
+// route. An Owner sees all of them, a Marketer only their own.
+//
 // Business identity: the business name and a mailing or web address that the
 // kernel adds under every consent form. Anyone can read it; only an Owner
 // sets it (the kernel enforces both).
-import type { KernelClient, LivePages, Role, WorkspaceUser } from "./client.ts";
+import type { DraftPreviewInfo, KernelClient, LivePages, Role, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -60,6 +65,14 @@ export class PagesViews {
       return h("section", { class: "pages" }, h("h1", {}, "Public pages"), errorBox("Could not load the public pages.", errorMessages(err)));
     }
     const may = MAY_UNPUBLISH.includes(me.role);
+    let previews: readonly DraftPreviewInfo[] | Error | null = null;
+    if (may) {
+      try {
+        previews = await this.#o.client.listDraftPreviews();
+      } catch (err) {
+        previews = err instanceof Error ? err : new Error(String(err));
+      }
+    }
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
     return h(
@@ -91,6 +104,41 @@ export class PagesViews {
               ),
             ),
           ),
+      previews === null ? null : this.#draftPreviews(previews, fmt, one),
+    );
+  }
+
+  #draftPreviews(previews: readonly DraftPreviewInfo[] | Error, fmt: (s: string) => string, one: (v: unknown) => string): VNode {
+    const body =
+      previews instanceof Error
+        ? errorBox("Could not load the draft previews.", errorMessages(previews))
+        : previews.length === 0
+          ? h("p", { class: "muted" }, "No draft preview is open.")
+          : h(
+              "table",
+              { class: "table", id: "draft-previews-table" },
+              h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Address"), h("th", { scope: "col" }, "Plugin"), h("th", { scope: "col" }, "Created"), h("th", { scope: "col" }, ""))),
+              h(
+                "tbody",
+                {},
+                previews.map((p) =>
+                  h(
+                    "tr",
+                    { id: `draft-preview-${p.id}` },
+                    h("td", {}, h("code", {}, one(p.path))),
+                    h("td", {}, h("code", {}, one(p.plugin))),
+                    h("td", {}, h("time", { datetime: p.createdAt }, fmt(p.createdAt))),
+                    h("td", {}, h("a", { href: p.preview, target: "_blank", rel: "noopener noreferrer", id: `open-preview-${p.id}` }, "Open preview")),
+                  ),
+                ),
+              ),
+            );
+    return h(
+      "section",
+      { class: "draft-previews" },
+      h("h2", {}, "Draft previews"),
+      h("p", { class: "muted" }, "Pages a plugin checked but that are not published. Each preview is kept for one hour and opens in a sandboxed tab. Nothing here is public."),
+      body,
     );
   }
 

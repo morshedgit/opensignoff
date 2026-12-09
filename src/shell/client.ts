@@ -110,6 +110,18 @@ export type LivePageInfo = {
 };
 export type LivePages = { readonly publicOrigin: string | null; readonly pages: readonly LivePageInfo[] };
 
+// GET /api/pages/previews (Owner or Marketer): the unexpired one-hour draft
+// previews the caller may open. `preview` is the kernel's preview route.
+export type DraftPreviewInfo = {
+  readonly id: string;
+  readonly plugin: string;
+  readonly path: string;
+  readonly createdBy: string | null;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly preview: string;
+};
+
 // The business name and address shown under every consent form. Null until
 // an Owner sets them.
 export type BusinessIdentity = { readonly name: string; readonly address: string; readonly updatedAt: string; readonly updatedBy: string };
@@ -198,6 +210,7 @@ export interface KernelClient {
   // Public pages (docs/kernel.md section 14). Unpublish: Owner or Marketer;
   // the identity is read by anyone and set by an Owner.
   listPages(): Promise<LivePages>;
+  listDraftPreviews(): Promise<readonly DraftPreviewInfo[]>;
   unpublishPage(path: string): Promise<{ path: string; plugin: string }>;
   getBusinessIdentity(): Promise<BusinessIdentity | null>;
   setBusinessIdentity(input: { name: string; address: string }): Promise<BusinessIdentity>;
@@ -327,6 +340,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async listPages() {
       return call<LivePages>("GET", "/pages");
+    },
+    async listDraftPreviews() {
+      return (await call<{ previews: DraftPreviewInfo[] }>("GET", "/pages/previews")).previews;
     },
     async unpublishPage(path) {
       return call<{ path: string; plugin: string }>("POST", "/pages/unpublish", { path });
