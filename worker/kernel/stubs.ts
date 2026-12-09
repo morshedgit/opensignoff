@@ -32,6 +32,7 @@ import { notifyTeam, prepareContactMessage } from "./notify.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
+import { getUser } from "./identity.ts";
 import { createDraftPreview, livePages, MAX_PENDING_PUBLISH, preparePage, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
 
 export type StubProps = {
@@ -307,10 +308,21 @@ export class PagesStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "PAGES", "list");
     return (await livePages(this.env, { plugin: this.ctx.props.plugin })).map((p) => ({ path: p.path, title: p.title, publishedAt: p.publishedAt }));
   }
-  async unpublish(path: string): Promise<void> {
+  // Issue #109 (owner, 2026-12-09: "Yes (recommended)."): only an Owner or
+  // a Marketer may take a page down, as with the kernel's own unpublish,
+  // although any workspace user may run a plugin action. An allowlist on the
+  // user who ran the action, read now: Staff, a disabled or unknown user, and
+  // a call with no actor (an event handler, a workflow step) are refused with
+  // the page left live. The log records who ran it.
+  async unpublish(path: string): Promise<void | PublishRefused> {
     await admit(this.env, this.ctx.props, "PAGES", "unpublish");
     await spy(this.env, this.ctx.props, "PAGES", "unpublish", [path]);
-    const done = await unpublishPage(this.env, path, { plugin: this.ctx.props.plugin });
+    const actor = this.ctx.props.actor ?? null;
+    const user = actor === null ? null : await getUser(this.env, actor);
+    if (!user || !user.active || (user.role !== "owner" && user.role !== "marketer")) {
+      return { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down. This action was not run by one.", where: "actor" }] };
+    }
+    const done = await unpublishPage(this.env, path, { plugin: this.ctx.props.plugin, actor: user.id });
     if (!done) throw new Error(`plugin ${this.ctx.props.plugin} has no live page at ${typeof path === "string" ? path : "that path"}`);
   }
   // Gated (pages.publish requires approval): check, queue the exact page,
