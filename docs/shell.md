@@ -56,7 +56,7 @@ Components:
 
 | Component | Calls | Shows |
 |-----------|-------|-------|
-| `Form` | The command `action` with the field values | One input per field. Numbers become numbers, checkboxes booleans, empty optional fields are left out. Required fields and select options are checked before sending; the kernel checks the `inputSchema` again. On success the page reloads its data and shows "Saved." On failure the kernel's message and issues are shown and the typed values are kept. |
+| `Form` | The command `action` with the field values | One input per field. Numbers become numbers, checkboxes booleans, empty optional fields are left out. Required fields and select options are checked before sending; the kernel checks the `inputSchema` again. On success the page reloads its data and shows "Saved." An action that answers `{ ok: false, problems }` (the shape of `PublishRefused`) is a refusal, not a success: the form shows each problem's `message` as text in the same error notice and keeps the typed values (issue #108). On failure the kernel's message and issues are shown and the typed values are kept. |
 | `DataTable` | The query `source` with `{}` | `rows` as a table, `pageSize` rows per page (paging is done in the shell) |
 | `Kanban` | The query `source` with `{}`; `move` with `{ id, to }` | One lane per `lanes` entry, rows grouped by `groupBy`. Each card has a "Move to" control instead of drag and drop. `id` is the row's own `id` value, sent back unchanged. Rows whose value matches no lane are listed under "Not in a lane". |
 | `StatCard` | The query `source` with `{}` | `field` of the result, with `format` |

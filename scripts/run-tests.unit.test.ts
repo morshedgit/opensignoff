@@ -7,7 +7,15 @@ import { concurrency } from "./run-tests.ts";
 describe("TEST_CONCURRENCY", () => {
   test("empty or unset is ignored and memory decides", () => {
     assert.equal(concurrency(16000, ""), 3);
-    assert.equal(concurrency(16000, undefined), 3);
+    // undefined falls back to the real environment, so the test controls it.
+    const saved = process.env.TEST_CONCURRENCY;
+    delete process.env.TEST_CONCURRENCY;
+    try {
+      assert.equal(concurrency(16000, undefined), 3);
+    } finally {
+      if (saved === undefined) delete process.env.TEST_CONCURRENCY;
+      else process.env.TEST_CONCURRENCY = saved;
+    }
     assert.equal(concurrency(2000, ""), 1);
     assert.equal(concurrency(2900, ""), 2);
   });

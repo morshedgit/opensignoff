@@ -233,6 +233,26 @@ describe("salon-walkin round trip", () => {
     assert.equal(textContent(byId(page, "stat-today")), "Walk-ins today0");
   });
 
+  test("an action that answers { ok: false, problems } shows as a failure with each message, as text", async () => {
+    const def = salonUi().pages[0].components[1] as FormDef;
+    const run = async (result: unknown) => {
+      const client = { runAction: async () => result } as any;
+      const view = new PluginView({ client, plugin: { name: "salon-walkin", displayName: "Salon", version: "1", ui: salonUi() }, onChange() {}, format: FORMAT });
+      await view.submitForm(def, CHECK_IN);
+      return byId(await view.render("front-desk"), "form-check-in");
+    };
+    const refused = await run({ ok: false, problems: [{ code: "a", message: "<b>Bad</b> tag", where: "html" }, { code: "b", message: "No scripts.", where: "html" }] });
+    const notice = findAll(refused, (e) => e.attrs.role === "alert")[0];
+    assert.ok(notice, "shown as an alert");
+    assert.match(textContent(notice), /<b>Bad<\/b> tag/);
+    assert.match(textContent(notice), /No scripts\./);
+    assert.doesNotMatch(textContent(refused), /Saved\./);
+    assert.equal(byTag(notice, "b").length, 0);
+    assert.match(textContent(await run({ ok: false, problems: [] })), /refused this/);
+    assert.match(textContent(await run({ ok: true })), /Saved\./);
+    assert.match(textContent(await run(undefined)), /Saved\./);
+  });
+
   test("missing required fields are caught before the kernel is called", () => {
     const def = salonUi().pages[0].components[1] as FormDef;
     const { input, problems } = formInput(def, { name: " ", phone: "5550101", service: "nails", shade: "x" });
