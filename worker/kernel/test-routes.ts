@@ -44,8 +44,10 @@ app.post("/plugins/:name/swap", async (c) => {
 });
 
 app.post("/plugins/:name/actions/:action", async (c) => {
-  const { input = {} } = await c.req.json<{ input?: unknown }>();
-  const r = await plugins(c.env, c.req.param("name")).callAction(c.req.param("action"), input, { origin: "ui" });
+  // `actor` stands in for a session, so a test can name a user the session
+  // routes would no longer let in (disabled, never activated).
+  const { input = {}, actor } = await c.req.json<{ input?: unknown; actor?: { userId: string; role: "owner" | "marketer" | "staff" } }>();
+  const r = await plugins(c.env, c.req.param("name")).callAction(c.req.param("action"), input, { origin: "ui", ...(actor ? { actor } : {}) });
   return r.ok ? c.json({ result: r.result ?? null }) : refuse(r);
 });
 
@@ -183,6 +185,18 @@ app.post("/approvals/legacy-requested", async (c) => {
     // ctx.abort() ends the call with an error; the next call starts fresh.
   }
   return c.json({ ticket });
+});
+
+// Runs an action of a preview as the named user, as preview_call_action does
+// for a signed-in one. Test-only.
+app.post("/previews/:id/actions/:action", async (c) => {
+  const id = c.req.param("id");
+  if (!isPreviewId(id)) return c.json({ error: "not a preview id" }, 400);
+  const { input = {}, actor } = await c.req.json<{ input?: unknown; actor?: { userId: string; role: "owner" | "marketer" | "staff" } }>();
+  const sup = previewSupervisor(c.env, id);
+  const r = await sup.callAction(c.req.param("action"), input, { origin: "mcp", ...(actor ? { actor } : {}) });
+  const effects = await sup.previewEffects(0);
+  return r.ok ? c.json({ result: r.result ?? null, effects }) : refuse(r);
 });
 
 // Runs a preview's self-deletion now instead of in an hour (preview.ts).
