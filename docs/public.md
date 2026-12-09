@@ -397,10 +397,9 @@ Checked in the Cloudflare docs on 2026-12-04 (each page's "Last updated" date in
 - HTMLRewriter (Apr 23, 2026): a streaming rewriter with element, text and comment handlers.
 - Workers cache between Workers: the callee's cache is used on a binding only if the callee enables caching; this design does not.
 
-
 **Browser spike run (#81), 2026-12-09, headless Edge 158 (Chromium), fresh profile, against a throwaway Worker.** All 8 checks of the checklist hold:
 
-1. The CSP header is exactly `default-src 'none'; script-src 'none'; img-src <origin>/_os/a/; style-src 'sha256-...'; form-action <origin>/_os/f/; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`, with `x-content-type-options: nosniff`, `referrer-policy: no-referrer`, a `permissions-policy`, `cache-control: no-store`, and no `cross-origin-opener-policy`.
+1. The throwaway Worker sent the section 8 header set plus an explicit `script-src 'none'` (redundant with `default-src 'none'`, so the result applies to production's header too). The CSP was `default-src 'none'; script-src 'none'; img-src <origin>/_os/a/; style-src 'sha256-...'; form-action <origin>/_os/f/; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`, with `x-content-type-options: nosniff`, `referrer-policy: no-referrer`, a `permissions-policy`, `cache-control: no-store`, and no `cross-origin-opener-policy`.
 2. The origin is opaque: `document.cookie`, `localStorage` and `sessionStorage` throw `SecurityError` (sandboxed, no `allow-same-origin`), and `self.origin` is `"null"`.
 3. No script ran: an inline script and an `onerror` handler were blocked.
 4. An image under `/_os/a/` loaded (200).
