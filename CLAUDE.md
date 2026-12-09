@@ -141,6 +141,7 @@ Dated, with the owner's words where they were given.
 
 - **2026-12-04 More dashboard answers.** Redeploy: "Retry now" (a16). Design follow-ups on #44: page paths "Any path on site 404 (recommended)" (a17); "Yes (recommended)" to ship pages and forms alone as contract 0.2 and move #12, #14, #22 to 0.3 (a18); "Yes (recommended)" to never fill email or phone on a matched contact (a19); "One plugin stylesheet (recommended)" (a20). Speed audit (/speedup): build both speed issues first (owner: "priortize the speed up issues first"). Who may approve a publish: "Owner may approve alone (today's rule)" (a21). Start building public pages before the demos: "Yes, start with #73 and #75; I will do the browser spike." (a22).
 - **2026-12-09 Hidden characters on a page (a23, issue #100).** Owner: "Keep Approve, show markers and a warning (recommended)." A page publish card with right-to-left or hidden format characters keeps Approve; the markers and the notice are the warning. Other payload kinds keep Approve withdrawn.
+- **2026-12-09 Deploy-wide daily cap on public forms (a24, issue #101).** Owner: "Add a deploy-wide daily cap (e.g. 5,000) with an Owner notice." At most 5,000 accepted public form posts per UTC day across the whole deploy (a kernel constant, counted all or nothing with the per-form counters); past it posts get the same refusal as a per-form cap, and the Owners get one notice per UTC day. Turnstile stays later.
 
 ### Still open
 

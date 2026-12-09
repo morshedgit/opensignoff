@@ -14,7 +14,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { unstable_startWorker } from "wrangler";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { counterKeys, formLimits, GONE_LINE, REFUSALS, signToken, type RefusalCode } from "../worker/kernel/forms.ts";
+import { counterKeys, DEPLOY_DAY_KEY, formLimits, GONE_LINE, REFUSALS, signToken, type RefusalCode } from "../worker/kernel/forms.ts";
 import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
 import { api, bundle, OPEN_INPUT, type Session } from "./kit.ts";
 
@@ -392,7 +392,8 @@ describe("refusals", () => {
 
 describe("limits", () => {
   test("counter edge cases on real D1: one key at its limit minus one and another at its limit, neither moves; every key at its limit minus one, all move", async () => {
-    const keys = counterKeys(formLimits({}), `edge-${process.pid}/f`, "abcd", Date.now());
+    // Without the deploy-wide key, which this file's other posts share.
+    const keys = counterKeys(formLimits({}), `edge-${process.pid}/f`, "abcd", Date.now()).filter((x) => x.key !== DEPLOY_DAY_KEY);
     const set = async (i: number, n: number) => k.post("/test/forms/counters/set", { key: keys[i].key, windowStart: keys[i].windowStart, n });
     await k.post("/test/forms/count", { keys });
     for (let i = 0; i < keys.length; i++) await set(i, keys[i].lim - 1);
@@ -443,6 +444,34 @@ describe("limits", () => {
     assert.deepEqual(statuses, [200, 200, 200, 200, 200, 429]);
     assert.equal((await counters(`fh:${n2}/`))[0].n, 5);
     assert.equal((await counters(`fd:${n2}/`))[0].n, 5);
+  });
+
+  test("the deploy-wide daily cap on real D1 (issue #101): at the cap every form refuses like a per-form cap, no contact is created, and the Owners get one notice", async () => {
+    await awayFromWindowEdge();
+    const one = await setup();
+    const two = await setup();
+    const t1 = await aged(one.path);
+    const t2 = await aged(two.path);
+    assert.equal((await formPost(one.name, { _os_t: t1, email: `before-${one.name}@example.com` })).status, 200);
+    const [row] = await counters(DEPLOY_DAY_KEY);
+    assert.equal(row.lim, 5000);
+    assert.equal(row.window_start % 86400_000, 0, "a UTC day window");
+    const set = (n: number) => k.post("/test/forms/counters/set", { key: DEPLOY_DAY_KEY, windowStart: row.window_start, n });
+    await set(row.lim);
+    try {
+      for (const [name, t, i] of [[one.name, t1, 1], [two.name, t2, 2], [one.name, t1, 3]] as const) {
+        const r = await formPost(name, { _os_t: t, email: `over${i}-${name}@example.com` });
+        assertRefused(r, "form.rate");
+        assert.ok(Number(r.headers["retry-after"]) > 0);
+        assert.equal(await contactByEmail(`over${i}-${name}@example.com`), undefined, "no contact for a refused post");
+      }
+      assert.equal((await counters(`fh:${two.name}/`))[0].n, 0, "a refused post moves no per-form counter");
+      const notes = ((await A.get("/notifications", owner)).body.notifications as { title: string }[]).filter((n) => n.title === "Public forms reached the daily limit");
+      assert.equal(notes.length, 1, JSON.stringify(notes));
+    } finally {
+      await set(row.n);
+    }
+    assert.equal((await formPost(two.name, { _os_t: t2, email: `after-${two.name}@example.com` })).status, 200, "under the cap again");
   });
 
   test("locally: the Rate Limiting binding is simulated (10 a minute per client key), and cf-connecting-ip as the runtime sets it", async () => {
