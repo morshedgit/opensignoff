@@ -207,7 +207,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
       const at = (body: string) => Date.parse(ticketsOf(v).find((a) => a.payload.message.body === body).createdAt) - visitedAt;
       assert.ok(at(AFTERCARE) >= (1 * 86_400_000) / SCALE, `aftercare for ${v.name} after ${at(AFTERCARE)} ms`);
       assert.ok(at(REFILL) >= (18 * 86_400_000) / SCALE, `refill for ${v.name} after ${at(REFILL)} ms`);
-      assert.ok(at(REFILL) < (19 * 86_400_000) / SCALE + 5000, `refill for ${v.name} after ${at(REFILL)} ms`);
+      assert.ok(at(REFILL) < (19 * 86_400_000) / SCALE + 2500, `refill for ${v.name} after ${at(REFILL)} ms`);
     }
     // The aftercare decisions are unchanged: approved, rejected, still waiting.
     const states = await Promise.all(
