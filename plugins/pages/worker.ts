@@ -186,7 +186,9 @@ export default {
       if (!live.has(input.path)) {
         return { ok: false, problems: [{ code: "page.not-live", message: `This plugin has no live page at ${input.path}.`, where: "path" }] };
       }
-      await ctx.env.PAGES.unpublish(input.path);
+      // The kernel checks the role again (issue #109); pass its refusal on.
+      const refused = await ctx.env.PAGES.unpublish(input.path);
+      if (refused) return { ok: false, problems: problemsOf(refused.problems) };
       return { ok: true, path: input.path };
     },
   },

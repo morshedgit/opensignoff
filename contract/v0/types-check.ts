@@ -33,7 +33,11 @@ declare const manager: PluginEnv<"pages.manage">;
 const draft = { path: "/holidays", title: "Holidays", html: "<p>Hi</p>" };
 manager.PAGES.check(draft);
 manager.PAGES.list();
-manager.PAGES.unpublish("/holidays");
+// A take-down by someone other than an Owner or a Marketer is refused, so the
+// answer must be checked.
+export const takeDown: Promise<void | PublishRefused> = manager.PAGES.unpublish("/holidays");
+// @ts-expect-error unpublish can answer with a refusal
+export const notOnlyDone: Promise<void> = manager.PAGES.unpublish("/holidays");
 // @ts-expect-error pages.manage cannot publish; requestPublish needs pages.publish
 manager.PAGES.requestPublish(draft);
 declare const publisher: PluginEnv<"pages.publish">;
