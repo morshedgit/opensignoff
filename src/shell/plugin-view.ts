@@ -119,8 +119,9 @@ export class PluginView {
       return;
     }
     try {
-      await this.#opts.client.runAction(this.#opts.plugin.name, def.action, input);
-      this.#forms.set(def.id, { kind: "ok", messages: ["Saved."] });
+      const result = await this.#opts.client.runAction(this.#opts.plugin.name, def.action, input);
+      const refused = refusal(result);
+      this.#forms.set(def.id, refused ? { kind: "error", messages: refused, values } : { kind: "ok", messages: ["Saved."] });
     } catch (err) {
       this.#forms.set(def.id, { kind: "error", messages: errorMessages(err), values });
     }
@@ -315,4 +316,14 @@ function rowsOf(result: unknown): Record<string, unknown>[] {
 function cell(value: unknown, format: DataTableDef["columns"][number]["format"], opts?: FormatOptions): VNode | string {
   const s = formatValue(value, format, opts);
   return format === "badge" && s ? h("span", { class: "badge" }, s) : s;
+}
+
+// An action that answers { ok: false, problems } declined to do the work.
+// Each problem's message is plugin text and is shown as text only.
+function refusal(result: unknown): string[] | null {
+  if (typeof result !== "object" || result === null) return null;
+  const r = result as { ok?: unknown; problems?: unknown };
+  if (r.ok !== false || !Array.isArray(r.problems)) return null;
+  const messages = r.problems.map((p) => (typeof p === "string" ? p : typeof (p as { message?: unknown } | null)?.message === "string" ? (p as { message: string }).message : "")).filter((m) => m !== "");
+  return messages.length ? messages : ["The plugin refused this and gave no reason."];
 }
