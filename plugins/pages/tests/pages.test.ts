@@ -20,7 +20,6 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { unstable_startWorker } from "wrangler";
 import { validateBundle } from "../../../contract/v0/validate.ts";
 import { pluginTestKernel, type PluginTestKernel } from "../../../scripts/plugin-test-kit.ts";
-import pagesPlugin from "../worker.ts";
 
 const ORIGIN = "https://example.com";
 const WORKER = `opensignoff-pages-plugin-test-${process.pid}`;
@@ -455,6 +454,13 @@ describe("pages: end to end", () => {
 // ---------------------------------------------------------------------------
 
 describe("pages: unpublish allowlist", () => {
+  // The handler itself, loaded the way Node runs it (its imports are type
+  // only). Imported by URL so the plugin-tests tsconfig does not type-check
+  // the bundle, which resolves the contract through the bundler's alias.
+  let pagesPlugin: any;
+  before(async () => {
+    pagesPlugin = (await import(new URL("../worker.ts", import.meta.url).href)).default;
+  });
   const refused = { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down.", where: "actor" }] };
   // A context with no live page; the guard runs before it is read.
   function ctx(actor?: { userId: string; role: string }) {
