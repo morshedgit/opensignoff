@@ -909,7 +909,7 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.ok(byTag(card, "ins").map(textContent).join("").includes("<h1>Holiday nails</h1>"));
   });
 
-  test("hidden characters: markers in the diff, a notice beside the frame with 'and N more', and Approve withdrawn (rule until a23)", async () => {
+  test("hidden characters: markers in the diff, a notice beside the frame with 'and N more', and Approve kept as the warning (a23 answered)", async () => {
     const fragment = `<h1>Holiday nails</h1>\n<p>abc${RLO}def</p>`;
     const hidden = [{ field: "html", line: 2, column: 7, marker: "<U+202E>" }];
     const { kernel, shell, id } = await pageSetup(examplePagePayload({ fragment, hidden, hiddenCount: 250 }));
@@ -928,30 +928,32 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     const flaggedLine = byTag(card, "ins").find((e) => e.attrs.class === "flag");
     assert.ok(flaggedLine && textContent(flaggedLine).includes("abc<U+202E>def"));
     assert.ok(!textContent(card).includes(RLO));
-    // Today's rule (owner ask a23 open): Approve withdrawn, Reject and Request changes stay.
-    assert.equal(APPROVE_PAGE_WITH_HIDDEN_CHARACTERS, false);
-    assert.equal(approveButtons(card).length, 0);
-    assert.match(textContent(card), /Approve is not offered because:.*250 hidden characters/s);
+    // a23 answered (2026-12-09): Approve stays by default, with the notice and markers as the warning.
+    assert.equal(APPROVE_PAGE_WITH_HIDDEN_CHARACTERS, true);
+    assert.equal(approveButtons(card).length, 1);
+    assert.doesNotMatch(textContent(card), /Approve is not offered/);
     assert.equal(byTag(card, "button").filter((b) => b.attrs.value === "reject").length, 1);
-    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
-    assert.equal(kernel.livePages.length, 0, "a forced approve is refused in the shell");
-    // The other answer to a23 (switch on): no problem from the rule, the notice still shown.
+    // The rule itself, both branches.
     const payload = kernel.approvals.find((a) => a.approvalId === id)!.payload as never;
-    assert.equal(pageApproveProblems(payload, false).length, 1);
+    assert.deepEqual(pageApproveProblems(payload), []);
     assert.deepEqual(pageApproveProblems(payload, true), []);
+    assert.equal(pageApproveProblems(payload, false).length, 1);
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.deepEqual(kernel.livePages.map((p) => p.path), ["/holidays"]);
   });
 
-  test("a23 answered 'keep Approve': through the inbox, Approve stays with the notice and the markers", async () => {
+  test("a23 other branch (switch off): through the inbox option, Approve is withdrawn and a forced approve is refused", async () => {
     const fragment = `<h1>Holiday nails</h1>\n<p>abc${RLO}def</p>`;
     const { kernel, client, id } = await pageSetup(examplePagePayload({ fragment, hidden: [{ field: "html", line: 2, column: 7, marker: "<U+202E>" }] }));
-    const inbox = new ApprovalInbox({ client, onChange: () => {}, format: FORMAT, approvePageWithHiddenCharacters: true });
+    const inbox = new ApprovalInbox({ client, onChange: () => {}, format: FORMAT, approvePageWithHiddenCharacters: false });
     await byId(await inbox.render(), `open-${id}`).on.click!();
     const card = byId(await inbox.render(), `approval-${id}`);
     assert.match(textContent(byId(card, `hidden-${id}`)), /1 hidden character/);
     assert.ok(byTag(card, "ins").some((e) => e.attrs.class === "flag" && textContent(e).includes("abc<U+202E>def")));
-    assert.equal(approveButtons(card).length, 1);
+    assert.equal(approveButtons(card).length, 0);
+    assert.match(textContent(card), /Approve is not offered because:.*1 hidden character/s);
     await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
-    assert.deepEqual(kernel.livePages.map((p) => p.path), ["/holidays"]);
+    assert.equal(kernel.livePages.length, 0, "a forced approve is refused in the shell");
   });
 
   test("an open card keeps the loaded page across renders; reopening or a failed decision loads it again", async () => {
@@ -977,8 +979,10 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
   test("hidden characters the kernel did not list are still counted; the old live page's do not block a clean page", async () => {
     const sneaky = await pageSetup(examplePagePayload({ title: `Sale ${RLO}gnp.exe` }));
     const card = await openCard(sneaky.shell, sneaky.id);
-    assert.equal(approveButtons(card).length, 0);
+    assert.equal(approveButtons(card).length, 1, "kept, with the notice as the warning");
     assert.match(textContent(byId(card, `hidden-${sneaky.id}`)), /1 hidden character/);
+    // With the switch off the same page is withdrawn (counted by the shell itself).
+    assert.equal(pageApproveProblems(sneaky.kernel.approvals.find((a) => a.approvalId === sneaky.id)!.payload as never, false).length, 1);
 
     const live = { plugin: "holiday-campaign", title: `Old${RLO}`, description: null, fragment: `<p>old${RLO}</p>`, css: "", document: `<p>old${RLO}</p>`, approvalId: "apr_0000", publishedAt: "2026-11-01T10:00:00.000Z" };
     const clean = await pageSetup(examplePagePayload({ live }));

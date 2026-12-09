@@ -22,12 +22,12 @@ import { formatValue, type FormatOptions } from "./format.ts";
 import { h, isPreviewPath, previewFrame, type VNode } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
 
-// a23 (owner ask, 2026-12-04): may a page that contains hidden format
-// characters (bidi controls such as U+202E, U+2066 to U+2069, U+FEFF) be
-// approved? Until the owner answers, Approve is withdrawn, as for every other
-// payload. The card always shows the markers in the diff and the notice beside
-// the preview; setting this to true keeps Approve with them as the warning.
-export const APPROVE_PAGE_WITH_HIDDEN_CHARACTERS = false;
+// a23 (owner ask 2026-12-04, answered 2026-12-09: "Keep Approve, show markers
+// and a warning"): a page that contains hidden format characters (bidi
+// controls such as U+202E, U+2066 to U+2069, U+FEFF) keeps Approve. The markers
+// in the diff and the notice beside the preview are the warning. Setting this
+// to false withdraws Approve for such a page, as for every other payload.
+export const APPROVE_PAGE_WITH_HIDDEN_CHARACTERS = true;
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -102,7 +102,7 @@ export function pageHiddenCount(p: PagePublishPayload): number {
 }
 
 // The Approve rule for a page (a23 above). `keepApprove` is for tests of
-// the other branch; the inbox always uses the switch.
+// the other branch; the inbox uses the switch.
 export function pageApproveProblems(p: PagePublishPayload, keepApprove = APPROVE_PAGE_WITH_HIDDEN_CHARACTERS): string[] {
   const n = pageHiddenCount(p);
   if (n === 0 || keepApprove) return [];
