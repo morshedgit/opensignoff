@@ -1,0 +1,131 @@
+{
+  "$schema": "../../contract/v0/manifest.schema.json",
+  "contractVersion": "0.2",
+  "name": "pages",
+  "displayName": "Web pages",
+  "version": "1.0.0",
+  "description": "Write web pages for your website as drafts, check them, and publish them after your approval. Ships a contact form and a newsletter form with consent.",
+  "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
+  "scopes": ["pages.publish", "forms.collect", "events.emit"],
+  "events": {
+    "emits": [
+      { "type": "pages.contact_submitted", "description": "A visitor sent the contact form on a published page." },
+      { "type": "pages.newsletter_signup", "description": "A visitor signed up through the newsletter form on a published page." }
+    ]
+  },
+  "actions": [
+    {
+      "name": "saveDraft",
+      "kind": "command",
+      "title": "Save a page draft",
+      "description": "Save a draft of the web page at a path, as a new version. html is a body fragment from the kernel's allowlist (no <html>, <head>, <body>, script, style or form markup); place a form with <os-form ref=\"contact\"></os-form> or <os-form ref=\"newsletter\"></os-form>. css is one optional stylesheet. Nothing is published.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path", "title", "html"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "minLength": 2, "maxLength": 100 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "description": { "type": "string", "maxLength": 500 },
+          "html": { "type": "string", "minLength": 1, "maxLength": 204800 },
+          "css": { "type": "string", "maxLength": 51200 }
+        }
+      }
+    },
+    {
+      "name": "listDrafts",
+      "kind": "query",
+      "title": "List page drafts",
+      "description": "List the page drafts, newest change first: path, title, current version, the forms each places, and whether a page from this plugin is live at that path.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }
+      }
+    },
+    {
+      "name": "getDraft",
+      "kind": "query",
+      "title": "Read a page draft",
+      "description": "Read one draft by path: its HTML and CSS (the newest version, or the version given), every saved version, whether it is live, and the publish requests made for it.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "minLength": 2, "maxLength": 100 },
+          "version": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    {
+      "name": "checkDraft",
+      "kind": "command",
+      "title": "Check a page draft",
+      "description": "Check a draft (the newest version, or the version given) against the kernel's page rules without publishing. Returns the problems to fix, or the exact HTML that would be served and a one-hour signed-in preview.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "minLength": 2, "maxLength": 100 },
+          "version": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    {
+      "name": "requestPublish",
+      "kind": "command",
+      "title": "Ask to publish a page",
+      "description": "Ask to publish a draft (the newest version, or an earlier version to roll back) on the public website. It waits in the approval queue, where the approver sees the rendered page and its changes; nothing is public until it is approved. Returns the approval ticket, or the problems to fix.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "minLength": 2, "maxLength": 100 },
+          "version": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    {
+      "name": "unpublish",
+      "kind": "command",
+      "title": "Take a page down",
+      "description": "Take this plugin's live page at a path off the public website at once. There is no sign-off for this; publishing it again needs a new approval. Owners and Marketers only. The draft is kept.",
+      "destructive": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": { "path": { "type": "string", "minLength": 2, "maxLength": 100 } }
+      }
+    }
+  ],
+  "public": {
+    "forms": [
+      {
+        "id": "contact",
+        "title": "Contact us",
+        "submitLabel": "Send",
+        "fields": [
+          { "name": "name", "type": "text", "label": "Your name", "required": true, "maxLength": 100, "contactField": "name" },
+          { "name": "email", "type": "email", "label": "Email", "contactField": "email" },
+          { "name": "phone", "type": "tel", "label": "Phone", "contactField": "phone" },
+          { "name": "message", "type": "textarea", "label": "Message", "required": true, "maxLength": 2000 }
+        ],
+        "tags": ["website-contact"],
+        "event": "pages.contact_submitted"
+      },
+      {
+        "id": "newsletter",
+        "title": "Newsletter",
+        "submitLabel": "Sign up",
+        "fields": [{ "name": "email", "type": "email", "label": "Email", "required": true, "contactField": "email" }],
+        "tags": ["newsletter"],
+        "consent": { "purpose": "marketing", "text": "Send me the newsletter by email." },
+        "event": "pages.newsletter_signup"
+      }
+    ]
+  }
+}

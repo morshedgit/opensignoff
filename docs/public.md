@@ -368,6 +368,17 @@ Removals, and what happens to live pages:
 - **Roll back.** The plugin keeps every draft version and the kernel keeps every published version (`page_versions`). Rolling back publishes an earlier version, which is a ticket like any publish.
 - **Forms.** It ships two declared forms: a contact form (name, email, phone, message) and a newsletter form (email, marketing consent). A different form is a plugin upgrade, with consent for the new fields.
 
+**Built in issue #80** (`plugins/pages`, contract 0.2, scopes exactly `pages.publish`, `forms.collect`, `events.emit`; no CRM scope, so only the kernel writes contacts from its forms):
+
+- Drafts are keyed by path. Every save is a new row in `draft_versions` (path, version, title, description, HTML, CSS, the forms it places, who saved it); saving the same content again makes no new version. `publish_requests` records which version went to which ticket. Nothing is ever deleted, so rolling back is `requestPublish` with an earlier `version`.
+- The plugin does not re-check paths or HTML: `checkDraft` and `requestPublish` pass the kernel's problems through unchanged (including `page.too-many-pending`), as `{ ok: false, problems }`. A missing draft or version is `draft.unknown` or `draft.version-unknown` in the same shape. `checkDraft` returns the serialized document, the preview id and its path, `/api/pages/preview/p/<previewId>`.
+- Whether a draft is live comes from `PAGES.list()` on each read, never from the plugin's own tables, because the shell and MCP `unpublish_page` can take a page down without the plugin.
+- `unpublish` refuses Staff (`role.not-allowed`), the same rule as the kernel's own unpublish, although any workspace user may run a plugin action. It is marked `destructive`.
+- The contact form: name (required), email, phone, message (required, at most 2,000 characters); the kernel requires an email or a phone. Tag `website-contact`, event `pages.contact_submitted`. The newsletter form: email (required) and the marketing consent "Send me the newsletter by email.", tag `newsletter`, event `pages.newsletter_signup`. Neither declares a `thanksPath`, so the kernel's thank-you page is used and a publish never depends on another page being live.
+- ui.json: a Drafts page (a DataTable of drafts with a live or draft badge, and an ApprovalCard of pending publishes) and an Edit page (forms for `saveDraft`, `requestPublish` and `unpublish`). `checkDraft` has no form: its result is the preview, which the kernel's Pages view and MCP show.
+- Not built: installing the plugin by default. There is no default-install mechanism; an Owner installs it like any plugin, through the install sign-off.
+- Tests: `plugins/pages/tests/pages.test.ts`, with the stand-in business site wearing the real snippet (`scripts/fixtures/site-snippet-worker.ts`) bound to the kernel's `PublicSite`: over MCP the AI drafts, checks and asks to publish; the Owner approves in the inbox; the page serves through the site; contact and newsletter submissions reach the contact, the timeline and the consent records.
+
 ## 10. Deploy config stays out of the repo
 
 The business domain and the Worker name must never be committed (owner, 2026-12-02). docs/deploy.md section 4 currently says to add `routes` to `wrangler.jsonc` once a domain exists. That would commit the domain, so it changes (build issue 1):
