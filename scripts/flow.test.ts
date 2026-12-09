@@ -734,7 +734,10 @@ async function stillResponsive() {
   assert.ok(Date.now() - t < 3000, `the kernel answered in ${Date.now() - t} ms`);
 }
 
-describe("event loops are cut by the kernel", () => {
+// The tests below each wait out a "nothing else arrives" window of a few
+// seconds. Each one uses plugins of its own and reads only their logs and
+// notifications, so they run side by side and the windows overlap.
+describe("event loops are cut by the kernel", { concurrency: true }, () => {
   test("a handler that re-emits its own event runs once; the echo is logged, and the Owner is not told (issue #23)", async () => {
     const p = uniqueName("self");
     await install(loopBundle(p, [`${p}.ping`]));
