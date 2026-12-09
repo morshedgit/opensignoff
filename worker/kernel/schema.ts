@@ -350,6 +350,27 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS consents_contact ON consents (contact_id, given_at)`,
     ],
   },
+  {
+    // Issue #97: the images the live pages use, one row per image and path,
+    // with the SHA-256 recorded when that page was published. The public
+    // router looks an image up here by key instead of reading the asset list
+    // of every live page. Every change to `pages` rewrites its path's rows in
+    // the same D1 batch (pages.ts liveAssetStatements), so the two always
+    // agree. Filled here from the pages already live.
+    name: "0012_live_page_assets",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS live_page_assets (
+        asset_id TEXT NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        PRIMARY KEY (asset_id, path)
+      )`,
+      `CREATE INDEX IF NOT EXISTS live_page_assets_path ON live_page_assets (path)`,
+      `INSERT OR IGNORE INTO live_page_assets (asset_id, path, sha256)
+        SELECT json_extract(j.value, '$.assetId'), p.path, json_extract(j.value, '$.sha256')
+        FROM pages p JOIN page_versions v ON v.id = p.version_id JOIN json_each(v.assets) j`,
+    ],
+  },
 ];
 
 // One migration run per database binding per isolate.

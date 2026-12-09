@@ -16,7 +16,7 @@ import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
-import { publicApp, PUBLIC_ROUTES } from "./public-site.ts";
+import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -196,6 +196,19 @@ app.post("/previews/:id/expire", async (c) => {
 // Issue #76: what the pages store holds live at a path, as the public router
 // (#77) will read it.
 app.get("/pages/live", async (c) => c.json({ page: await livePage(c.env, c.req.query("path") ?? "") }));
+
+// Issue #97: the live_page_assets rows (all, or one path's), and SQLite's
+// plan for the public router's image lookup, read on real D1.
+app.get("/pages/live-assets", async (c) => {
+  const db = await database(c.env);
+  const path = c.req.query("path");
+  const q = path === undefined ? db.prepare("SELECT * FROM live_page_assets ORDER BY path, asset_id") : db.prepare("SELECT * FROM live_page_assets WHERE path = ? ORDER BY asset_id").bind(path);
+  return c.json({ rows: (await q.all()).results });
+});
+app.get("/pages/image-plan", async (c) => {
+  const db = await database(c.env);
+  return c.json({ plan: (await db.prepare(`EXPLAIN QUERY PLAN ${LIVE_IMAGE_SQL}`).bind(c.req.query("assetId") ?? "").all()).results });
+});
 
 // Issue #77: the public router's declared route table and what Hono
 // registered, for the route-table test. Served here, on the test-gated

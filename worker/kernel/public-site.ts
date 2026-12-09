@@ -97,15 +97,22 @@ export const notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, header
 
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
+// One query, searched by key (issue #97): live_page_assets by its primary
+// key, the page still live at that path by its primary key (so a row left
+// behind, for instance by an isolate still on older code during a deploy,
+// never serves an image of a page taken down), and the asset by its primary
+// key. A test pins the query plan (no SCAN).
+export const LIVE_IMAGE_SQL =
+  "SELECT a.content_type AS content_type, a.bytes AS bytes, l.sha256 AS sha256 FROM live_page_assets l JOIN pages p ON p.path = l.path JOIN assets a ON a.id = l.asset_id WHERE l.asset_id = ? LIMIT 1";
+
 // The image, if a live page uses it (in its HTML or its CSS: both are in the
-// version's assets list), it is still a public raster type, and its bytes are
-// the ones the approver saw (the SHA-256 recorded at publish). One query.
+// version's assets list, so in live_page_assets), it is still a public raster
+// type, and its bytes are the ones the approver saw (the SHA-256 recorded at
+// publish). One query.
 async function liveImage(env: KernelEnv, assetId: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
   const db = await database(env);
   const r = await db
-    .prepare(
-      "SELECT a.content_type AS content_type, a.bytes AS bytes, json_extract(j.value, '$.sha256') AS sha256 FROM pages p JOIN page_versions v ON v.id = p.version_id JOIN json_each(v.assets) j JOIN assets a ON a.id = json_extract(j.value, '$.assetId') WHERE json_extract(j.value, '$.assetId') = ? LIMIT 1",
-    )
+    .prepare(LIVE_IMAGE_SQL)
     .bind(assetId)
     .first<{ content_type: string; bytes: ArrayBuffer | number[]; sha256: string }>();
   if (!r || !PUBLIC_IMAGE_TYPES.includes(r.content_type)) return null;
