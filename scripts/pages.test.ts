@@ -237,6 +237,28 @@ describe("publish is a ticket; approving makes the stored page live; unpublish i
   // Issue #109 (owner, 2026-12-09: "Yes (recommended)."): PAGES.unpublish
   // keeps the kernel's own rule, Owner or Marketer, although any workspace
   // user may run a plugin action.
+  // Issue #119: the role is read now, so a Marketer disabled after the
+  // action started, and one who never set a password, are refused like Staff.
+  test("PAGES.unpublish: a disabled Marketer and a never-activated one are refused and the page stays live", async () => {
+    const a = uniqueName();
+    await install(pagesBundle(a));
+    const path = freshPath();
+    await publishLive(a, { path, title: "One", html: "<p>One</p>" });
+    const gone = await A.addUser(owner, "marketer", "left@example.test");
+    assert.equal((await A.post(`/users/${gone.user.id}/disable`, {}, owner)).status, 200);
+    const invited = await A.post("/users", { email: "never@example.test", name: "never", role: "marketer" }, owner);
+    assert.equal(invited.status, 201, JSON.stringify(invited.body));
+    assert.equal(invited.body.user.active, false);
+    const input = { o: { binding: "PAGES", method: "unpublish", args: [path] } };
+    for (const who of [gone.user.id, invited.body.user.id as string]) {
+      const res = await k.post(`/test/plugins/${a}/actions/call`, { input, actor: { userId: who, role: "marketer" } });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.result.value.ok, false, JSON.stringify(res.body));
+      assert.equal(res.body.result.value.problems[0].code, "role.not-allowed");
+      assert.ok(await live(path), `still live after ${who}`);
+    }
+  });
+
   test("PAGES.unpublish: Staff and a call with no actor are refused and the page stays live; Owner and Marketer take it down, logged with who ran it", async () => {
     const a = uniqueName();
     await install(pagesBundle(a));
@@ -664,6 +686,26 @@ describe("MCP page tools", () => {
     assert.deepEqual((await run("list", [])).result.value.value, []);
     assert.equal(((await k.get("/test/approvals")).body.approvals as { scope: string; title: string }[]).filter((a) => a.scope === "pages.publish" && a.title === `Publish ${path}`).length, 0);
     assert.equal(await live(path), null);
+  });
+
+  test("in a plugin preview, PAGES.unpublish applies the role rule and says what it does not check", async () => {
+    const name = uniqueName();
+    const own = await connect(owner);
+    const pv = await call(own, "preview_plugin", { bundle: pagesBundle(name) });
+    const previewId = pv.value.previewId as string;
+    const input = { o: { binding: "PAGES", method: "unpublish", args: ["/nothing-here"] } };
+    const as = async (actor?: { userId: string; role: string }) => (await k.post(`/test/previews/${previewId}/actions/call`, { input, ...(actor ? { actor } : {}) })).body;
+    for (const who of [{ userId: staff.user.id, role: "staff" }, undefined, { userId: "no-such-user", role: "owner" }]) {
+      const r = await as(who);
+      assert.equal(r.result.value.ok, false, JSON.stringify(r));
+      assert.equal(r.result.value.problems[0].code, "role.not-allowed");
+    }
+    const ok = await as({ userId: marketer.user.id, role: "marketer" });
+    assert.equal(ok.result.ok, true, JSON.stringify(ok));
+    assert.equal(ok.result.value ?? null, null);
+    const last = ok.effects.filter((e: { method: string }) => e.method === "unpublish").pop();
+    assert.match(last.args[0].notChecked, /only the role of the person who ran the action is checked/);
+    await k.post(`/test/previews/${previewId}/expire`, {});
   });
 
   test("get_approval links the page preview", async () => {
