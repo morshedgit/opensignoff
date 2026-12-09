@@ -216,13 +216,14 @@ describe("publish is a ticket; approving makes the stored page live; unpublish i
     assert.equal(await live(p1), null, "gone from the next read");
     assert.equal((await A.post("/pages/unpublish", { path: p1 }, marketer)).status, 404);
 
-    // Another plugin cannot take a's page down.
-    const other = await pages(b, "unpublish", [p2]);
+    // Another plugin cannot take a's page down, even in an Owner's action.
+    const other = await pages(b, "unpublish", [p2], owner);
     assert.equal(other.ok, false);
     assert.match(other.error!, /has no live page/);
     assert.ok(await live(p2));
-    const own = await pages(a, "unpublish", [p2]);
+    const own = await pages(a, "unpublish", [p2], owner);
     assert.equal(own.ok, true, JSON.stringify(own));
+    assert.equal(own.value, undefined, "a take-down answers nothing");
     assert.equal(await live(p2), null);
 
     // Recorded with who did it, in the plugin's log.
@@ -230,7 +231,51 @@ describe("publish is a ticket; approving makes the stored page live; unpublish i
     const lines = log.filter((e) => e.kind === "page.unpublished");
     assert.equal(lines.length, 2, JSON.stringify(log));
     assert.ok(lines.some((e) => JSON.stringify(e.data).includes(marketer.user.id)));
-    assert.ok(lines.some((e) => JSON.stringify(e.data).includes(`plugin:${a}`)));
+    assert.ok(lines.some((e) => e.data.by === `plugin:${a}` && e.data.actor === owner.user.id && e.message.includes(owner.user.id)), JSON.stringify(lines));
+  });
+
+  // Issue #109 (owner, 2026-12-09: "Yes (recommended)."): PAGES.unpublish
+  // keeps the kernel's own rule, Owner or Marketer, although any workspace
+  // user may run a plugin action.
+  test("PAGES.unpublish: Staff and a call with no actor are refused and the page stays live; Owner and Marketer take it down, logged with who ran it", async () => {
+    const a = uniqueName();
+    await install(pagesBundle(a));
+    const p1 = freshPath();
+    const p2 = freshPath();
+    await publishLive(a, { path: p1, title: "One", html: "<p>One</p>" });
+    await publishLive(a, { path: p2, title: "Two", html: "<p>Two</p>" });
+    const refusal = { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down. This action was not run by one.", where: "actor" }] };
+
+    // Staff, through the shell's action route.
+    const byStaff = await pages(a, "unpublish", [p1], staff);
+    assert.equal(byStaff.ok, true, JSON.stringify(byStaff));
+    assert.deepEqual(byStaff.value, refusal);
+    assert.ok(await live(p1), "still live after Staff");
+    // No actor (not run by a signed-in person).
+    const byNobody = await pages(a, "unpublish", [p1]);
+    assert.equal(byNobody.ok, true, JSON.stringify(byNobody));
+    assert.deepEqual(byNobody.value, refusal);
+    assert.ok(await live(p1), "still live after a call with no actor");
+    const logOf = async () => ((await A.get(`/plugins/${a}/log`, owner)).body.log as { kind: string; message: string; data: any }[]).filter((e) => e.kind === "page.unpublished");
+    assert.deepEqual(await logOf(), [], "a refused take-down logs no unpublish");
+
+    // A Marketer and an Owner may.
+    const byMarketer = await pages(a, "unpublish", [p1], marketer);
+    assert.equal(byMarketer.ok, true, JSON.stringify(byMarketer));
+    assert.equal(byMarketer.value, undefined);
+    assert.equal(await live(p1), null);
+    const byOwner = await pages(a, "unpublish", [p2], owner);
+    assert.equal(byOwner.ok, true, JSON.stringify(byOwner));
+    assert.equal(byOwner.value, undefined);
+    assert.equal(await live(p2), null);
+
+    const lines = await logOf();
+    assert.equal(lines.length, 2, JSON.stringify(lines));
+    const forPath = (p: string) => lines.find((e) => e.data.path === p)!;
+    assert.equal(forPath(p1).data.actor, marketer.user.id);
+    assert.equal(forPath(p1).data.by, `plugin:${a}`);
+    assert.match(forPath(p1).message, new RegExp(`run by workspace user ${marketer.user.id}`));
+    assert.equal(forPath(p2).data.actor, owner.user.id);
   });
 
   test("negative: a path another plugin holds is refused, at request and again at approval", async () => {

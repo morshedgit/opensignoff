@@ -174,9 +174,10 @@ export async function livePages(env: KernelEnv, filter: { plugin?: string } = {}
 }
 
 // Takes the live page at `path` down at once. `plugin` limits it to that
-// plugin's own pages (PAGES.unpublish). Returns the page taken down, or null
-// when there was none (for that plugin).
-export async function unpublishPage(env: KernelEnv, path: string, by: { userId: string } | { plugin: string }): Promise<LivePage | null> {
+// plugin's own pages (PAGES.unpublish); `actor` is the workspace user who ran
+// the plugin's action, recorded in the log (issue #109). Returns the page
+// taken down, or null when there was none (for that plugin).
+export async function unpublishPage(env: KernelEnv, path: string, by: { userId: string } | { plugin: string; actor: string }): Promise<LivePage | null> {
   if (typeof path !== "string") return null;
   const page = await livePage(env, path);
   if (!page) return null;
@@ -192,7 +193,8 @@ export async function unpublishPage(env: KernelEnv, path: string, by: { userId: 
   ]);
   if (del.meta.changes === 0) return null;
   try {
-    await pluginLog(env, page.plugin, "page.unpublished", `The page at ${path} was taken down by ${"userId" in by ? `workspace user ${by.userId}` : "the plugin itself"}.`, { path, versionId: page.versionId, by: who });
+    const message = "userId" in by ? `workspace user ${by.userId}` : `the plugin, in an action run by workspace user ${by.actor}`;
+    await pluginLog(env, page.plugin, "page.unpublished", `The page at ${path} was taken down by ${message}.`, { path, versionId: page.versionId, by: who, ...("actor" in by ? { actor: by.actor } : {}) });
   } catch (err) {
     console.error(`could not log the unpublish of ${path}: ${errorMessage(err)}`);
   }

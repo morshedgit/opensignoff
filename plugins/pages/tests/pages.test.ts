@@ -491,4 +491,14 @@ describe("pages: unpublish allowlist", () => {
       assert.ok(!c.calls.includes("unpublish"));
     }
   });
+
+  test("a refusal from the kernel's own check (issue #109) is passed on, not reported as done", async () => {
+    const kernelRefusal = { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down. This action was not run by one.", where: "actor" }] };
+    const c = {
+      actor: { userId: "u", role: "marketer" },
+      sql: { exec: () => ({ toArray: () => [] }) },
+      env: { PAGES: { list: async () => [{ path: "/x", title: "X", publishedAt: "2026-12-09T00:00:00.000Z" }], unpublish: async () => kernelRefusal } },
+    } as any;
+    assert.deepEqual(await pagesPlugin.actions.unpublish({ path: "/x" }, c), kernelRefusal);
+  });
 });

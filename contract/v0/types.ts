@@ -370,8 +370,11 @@ export interface PagesManage {
   check(input: PublishInput): Promise<PageCheck>;
   // Only this plugin's live pages.
   list(): Promise<PublishedPage[]>;
-  // Takes one of this plugin's own pages down at once; no sign-off.
-  unpublish(path: string): Promise<void>;
+  // Takes one of this plugin's own pages down at once; no sign-off. Only when
+  // the action was run by an Owner or a Marketer: otherwise (Staff, or no
+  // person, as in an event handler or a workflow step) it returns the
+  // refusal (`role.not-allowed`) and the page stays live (issue #109).
+  unpublish(path: string): Promise<void | PublishRefused>;
 }
 export interface PagesPublish {
   // Gated: queued for approval with the exact serialized page, published by
