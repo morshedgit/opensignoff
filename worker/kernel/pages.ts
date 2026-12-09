@@ -143,6 +143,23 @@ const fromVersion = (r: VersionRow): LivePage => ({
 
 const LIVE_SQL = "SELECT v.*, pl.manifest AS plugin_manifest FROM pages p JOIN page_versions v ON v.id = p.version_id LEFT JOIN plugins pl ON pl.name = v.plugin";
 
+// Issue #97: the two statements that make the live_page_assets rows for
+// `path` match whatever is live there once the statements before them in the
+// same batch have run: drop the path's rows, then add one per image of the
+// version now live (none if nothing is). Rebuilt from `pages` itself, so a
+// publish the upsert refused (another plugin holds the path) or an unpublish
+// that lost to a newer publish leaves the rows of the page actually live.
+export function liveAssetStatements(db: D1Database, path: string): D1PreparedStatement[] {
+  return [
+    db.prepare("DELETE FROM live_page_assets WHERE path = ?").bind(path),
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO live_page_assets (asset_id, path, sha256) SELECT json_extract(j.value, '$.assetId'), p.path, json_extract(j.value, '$.sha256') FROM pages p JOIN page_versions v ON v.id = p.version_id JOIN json_each(v.assets) j WHERE p.path = ?",
+      )
+      .bind(path),
+  ];
+}
+
 // The live page at a path, or null. What the public router (#77) serves.
 export async function livePage(env: KernelEnv, path: string): Promise<LivePage | null> {
   const db = await database(env);
@@ -171,6 +188,7 @@ export async function unpublishPage(env: KernelEnv, path: string, by: { userId: 
     // Only the version that was live when read: a publish in between wins.
     db.prepare("DELETE FROM pages WHERE path = ? AND version_id = ?").bind(path, page.versionId),
     db.prepare("UPDATE page_versions SET unpublished_at = ?, unpublished_by = ? WHERE id = ? AND unpublished_at IS NULL AND NOT EXISTS (SELECT 1 FROM pages WHERE version_id = ?)").bind(now, who, page.versionId, page.versionId),
+    ...liveAssetStatements(db, path),
   ]);
   if (del.meta.changes === 0) return null;
   try {
@@ -289,6 +307,7 @@ export async function publishFromTicket(env: KernelEnv, plugin: string, approval
     db
       .prepare("INSERT INTO pages (path, plugin, version_id, published_at) VALUES (?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET version_id = excluded.version_id, published_at = excluded.published_at WHERE pages.plugin = excluded.plugin")
       .bind(page.path, plugin, id, now),
+    ...liveAssetStatements(db, page.path),
   ]);
   const live = await livePage(env, page.path);
   if (!live || live.versionId !== id) {

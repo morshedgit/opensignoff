@@ -500,6 +500,62 @@ describe("images", () => {
     await publishLive(name, { path: p3, title: "New", html: "<p>No image now</p>" });
     assertRouter404(await pub(`/_os/a/${old}`), "an image only the replaced version used");
   });
+
+  // Issue #97: the index the image lookup reads.
+  const liveAssets = async (path: string) => (await k.get(`/test/pages/live-assets?path=${encodeURIComponent(path)}`)).body.rows as { asset_id: string; path: string; sha256: string }[];
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  const rowsOf = (path: string, ...pairs: [string, Buffer][]) => pairs.map(([id, b]) => ({ asset_id: id, path, sha256: sha(b) })).sort((x, y) => (x.asset_id < y.asset_id ? -1 : 1));
+
+  test("live_page_assets follows publish, replace and unpublish: one row per image of the version live at each path (#97)", async () => {
+    const name = uniqueName();
+    await install(pagesBundle(name));
+    const inHtml = await upload();
+    const inCss = await upload("image/png", PNG2);
+    const later = await upload();
+    const p1 = freshPath();
+    const p2 = freshPath();
+    assert.deepEqual(await liveAssets(p1), [], "nothing before the publish");
+
+    await publishLive(name, { path: p1, title: "One", html: `<img src="asset:${inHtml}" alt="x"><img src="asset:${inHtml}" alt="again">`, css: `p { background: url(asset:${inCss}) }` });
+    assert.deepEqual(await liveAssets(p1), rowsOf(p1, [inHtml, PNG], [inCss, PNG2]), "publish: the HTML and the CSS image, the repeated one once");
+
+    await publishLive(name, { path: p1, title: "One again", html: `<img src="asset:${later}" alt="x">` });
+    assert.deepEqual(await liveAssets(p1), rowsOf(p1, [later, PNG]), "replace: only the new version's image");
+    assertRouter404(await pub(`/_os/a/${inHtml}`), "an image only the replaced version used");
+
+    await publishLive(name, { path: p2, title: "Two", html: `<img src="asset:${later}" alt="x">` });
+    assert.deepEqual(await liveAssets(p2), rowsOf(p2, [later, PNG]), "a second page with the same image has its own row");
+
+    await unpublish(p1);
+    assert.deepEqual(await liveAssets(p1), [], "unpublish: the path's rows go");
+    assert.deepEqual(await liveAssets(p2), rowsOf(p2, [later, PNG]), "the other page's rows stay");
+    assert.equal((await pub(`/_os/a/${later}`)).status, 200);
+
+    await publishLive(name, { path: p2, title: "Two, no image", html: "<p>No image</p>" });
+    assert.deepEqual(await liveAssets(p2), [], "a replacement with no image leaves no rows");
+    assertRouter404(await pub(`/_os/a/${later}`), "on no live page");
+
+    // The whole table: every row is an image of the version live at its
+    // path, and every image of every live page has its row.
+    const all = (await k.get("/test/pages/live-assets")).body.rows as { asset_id: string; path: string; sha256: string }[];
+    for (const r of all) {
+      const page = await live(r.path);
+      assert.ok(page?.assets.some((a: { assetId: string; sha256: string }) => a.assetId === r.asset_id && a.sha256 === r.sha256), `row ${r.asset_id} at ${r.path} is on the live version`);
+    }
+    for (const path of new Set(all.map((r) => r.path))) {
+      for (const a of (await live(path)).assets) assert.ok(all.some((r) => r.path === path && r.asset_id === a.assetId), `image ${a.assetId} of ${path} has its row`);
+    }
+    assert.deepEqual(await liveAssets(pagePath), rowsOf(pagePath, [pageImage, PNG], [cssImage, PNG2]), "the fixture page's rows");
+  });
+
+  test("an image request is one indexed lookup: SQLite's plan on D1 searches all three tables by key, no SCAN (#97)", async () => {
+    const plan = (await k.get(`/test/pages/image-plan?assetId=${pageImage}`)).body.plan as { detail: string }[];
+    assert.equal(plan.length, 3, JSON.stringify(plan));
+    for (const step of plan) {
+      assert.doesNotMatch(step.detail, /\bSCAN\b/, JSON.stringify(plan));
+      assert.match(step.detail, /^SEARCH \w+ USING (COVERING )?(INDEX \w+|PRIMARY KEY) \((asset_id|path|id)=\?\)$/, JSON.stringify(plan));
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
