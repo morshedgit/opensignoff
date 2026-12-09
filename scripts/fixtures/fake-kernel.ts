@@ -61,6 +61,8 @@ export type FakeKernel = {
   queuePage(payload: Record<string, unknown>): string;
   readonly livePages: { path: string; url: string; plugin: string; title: string; publishedAt: string; approvalId: string; approvedBy: string; forms: string[] }[];
   readonly unpublished: string[];
+  // Draft previews as GET /api/pages/previews returns them (Owner or Marketer).
+  readonly draftPreviews: { id: string; plugin: string; path: string; createdBy: string | null; createdAt: string; expiresAt: string; preview: string }[];
   identity: { name: string; address: string; updatedAt: string; updatedBy: string } | null;
   // Every request the fixture answered, as "GET /api/..." (for tests).
   readonly requests: string[];
@@ -303,6 +305,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
 
   const livePages: FakeKernel["livePages"] = [];
   const unpublished: string[] = [];
+  const draftPreviews: FakeKernel["draftPreviews"] = [];
   const state = { identity: null as FakeKernel["identity"] };
   const requests: string[] = [];
   const pageSummary = (a: ApprovalRecord) =>
@@ -319,6 +322,10 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   async function pagesRoutes(request: Request, path: string): Promise<Response | null> {
     const role = users[0].role;
     if (request.method === "GET" && path === "/api/pages") return json(200, { publicOrigin: "https://example.com", pages: livePages as never });
+    if (request.method === "GET" && path === "/api/pages/previews") {
+      if (role !== "owner" && role !== "marketer") return error(403, "auth.forbidden", "Owners and Marketers only.");
+      return json(200, { previews: draftPreviews as never });
+    }
     if (request.method === "POST" && path === "/api/pages/unpublish") {
       if (role !== "owner" && role !== "marketer") return error(403, "auth.forbidden", "Owners and Marketers only.");
       const body = (await request.json().catch(() => ({}))) as { path?: unknown };
@@ -441,6 +448,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     queuePage,
     livePages,
     unpublished,
+    draftPreviews,
     get identity() {
       return state.identity;
     },

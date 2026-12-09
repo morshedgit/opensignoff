@@ -417,6 +417,23 @@ export async function draftPreview(env: KernelEnv, id: string): Promise<DraftPre
   return r ? { id: r.id, plugin: r.plugin, createdBy: r.created_by, path: r.path, url: r.url, document: r.document, assets: JSON.parse(r.assets), expiresAt: r.expires_at } : null;
 }
 
+// The unexpired draft previews a person may open (the preview route's rule:
+// an Owner sees every one, anyone else only their own), newest first. For the
+// shell's Pages view; the document itself is not read.
+export type DraftPreviewInfo = { id: string; plugin: string; path: string; createdBy: string | null; createdAt: string; expiresAt: string; preview: string };
+
+export async function listDraftPreviews(env: KernelEnv, viewer: { id: string; role: string }): Promise<DraftPreviewInfo[]> {
+  const db = await database(env);
+  const now = new Date().toISOString();
+  const cols = "SELECT id, plugin, path, created_by, created_at, expires_at FROM page_previews WHERE expires_at > ?";
+  const q =
+    viewer.role === "owner"
+      ? db.prepare(`${cols} ORDER BY created_at DESC, id DESC`).bind(now)
+      : db.prepare(`${cols} AND created_by = ? ORDER BY created_at DESC, id DESC`).bind(now, viewer.id);
+  const { results } = await q.all<{ id: string; plugin: string; path: string; created_by: string | null; created_at: string; expires_at: string }>();
+  return results.map((r) => ({ id: r.id, plugin: r.plugin, path: r.path, createdBy: r.created_by, createdAt: r.created_at, expiresAt: r.expires_at, preview: previewBase("p", r.id) }));
+}
+
 // ---------------------------------------------------------------------------
 // Preview documents and their image links
 // ---------------------------------------------------------------------------

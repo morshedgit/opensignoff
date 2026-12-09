@@ -410,4 +410,85 @@ describe("pages: end to end", () => {
     assert.equal((await viaMcp("getDraft", { path: contactPath })).draft.version, 2);
     assert.deepEqual(await viaMcp("unpublish", { path: contactPath }), { ok: false, problems: [{ code: "page.not-live", message: `This plugin has no live page at ${contactPath}.`, where: "path" }] });
   });
+
+  test("roll back: approving an earlier version in the inbox (with the digest of the card shown) serves that version through the site again", async () => {
+    const path = freshPath("rollback");
+    await viaMcp("saveDraft", { path, title: "Hours", html: "<h1>Open Monday to Friday</h1>" });
+    const v1 = await viaMcp("requestPublish", { path });
+    assert.equal(v1.ok, true, JSON.stringify(v1));
+    assert.equal((await t.decide(v1.approvalId, "approve")).status, 200);
+    await viaMcp("saveDraft", { path, title: "Hours", html: "<h1>Open every day</h1>" });
+    const v2 = await viaMcp("requestPublish", { path });
+    assert.equal(v2.version, 2);
+    assert.equal((await t.decide(v2.approvalId, "approve")).status, 200);
+    assert.ok((await (await visit(path)).text()).includes("Open every day"));
+
+    const back = await viaMcp("requestPublish", { path, version: 1 });
+    assert.equal(back.ok, true, JSON.stringify(back));
+    assert.equal(back.version, 1);
+    const card = (await t.A.get(`/approvals/${back.approvalId}`, t.owner)).body.approval;
+    assert.ok(card.payload.live.fragment.includes("Open every day"), "the card compares against version 2, live now");
+    assert.ok(card.payload.document.includes("Open Monday to Friday"));
+    const r = await t.decide(back.approvalId, "approve");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.approval.state, "approved");
+
+    const res = await visit(path);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes("<h1>Open Monday to Friday</h1>"), "version 1 is served again");
+    assert.ok(!html.includes("Open every day"));
+    const listed = await viaMcp("getDraft", { path });
+    assert.equal(listed.draft.version, 2, "the drafts are unchanged: version 2 is still the newest draft");
+    assert.equal(listed.live.title, "Hours");
+
+    // A Marketer may take it down through the plugin (the allowlist).
+    const marketer = await t.A.addUser(t.owner, "marketer", `marketer-${process.pid}@example.test`);
+    assert.deepEqual(await t.act("unpublish", { path }, marketer), { ok: true, path });
+    assert.equal((await visit(path)).status, 404);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// unpublish: who may take a page down (an allowlist, issue #111)
+// ---------------------------------------------------------------------------
+
+describe("pages: unpublish allowlist", () => {
+  // The handler itself, loaded the way Node runs it (its imports are type
+  // only). Imported by URL so the plugin-tests tsconfig does not type-check
+  // the bundle, which resolves the contract through the bundler's alias.
+  let pagesPlugin: any;
+  before(async () => {
+    pagesPlugin = (await import(new URL("../worker.ts", import.meta.url).href)).default;
+  });
+  const refused = { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down.", where: "actor" }] };
+  // A context with no live page; the guard runs before it is read.
+  function ctx(actor?: { userId: string; role: string }) {
+    const calls: string[] = [];
+    return {
+      calls,
+      ctx: {
+        ...(actor ? { actor } : {}),
+        sql: { exec: () => ({ toArray: () => [] }) },
+        env: { PAGES: { list: async () => (calls.push("list"), []), unpublish: async () => void calls.push("unpublish") } },
+      } as any,
+    };
+  }
+
+  test("a call with no actor, Staff or an unknown role is refused before the kernel is asked", async () => {
+    for (const actor of [undefined, { userId: "u", role: "staff" }, { userId: "u", role: "" }, { userId: "u", role: "Owner" }]) {
+      const c = ctx(actor);
+      assert.deepEqual(await pagesPlugin.actions.unpublish({ path: "/x" }, c.ctx), refused, JSON.stringify(actor));
+      assert.deepEqual(c.calls, [], JSON.stringify(actor));
+    }
+  });
+
+  test("an Owner or a Marketer passes the guard (here: no page is live)", async () => {
+    for (const role of ["owner", "marketer"]) {
+      const c = ctx({ userId: "u", role });
+      const r = (await pagesPlugin.actions.unpublish({ path: "/x" }, c.ctx)) as any;
+      assert.equal(r.problems[0].code, "page.not-live", role);
+      assert.ok(!c.calls.includes("unpublish"));
+    }
+  });
 });
