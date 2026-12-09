@@ -31,7 +31,8 @@
 //   4. the Workers Rate Limiting bindings, a coarse front gate (no D1);
 //   5. D1: one read (the page version is live, places the form, and the form
 //      is still declared as rendered), then one batch for the fixed-window
-//      counters, all keys or none;
+//      counters, all keys or none, the deploy-wide daily cap among them
+//      (issue #101);
 //   6. the values against the declaration the page was rendered with, then
 //      the writes: contact (public mode, crm.ts), timeline entry, consent
 //      record, event; then the thank-you.
@@ -364,14 +365,20 @@ async function clientHash(env: Pick<KernelEnv, "VAULT_KEY">, address: string): P
 // Limits and the fixed-window counters
 // ---------------------------------------------------------------------------
 
-// Working assumptions for the owner to change (docs/public.md section 7).
+// Working assumptions for the owner to change (docs/public.md section 7),
+// and the deploy-wide daily cap on accepted posts over every form (owner
+// answer a24, issue #101). Day windows are UTC days (window starts are
+// multiples of the window length from the epoch).
 export const FORM_LIMITS = {
   clientForm: { lim: 5, windowSec: 600 },
   clientAll: { lim: 20, windowSec: 3600 },
   noIp: { lim: 30, windowSec: 3600 },
   formHour: { lim: 300, windowSec: 3600 },
   formDay: { lim: 2000, windowSec: 86400 },
+  deployDay: { lim: 5000, windowSec: 86400 },
 } as const;
+export const DEPLOY_DAY_KEY = "dd:all";
+const DEPLOY_NOTICE_KEY = "notice:deploy-day";
 export type LimitName = keyof typeof FORM_LIMITS;
 
 // Test-only (SPIKE_ROUTES "1"): TEST_FORM_LIMITS, a JSON map of limit name
@@ -394,13 +401,14 @@ const windowOf = (now: number, windowSec: number) => {
 
 // The keys one post counts against. A post with a client IP: its client per
 // form, its client over all forms, the form per hour and per day. A post
-// without: the form's no-IP bucket, the form per hour and per day. Every post
+// without: the form's no-IP bucket, the form per hour and per day. Every
+// post, last, also counts against the deploy-wide daily cap. Every post
 // counts against all its keys or none (countPost), so the no-IP bucket caps
 // what IP-less posts can take of the form's hourly cap.
 export function counterKeys(limits: Record<LimitName, { lim: number; windowSec: number }>, form: string, clientHashHex: string | null, now: number): CounterKey[] {
   const k = (name: LimitName, key: string): CounterKey => ({ key, lim: limits[name].lim, ...windowOf(now, limits[name].windowSec) });
   const client = clientHashHex === null ? [k("noIp", `nf:${form}`)] : [k("clientForm", `cf:${clientHashHex}:${form}`), k("clientAll", `ca:${clientHashHex}`)];
-  return [...client, k("formHour", `fh:${form}`), k("formDay", `fd:${form}`)];
+  return [...client, k("formHour", `fh:${form}`), k("formDay", `fd:${form}`), k("deployDay", DEPLOY_DAY_KEY)];
 }
 
 // The two statements of the counter batch (docs/public.md section 7): every
@@ -680,8 +688,11 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
   return thanks(page.thanks_live ? claims.thanks : "");
 }
 
-// A post refused by the counters: say when to retry, and tell the Owners
-// once per form per day when the form itself hit its hourly or daily cap.
+// A post refused by the counters: say when to retry, tell the Owners once
+// per form per day when the form itself hit its hourly or daily cap, and
+// once per UTC day when the deploy-wide daily cap was reached (issue #101).
+// Each notice is claimed with an INSERT OR IGNORE marker row keyed by the
+// day, so posts refused at the same moment send it once.
 async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], plugin: string, formId: string, now: number): Promise<Response> {
   const rows = await counterRows(db, keys);
   const hit = rows.filter((r) => r.n >= r.lim);
@@ -702,6 +713,24 @@ async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], plugi
       }
     } catch (err) {
       console.error(`form endpoint: could not send the limit notice for ${plugin}/${formId}: ${errorMessage(err)}`);
+    }
+  }
+  if (hit.some((r) => r.key === DEPLOY_DAY_KEY)) {
+    try {
+      const day = Math.floor(now / 86400_000) * 86400_000;
+      const r = await db
+        .prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, ?, 1, 1, ?)")
+        .bind(DEPLOY_NOTICE_KEY, day, day + 86400_000)
+        .run();
+      if (r.meta.changes > 0) {
+        const lim = hit.find((r) => r.key === DEPLOY_DAY_KEY)!.lim;
+        await notifyTeam(env as KernelEnv, "core", {
+          title: "Public forms reached the daily limit",
+          body: `Your public forms together received ${lim.toLocaleString("en-US")} submissions today (UTC), the most this workspace accepts in a day, so every form refuses further submissions until midnight UTC. This can be a flood of automated posts. You get this notice at most once a day.`,
+        });
+      }
+    } catch (err) {
+      console.error(`form endpoint: could not send the daily limit notice: ${errorMessage(err)}`);
     }
   }
   return refuse("form.rate", "", { "retry-after": String(retry) });

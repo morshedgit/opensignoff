@@ -12,6 +12,7 @@ import {
   counterRows,
   countPost,
   declarationHash,
+  DEPLOY_DAY_KEY,
   FORM_LIMITS,
   formLimits,
   gateKeys,
@@ -368,6 +369,53 @@ describe("steps 5 and 6", () => {
     assert.deepEqual(notes.map((n) => n.title), ["The form signup reached its hourly limit"]);
     const res = await send(post({ _os_t: await token(), email: "late@example.com" }, { "cf-connecting-ip": "198.51.100.200" }), e);
     assert.ok(Number(res.headers.get("retry-after")) > 0);
+  });
+
+  test("the deploy-wide daily cap (issue #101): posts past it are refused like a per-form cap and create no contact, the Owners get one notice per UTC day, and the count starts again the next day", async () => {
+    const { e, db } = await seeded();
+    e.SPIKE_ROUTES = "1";
+    e.TEST_FORM_LIMITS = JSON.stringify({ deployDay: 3 });
+    await db.prepare("INSERT INTO users (id, email, name, role, pw_hash, created_at) VALUES ('o1', 'o@example.com', 'Owner', 'owner', 'x', 'now')").run();
+    let ip = 0;
+    const sendAt = async (at: number, email: string) =>
+      handleFormPost(post({ _os_t: await token({ at: at - 5000 }), email }, { "cf-connecting-ip": `198.51.100.${++ip}` }), e, PLUGIN, "signup", ORIGIN, { now: () => at });
+    const notices = async () => (await db.prepare("SELECT title FROM notifications WHERE user_id = 'o1' ORDER BY rowid").all<{ title: string }>()).results.map((n) => n.title);
+    const row = async (key: string, at: number) => (await db.prepare("SELECT n FROM form_counters WHERE key = ? AND window_start = ?").bind(key, Math.floor(at / 86400_000) * 86400_000).first<{ n: number }>())?.n;
+
+    const day1: number[] = [];
+    for (let i = 0; i < 6; i++) day1.push((await sendAt(NOW + i, `d1-${i}@example.com`)).status);
+    assert.deepEqual(day1, [200, 200, 200, 429, 429, 429]);
+    const refused = await sendAt(NOW + 10, "d1-late@example.com");
+    await assertRefused(refused, "form.rate");
+    const endOfDay = (Math.floor(NOW / 86400_000) + 1) * 86400_000;
+    assert.equal(Number(refused.headers.get("retry-after")), Math.ceil((endOfDay - NOW - 10) / 1000), "retry at midnight UTC");
+    assert.deepEqual((await contacts(db)).map((c) => c.email).sort(), ["d1-0@example.com", "d1-1@example.com", "d1-2@example.com"]);
+    assert.equal(await row(DEPLOY_DAY_KEY, NOW), 3);
+    assert.equal(await row(`fd:${PLUGIN}/signup`, NOW), 3, "refused posts moved no per-form counter");
+    assert.deepEqual(await notices(), ["Public forms reached the daily limit"], "one notice for several refused posts");
+
+    // The next UTC day: a new window, so posts are accepted again; the cap
+    // reached again sends that day's one notice.
+    const next = NOW + 86400_000;
+    const day2: number[] = [];
+    for (let i = 0; i < 5; i++) day2.push((await sendAt(next + i, `d2-${i}@example.com`)).status);
+    assert.deepEqual(day2, [200, 200, 200, 429, 429]);
+    assert.equal(await row(DEPLOY_DAY_KEY, next), 3);
+    assert.equal((await contacts(db)).length, 6);
+    assert.deepEqual(await notices(), ["Public forms reached the daily limit", "Public forms reached the daily limit"]);
+  });
+
+  test("the deploy-wide cap is 5,000 a day and only test mode can lower it", () => {
+    assert.equal(FORM_LIMITS.deployDay.lim, 5000);
+    assert.equal(FORM_LIMITS.deployDay.windowSec, 86400);
+    assert.equal(formLimits({ TEST_FORM_LIMITS: JSON.stringify({ deployDay: 1 }) }).deployDay.lim, 5000);
+    assert.equal(formLimits({ SPIKE_ROUTES: "1", TEST_FORM_LIMITS: JSON.stringify({ deployDay: 1 }) }).deployDay.lim, 1);
+    // One key shared by every form and client, last in the list.
+    const a = counterKeys(formLimits({}), "p/f", "abc", NOW);
+    const b = counterKeys(formLimits({}), "q/g", null, NOW);
+    assert.deepEqual(a.at(-1), b.at(-1));
+    assert.equal(a.at(-1)!.key, DEPLOY_DAY_KEY);
+    assert.equal(a.at(-1)!.windowStart, Date.UTC(2026, 11, 4));
   });
 
   test("a client over its own limit does not move the form's counters", async () => {
