@@ -7,7 +7,7 @@ npx github:morshedgit/opensignoff#v0.2.0 add   # in the site's repo, once; asks 
 git commit -am "Add opensignoff" && git push
 ```
 
-This is a design. Built so far: E3, the host dispatcher (`worker/embed.ts`, `worker/kernel/host-dispatch.ts`, issue #130). Building is split into issues (section 13), and none starts before the v0.1 demos pass on the current deploy (issue #125, "Not before the v0.1 demos"). The owner's questions are in section 12.
+This is a design. Building is split into issues (section 13); issue #125 put them after the v0.1 demos pass on the current deploy ("Not before the v0.1 demos"). Built so far: E3, the host dispatcher (`worker/embed.ts` and `worker/kernel/host-dispatch.ts`, issue #130), which standalone mode does not use. The owner's questions are in section 12.
 
 Example names used throughout: the business site is `example.com`, the admin app is `app.example.com`, the #124 instance name is `example`. No real domain or Worker name is ever committed to this repo.
 
@@ -209,7 +209,7 @@ Not `.dev.vars` for the hosts: when a Worker declares `secrets.required`, Wrangl
 | | `/` and `/_os/app/*` | The shell's files, through `env.ASSETS`, with the shell's security headers set in code. `GET` and `HEAD` only; any other method is `405`. A path with anything but letters, digits, `_`, `.`, `-` and `/` (a `%`-escape, for instance) is `404` and never reaches `ASSETS`. |
 | | anything else | `404`, plain text. Never a site page, never a public page. |
 | public host (from `OS_PUBLIC_ORIGIN`) | `/_os/a/*`, `/_os/f/*` | The public router (today's `servePublic`), with `Cookie` and `Authorization` deleted first |
-| | other `/_os/*`, including `/_os/app/*`, in any spelling (`/_OS/`, `/%5Fos/`) | `404`. Never handed to the site, whose assets layer could serve the shell's files. |
+| | other `/_os/*`, including `/_os/app/*`, in any spelling (`/_OS/`, `/%5Fos/`, `//_os/`) | `404`. Never handed to the site, whose assets layer could serve the shell's files. |
 | | anything else | The site: `handle(request, env, ctx)`. When its answer is `404` for a `GET` or `HEAD` and the path is a valid page path, the public router is asked; if it also answers `404`, or fails (`5xx` or an error), the site's own `404` goes back: a kernel error never replaces a site answer (R5). |
 | any other host (workers.dev, a preview URL, `www.example.com` until listed) | any | The site only. `/api` and `/mcp` never reach the kernel (they are the site's, usually its `404`); `/_os/*` in any spelling is `404` without calling the site. |
 
@@ -227,7 +227,7 @@ Shell on the app host: the shell is built with Astro `base: "/_os/app/"`, so its
 
 - `PUBLIC_ORIGIN` becomes `OS_PUBLIC_ORIGIN`, set in the site's `wrangler.jsonc`. It plays the same role: the origin in every page CSP and every page URL, fail closed when unset or not `https:`. The kernel still never reads the public origin from `Host`.
 - The service binding and `snippets/site-forward.ts` are not needed: the site's own handler is a function call.
-- The `PublicSite` entrypoint's guard (a separate code path that has no `/api`) is replaced by two separate Hono apps chosen by host before any path is read. The public app is today's `servePublic` unchanged, mounted at `/_os/a/*` and `/_os/f/*` only (the site's paths never enter it, so a site error stays the site's). The admin app is the kernel API, `/mcp` and the shell, built afresh: not today's default app, which also carries the test-gated `/test` and `/spike` routes and an error handler that answers with the error's text. A route-table test per host (like `PUBLIC_ROUTES` and `API_ROUTES` today) sends every method to every path on each of the three host kinds and checks the table above, including `/api/me` and `/mcp` as never the kernel's on the public host (they are the site's paths there, so its own answer, usually `404`) and `/` as the shell only on the app host.
+- The `PublicSite` entrypoint's guard (a separate code path that has no `/api`) is replaced by two separate Hono apps chosen by host before any path is read. The public app is today's `servePublic` unchanged, mounted at `/_os/a/*` and `/_os/f/*` only (the site's paths never enter it, so a site error stays the site's). The admin app is the kernel API, `/mcp` and the shell, built afresh: not today's default app, which also carries the test-gated `/test` and `/spike` routes and an error handler that answers with the error's text. A route-table test per host (like `PUBLIC_ROUTES` and `API_ROUTES` today) sends every method to every path on each of the three host kinds and checks the table above, including `/api/me` and `/mcp` as `404` on the public host when the site has no such path (they are the site's paths there and never reach the kernel, so a site that serves its own `/api` keeps it) and `/` as the shell only on the app host.
 
 ### 5.3 Why the admin app needs its own hostname
 

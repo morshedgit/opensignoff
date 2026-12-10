@@ -12,7 +12,7 @@ import { api, type Session } from "./kit.ts";
 
 const APP = "https://app.example.com";
 const PUBLIC = "https://example.com";
-const OTHER = "https://example.workers.dev";
+const OTHER = "https://preview.example.org";
 const UUID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 let k: Started;
@@ -108,8 +108,9 @@ describe("embedded dispatcher with the real kernel", () => {
     assert.equal(shell.status, 404);
     assert.deepEqual([shell.site, shell.assets], [[], []]);
     const form = await send(`${PUBLIC}/_os/f/nobody-plugin/signup`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "a=b" });
-    // The form endpoint's own refusal (no such form), not the site.
-    assert.ok(form.status >= 400 && form.status < 500, String(form.status));
+    // The form endpoint's own refusal (no such form): only the real form
+    // handler answers 400 here; the dispatcher and the site never do.
+    assert.equal(form.status, 400, form.body);
     assert.notEqual(form.body, "site page");
     assert.deepEqual(form.site, []);
   });

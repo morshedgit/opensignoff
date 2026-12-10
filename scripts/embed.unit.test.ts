@@ -22,7 +22,7 @@ const UUID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const APP = "app.example.com";
 const PUBLIC = "example.com";
 const ALIAS = "www.example.com";
-const OTHERS = ["example.workers.dev", "preview.example.com", "app.example.com.example.net", "example.com.example.net"];
+const OTHERS = ["preview.example.org", "preview.example.com", "app.example.com.example.net", "example.com.example.net"];
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const PATHS = [
   "/",
@@ -47,6 +47,9 @@ const PATHS = [
   "/_OS/app/index.html",
   "/%5Fos/app/index.html",
   "/%5fOS/a/x",
+  "//_os/app/index.html",
+  `//_os/a/${UUID}`,
+  "/_os//app/index.html",
   "/about",
   "/about/",
   "/holidays",
@@ -123,7 +126,7 @@ const COOKIES = { cookie: "__Host-os_session=s1; site=1", authorization: "Bearer
 // site first, then the public router only after a site 404 (tested below).
 function expected(kind: "app" | "public" | "other", method: string, path: string): string {
   const raw = path;
-  const folded = decodeURIComponent(path).toLowerCase();
+  const folded = decodeURIComponent(path).toLowerCase().replace(/\/+/g, "/");
   const reserved = folded === "/_os" || folded.startsWith("/_os/");
   if (kind === "app") {
     if (raw === "/api" || raw.startsWith("/api/")) return "api";
@@ -200,6 +203,23 @@ describe("the route table: every method on every path on each host kind", () => 
         assert.deepEqual(r.calls.map((c) => c.who), ["site"], `${host}${path}`);
       }
       assert.deepEqual((await s.send(host, "GET", "/")).calls.map((c) => c.who), ["site"]);
+    }
+    // With a site that answers 404 there: the site's own 404, and the kernel
+    // API and MCP server are never called, with a session cookie and a token.
+    // (/api/me is a valid page path, so GET and HEAD also ask the public
+    // router, which has no page there.)
+    const s404 = setup({ siteStatus: 404, publicStatus: 404 });
+    for (const host of [PUBLIC, ALIAS, ...OTHERS]) {
+      for (const method of METHODS) {
+        for (const path of ["/api/me", "/mcp"]) {
+          const r = await s404.send(host, method, path, COOKIES);
+          const where = `${method} ${host}${path}`;
+          assert.equal(r.res.status, 404, where);
+          if (method !== "HEAD") assert.equal(r.text, "site answered\n", where);
+          assert.ok(!r.calls.some((c) => c.who === "api" || c.who === "mcp"), where);
+          assert.equal(r.calls[0].who, "site", where);
+        }
+      }
     }
     assert.deepEqual((await s.send(APP, "GET", "/")).calls.map((c) => c.who), ["assets"]);
     assert.equal((await s.send(APP, "GET", "/about")).res.status, 404);

@@ -152,7 +152,8 @@ export function hostKind(url: URL, hosts: Hosts): HostKind {
 // ---------------------------------------------------------------------------
 
 // Under the kernel's reserved prefix, in any spelling a site or the assets
-// layer might decode or fold (case, %-escapes): never handed to the site.
+// layer might decode or fold (case, %-escapes, repeated slashes): never
+// handed to the site.
 export function isReserved(pathname: string): boolean {
   let p = pathname;
   try {
@@ -160,7 +161,7 @@ export function isReserved(pathname: string): boolean {
   } catch {
     // Keep the raw path; it is checked as written.
   }
-  p = p.toLowerCase();
+  p = p.toLowerCase().replace(/\/+/g, "/");
   return p === "/_os" || p.startsWith("/_os/");
 }
 
