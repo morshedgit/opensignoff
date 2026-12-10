@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fill, KERNEL_CRON } from "./merge.js";
 
 const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+const SYNC = "Run the sync command of the installed opensignoff version (npx github:morshedgit/opensignoff#v<version> sync).";
 const isLocal = (host) => host === "localhost" || host.endsWith(".localhost");
 
 // Every key and string value, with its path, for the test-only name scan.
@@ -64,12 +65,12 @@ export function checkOutput(o) {
   }
   if (config.keep_vars === true) problems.push("keep_vars is true: a var set in the dashboard would survive every deploy. Remove it.");
   if (Array.isArray(config.secrets?.required)) {
-    for (const s of required.secrets.required) if (!config.secrets.required.includes(s)) problems.push(`secrets.required lacks ${s}. Run npx opensignoff sync.`);
+    for (const s of required.secrets.required) if (!config.secrets.required.includes(s)) problems.push(`secrets.required lacks ${s}. ${SYNC}`);
   }
 
   // Everything config/required.json lists, with the right names.
   const instance = siteInstance(config, required);
-  const sync = "Run the sync command of the installed opensignoff version (npx github:morshedgit/opensignoff#v<version> sync).";
+  const sync = SYNC;
   if (!instance) problems.push(`No ${required.d1_databases[0].binding} database named "<instance>-db". ${sync}`);
   const has = (list, pred) => (list ?? []).some(pred);
   for (const l of required.worker_loaders) if (!has(config.worker_loaders, (x) => x.binding === l.binding)) problems.push(`worker_loaders lacks ${l.binding}. ${sync}`);

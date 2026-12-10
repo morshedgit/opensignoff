@@ -70,7 +70,12 @@ export default function opensignoff() {
               // After the Cloudflare plugin's pre-middleware: a browser request
               // reaches the Worker first; only env.ASSETS.fetch gets here.
               server.middlewares.use((req, res, next) => {
-                const path = decodeURIComponent((req.url ?? "").split("?")[0]);
+                let path;
+                try {
+                  path = decodeURIComponent((req.url ?? "").split("?")[0]);
+                } catch {
+                  return next();
+                }
                 if (!path.startsWith("/_os/app/")) return next();
                 const rel = normalize(path.slice("/_os/app/".length) || "index.html");
                 const file = join(PACKAGE_DIR, "shell", rel);

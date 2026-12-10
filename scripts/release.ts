@@ -253,6 +253,26 @@ function copyText(from: string, to: string): void {
   writeFileSync(to, readFileSync(from, "utf8").replace(/\r\n/g, "\n"));
 }
 
+// The output folder is emptied first, so it must not be the repo, a folder
+// above it, or a folder holding anything but an earlier package build.
+export function outProblem(out: string): string | null {
+  const o = resolve(out);
+  const r = resolve(ROOT);
+  if (o === r || (r + sep).startsWith(o.endsWith(sep) ? o : o + sep)) return `--out ${out} is this repository or a folder above it; release empties the output folder.`;
+  let names: string[];
+  try {
+    names = readdirSync(o);
+  } catch {
+    return null;
+  }
+  if (!names.length) return null;
+  try {
+    const pkg = JSON.parse(readFileSync(join(o, "package.json"), "utf8"));
+    if (pkg.name === "opensignoff" && pkg.bin?.opensignoff === "bin/opensignoff.js" && !names.includes(".git")) return null;
+  } catch {}
+  return `--out ${out} is a folder that holds other files; release empties the output folder, so it takes only an empty folder or an earlier package build.`;
+}
+
 // Builds the package into `out`, which is emptied first.
 
 export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT), opts: { shell?: boolean } = {}): Promise<BuildResult> {
@@ -260,6 +280,8 @@ export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT), opts: 
   const digest = contractDigest();
   if (committedDigest() !== digest) throw new Error("contract/digest.ts is out of date with contract/v0. Run npm run build, commit, then release.");
   const root = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  const why = outProblem(out);
+  if (why) throw new Error(why);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 

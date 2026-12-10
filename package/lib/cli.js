@@ -5,8 +5,8 @@
 //   io = { cwd, env, isTTY, out(text), ask(question) -> Promise<string>,
 //          run(cmd, args, { input, capture }) -> { status, stdout, stderr },
 //          random(bytes) -> Buffer }
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkOutput, readOutputConfig, siteInstance } from "./checks.js";
 import { appendEntries, applyInsertions, lineEnding, parseJsonc, parseTree } from "./jsonc.js";
@@ -96,27 +96,72 @@ function findAstroConfig(cwd) {
   return null;
 }
 
-// Section 4.2: one import and one integration, inserted.
+// The lines add asks a person to add by hand when it cannot edit the file.
+export const ASTRO_LINES = ['import opensignoff from "opensignoff/astro";', "integrations: [opensignoff()],"];
+
+// The text with comments blanked out (strings kept), same length, so offsets
+// found in it are offsets in the text.
+export function codeOnly(text) {
+  let out = "";
+  for (let i = 0; i < text.length; ) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "/") {
+      const e = text.indexOf("\n", i);
+      const end = e < 0 ? text.length : e;
+      out += " ".repeat(end - i);
+      i = end;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const e = text.indexOf("*/", i + 2);
+      const end = e < 0 ? text.length : e + 2;
+      out += text.slice(i, end).replace(/[^\n]/g, " ");
+      i = end;
+    } else if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c) j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+// Section 4.2: one import and one integration, inserted. Only when the file
+// is plain enough to edit safely: the last import must end on its own line,
+// and there must be exactly one `integrations: [` outside comments and none
+// inside them (or none at all and a `defineConfig({`). Otherwise
+// { manual: true } and the file is not touched.
 export function editAstroConfig(text) {
   if (text.includes("opensignoff/astro")) return { text, manual: false };
   const nl = lineEnding(text);
-  const imports = [...text.matchAll(/^import[^\n]*$/gm)];
-  const importAt = imports.length ? imports[imports.length - 1].index + imports[imports.length - 1][0].replace(/\r$/, "").length : 0;
-  const importText = imports.length ? `${nl}import opensignoff from "opensignoff/astro";` : `import opensignoff from "opensignoff/astro";${nl}`;
-  const list = /\bintegrations\s*:\s*\[/.exec(text);
-  let ins;
-  if (list) {
-    const at = list.index + list[0].length;
-    ins = { at, text: /^\s*\]/.test(text.slice(at)) ? "opensignoff()" : "opensignoff(), " };
-  } else {
-    const def = /defineConfig\(\s*\{/.exec(text);
-    if (!def) return { text, manual: true };
-    ins = { at: def.index + def[0].length, text: `${nl}  integrations: [opensignoff()],` };
+  const code = codeOnly(text);
+  const manual = { text, manual: true };
+  const starts = [...code.matchAll(/^import\b[^\n]*$/gm)];
+  let importAt = 0;
+  if (starts.length) {
+    const last = starts[starts.length - 1];
+    const line = last[0].replace(/\r$/, "");
+    if (!/^import\s*(?:["'][^"']+["']|[^"'{}]*\bfrom\s*["'][^"']+["']|\{[^}]*\}\s*from\s*["'][^"']+["']|[\w$]+\s*,\s*\{[^}]*\}\s*from\s*["'][^"']+["'])\s*;?\s*$/.test(line)) return manual;
+    importAt = last.index + line.length;
   }
-  const edits = [{ at: importAt, text: importText }, ins].sort((a, b) => b.at - a.at);
-  let out = text;
-  for (const e of edits) out = out.slice(0, e.at) + e.text + out.slice(e.at);
-  return { text: out, manual: false };
+  const importText = starts.length ? `${nl}${ASTRO_LINES[0]}` : `${ASTRO_LINES[0]}${nl}`;
+  const inCode = [...code.matchAll(/\bintegrations\s*:/g)];
+  const inText = [...text.matchAll(/\bintegrations\s*:/g)];
+  if (inCode.length !== inText.length || inCode.length > 1) return manual;
+  let ins;
+  if (inCode.length === 1) {
+    const list = /^integrations\s*:\s*\[/.exec(code.slice(inCode[0].index));
+    if (!list) return manual;
+    const at = inCode[0].index + list[0].length;
+    ins = { at, text: /^\s*\]/.test(code.slice(at)) ? "opensignoff()" : "opensignoff(), " };
+  } else {
+    const defs = [...code.matchAll(/defineConfig\(\s*\{/g)];
+    if (defs.length !== 1) return manual;
+    ins = { at: defs[0].index + defs[0][0].length, text: `${nl}  integrations: [opensignoff()],` };
+  }
+  return { text: applyInsertions(text, [{ at: importAt, text: importText }, ins]), manual: false };
 }
 
 // package.json: "opensignoff": "file:./opensignoff" in dependencies.
@@ -153,9 +198,11 @@ function siteDomain(cfg) {
   return null;
 }
 
+// Node one-liners, so they work the same in bash, Git Bash, PowerShell and
+// cmd: each value goes to wrangler's stdin with no trailing newline.
 const secretCommands = (names) => [
-  `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))" | npx wrangler secret put ${names[0]}`,
-  `T=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('base64url'))"); echo "${names[1]}: $T"; printf %s "$T" | npx wrangler secret put ${names[1]}; unset T`,
+  `node -e "require('child_process').execSync('npx wrangler secret put ${names[0]}', { input: require('crypto').randomBytes(32).toString('base64'), stdio: ['pipe', 'inherit', 'inherit'] })"`,
+  `node -e "const t = require('crypto').randomBytes(24).toString('base64url'); console.log('${names[1]}: ' + t); require('child_process').execSync('npx wrangler secret put ${names[1]}', { input: t, stdio: ['pipe', 'inherit', 'inherit'] })"`,
 ];
 
 async function confirm(io, flags, question) {
@@ -164,17 +211,32 @@ async function confirm(io, flags, question) {
   return /^y(es)?$/i.test((await io.ask(`${question} (y/n) `)).trim());
 }
 
+// The installed adapter must be the major the spikes tested.
+function adapterProblem(cwd) {
+  const adapterPkg = join(cwd, "node_modules", "@astrojs", "cloudflare", "package.json");
+  if (!existsSync(adapterPkg)) return "@astrojs/cloudflare is not installed here. Run npm install first.";
+  const v = readJson(adapterPkg).version;
+  if (Number(String(v).split(".")[0]) !== ADAPTER_MAJOR) return `@astrojs/cloudflare ${v} is installed; opensignoff supports ${ADAPTER_MAJOR}.x, whose custom Worker entry it was tested with (14.4.11). Install a ${ADAPTER_MAJOR}.x version, or wait for an opensignoff release that supports ${v}.`;
+  return null;
+}
+
+// One clear diff to review: a git repository with nothing uncommitted.
+function gitProblem(io) {
+  const git = io.run("git", ["status", "--porcelain"], { capture: true });
+  if (git.status !== 0) return "This folder is not a git repository (or git is not installed). opensignoff wants one clear diff to review: run git init and commit first.";
+  if (git.stdout.trim()) return "git shows uncommitted changes. Commit or stash them first, so opensignoff's changes are one clear diff.";
+  return null;
+}
+
 // Section 4.1: the refusals before anything is asked or written.
 export function preconditions(cwd, io) {
   const problems = [];
   const astro = findAstroConfig(cwd);
   if (!astro) problems.push("No astro.config.* here. add sets up opensignoff inside an Astro site; run it in the site's folder.");
   else if (!astro.text.includes("@astrojs/cloudflare")) problems.push(`${astro.name} does not use the @astrojs/cloudflare adapter. opensignoff runs inside the site's Cloudflare Worker, which the adapter builds.`);
-  const adapterPkg = join(cwd, "node_modules", "@astrojs", "cloudflare", "package.json");
-  if (astro && !existsSync(adapterPkg)) problems.push("@astrojs/cloudflare is not installed here. Run npm install first, then add.");
-  else if (astro) {
-    const v = readJson(adapterPkg).version;
-    if (Number(String(v).split(".")[0]) !== ADAPTER_MAJOR) problems.push(`@astrojs/cloudflare ${v} is installed; opensignoff supports ${ADAPTER_MAJOR}.x, whose custom Worker entry it was tested with (14.4.11). Install a ${ADAPTER_MAJOR}.x version, or wait for an opensignoff release that supports ${v}.`);
+  if (astro) {
+    const p = adapterProblem(cwd);
+    if (p) problems.push(p);
   }
   const found = findConfig(cwd);
   if (found.problem) problems.push(found.problem);
@@ -197,9 +259,8 @@ export function preconditions(cwd, io) {
   const pkgPath = join(cwd, "package.json");
   if (!existsSync(pkgPath)) problems.push("No package.json here.");
   else if (/"opensignoff"\s*:/.test(readFileSync(pkgPath, "utf8"))) problems.push("package.json already names opensignoff. To update it, run sync.");
-  const git = io.run("git", ["status", "--porcelain"], { capture: true });
-  if (git.status !== 0) problems.push("This folder is not a git repository (or git is not installed). add wants one clear diff to review: run git init and commit first.");
-  else if (git.stdout.trim()) problems.push("git shows uncommitted changes. Commit or stash them first, so add's changes are one clear diff.");
+  const g = gitProblem(io);
+  if (g) problems.push(g);
   return { problems, config: cfg, text, configFile: found, astro };
 }
 
@@ -246,7 +307,7 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   out(`opensignoff ${version} will make these changes in ${io.cwd}:\n`);
   out(`  ${pre.configFile.name}:\n${merged.changes.map((c) => `    + ${c}`).join("\n")}\n`);
   if (adapterDefaultMain(cfg.main)) out(`  ${ENTRY}: new, the Worker entry (docs/embed.md section 4.4)\n`);
-  out(astroEdit.manual ? `  ${pre.astro.name}: could not be edited; add the import and integrations: [opensignoff()] by hand\n` : `  ${pre.astro.name}: import opensignoff from "opensignoff/astro" and opensignoff() in integrations\n`);
+  out(astroEdit.manual ? `  ${pre.astro.name}: not edited (add could not do it safely); add these two lines by hand:\n    ${ASTRO_LINES.join("\n    ")}\n` : `  ${pre.astro.name}: import opensignoff from "opensignoff/astro" and opensignoff() in integrations\n`);
   out(`  ${FOLDER}/: this package, ${version}\n  package.json: "opensignoff": "file:./${FOLDER}"\n  .gitignore: ${GITIGNORE.join(", ")}\n  opensignoff.local.json: the local hosts for astro dev and preview\n`);
   for (const w of [...merged.warnings, "The site's server code (endpoints, middleware, their dependencies) shares opensignoff's env: it can read OS_VAULT_KEY and query OS_DB. Use embedded mode only for site code you trust as much as opensignoff (docs/embed.md R1)."]) out(`Warning: ${w}\n`);
   if (!Array.isArray(cfg.secrets?.required) && !flags["declare-secrets"]) out("Note: the site does not declare secrets.required, so add does not add it (declaring it would drop the site's other .dev.vars keys in development). Pass --declare-secrets to declare it with the site's own keys.\n");
@@ -255,25 +316,40 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
     return 1;
   }
 
-  // Writes, in order; a failure stops here.
-  writeFileSync(pre.configFile.path, merged.text);
-  if (adapterDefaultMain(cfg.main)) {
-    mkdirSync(join(io.cwd, "src"), { recursive: true });
-    writeFileSync(join(io.cwd, ENTRY), WORKER_ENTRY);
-  }
-  if (!astroEdit.manual) writeFileSync(pre.astro.path, astroEdit.text);
-  copyPackage(pkgDir, join(io.cwd, FOLDER));
-  writeFileSync(join(io.cwd, "package.json"), editPackageJson(readFileSync(join(io.cwd, "package.json"), "utf8")));
-  appendLines(join(io.cwd, ".gitignore"), GITIGNORE);
-  if (!existsSync(join(io.cwd, "opensignoff.local.json"))) writeFileSync(join(io.cwd, "opensignoff.local.json"), JSON.stringify(LOCAL_CONFIG, null, 2) + "\n");
+  // Writes, in order. A failure stops there and says what was written and
+  // how to undo it with git.
   const agent = Boolean(io.env.CLAUDECODE);
-  if (!agent) {
-    // Local secrets for astro dev only; neither is printed.
-    const have = devVarsKeys(io.cwd);
-    const lines = [];
-    if (!have.includes("OS_VAULT_KEY")) lines.push(`OS_VAULT_KEY=${io.random(32).toString("base64")}`);
-    if (!have.includes("OS_SETUP_TOKEN")) lines.push(`OS_SETUP_TOKEN=${io.random(24).toString("base64url")}`);
-    if (lines.length) appendLines(join(io.cwd, ".dev.vars"), lines);
+  const changed = [];
+  const created = [];
+  const written = [];
+  let current = null;
+  const step = (rel, write) => {
+    current = rel;
+    (existsSync(join(io.cwd, rel)) ? changed : created).push(rel);
+    write(join(io.cwd, rel));
+    written.push(rel);
+  };
+  try {
+    step(pre.configFile.name, (p) => writeFileSync(p, merged.text));
+    if (adapterDefaultMain(cfg.main)) step("src/worker.ts", (p) => (mkdirSync(join(io.cwd, "src"), { recursive: true }), writeFileSync(p, WORKER_ENTRY)));
+    if (!astroEdit.manual) step(pre.astro.name, (p) => writeFileSync(p, astroEdit.text));
+    step(FOLDER, (p) => copyPackage(pkgDir, p));
+    step("package.json", (p) => writeFileSync(p, editPackageJson(readFileSync(p, "utf8"))));
+    step(".gitignore", (p) => appendLines(p, GITIGNORE));
+    if (!existsSync(join(io.cwd, "opensignoff.local.json"))) step("opensignoff.local.json", (p) => writeFileSync(p, JSON.stringify(LOCAL_CONFIG, null, 2) + "\n"));
+    if (!agent) {
+      // Local secrets for astro dev only; neither is printed.
+      const have = devVarsKeys(io.cwd);
+      const lines = [];
+      if (!have.includes("OS_VAULT_KEY")) lines.push(`OS_VAULT_KEY=${io.random(32).toString("base64")}`);
+      if (!have.includes("OS_SETUP_TOKEN")) lines.push(`OS_SETUP_TOKEN=${io.random(24).toString("base64url")}`);
+      if (lines.length) step(".dev.vars", (p) => appendLines(p, lines));
+    }
+  } catch (err) {
+    const failed = current;
+    const done = written;
+    const undo = [changed.length ? `git checkout -- ${changed.join(" ")}` : null, created.length ? `git clean -fdx -- ${created.join(" ")}` : null].filter(Boolean).join(" && ");
+    return fail(out, [`add stopped while writing ${failed}: ${err && err.message ? err.message : String(err)}. Written before it: ${done.join(", ") || "nothing"}. To undo everything add wrote: ${undo}`]);
   }
   out("Done: the files above are written.\n");
 
@@ -308,9 +384,17 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   return 0;
 }
 
+// Copies the package to `to` through a sibling folder, so a failed copy
+// leaves the old folder in place; the old one is removed only after the new
+// one is complete.
 function copyPackage(from, to) {
-  rmSync(to, { recursive: true, force: true });
-  cpSync(from, to, { recursive: true, filter: (src) => !/[\\/]node_modules([\\/]|$)/.test(src.slice(from.length)) });
+  const fresh = `${to}.new-${process.pid}`;
+  const old = `${to}.old-${process.pid}`;
+  rmSync(fresh, { recursive: true, force: true });
+  cpSync(from, fresh, { recursive: true, filter: (src) => !/[\\/]node_modules([\\/]|$)/.test(src.slice(from.length)) });
+  if (existsSync(to)) renameSync(to, old);
+  renameSync(fresh, to);
+  rmSync(old, { recursive: true, force: true });
 }
 
 export async function runSync(flags, io, pkgDir = PACKAGE_DIR) {
@@ -319,6 +403,14 @@ export async function runSync(flags, io, pkgDir = PACKAGE_DIR) {
   const version = readJson(join(pkgDir, "package.json")).version;
   const folder = join(io.cwd, FOLDER);
   if (!existsSync(join(folder, "package.json"))) return fail(out, [`No ${FOLDER}/ here. Run add first.`]);
+  // Run as `npx opensignoff sync` after npm install, this code is the site's
+  // own opensignoff/ (through the file: link): it would replace itself.
+  const real = (p) => realpathSync(p);
+  if (real(pkgDir) === real(folder) || real(pkgDir).startsWith(real(folder) + sep)) {
+    return fail(out, [`This is the opensignoff already installed in ${FOLDER}/, so it cannot replace that folder. Run the version you want from GitHub: npx github:morshedgit/opensignoff#v<version> sync`]);
+  }
+  const again = [adapterProblem(io.cwd), gitProblem(io)].filter(Boolean);
+  if (again.length) return fail(out, again);
   const found = findConfig(io.cwd);
   if (found.problem) return fail(out, [found.problem]);
   const text = readFileSync(found.path, "utf8");

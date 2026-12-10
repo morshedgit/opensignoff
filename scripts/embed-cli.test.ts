@@ -14,24 +14,25 @@
 // diff before committing.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
-import { afterBuild, localModulePlugin, VIRTUAL_LOCAL } from "../package/astro/index.js";
+import opensignoff, { afterBuild, localModulePlugin, VIRTUAL_LOCAL } from "../package/astro/index.js";
 import { checkOutput, headersRulesForShell, shadowedClasses } from "../package/lib/checks.js";
 import { editAstroConfig, parseArgs, runAdd, runCheck, runSync, WORKER_ENTRY } from "../package/lib/cli.js";
 import { parseJsonc } from "../package/lib/jsonc.js";
 import { instanceRateLimitBase as cliBase, mergeConfig, preserved } from "../package/lib/merge.js";
 import { instanceRateLimitBase, TEST_ONLY } from "./predeploy-check.ts";
-import { buildPackage } from "./release.ts";
+import { buildPackage, outProblem, ROOT } from "./release.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/embed-cli/", import.meta.url));
 const UPDATE = process.env.UPDATE_EMBED_FIXTURES === "1";
 const work = mkdtempSync(join(tmpdir(), "opensignoff-cli-test-"));
 const PKG = join(work, "pkg");
 let required: any;
+const built0 = () => JSON.parse(readFileSync(join(PKG, "package.json"), "utf8")).version;
 
 before(async () => {
   // No Astro build here (scripts/release.test.ts builds the real shell): a
@@ -329,7 +330,7 @@ describe("sync", () => {
       assert.match(t.text, /\+ durable_objects: OS_REPORTS \(ReportQueue\)/);
       assert.equal(JSON.parse(readFileSync(join(dir, "opensignoff/package.json"), "utf8")).version, "9.9.9");
       assert.ok(!existsSync(join(dir, "opensignoff/stale.txt")), "the folder is replaced, not merged");
-      assert.deepEqual(t.calls, [], "sync runs neither git nor Wrangler");
+      assert.deepEqual(t.calls.map((c) => [c.cmd, ...c.args].join(" ")), ["git status --porcelain"], "sync checks git, and runs no Wrangler");
     });
   }
 
@@ -350,7 +351,95 @@ describe("sync", () => {
   });
 });
 
+describe("sync refusals", () => {
+  const installed = async () => {
+    const dir = site({ config: fixture("empty.jsonc") });
+    assert.equal(await runAdd(FLAGS, io(dir), PKG), 0);
+    return dir;
+  };
+
+  test("run from the site's own installed copy (npx opensignoff sync after npm install), it refuses and the folder stays", async () => {
+    const dir = await installed();
+    const before = readdirSync(join(dir, "opensignoff")).sort();
+    const t = io(dir);
+    assert.equal(await runSync({ yes: true }, t, join(dir, "opensignoff")), 1);
+    assert.match(t.text, /npx github:morshedgit\/opensignoff#v<version> sync/);
+    assert.deepEqual(readdirSync(join(dir, "opensignoff")).sort(), before);
+    assert.ok(existsSync(join(dir, "opensignoff/worker/esbuild.wasm")));
+  });
+
+  test("another adapter major or uncommitted changes are refused", async () => {
+    const dir = await installed();
+    writeFileSync(join(dir, "node_modules/@astrojs/cloudflare/package.json"), JSON.stringify({ version: "15.1.0" }));
+    const a = io(dir);
+    assert.equal(await runSync({ yes: true }, a, nextPackage()), 1);
+    assert.match(a.text, /15\.1\.0 is installed/);
+    writeFileSync(join(dir, "node_modules/@astrojs/cloudflare/package.json"), JSON.stringify({ version: "14.5.0" }));
+    const g = io(dir, { git: { status: 0, stdout: " M wrangler.jsonc\n" } });
+    assert.equal(await runSync({ yes: true }, g, nextPackage()), 1);
+    assert.match(g.text, /uncommitted changes/);
+    assert.equal(JSON.parse(readFileSync(join(dir, "opensignoff/package.json"), "utf8")).version, built0());
+  });
+});
+
 describe("pieces", () => {
+  test("astro.config: a multi-line last import, integrations in a comment or twice, or no defineConfig are left for a person", () => {
+    const manual = [
+      'import a from "a";\nimport {\n  b,\n} from "./x.js";\nexport default defineConfig({});\n',
+      'import a from "a";\n// integrations: [old()]\nexport default defineConfig({ integrations: [a()] });\n',
+      'import a from "a";\nconst x = { integrations: [] };\nexport default defineConfig({ integrations: [a()] });\n',
+      'import a from "a";\nexport default defineConfig({ integrations: list });\n',
+      "export default {};\n",
+    ];
+    for (const text of manual) assert.deepEqual(editAstroConfig(text), { text, manual: true }, text);
+    // A multi-line import that is not the last one is fine.
+    assert.equal(editAstroConfig('import {\n  b,\n} from "./x.js";\nimport a from "a";\nexport default defineConfig({});\n').text, 'import {\n  b,\n} from "./x.js";\nimport a from "a";\nimport opensignoff from "opensignoff/astro";\nexport default defineConfig({\n  integrations: [opensignoff()],});\n');
+  });
+
+  test("add leaves an astro.config it cannot edit untouched and prints the two lines", async () => {
+    const astro = 'import { defineConfig } from "astro/config";\nimport cloudflare from "@astrojs/cloudflare";\nimport {\n  helper,\n} from "./helper.js";\nexport default defineConfig({ adapter: cloudflare() });\n';
+    const dir = site({ config: fixture("empty.jsonc"), astro });
+    const t = io(dir);
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.equal(readFileSync(join(dir, "astro.config.mjs"), "utf8"), astro);
+    assert.match(t.text, /add these two lines by hand:\n {4}import opensignoff from "opensignoff\/astro";\n {4}integrations: \[opensignoff\(\)\],/);
+  });
+
+  test("a write that fails half-way says what was written and how to undo it, with no stack trace", async () => {
+    const dir = site({ config: fixture("empty.jsonc"), files: { ".gitignore/keep": "" } });
+    const t = io(dir);
+    assert.equal(await runAdd(FLAGS, t, PKG), 1);
+    assert.match(t.text, /^Refused: add stopped while writing \.gitignore: /m);
+    assert.match(t.text, /Written before it: wrangler\.jsonc, src\/worker\.ts, astro\.config\.mjs, opensignoff, package\.json\./);
+    assert.match(t.text, /To undo everything add wrote: git checkout -- wrangler\.jsonc astro\.config\.mjs package\.json \.gitignore && git clean -fdx -- src\/worker\.ts opensignoff$/m);
+    assert.doesNotMatch(t.text, /\n\s+at /, "no stack trace");
+    assert.ok(!t.calls.some((c) => c.cmd !== "git"), "no Wrangler step after a failed write");
+  });
+
+  test("release --out refuses the repo, a folder above it and a folder of other files", () => {
+    assert.match(outProblem(ROOT) ?? "", /this repository or a folder above it/);
+    assert.match(outProblem(join(ROOT, "..")) ?? "", /folder above it/);
+    const other = join(work, "other");
+    mkdirSync(other);
+    writeFileSync(join(other, "notes.txt"), "mine\n");
+    assert.match(outProblem(other) ?? "", /holds other files/);
+    assert.equal(outProblem(join(work, "does-not-exist")), null);
+    assert.equal(outProblem(PKG), null, "an earlier package build may be rebuilt");
+  });
+
+  test("the dev middleware passes a path it cannot decode on to the next handler", () => {
+    let plugins: any[] = [];
+    opensignoff().hooks["astro:config:setup"]({ command: "dev", config: { root: new URL(`file:///${work.replace(/\\/g, "/")}/`) }, updateConfig: (c: any) => (plugins = c.vite.plugins), logger: { info() {} } } as any);
+    let mw: any;
+    plugins.find((p) => p.name === "opensignoff:shell").configureServer({ middlewares: { use: (f: any) => (mw = f) } });
+    let next = 0;
+    mw({ url: "/_os/app/%E0%A4%A" }, {}, () => next++);
+    assert.equal(next, 1);
+    // A path outside /_os/app/ is not the middleware's either.
+    mw({ url: "/about/" }, {}, () => next++);
+    assert.equal(next, 2);
+  });
+
   test("the rate-limit base matches scripts/predeploy-check.ts", () => {
     for (const name of ["shop", "example", "a", "release-test", "x".repeat(40)]) assert.equal(cliBase(name), instanceRateLimitBase(name), name);
   });
