@@ -7,7 +7,7 @@ npx github:morshedgit/opensignoff#v0.2.0 add   # in the site's repo, once; asks 
 git commit -am "Add opensignoff" && git push
 ```
 
-This is a design. Nothing here is built. Building is split into issues (section 13), and none starts before the v0.1 demos pass on the current deploy (issue #125, "Not before the v0.1 demos"). The owner's questions are in section 12.
+This is a design. Building is split into issues (section 13); issue #125 put them after the v0.1 demos ("Not before the v0.1 demos"), and the owner accepted the demos on 2026-12-10 ("demos were acceptable"). Built so far: E3, the host dispatcher (`worker/embed.ts` and `worker/kernel/host-dispatch.ts`, issue #130), which standalone mode does not use. Spikes E1 and E2 are recorded in docs/spike.md. The owner's questions are in section 12.
 
 Example names used throughout: the business site is `example.com`, the admin app is `app.example.com`, the #124 instance name is `example`. No real domain or Worker name is ever committed to this repo.
 
@@ -120,7 +120,7 @@ The integration has no options. Hosts and names live in `wrangler.jsonc` (sectio
 Two namespaces, kept apart:
 
 - **Account-wide names** (database, Workflows, rate-limit namespace ids) come from #124's `instance`, so two installs on one account never share a database.
-- **In-Worker names** (bindings, vars, secrets) carry a fixed `OS_` prefix, because the site may already have a `DB` or a `SETUP_TOKEN`. The kernel code keeps reading `env.DB`; the package's classes and dispatcher map `OS_DB` to `DB` before kernel code sees `env` (section 5.4).
+- **In-Worker names** (bindings, vars, secrets) carry a fixed `OS_` prefix, because the site may already have a `DB` or a `SETUP_TOKEN`. The kernel code keeps reading `env.DB`; the package's classes and dispatcher map `OS_DB` to `DB` before kernel code sees `env` (section 13, E4; the one place is `kernelEnv` in `worker/embed.ts`).
 - **Class names** stay as they are (`PluginSupervisor`, `ApprovalQueue`, `TicketWorkflow`, `CrmStub` and so on). The supervisor finds the stub classes by name through `ctx.exports` (`worker/kernel/supervisor.ts`, `STUB_CLASSES`), so an aliased export would break it. A clash with a site class is refused in 4.1 and caught again by the build check.
 
 What is added, for instance `example`:
@@ -220,14 +220,18 @@ How the integration hands the local hosts to the Worker (spike E2; the Vite plug
 |---|---|---|
 | `OS_APP_HOST` | `/api/*` | The kernel API (today's `kernelApi`) |
 | | `/mcp` | The MCP server |
-| | `/` and `/_os/app/*` | The shell's files, through `env.ASSETS`, with the shell's security headers set in code. `/` fetches `/_os/app/` (the assets layer redirects `/_os/app/index.html` there, E2) |
+| | `/` and `/_os/app/*` | The shell's files, through `env.ASSETS`, with the shell's security headers set in code. `GET` and `HEAD` only; any other method is `405`. A path with anything but letters, digits, `_`, `.`, `-` and `/` (a `%`-escape, for instance) is `404` and never reaches `ASSETS`. `/` fetches `/_os/app/`; the assets layer redirects `/_os/app/index.html` there (spike E2). |
 | | anything else | `404`, plain text. Never a site page, never a public page. |
 | public host (from `OS_PUBLIC_ORIGIN`) | `/_os/a/*`, `/_os/f/*` | The public router (today's `servePublic`), with `Cookie` and `Authorization` deleted first |
-| | other `/_os/*`, including `/_os/app/*` | `404`, before the site handler runs: its own asset fallback would otherwise serve `/_os/app/*` from the shared asset directory |
-| | anything else | The site: the `site` handler of section 4.4. When its answer is `404` for a `GET` or `HEAD` and the path is a valid page path, the public router is asked; if it also answers `404`, the site's own `404` goes back. |
-| any other host (workers.dev, a preview URL, `www.example.com` until listed) | any | The site only. `/api`, `/mcp`, the shell and `/_os/*` are `404`. |
+| | other `/_os/*`, including `/_os/app/*`, in any spelling (`/_OS/`, `/%5Fos/`, `//_os/`) | `404`. Never handed to the site, whose assets layer could serve the shell's files. |
+| | anything else | The site: the `site` handler of section 4.4 (the adapter's `cf()` helper, not `handle()`, spike E2). When its answer is `404` for a `GET` or `HEAD` and the path is a valid page path, the public router is asked; if it also answers `404`, or fails (`5xx` or an error), the site's own `404` goes back: a kernel error never replaces a site answer (R5). |
+| any other host (workers.dev, a preview URL, `www.example.com` until listed) | any | The site only. `/api` and `/mcp` never reach the kernel (they are the site's, usually its `404`); `/_os/*` in any spelling is `404` without calling the site. |
 
 This is the same order docs/public.md section 3 chose for the snippet: the site's pages always win, a page cannot shadow `/login`, and `/_os/*` is reserved. The difference is that the forwarding is now kernel code, tested in this repo, not a snippet in the site's repo.
+
+Config fails closed, checked on every request: with `OS_APP_HOST` unset or not a bare hostname (no scheme, port, path or trailing dot), or equal to the public host or an alias, no host serves the admin app; with `OS_PUBLIC_ORIGIN` unset, not `https:` (or `http:` on `localhost`), or with a path, there is no public host and no alias, and those hosts are "any other host". Kernel errors are caught per request: a plain `500` on the app host and on `/_os/*`, never a site route's answer.
+
+The kernel's code is reached through four functions (API, MCP, public router, cron) that `worker/embed.ts` hands to `createDispatcher` in `worker/kernel/host-dispatch.ts`. That file imports no kernel module, so `scripts/embed.unit.test.ts` walks the table above in plain Node with stand-ins, and `scripts/embed.test.ts` runs the real kernel through it in workerd.
 
 `www.example.com`: an optional var `OS_PUBLIC_ALIASES` (a comma-separated list of hosts) lets the public router also answer there. Page CSPs still name `OS_PUBLIC_ORIGIN`.
 
@@ -237,7 +241,7 @@ Shell on the app host: the shell is built with Astro `base: "/_os/app/"`, so its
 
 - `PUBLIC_ORIGIN` becomes `OS_PUBLIC_ORIGIN`, set in the site's `wrangler.jsonc`. It plays the same role: the origin in every page CSP and every page URL, fail closed when unset or not `https:`. The kernel still never reads the public origin from `Host`.
 - The service binding and `snippets/site-forward.ts` are not needed: the site's own handler is a function call.
-- The `PublicSite` entrypoint's guard (a separate code path that has no `/api`) is replaced by two separate Hono apps chosen by host before any path is read. The public app is today's `servePublic` unchanged; the admin app is today's default app without the public routes. A route-table test per host (like `PUBLIC_ROUTES` and `API_ROUTES` today) sends every method to every path on each of the three host kinds and checks the table above, including `/api/me` and `/mcp` as `404` on the public host and `/` as the shell only on the app host.
+- The `PublicSite` entrypoint's guard (a separate code path that has no `/api`) is replaced by two separate Hono apps chosen by host before any path is read. The public app is today's `servePublic` unchanged, mounted at `/_os/a/*` and `/_os/f/*` only (the site's paths never enter it, so a site error stays the site's). The admin app is the kernel API, `/mcp` and the shell, built afresh: not today's default app, which also carries the test-gated `/test` and `/spike` routes and an error handler that answers with the error's text. A route-table test per host (like `PUBLIC_ROUTES` and `API_ROUTES` today) sends every method to every path on each of the three host kinds and checks the table above, including `/api/me` and `/mcp` as `404` on the public host when the site has no such path (they are the site's paths there and never reach the kernel, so a site that serves its own `/api` keeps it) and `/` as the shell only on the app host.
 
 ### 5.3 Why the admin app needs its own hostname
 

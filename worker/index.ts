@@ -19,10 +19,7 @@ export { PluginSupervisor } from "./kernel/supervisor.ts";
 export { ApprovalQueue } from "./kernel/approvals.ts";
 export { FakeCore } from "./kernel/fake-core.ts";
 export { EventWorkflow, PluginWorkflow, TicketWorkflow } from "./kernel/workflows.ts";
-import { runCrons } from "./kernel/workflows.ts";
-import { prunePluginLog } from "./kernel/events.ts";
-import { purgeExpired } from "./kernel/identity.ts";
-import { purgeFormCounters } from "./kernel/forms.ts";
+import { runKernelCron } from "./kernel/cron.ts";
 export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, PagesStub, WorkflowsStub } from "./kernel/stubs.ts";
 // Issue #7: the stubs a plugin preview gets instead (kernel/preview.ts).
 export { PreviewApprovalsStub, PreviewCrmStub, PreviewEventsStub, PreviewHttpStub, PreviewNotifyStub, PreviewPagesStub, PreviewWorkflowsStub } from "./kernel/preview.ts";
@@ -304,21 +301,11 @@ app.post("/spike/workflow/:id/sign-off", async (c) => {
 
 app.onError((err, c) => c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500));
 
-// Cron Triggers (wrangler.jsonc) call this every minute; it runs the plugin
-// crons whose schedule matches (kernel/workflows.ts runCrons), and deletes
-// expired sessions and old login attempts (kernel/identity.ts purgeExpired) and
-// old plugin log lines (kernel/events.ts prunePluginLog).
+// Cron Triggers (wrangler.jsonc) call this every minute; the kernel's work is
+// in kernel/cron.ts (shared with the embedded entry, worker/embed.ts).
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(runCrons(env, new Date(controller.scheduledTime)).then((runs) => {
-      for (const r of runs) if (!r.ok) console.error(`cron ${r.plugin}/${r.cron} failed: ${r.error}`);
-    }));
-    // The wall clock, not scheduledTime: a test can set scheduledTime to any
-    // date, and a future one would delete live sessions.
-    ctx.waitUntil(purgeExpired(env).catch((err) => console.error(`purge failed: ${err}`)));
-    ctx.waitUntil(prunePluginLog(env).catch((err) => console.error(`log prune failed: ${err}`)));
-    // Issue #78: form counter windows that have ended.
-    ctx.waitUntil(purgeFormCounters(env).catch((err) => console.error(`form counter purge failed: ${err}`)));
+    runKernelCron(controller, env, ctx);
   },
 } satisfies ExportedHandler<Env>;
