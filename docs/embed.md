@@ -56,6 +56,7 @@ Publishing to the npm registry later would shorten the command to `npx opensigno
 opensignoff/
 ├── package.json        # "exports" map below, "bin": { "opensignoff": "bin/opensignoff.js" }
 ├── bin/opensignoff.js  # the CLI: add, sync, check (plain JavaScript, no dependencies)
+├── lib/                # the CLI's code and the build checks, shared with astro/
 ├── worker/
 │   ├── index.js        # opensignoff(): the dispatcher (section 5) and the scheduled handler
 │   ├── classes.js      # the kernel's Durable Object, Workflow and WorkerEntrypoint classes

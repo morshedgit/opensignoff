@@ -3,7 +3,7 @@
 // wrangler.json, from the package's config/required.json, as insertions into
 // the site's own text. Nothing is renamed or overwritten; the one replacement
 // is `main` when it names the adapter's default entry.
-import { appendEntries, applyInsertions, inline, lineEnding, nodeAt, parseTree, plain, pretty } from "./jsonc.js";
+import { appendEntries, applyInsertions, inline, lineEnding, nodeAt, parseJsonc, parseTree, plain, pretty } from "./jsonc.js";
 
 export const ENTRY = "./src/worker.ts";
 export const KERNEL_CRON = "* * * * *";
@@ -176,7 +176,32 @@ export function mergeConfig(text, required, o) {
   if (problems.length) return { problems, warnings, changes, config: cfg, form };
 
   if (rootEntries.length) insertions.push(...appendEntries(text, root, rootEntries, nl));
-  return { text: applyEdits(text, insertions), problems, warnings, changes, form, config: cfg };
+  const out = applyEdits(text, insertions);
+  // A safety net for the editor: the new text must parse, and every value the
+  // site had must still be there (lists may only grow at the end). Otherwise
+  // nothing is written.
+  let after;
+  try {
+    after = parseJsonc(out);
+  } catch {
+    after = undefined;
+  }
+  const replaced = add && adapterDefaultMain(cfg.main) ? ["main"] : [];
+  if (after === undefined || !preserved(cfg, after, replaced)) {
+    return { problems: ["opensignoff could not edit the Wrangler config safely (an editor fault), so nothing was written. Please report it with the config."], warnings, changes, config: cfg, form };
+  }
+  return { text: out, problems, warnings, changes, form, config: cfg };
+}
+
+// Whether `after` keeps every value of `before`: objects keep each key,
+// lists keep their entries as a prefix, other values are equal. `skip` names
+// top-level keys that may change.
+export function preserved(before, after, skip = []) {
+  if (Array.isArray(before)) return Array.isArray(after) && after.length >= before.length && before.every((v, i) => preserved(v, after[i]));
+  if (before && typeof before === "object") {
+    return Boolean(after) && typeof after === "object" && !Array.isArray(after) && Object.keys(before).every((k) => skip.includes(k) || (k in after && preserved(before[k], after[k])));
+  }
+  return before === after;
 }
 
 // Insertions plus the one replacement (`del` characters at `at`).

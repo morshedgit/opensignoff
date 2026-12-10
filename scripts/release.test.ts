@@ -61,6 +61,7 @@ describe("the package tree", () => {
       assert.ok(tree.includes(p), `${p} is missing; the tree has ${tree.join(", ")}`);
     }
     assert.ok(!tree.some((p) => p.endsWith(".map")), "no source maps");
+    for (const p of tree.filter((f) => !f.endsWith(".wasm"))) assert.ok(!read(p).includes(String.fromCharCode(13)), `${p} has CR line endings`);
     assert.ok(!tree.includes("shell/_headers"), "the dispatcher sets the shell's headers; a _headers file would be served");
     const pkg = json("package.json");
     for (const k of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "scripts"]) assert.equal(pkg[k], undefined, k);

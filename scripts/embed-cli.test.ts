@@ -13,6 +13,7 @@
 // and *.synced.jsonc files. UPDATE_EMBED_FIXTURES=1 rewrites them; review the
 // diff before committing.
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ import { afterBuild, localModulePlugin, VIRTUAL_LOCAL } from "../package/astro/i
 import { checkOutput, headersRulesForShell, shadowedClasses } from "../package/lib/checks.js";
 import { editAstroConfig, parseArgs, runAdd, runCheck, runSync, WORKER_ENTRY } from "../package/lib/cli.js";
 import { parseJsonc } from "../package/lib/jsonc.js";
-import { instanceRateLimitBase as cliBase } from "../package/lib/merge.js";
+import { instanceRateLimitBase as cliBase, mergeConfig, preserved } from "../package/lib/merge.js";
 import { instanceRateLimitBase, TEST_ONLY } from "./predeploy-check.ts";
 import { buildPackage } from "./release.ts";
 
@@ -33,7 +34,9 @@ const PKG = join(work, "pkg");
 let required: any;
 
 before(async () => {
-  await buildPackage(PKG);
+  // No Astro build here (scripts/release.test.ts builds the real shell): a
+  // stand-in shell page with the real digest is enough for these tests.
+  await buildPackage(PKG, { shell: false });
   required = JSON.parse(readFileSync(join(PKG, "config/required.json"), "utf8"));
 });
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -89,8 +92,9 @@ function io(cwd: string, o: { tty?: boolean; env?: Record<string, string>; answe
 }
 
 // Nothing of the original is lost or moved: it is a subsequence of the new
-// text (add and sync only insert). The one replacement is main's value when
-// it named the adapter's default entry.
+// text (add and sync only insert), the new text parses, and every value the
+// site had is still there. The one replacement is main's value when it named
+// the adapter's default entry.
 function keepsEveryLine(before: string, after: string) {
   const original = before.replace(/("main"\s*:\s*)"@astrojs\/cloudflare[^"]*"/, '$1"./src/worker.ts"');
   let j = 0;
@@ -99,6 +103,7 @@ function keepsEveryLine(before: string, after: string) {
     assert.ok(j >= 0, `lost or moved: ${JSON.stringify(original.slice(i, i + 40))}`);
     j++;
   }
+  assert.ok(preserved(parseJsonc(original), parseJsonc(after)), "every original value is kept");
 }
 
 const SITE_CASES = ["empty", "exports", "migrations", "comments", "secrets"];
@@ -117,6 +122,22 @@ describe("add: the config edits, byte for byte", () => {
       assert.deepEqual(parseJsonc(out).main, "./src/worker.ts");
     });
   }
+
+  test("wrangler.json gets the same edits as wrangler.jsonc", async () => {
+    const dir = site({ config: fixture("empty.jsonc"), configName: "wrangler.json" });
+    const t = io(dir);
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.equal(readFileSync(join(dir, "wrangler.json"), "utf8"), fixture("empty.added.jsonc"));
+    assert.ok(!existsSync(join(dir, "wrangler.jsonc")));
+  });
+
+  test("a comment between the last entry and its comma, and a comment after the last entry", () => {
+    for (const text of ['{\n  "name": "shop", "compatibility_date": "2026-11-25" /* c */,\n}\n', '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25" // c\n}\n']) {
+      const r = mergeConfig(text, required, { mode: "add", instance: "shop", appHost: "app.example.com", publicOrigin: "https://example.com" });
+      assert.deepEqual(r.problems, [], text);
+      keepsEveryLine(text, r.text);
+    }
+  });
 
   test("a CRLF file keeps CRLF, and the edits are the same", async () => {
     const dir = site({ config: fixture("comments.jsonc").replace(/\n/g, "\r\n") });
@@ -198,6 +219,24 @@ describe("add: the config edits, byte for byte", () => {
     assert.equal(await runAdd(FLAGS, t, PKG), 1);
     assert.match(t.text, /wrangler d1 create shop-db failed/);
     assert.ok(!t.calls.some((c) => c.args.includes("secret")));
+  });
+});
+
+describe("the real bin", () => {
+  test("add in a git repository with flags and no terminal writes the same config as the stand-in run", () => {
+    const dir = site({ config: fixture("empty.jsonc") });
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test" };
+    delete env.CLAUDECODE;
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8" });
+    git("init", "-q");
+    git("config", "core.autocrlf", "false");
+    git("add", "-A");
+    git("commit", "-q", "-m", "site");
+    const r = spawnSync(process.execPath, [join(PKG, "bin/opensignoff.js"), "add", "--yes", "--app-host", "app.example.com", "--public-origin", "https://example.com", "--instance", "shop", "--no-create-db", "--no-secrets"], { cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), fixture("empty.added.jsonc"));
+    assert.match(r.stdout, /Skipped: the secrets/);
+    assert.match(git("status", "--porcelain"), /opensignoff\//);
   });
 });
 

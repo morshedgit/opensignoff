@@ -155,8 +155,14 @@ export function appendEntries(text, node, entries, nl = "\n") {
   }
   const last = kids[kids.length - 1];
   // A comma after the last entry already (JSONC allows a trailing comma).
+  // Whitespace and comments may sit between the entry and its comma.
   let j = last.end;
-  while (/\s/.test(text[j]) && j < close) j++;
+  for (;;) {
+    if (/\s/.test(text[j]) && j < close) j++;
+    else if (text.startsWith("//", j)) j = text.indexOf("\n", j) < 0 ? close : text.indexOf("\n", j);
+    else if (text.startsWith("/*", j)) j = text.indexOf("*/", j) + 2;
+    else break;
+  }
   const trailing = text[j] === ",";
   if (lineStart(text, last.end) === lineStart(text, close)) {
     return trailing ? [{ at: j + 1, text: ` ${entries.join(", ")},` }] : [{ at: last.end, text: `, ${entries.join(", ")}` }];

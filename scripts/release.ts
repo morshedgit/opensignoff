@@ -31,7 +31,7 @@
 // replaced by a module whose switch is always off). The build fails when
 // anything imports one of them.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -242,8 +242,20 @@ async function buildShell(outDir: string): Promise<void> {
 
 export type BuildResult = { out: string; version: string; ms: number; bytes: number; files: number; classes: string[] };
 
+// Copies a text file, or a folder of them, with LF line endings: the release
+// tree is the same whatever line endings the checkout has.
+function copyText(from: string, to: string): void {
+  if (statSync(from).isDirectory()) {
+    mkdirSync(to, { recursive: true });
+    for (const name of readdirSync(from)) copyText(join(from, name), join(to, name));
+    return;
+  }
+  writeFileSync(to, readFileSync(from, "utf8").replace(/\r\n/g, "\n"));
+}
+
 // Builds the package into `out`, which is emptied first.
-export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT)): Promise<BuildResult> {
+
+export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT), opts: { shell?: boolean } = {}): Promise<BuildResult> {
   const started = Date.now();
   const digest = contractDigest();
   if (committedDigest() !== digest) throw new Error("contract/digest.ts is out of date with contract/v0. Run npm run build, commit, then release.");
@@ -259,19 +271,23 @@ export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT)): Promi
   if (!classesOut) throw new Error("no output for the classes entry");
   const classes = [...classesOut[1].exports].sort();
   writeFileSync(join(worker, "classes.d.ts"), classesDts(classes));
-  copyFileSync(join(ROOT, "package/worker/index.d.ts"), join(worker, "index.d.ts"));
+  copyText(join(ROOT, "package/worker/index.d.ts"), join(worker, "index.d.ts"));
   writeFileSync(join(out, "THIRD-PARTY-LICENSES.txt"), thirdPartyLicenses(Object.keys(result.metafile!.inputs).map(toPosix)));
 
-  // The shell, then its digest.
-  await buildShell(join(out, "shell"));
+  // The shell, then its digest. `shell: false` (tests that need no shell)
+  // writes a stand-in page instead of running Astro.
+  if (opts.shell === false) {
+    mkdirSync(join(out, "shell"));
+    writeFileSync(join(out, "shell", "index.html"), "<!doctype html><title>stand-in shell</title>\n");
+  } else await buildShell(join(out, "shell"));
   writeFileSync(join(out, "shell", "contract-digest.txt"), `${digest}\n`);
 
   // The contract, the config, the CLI, the licence.
-  cpSync(join(ROOT, "contract/v0"), join(out, "contract/v0"), { recursive: true });
+  copyText(join(ROOT, "contract/v0"), join(out, "contract/v0"));
   mkdirSync(join(out, "config"));
   writeFileSync(join(out, "config/required.json"), JSON.stringify(requiredConfig(await readWranglerConfig(), classes, digest), null, 2) + "\n");
-  for (const dir of ["bin", "lib", "astro"]) cpSync(join(ROOT, "package", dir), join(out, dir), { recursive: true });
-  copyFileSync(join(ROOT, "LICENSE"), join(out, "LICENSE"));
+  for (const dir of ["bin", "lib", "astro"]) copyText(join(ROOT, "package", dir), join(out, dir));
+  copyText(join(ROOT, "LICENSE"), join(out, "LICENSE"));
 
   const pkg = {
     name: "opensignoff",
