@@ -171,17 +171,44 @@ export function hostKind(url: URL, hosts: Hosts): HostKind {
 //
 // Each valid %XX is decoded on its own, so one bad escape elsewhere in the
 // path (`%ZZ`, a lone `%E0`) cannot stop `%5F` from folding to `_`, and the
-// decoding repeats until the path stops changing, so a double-encoded
-// `%255Fos` is reserved too (issue #139). Bytes decode one by one, not as
-// UTF-8: only the ASCII of "/_os" matters here.
-export function foldPath(pathname: string): string {
+// decoding repeats, so a double-encoded `%255Fos` is reserved too (issue
+// #139). Bytes decode one by one, not as UTF-8: only the ASCII of "/_os"
+// matters here.
+//
+// The repeats are capped (issue #142): this runs on every request to every
+// host, and a chain like `/%252525...255Fos` peels one level per pass, so an
+// uncapped loop costs CPU that grows with the square of the path length. A
+// path that still holds a valid %XX after FOLD_PASSES passes is not a
+// spelling of anything legitimate: it folds to the reserved prefix (fails
+// closed: 404, the site is not called).
+export const FOLD_PASSES = 6;
+const ESCAPE = /%[0-9a-fA-F]{2}/;
+const ESCAPES = /%[0-9a-fA-F]{2}/g;
+
+// `passes` is the number of decoding passes that ran (the tests count them).
+export function foldPathCounted(pathname: string): { path: string; passes: number } {
   let p = pathname;
-  for (;;) {
-    const next = p.replace(/%[0-9a-fA-F]{2}/g, (e) => String.fromCharCode(parseInt(e.slice(1), 16)));
-    if (next === p) break;
-    p = next;
+  let passes = 0;
+  while (ESCAPE.test(p)) {
+    if (passes === FOLD_PASSES) return { path: "/_os", passes };
+    p = p.replace(ESCAPES, (e) => String.fromCharCode(parseInt(e.slice(1), 16)));
+    passes++;
   }
-  return p.toLowerCase().replace(/\/+/g, "/");
+  return { path: p.toLowerCase().replace(/\/+/g, "/"), passes };
+}
+
+export function foldPath(pathname: string): string {
+  return foldPathCounted(pathname).path;
+}
+
+// The kernel env under astro dev (docs/embed.md section 4.5): the mapped env,
+// plus the local public origin as PUBLIC_ORIGIN when it passes the same check
+// as the hosts; otherwise the kernel has no public origin (fails closed).
+// With no local option the mapper is returned as it is.
+export function withLocalOrigin<E, K>(map: (env: E) => K, local: LocalHosts | null | undefined): (env: E) => K {
+  if (!local) return map;
+  const origin = originHost(local.publicOrigin) ? new URL(local.publicOrigin.trim()).origin : undefined;
+  return (env) => ({ ...map(env), PUBLIC_ORIGIN: origin });
 }
 
 export function isReserved(pathname: string): boolean {

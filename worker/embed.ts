@@ -28,7 +28,7 @@ import { Hono } from "hono";
 import kernelApi from "./kernel/api.ts";
 import { runKernelCron } from "./kernel/cron.ts";
 import { embeddedKernelEnv, type KernelEnv } from "./kernel/env.ts";
-import { createDispatcher, originHost, type EmbedVars, type Handler, type LocalHosts, type ScheduledHandler } from "./kernel/host-dispatch.ts";
+import { createDispatcher, withLocalOrigin, type EmbedVars, type Handler, type LocalHosts, type ScheduledHandler } from "./kernel/host-dispatch.ts";
 import { serveMcp } from "./kernel/mcp.ts";
 import { servePublic } from "./kernel/public-site.ts";
 
@@ -63,14 +63,11 @@ export function opensignoff<E extends EmbedVars>(options: OpensignoffOptions<E>)
   scheduled(controller: ScheduledController, env: E, ctx: ExecutionContext): Promise<void>;
 } {
   const local = options.local ?? null;
-  // The local public origin reaches the kernel only when it passes the same
-  // check as the hosts; otherwise the kernel has no public origin (fail closed).
-  const localOrigin = local && originHost(local.publicOrigin) ? new URL(local.publicOrigin.trim()).origin : undefined;
   const d = createDispatcher<E, KernelEnv>({
     site: options.site,
     scheduled: options.scheduled,
     local,
-    kernelEnv: local ? (env) => ({ ...kernelEnv(env), PUBLIC_ORIGIN: localOrigin }) : kernelEnv,
+    kernelEnv: withLocalOrigin(kernelEnv, local),
     kernel: {
       api: (request, env, ctx) => apiApp.fetch(request, env, ctx),
       mcp: (request, env) => serveMcp(env, request),
