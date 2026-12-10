@@ -11,6 +11,7 @@
 //     Cookie and Authorization deleted first); any other /_os path is 404;
 //     everything else is the site's, and a site 404 for GET or HEAD of a
 //     valid page path asks the public router before it goes back;
+//   - the app host with a trailing dot: a plain 404 for everything;
 //   - any other host: the site only, with /_os paths 404.
 //
 // The Host header is only ever compared with the configured hosts. Bad or
@@ -47,12 +48,20 @@ export type KernelHandlers<K> = {
   cron: ScheduledHandler<K>;
 };
 
+// The local hosts under astro dev (docs/embed.md section 4.5): the site's
+// entry imports them from virtual:opensignoff/local, which is null in every
+// build. When given, they replace OS_APP_HOST and OS_PUBLIC_ORIGIN and go
+// through the same fail-closed checks.
+export type LocalHosts = { appHost: string; publicOrigin: string };
+
 export type DispatcherOptions<E, K> = {
   site: Handler<E>;
+  local?: LocalHosts | null;
   scheduled?: ScheduledHandler<E>;
   kernel: KernelHandlers<K>;
-  // The env kernel code sees. Today the site's env unchanged; issue #131 (E4)
-  // maps the OS_ names here.
+  // The env kernel code sees: the OS_ names mapped to the kernel's own
+  // (issue #131, env.ts embeddedKernelEnv). The site handler gets the site's
+  // env unchanged.
   kernelEnv: (env: E) => K;
 };
 
@@ -129,7 +138,8 @@ export function originHost(raw: string | undefined): string | null {
   return u.protocol === "https:" || (u.protocol === "http:" && isLocal(host)) ? host : null;
 }
 
-export function embedHosts(vars: EmbedVars): Hosts {
+export function embedHosts(vars: EmbedVars, local?: LocalHosts | null): Hosts {
+  if (local) vars = { ...vars, OS_APP_HOST: local.appHost, OS_PUBLIC_ORIGIN: local.publicOrigin };
   const main = originHost(vars.OS_PUBLIC_ORIGIN);
   const aliases = main ? (vars.OS_PUBLIC_ALIASES ?? "").split(",").map((a) => bareHost(a)).filter((a): a is string => a !== null) : [];
   const publicHosts = main ? [main, ...aliases] : [];
@@ -138,11 +148,15 @@ export function embedHosts(vars: EmbedVars): Hosts {
   return { app: app && !publicHosts.includes(app) ? app : null, public: publicHosts };
 }
 
-export type HostKind = "app" | "public" | "other";
+// "app-dot" is the app host written with a trailing dot (app.example.com.):
+// the same name in DNS, but not the admin app's origin, so it serves nothing
+// at all, not even the site (issue #139).
+export type HostKind = "app" | "app-dot" | "public" | "other";
 
 export function hostKind(url: URL, hosts: Hosts): HostKind {
   const h = url.hostname.toLowerCase();
   if (hosts.app !== null && h === hosts.app) return "app";
+  if (hosts.app !== null && h === `${hosts.app}.`) return "app-dot";
   if (hosts.public.includes(h)) return "public";
   return "other";
 }
@@ -154,14 +168,24 @@ export function hostKind(url: URL, hosts: Hosts): HostKind {
 // Under the kernel's reserved prefix, in any spelling a site or the assets
 // layer might decode or fold (case, %-escapes, repeated slashes): never
 // handed to the site.
-export function isReserved(pathname: string): boolean {
+//
+// Each valid %XX is decoded on its own, so one bad escape elsewhere in the
+// path (`%ZZ`, a lone `%E0`) cannot stop `%5F` from folding to `_`, and the
+// decoding repeats until the path stops changing, so a double-encoded
+// `%255Fos` is reserved too (issue #139). Bytes decode one by one, not as
+// UTF-8: only the ASCII of "/_os" matters here.
+export function foldPath(pathname: string): string {
   let p = pathname;
-  try {
-    p = decodeURIComponent(pathname);
-  } catch {
-    // Keep the raw path; it is checked as written.
+  for (;;) {
+    const next = p.replace(/%[0-9a-fA-F]{2}/g, (e) => String.fromCharCode(parseInt(e.slice(1), 16)));
+    if (next === p) break;
+    p = next;
   }
-  p = p.toLowerCase().replace(/\/+/g, "/");
+  return p.toLowerCase().replace(/\/+/g, "/");
+}
+
+export function isReserved(pathname: string): boolean {
+  const p = foldPath(pathname);
   return p === "/_os" || p.startsWith("/_os/");
 }
 
@@ -283,11 +307,12 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
       const url = new URL(request.url);
       let kind: HostKind = "other";
       try {
-        kind = hostKind(url, embedHosts(env));
+        kind = hostKind(url, embedHosts(env, options.local));
       } catch (err) {
         console.error(`opensignoff: host check failed, serving the site only: ${errorText(err)}`);
       }
       if (kind === "app") return admin.fetch(request, env, ctx);
+      if (kind === "app-dot") return notFound();
       if (isReserved(url.pathname)) return kind === "public" ? pub.fetch(request, env, ctx) : notFound();
       return kind === "public" ? siteWithPages(request, env, ctx, url.pathname) : site(request, env, ctx);
     },

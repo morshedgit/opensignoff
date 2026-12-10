@@ -1,0 +1,40 @@
+{
+  // A test-only stand-in for a business's own Worker with opensignoff
+  // embedded (issue #131, scripts/embed-env.test.ts). Every kernel binding,
+  // var and secret has the OS_ prefix, as docs/embed.md section 4.3 adds
+  // them. The site also has decoys under the kernel's plain names: its own
+  // D1 database DB, a SETUP_TOKEN and a PUBLIC_ORIGIN, which the kernel must
+  // never read. The test passes the secrets. Never deployed.
+  "name": "opensignoff-embed-test",
+  "main": "embed-worker.ts",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": false,
+  "preview_urls": false,
+  "worker_loaders": [{ "binding": "OS_LOADER" }],
+  "d1_databases": [
+    { "binding": "OS_DB", "database_name": "embed-test-kernel" },
+    { "binding": "DB", "database_name": "embed-test-site" }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "OS_PLUGINS", "class_name": "PluginSupervisor" },
+      { "name": "OS_APPROVAL_QUEUE", "class_name": "ApprovalQueue" }
+    ]
+  },
+  "migrations": [{ "tag": "opensignoff-1", "new_sqlite_classes": ["PluginSupervisor", "ApprovalQueue"] }],
+  "workflows": [
+    { "name": "embed-test-approval-ticket", "binding": "OS_TICKETS", "class_name": "TicketWorkflow" },
+    { "name": "embed-test-plugin-workflow", "binding": "OS_PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" },
+    { "name": "embed-test-event-delivery", "binding": "OS_EVENT_DELIVERY", "class_name": "EventWorkflow" }
+  ],
+  "ratelimits": [
+    { "name": "OS_FORM_CLIENT_GATE", "namespace_id": "13101", "simple": { "limit": 10, "period": 60 } },
+    { "name": "OS_FORM_GATE", "namespace_id": "13102", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "vars": {
+    "OS_APP_HOST": "app.example.com",
+    "OS_PUBLIC_ORIGIN": "https://example.com",
+    "PUBLIC_ORIGIN": "https://decoy.example.net",
+    "SETUP_TOKEN": "the-site-own-setup-token"
+  }
+}

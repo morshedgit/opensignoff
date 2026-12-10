@@ -21,7 +21,7 @@ import { errorMessage, type KernelEnv } from "./env.ts";
 import { handleFormPost, serveForms, type FormEnv } from "./forms.ts";
 import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
 import { ASSET_PATH } from "./page-sanitizer.ts";
-import { database } from "./schema.ts";
+import { database, schemaRefusal } from "./schema.ts";
 
 export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string };
 
@@ -177,6 +177,9 @@ publicApp.onError((err) => {
 // are for the business site: they are dropped before the router runs, so no
 // handler can read them, and any Set-Cookie is removed from the answer.
 export async function servePublic(request: Request, env: KernelEnv, ctx: ExecutionContext): Promise<Response> {
+  // A database newer than this code: a plain 503, nothing written (issue #131).
+  const ahead = await schemaRefusal(env);
+  if (ahead) return ahead;
   const headers = new Headers(request.headers);
   headers.delete("cookie");
   headers.delete("authorization");

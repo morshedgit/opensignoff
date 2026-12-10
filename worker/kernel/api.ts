@@ -37,6 +37,7 @@ import {
   type User,
 } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
+import { schemaRefusal } from "./schema.ts";
 import type { ApprovalState } from "../../contract/v0/types.ts";
 import { approvalQueue, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
@@ -91,6 +92,9 @@ export function contractProblem(req: Request): Response | null {
 }
 
 api.use("*", async (c, next) => {
+  // A database newer than this code: a plain 503, nothing written (issue #131).
+  const ahead = await schemaRefusal(c.env);
+  if (ahead) return ahead;
   const refused = csrfProblem(c.req.raw) ?? contractProblem(c.req.raw);
   if (refused) {
     refused.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);

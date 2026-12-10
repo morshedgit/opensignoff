@@ -373,6 +373,16 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
   },
 ];
 
+// The database holds migrations this kernel does not know.
+export class SchemaAheadError extends Error {
+  readonly unknown: string[];
+  constructor(unknown: string[]) {
+    super(`the database has kernel migrations this version does not know (${unknown.join(", ")}); was opensignoff rolled back?`);
+    this.name = "SchemaAheadError";
+    this.unknown = unknown;
+  }
+}
+
 // One migration run per database binding per isolate.
 const ready = new WeakMap<object, Promise<void>>();
 
@@ -382,6 +392,12 @@ export async function migrate(db: D1Database, migrations = KERNEL_MIGRATIONS): P
   await db.prepare("CREATE TABLE IF NOT EXISTS _kernel_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)").run();
   const applied = async () => new Set((await db.prepare("SELECT name FROM _kernel_migrations").all<{ name: string }>()).results.map((r) => r.name));
   const done = await applied();
+  // Issue #131 (docs/embed.md section 8): a recorded migration this code does
+  // not know means the database belongs to a newer kernel (the Worker was
+  // rolled back; D1 was not). Stop before writing anything.
+  const known = new Set(migrations.map((m) => m.name));
+  const unknown = [...done].filter((n) => !known.has(n)).sort();
+  if (unknown.length > 0) throw new SchemaAheadError(unknown);
   for (const m of migrations) {
     if (done.has(m.name)) continue;
     // A D1 batch runs as one transaction.
@@ -412,4 +428,25 @@ export async function database(env: Pick<KernelEnv, "DB">): Promise<D1Database> 
   }
   await p;
   return env.DB;
+}
+
+export const SCHEMA_AHEAD_TEXT = "opensignoff is unavailable: its database is newer than this version. Please try again later.\n";
+
+// The schema guard at the kernel's three doors: the kernel API, /mcp and the
+// public router (api.ts, mcp.ts, public-site.ts), in both modes. When the
+// database is ahead of this code it answers a plain 503 and logs why, before
+// any handler runs, so nothing is written; null otherwise. Other database
+// errors are not answered here: the handler meets them as before.
+export async function schemaRefusal(env: Pick<KernelEnv, "DB">): Promise<Response | null> {
+  try {
+    await database(env);
+    return null;
+  } catch (err) {
+    if (!(err instanceof SchemaAheadError)) return null;
+    console.error(`opensignoff: refusing /api, /mcp and the public routes: ${err.message}`);
+    return new Response(SCHEMA_AHEAD_TEXT, {
+      status: 503,
+      headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" },
+    });
+  }
 }

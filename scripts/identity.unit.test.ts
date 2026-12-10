@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { b64, checkLogin, createSession, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
-import { database, KERNEL_MIGRATIONS, migrate } from "../worker/kernel/schema.ts";
+import { database, KERNEL_MIGRATIONS, migrate, SchemaAheadError, schemaRefusal, SCHEMA_AHEAD_TEXT } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
 import { createMcpToken, mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
 import { fakeD1, type D1Like } from "./fake-d1.ts";
@@ -75,9 +75,36 @@ describe("schema upgrade to 0008", () => {
     const db = fakeD1();
     await migrate(db as any);
     const bad = [{ name: "9999_bad", statements: ["CREATE TABLE IF NOT EXISTS should_roll_back (x TEXT)", "ALTER TABLE users ADD COLUMN disabled_at TEXT"] }];
-    await assert.rejects(migrate(db as any, bad), /duplicate column/i);
+    await assert.rejects(migrate(db as any, [...KERNEL_MIGRATIONS, ...bad]), /duplicate column/i);
     assert.equal(db.raw.prepare("SELECT name FROM _kernel_migrations WHERE name = '9999_bad'").get(), undefined);
     assert.equal(db.raw.prepare("SELECT name FROM sqlite_master WHERE name = 'should_roll_back'").get(), undefined);
+  });
+});
+
+describe("schema guard (issue #131): a recorded migration this kernel does not know", () => {
+  const tables = (db: ReturnType<typeof fakeD1>) => JSON.stringify(db.raw.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY name").all());
+
+  test("migrate throws SchemaAheadError before applying anything", async () => {
+    const db = fakeD1();
+    // A newer kernel applied everything up to 0007 and one migration this
+    // version has never heard of.
+    await migrate(db as any, KERNEL_MIGRATIONS.slice(0, 7));
+    db.raw.prepare("INSERT INTO _kernel_migrations (name, applied_at) VALUES ('9999_from_a_newer_version', ?)").run(now());
+    const before = tables(db);
+    await assert.rejects(migrate(db as any), (err: unknown) => err instanceof SchemaAheadError && (err as SchemaAheadError).unknown.join() === "9999_from_a_newer_version");
+    assert.equal(tables(db), before, "0008 and later were not applied");
+  });
+
+  test("schemaRefusal answers a plain 503 then, and null for a known schema", async () => {
+    const db = fakeD1();
+    assert.equal(await schemaRefusal({ DB: db } as any), null);
+    const ahead = fakeD1();
+    await migrate(ahead as any);
+    ahead.raw.prepare("INSERT INTO _kernel_migrations (name, applied_at) VALUES ('9999_from_a_newer_version', ?)").run(now());
+    const r = await schemaRefusal({ DB: ahead } as any);
+    assert.equal(r?.status, 503);
+    assert.equal(await r?.text(), SCHEMA_AHEAD_TEXT);
+    assert.match(r?.headers.get("content-type") ?? "", /^text\/plain/);
   });
 });
 

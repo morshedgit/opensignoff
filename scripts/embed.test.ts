@@ -36,7 +36,7 @@ const mcpList = (base: string) =>
   });
 
 before(async () => {
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: PUBLIC } });
+  k = await startKernel();
   const A = api(k);
   owner = await A.setup();
   const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "embed" }, owner);
