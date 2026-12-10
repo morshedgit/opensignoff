@@ -1,0 +1,184 @@
+{
+  "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
+  "contractVersion": "0.2",
+  "reservedNames": ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
+  "coreEvents": [
+    { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
+    { "type": "crm.contact.updated", "requires": "crm.contacts.read", "description": "A contact's details changed." },
+    { "type": "crm.timeline.appended", "requires": "crm.timeline.read", "description": "An entry was added to a contact's history." },
+    { "type": "crm.deal.created", "requires": "crm.deals.read", "description": "A deal or order was created." },
+    { "type": "crm.deal.updated", "requires": "crm.deals.read", "description": "A deal or order changed stage or amount." }
+  ],
+  "scopes": [
+    {
+      "name": "crm.contacts.read",
+      "binding": "CRM",
+      "methods": ["getContact", "findContacts"],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "Read contacts",
+      "consent": "See the names, emails, phone numbers and notes of the people in your contact list."
+    },
+    {
+      "name": "crm.contacts.write",
+      "binding": "CRM",
+      "methods": ["upsertContact"],
+      "implies": ["crm.contacts.read"],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Add and update contacts",
+      "consent": "Add new people to your contact list and change details of existing contacts. It cannot delete contacts. Includes reading contacts."
+    },
+    {
+      "name": "crm.timeline.read",
+      "binding": "CRM",
+      "methods": ["getHistory"],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "Read contact history",
+      "consent": "See the activity history of your contacts, such as visits, messages and notes recorded by any module."
+    },
+    {
+      "name": "crm.timeline.write",
+      "binding": "CRM",
+      "methods": ["appendHistory"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Add to contact history",
+      "consent": "Add new entries to a contact's activity history. Entries are marked with this plugin's name and cannot be edited or removed by it later."
+    },
+    {
+      "name": "crm.deals.read",
+      "binding": "CRM",
+      "methods": ["getDeal", "findDeals"],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "Read deals and orders",
+      "consent": "See your deals and orders, including their amounts, stages and the contacts they belong to."
+    },
+    {
+      "name": "crm.deals.write",
+      "binding": "CRM",
+      "methods": ["upsertDeal"],
+      "implies": ["crm.deals.read"],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Create and update deals and orders",
+      "consent": "Create deals and orders and change their stage or amount. It cannot charge anyone or delete deals. Includes reading deals."
+    },
+    {
+      "name": "events.emit",
+      "binding": "EVENTS",
+      "methods": ["emit"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Announce its own events",
+      "consent": "Announce the events listed in its manifest (for example \"a walk-in checked in\") so that your workflows and other plugins can react to them."
+    },
+    {
+      "name": "events.subscribe",
+      "binding": null,
+      "methods": [],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "React to events",
+      "consent": "Be told when the events listed in its manifest happen, and receive the details that come with each event. Events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
+    },
+    {
+      "name": "workflows.run",
+      "binding": "WORKFLOWS",
+      "methods": ["start", "get", "cancel"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Run its own scheduled follow-ups",
+      "consent": "Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval."
+    },
+    {
+      "name": "approvals.request",
+      "binding": "APPROVALS",
+      "methods": ["request", "get", "list"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Ask for your sign-off",
+      "consent": "Put items in your approval queue and see whether they were approved, rejected or sent back with changes. It cannot approve anything itself."
+    },
+    {
+      "name": "notify.team",
+      "binding": "NOTIFY",
+      "methods": ["team"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Notify your team",
+      "consent": "Send notifications to you and your staff inside opensignoff. It cannot contact your customers with this permission."
+    },
+    {
+      "name": "notify.contact",
+      "binding": "NOTIFY",
+      "methods": ["contact"],
+      "implies": [],
+      "effect": "send",
+      "requiresApproval": true,
+      "title": "Message your contacts (with your approval)",
+      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until you approve it in your approval queue."
+    },
+    {
+      "name": "http.read",
+      "binding": "HTTP",
+      "methods": ["get"],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "Read from listed websites",
+      "consent": "Fetch information from the websites listed below, using keys you connect. It can include details in its requests to those websites, so only allow websites you trust. It cannot reach any other website."
+    },
+    {
+      "name": "http.write",
+      "binding": "HTTP",
+      "methods": ["send"],
+      "implies": [],
+      "effect": "send",
+      "requiresApproval": true,
+      "title": "Send to listed websites (with your approval)",
+      "consent": "Prepare changes on the websites listed below, such as posting, booking or paying, using keys you connect. Nothing is sent until you approve it in your approval queue."
+    },
+    {
+      "name": "pages.manage",
+      "binding": "PAGES",
+      "methods": ["check", "list", "unpublish"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Check and take down its own web pages",
+      "consent": "Check draft web pages, list the pages it has published on your website, and take its own pages down at once. It cannot publish anything with this permission."
+    },
+    {
+      "name": "pages.publish",
+      "binding": "PAGES",
+      "methods": ["requestPublish"],
+      "implies": ["pages.manage"],
+      "effect": "publish",
+      "requiresApproval": true,
+      "title": "Publish web pages (with your approval)",
+      "consent": "Prepare web pages to be shown to the public on your website. Nothing is published until you approve it in your approval queue, where you see the page itself. Includes checking, listing and taking down its own pages."
+    },
+    {
+      "name": "forms.collect",
+      "binding": null,
+      "methods": [],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Collect details through forms on your pages",
+      "consent": "Collect the details listed below from visitors through forms on your published pages. Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval."
+    }
+  ]
+}

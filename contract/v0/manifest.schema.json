@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/morshedgit/opensignoff/contract/v0/manifest.schema.json",
+  "title": "opensignoff plugin manifest, contract v0",
+  "$comment": "Only the keywords listed in contract/v0/jsonschema.ts are allowed in this file; a test fails on any other keyword. Rules that span fields (for example http.read needs allowedHosts) live in contract/v0/validate.ts.",
+  "type": "object",
+  "required": ["contractVersion", "name", "displayName", "version", "description", "author", "scopes", "actions"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "contractVersion": {
+      "description": "Contract version this plugin was written against, \"<major>.<minor>\". A kernel that implements 0.N accepts any 0.M with M <= N.",
+      "type": "string",
+      "pattern": "^0\\.(0|[1-9][0-9]*)$"
+    },
+    "name": {
+      "description": "Plugin id. Lowercase, digits and hyphens. Also the prefix of every event the plugin emits.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+    },
+    "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+    "version": {
+      "description": "Plugin version, semver 2.0 without build metadata.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "description": { "type": "string", "minLength": 1, "maxLength": 280 },
+    "author": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "url": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 200 }
+      }
+    },
+    "scopes": {
+      "description": "Scope names from contract/v0/scopes.json. Plain strings only: approval behavior is fixed by the scope, not set here.",
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "enum": [
+          "crm.contacts.read",
+          "crm.contacts.write",
+          "crm.timeline.read",
+          "crm.timeline.write",
+          "crm.deals.read",
+          "crm.deals.write",
+          "events.emit",
+          "events.subscribe",
+          "workflows.run",
+          "approvals.request",
+          "notify.team",
+          "notify.contact",
+          "http.read",
+          "http.write",
+          "pages.manage",
+          "pages.publish",
+          "forms.collect"
+        ]
+      }
+    },
+    "http": {
+      "description": "Required when the plugin holds http.read or http.write. Calls go through the kernel gateway, which checks the host and injects credentials.",
+      "type": "object",
+      "required": ["allowedHosts"],
+      "additionalProperties": false,
+      "properties": {
+        "allowedHosts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/host" }
+        },
+        "credentials": {
+          "description": "Keys the owner connects at install. The plugin names a credential on a call; it never sees the secret.",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": ["name", "description", "hosts"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+              "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "hosts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/host" } }
+            }
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "emits": {
+          "description": "Events this plugin announces. Each type starts with \"<name>.\".",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["type", "description"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "$ref": "#/$defs/eventType" },
+              "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "payloadSchema": { "type": "object" }
+            }
+          }
+        },
+        "subscribes": {
+          "description": "Event types this plugin wants delivered to its events handler.",
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/eventType" }
+        }
+      }
+    },
+    "crons": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["name", "schedule", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "schedule": { "description": "Five-field cron expression, UTC, numbers only.", "type": "string", "minLength": 9, "maxLength": 100 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      }
+    },
+    "actions": {
+      "description": "Every action the plugin offers. The MCP server lists these as tools; ui.json points at them.",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["name", "kind", "description", "inputSchema"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "kind": {
+            "description": "query: reads only, safe to call any time. command: changes data or asks for something to happen.",
+            "enum": ["query", "command"]
+          },
+          "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "destructive": { "description": "Hint for MCP clients that the action removes or overwrites data.", "type": "boolean" },
+          "inputSchema": { "description": "JSON Schema for the input, root type object, same keyword subset as this file.", "type": "object" }
+        }
+      }
+    },
+    "workflows": {
+      "description": "Declared follow-up sequences the kernel runs durably. Started with WORKFLOWS.start.",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["name", "description", "steps"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["sleep"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "sleep": {
+                      "description": "How long to wait, for example \"24 hours\" or \"18 days\".",
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,3} (second|minute|hour|day|week)s?$"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["call"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "call": { "description": "Name of one of this plugin's command actions. It receives the workflow input.", "$ref": "#/$defs/identifier" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "public": {
+      "description": "Contract 0.2. What the plugin offers on the business's public website. Page HTML is runtime data passed to PAGES, not part of the bundle; only forms are declared here.",
+      "type": "object",
+      "required": ["forms"],
+      "additionalProperties": false,
+      "properties": {
+        "forms": {
+          "description": "Forms the kernel renders where a published page places <os-form ref=\"<id>\">. Needs the scope forms.collect. The kernel writes the form markup, the honeypot and the consent checkbox; the plugin never writes form HTML.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/publicForm" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "publicForm": {
+      "type": "object",
+      "required": ["id", "title", "submitLabel", "fields"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "description": "Form id, unique in the manifest. Lowercase letters, digits and hyphens, at most 40 characters. Posts go to /_os/f/<plugin>/<id>.", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "submitLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["name", "type", "label"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "description": "Posted field name. Lowercase letters, digits and underscores; not starting with _os_ or utm_, which the kernel uses.", "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
+              "type": { "enum": ["text", "email", "tel", "textarea", "select", "checkbox"] },
+              "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "required": { "type": "boolean" },
+              "maxLength": { "description": "Longest accepted value in characters. Default 200.", "type": "integer", "minimum": 1, "maximum": 5000 },
+              "contactField": { "description": "The contact field this value fills. Each at most once per form.", "enum": ["name", "email", "phone"] },
+              "options": {
+                "description": "Only on select fields, which need them.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 50,
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+              }
+            }
+          }
+        },
+        "tags": { "description": "Added to the contact on every submission.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 40 } },
+        "consent": {
+          "description": "An unticked checkbox with exactly this text; ticking it stores a consent record.",
+          "type": "object",
+          "required": ["purpose", "text"],
+          "additionalProperties": false,
+          "properties": {
+            "purpose": { "enum": ["marketing"] },
+            "text": { "type": "string", "minLength": 1, "maxLength": 500 }
+          }
+        },
+        "event": { "description": "Emitted by the kernel on each submission. Starts with \"<name>.\" and is listed in events.emits.", "$ref": "#/$defs/eventType" },
+        "thanksPath": { "description": "Path of the published page a visitor is sent to after a submission. Page path rules (docs/public.md section 6).", "type": "string", "maxLength": 100 }
+      }
+    },
+    "identifier": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]{0,47}$" },
+    "eventType": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_]*)+$", "maxLength": 100 },
+    "host": {
+      "description": "Bare hostname, optionally starting with \"*.\" to include subdomains. No scheme, port, path or IP address.",
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+    }
+  }
+}

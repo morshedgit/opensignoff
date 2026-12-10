@@ -1,0 +1,31 @@
+{
+  "name": "opensignoff",
+  "version": "0.2.0",
+  "description": "Open-source, AI-first alternative to GoHighLevel for small businesses. A slim kernel that extends itself with AI-generated plugins, and nothing goes live without your sign-off. Built on Cloudflare.",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "opensignoff": "bin/opensignoff.js"
+  },
+  "exports": {
+    "./worker": {
+      "types": "./worker/index.d.ts",
+      "default": "./worker/index.js"
+    },
+    "./worker/classes": {
+      "types": "./worker/classes.d.ts",
+      "default": "./worker/classes.js"
+    },
+    "./astro": {
+      "types": "./astro/index.d.ts",
+      "default": "./astro/index.js"
+    },
+    "./contract/*": "./contract/*",
+    "./config/required.json": "./config/required.json",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

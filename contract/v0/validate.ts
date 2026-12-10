@@ -1,0 +1,745 @@
+// Validator for a whole plugin bundle, contract v0. Pure TypeScript with no
+// runtime dependencies and no Node or Workers APIs beyond TextEncoder, so the
+// kernel can run the same code in workerd and the tests run it in Node.
+//
+// A bundle is a map of relative POSIX path to file text, the form in which
+// plugin source arrives over MCP or from git:
+//
+//   manifest.json            required
+//   ui.json                  required
+//   worker.ts                required
+//   migrations/NNNN_name.sql zero or more, numbered 0001, 0002, ... with no gaps
+//
+// Every rule reports a stable `code`; tests assert on codes, and the builder
+// can show `message` to the AI so it can fix the bundle.
+import manifestSchema from "./manifest.schema.json" with { type: "json" };
+import uiSchema from "./ui.schema.json" with { type: "json" };
+import scopeList from "./scopes.json" with { type: "json" };
+import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
+
+// Contract versions this validator (and the kernel that embeds it) accepts.
+// Minor versions within v0 only add things, so 0.N accepts every 0.M, M <= N.
+export const CONTRACT_VERSION = "0.2";
+export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
+export const MAX_BUNDLE_BYTES = 1024 * 1024;
+
+export type Bundle = Record<string, string>;
+
+export type BundleError = {
+  code: string;
+  file: string;
+  // JSON Pointer for JSON files, "line N" for source files, "" otherwise.
+  path: string;
+  message: string;
+};
+
+export type Scope = {
+  name: string;
+  binding: string | null;
+  methods: string[];
+  implies: string[];
+  effect: "read" | "write" | "send" | "spend" | "publish" | "install";
+  requiresApproval: boolean;
+  title: string;
+  consent: string;
+};
+
+export const SCOPES: readonly Scope[] = scopeList.scopes as Scope[];
+const SCOPE_BY_NAME = new Map(SCOPES.map((s) => [s.name, s]));
+
+// Events the kernel emits. Subscribing to one needs the read scope for the
+// data it carries, so events are not a way around crm.*.read.
+export const CORE_EVENTS: readonly { type: string; requires: string; description: string }[] = scopeList.coreEvents;
+// Plugin names that would let a plugin's events look like the kernel's.
+export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
+
+// Minimal manifest shape for the cross-field rules; the JSON Schema is the
+// full definition.
+type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown> };
+export type Manifest = {
+  contractVersion: string;
+  name: string;
+  version: string;
+  scopes: string[];
+  http?: { allowedHosts: string[]; credentials?: { name: string; hosts: string[] }[] };
+  events?: { emits?: { type: string; payloadSchema?: Record<string, unknown> }[]; subscribes?: string[] };
+  crons?: { name: string; schedule: string }[];
+  actions: Action[];
+  workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
+  public?: { forms: PublicForm[] };
+};
+
+// Contract 0.2: a form the kernel renders on published pages (docs/public.md
+// sections 7 and 9).
+export type PublicFormField = {
+  name: string;
+  type: "text" | "email" | "tel" | "textarea" | "select" | "checkbox";
+  label: string;
+  required?: boolean;
+  maxLength?: number;
+  contactField?: "name" | "email" | "phone";
+  options?: string[];
+};
+export type PublicForm = {
+  id: string;
+  title: string;
+  submitLabel: string;
+  fields: PublicFormField[];
+  tags?: string[];
+  consent?: { purpose: "marketing"; text: string };
+  event?: string;
+  thanksPath?: string;
+};
+
+// A field without maxLength accepts this many characters.
+export const FORM_FIELD_DEFAULT_MAX_LENGTH = 200;
+// The sum of a form's maxLength values, so the timeline entry of one
+// submission fits in its 16 KiB data limit (docs/public.md section 7).
+export const FORM_MAX_TOTAL_LENGTH = 6000;
+// Field names the kernel uses in its own form markup.
+const RESERVED_FIELD_PREFIXES = ["_os_", "utm_"];
+
+type Ui = {
+  contractVersion: string;
+  pages: { id: string; components: Record<string, unknown>[] }[];
+};
+
+export type BundleReport = { ok: boolean; errors: BundleError[]; manifest?: Manifest };
+
+// ---------------------------------------------------------------------------
+// Scope helpers shared with the kernel
+// ---------------------------------------------------------------------------
+
+// Declared scopes plus everything they imply.
+export function effectiveScopes(declared: readonly string[]): string[] {
+  const out = new Set<string>();
+  const visit = (name: string) => {
+    if (out.has(name)) return;
+    out.add(name);
+    for (const implied of SCOPE_BY_NAME.get(name)?.implies ?? []) visit(implied);
+  };
+  declared.forEach(visit);
+  return [...out].sort();
+}
+
+// The env bindings a plugin receives and the methods each one implements.
+// The kernel mints exactly these stubs; nothing else goes in env.
+export function bindingsFor(declared: readonly string[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const name of effectiveScopes(declared)) {
+    const scope = SCOPE_BY_NAME.get(name);
+    if (!scope?.binding) continue;
+    out[scope.binding] = [...new Set([...(out[scope.binding] ?? []), ...scope.methods])].sort();
+  }
+  return out;
+}
+
+const APPROVAL_SOURCES = () => SCOPES.filter((s) => s.requiresApproval || s.name === "approvals.request").map((s) => s.name);
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+const MIGRATION_FILE = /^migrations\/(\d{4})_[a-z0-9_]{1,60}\.sql$/;
+
+export function validateBundle(files: Bundle): BundleReport {
+  const errors: BundleError[] = [];
+  const add = (code: string, file: string, path: string, message: string) => errors.push({ code, file, path, message });
+
+  // Files and size.
+  let bytes = 0;
+  for (const [file, text] of Object.entries(files)) {
+    bytes += new TextEncoder().encode(text).length;
+    const base = file.split("/").pop() ?? file;
+    if (file.startsWith("/") || file.includes("\\") || file.split("/").some((p) => p === ".." || p === "." || p === "")) {
+      add("bundle.path", file, "", "paths must be relative POSIX paths inside the bundle");
+    } else if (base === "package.json" || base === "package-lock.json" || file.startsWith("node_modules/")) {
+      add("bundle.package-json", file, "", "plugins cannot declare npm dependencies in contract v0; the build would fetch them from the npm registry. Use core stubs instead.");
+    } else if (base === "schema.sql") {
+      add("bundle.schema-sql", file, "", "contract v0 has no schema.sql; put each schema change in a new migrations/NNNN_name.sql file");
+    } else if (file.startsWith("migrations/")) {
+      if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
+    } else if (!["manifest.json", "ui.json", "worker.ts"].includes(file)) {
+      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts and migrations/NNNN_name.sql");
+    }
+  }
+  if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
+  for (const required of ["manifest.json", "ui.json", "worker.ts"]) {
+    if (typeof files[required] !== "string") add("bundle.missing-file", required, "", `${required} is required`);
+  }
+
+  // manifest.json
+  const manifest = parseJson(files["manifest.json"], "manifest.json", errors);
+  let manifestOk = false;
+  if (manifest !== undefined) {
+    const schemaErrors = validateSchema(manifestSchema as JsonSchema, manifest);
+    for (const e of schemaErrors) add(`schema.${e.keyword}`, "manifest.json", e.path, e.message);
+    manifestOk = schemaErrors.length === 0;
+    if (manifestOk) checkManifest(manifest as Manifest, add);
+  }
+
+  // ui.json
+  const ui = parseJson(files["ui.json"], "ui.json", errors);
+  if (ui !== undefined) {
+    const schemaErrors = validateSchema(uiSchema as JsonSchema, ui);
+    for (const e of schemaErrors) add(`schema.${e.keyword}`, "ui.json", e.path, e.message);
+    if (schemaErrors.length === 0 && manifestOk) checkUi(ui as Ui, manifest as Manifest, add);
+  }
+
+  checkMigrations(files, add);
+  if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
+
+  return { ok: errors.length === 0, errors, manifest: manifestOk ? (manifest as Manifest) : undefined };
+}
+
+function parseJson(text: string | undefined, file: string, errors: BundleError[]): unknown {
+  if (typeof text !== "string") return undefined;
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    errors.push({ code: "json.parse", file, path: "", message: err instanceof Error ? err.message : String(err) });
+    return undefined;
+  }
+}
+
+type Add = (code: string, file: string, path: string, message: string) => void;
+
+// ---------------------------------------------------------------------------
+// manifest.json rules that span fields
+// ---------------------------------------------------------------------------
+
+function checkManifest(m: Manifest, add: Add): void {
+  const F = "manifest.json";
+  if (!versionSupported(m.contractVersion)) {
+    add("manifest.contract-version", F, "/contractVersion", `contract ${m.contractVersion} is newer than this kernel supports (${CONTRACT_VERSION})`);
+  }
+  const scopes = new Set(effectiveScopes(m.scopes));
+  const needScope = (scope: string, path: string, what: string) => {
+    if (!scopes.has(scope)) add("manifest.scope-missing", F, path, `${what} requires the scope "${scope}"`);
+  };
+
+  // HTTP: the allowlist and the scope come together.
+  const holdsHttp = scopes.has("http.read") || scopes.has("http.write");
+  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read and http.write need http.allowedHosts");
+  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds neither http.read nor http.write");
+  for (const [i, cred] of (m.http?.credentials ?? []).entries()) {
+    for (const [j, host] of cred.hosts.entries()) {
+      if (!m.http!.allowedHosts.some((allowed) => hostCovers(allowed, host))) {
+        add("manifest.credential-host", F, `/http/credentials/${i}/hosts/${j}`, `credential host ${host} is not in http.allowedHosts`);
+      }
+    }
+  }
+
+  // Events.
+  for (const [i, e] of (m.events?.emits ?? []).entries()) {
+    if (!e.type.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `/events/emits/${i}/type`, `emitted event types start with "${m.name}."`);
+    if (e.payloadSchema) checkPluginSchema(e.payloadSchema, `/events/emits/${i}/payloadSchema`, add);
+  }
+  if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
+  if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
+  (m.events?.subscribes ?? []).forEach((type, i) => {
+    const area = type.split(".")[0];
+    if (!RESERVED_NAMES.includes(area)) return; // another plugin's event
+    const core = CORE_EVENTS.find((e) => e.type === type);
+    if (!core) add("manifest.event-unknown", F, `/events/subscribes/${i}`, `"${type}" is not a core event; core events are ${CORE_EVENTS.map((e) => e.type).join(", ")}`);
+    else needScope(core.requires, `/events/subscribes/${i}`, `subscribing to ${type}`);
+  });
+  if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
+  if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
+
+  // Names are unique within their list.
+  const unique = (list: { name?: string; type?: string }[] | undefined, path: string, key: "name" | "type") => {
+    const seen = new Set<string>();
+    (list ?? []).forEach((item, i) => {
+      const v = item[key] as string;
+      if (seen.has(v)) add("manifest.duplicate-name", F, `${path}/${i}/${key}`, `"${v}" is declared twice`);
+      seen.add(v);
+    });
+  };
+  unique(m.actions, "/actions", "name");
+  unique(m.crons, "/crons", "name");
+  unique(m.workflows, "/workflows", "name");
+  unique(m.events?.emits, "/events/emits", "type");
+
+  // Action input schemas are written by the plugin and validated by the
+  // kernel with the same interpreter, and listed as MCP tool schemas.
+  m.actions.forEach((a, i) => checkPluginSchema(a.inputSchema, `/actions/${i}/inputSchema`, add, true));
+
+  // Crons.
+  (m.crons ?? []).forEach((c, i) => {
+    const problem = cronProblem(c.schedule);
+    if (problem) add("manifest.cron-schedule", F, `/crons/${i}/schedule`, problem);
+  });
+
+  // Workflow steps call this plugin's own command actions.
+  const actions = new Map(m.actions.map((a) => [a.name, a]));
+  (m.workflows ?? []).forEach((w, i) =>
+    w.steps.forEach((step, j) => {
+      if (!("call" in step)) return;
+      const target = actions.get(step.call);
+      if (!target) add("manifest.workflow-call", F, `/workflows/${i}/steps/${j}/call`, `no action named "${step.call}"`);
+      else if (target.kind !== "command") add("manifest.workflow-call", F, `/workflows/${i}/steps/${j}/call`, `"${step.call}" is a query; workflow steps call command actions`);
+    }),
+  );
+
+  if (m.public) checkForms(m, scopes, add);
+
+  // A bundle that uses a 0.2 feature says 0.2, so a 0.1 kernel refuses it by
+  // version rather than with a schema error.
+  if (minorOf(m.contractVersion) < 2) {
+    const why = (what: string) => `${what} is new in contract 0.2; set "contractVersion": "0.2" in manifest.json and ui.json`;
+    if (m.public) add("manifest.contract-feature", F, "/public", why("public"));
+    m.scopes.forEach((s, i) => {
+      if (SCOPES_SINCE_0_2.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
+    });
+  }
+}
+
+const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
+const minorOf = (v: string) => Number(v.split(".")[1]);
+// The field type each contact field must use (manager decision on PR #88).
+const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };
+// The longest value a field that fills a contact field may accept, from the
+// CRM's own limits (worker/kernel/crm.ts LIMITS.name, identity.ts
+// normalizeEmail). A phone is stored as at most 15 digits; 40 leaves room for
+// spaces, brackets and dashes as people type them. Such a field without
+// maxLength gets the smaller of this and the general default.
+export const CONTACT_FIELD_MAX_LENGTH: Record<string, number> = { name: 200, email: 254, phone: 40 };
+export function formFieldMaxLength(field: { maxLength?: number; contactField?: string }): number {
+  if (field.maxLength !== undefined) return field.maxLength;
+  const cap = field.contactField ? CONTACT_FIELD_MAX_LENGTH[field.contactField] : undefined;
+  return cap === undefined ? FORM_FIELD_DEFAULT_MAX_LENGTH : Math.min(cap, FORM_FIELD_DEFAULT_MAX_LENGTH);
+}
+
+// Contract 0.2: public.forms (docs/public.md section 9).
+function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
+  const F = "manifest.json";
+  const forms = m.public?.forms ?? [];
+  if (!scopes.has("forms.collect")) add("manifest.scope-missing", F, "/public/forms", 'public.forms requires the scope "forms.collect"');
+  const emits = new Set((m.events?.emits ?? []).map((e) => e.type));
+  const ids = new Set<string>();
+  forms.forEach((form, i) => {
+    const at = `/public/forms/${i}`;
+    if (ids.has(form.id)) add("manifest.duplicate-name", F, `${at}/id`, `form "${form.id}" is declared twice`);
+    ids.add(form.id);
+
+    const names = new Set<string>();
+    const mapped = new Set<string>();
+    let total = 0;
+    form.fields.forEach((field, j) => {
+      const fat = `${at}/fields/${j}`;
+      if (names.has(field.name)) add("manifest.duplicate-name", F, `${fat}/name`, `field "${field.name}" is declared twice in form ${form.id}`);
+      names.add(field.name);
+      const prefix = RESERVED_FIELD_PREFIXES.find((p) => field.name.startsWith(p));
+      if (prefix) add("manifest.form-field-name", F, `${fat}/name`, `field names starting with ${prefix} are the kernel's own form fields`);
+      if (field.type === "select" && !field.options) add("manifest.form-options", F, fat, "a select field needs options");
+      if (field.type !== "select" && field.options) add("manifest.form-options", F, `${fat}/options`, "options are only for select fields");
+      if (field.contactField) {
+        if (field.type !== CONTACT_FIELD_TYPE[field.contactField]) {
+          add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" goes on a field of type "${CONTACT_FIELD_TYPE[field.contactField]}", not "${field.type}"`);
+        }
+        const cap = CONTACT_FIELD_MAX_LENGTH[field.contactField];
+        if (field.maxLength !== undefined && field.maxLength > cap) {
+          add("manifest.form-length", F, `${fat}/maxLength`, `a field that fills the contact's ${field.contactField} accepts at most ${cap} characters, the contact list's own limit`);
+        }
+        if (mapped.has(field.contactField)) add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" is used twice in form ${form.id}`);
+        mapped.add(field.contactField);
+      }
+      total += formFieldMaxLength(field);
+    });
+    if (!mapped.has("email") && !mapped.has("phone")) {
+      add("manifest.form-contact-field", F, `${at}/fields`, `form ${form.id} needs a field with contactField "email" or "phone", so every submission reaches one contact`);
+    }
+    if (total > FORM_MAX_TOTAL_LENGTH) {
+      add("manifest.form-length", F, `${at}/fields`, `the fields of form ${form.id} accept ${total} characters in all (maxLength, default ${FORM_FIELD_DEFAULT_MAX_LENGTH} each); the limit is ${FORM_MAX_TOTAL_LENGTH}`);
+    }
+    if (form.event !== undefined) {
+      if (!form.event.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `${at}/event`, `a form's event starts with "${m.name}."`);
+      else if (!emits.has(form.event)) add("manifest.form-event", F, `${at}/event`, `"${form.event}" is not listed in events.emits; list it there so subscribers see it at install`);
+    }
+    if (form.thanksPath !== undefined) {
+      const problem = pagePathProblem(form.thanksPath);
+      if (problem) add("manifest.form-path", F, `${at}/thanksPath`, problem);
+    }
+  });
+}
+
+// The rules for a public page path (docs/public.md section 6). Shared with the
+// kernel's publish check, so a thanksPath is always a path a page can have.
+export const MAX_PAGE_PATH = 100;
+export function pagePathProblem(path: string): string | null {
+  if (!path.startsWith("/")) return "a page path starts with /";
+  if (path === "/") return "a page path cannot be / itself";
+  if (path.length > MAX_PAGE_PATH) return `a page path is at most ${MAX_PAGE_PATH} characters`;
+  // No "_", so nothing can be under the kernel's reserved /_os/ prefix.
+  if (!/^[a-z0-9\/-]+$/.test(path)) return "a page path uses only lowercase letters, digits, - and /";
+  if (path.includes("//")) return "a page path has no //";
+  if (path.endsWith("/")) return "a page path does not end with /";
+  return null;
+}
+
+function checkPluginSchema(schema: Record<string, unknown>, path: string, add: Add, isInput = false): void {
+  const F = "manifest.json";
+  for (const problem of unsupportedKeywords(schema, { pluginSchema: true })) add("manifest.plugin-schema", F, path, problem);
+  if (isInput) {
+    if (schema.type !== "object") add("manifest.plugin-schema", F, `${path}/type`, 'an action inputSchema has root "type": "object"');
+    if (schema.additionalProperties !== false) add("manifest.plugin-schema", F, `${path}/additionalProperties`, 'an action inputSchema sets "additionalProperties": false');
+  }
+}
+
+function versionSupported(v: string): boolean {
+  const [major, minor] = v.split(".").map(Number);
+  const [kMajor, kMinor] = CONTRACT_VERSION.split(".").map(Number);
+  return major === kMajor && minor <= kMinor;
+}
+
+function hostCovers(allowed: string, host: string): boolean {
+  if (allowed === host) return true;
+  if (!allowed.startsWith("*.")) return false;
+  const base = allowed.slice(2);
+  return host === base || host.endsWith(`.${base}`);
+}
+
+// Five numeric cron fields: minute, hour, day of month, month, day of week.
+const CRON_FIELDS: [string, number, number][] = [
+  ["minute", 0, 59],
+  ["hour", 0, 23],
+  ["day of month", 1, 31],
+  ["month", 1, 12],
+  ["day of week", 0, 6],
+];
+
+export function cronProblem(expr: string): string | null {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return `cron needs 5 fields (minute hour day-of-month month day-of-week), got ${parts.length}`;
+  for (const [i, part] of parts.entries()) {
+    const [field, lo, hi] = CRON_FIELDS[i];
+    for (const item of part.split(",")) {
+      const m = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(item);
+      if (!m) return `${field}: "${item}" is not a number, range, list or step`;
+      const nums = [m[2], m[3]].filter((x) => x !== undefined).map(Number);
+      if (nums.some((n) => n < lo || n > hi)) return `${field}: values must be ${lo}-${hi}`;
+      if (nums.length === 2 && nums[0] > nums[1]) return `${field}: range "${item}" is backwards`;
+      if (m[4] !== undefined && Number(m[4]) === 0) return `${field}: step cannot be 0`;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// ui.json rules that need the manifest
+// ---------------------------------------------------------------------------
+
+function checkUi(ui: Ui, m: Manifest, add: Add): void {
+  const F = "ui.json";
+  if (ui.contractVersion !== m.contractVersion) add("ui.contract-version", F, "/contractVersion", `ui.json says ${ui.contractVersion}, manifest.json says ${m.contractVersion}`);
+  const actions = new Map(m.actions.map((a) => [a.name, a]));
+  const scopes = new Set(effectiveScopes(m.scopes));
+  const ids = new Set<string>();
+  const claim = (id: string, path: string) => {
+    if (ids.has(id)) add("ui.duplicate-id", F, path, `id "${id}" is used twice`);
+    ids.add(id);
+  };
+  const ref = (name: unknown, kind: "query" | "command", path: string) => {
+    if (typeof name !== "string") return undefined;
+    const a = actions.get(name);
+    if (!a) add("ui.action-unknown", F, path, `no action named "${name}" in manifest.json`);
+    else if (a.kind !== kind) add("ui.action-kind", F, path, `"${name}" is a ${a.kind}; this needs a ${kind} action`);
+    return a;
+  };
+
+  ui.pages.forEach((page, p) => {
+    claim(page.id, `/pages/${p}/id`);
+    page.components.forEach((c, i) => {
+      const at = `/pages/${p}/components/${i}`;
+      claim(c.id as string, `${at}/id`);
+      switch (c.type) {
+        case "Form": {
+          const action = ref(c.action, "command", `${at}/action`);
+          checkFormFields(c, action, at, add);
+          break;
+        }
+        case "DataTable":
+        case "StatCard":
+          ref(c.source, "query", `${at}/source`);
+          break;
+        case "Kanban":
+          ref(c.source, "query", `${at}/source`);
+          if (c.move !== undefined) ref(c.move, "command", `${at}/move`);
+          break;
+        case "ApprovalCard":
+          if (!APPROVAL_SOURCES().some((s) => scopes.has(s))) {
+            add("ui.approval-scope", F, at, `ApprovalCard lists approvals this plugin creates; it needs one of ${APPROVAL_SOURCES().join(", ")}`);
+          }
+          break;
+      }
+    });
+  });
+}
+
+function checkFormFields(form: Record<string, unknown>, action: Action | undefined, at: string, add: Add): void {
+  const F = "ui.json";
+  const fields = form.fields as { name: string; input: string; options?: unknown[] }[];
+  fields.forEach((f, i) => {
+    if (f.input === "select" && !f.options) add("ui.form-options", F, `${at}/fields/${i}`, "a select field needs options");
+    if (f.input !== "select" && f.options) add("ui.form-options", F, `${at}/fields/${i}/options`, "options are only for select fields");
+  });
+  if (!action || action.kind !== "command") return;
+  const props = (action.inputSchema.properties ?? {}) as Record<string, unknown>;
+  const required = (action.inputSchema.required ?? []) as string[];
+  const names = new Set(fields.map((f) => f.name));
+  fields.forEach((f, i) => {
+    if (!Object.hasOwn(props, f.name)) add("ui.form-field-unknown", F, `${at}/fields/${i}/name`, `"${f.name}" is not a property of ${action.name}'s inputSchema`);
+  });
+  for (const r of required) {
+    if (!names.has(r)) add("ui.form-field-missing", F, `${at}/fields`, `${action.name} requires "${r}" but the form has no field for it`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Migrations
+// ---------------------------------------------------------------------------
+
+// Names the platform owns (_cf_, sqlite_) or keeps for the kernel (_os_).
+const RESERVED_SQL_NAME = /\b(_os_[a-z0-9_]*|_cf_[a-z0-9_]*|sqlite_[a-z0-9_]*)\b/i;
+// The loader runs each migration in its own transaction and records it in
+// the supervisor's database (out of the plugin's reach); these statements
+// would break that transaction or reach outside the facet's own database.
+const FORBIDDEN_SQL = /^\s*(ATTACH|DETACH|PRAGMA|VACUUM|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
+
+export function migrationFiles(files: Bundle): string[] {
+  return Object.keys(files)
+    .filter((f) => MIGRATION_FILE.test(f))
+    .sort();
+}
+
+function checkMigrations(files: Bundle, add: Add): void {
+  const list = migrationFiles(files);
+  list.forEach((file, i) => {
+    const n = Number(MIGRATION_FILE.exec(file)![1]);
+    if (n !== i + 1) add("migrations.sequence", file, "", `expected migration number ${String(i + 1).padStart(4, "0")}; numbers start at 0001 with no gaps or repeats`);
+    const sql = stripSql(files[file]);
+    const statements = sql.split(";").filter((s) => s.trim() !== "");
+    if (statements.length === 0) add("migrations.empty", file, "", "migration has no SQL statements");
+    const reserved = RESERVED_SQL_NAME.exec(sql);
+    if (reserved) add("migrations.reserved", file, "", `"${reserved[1]}" uses a reserved prefix (_os_, _cf_, sqlite_)`);
+    for (const s of statements) {
+      const bad = FORBIDDEN_SQL.exec(s);
+      if (bad) add("migrations.statement", file, "", `${bad[1].toUpperCase()} is not allowed in a migration`);
+    }
+  });
+}
+
+// Removes SQL comments, blanks string literals, and unquotes identifiers
+// ("x", [x], `x`) so rules only see SQL. Quoted identifiers keep their
+// letters (so "_os_x" is still caught) but lose quotes, semicolons and other
+// punctuation (so "a'b" cannot shift where a string starts). One left-to-right
+// pass, so whichever quote opens first wins, as in SQLite.
+function stripSql(sql: string): string {
+  return sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, (m) => {
+    if (m.startsWith("'")) return "''";
+    if (m.startsWith("--") || m.startsWith("/*")) return " ";
+    return ` ${m.slice(1, -1).replace(/[^A-Za-z0-9_]/g, "_")} `;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// worker.ts import rules
+//
+// A lint on the source text, not a parser: it catches what a well-meaning
+// author or AI writes. The enforcement is the loader (globalOutbound null,
+// only granted stubs in env) and the build, which gets no package.json.
+// ---------------------------------------------------------------------------
+
+function checkWorker(source: string, add: Add): void {
+  const F = "worker.ts";
+  const code = stripJsComments(source);
+  const lineOf = (index: number) => `line ${code.slice(0, index).split("\n").length}`;
+
+  // Whitespace after the keyword is optional: import{x}from"y" and
+  // export*from"y" are valid JavaScript.
+  const staticImport = /(?:^|[^\w$.])(import|export)\b\s*(type\b\s*)?([\w*{}\s,$]*?)\s*from\s*(["'])([^"'\n]*)\4/g;
+  for (const m of code.matchAll(staticImport)) {
+    const [, keyword, typeKeyword, clause, , specifier] = m;
+    const at = lineOf(m.index! + m[0].indexOf(keyword));
+    if (specifier !== CONTRACT_TYPES_MODULE) {
+      add("worker.import", F, at, importMessage(specifier));
+    } else if (!typeKeyword && !allInlineTypes(clause)) {
+      add("worker.value-import", F, at, `${keyword} from "${CONTRACT_TYPES_MODULE}" must be type-only: write "${keyword} type { ... }"`);
+    }
+  }
+  for (const m of code.matchAll(/(?:^|[^\w$.])import\s*(["'])([^"'\n]*)\1/g)) {
+    add("worker.import", F, lineOf(m.index!), importMessage(m[2]));
+  }
+  for (const m of code.matchAll(/\bimport\s*\(/g)) add("worker.dynamic-import", F, lineOf(m.index!), "dynamic import() is not allowed");
+  for (const m of code.matchAll(/\brequire\s*\(/g)) add("worker.require", F, lineOf(m.index!), "require() is not allowed");
+  if (!/(?:^|[\s;{}])export\s+default\b/.test(code)) add("worker.default-export", F, "", "worker.ts must `export default { actions: { ... } } satisfies Plugin<Scopes>`");
+}
+
+function allInlineTypes(clause: string): boolean {
+  const inner = /^\{([\s\S]*)\}$/.exec(clause.trim());
+  if (!inner) return false;
+  const names = inner[1].split(",").map((s) => s.trim()).filter(Boolean);
+  return names.length > 0 && names.every((n) => n.startsWith("type "));
+}
+
+function importMessage(specifier: string): string {
+  const why = specifier.startsWith("node:")
+    ? "Node built-ins do not exist in the sandbox"
+    : specifier.startsWith("cloudflare:")
+      ? "the kernel wraps the plugin in its own Worker classes, so plugins do not import Workers runtime modules"
+      : /^(\.|\/)/.test(specifier)
+        ? "a v0 bundle has a single worker.ts"
+        : /^[a-z]+:/i.test(specifier)
+          ? "URL imports are not allowed"
+          : "npm packages are not allowed in contract v0 (the build would fetch them from the registry); use core stubs";
+  return `import of "${specifier}" is not allowed: ${why}. The only allowed import is \`import type { ... } from "${CONTRACT_TYPES_MODULE}"\`.`;
+}
+
+// Replaces // and /* */ comments with spaces (newlines kept) while leaving
+// strings and template literals alone.
+export function stripJsComments(src: string): string {
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (c === "/" && next === "/") {
+      while (i < src.length && src[i] !== "\n") (out += " "), i++;
+    } else if (c === "/" && next === "*") {
+      const end = src.indexOf("*/", i + 2);
+      const stop = end === -1 ? src.length : end + 2;
+      out += src.slice(i, stop).replace(/[^\n]/g, " ");
+      i = stop;
+    } else if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c) {
+        if (src[j] === "\\") j++;
+        else if (c !== "`" && src[j] === "\n") break;
+        j++;
+      }
+      out += src.slice(i, j + 1);
+      i = j + 1;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Upgrades: what changed between the installed bundle and a new one
+// ---------------------------------------------------------------------------
+
+export type UpgradeReport = BundleReport & {
+  // Shown on the update consent screen; empty lists mean no new consent.
+  addedScopes: string[];
+  removedScopes: string[];
+  addedHosts: string[];
+  // Credential names the owner has not connected yet.
+  addedCredentials: string[];
+  // Existing credentials that will now be sent to a host they were not
+  // sent to before. The owner's stored key goes somewhere new.
+  changedCredentials: string[];
+  // Event types the plugin newly receives.
+  addedSubscriptions: string[];
+  addedMigrations: string[];
+  // Contract 0.2: ids of public forms that are new or whose declaration
+  // changed in any way (fields, contact mapping, consent text, event, ...).
+  changedForms: string[];
+  // Ids of installed public forms the new version no longer declares. Pages
+  // that place them stop showing a working form; no consent is needed.
+  removedForms: string[];
+  needsConsent: boolean;
+};
+
+export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport {
+  const report = validateBundle(next);
+  const errors = [...report.errors];
+  const add: Add = (code, file, path, message) => errors.push({ code, file, path, message });
+  const before = safeManifest(installed);
+  const after = report.manifest;
+
+  const oldMigrations = migrationFiles(installed);
+  const newMigrations = migrationFiles(next);
+  for (const file of oldMigrations) {
+    if (!Object.hasOwn(next, file)) add("upgrade.migration-removed", file, "", "applied migrations cannot be removed; add a new migration that undoes the change");
+    else if (normalizeText(installed[file]) !== normalizeText(next[file])) add("upgrade.migration-changed", file, "", "applied migrations cannot be edited; add a new migration instead");
+  }
+
+  if (before && after) {
+    if (before.name !== after.name) add("upgrade.name-changed", "manifest.json", "/name", `name changed from ${before.name} to ${after.name}`);
+    if (compareSemver(after.version, before.version) <= 0) add("upgrade.version-not-greater", "manifest.json", "/version", `version ${after.version} must be greater than the installed ${before.version}`);
+  }
+
+  const oldScopes = new Set(effectiveScopes(before?.scopes ?? []));
+  const newScopes = effectiveScopes(after?.scopes ?? []);
+  const oldHosts = new Set(before?.http?.allowedHosts ?? []);
+  const addedScopes = newScopes.filter((s) => !oldScopes.has(s));
+  const addedHosts = (after?.http?.allowedHosts ?? []).filter((h) => !oldHosts.has(h));
+  // Credentials are compared by name and host set: the same name sent to a
+  // new host is a change the owner must see.
+  const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, new Set(c.hosts)]));
+  const newCredentials = after?.http?.credentials ?? [];
+  const addedCredentials = newCredentials.map((c) => c.name).filter((n) => !oldCredentials.has(n));
+  const changedCredentials = newCredentials
+    .filter((c) => oldCredentials.has(c.name) && c.hosts.some((h) => !oldCredentials.get(c.name)!.has(h)))
+    .map((c) => c.name);
+  const oldSubscriptions = new Set(before?.events?.subscribes ?? []);
+  const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
+  const oldForms = new Map((before?.public?.forms ?? []).map((f) => [f.id, canonicalJson(f)]));
+  const changedForms = (after?.public?.forms ?? []).filter((f) => oldForms.get(f.id) !== canonicalJson(f)).map((f) => f.id);
+  return {
+    ok: errors.length === 0,
+    errors,
+    manifest: after,
+    addedScopes,
+    removedScopes: [...oldScopes].filter((s) => !newScopes.includes(s)).sort(),
+    addedHosts,
+    addedCredentials,
+    changedCredentials,
+    addedSubscriptions,
+    addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
+    changedForms,
+    removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f) => f.id === id)),
+    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length > 0,
+  };
+}
+
+function safeManifest(files: Bundle): Manifest | undefined {
+  try {
+    return JSON.parse(files["manifest.json"]) as Manifest;
+  } catch {
+    return undefined;
+  }
+}
+
+// JSON with object keys sorted, so key order is not a change.
+function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v);
+}
+
+// Line endings differ between checkouts (CRLF on Windows); content does not.
+const normalizeText = (s: string) => s.replace(/\r\n/g, "\n");
+
+export function compareSemver(a: string, b: string): number {
+  const parse = (v: string) => {
+    const [core, pre] = v.split("-", 2);
+    return { nums: core.split(".").map(Number), pre };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < 3; i++) if (x.nums[i] !== y.nums[i]) return x.nums[i] - y.nums[i];
+  if (x.pre === y.pre) return 0;
+  if (x.pre === undefined) return 1;
+  if (y.pre === undefined) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
