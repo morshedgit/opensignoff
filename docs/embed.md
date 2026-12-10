@@ -7,7 +7,7 @@ npx github:morshedgit/opensignoff#v0.2.0 add   # in the site's repo, once; asks 
 git commit -am "Add opensignoff" && git push
 ```
 
-This is a design. Building is split into issues (section 13); issue #125 put them after the v0.1 demos ("Not before the v0.1 demos"), and the owner accepted the demos on 2026-12-10 ("demos were acceptable"). Built so far: E3, the host dispatcher (`worker/embed.ts` and `worker/kernel/host-dispatch.ts`, issue #130), and E4, the `OS_` env mapping (`worker/kernel/env.ts`, `worker/embed-classes.ts`) and the schema guard (`worker/kernel/schema.ts`, issue #131); standalone mode uses only the schema guard. Spikes E1 and E2 are recorded in docs/spike.md. The owner's questions are in section 12.
+This is a design. Building is split into issues (section 13); issue #125 put them after the v0.1 demos ("Not before the v0.1 demos"), and the owner accepted the demos on 2026-12-10 ("demos were acceptable"). Built so far: E3, the host dispatcher (`worker/embed.ts` and `worker/kernel/host-dispatch.ts`, issue #130), and E4, the `OS_` env mapping (`worker/kernel/env.ts`, `worker/embed-classes.ts`) and the schema guard (`worker/kernel/schema.ts`, issue #131), of which standalone mode uses only the schema guard; E5, the package build (`npm run release`, `scripts/release.ts`, issue #132); and E6 and E7, the CLI (`add`, `sync`, `check`) and the build checks of the Astro integration (`package/`, issues #133 and #134). Spikes E1 and E2 are recorded in docs/spike.md. The owner's questions are in section 12.
 
 Example names used throughout: the business site is `example.com`, the admin app is `app.example.com`, the #124 instance name is `example`. No real domain or Worker name is ever committed to this repo.
 
@@ -28,7 +28,7 @@ Why bother: it fits risk 6 (an agency drops opensignoff into each client's site)
 
 ## 2. Facts this design relies on (checked 2026-12-10)
 
-These change quickly. Each one marked "spike" is not proven for our case and is a done-when item of the spikes (section 13, E1 and E2).
+These change quickly. Spikes E1 and E2 are done (2026-12-10, recorded in docs/spike.md with what they did not check); the facts below give their results where they tested one. Everything not marked as a spike or test result is read from the docs, not run.
 
 1. **Astro custom Worker entry.** `@astrojs/cloudflare` (the docs page shows v14.4.11) removed the `workerEntryPoint` option and `createExports()` in v13. A custom entry is now Wrangler's own `main` (for example `"main": "./src/worker.ts"`), and that file calls `handle(request, env, ctx)` from `@astrojs/cloudflare/handler`. The docs show the entry exporting a Durable Object class next to `export default { fetch, queue }`. They do not show Workflow classes or `WorkerEntrypoint` classes; spike E1 (docs/spike.md, "Embedded mode spike E1") ran a SQLite Durable Object, a Workflow, a `WorkerEntrypoint` through `ctx.exports` and a Worker Loader call from such an entry with v14.4.11, under `astro dev`, `astro preview` and `wrangler deploy --dry-run`, also with the classes re-exported through `export *`. The adapter adds a `SESSION` KV and an `IMAGES` binding to the output config on its own. With `run_worker_first: true`, `handle()` does not serve the site's `public/` files or Vite's client scripts under `astro dev` (spike E2), so the entry in section 4.4 uses the adapter's `cf()` helper instead (fact 2). Source: https://docs.astro.build/en/guides/integrations-guide/cloudflare/ ("Changed: Custom entrypoint API").
 2. **Astro builds with the Cloudflare Vite plugin.** Same page: `astro dev` and `astro preview` run in workerd through Cloudflare's Vite plugin. The adapter also documents an advanced routing helper (`cf()` from `@astrojs/cloudflare/fetch`, used with `FetchState`, `astro` and `finalize` from `astro/fetch`) that serves static assets through the `ASSETS` binding. Spike E2: from a Wrangler `main` entry with `run_worker_first: true`, `cf()` serves the site's pages, prerendered pages and files under `astro dev`, `astro preview` and the build; `handle()` does the same under preview but under dev answers Astro's `404` for `public/` files and `/@vite/client`. The reason, read from the adapter's source: in dev `handle()` takes Astro's fallback `404` route as a match and never asks `env.ASSETS`, where `cf()` checks the match first. `astro/fetch` and its `fetchFile` setting are documented in Astro 7 (since 7.0.0) and not marked experimental.
@@ -37,7 +37,7 @@ These change quickly. Each one marked "spike" is not proven for our case and is 
 5. **Vite plugin v2 is in beta** and reads `cloudflare.config.ts`, not Wrangler files; Wrangler cannot deploy what it builds. Source: https://developers.cloudflare.com/workers/vite-plugin/v2-beta/. The installer in this design targets v1 (Wrangler files) and must say so (Q8). On 2026-12-10 npm's `latest` for `@cloudflare/vite-plugin` was 2.0.3, but `@astrojs/cloudflare` 14.4.11 still depends on `^1.72.0` (spike E1).
 6. **Static assets answer before the Worker** unless `assets.run_worker_first` says otherwise. It is `true`, `false`, or a list of path patterns (at most 100). Patterns match paths only, never hosts. With `run_worker_first`, every matching request runs the Worker and is billed as a Worker request. Sources: https://developers.cloudflare.com/workers/static-assets/binding/ and https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/.
 7. **Durable Object classes: `exports` or `migrations`, never both.** The new declarative `exports` field (July 2026) replaces the `migrations` array; a Worker uses one, and once deployed with `exports` it cannot go back. Workflow entries in `exports` may sit beside `migrations`. Spike E1: both forms build and run locally through the adapter; both at once fail `astro build` with "`migrations` and `exports` are mutually exclusive". Sources: https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/ and https://developers.cloudflare.com/durable-objects/reference/durable-object-class-migrations-legacy/.
-8. **Installing from GitHub without the npm registry.** `npx github:<owner>/<repo>#<tag> <args>` downloads that tag's tree from GitHub, installs its `dependencies` (not its `devDependencies`) into npm's cache, and runs the `bin` named in its `package.json` with the arguments. npm builds a git install only when the package has a `prepare` script, which would also install the dev tools. Node does not strip TypeScript types from files under `node_modules`, so the `bin` must be JavaScript. `"private": true` blocks publishing only, not a git install. Source: npm docs for `npx` and `package.json` (git URLs as dependencies); to be confirmed by E5's test.
+8. **Installing from GitHub without the npm registry.** `npx github:<owner>/<repo>#<tag> <args>` downloads that tag's tree from GitHub, installs its `dependencies` (not its `devDependencies`) into npm's cache, and runs the `bin` named in its `package.json` with the arguments. npm builds a git install only when the package has a `prepare` script, which would also install the dev tools. Node does not strip TypeScript types from files under `node_modules`, so the `bin` must be JavaScript. `"private": true` blocks publishing only, not a git install. Source: npm docs for `npx` and `package.json` (git URLs as dependencies). E5's test (`scripts/release.test.ts`) confirmed the local part: from an empty npm cache and with `--offline`, `npx <built tree> --help` and `npx <packed tarball> --version` run the `bin` and install nothing else. A real `npx github:...#<tag>` was not run (no release tag is pushed yet).
 9. **Worker size.** Since 2026-09-04 only the uncompressed bundle counts, 64 MiB on every plan; global scope must finish within 1 second. Source: https://developers.cloudflare.com/workers/platform/limits/. Today's standalone dry run uploads 15.5 MiB (docs/deploy.md section 7). Spike E2 (local only): the kernel bundle imported into a site entry uploads 15972.20 KiB (gzip 4222.24 KiB), about 290 KiB more than the kernel alone, 13.3 MiB of it the bundler's esbuild wasm; `wrangler check startup` profiled 144 to 150 ms of local startup (kernel alone 111 to 133 ms, the site alone 44 to 51 ms). The deployed startup time is not measured.
 
 ## 3. The package `opensignoff` and how it reaches a site
@@ -56,25 +56,31 @@ Publishing to the npm registry later would shorten the command to `npx opensigno
 opensignoff/
 ├── package.json        # "exports" map below, "bin": { "opensignoff": "bin/opensignoff.js" }
 ├── bin/opensignoff.js  # the CLI: add, sync, check (plain JavaScript, no dependencies)
+├── lib/                # the CLI's code and the build checks, shared with astro/
 ├── worker/
 │   ├── index.js        # opensignoff(): the dispatcher (section 5) and the scheduled handler
 │   ├── classes.js      # the kernel's Durable Object, Workflow and WorkerEntrypoint classes
+│   ├── shared-<hash>.js  # kernel code both entries use, once
+│   ├── esbuild.wasm    # the plugin compiler's wasm, imported on demand
 │   └── *.d.ts
-├── astro/index.js      # the Astro integration: copies the shell, runs the build checks
-├── shell/              # the admin shell, prebuilt with base /_os/app/, plus its digest
+├── astro/index.js      # the Astro integration: copies the shell, runs the build checks (E7)
+├── shell/              # the admin shell, prebuilt with base /_os/app/, plus contract-digest.txt
 ├── contract/v0/        # the plugin contract (schemas, scopes.json, types.ts, validate)
 ├── config/required.json  # every binding, class, workflow, cron and secret the kernel needs
-└── LICENSE             # AGPL-3.0-only
+├── LICENSE             # AGPL-3.0-only
+└── THIRD-PARTY-LICENSES.txt  # the licences of the code bundled into worker/
 ```
 
-`package.json` exports: `opensignoff/worker`, `opensignoff/worker/classes`, `opensignoff/astro`, `opensignoff/contract`.
+`package.json` exports: `opensignoff/worker`, `opensignoff/worker/classes`, `opensignoff/astro` (with E7), `opensignoff/contract/*` (the contract's files as they are, so its digest can be recomputed from the package) and `opensignoff/config/required.json`.
+
+How E5 builds it (`scripts/release.ts`): esbuild, already installed with Wrangler and Astro, bundles `worker/embed.ts` and `worker/embed-classes.ts` in one run with code splitting, so the kernel's modules exist once; `hono`, the MCP server and the plugin bundler are inside, and only `cloudflare:workers` stays an import. `worker/index.d.ts` is hand-written (`package/worker/index.d.ts`, checked against `worker/embed.ts` by `package/types-check.ts` in `tsc`); `worker/classes.d.ts` is generated from the bundle's exports. The shell is Astro's build of `src/` with `base: "/_os/app/"`, without `public/_headers` (the dispatcher sets those headers). `npm run release` writes the tree to `dist-package/` (gitignored); `npm run release -- --commit` then writes it as the next commit of the local `release` branch and tags it `v<version>` from `package.json`, with git plumbing only (HEAD, the index and the working tree are untouched) and never pushes. It needs a clean working tree and a version other than `0.0.0`.
 
 What is left out, at build time, not by a runtime switch:
 
 - the `/spike` and `/test` routes, `FakeCore`, the spike's `PluginHost`, `ApprovalWorkflow`, `CoreApi` and `DenyAllGateway`. They exist for this repo's tests. Leaving them out of the bundle is stronger than today's `SPIKE_ROUTES` gate, because no var on the site's Worker can turn them on;
 - `snippets/site-forward.ts` and the `PublicSite` entrypoint (standalone only).
 
-`config/required.json` is the single list that `add`, `sync` and `check` read. It is generated from the same source as this repo's `wrangler.jsonc`, minus the spike and test-only entries (`PLUGIN_HOST`, `FAKE_CORE`, `APPROVAL` and their classes), so the two cannot drift (a test compares them).
+`config/required.json` is the single list that `add`, `sync` and `check` read. It is generated from the same source as this repo's `wrangler.jsonc`, minus the spike and test-only entries (`PLUGIN_HOST`, `FAKE_CORE`, `APPROVAL` and their classes), so the two cannot drift (`scripts/release.test.ts` maps it back and compares). In-Worker names carry `OS_`; account-wide names are templates on the #124 instance: `{instance}-db`, `{instance}-approval-ticket` and `{ratelimit+N}` (the instance's rate-limit base plus N). It carries both Durable Object forms, `exports` and `migrations` (tag `opensignoff-1`), for `add` to pick the site's one, and the list of classes `worker/classes.js` exports.
 
 ## 4. What `add` does
 
@@ -90,6 +96,8 @@ Run in the site's repo: `npx github:morshedgit/opensignoff#<tag> add`. One comma
 It never deploys: the site's own push does. It stops at the first failure with a plain message and leaves files it has not reached untouched.
 
 ### 4.1 Preconditions (refuse with a plain message)
+
+As built (E6, `package/lib/cli.js`): `add` reads the site's installed `node_modules/@astrojs/cloudflare/package.json` and accepts 14.x only (the custom-entry API the spikes tested, 14.4.11); it also refuses a Pages config (`pages_build_output_dir`) with an explanation, a folder that is not a git repository, a site that already has `opensignoff/` or an `opensignoff` dependency (run `sync`), an existing `src/worker.ts`, a singular `route` key, and `assets.binding` other than `ASSETS` or `assets.run_worker_first` other than `true` (it never overwrites them). A clash is any of opensignoff's names (bindings, vars, secrets, classes, Workflow and database names of the instance, `opensignoff-N` tags, the admin hostname) found anywhere in the site's config as a key or a string. A `wrangler.toml` is refused with a request to convert it to `wrangler.jsonc`, not with lines to add. `astro.config.*` is edited only when it is plain enough (the last import ends on its line; exactly one `integrations:` list outside comments and none in them, or a single `defineConfig({`); otherwise `add` leaves it untouched and prints the two lines to add by hand. When a write fails half-way, `add` stops and names what it wrote and the `git checkout` and `git clean` command that undoes exactly those files.
 
 - No `astro.config.*`, or no `@astrojs/cloudflare` adapter in it, or an adapter version below the one the spike pinned.
 - No `wrangler.jsonc` or `wrangler.json`. A `wrangler.toml` is refused with the lines to add by hand (writing TOML safely is a later issue). A `cloudflare.config.ts` (Vite plugin v2) is refused (Q8).
@@ -112,6 +120,8 @@ import opensignoff from "opensignoff/astro";
 // ...
 integrations: [opensignoff()],
 ```
+
+The integration also injects one server route, `/_os/[...rest]` (`package/astro/reserved.js`, a plain `404`): with Astro's default `output: "static"` the adapter otherwise builds an assets-only Worker without the site's entry, so the kernel would never be bundled (smoke test, 2026-12-10). With the route, a static site keeps its prerendered pages and gets `main: entry.mjs`. The dispatcher answers `/_os/*` before the site is asked.
 
 The integration has no options. Hosts and names live in `wrangler.jsonc` (section 4.3), the single place the Worker and the checks both read. Its jobs: copy the prebuilt shell into the client output under `/_os/app/` after the build, run the build checks (section 9) on the output config, and under `astro dev` and `astro preview` hand the local hosts to the Worker (section 4.5). The client output is the `dir` that Astro passes to `astro:build:done` (in a server build, `dist/client/`); files copied there are uploaded with the site's assets (spike E2). Under `astro dev` nothing is built, so the integration serves the shell from the package folder at `/_os/app/` through a Vite middleware. That middleware sits after the Cloudflare plugin's pre-middleware, so with `run_worker_first: true` a browser request still reaches the Worker first and the middleware answers only the dispatcher's `env.ASSETS.fetch` (E2: `/_os/app/` stayed `404` on the public host in dev).
 
@@ -158,6 +168,8 @@ Durable Object lifecycle, following the site:
 - The site uses `migrations`: append one entry, `{ "tag": "opensignoff-1", "new_sqlite_classes": ["PluginSupervisor", "ApprovalQueue"] }`. Later kernel classes get `opensignoff-2` and so on, never a tag the site could use.
 - Neither: use `exports`, the form Cloudflare now recommends. `add` says that this choice cannot be undone for the Worker.
 
+The only replacement `add` makes is `main` when it names the adapter's own entry (`@astrojs/cloudflare/...`); everything else is inserted. New top-level keys go after the site's last key, entries into the site's existing lists and objects after their last entry (after any comment on that line, keeping a trailing comma and the file's line endings). The fixture tests (`scripts/embed-cli.test.ts`, `scripts/fixtures/embed-cli/`) compare each result byte for byte and check that the original text is kept in order.
+
 Comments and formatting in the site's file are kept: `add` edits the JSONC text in place (insertions only) rather than parsing and printing it. A unit test runs `add` on fixture configs (empty, with `exports`, with `migrations`, with clashes, with comments) and compares the result byte for byte.
 
 ### 4.4 The Worker entry, `src/worker.ts`
@@ -187,7 +199,7 @@ export default {
 } satisfies ExportedHandler<Env>;
 ```
 
-`export *` means a later version that adds a class needs no change here, only `sync` (section 8). One trap: in JavaScript a local export with the same name silently wins over `export *`. So each kernel class carries a static brand, and the build check (section 9) fails when an exported name in the built Worker is not the kernel's class.
+`export *` means a later version that adds a class needs no change here, only `sync` (section 8). One trap: in JavaScript a local export with the same name silently wins over `export *`. Only the entry module itself can shadow that way, so the build check (section 9) reads the site's entry source (Wrangler `main`) and fails when it exports a kernel class name of its own (`export class`, `const`, `function` or an `export { ... as Name }`). As built (E7) this replaces the static brand first planned here: a brand would have to be read from the bundled Worker, which cannot be loaded in Node.
 
 `os.scheduled` runs the kernel's work only when `controller.cron` is the kernel's own expression, `* * * * *`. A site cron (say, hourly) must not run the plugin crons a second time in that minute. A site that has its own `scheduled` passes it in: `opensignoff({ site, local, scheduled: mine })`, and both run.
 
@@ -198,7 +210,7 @@ The production hosts are not in an ignored file, because a push-to-deploy build 
 The gitignored local config is for local development only:
 
 - `opensignoff.local.json`: `{ "appHost": "app.localhost", "publicOrigin": "http://localhost:4321" }`. Read only by `astro dev` and `astro preview`, never by a production build. Browsers resolve `*.localhost` to the local machine, so both hosts work without editing a hosts file.
-- `.dev.vars`: a locally generated `OS_VAULT_KEY` and `OS_SETUP_TOKEN` for local use only. `add` writes them to the file and prints neither.
+- `.dev.vars`: a locally generated `OS_VAULT_KEY` and `OS_SETUP_TOKEN` for local use only. `add` writes them to the file and prints neither. Run by an agent (`CLAUDECODE` set), it writes neither, so no setup token is made in an agent session.
 
 Not `.dev.vars` for the hosts: it is the site's file. When a Worker declares `secrets.required`, Wrangler and the Vite plugin keep from `.dev.vars` only the keys listed there or already declared in `vars`, and drop the rest (https://developers.cloudflare.com/workers/configuration/secrets/, checked 2026-12-10; spike E2 read Wrangler's `getVarsForDev` and saw a site key dropped).
 
@@ -210,7 +222,7 @@ How the integration hands the local hosts to the Worker (spike E2; the Vite plug
 
 `add` appends, only when absent, to `.gitignore`: `opensignoff.local.json`, `.dev.vars*`, `.wrangler/`.
 
-`http:` is accepted for the public origin only when its host is `localhost`. The build check refuses `localhost` values in the output config of a production build.
+`http:` is accepted for the public origin only when its host is `localhost` or `*.localhost`, in the dispatcher and in the kernel's page and form routes (`acceptedOrigin`, `worker/kernel/page-sanitizer.ts`), so public pages work under `astro dev` and `astro preview`. `add` refuses local hosts for both questions (they belong in `opensignoff.local.json`). The build check refuses `localhost` values in the output config of a production build.
 
 ## 5. Request routing in the one Worker
 
@@ -282,7 +294,7 @@ T=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('ba
 ```
 
 - `add` runs these two steps itself, in the person's terminal, after a yes (section 4, step 5): it generates both values, pipes each to `wrangler secret put` with the person's login, writes neither to any file, and shows the setup token once on screen, because the person needs it to create the first Owner. `wrangler secret put` works before the site's Worker exists: when the Worker is missing, Wrangler (4.173.1, read from its source in E2, not run) asks whether to create it, default yes, and uploads a placeholder Worker (`export default { fetch() {} }`, no bindings) under that name before setting the secret. Piped input, as above, is non-interactive, and Wrangler then takes yes without asking. So `add` says before this step that it creates an empty Worker with the site's name when there is none, which the first deploy replaces. What a placeholder does on the account (a workers.dev route, a later Workers Builds connection) is not checked.
-- `add` skips the secrets step, and prints the commands instead, when it is not in an interactive terminal or when it sees it is run by an agent (Claude Code sets `CLAUDECODE` in the environment). This keeps the 2026-12-03 rule: the setup token is never generated or printed in an agent session.
+- `add` skips the secrets step, and prints the commands instead, when it is not in an interactive terminal or when it sees it is run by an agent (Claude Code sets `CLAUDECODE` in the environment). This keeps the 2026-12-03 rule: the setup token is never generated or printed in an agent session. The printed commands are `node -e` one-liners that pipe each value to `wrangler secret put` themselves, so they work the same in bash, Git Bash, PowerShell and cmd.
 - `secrets.required`: when the site already declares it, `add` appends both names, so Wrangler refuses a deploy until they are set. When the site does not, `add` does not add it. Declaring it changes the site: Wrangler would then load only the listed keys from `.dev.vars`, so the site's own local secrets would silently disappear in development. `add` says so and offers `--declare-secrets`, which lists the site's existing `.dev.vars` keys too. Without the declaration, a missing secret fails closed in the kernel (no setup without `OS_SETUP_TOKEN`, no vault without `OS_VAULT_KEY`), and `npx opensignoff check --deployed` reports it.
 - Secrets belong to the Worker. Renaming the site's Worker later starts it with no secrets and empty Durable Objects, as in docs/deploy.md section 4 ("Worker name").
 - The secrets are visible to the site's server code (section 5.3, R1).
@@ -295,7 +307,7 @@ npm install
 git commit -am "Update opensignoff" && git push
 ```
 
-- **The folder.** `sync` replaces the site's `opensignoff/` with the new release, after showing the change and a yes.
+- **The folder.** `sync` replaces the site's `opensignoff/` with the new release, after showing the change and a yes. It copies into a sibling folder first and swaps it in, so a failed copy leaves the old folder. Like `add`, it needs a clean git tree and an installed adapter 14.x. It refuses to run from the installed copy itself (`npx opensignoff sync` after `npm install` resolves to the site's own folder) and names the `npx github:morshedgit/opensignoff#v<version> sync` form instead.
 - **Config.** `sync` re-runs the merge from `add` against the new `config/required.json`. It only adds: a new binding, class, Workflow or migration tag. It never removes or renames anything; a release that needs that says so and ships a separate, explicit command. The build check fails when the site's config lacks something the installed version needs, with the exact `sync` command for the installed version.
 - **Kernel database.** Unchanged from today: the kernel applies its append-only migrations itself the first time an isolate touches the database (`worker/kernel/schema.ts`, `_kernel_migrations`). New: a kernel that finds a recorded migration name it does not know (the site was rolled back to an older opensignoff) refuses to serve `/api`, `/mcp` and the public routes with a plain `503` and a log line, rather than run old code on a newer schema. The site's own pages keep working. Built in E4: `migrate()` throws before writing anything when `_kernel_migrations` holds a name it does not know, and the kernel API, `serveMcp` and `servePublic` check that first (`schemaRefusal`), in both modes. The check runs once per isolate: an isolate already marked ready keeps serving while a gradual deploy rolls out (and while it does, an old isolate can still serve after a newer one has migrated). It covers the kernel's D1 only, not Durable Object storage (a plugin's facet database, the supervisor's own state), which has its own migrations. Durable Objects, Workflows and the cron reach the database through the same `migrate()`, so they fail rather than write.
 - **Plugin databases.** Unchanged: each plugin's migrations run in its own facet, with sign-off.
@@ -308,7 +320,7 @@ Today's checks live in `scripts/predeploy-check.ts` and run on this repo's confi
 
 Carried over:
 
-- No test-only switch name (`SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_*`, today's `TEST_ONLY` list) anywhere in the config, with or without the `OS_` prefix. (The code that reads them is not in the package; the check stays as a second guard.)
+- No test-only switch name (`SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_*`, today's `TEST_ONLY` list) anywhere in the config, with or without the `OS_` prefix. (The code that reads them is still in the bundled kernel modules, but embedded mode never hands them to it: the kernel's env is built only from the `OS_` names in `KERNEL_ENV_NAMES`, `worker/kernel/env.ts`. The check stays as a second guard.)
 - `keep_vars` not true: a var set in the dashboard would survive every deploy.
 - When the site declares `secrets.required`: `OS_VAULT_KEY` and `OS_SETUP_TOKEN` in it.
 - The shell present and built from the same contract digest as the kernel.
@@ -321,6 +333,8 @@ Changed or new:
 - A warning (not a failure) for each rule in the client output's `_headers` whose pattern matches a `/_os/app/` path: it adds headers to the shell's answers (section 5.3).
 - No `.dev.vars` and no `localhost` host in the files the deploy uploads; the local hosts live only in `dist/server/.dev.vars` (section 4.5), which `wrangler deploy` does not upload.
 - `compatibility_date` at least the kernel's minimum.
+
+As built (E7, `package/lib/checks.js`): `opensignoff/astro` copies the shell into the client output in `astro:build:done`, then reads the output config through `.wrangler/deploy/config.json` and fails the build on any problem; `npx opensignoff check` runs the same on the last build. The installed kernel's digest and the test-only names come from `config/required.json` (`contract_digest`, `test_only_names`); the shell in the client output must carry that digest in `_os/app/contract-digest.txt`. `check --deployed` is not built.
 
 Dropped for this mode: the refusals of `routes`, of a `name` other than `opensignoff`, of `env` sections and of `workers_dev`. Those protect this public repo from a committed domain; the site's repo is the owner's own, and the dispatcher already refuses admin on any other host. The secret check against the deployed Worker (`wrangler secret list`) needs a login, so it runs only in `npx opensignoff check --deployed`, not in a CI build.
 
@@ -367,13 +381,13 @@ After the v0.1 demos, and after #124 (instance names). Each issue is S or M, wit
 
 ### Phase 0: prove it (spikes)
 
-**E1. Spike: the kernel's kinds of export in an Astro custom entry (S).**
+**E1. Spike: the kernel's kinds of export in an Astro custom entry (S).** Done 2026-12-10 (issue #128): docs/spike.md, "Embedded mode spike E1".
 Change: a throwaway Astro site in its own folder with its own `package.json` (not in the root dependencies), `@astrojs/cloudflare` at the current major, Wrangler `main` set to a custom entry that calls `handle()` and also exports one Durable Object, one Workflow, one `WorkerEntrypoint` reached through `ctx.exports`, and makes one Worker Loader call. Nothing else.
 Done when, recorded in docs/spike.md: `astro build` then `wrangler deploy --dry-run` lists the Durable Object, the Workflow and the Loader binding; under `astro dev` and `astro preview` the Workflow runs to completion, the Durable Object answers, the entrypoint answers through `ctx.exports`, and the Loader runs a small module; the site's own page still renders. If any of these fails, the doc records it with the alternative, and phase 1 waits.
 
-**E2. Spike: assets, hosts and the shell (S).**
+**E2. Spike: assets, hosts and the shell (S).** Done 2026-12-10 (issue #129): docs/spike.md, "Embedded mode spike E2".
 Change: on the E1 site, `run_worker_first: true`, a two-host dispatcher, a few prebuilt files copied into the client output under `/_os/app/` by a tiny integration, local hosts from `opensignoff.local.json`.
-Done when, recorded in docs/spike.md: the output config keeps `run_worker_first` and the `ASSETS` binding; the site's static files are served when the Worker runs first (through `handle()` or the adapter's `cf()` helper); on the app host a site path is `404` and `/_os/app/` serves the copied files; on the public host `/_os/app/` is `404`; the local hosts reach the dev Worker; the upload size and startup time with the real kernel bundle are measured.
+Done when, recorded in docs/spike.md: the output config keeps `run_worker_first` and the `ASSETS` binding; the site's static files are served when the Worker runs first (through the adapter's `cf()` helper; `handle()` loses them under `astro dev`); on the app host a site path is `404` and `/_os/app/` serves the copied files; on the public host `/_os/app/` is `404`; the local hosts reach the dev Worker; the upload size and startup time with the real kernel bundle are measured.
 
 ### Phase 1: the kernel side (this repo, no Astro)
 
@@ -387,15 +401,15 @@ Done when: a test runs the kernel with only `OS_` names; a test with an extra re
 
 ### Phase 2: the package and the CLI
 
-**E5. The package build (M).**
+**E5. The package build (M).** Built (issue #132): `npm run release`, `scripts/release.ts`, tested by `scripts/release.test.ts` (section 3).
 Change: `npm run release` builds the package (section 3) and makes the `release` branch commit and tag locally (pushing it is a separate step): the kernel bundled to JavaScript without the test routes and spike classes, the shell built with base `/_os/app/`, the contract, `config/required.json`, type declarations.
 Done when: a test unpacks the tarball and finds no `/spike`, `/test` or `FakeCore` code; `config/required.json` matches `wrangler.jsonc` apart from prefixes, instance names and the test-only entries; the shell's digest equals the kernel's; `npx <path to the built tree> --help` runs with no install step.
 
-**E6. `npx opensignoff add` and `sync` (M).**
+**E6. `npx opensignoff add` and `sync` (M).** Built (issue #133): `package/lib/cli.js`, tested by `scripts/embed-cli.test.ts`.
 Change: the CLI of sections 4, 7 and 8, for `wrangler.jsonc` and `wrangler.json`: questions with flags, the preview and the yes, the folder copy and `file:` line, the database and secrets steps through a stand-in for Wrangler in tests.
 Done when: fixture tests cover an empty config, one with `exports`, one with `migrations`, one with comments, one with and one without `secrets.required`, every refusal in section 4.1, `sync` adding one new class; the agent and non-terminal cases skip the secrets step; outputs are compared byte for byte; no existing line of a fixture changes.
 
-**E7. Build checks in the Astro integration (S).**
+**E7. Build checks in the Astro integration (S).** Built (issue #134): `package/astro/index.js` and `package/lib/checks.js`, tested by `scripts/embed-cli.test.ts`. Under a real `astro build` it is not yet run (E8).
 Change: `opensignoff/astro` copies the shell and runs section 9 on the output `wrangler.json`; `npx opensignoff check` runs the same.
 Done when: one unit test per refusal on fixture output configs; a stale shell digest and a shadowed kernel class each fail the check.
 

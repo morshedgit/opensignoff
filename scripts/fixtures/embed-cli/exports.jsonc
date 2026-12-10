@@ -1,0 +1,10 @@
+{
+  "name": "shop",
+  "main": "@astrojs/cloudflare/entrypoints/server",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "binding": "ASSETS" },
+  "routes": [{ "pattern": "example.com", "custom_domain": true }],
+  "durable_objects": { "bindings": [{ "name": "CART", "class_name": "Cart" }] },
+  "exports": { "Cart": { "type": "durable-object", "storage": "sqlite" } },
+  "vars": { "SHOP_CURRENCY": "CAD" }
+}

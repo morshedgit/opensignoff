@@ -1,0 +1,16 @@
+{
+  "name": "shop",
+  "compatibility_date": "2026-11-25",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "shop-site-db" }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "CART", "class_name": "Cart" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Cart"] }
+  ],
+  "triggers": { "crons": ["0 * * * *"] }
+}

@@ -15,3 +15,5 @@ deploy.local.json
 jar
 cookies.txt
 *.cookies
+# The built package (npm run release, issue #132)
+dist-package/

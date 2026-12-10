@@ -1,0 +1,44 @@
+// The shop's Worker.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shop", // the Worker
+  /* Dates move slowly here. */
+  "compatibility_date": "2026-11-25",
+  "routes": [
+    { "pattern": "example.com", "custom_domain": true }, // the site
+    { "pattern": "app.example.com", "custom_domain": true },
+  ],
+  "vars": {
+    "GREETING": "hello", // shown on the home page
+    "OS_APP_HOST": "app.example.com",
+    "OS_PUBLIC_ORIGIN": "https://example.com",
+  },
+  "workflows": [{ "name": "shop-approval-ticket", "binding": "OS_TICKETS", "class_name": "TicketWorkflow" }, { "name": "shop-plugin-workflow", "binding": "OS_PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" }, { "name": "shop-event-delivery", "binding": "OS_EVENT_DELIVERY", "class_name": "EventWorkflow" }],
+  "main": "./src/worker.ts",
+  "assets": { "binding": "ASSETS", "run_worker_first": true },
+  "worker_loaders": [{ "binding": "OS_LOADER" }],
+  "d1_databases": [{ "binding": "OS_DB", "database_name": "shop-db" }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "OS_PLUGINS", "class_name": "PluginSupervisor" },
+      { "name": "OS_APPROVAL_QUEUE", "class_name": "ApprovalQueue" }
+    ]
+  },
+  "exports": {
+    "PluginSupervisor": { "type": "durable-object", "storage": "sqlite" },
+    "ApprovalQueue": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "ratelimits": [
+    {
+      "name": "OS_FORM_CLIENT_GATE",
+      "namespace_id": "828570",
+      "simple": { "limit": 10, "period": 60 }
+    },
+    {
+      "name": "OS_FORM_GATE",
+      "namespace_id": "828571",
+      "simple": { "limit": 60, "period": 60 }
+    }
+  ],
+  "triggers": { "crons": ["* * * * *"] },
+}

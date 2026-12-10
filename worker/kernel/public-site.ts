@@ -20,7 +20,7 @@ import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { handleFormPost, serveForms, type FormEnv } from "./forms.ts";
 import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
-import { ASSET_PATH } from "./page-sanitizer.ts";
+import { acceptedOrigin, ASSET_PATH } from "./page-sanitizer.ts";
 import { database, schemaRefusal } from "./schema.ts";
 
 export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string };
@@ -54,13 +54,14 @@ export function publicTarget(pathname: string): PublicTarget {
 }
 
 // The public origin for the page CSP, from the deploy's PUBLIC_ORIGIN, never
-// from the request's Host. Null when it is unset or not https: (fail closed).
+// from the request's Host. Null when it is unset or not https: (fail closed);
+// http: only on localhost (page-sanitizer.ts acceptedOrigin).
 export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
   const raw = env.PUBLIC_ORIGIN?.trim();
   if (!raw) return null;
   try {
     const u = new URL(raw);
-    return u.protocol === "https:" ? u.origin : null;
+    return acceptedOrigin(u) ? u.origin : null;
   } catch {
     return null;
   }
