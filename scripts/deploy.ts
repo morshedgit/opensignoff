@@ -5,8 +5,9 @@
 //   npm run deploy -- --dry-run        everything except the upload; needs
 //                                      no Cloudflare login
 //   npm run deploy -- --skip-tests     build and typecheck instead of npm test
-//   npm run deploy -- --new-worker     a new install only: deploy under the
-//                                      workerName in deploy.local.json
+//   npm run deploy -- --new-worker     a separate install only: deploy the
+//                                      instance named in deploy.local.json
+//                                      (needed on every deploy of it)
 //
 // Steps:
 //   1. `npm test`, which builds the shell (and regenerates
@@ -14,15 +15,20 @@
 //      the build and both typechecks only.
 //   2. Writes wrangler.deploy.json (gitignored) next to wrangler.jsonc: the
 //      same config, with workers_dev true only for --workers-dev and, when
-//      deploy.local.json exists, its route, PUBLIC_ORIGIN var and (with
-//      --new-worker) Worker name. Wrangler
+//      deploy.local.json exists, its route and PUBLIC_ORIGIN var (with an
+//      appDomain) and, for an instance other than opensignoff, the names
+//      derived from it: Worker, database, Workflows, rate-limit ids
+//      (issue #124). Wrangler
 //      reads it instead of wrangler.jsonc, so if Wrangler writes a provisioned
 //      D1 id back into its config, it lands in this file, not in git.
 //   3. The pre-deploy checks (scripts/predeploy-check.ts) on wrangler.jsonc,
 //      on that file and on dist/.
-//   4. `wrangler secret list`: refuses when a test-only switch is set as a
+//   4. For an instance other than opensignoff: read-only `wrangler d1 list`
+//      and `wrangler workflows list`, refusing when the instance's names
+//      clash with another Worker's (accountClashProblems).
+//   5. `wrangler secret list`: refuses when a test-only switch is set as a
 //      secret, or VAULT_KEY or SETUP_TOKEN is missing.
-//   5. `wrangler deploy --config wrangler.deploy.json`. Nothing else is
+//   6. `wrangler deploy --config wrangler.deploy.json`. Nothing else is
 //      passed through: no --var, no --keep-vars, no --define. Without
 //      --keep-vars Wrangler removes every var that is not in the config.
 //
@@ -31,7 +37,7 @@
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { committedConfigProblems, configProblems, deployConfig, digestProblems, environmentProblems, localConfigProblems, localFileGitProblems, readLocalConfig, readWranglerConfig, ROOT, secretProblems } from "./predeploy-check.ts";
+import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_INSTANCE, deployConfig, digestProblems, environmentProblems, localConfigProblems, localFileGitProblems, readAccountResources, readLocalConfig, readWranglerConfig, ROOT, secretProblems } from "./predeploy-check.ts";
 
 export const DEPLOY_CONFIG = "wrangler.deploy.json";
 const FLAGS = new Set(["--workers-dev", "--dry-run", "--skip-tests", "--new-worker"]);
@@ -104,9 +110,16 @@ async function main(): Promise<void> {
     ...environmentProblems(),
   ]);
 
+  console.log(`  instance ${config.name}: database ${(config.d1_databases as { database_name: string }[])[0]?.database_name}, Workflows ${(config.workflows as { name: string }[]).map((w) => w.name).join(", ")}, rate-limit ids ${(config.ratelimits as { namespace_id: string }[]).map((l) => l.namespace_id).join(", ")}`);
+
   if (args.dryRun) {
-    console.log("\n> dry run: the Worker's secrets are not checked (that needs a Cloudflare login)");
+    console.log("\n> dry run: the account's names and the Worker's secrets are not checked (that needs a Cloudflare login)");
   } else {
+    if (config.name !== DEFAULT_INSTANCE) {
+      console.log("\n> wrangler d1 list, wrangler workflows list (instance names)");
+      const { account, problems } = readAccountResources();
+      failWith([...problems, ...(account ? accountClashProblems(config, account) : [])]);
+    }
     console.log("\n> wrangler secret list");
     const r = spawnSync(process.execPath, [WRANGLER, "secret", "list", "--format", "json", "--config", DEPLOY_CONFIG], { cwd: ROOT, encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
     const out = r.stdout ?? "";
