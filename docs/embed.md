@@ -301,9 +301,9 @@ Each with a recommendation.
 - **R5. One Worker, one failure.** A kernel crash at load time takes the site down with it, and a site crash at load time takes the admin down. Recommendation: no top-level work in the kernel modules beyond declarations; the dispatcher catches kernel errors per request and never lets them reach site routes.
 - **R6. Two modes to maintain.** Every kernel change must hold in both. Recommendation: one kernel, two thin entries; the per-host route-table test and a fixture site in CI (Q2).
 
-## 12. Open questions for the owner
+## 12. Questions for the owner (answered 2026-12-10)
 
-Each with a recommendation.
+The owner accepted every recommendation below on 2026-12-10 ("Accept" on each of Q1 to Q12). Q7 is the owner's own step: reserving the name needs their npm account, and it must be done before E5. On 2026-12-10 `npm view opensignoff` returned 404 (not taken).
 
 - **Q1. Add embedded mode as a second install mode?** It reverses "Service Binding from the business site Worker" (2026-12-04) for sites that choose it. Recommendation: yes, as a second mode; standalone stays the default and the documented path until embedded mode has passed its own post-deploy checks.
 - **Q2. Vite in the site's build, and in our tests.** The Astro adapter builds with Cloudflare's Vite plugin. This repo stays free of Vite (2026-12-02, "No vite !"), and the package needs no Vite plugin of ours. But testing embedded mode for real means building a fixture Astro site with the adapter, which runs Vite. Recommendation: allow it only in a separate folder with its own `package.json` (`fixtures/embed-site/`), outside the root dependencies and outside `npm test`, run by its own command (`npm run test:embed`) before a package release.
@@ -358,7 +358,7 @@ Done when: one unit test per refusal on fixture output configs; a stale shell di
 
 ### Phase 3: end to end
 
-**E8. Fixture site and end-to-end test (M, after Q2).**
+**E8. Fixture site and end-to-end test (M).**
 Change: `fixtures/embed-site/` and `npm run test:embed`: install the packed tarball, run `add`, build, run in `astro preview`, and drive setup, sign-in, a plugin install with sign-off, a page publish and a form post across both hosts.
 Done when: the run passes locally and is a required step before a package release.
 
