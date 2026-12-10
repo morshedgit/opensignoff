@@ -62,6 +62,74 @@ export interface KernelEnv {
 
 export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";
 
+// Issue #131 (docs/embed.md section 4.3): embedded in a business's own Worker,
+// every binding, var and secret the kernel reads is named with this prefix in
+// the site's env (OS_DB, OS_VAULT_KEY, ...), because the site may already have
+// a DB or a SETUP_TOKEN of its own.
+export const EMBED_PREFIX = "OS_";
+
+// The one list of what the kernel reads from env outside tests, and so what
+// embedded mode maps. scripts/embed.unit.test.ts compares it with
+// wrangler.jsonc (bindings and secrets) plus PUBLIC_ORIGIN, which a deploy
+// writes from deploy.local.json.
+export const KERNEL_ENV_NAMES = [
+  "LOADER",
+  "PLUGINS",
+  "APPROVAL_QUEUE",
+  "TICKETS",
+  "PLUGIN_WORKFLOWS",
+  "EVENT_DELIVERY",
+  "DB",
+  "VAULT_KEY",
+  "SETUP_TOKEN",
+  "PUBLIC_ORIGIN",
+  "FORM_CLIENT_GATE",
+  "FORM_GATE",
+] as const satisfies readonly (keyof KernelEnv)[];
+
+// Test-only names. Never mapped, so embedded mode can never turn on the test
+// routes, FakeCore or a test limit, whatever the site's env holds.
+export const TEST_ENV_NAMES = [
+  "FAKE_CORE",
+  "FAKE_CORE_ON",
+  "SPIKE_ROUTES",
+  "TEST_HTTP_ORIGINS",
+  "TEST_EMIT_LIMIT",
+  "TEST_TIME_SCALE",
+  "TEST_CALL_LIMIT_MS",
+  "TEST_GATEWAY_TIMEOUT_MS",
+  "TEST_FORM_LIMITS",
+] as const satisfies readonly (keyof KernelEnv)[];
+
+// Every KernelEnv name is in exactly one of the two lists (tsc fails here
+// otherwise), so a new binding has to be classified.
+type Listed = (typeof KERNEL_ENV_NAMES)[number] | (typeof TEST_ENV_NAMES)[number];
+const everyNameListed: [Exclude<keyof KernelEnv, Listed>] extends [never] ? true : never = true;
+void everyNameListed;
+
+const mappedEnvs = new WeakMap<object, KernelEnv>();
+
+// The env kernel code sees in embedded mode, made from the site's env: each
+// name in KERNEL_ENV_NAMES from its OS_ name, and nothing else. A site's own
+// DB, SETUP_TOKEN or PUBLIC_ORIGIN is never read under the kernel's name, and
+// a missing OS_ name stays missing (the kernel fails closed: no setup without
+// OS_SETUP_TOKEN, no vault without OS_VAULT_KEY). Used by the embedded
+// dispatcher (worker/embed.ts) and the embedded classes
+// (worker/embed-classes.ts); the standalone Worker never calls it.
+export function embeddedKernelEnv(env: object): KernelEnv {
+  const known = mappedEnvs.get(env);
+  if (known) return known;
+  const from = env as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const name of KERNEL_ENV_NAMES) {
+    const value = from[EMBED_PREFIX + name];
+    if (value !== undefined) out[name] = value;
+  }
+  const mapped = Object.freeze(out) as unknown as KernelEnv;
+  mappedEnvs.set(env, mapped);
+  return mapped;
+}
+
 // Workers RPC maps `unknown` in return types to `never`, so kernel code calls
 // its own Durable Objects through this plain view of their methods.
 export type Remote<T> = { [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never };

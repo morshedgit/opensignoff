@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import type { Bundle } from "../../contract/v0/validate.ts";
 import { approvalQueue, decideApproval } from "./approvals.ts";
-import { plugins, type KernelEnv } from "./env.ts";
+import { EMBED_PREFIX, KERNEL_ENV_NAMES, plugins, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
@@ -270,20 +270,22 @@ app.get("/forms/consents", async (c) => {
 
 // Issue #130: one request through the embedded-mode dispatcher
 // (worker/embed.ts) with the real kernel, a stand-in site and a stand-in
-// ASSETS binding, on any URL (host) given here. The hosts are set on a copy
-// of this Worker's env; PUBLIC_ORIGIN too, because the kernel reads the plain
-// names until issue #131. Answers what came back and what the stand-ins saw.
+// ASSETS binding, on any URL (host) given here. The site's env is this
+// Worker's kernel bindings under their OS_ names (issue #131) plus the hosts;
+// none of the plain names, so the kernel only works if the dispatcher maps
+// them. Answers what came back and what the stand-ins saw.
 app.post("/embed", async (c) => {
   const { url, method = "GET", headers = {}, body, siteStatus = 200 } = await c.req.json<{ url: string; method?: string; headers?: Record<string, string>; body?: string; siteStatus?: number }>();
   type Seen = { path: string; method: string; cookie: string | null; authorization: string | null };
   const seen = (r: Request): Seen => ({ path: new URL(r.url).pathname, method: r.method, cookie: r.headers.get("cookie"), authorization: r.headers.get("authorization") });
   const site: Seen[] = [];
   const assets: Seen[] = [];
+  const prefixed: Record<string, unknown> = {};
+  for (const name of KERNEL_ENV_NAMES) if (c.env[name] !== undefined) prefixed[EMBED_PREFIX + name] = c.env[name];
   const env = {
-    ...c.env,
+    ...prefixed,
     OS_APP_HOST: "app.example.com",
     OS_PUBLIC_ORIGIN: "https://example.com",
-    PUBLIC_ORIGIN: "https://example.com",
     ASSETS: { fetch: async (r: Request) => (assets.push(seen(r)), new Response("shell file", { headers: { "content-type": "text/html" } })) } as unknown as Fetcher,
   };
   const os = opensignoff<typeof env>({ site: (r) => (site.push(seen(r)), new Response("site page", { status: siteStatus })) });

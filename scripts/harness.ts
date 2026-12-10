@@ -37,7 +37,10 @@ export function pluginSource(name: string): string {
 // and register it in a private dev registry directory, so a second local
 // Worker started with the same registry can bind to it (and never to a kernel
 // another test run started at the same time).
-export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null>; name?: string; registry?: string } = {}): Promise<Started> {
+// `config` (issue #131): another Wrangler config instead of wrangler.jsonc,
+// for example scripts/fixtures/embed-worker.jsonc (the kernel embedded in a
+// stand-in site, every kernel name with the OS_ prefix).
+export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null>; name?: string; registry?: string; config?: string } = {}): Promise<Started> {
   const { spikeRoutes = true, fakeCore = true, vars = {} } = opts;
   const bindings: Record<string, { type: "plain_text" | "secret_text"; value: string }> = {};
   if (spikeRoutes) bindings.SPIKE_ROUTES = { type: "plain_text", value: "1" };
@@ -45,7 +48,7 @@ export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: bool
   for (const [name, value] of Object.entries(vars)) bindings[name] = { type: "plain_text", value };
   for (const [name, value] of Object.entries({ ...TEST_SECRETS, ...opts.secrets })) if (value !== null) bindings[name] = { type: "secret_text", value };
   const worker = await unstable_startWorker({
-    config: `${root}wrangler.jsonc`,
+    config: opts.config ?? `${root}wrangler.jsonc`,
     ...(opts.name ? { name: opts.name } : {}),
     bindings,
     dev: {

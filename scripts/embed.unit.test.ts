@@ -16,7 +16,9 @@ import {
   NOT_FOUND_TEXT,
   PUBLIC_HOST_ROUTES,
   SHELL_HEADERS,
+  type LocalHosts,
 } from "../worker/kernel/host-dispatch.ts";
+import { EMBED_PREFIX, embeddedKernelEnv, KERNEL_ENV_NAMES, TEST_ENV_NAMES } from "../worker/kernel/env.ts";
 
 const UUID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const APP = "app.example.com";
@@ -61,7 +63,7 @@ const PATHS = [
 
 type Call = { who: string; method: string; url: string; cookie: string | null; authorization: string | null; env: unknown };
 
-function setup(opts: { siteStatus?: number; publicStatus?: number; publicThrows?: boolean; apiThrows?: boolean; vars?: Record<string, string | undefined>; siteScheduled?: boolean; cronThrows?: boolean } = {}) {
+function setup(opts: { siteStatus?: number; publicStatus?: number; publicThrows?: boolean; apiThrows?: boolean; vars?: Record<string, string | undefined>; siteScheduled?: boolean; cronThrows?: boolean; local?: LocalHosts | null } = {}) {
   const calls: Call[] = [];
   const record = (who: string, request: Request, env: unknown) =>
     calls.push({ who, method: request.method, url: request.url, cookie: request.headers.get("cookie"), authorization: request.headers.get("authorization"), env });
@@ -82,6 +84,7 @@ function setup(opts: { siteStatus?: number; publicStatus?: number; publicThrows?
   };
   const mapped = { mapped: true };
   const d = createDispatcher<any, any>({
+    local: opts.local,
     site: (request, e) => {
       record("site", request, e);
       return answer("site", opts.siteStatus ?? 200, { "set-cookie": "site=1" });
@@ -407,5 +410,141 @@ describe("scheduled", () => {
     const m = /"crons"\s*:\s*\[([^\]]*)\]/.exec(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
     assert.ok(m);
     assert.deepEqual(JSON.parse(`[${m[1]}]`), [KERNEL_CRON]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #139: the reserved prefix in any spelling, and the app host with a
+// trailing dot.
+// ---------------------------------------------------------------------------
+
+describe("reserved paths that do not decode as a whole (issue #139)", () => {
+  // A bad escape elsewhere in the path, a lone UTF-8 lead byte, a
+  // double-encoded underscore or slash: still /_os, never the site's.
+  const URLS = [
+    "/%5Fos/app/index.html%ZZ",
+    "/%5Fos/app/%E0",
+    "/%255Fos/app/index.html",
+    "/%25255Fos/a/x",
+    "/%2F_os/app/index.html",
+    "/%5F%6F%73/app/%",
+  ];
+  for (const [host, kind] of [[PUBLIC, "public"], [ALIAS, "public"], [OTHERS[0], "other"], [APP, "app"]] as const) {
+    test(`${host} (${kind}): 404 without calling the site`, async () => {
+      const s = setup({ siteStatus: 404 });
+      for (const path of URLS) {
+        for (const method of METHODS) {
+          const { res, text, calls } = await s.send(host, method, path, COOKIES);
+          assert.equal(res.status, 404, `${method} ${host}${path}`);
+          assert.deepEqual(calls, [], `${method} ${host}${path}`);
+          if (method !== "HEAD") assert.equal(text, NOT_FOUND_TEXT);
+        }
+      }
+    });
+  }
+
+  test("the app host with a trailing dot serves nothing: plain 404, no site, no kernel", async () => {
+    const s = setup();
+    for (const path of ["/", "/about", "/api/me", "/mcp", "/_os/app/index.html", `/_os/a/${UUID}`]) {
+      for (const method of METHODS) {
+        const { res, calls } = await s.send(`${APP}.`, method, path, COOKIES);
+        assert.equal(res.status, 404, `${method} ${APP}.${path}`);
+        assert.deepEqual(calls, [], `${method} ${APP}.${path}`);
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/embed.md section 4.5: the local hosts under astro dev.
+// ---------------------------------------------------------------------------
+
+describe("the local option", () => {
+  const LOCAL = { appHost: "app.localhost", publicOrigin: "http://localhost:4321" };
+
+  test("given, its hosts replace OS_APP_HOST and OS_PUBLIC_ORIGIN", async () => {
+    const s = setup({ local: LOCAL });
+    assert.deepEqual((await s.send("app.localhost", "GET", "/api/me")).calls.map((c) => c.who), ["api"]);
+    assert.deepEqual((await s.send("localhost", "GET", `/_os/a/${UUID}`)).calls.map((c) => c.who), ["public"]);
+    // The configured hosts no longer serve the kernel.
+    assert.deepEqual((await s.send(APP, "GET", "/api/me")).calls.map((c) => c.who), ["site"]);
+    const r = await s.send(PUBLIC, "GET", `/_os/a/${UUID}`);
+    assert.deepEqual([r.res.status, r.calls], [404, []]);
+  });
+
+  test("null or absent: the configured hosts, unchanged", async () => {
+    for (const local of [null, undefined]) {
+      const s = setup({ local });
+      assert.deepEqual((await s.send(APP, "GET", "/api/me")).calls.map((c) => c.who), ["api"]);
+      assert.deepEqual((await s.send("app.localhost", "GET", "/api/me")).calls.map((c) => c.who), ["site"]);
+    }
+  });
+
+  test("the same fail-closed checks: bad local values serve no admin app and no public router", async () => {
+    assert.deepEqual(embedHosts({}, LOCAL), { app: "app.localhost", public: ["localhost"] });
+    assert.deepEqual(embedHosts({ OS_APP_HOST: APP, OS_PUBLIC_ORIGIN: `https://${PUBLIC}` }, { appHost: "http://app.localhost", publicOrigin: "http://example.com" }), { app: null, public: [] });
+    assert.equal(embedHosts({}, { appHost: "localhost", publicOrigin: "http://localhost:4321" }).app, null, "the admin app never shares the site's host");
+    const s = setup({ local: { appHost: "app.localhost:4321", publicOrigin: "http://localhost:4321/x" } });
+    for (const host of ["app.localhost", "localhost", APP, PUBLIC]) {
+      for (const path of ["/api/me", "/mcp", `/_os/a/${UUID}`]) assert.ok(!(await s.send(host, "GET", path)).calls.some((c) => c.who !== "site"), `${host}${path}`);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #131: the OS_ names (docs/embed.md section 4.3).
+// ---------------------------------------------------------------------------
+
+const wrangler = () => JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, ""));
+
+describe("the OS_ env mapping", () => {
+  test("embeddedKernelEnv maps each kernel name from its OS_ name and nothing else", () => {
+    const site: Record<string, unknown> = {};
+    for (const n of KERNEL_ENV_NAMES) site[EMBED_PREFIX + n] = { kernel: n };
+    // The site's own names, test switches under both spellings, and other vars.
+    Object.assign(site, { DB: "site db", SETUP_TOKEN: "site token", PUBLIC_ORIGIN: "https://decoy.example.net", ASSETS: "assets", OS_APP_HOST: APP, SPIKE_ROUTES: "1", OS_SPIKE_ROUTES: "1", OS_FAKE_CORE_ON: "1", OS_TEST_TIME_SCALE: "86400" });
+    const env = embeddedKernelEnv(site) as unknown as Record<string, unknown>;
+    assert.deepEqual(Object.keys(env).sort(), [...KERNEL_ENV_NAMES].sort());
+    for (const n of KERNEL_ENV_NAMES) assert.deepEqual(env[n], { kernel: n }, n);
+    assert.equal(embeddedKernelEnv(site), env, "one mapped env per site env");
+  });
+
+  test("a missing OS_ name stays missing: the site's plain name never fills it", () => {
+    const env = embeddedKernelEnv({ DB: "site db", SETUP_TOKEN: "site token", VAULT_KEY: "site key", OS_PUBLIC_ORIGIN: "https://example.com" }) as unknown as Record<string, unknown>;
+    assert.deepEqual(env, { PUBLIC_ORIGIN: "https://example.com" });
+  });
+
+  test("KERNEL_ENV_NAMES is wrangler.jsonc's kernel bindings and secrets, plus PUBLIC_ORIGIN from the deploy config", () => {
+    const c = wrangler();
+    // Standalone-only: the spike's classes and the test fake. Classify any
+    // new binding here or in KERNEL_ENV_NAMES.
+    const STANDALONE_ONLY = ["PLUGIN_HOST", "FAKE_CORE", "APPROVAL"];
+    const names = [
+      ...c.worker_loaders.map((b: { binding: string }) => b.binding),
+      ...c.d1_databases.map((b: { binding: string }) => b.binding),
+      ...c.durable_objects.bindings.map((b: { name: string }) => b.name),
+      ...c.workflows.map((b: { binding: string }) => b.binding),
+      ...c.ratelimits.map((b: { name: string }) => b.name),
+      ...c.secrets.required,
+      ...Object.keys(c.vars ?? {}),
+    ];
+    const unclassified = names.filter((n) => !STANDALONE_ONLY.includes(n) && !(KERNEL_ENV_NAMES as readonly string[]).includes(n));
+    assert.deepEqual(unclassified, [], "a binding in wrangler.jsonc that embedded mode would not map");
+    assert.deepEqual([...KERNEL_ENV_NAMES].sort(), [...names.filter((n) => !STANDALONE_ONLY.includes(n)), "PUBLIC_ORIGIN"].sort());
+    // No test-only name is ever mapped.
+    for (const n of TEST_ENV_NAMES) assert.ok(!(KERNEL_ENV_NAMES as readonly string[]).includes(n), n);
+  });
+
+  test("worker/embed-classes.ts exports every kernel class worker/index.ts exports, under the same name, and no test class", () => {
+    const exportsOf = (file: string, re: RegExp) => [...readFileSync(new URL(file, import.meta.url), "utf8").matchAll(re)].flatMap((m) => m[1].split(",").map((x) => x.trim()).filter(Boolean));
+    const kernel = exportsOf("../worker/index.ts", /^export \{([^}]*)\} from "\.\/kernel\//gm).filter((n) => n !== "FakeCore");
+    const embedded = [...readFileSync(new URL("../worker/embed-classes.ts", import.meta.url), "utf8").matchAll(/^export class (\w+) extends Base(\w+) \{/gm)].map((m) => {
+      assert.equal(m[1], m[2], `${m[1]} must extend the kernel class of the same name`);
+      return m[1];
+    });
+    assert.deepEqual([...embedded].sort(), [...kernel].sort());
+    // Every one of them maps the env.
+    const src = readFileSync(new URL("../worker/embed-classes.ts", import.meta.url), "utf8");
+    assert.equal(src.match(/super\(ctx, embeddedKernelEnv\(env\)\);/g)?.length, embedded.length);
   });
 });

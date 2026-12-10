@@ -20,6 +20,7 @@ import type { Role } from "./identity.ts";
 import { mcpTokenUser } from "./mcp-tokens.ts";
 import { ToolError, UNTRUSTED_NOTE, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
 import { MCP_TOOLS } from "./mcp-tools.ts";
+import { schemaRefusal } from "./schema.ts";
 
 export const MCP_SERVER_INFO = { name: "opensignoff", version: "0.1.0" };
 
@@ -80,6 +81,9 @@ const refuse = (status: number, message: string, headers: Record<string, string>
 
 // GET, POST and DELETE on /mcp.
 export async function serveMcp(env: KernelEnv, request: Request): Promise<Response> {
+  // A database newer than this code: a plain 503, nothing written (issue #131).
+  const ahead = await schemaRefusal(env);
+  if (ahead) return ahead;
   const url = new URL(request.url);
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== url.origin) return refuse(403, "Requests from other sites are not accepted.");
