@@ -3,7 +3,7 @@
 A second way to install opensignoff: inside a business's own Astro site on Cloudflare, so the site and opensignoff become one Worker, one repo and one deploy.
 
 ```sh
-npx opensignoff add          # in the site's repo, once
+npx github:morshedgit/opensignoff#v0.2.0 add   # in the site's repo, once; asks a few questions
 git commit -am "Add opensignoff" && git push
 ```
 
@@ -16,7 +16,7 @@ Example names used throughout: the business site is `example.com`, the admin app
 | | Standalone (today) | Embedded (this design) |
 |---|---|---|
 | Workers | opensignoff Worker plus the site's Worker | One: the site's Worker |
-| Repos | this repo (or a fork) plus the site's repo | The site's repo only; opensignoff is an npm dependency |
+| Repos | this repo (or a fork) plus the site's repo | The site's repo only; opensignoff is a built folder committed in it (`opensignoff/`) |
 | Deploy | `npm run deploy` here, then the site's deploy | The site's normal build and deploy (for example a push that Workers Builds deploys) |
 | Public pages | The site forwards to `PublicSite` through a service binding and `snippets/site-forward.ts` | Same Worker: the entry dispatches in code |
 | Admin app, `/api`, `/mcp` | `app.example.com` on the opensignoff Worker | `app.example.com` on the site's Worker |
@@ -37,16 +37,25 @@ These change quickly. Each one marked "spike" is not proven for our case and is 
 5. **Vite plugin v2 is in beta** and reads `cloudflare.config.ts`, not Wrangler files; Wrangler cannot deploy what it builds. Source: https://developers.cloudflare.com/workers/vite-plugin/v2-beta/. The installer in this design targets v1 (Wrangler files) and must say so (Q8).
 6. **Static assets answer before the Worker** unless `assets.run_worker_first` says otherwise. It is `true`, `false`, or a list of path patterns (at most 100). Patterns match paths only, never hosts. With `run_worker_first`, every matching request runs the Worker and is billed as a Worker request. Sources: https://developers.cloudflare.com/workers/static-assets/binding/ and https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/.
 7. **Durable Object classes: `exports` or `migrations`, never both.** The new declarative `exports` field (July 2026) replaces the `migrations` array; a Worker uses one, and once deployed with `exports` it cannot go back. Workflow entries in `exports` may sit beside `migrations`. Sources: https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/ and https://developers.cloudflare.com/durable-objects/reference/durable-object-class-migrations-legacy/.
-8. **Worker size.** Since 2026-09-04 only the uncompressed bundle counts, 64 MiB on every plan; global scope must finish within 1 second. Source: https://developers.cloudflare.com/workers/platform/limits/. Today's standalone dry run uploads 15.5 MiB (docs/deploy.md section 7).
+8. **Installing from GitHub without the npm registry.** `npx github:<owner>/<repo>#<tag> <args>` downloads that tag's tree from GitHub, installs its `dependencies` (not its `devDependencies`) into npm's cache, and runs the `bin` named in its `package.json` with the arguments. npm builds a git install only when the package has a `prepare` script, which would also install the dev tools. Node does not strip TypeScript types from files under `node_modules`, so the `bin` must be JavaScript. `"private": true` blocks publishing only, not a git install. Source: npm docs for `npx` and `package.json` (git URLs as dependencies); to be confirmed by E5's test.
+9. **Worker size.** Since 2026-09-04 only the uncompressed bundle counts, 64 MiB on every plan; global scope must finish within 1 second. Source: https://developers.cloudflare.com/workers/platform/limits/. Today's standalone dry run uploads 15.5 MiB (docs/deploy.md section 7).
 
-## 3. The npm package `opensignoff`
+## 3. The package `opensignoff` and how it reaches a site
 
-One package, built from this repo by a new `npm run pack` (issue E5). It ships built JavaScript with type declarations, not our TypeScript source (Q6), so the site's build only bundles finished modules and needs no plugin of ours.
+One package, built from this repo by a new `npm run release` (issue E5). It ships built JavaScript with type declarations, not our TypeScript source (Q6), so the site's build only bundles finished modules and needs no plugin of ours.
+
+It is not published to the npm registry (owner, 2026-12-10). It travels through GitHub and then lives in the site's repo:
+
+1. **A release is a git tag on a `release` branch** of this repo whose tree is the built package itself (the layout below), for example `v0.2.0`. `main` never holds built files. The package's `package.json` has no `dependencies` (the kernel's `hono`, MCP and bundler code is bundled into `worker/`) and no `prepare` script, so `npx` downloads it and runs it with nothing else to install or build.
+2. **`npx github:morshedgit/opensignoff#v0.2.0 add`** runs `bin/opensignoff.js` from that tag in the site's folder (section 4).
+3. **`add` copies the package into the site's repo** as `opensignoff/` and adds `"opensignoff": "file:./opensignoff"` to the site's `package.json`. The site imports `opensignoff/worker` and `opensignoff/astro` as from any package. Its push-to-deploy build needs nothing from GitHub or npm for opensignoff, a private fork works the same way (the download runs on the person's computer with their own GitHub login), and every upgrade is an ordinary diff in the site's repo that someone can review.
+
+Publishing to the npm registry later would shorten the command to `npx opensignoff add` and change nothing else.
 
 ```
 opensignoff/
 ├── package.json        # "exports" map below, "bin": { "opensignoff": "bin/opensignoff.js" }
-├── bin/opensignoff.js  # the CLI: add, sync, check
+├── bin/opensignoff.js  # the CLI: add, sync, check (plain JavaScript, no dependencies)
 ├── worker/
 │   ├── index.js        # opensignoff(): the dispatcher (section 5) and the scheduled handler
 │   ├── classes.js      # the kernel's Durable Object, Workflow and WorkerEntrypoint classes
@@ -67,9 +76,18 @@ What is left out, at build time, not by a runtime switch:
 
 `config/required.json` is the single list that `add`, `sync` and `check` read. It is generated from the same source as this repo's `wrangler.jsonc`, minus the spike and test-only entries (`PLUGIN_HOST`, `FAKE_CORE`, `APPROVAL` and their classes), so the two cannot drift (a test compares them).
 
-## 4. What `npx opensignoff add` writes
+## 4. What `add` does
 
-Run in the site's repo after `npm install opensignoff`. It asks for, or takes as flags: the #124 `instance` name, the admin hostname and the public origin. It writes nothing until every check below passes, then prints a summary of each file it changed.
+Run in the site's repo: `npx github:morshedgit/opensignoff#<tag> add`. One command does the whole setup, in this order:
+
+1. **Checks the folder** (section 4.1), including that git shows no uncommitted changes, so the result is one clear diff.
+2. **Asks what it cannot work out**, each with a suggested answer: the admin hostname (required, suggests `app.` plus the domain in the site's `routes`, Q11), the public origin (suggests the site's own domain), and the #124 `instance` name (suggests the site's Worker name). Every question has a flag (`--app-host`, `--public-origin`, `--instance`), and `--yes` accepts the rest, so a script or a test can run it with no questions.
+3. **Shows every change and asks "Apply? (y/n)"**: the `wrangler.jsonc` edits (4.3), `src/worker.ts` (4.4), `astro.config.mjs` (4.2), the `opensignoff/` folder, the `package.json` line and `.gitignore` (4.5). Nothing is written before the yes.
+4. **Creates the database** (`wrangler d1 create <instance>-db`) with the person's own Wrangler login, after a yes; `--no-create-db` skips it.
+5. **Sets the two secrets** in the person's terminal (section 7), after a yes; `--no-secrets` skips it.
+6. **Prints what is left:** `npm install`, commit, push, then open the admin address and create the first Owner with the setup token.
+
+It never deploys: the site's own push does. It stops at the first failure with a plain message and leaves files it has not reached untouched.
 
 ### 4.1 Preconditions (refuse with a plain message)
 
@@ -242,7 +260,8 @@ node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64
 T=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('base64url'))"); echo "OS_SETUP_TOKEN: $T"; printf %s "$T" | npx wrangler secret put OS_SETUP_TOKEN; unset T
 ```
 
-- `add` prints these commands. It never runs them and never generates or prints a production token (2026-12-03 decision: the setup token is never generated or printed in an agent session; the same rule keeps it out of the CLI's output).
+- `add` runs these two steps itself, in the person's terminal, after a yes (section 4, step 5): it generates both values, pipes each to `wrangler secret put` with the person's login, writes neither to any file, and shows the setup token once on screen, because the person needs it to create the first Owner. Whether `wrangler secret put` works before the site's Worker exists is checked in E2; if not, `add` prints the step for after the first deploy.
+- `add` skips the secrets step, and prints the commands instead, when it is not in an interactive terminal or when it sees it is run by an agent (Claude Code sets `CLAUDECODE` in the environment). This keeps the 2026-12-03 rule: the setup token is never generated or printed in an agent session.
 - `secrets.required`: when the site already declares it, `add` appends both names, so Wrangler refuses a deploy until they are set. When the site does not, `add` does not add it. Declaring it changes the site: Wrangler would then load only the listed keys from `.dev.vars`, so the site's own local secrets would silently disappear in development. `add` says so and offers `--declare-secrets`, which lists the site's existing `.dev.vars` keys too. Without the declaration, a missing secret fails closed in the kernel (no setup without `OS_SETUP_TOKEN`, no vault without `OS_VAULT_KEY`), and `npx opensignoff check --deployed` reports it.
 - Secrets belong to the Worker. Renaming the site's Worker later starts it with no secrets and empty Durable Objects, as in docs/deploy.md section 4 ("Worker name").
 - The secrets are visible to the site's server code (section 5.3, R1).
@@ -250,16 +269,17 @@ T=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('ba
 ## 8. Upgrades
 
 ```sh
-npm update opensignoff
-npx opensignoff sync      # only when the release notes say so; the build check tells you
+npx github:morshedgit/opensignoff#v0.3.0 sync   # replaces opensignoff/ and adds any new config
+npm install
 git commit -am "Update opensignoff" && git push
 ```
 
-- **Config.** `sync` re-runs the merge from `add` against the new `config/required.json`. It only adds: a new binding, class, Workflow or migration tag. It never removes or renames anything; a release that needs that says so and ships a separate, explicit command. The build check fails when the site's config lacks something the installed version needs, with "run `npx opensignoff sync`".
+- **The folder.** `sync` replaces the site's `opensignoff/` with the new release, after showing the change and a yes.
+- **Config.** `sync` re-runs the merge from `add` against the new `config/required.json`. It only adds: a new binding, class, Workflow or migration tag. It never removes or renames anything; a release that needs that says so and ships a separate, explicit command. The build check fails when the site's config lacks something the installed version needs, with the exact `sync` command for the installed version.
 - **Kernel database.** Unchanged from today: the kernel applies its append-only migrations itself the first time an isolate touches the database (`worker/kernel/schema.ts`, `_kernel_migrations`). New: a kernel that finds a recorded migration name it does not know (the site was rolled back to an older opensignoff) refuses to serve `/api`, `/mcp` and the public routes with a plain `503` and a log line, rather than run old code on a newer schema. The site's own pages keep working.
 - **Plugin databases.** Unchanged: each plugin's migrations run in its own facet, with sign-off.
 - **Contract digest.** The package ships the shell and the kernel from one build, so they carry one digest. The build check confirms that the shell in the client output has the digest of the installed kernel (a stale copy cannot slip in), and the inbox check of docs/deploy.md section 1 still runs in the browser.
-- **Coupling.** A broken site build blocks a kernel update, and a kernel release that breaks the site's build blocks the site. Mitigations: pin an exact version (`add` writes `"opensignoff": "<exact>"`), and Cloudflare's Worker version rollback for the code. A rollback does not roll back D1, which is why the guard above exists.
+- **Coupling.** A broken site build blocks a kernel update, and a kernel release that breaks the site's build blocks the site. Mitigations: the version is whatever folder is committed, so nothing changes until someone runs `sync` and commits, and Cloudflare's Worker version rollback for the code. A rollback does not roll back D1, which is why the guard above exists.
 
 ## 9. Pre-deploy checks move into the package
 
@@ -303,15 +323,15 @@ Each with a recommendation.
 
 ## 12. Questions for the owner (answered 2026-12-10)
 
-The owner accepted every recommendation below on 2026-12-10 ("Accept" on each of Q1 to Q12). Q7 is the owner's own step: reserving the name needs their npm account, and it must be done before E5. On 2026-12-10 `npm view opensignoff` returned 404 (not taken).
+The owner accepted every recommendation below on 2026-12-10 ("Accept" on each of Q1 to Q12). The same day the owner changed how the package travels: through GitHub, not the npm registry (section 3), with an interactive `add` that does the whole setup (section 4). Q7 is therefore not needed now. On 2026-12-10 `npm view opensignoff` returned 404 (not taken).
 
 - **Q1. Add embedded mode as a second install mode?** It reverses "Service Binding from the business site Worker" (2026-12-04) for sites that choose it. Recommendation: yes, as a second mode; standalone stays the default and the documented path until embedded mode has passed its own post-deploy checks.
 - **Q2. Vite in the site's build, and in our tests.** The Astro adapter builds with Cloudflare's Vite plugin. This repo stays free of Vite (2026-12-02, "No vite !"), and the package needs no Vite plugin of ours. But testing embedded mode for real means building a fixture Astro site with the adapter, which runs Vite. Recommendation: allow it only in a separate folder with its own `package.json` (`fixtures/embed-site/`), outside the root dependencies and outside `npm test`, run by its own command (`npm run test:embed`) before a package release.
 - **Q3. Where the hosts live.** A push-to-deploy build cannot read an ignored file. Recommendation: commit `OS_APP_HOST` and `OS_PUBLIC_ORIGIN` in the site's `wrangler.jsonc`. The rule "never commit a domain" protects this public repo; the site's repo is the business's own and already holds its domain in `routes`. For a site repo that is public and whose owner wants the domain out of it, the alternative is build variables in Workers Builds; `add --hosts-from-env` can support that later.
 - **Q4. `run_worker_first: true`.** Every asset request becomes a billed Worker request. Recommendation: accept it; there is no other way to keep site scripts off the admin origin in one Worker (section 6).
 - **Q5. Who may use embedded mode (R1).** Recommendation: offer it for sites whose server code the owner controls and trusts; `add` prints the warning and asks for a yes; agencies with third-party site code use standalone.
-- **Q6. What the package ships.** Recommendation: built JavaScript and `.d.ts` files, not TypeScript source, so the site's bundler does not compile our code and the kernel the site runs is exactly the one we tested.
-- **Q7. The npm name.** CLAUDE.md section 7 still lists the npm name as not confirmed registered. Recommendation: confirm or reserve `opensignoff` on npm before E5.
+- **Q6. What the package ships.** (How it travels changed on 2026-12-10, owner: "I like the idea `npx github:morshedgit/opensignoff add`": through GitHub release tags into a committed folder, section 3. Built JavaScript still holds.) Recommendation: built JavaScript and `.d.ts` files, not TypeScript source, so the site's bundler does not compile our code and the kernel the site runs is exactly the one we tested.
+- **Q7. The npm name.** (Not needed since 2026-12-10: no registry publish. Kept for a later publish.) CLAUDE.md section 7 still lists the npm name as not confirmed registered. Recommendation: confirm or reserve `opensignoff` on npm before E5.
 - **Q8. Vite plugin v2.** Recommendation: support only Wrangler config files (Vite plugin v1) for now; refuse `cloudflare.config.ts` with a plain message; a later issue adds v2 once it is stable.
 - **Q9. `exports` or `migrations` for our classes.** Recommendation: follow the site's existing form; use `exports` for a site with neither, and tell the owner that it cannot be undone.
 - **Q10. The in-Worker prefix.** Recommendation: a fixed `OS_` on every binding, var and secret in embedded mode, mapped back to today's names inside the package; standalone unchanged.
@@ -345,12 +365,12 @@ Done when: a test runs the kernel with only `OS_` names; a test with an extra re
 ### Phase 2: the package and the CLI
 
 **E5. The package build (M).**
-Change: `npm run pack` builds `opensignoff/` (section 3): the kernel bundled to JavaScript without the test routes and spike classes, the shell built with base `/_os/app/`, the contract, `config/required.json`, type declarations.
-Done when: a test unpacks the tarball and finds no `/spike`, `/test` or `FakeCore` code; `config/required.json` matches `wrangler.jsonc` apart from prefixes, instance names and the test-only entries; the shell's digest equals the kernel's.
+Change: `npm run release` builds the package (section 3) and makes the `release` branch commit and tag locally (pushing it is a separate step): the kernel bundled to JavaScript without the test routes and spike classes, the shell built with base `/_os/app/`, the contract, `config/required.json`, type declarations.
+Done when: a test unpacks the tarball and finds no `/spike`, `/test` or `FakeCore` code; `config/required.json` matches `wrangler.jsonc` apart from prefixes, instance names and the test-only entries; the shell's digest equals the kernel's; `npx <path to the built tree> --help` runs with no install step.
 
 **E6. `npx opensignoff add` and `sync` (M).**
-Change: the CLI of sections 4 and 8, for `wrangler.jsonc` and `wrangler.json`.
-Done when: fixture tests cover an empty config, one with `exports`, one with `migrations`, one with comments, one with and one without `secrets.required`, every refusal in section 4.1, and `sync` adding one new class; outputs are compared byte for byte; no existing line of a fixture changes.
+Change: the CLI of sections 4, 7 and 8, for `wrangler.jsonc` and `wrangler.json`: questions with flags, the preview and the yes, the folder copy and `file:` line, the database and secrets steps through a stand-in for Wrangler in tests.
+Done when: fixture tests cover an empty config, one with `exports`, one with `migrations`, one with comments, one with and one without `secrets.required`, every refusal in section 4.1, `sync` adding one new class; the agent and non-terminal cases skip the secrets step; outputs are compared byte for byte; no existing line of a fixture changes.
 
 **E7. Build checks in the Astro integration (S).**
 Change: `opensignoff/astro` copies the shell and runs section 9 on the output `wrangler.json`; `npx opensignoff check` runs the same.
