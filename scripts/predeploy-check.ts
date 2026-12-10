@@ -349,12 +349,14 @@ export function readAccountResources(root: string = ROOT): { account: AccountRes
   const databases = list("d1", "list", "--json");
   if (!databases) return fail("list the D1 databases");
   const workflows: unknown[] = [];
-  const perPage = 100;
+  // Every page until an empty one: the API may cap the page size below what
+  // is asked for, so a short page is not taken as the last.
   for (let page = 1; ; page++) {
-    const rows = list("workflows", "list", "--json", "--per-page", String(perPage), "--page", String(page));
+    if (page > 200) return fail("list every page of the Workflows");
+    const rows = list("workflows", "list", "--json", "--per-page", "100", "--page", String(page));
     if (!rows) return fail("list the Workflows");
+    if (!rows.length) break;
     workflows.push(...rows);
-    if (rows.length < perPage) break;
   }
   return { account: { databases: databases as AccountResources["databases"], workflows: workflows as AccountResources["workflows"] }, problems: [] };
 }
