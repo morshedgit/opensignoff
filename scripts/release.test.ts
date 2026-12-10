@@ -72,7 +72,7 @@ describe("the package tree", () => {
     for (const target of Object.values<string | Record<string, string>>(pkg.exports).flatMap((t) => (typeof t === "string" ? [t] : Object.values(t)))) {
       if (!target.includes("*")) assert.ok(tree.includes(target.slice(2)), `export target ${target}`);
     }
-    assert.equal(read("LICENSE"), readFileSync(join(ROOT, "LICENSE"), "utf8"));
+    assert.equal(read("LICENSE"), readFileSync(join(ROOT, "LICENSE"), "utf8").replace(/\r\n/g, "\n"));
     // The worker files need nothing but each other and the runtime: esbuild
     // bundles them from a folder with no node_modules anywhere above it.
     const { build } = await import("esbuild");
