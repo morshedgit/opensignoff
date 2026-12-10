@@ -10,7 +10,9 @@
 //
 // The package (section 3):
 //   package.json          no dependencies, no scripts, a bin and an exports map
-//   bin/opensignoff.js    the CLI (package/bin, plain JavaScript)
+//   bin/opensignoff.js    the CLI: add, sync, check (package/bin and
+//   lib/                  package/lib, plain JavaScript, no dependencies)
+//   astro/                opensignoff/astro, the integration (package/astro)
 //   worker/index.js       opensignoff(): the dispatcher (worker/embed.ts)
 //   worker/classes.js     the kernel's classes (worker/embed-classes.ts)
 //   worker/shared-*.js    code both entries use, once (esbuild splitting)
@@ -36,7 +38,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { EMBED_PREFIX } from "../worker/kernel/env.ts";
 import { SHELL_BASE } from "../worker/kernel/host-dispatch.ts";
 import { committedDigest, contractDigest } from "./gen-contract-digest.ts";
-import { readWranglerConfig } from "./predeploy-check.ts";
+import { readWranglerConfig, TEST_ONLY } from "./predeploy-check.ts";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const DEFAULT_OUT = "dist-package";
@@ -175,7 +177,7 @@ type Raw = Record<string, any>;
 // the OS_ prefix; account-wide names are templates on the #124 instance:
 // "{instance}" is the instance name, and "{ratelimit+N}" is the instance's
 // rate-limit base (instanceRateLimitBase in scripts/predeploy-check.ts) plus N.
-export function requiredConfig(raw: Raw, classes: readonly string[]): Raw {
+export function requiredConfig(raw: Raw, classes: readonly string[], digest: string = contractDigest()): Raw {
   const os = (name: string) => EMBED_PREFIX + name;
   const keep = (binding: string) => !TEST_ONLY_BINDINGS.includes(binding);
   const sqlite = (raw.migrations as Raw[]).map((m) => {
@@ -200,6 +202,10 @@ export function requiredConfig(raw: Raw, classes: readonly string[]): Raw {
     // The dispatcher's vars (worker/kernel/host-dispatch.ts EmbedVars).
     vars: { required: [os("APP_HOST"), os("PUBLIC_ORIGIN")], optional: [os("PUBLIC_ALIASES")] },
     classes,
+    // The build check (section 9): the shell in the client output must carry
+    // this digest, and no config may name a test-only switch.
+    contract_digest: digest,
+    test_only_names: [...TEST_ONLY],
   };
 }
 
@@ -263,9 +269,8 @@ export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT)): Promi
   // The contract, the config, the CLI, the licence.
   cpSync(join(ROOT, "contract/v0"), join(out, "contract/v0"), { recursive: true });
   mkdirSync(join(out, "config"));
-  writeFileSync(join(out, "config/required.json"), JSON.stringify(requiredConfig(await readWranglerConfig(), classes), null, 2) + "\n");
-  mkdirSync(join(out, "bin"));
-  copyFileSync(join(ROOT, "package/bin/opensignoff.js"), join(out, "bin/opensignoff.js"));
+  writeFileSync(join(out, "config/required.json"), JSON.stringify(requiredConfig(await readWranglerConfig(), classes, digest), null, 2) + "\n");
+  for (const dir of ["bin", "lib", "astro"]) cpSync(join(ROOT, "package", dir), join(out, dir), { recursive: true });
   copyFileSync(join(ROOT, "LICENSE"), join(out, "LICENSE"));
 
   const pkg = {
@@ -280,6 +285,7 @@ export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT)): Promi
     exports: {
       "./worker": { types: "./worker/index.d.ts", default: "./worker/index.js" },
       "./worker/classes": { types: "./worker/classes.d.ts", default: "./worker/classes.js" },
+      "./astro": { types: "./astro/index.d.ts", default: "./astro/index.js" },
       "./contract/*": "./contract/*",
       "./config/required.json": "./config/required.json",
       "./package.json": "./package.json",

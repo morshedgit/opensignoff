@@ -1,0 +1,14 @@
+// The shop's Worker.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shop", // the Worker
+  /* Dates move slowly here. */
+  "compatibility_date": "2026-11-25",
+  "routes": [
+    { "pattern": "example.com", "custom_domain": true }, // the site
+  ],
+  "vars": {
+    "GREETING": "hello", // shown on the home page
+  },
+  "workflows": [],
+}

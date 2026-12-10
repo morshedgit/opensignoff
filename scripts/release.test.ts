@@ -207,8 +207,10 @@ describe("npx runs the CLI with nothing to install (design fact 8)", () => {
     const version = npm("npx", ["--offline", "--yes", PKG, "--version"], cwd);
     assert.equal(version.status, 0, version.stderr);
     assert.equal(version.stdout.trim(), built.version);
-    const unknown = npm("npx", ["--offline", "--yes", PKG, "add"], cwd);
-    assert.equal(unknown.status, 2, unknown.stdout);
+    // add runs from the tree too: here, outside any site, it refuses plainly.
+    const add = npm("npx", ["--offline", "--yes", PKG, "add", "--yes"], cwd);
+    assert.equal(add.status, 1, add.stdout + add.stderr);
+    assert.match(add.stdout, /^Refused: No astro\.config/m);
   });
 
   test("the packed tarball unpacks and runs offline; the unpacked tree has no node_modules and no test code", () => {
