@@ -130,3 +130,129 @@ await worker.ready; const url = await worker.url; await worker.dispose();
 - Plugins with npm dependencies through `createWorker`.
 - npm 11 blocks install scripts by default. `package.json` has `allowScripts` for `workerd` (its postinstall sets up the runtime binary). The `esbuild` postinstall is not approved and was not needed.
 - Test scripts under `scripts/` are run by Node's type stripping and are not type-checked by `tsc` (we did not add `@types/node`).
+
+## Embedded mode spike E1 (2026-12-10)
+
+Issue #128, design `docs/embed.md` (sections 2, 4.3, 4.4, 13). Question: can an Astro site on Cloudflare, whose Wrangler `main` is a custom entry calling `handle()` from `@astrojs/cloudflare/handler`, also export the kinds of thing the kernel exports: a SQLite Durable Object, a Workflow, a `WorkerEntrypoint` reached through `ctx.exports`, and a Worker Loader call? Local only; nothing was deployed and no Wrangler login was used.
+
+### Result
+
+Yes, under `astro dev`, `astro preview` and `wrangler deploy --dry-run`, with the classes declared in the entry file and with them re-exported from another module through `export *` (the shape of section 4.4). Both Durable Object forms (`exports` and `migrations`) work; both at once are refused at build time. Nothing in `docs/embed.md` is disproved.
+
+| # | Done-when item | Result |
+|---|---|---|
+| 1 | `astro build` then `wrangler deploy --dry-run` lists the Durable Object, the Workflow and the Loader binding | Pass. Total Upload 488.43 KiB / gzip 135.02 KiB |
+| 2a | `astro dev`: Workflow completes, Durable Object answers, entrypoint answers through `ctx.exports`, Loader runs a module, site page renders | Pass |
+| 2b | `astro preview`: the same | Pass |
+| 3 | Durable Object form | `exports` used for the final site; `migrations` also passes items 1 and 2; both together fail the build |
+
+### Versions
+
+- `astro` 7.5.0, `@astrojs/cloudflare` 14.4.11 (the current major; this is the version `add` should require, `docs/embed.md` section 4.1), `vite` 8.4.2.
+- `astro build`, `astro dev` and `astro preview` run through the adapter's dependency `@cloudflare/vite-plugin` 1.72.1 (the adapter asks for `^1.72.0`), which carries its own wrangler 4.171.0, miniflare 5.20261201.0-beta and workerd 1.20261201.1.
+- `wrangler deploy --dry-run` ran on the site's own `wrangler` 4.173.1 (miniflare 5.20261208.1, workerd 1.20261208.1).
+- Node 26.13.1, npm 11.20.0, Windows 11. Compatibility date `2026-11-25` (the kernel's).
+- npm 11 `allowScripts` had to approve both workerd postinstalls (`1.20261201.1` and `1.20261208.1`), since the two toolchains above pin different workerd builds. The `esbuild` postinstall was not approved and was not needed.
+
+### The site
+
+A folder outside this repo with its own `package.json` (not committed anywhere; E2 builds on it). `astro.config.mjs` is `output: "server"`, `adapter: cloudflare()`, nothing else. One page, `src/pages/index.astro`, server-rendered.
+
+`wrangler.jsonc` (the `exports` form):
+
+```jsonc
+{
+  "name": "opensignoff-spike-embed",
+  "main": "./src/worker.ts",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./dist", "binding": "ASSETS" },
+  "worker_loaders": [{ "binding": "LOADER" }],
+  "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] },
+  "exports": { "Counter": { "type": "durable-object", "storage": "sqlite" } },
+  "workflows": [{ "name": "spike-flow", "binding": "FLOW", "class_name": "SpikeFlow" }]
+}
+```
+
+The `migrations` form replaces the `exports` line with `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }]`.
+
+`src/classes.ts` holds `Counter extends DurableObject` (writes and counts rows in its SQLite storage; a second method calls `this.ctx.exports.Greeter({ props })` from inside the Durable Object), `SpikeFlow extends WorkflowEntrypoint` (two `step.do` steps, `n * 2` then `+ 1`) and `Greeter extends WorkerEntrypoint` (returns `hello ${this.ctx.props.who}`). `src/worker.ts`:
+
+```ts
+import { handle } from "@astrojs/cloudflare/handler";
+export * from "./classes";
+// ...
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/_spike/")) return spike(url.pathname, env, ctx);
+    return handle(request, env, ctx);
+  },
+} satisfies ExportedHandler<Env>;
+```
+
+The spike routes: `/_spike/do` calls `Counter.hit()` and `greetFromInside()` over RPC; `/_spike/entrypoint` calls `ctx.exports.Greeter({ props: { who: "fetch-handler" } }).greet()`; `/_spike/workflow` runs `env.FLOW.create({ params: { n: 20 } })` and polls `instance.status()` every 200 ms until `complete` or `errored` (20 s cap); `/_spike/loader` runs `env.LOADER.load({ compatibilityDate, mainModule: "plugin.js", modules: { "plugin.js": source }, env: { NOTE: "only-this" }, globalOutbound: null }).getEntrypoint().fetch(...)`, where the module returns `2 + 3`, its `env` keys, and whether `fetch("https://example.com/")` threw.
+
+The first runs had the three classes in `src/worker.ts` itself; the last runs moved them to `src/classes.ts` behind `export *`. Both layouts gave the same results. The built `dist/server/entry.mjs` ends with `export { Counter, Greeter, SpikeFlow, worker_entry_default as default }`.
+
+### 1. Build and dry run
+
+Ran `npx astro build`, then `npx wrangler deploy --dry-run` in the site folder.
+
+- The build writes `dist/server/wrangler.json` (`main: "entry.mjs"`, `assets.directory: "../client"`) and the redirect file `.wrangler/deploy/config.json`, which points at it and also names `dist/server/.prerender/wrangler.json`. This matches `docs/embed.md` section 2 fact 3. `wrangler deploy` read the output config through the redirect.
+- The dry run lists:
+
+  ```
+  Binding                      Resource
+  env.COUNTER (Counter)        Durable Object
+  env.FLOW (SpikeFlow)         Workflow
+  env.SESSION                  KV Namespace
+  env.IMAGES                   Images
+  env.ASSETS                   Assets
+  env.LOADER                   Worker Loader
+  ```
+
+  `Greeter` is not in the list because a `WorkerEntrypoint` reached through `ctx.exports` is an export, not a binding; that is expected.
+- Size: 9 modules, 198.17 KiB; Total Upload 488.43 KiB / gzip 135.02 KiB. The same for the `migrations` form; 488.44 KiB with the classes in their own module.
+
+### 2. `astro dev` and `astro preview`
+
+`npx astro dev --port 4391`, then `npx astro build && npx astro preview --port 4392`, each driven by a small script that requests `/` and the spike routes with `curl`. The same output under both, for both Durable Object forms and both layouts (only the count and the ids change):
+
+```
+/                    200, "Astro site page", "rendered on the server at <time>"
+/_spike/do           {"hit":{"count":1,"storage":"sqlite"},"inside":"hello durable-object"}
+/_spike/do           {"hit":{"count":2,"storage":"sqlite"},"inside":"hello durable-object"}
+/_spike/entrypoint   {"greet":"hello fetch-handler"}
+/_spike/workflow     {"id":"<uuid>","status":"complete","output":{"result":41},"error":null,"ms":237}
+/_spike/loader       {"loader":{"from":"loaded-module","sum":5,"envKeys":["NOTE"],"net":"blocked"}}
+/_spike/nope         404 "no such spike route"
+```
+
+- `astro dev` runs the custom `main` entry (the `/_spike` routes exist only there), not only Astro's own dev handler, so the kernel's code would run under `astro dev` too.
+- The Workflow finished in 230 to 280 ms locally under both.
+- The loaded module saw only the `env` it was given and its `fetch()` threw with `globalOutbound: null`, as in the issue #1 spike.
+- `ctx.exports` works from the fetch handler and from inside the Durable Object (`this.ctx.exports`), the two places the kernel uses it (`worker/kernel/supervisor.ts`).
+- `astro dev` and `astro preview` share one local state folder (`.wrangler/state`): the Durable Object count carried on from dev into preview, and also across a switch between the `migrations` and `exports` forms. That says nothing about a deployed Worker.
+
+### 3. `exports` or `migrations`
+
+- `exports` (`{ "type": "durable-object", "storage": "sqlite" }`): items 1 and 2 pass. The output `wrangler.json` carries the `exports` entry and an empty `"migrations": []`.
+- `migrations` (`new_sqlite_classes`): items 1 and 2 pass. The output carries the `migrations` entry and an empty `"exports": {}`. Wrangler's check counts only `durable-object` entries in `exports`, so the empty object does not trip the rule below.
+- Both at once: `astro build` fails (exit 1) while the Vite plugin reads the config (wrangler's `readConfig`), with: "`migrations` and `exports` are mutually exclusive. Choose one or the other to declare your Durable Object lifecycle, but not both." The dry run was not reached. So a site with both cannot build, and `add` must never produce both (section 4.3 already says it follows the site's one form).
+- Read from wrangler's validator, not run: a Workflow entry in `exports` is `{ "type": "workflow", "name": "<workflow name>" }` (optional `limits`, `concurrency`, `schedules`, `default_retention`, `jurisdiction`), and only `durable-object` entries conflict with `migrations`. The spike declared its Workflow in `workflows`, as the kernel does.
+
+### Findings for `docs/embed.md`
+
+- **The adapter adds bindings the site did not write.** With no options, `@astrojs/cloudflare` adds a `SESSION` KV binding (Astro sessions) and an `IMAGES` binding (Cloudflare Images) to the output config, and the output always carries both an `exports` and a `migrations` key, one of them empty. The section 4.1 clash check reads the input `wrangler.jsonc`; the section 9 build check, which reads the output `wrangler.json`, must expect these. Neither name clashes with the `OS_` prefix.
+- **`@cloudflare/vite-plugin` 2.0.3 is now npm's `latest`**, but the adapter still depends on `^1.72.0`, and v1 reads Wrangler files. Section 2 fact 5 still holds for sites built through the adapter; the docs page for v2 still sits under `v2-beta`.
+- **Section 4.4 holds:** `export *` from a separate module keeps the class names, and `ctx.exports` finds the entrypoint by them.
+
+### Not checked
+
+- Anything on deployed Cloudflare, including that a deploy with `exports` cannot go back to `migrations`, and the real billing of Dynamic Workers from a site Worker.
+- A Workflow declared in `exports` (only read from the validator, above).
+- Type-checking the entry (`tsc` or `astro check` was not run; Astro's build does not type-check).
+- macOS and Linux.
+- Everything that is E2's: `run_worker_first`, two hosts, the copied shell, local hosts, the real kernel bundle's size and startup time.
