@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build-shell.ts",
+    "release": "node scripts/release.ts",
     "typecheck": "tsc -p . && tsc -p tsconfig.shell.json && tsc -p tsconfig.plugin-tests.json",
     "test:affected": "node scripts/affected-tests.ts",
     "test": "node scripts/build-shell.ts && tsc -p . && tsc -p tsconfig.shell.json && tsc -p tsconfig.plugin-tests.json && node scripts/run-tests.ts",
@@ -28,6 +29,7 @@
     "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "22.20.7",
     "astro": "7.4.13",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "wrangler": "4.170.0"
   },
