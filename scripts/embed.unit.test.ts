@@ -12,11 +12,15 @@ import {
   createDispatcher,
   embedHosts,
   ERROR_TEXT,
+  FOLD_PASSES,
+  foldPath,
+  foldPathCounted,
   KERNEL_CRON,
   NOT_FOUND_TEXT,
   PUBLIC_HOST_ROUTES,
   SHELL_HEADERS,
   type LocalHosts,
+  withLocalOrigin,
 } from "../worker/kernel/host-dispatch.ts";
 import { EMBED_PREFIX, embeddedKernelEnv, KERNEL_ENV_NAMES, TEST_ENV_NAMES } from "../worker/kernel/env.ts";
 
@@ -443,6 +447,39 @@ describe("reserved paths that do not decode as a whole (issue #139)", () => {
     });
   }
 
+  test("a deeply nested escape chain stops at the pass cap and is reserved (issue #142)", async () => {
+    // 16 KB, each "25" costs one pass: uncapped, about 8,000 passes.
+    const chain = "/%" + "25".repeat(8000) + "5Fos/a/x";
+    assert.ok(chain.length > 16000);
+    assert.deepEqual(foldPathCounted(chain), { path: "/_os", passes: FOLD_PASSES });
+    // The deepest chain within the cap still folds to its real spelling.
+    const within = "/%" + "25".repeat(FOLD_PASSES - 1) + "5Fos/a";
+    assert.deepEqual(foldPathCounted(within), { path: "/_os/a", passes: FOLD_PASSES });
+    const over = "/%" + "25".repeat(FOLD_PASSES) + "5Fos/a";
+    assert.equal(foldPathCounted(over).path, "/_os");
+    const s = setup({ siteStatus: 200 });
+    for (const host of [PUBLIC, ALIAS, OTHERS[0], APP]) {
+      for (const path of [chain, over, "/about%" + "25".repeat(FOLD_PASSES) + "41"]) {
+        for (const method of METHODS) {
+          const { res, calls } = await s.send(host, method, path, COOKIES);
+          assert.equal(res.status, 404, `${method} ${host}${path.slice(0, 40)}`);
+          assert.deepEqual(calls, [], `${method} ${host}`);
+        }
+      }
+    }
+  });
+
+  test("legitimate paths still reach the site, in few passes (issue #142)", async () => {
+    assert.deepEqual(foldPathCounted("/_osaka"), { path: "/_osaka", passes: 0 });
+    assert.deepEqual(foldPathCounted("/%5Fosaka"), { path: "/_osaka", passes: 1 });
+    assert.equal(foldPath("/about%20us"), "/about us");
+    const s = setup({ siteStatus: 200 });
+    for (const path of ["/_osaka", "/%5Fosaka", "/_osaka/x", "/about%20us"]) {
+      const { res, calls } = await s.send(PUBLIC, "GET", path, COOKIES);
+      assert.deepEqual([res.status, calls.map((c) => c.who)], [200, ["site"]], path);
+    }
+  });
+
   test("the app host with a trailing dot serves nothing: plain 404, no site, no kernel", async () => {
     const s = setup();
     for (const path of ["/", "/about", "/api/me", "/mcp", "/_os/app/index.html", `/_os/a/${UUID}`]) {
@@ -477,6 +514,18 @@ describe("the local option", () => {
       const s = setup({ local });
       assert.deepEqual((await s.send(APP, "GET", "/api/me")).calls.map((c) => c.who), ["api"]);
       assert.deepEqual((await s.send("app.localhost", "GET", "/api/me")).calls.map((c) => c.who), ["site"]);
+    }
+  });
+
+  test("withLocalOrigin: the local origin becomes PUBLIC_ORIGIN; a bad one leaves it undefined; no local keeps the mapper (issue #142)", () => {
+    const map = (env: { a: number }) => ({ a: env.a, PUBLIC_ORIGIN: "https://deploy.example.com" });
+    assert.equal(withLocalOrigin(map, null), map);
+    assert.equal(withLocalOrigin(map, undefined), map);
+    assert.deepEqual(withLocalOrigin(map, LOCAL)({ a: 1 }), { a: 1, PUBLIC_ORIGIN: "http://localhost:4321" });
+    for (const publicOrigin of ["http://localhost:4321/x", "http://example.com", "not a url", ""]) {
+      const env = withLocalOrigin(map, { appHost: "app.localhost", publicOrigin })({ a: 2 });
+      assert.deepEqual(env, { a: 2, PUBLIC_ORIGIN: undefined }, publicOrigin);
+      assert.ok("PUBLIC_ORIGIN" in env);
     }
   });
 
