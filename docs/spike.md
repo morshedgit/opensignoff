@@ -256,3 +256,133 @@ Ran `npx astro build`, then `npx wrangler deploy --dry-run` in the site folder.
 - Type-checking the entry (`tsc` or `astro check` was not run; Astro's build does not type-check).
 - macOS and Linux.
 - Everything that is E2's: `run_worker_first`, two hosts, the copied shell, local hosts, the real kernel bundle's size and startup time.
+
+## Embedded mode spike E2 (2026-12-10)
+
+Issue #129, design `docs/embed.md` (sections 2, 4.2, 4.5, 5, 6, 7, 13). Question: on E1's site, with `assets.run_worker_first: true`, can one Worker entry keep the site's pages and files on the public host, serve a prebuilt shell under `/_os/app/` on the admin host only, get its local hosts from a gitignored file under `astro dev` and `astro preview`, and carry the real kernel bundle? Local only; nothing was deployed, no Wrangler login, no `wrangler secret`.
+
+### Result
+
+Yes, with two changes to the design: the site must be served through the adapter's `cf()` helper, not `handle()`, or `astro dev` loses the site's `public/` files and Vite's client scripts; and the local hosts reach the dev Worker through the integration's own Vite plugin (dev) and the build's `dist/server/.dev.vars` (preview), because the adapter does not pass the Vite plugin's `config` option through. Both are fixed in `docs/embed.md`.
+
+| # | Done-when item | Result |
+|---|---|---|
+| 1 | Output config keeps `run_worker_first` and `ASSETS` | Pass. `dist/server/wrangler.json` has `"assets": { "directory": "../client", "binding": "ASSETS", "run_worker_first": true }`; the dry run lists `env.ASSETS` |
+| 2 | Site's static files served when the Worker runs first | `cf()`: pass under dev, preview and the build. `handle()`: pass under preview, fails under `astro dev` (`public/` files and `/@vite/client` are `404`) |
+| 3 | App host: site path `404`, `/_os/app/` serves the copied files; public host: `/_os/app/` `404` | Pass under preview and dev (dev serves the shell from the package folder, see below) |
+| 4 | Local hosts reach the dev Worker | Pass: `app.localhost` and `localhost` by real name resolution under dev and preview. Hand-off: a virtual module under dev, `dist/server/.dev.vars` under preview |
+| 5 | Upload size and startup with the real kernel bundle | Site plus kernel: Total Upload 15972.20 KiB / gzip 4222.24 KiB; local startup profile 144 to 150 ms active (kernel alone 111 to 133 ms, site alone 44 to 51 ms). Local measurement only |
+| 6 | `wrangler secret put` before the Worker exists | Read from Wrangler 4.173.1's source, not run: it creates a placeholder Worker with that name and then sets the secret; with piped stdin it does so without asking |
+
+### Versions
+
+As E1: `astro` 7.5.0, `@astrojs/cloudflare` 14.4.11, its `@cloudflare/vite-plugin` 1.72.1 (with wrangler 4.171.0 inside), the site's own `wrangler` 4.173.1, Node 26.13.1, Windows 11. The kernel bundle came from this repo at the E1 branch head (wrangler 4.170.0).
+
+### The site
+
+E1's folder copied to a new folder (outside this repo, not committed), with:
+
+- `wrangler.jsonc`: E1's config plus `"assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true }` and the committed production hosts `"vars": { "OS_APP_HOST": "app.example.com", "OS_PUBLIC_ORIGIN": "https://example.com" }` (section 4.3).
+- Site files to serve: `public/hello.txt`, a prerendered page `src/pages/about.astro` (`export const prerender = true`, with an inline site script, the section 5.3 danger case) and, through `build.inlineStylesheets: "never"`, a hashed `/_astro/about.<hash>.css`.
+- `os-shell/`: stand-ins for the package's prebuilt shell, copied from this repo's built `dist/` (`index.html`, one CSS and one JS file under `_astro/`). They are built with base `/`, so their own links do not resolve under `/_os/app/`; only the serving was tested.
+- `opensignoff-integration.mjs`, the stand-in integration, listed in `integrations`:
+  - `astro:build:done` copies `os-shell/` to `new URL("./_os/app/", dir)`. In a server build `dir` is the client output (`dist/client/`), so the shell lands in `dist/client/_os/app/` and is uploaded with the site's assets.
+  - Under `astro dev` it adds a Vite middleware that serves `os-shell/` at `/_os/app/` (nothing is built in dev).
+  - Local hosts: see item 4.
+- `src/worker.ts`, a reduced section 5.1 dispatcher. The role comes from `new URL(request.url).hostname` (no port) compared with the hostname of `OS_APP_HOST` and of `OS_PUBLIC_ORIGIN`:
+  - app host: `/` answers with `env.ASSETS.fetch("/_os/app/")`, `/_os/app/*` with `env.ASSETS.fetch(request)`, both with the shell's CSP and headers set in code; `/api/*` goes to the kernel bundle's `fetch`; anything else `404`. The site handler is never called.
+  - public host: `/_os/a/*` and `/_os/f/*` answer a stand-in, any other `/_os/*` is `404` before the site handler runs (the site handler's own asset fallback would otherwise serve `/_os/app/*` from the shared asset directory); `/api` and `/mcp` are `404`; the rest is the site.
+  - any other host: the site only.
+  - `/_spike/whoami` (spike only) echoes the URL, the `Host` header and the role.
+
+`matrix.sh` requests `/`, `/about/`, `/hello.txt`, the `/_astro/*.css`, `/_os/app/`, `/_os/app/index.html`, a shell CSS file, a missing shell file, `/_os/a/x`, `/api/me`, `/mcp` and `/nope` on `app.localhost`, `localhost` and `other.localhost`, by real name resolution (no `Host` override, no `--resolve`): curl resolves `*.localhost` to the loopback address.
+
+### 1. Output config
+
+`npx astro build` then `npx wrangler deploy --dry-run`. The output `dist/server/wrangler.json` keeps `"run_worker_first": true` and `"binding": "ASSETS"` next to `"directory": "../client"`, and the production `vars`. The dry run lists `env.ASSETS`, `env.OS_APP_HOST ("app.example.com")` and `env.OS_PUBLIC_ORIGIN ("https://example.com")` beside E1's bindings, and read the asset directory that holds `_os/app/`. Without the kernel: Total Upload 498.21 KiB / gzip 138.49 KiB.
+
+### 2. The site's static files with the Worker first
+
+Two ways to serve the site from the entry, both tried:
+
+- `handle(request, env, ctx)` from `@astrojs/cloudflare/handler` (the design's shape). Under `astro preview` it serves `/`, the prerendered `/about/`, `/hello.txt` and the `/_astro/*.css` (it looks the path up in the build manifest, then falls back to `env.ASSETS`). Under `astro dev` it does not: `/hello.txt`, `/@vite/client` and `/@id/astro/runtime/client/dev-toolbar/entrypoint.js` are all Astro's `404` page. With `run_worker_first: true` the Cloudflare Vite plugin sends every dev request to the Worker first (its `cloudflarePreMiddleware`), and in dev `handle()` gets Astro's fallback `404` route from `devMatch()` as a match, so it never tries `env.ASSETS`. A dev site would run with no client scripts, no HMR and no `public/` files.
+- `cf(state, env, ctx)` with `FetchState`, `astro` and `finalize` (from `@astrojs/cloudflare/fetch` and `astro/fetch`): `const state = new FetchState(request); const asset = await cf(state, env, ctx); if (asset) return asset; return finalize(state, await astro(state));`. `cf()` checks that the matched route really matches the path before skipping the asset fallback. Under dev it serves `/hello.txt` and `/@vite/client` (`env.ASSETS` in dev runs Vite's middleware), under preview everything `handle()` serves. Imported statically at the top of the Wrangler `main` entry and through a dynamic `import()`: both build and run the same.
+
+The `/_astro/*.css` is `404` under dev on every host, as expected: dev serves styles from other URLs.
+
+`_headers` applies to `env.ASSETS.fetch` answers: the adapter's `_headers` (`/_astro/*` `Cache-Control: public, max-age=31536000, immutable`) is on the CSS answer through both paths. So the site's `_headers` rules also apply to the shell's files when their pattern matches `/_os/app/*` (for example `/*`). The dispatcher sets the shell's headers with `set`, which replaces a header of the same name; a header the shell does not set would come through.
+
+### 3. The two hosts
+
+Under `astro preview` (final build, `cf()`):
+
+```
+host app.localhost
+/                         200 text/html   the shell's index.html, with the shell's CSP and X-Frame-Options DENY
+/about/  /hello.txt  /_astro/about.<hash>.css  /nope  /mcp  /_os/a/x    404 "Not found"
+/_os/app/                 200 text/html   the shell's index.html
+/_os/app/index.html       307 -> /_os/app/
+/_os/app/_astro/index.<hash>.css   200 text/css
+/_os/app/missing.js       404
+/api/me                   401 {"error":{"code":"auth.required","message":"Sign in first."}}   (the real kernel)
+host localhost (public)
+/  /about/  /hello.txt  /_astro/about.<hash>.css   200 (the site)
+/_os/app/  /_os/app/index.html  /_os/app/_astro/...css  /_os/app/missing.js   404 "Not found"
+/_os/a/x                  200 public router stand-in
+/api/me  /mcp             404
+/nope                     404 (the site's 404 page)
+host other.localhost
+as localhost, except /_os/a/x 404
+```
+
+Under `astro dev` the same, except: `/_os/app/index.html` is `200` (the integration's middleware, not the assets layer), `/_astro/*.css` is `404` on every host (above), and `/@vite/client` is `200` on `localhost` and `404` on `app.localhost` (the shell is prebuilt and needs no Vite client).
+
+- `run_worker_first: true` holds locally: on the app host `/hello.txt` and the prerendered `/about/` exist in the asset directory and still get the dispatcher's `404`, so no site page or site script reaches the admin origin.
+- `/_os/app/index.html` redirects to `/_os/app/` (the assets layer's default HTML handling), so `/` on the app host must fetch `/_os/app/`, not `/_os/app/index.html`.
+- Dev shell: the integration's middleware is registered after the Cloudflare plugin's pre-middleware, so a browser request to `/_os/app/*` goes to the Worker first; the middleware only answers the Worker's own `env.ASSETS.fetch`. `/_os/app/` on `localhost` and `other.localhost` stayed `404` in dev.
+- E1's routes (`/_spike/do`, `entrypoint`, `workflow`, `loader`) still pass on the public host under dev and preview, with the kernel bundle imported.
+
+### 4. Local hosts
+
+`opensignoff.local.json` (gitignored) holds `{ "appHost": "app.localhost", "publicOrigin": "http://localhost:4393" }`. The dispatcher compares hostnames only, so the port does not matter. `app.localhost`, `localhost` and `other.localhost` all reached the dev Worker under `astro dev` (port 4393) and `astro preview` (port 4394) with no hosts file and no `allowedHosts` setting; `127.0.0.1` did not connect under preview (it listens on `localhost`).
+
+How the integration hands the hosts to the Worker, three candidates tried:
+
+- **Vite plugin `config` option through the adapter (design section 4.5's example): not available.** `@astrojs/cloudflare` 14.4.11's `Options` picks only `auxiliaryWorkers`, `configPath`, `inspectorPort`, `persistState` and `remoteBindings` from the Vite plugin's config, and the adapter sets `config` itself (spread after the user's options).
+- **`process.env` with `CLOUDFLARE_INCLUDE_PROCESS_ENV=true`, set in `astro:config:setup`: works, rejected.** Wrangler's `getVarsForDev` then adds the whole process environment to the dev Worker's `env` (100 keys, `PATH` among them, against 8 without it), and it is skipped entirely when a `.dev.vars` exists, which section 4.5 creates for the secrets.
+- **Chosen: a virtual module for dev and `dist/server/.dev.vars` for preview.**
+  - Under `astro dev` the integration adds a Vite plugin that resolves `virtual:opensignoff/local` to the two hosts; in any build it resolves to `null`, so no local host reaches a bundle (the built `entry.mjs` reads only `env.OS_APP_HOST` and `env.OS_PUBLIC_ORIGIN`, and holds neither `app.localhost` nor the module id). The dispatcher uses the module's hosts when it is not `null`, else the vars.
+  - `astro preview` runs the built Worker, where the module is `null`. Preview reads `dist/server/.dev.vars`, which the Cloudflare Vite plugin writes at build time for preview only (from the site's `.dev.vars`) and which `wrangler deploy` does not upload. In `astro:config:setup` with `command === "preview"` the integration merges `OS_APP_HOST` and `OS_PUBLIC_ORIGIN` into that file. Preview then saw the local hosts (`role: "app"` on `app.localhost`). A dry run with that merged file in place still listed `env.OS_APP_HOST ("app.example.com")` and `env.OS_PUBLIC_ORIGIN ("https://example.com")` and uploaded no `.dev.vars`.
+  - With `"secrets": { "required": ["OS_VAULT_KEY"] }` declared and a site `.dev.vars` holding `OS_VAULT_KEY` and `SITE_OWN`, the build's `dist/server/.dev.vars` held only `OS_VAULT_KEY` (`SITE_OWN` dropped, as section 4.5 says), and the merged `OS_APP_HOST` and `OS_PUBLIC_ORIGIN` still overrode the committed vars in preview. Wrangler's `getVarsForDev` (4.171.0 and 4.173.1) keeps a `.dev.vars` key when it is listed in `secrets.required` or already declared in `vars`, and drops the rest.
+
+### 5. The real kernel bundle
+
+`node scripts/build-shell.ts` then `npx wrangler deploy --dry-run --outdir <spike folder>/kernel-out` in this repo's worktree: `index.js` (2.0 MiB), the bundler's `esbuild.wasm` (13.3 MiB, loaded by a dynamic `import()`) and a source map. Kernel alone: Total Upload 15679.73 KiB / gzip 4104.50 KiB. The spike entry then added `export * from "../kernel-out/index.js"` and `import kernel from "../kernel-out/index.js"`, sending `/api/*` on the app host to `kernel.fetch`.
+
+- `astro build` bundled it with no error; the Vite plugin emitted the wasm as `_astro/<hash>-esbuild.<hash>.wasm` (a `compiled-wasm` module in the dry run). The built entry ends with `export { ApprovalQueue, ..., Counter, ..., PluginSupervisor, ..., SpikeFlow, TicketWorkflow, WorkflowsStub, worker_entry_default as default }`: the kernel's classes and the site's side by side.
+- Dry run, site plus kernel: 16 modules, 14103.96 KiB; **Total Upload 15972.20 KiB / gzip 4222.24 KiB**, about a quarter of the 64 MiB limit (section 2 fact 9). With `cf()` imported statically instead of through `import()`: 15970.58 KiB / gzip 4220.74 KiB. The site adds about 290 KiB to the kernel.
+- Startup: `npx wrangler check startup` (Wrangler 4.173.1) bundles the Worker, starts it in the local workerd and writes a CPU profile of the startup phase. Three runs each, "Active" time: site plus kernel 144.0, 147.4, 149.9 ms; kernel alone (run in this repo) 110.9, 116.3, 133.3 ms; site alone (kernel import removed) 48.3, 43.8, 50.7 ms. Wrangler says the local profile is not the deployed startup time. The limit is 1 second of global scope.
+- Under dev and preview the combined Worker answered `/api/me` on the app host with the kernel's `401 auth.required` (no D1 or other kernel binding was configured; the route needs none to refuse).
+
+### 6. `wrangler secret put` before the Worker exists
+
+Read from `wrangler-dist/cli.js` in Wrangler 4.173.1, not run. `secret put` sends the secret; when the API answers "not found" (error code 10007 or 10090), it calls `createDraftWorker`, which asks "There doesn't seem to be a Worker called "<name>". Do you want to create a new Worker with that name and add secrets to it?" (default yes), uploads a placeholder Worker (`export default { fetch() {} }`, no compatibility date, no bindings, no assets) under that name, and sends the secret again. In a non-interactive context (stdin or stdout not a TTY, or CI) `confirm` takes the fallback, also yes. Section 7's commands pipe the value into `wrangler secret put`, so stdin is not a TTY: they would create the placeholder Worker without asking. The Worker name comes from the config Wrangler finds (the site's `wrangler.jsonc`, or the build's redirected output config, which carries the same name).
+
+So `add` can set the secrets before the first deploy, and the first deploy replaces the placeholder's code. What this does on a deployed account (whether the placeholder gets a workers.dev route, how a later Workers Builds connection treats it) was not checked.
+
+### Findings for `docs/embed.md`
+
+- Serve the site through `cf()` (section 4.4 entry, section 2 fact 2), not `handle()`, because of `astro dev` (item 2).
+- The local hosts reach the dev Worker by a virtual module and `dist/server/.dev.vars`, not the Vite plugin's `config` option (section 4.5); `.dev.vars` drops only keys that are neither required secrets nor declared vars.
+- `/` on the app host fetches `/_os/app/`; the site's `_headers` rules also reach the shell's answers (sections 5.1, 5.3).
+- In dev the shell comes from the package folder through a Vite middleware that only `env.ASSETS` reaches (sections 4.2, 6).
+- `wrangler secret put` creates a placeholder Worker when there is none (section 7).
+- Size and local startup numbers (section 2 fact 9).
+
+### Not checked
+
+- Anything deployed: `run_worker_first` on Cloudflare's edge, the real startup time, the placeholder Worker from `secret put`, workers.dev and custom domains.
+- The shell built with base `/_os/app/` (the stand-ins are built with base `/`).
+- The kernel's routes beyond `/api/me` refusing, with D1, Durable Object and Workflow bindings configured in the site (phase 1 and 3 work).
+- A site that has its own `_headers` rule for `/*`; only the adapter's `/_astro/*` rule was seen applying.
+- `astro dev` on a host other than `*.localhost`, macOS and Linux, type-checking the entry.
