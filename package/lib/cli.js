@@ -286,12 +286,17 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   const publicOrigin = await ask(io, flags, "public-origin", "Public origin", domain ? `https://${domain}` : undefined);
   const instance = await ask(io, flags, "instance", "Instance name for the database and Workflows", typeof cfg.name === "string" ? cfg.name.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 40) : undefined);
   const problems = [];
-  if (!HOST.test(appHost)) problems.push(`The admin hostname must be a bare hostname such as app.example.com; got "${appHost}". Pass --app-host (there is no default, docs/embed.md Q11).`);
+  const local = (h) => h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1";
+  if (local(appHost)) problems.push(`The admin hostname ${appHost} is a local host. The committed hosts are the production ones; local hosts for astro dev and preview go in opensignoff.local.json, which add writes.`);
+  else if (!HOST.test(appHost)) problems.push(`The admin hostname must be a bare hostname such as app.example.com; got "${appHost}". Pass --app-host (there is no default, docs/embed.md Q11).`);
   let originHost = null;
   try {
     const u = new URL(publicOrigin);
     originHost = u.hostname;
-    if (u.protocol !== "https:" || u.origin !== publicOrigin.replace(/\/$/, "")) throw new Error();
+    if (local(u.hostname)) {
+      problems.push(`The public origin ${publicOrigin} is a local host. The committed hosts are the production ones; local hosts for astro dev and preview go in opensignoff.local.json, which add writes.`);
+      originHost = null;
+    } else if (u.protocol !== "https:" || u.origin !== publicOrigin.replace(/\/$/, "")) throw new Error();
   } catch {
     problems.push(`The public origin must be https with no path, such as https://example.com; got "${publicOrigin}". Pass --public-origin.`);
   }

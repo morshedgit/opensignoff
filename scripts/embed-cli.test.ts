@@ -272,6 +272,10 @@ describe("add: every refusal of section 4.1 changes nothing", () => {
     ["--yes without --app-host (no silent default)", () => ({ dir: site({ config: fixture("exports.jsonc") }), flags: { yes: true } }), /admin hostname must be a bare hostname[\s\S]*Pass --app-host/],
     ["admin host equal to the public host", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "app-host": "example.com" } }), /must differ/],
     ["public origin not https", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "public-origin": "http://example.com" } }), /public origin must be https/],
+    ["a local admin host", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "app-host": "app.localhost" } }), /admin hostname app\.localhost is a local host[\s\S]*opensignoff\.local\.json/],
+    ["127.0.0.1 as the admin host", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "app-host": "127.0.0.1" } }), /127\.0\.0\.1 is a local host/],
+    ["a local public origin", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "public-origin": "http://localhost:4321" } }), /public origin http:\/\/localhost:4321 is a local host/],
+    ["a local public origin over https", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "public-origin": "https://shop.localhost" } }), /is a local host/],
     ["bad instance name", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, instance: "Shop_1" } }), /instance name must be/],
   ];
   for (const [name, make, re] of cases) {
@@ -427,9 +431,39 @@ describe("pieces", () => {
     assert.equal(outProblem(PKG), null, "an earlier package build may be rebuilt");
   });
 
+  test("the integration injects the reserved /_os/ server route, so a static site still gets a Worker; the route file ships", async () => {
+    const routes: any[] = [];
+    opensignoff().hooks["astro:config:setup"]({ command: "build", config: { root: new URL(`file:///${work.replace(/\\/g, "/")}/`) }, updateConfig() {}, injectRoute: (r: any) => routes.push(r), logger: { info() {} } } as any);
+    assert.equal(routes.length, 1);
+    assert.equal(routes[0].pattern, "/_os/[...rest]");
+    assert.equal(routes[0].prerender, false);
+    assert.equal(fileURLToPath(routes[0].entrypoint), fileURLToPath(new URL("../package/astro/reserved.js", import.meta.url)));
+    assert.ok(existsSync(join(PKG, "astro/reserved.js")), "the release ships it");
+    const mod = await import(new URL("../package/astro/reserved.js", import.meta.url).href);
+    assert.equal(mod.prerender, false);
+    const r = mod.ALL();
+    assert.equal(r.status, 404);
+  });
+
+  test("the kernel's public origin: https, or http only on localhost", async () => {
+    const { publicOrigin } = await import("../worker/kernel/public-site.ts");
+    const cases: [string, string | null][] = [
+      ["https://example.com", "https://example.com"],
+      ["https://example.com/", "https://example.com"],
+      ["http://localhost:4321", "http://localhost:4321"],
+      ["http://site.localhost:4321", "http://site.localhost:4321"],
+      ["http://example.com", null],
+      ["http://127.0.0.1:4321", null],
+      ["http://localhost.example.com", null],
+      ["ftp://localhost", null],
+      ["", null],
+    ];
+    for (const [raw, want] of cases) assert.equal(publicOrigin({ PUBLIC_ORIGIN: raw }), want, raw);
+  });
+
   test("the dev middleware passes a path it cannot decode on to the next handler", () => {
     let plugins: any[] = [];
-    opensignoff().hooks["astro:config:setup"]({ command: "dev", config: { root: new URL(`file:///${work.replace(/\\/g, "/")}/`) }, updateConfig: (c: any) => (plugins = c.vite.plugins), logger: { info() {} } } as any);
+    opensignoff().hooks["astro:config:setup"]({ command: "dev", config: { root: new URL(`file:///${work.replace(/\\/g, "/")}/`) }, updateConfig: (c: any) => (plugins = c.vite.plugins), injectRoute() {}, logger: { info() {} } } as any);
     let mw: any;
     plugins.find((p) => p.name === "opensignoff:shell").configureServer({ middlewares: { use: (f: any) => (mw = f) } });
     let next = 0;
@@ -550,6 +584,16 @@ describe("build checks (section 9)", () => {
     // Through the integration, from the site's own entry file.
     writeFileSync(join(b.dir, "src/worker.ts"), shadow);
     assert.ok(afterBuild(b.dir, b.client, PKG).problems.some((p: string) => /exports its own ApprovalQueue/.test(p)));
+  });
+
+  test("an assets-only build (no main) is named plainly, before any binding problem", () => {
+    const b = good();
+    const c = structuredClone(b.config);
+    delete c.main;
+    delete c.assets.binding;
+    const r = check(b, c);
+    assert.equal(r.problems.length, 1, r.problems.join("\n"));
+    assert.match(r.problems[0], /The build produced no Worker/);
   });
 
   test("a _headers rule that reaches the shell is a warning, not a failure", () => {

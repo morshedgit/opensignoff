@@ -59,6 +59,10 @@ export function checkOutput(o) {
   const problems = [];
   const warnings = [];
   const testOnly = required.test_only_names ?? [];
+  if (!config.main) {
+    problems.push("The build produced no Worker (the output config has no main): the adapter built an assets-only site, so opensignoff is not in it. Is opensignoff() in the Astro integrations, and is the Wrangler main the opensignoff entry (src/worker.ts)?");
+    return { problems, warnings };
+  }
 
   for (const [path, word] of entries(config)) {
     for (const t of testOnly) if (word === t || word === `OS_${t}`) problems.push(`The test-only name ${word} is in the config at ${path || "the top"}.`);

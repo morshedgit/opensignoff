@@ -442,10 +442,14 @@ test("type selectors name only elements a page can hold", async () => {
   await ok(css(`html{color:#222}body{margin:0}main,section,article,table,td,th,details,summary,figcaption{color:red}p:lang(en){color:red}li:nth-child(odd){color:red}li:nth-child(2 of .x){color:red}`));
 });
 
-test("a public origin that is not https is refused", async () => {
-  for (const publicOrigin of ["http://localhost:8787", "example.com", "ftp://example.com", ""]) {
+test("a public origin that is not https is refused, except http on localhost (local development)", async () => {
+  for (const publicOrigin of ["http://example.com", "http://127.0.0.1:8787", "http://localhost.example.com", "example.com", "ftp://example.com", ""]) {
     const [r] = await checkMany([html("<p>x</p>")], { publicOrigin, path: "/x" });
     assert.ok(!r.ok && r.problems[0].code === "page.origin", publicOrigin);
+  }
+  for (const publicOrigin of ["http://localhost:4321", "http://site.localhost:4321"]) {
+    const [r] = await checkMany([html("<p>x</p>")], { publicOrigin, path: "/x" });
+    assert.ok(r.ok, publicOrigin);
   }
 });
 

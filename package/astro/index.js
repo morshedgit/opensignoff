@@ -19,6 +19,7 @@ export const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 export const VIRTUAL_LOCAL = "virtual:opensignoff/local";
 const RESOLVED = "\0" + VIRTUAL_LOCAL;
 const LOCAL_CONFIG = "opensignoff.local.json";
+export const RESERVED_ROUTE = { pattern: "/_os/[...rest]", entrypoint: new URL("./reserved.js", import.meta.url), prerender: false };
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml" };
 
 export function readLocalHosts(root) {
@@ -59,8 +60,13 @@ export default function opensignoff() {
   return {
     name: "opensignoff",
     hooks: {
-      "astro:config:setup": ({ command, config, updateConfig, logger }) => {
+      "astro:config:setup": ({ command, config, updateConfig, injectRoute, logger }) => {
         root = fileURLToPath(config.root);
+        // One server route, so a site with output "static" (Astro's default)
+        // still gets a Worker from the adapter, with the site's pages kept
+        // prerendered. The dispatcher answers /_os/* before the site is asked;
+        // this route only makes sure the site's own handler never serves it.
+        injectRoute(RESERVED_ROUTE);
         const local = command === "dev" ? readLocalHosts(root) : null;
         const plugins = [localModulePlugin(local)];
         if (command === "dev") {

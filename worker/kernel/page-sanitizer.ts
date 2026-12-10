@@ -1115,17 +1115,27 @@ function plainText(field: "title" | "description", value: unknown, max: number, 
   return null;
 }
 
+// A public origin the kernel accepts: https:, or http: only on localhost or
+// *.localhost (local development under astro dev and preview, docs/embed.md
+// section 4.5; the dispatcher's rule, host-dispatch.ts originHost). A
+// production build refuses local hosts (the package's build check), and the
+// standalone deploy check requires https:.
+export function acceptedOrigin(u: URL): boolean {
+  if (u.protocol === "https:") return true;
+  return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname.endsWith(".localhost"));
+}
+
 export async function checkPage(input: PageInput, opts: PageOptions): Promise<PageResult> {
   const problems = new Problems();
   let origin: string;
   let base: URL;
   try {
     const parsed = new URL(opts.publicOrigin);
-    if (parsed.protocol !== "https:") throw new Error("not https");
+    if (!acceptedOrigin(parsed)) throw new Error("not https");
     origin = parsed.origin;
     base = new URL(opts.path, origin + "/");
   } catch {
-    problems.add("page.origin", "The public origin must be an https: origin such as https://example.com (PUBLIC_ORIGIN), with a page path.", "publicOrigin");
+    problems.add("page.origin", "The public origin must be an https: origin such as https://example.com (PUBLIC_ORIGIN), or http: on localhost in local development, with a page path.", "publicOrigin");
     return { ok: false, problems: problems.list };
   }
 

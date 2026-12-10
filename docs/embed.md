@@ -121,6 +121,8 @@ import opensignoff from "opensignoff/astro";
 integrations: [opensignoff()],
 ```
 
+The integration also injects one server route, `/_os/[...rest]` (`package/astro/reserved.js`, a plain `404`): with Astro's default `output: "static"` the adapter otherwise builds an assets-only Worker without the site's entry, so the kernel would never be bundled (smoke test, 2026-12-10). With the route, a static site keeps its prerendered pages and gets `main: entry.mjs`. The dispatcher answers `/_os/*` before the site is asked.
+
 The integration has no options. Hosts and names live in `wrangler.jsonc` (section 4.3), the single place the Worker and the checks both read. Its jobs: copy the prebuilt shell into the client output under `/_os/app/` after the build, run the build checks (section 9) on the output config, and under `astro dev` and `astro preview` hand the local hosts to the Worker (section 4.5). The client output is the `dir` that Astro passes to `astro:build:done` (in a server build, `dist/client/`); files copied there are uploaded with the site's assets (spike E2). Under `astro dev` nothing is built, so the integration serves the shell from the package folder at `/_os/app/` through a Vite middleware. That middleware sits after the Cloudflare plugin's pre-middleware, so with `run_worker_first: true` a browser request still reaches the Worker first and the middleware answers only the dispatcher's `env.ASSETS.fetch` (E2: `/_os/app/` stayed `404` on the public host in dev).
 
 ### 4.3 `wrangler.jsonc` additions
@@ -220,7 +222,7 @@ How the integration hands the local hosts to the Worker (spike E2; the Vite plug
 
 `add` appends, only when absent, to `.gitignore`: `opensignoff.local.json`, `.dev.vars*`, `.wrangler/`.
 
-`http:` is accepted for the public origin only when its host is `localhost`. The build check refuses `localhost` values in the output config of a production build.
+`http:` is accepted for the public origin only when its host is `localhost` or `*.localhost`, in the dispatcher and in the kernel's page and form routes (`acceptedOrigin`, `worker/kernel/page-sanitizer.ts`), so public pages work under `astro dev` and `astro preview`. `add` refuses local hosts for both questions (they belong in `opensignoff.local.json`). The build check refuses `localhost` values in the output config of a production build.
 
 ## 5. Request routing in the one Worker
 
