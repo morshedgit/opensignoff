@@ -440,6 +440,9 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.deepEqual(committedConfigProblems({ ...raw, vars: {} }), []);
     assert.match(committedConfigProblems({ ...raw, name: "example-signoff" }).join("\n"), /name must be "opensignoff"/);
     assert.match(committedConfigProblems({ ...raw, d1_databases: [{ binding: "DB", database_name: "other" }] }).join("\n"), /d1_databases must hold exactly one database named "opensignoff"/);
+    const withId = committedConfigProblems({ ...raw, d1_databases: [{ binding: "DB", database_name: "opensignoff", database_id: "00000000-0000-0000-0000-000000000000" }] });
+    assert.equal(withId.length, 1);
+    assert.match(withId[0], /must not carry a database_id/);
     assert.match(committedConfigProblems({ ...raw, workflows: (raw.workflows as { name: string }[]).map((w, i) => (i ? w : { ...w, name: "renamed" })) }).join("\n"), /Workflows in the committed config must keep their names/);
     assert.match(committedConfigProblems({ ...raw, ratelimits: (raw.ratelimits as { namespace_id: string }[]).map((l, i) => (i ? l : { ...l, namespace_id: "1001" })) }).join("\n"), /rate limits in the committed config must keep their namespace ids/);
     const noName = { ...raw };

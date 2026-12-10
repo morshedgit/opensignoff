@@ -16,7 +16,8 @@
 //   - secrets.required without VAULT_KEY and SETUP_TOKEN;
 //   - contract/digest.ts out of date, dist/ missing, or dist/ built from
 //     another contract than the Worker (a stale shell);
-//   - in the committed wrangler.jsonc: routes, route, PUBLIC_ORIGIN, or a name,
+//   - in the committed wrangler.jsonc: routes, route, PUBLIC_ORIGIN, a D1
+//     database_id, or a name,
 //     database name, Workflow names or rate-limit namespace ids other than the
 //     default instance's (the domain and a new instance's name live in
 //     deploy.local.json, gitignored; docs/public.md section 10);
@@ -125,6 +126,7 @@ export function committedConfigProblems(config: Record<string, unknown>): string
   // Workflows and form counters are found by them (issue #124).
   const names = instanceNames(config);
   const dbs = (config.d1_databases as unknown[] | undefined) ?? [];
+  if (dbs.some((d) => d !== null && typeof d === "object" && "database_id" in d)) out.push("d1_databases must not carry a database_id in the committed config. An id would bind every instance to one database whatever its name; Wrangler finds the database by name (docs/deploy.md section 4).");
   if (dbs.length !== 1 || names.database !== DEFAULT_NAMES.database) out.push(`d1_databases must hold exactly one database named "${DEFAULT_NAMES.database}" in the committed config. Another instance's database name comes from deploy.local.json.`);
   if (!sameRecord(names.workflows, DEFAULT_NAMES.workflows)) out.push(`the Workflows in the committed config must keep their names (${Object.values(DEFAULT_NAMES.workflows).join(", ")}). A new Workflow is added to DEFAULT_NAMES in scripts/predeploy-check.ts in a reviewed change.`);
   if (!sameRecord(names.ratelimits, DEFAULT_NAMES.ratelimits)) out.push(`the rate limits in the committed config must keep their namespace ids (${Object.entries(DEFAULT_NAMES.ratelimits).map(([n, id]) => `${n} ${id}`).join(", ")}). A change goes to DEFAULT_NAMES in scripts/predeploy-check.ts in a reviewed change.`);
