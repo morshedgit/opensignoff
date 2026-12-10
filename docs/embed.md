@@ -31,7 +31,7 @@ Why bother: it fits risk 6 (an agency drops opensignoff into each client's site)
 These change quickly. Each one marked "spike" is not proven for our case and is a done-when item of the spikes (section 13, E1 and E2).
 
 1. **Astro custom Worker entry.** `@astrojs/cloudflare` (the docs page shows v14.4.11) removed the `workerEntryPoint` option and `createExports()` in v13. A custom entry is now Wrangler's own `main` (for example `"main": "./src/worker.ts"`), and that file calls `handle(request, env, ctx)` from `@astrojs/cloudflare/handler`. The docs show the entry exporting a Durable Object class next to `export default { fetch, queue }`. They do not show Workflow classes or `WorkerEntrypoint` classes; spike E1 (docs/spike.md, "Embedded mode spike E1") ran a SQLite Durable Object, a Workflow, a `WorkerEntrypoint` through `ctx.exports` and a Worker Loader call from such an entry with v14.4.11, under `astro dev`, `astro preview` and `wrangler deploy --dry-run`, also with the classes re-exported through `export *`. The adapter adds a `SESSION` KV and an `IMAGES` binding to the output config on its own. With `run_worker_first: true`, `handle()` does not serve the site's `public/` files or Vite's client scripts under `astro dev` (spike E2), so the entry in section 4.4 uses the adapter's `cf()` helper instead (fact 2). Source: https://docs.astro.build/en/guides/integrations-guide/cloudflare/ ("Changed: Custom entrypoint API").
-2. **Astro builds with the Cloudflare Vite plugin.** Same page: `astro dev` and `astro preview` run in workerd through Cloudflare's Vite plugin. The adapter also documents an advanced routing helper (`cf()` from `@astrojs/cloudflare/fetch`, used with `FetchState`, `astro` and `finalize` from `astro/fetch`) that serves static assets through the `ASSETS` binding. Spike E2: from a Wrangler `main` entry with `run_worker_first: true`, `cf()` serves the site's pages, prerendered pages and files under `astro dev`, `astro preview` and the build; `handle()` does the same under preview but under dev answers Astro's `404` for `public/` files and `/@vite/client`, because in dev it takes Astro's fallback `404` route as a match and never asks `env.ASSETS`.
+2. **Astro builds with the Cloudflare Vite plugin.** Same page: `astro dev` and `astro preview` run in workerd through Cloudflare's Vite plugin. The adapter also documents an advanced routing helper (`cf()` from `@astrojs/cloudflare/fetch`, used with `FetchState`, `astro` and `finalize` from `astro/fetch`) that serves static assets through the `ASSETS` binding. Spike E2: from a Wrangler `main` entry with `run_worker_first: true`, `cf()` serves the site's pages, prerendered pages and files under `astro dev`, `astro preview` and the build; `handle()` does the same under preview but under dev answers Astro's `404` for `public/` files and `/@vite/client`. The reason, read from the adapter's source: in dev `handle()` takes Astro's fallback `404` route as a match and never asks `env.ASSETS`, where `cf()` checks the match first. `astro/fetch` and its `fetchFile` setting are documented in Astro 7 (since 7.0.0) and not marked experimental.
 3. **Input and output config.** With the Vite plugin, the site's `wrangler.jsonc` is the input. `vite build` writes an output `wrangler.json` and a redirect file `.wrangler/deploy/config.json`, and `wrangler deploy` deploys the output. Cloudflare environments are applied at build time, not deploy time. Sources: https://developers.cloudflare.com/workers/vite-plugin/reference/migrating-from-wrangler-dev/ and https://developers.cloudflare.com/workers/wrangler/configuration/ ("Generated Wrangler configuration").
 4. **Programmatic config is not a substitute for the file.** The Vite plugin's `config` option can add bindings in code, but Cloudflare says such config "will not be included when running `wrangler types` or resource based Wrangler CLI commands such as `wrangler kv` or `wrangler d1`". Source: https://developers.cloudflare.com/workers/vite-plugin/reference/programmatic-configuration/. So `add` writes the bindings into the site's `wrangler.jsonc`, where the owner can read them.
 5. **Vite plugin v2 is in beta** and reads `cloudflare.config.ts`, not Wrangler files; Wrangler cannot deploy what it builds. Source: https://developers.cloudflare.com/workers/vite-plugin/v2-beta/. The installer in this design targets v1 (Wrangler files) and must say so (Q8). On 2026-12-10 npm's `latest` for `@cloudflare/vite-plugin` was 2.0.3, but `@astrojs/cloudflare` 14.4.11 still depends on `^1.72.0` (spike E1).
@@ -168,6 +168,8 @@ Written only when `main` was the adapter's default:
 import { cf, finalize } from "@astrojs/cloudflare/fetch";
 import { FetchState, astro } from "astro/fetch";
 import { opensignoff } from "opensignoff/worker";
+// The local hosts under astro dev, null in every build (section 4.5).
+import local from "virtual:opensignoff/local";
 export * from "opensignoff/worker/classes";
 
 // The site. cf() rather than handle(): with run_worker_first, handle()
@@ -177,7 +179,7 @@ async function site(request: Request, env: Env, ctx: ExecutionContext) {
   return (await cf(state, env, ctx)) ?? finalize(state, await astro(state));
 }
 
-const os = opensignoff({ site });
+const os = opensignoff({ site, local });
 
 export default {
   fetch: os.fetch,
@@ -187,7 +189,7 @@ export default {
 
 `export *` means a later version that adds a class needs no change here, only `sync` (section 8). One trap: in JavaScript a local export with the same name silently wins over `export *`. So each kernel class carries a static brand, and the build check (section 9) fails when an exported name in the built Worker is not the kernel's class.
 
-`os.scheduled` runs the kernel's work only when `controller.cron` is the kernel's own expression, `* * * * *`. A site cron (say, hourly) must not run the plugin crons a second time in that minute. A site that has its own `scheduled` passes it in: `opensignoff({ site, scheduled: mine })`, and both run.
+`os.scheduled` runs the kernel's work only when `controller.cron` is the kernel's own expression, `* * * * *`. A site cron (say, hourly) must not run the plugin crons a second time in that minute. A site that has its own `scheduled` passes it in: `opensignoff({ site, local, scheduled: mine })`, and both run.
 
 ### 4.5 Local config and `.gitignore`
 
@@ -202,7 +204,7 @@ Not `.dev.vars` for the hosts: it is the site's file. When a Worker declares `se
 
 How the integration hands the local hosts to the Worker (spike E2; the Vite plugin's `config` option is not reachable, because `@astrojs/cloudflare` passes only `auxiliaryWorkers`, `configPath`, `inspectorPort`, `persistState` and `remoteBindings` through and sets `config` itself):
 
-- `astro dev`: the integration adds a Vite plugin that resolves a virtual module (`virtual:opensignoff/local`) to the two hosts; in every build it resolves to `null`, so no local host can reach a bundle. The dispatcher uses the module's hosts when they are there, else `OS_APP_HOST` and `OS_PUBLIC_ORIGIN`.
+- `astro dev`: the integration adds a Vite plugin that resolves a virtual module (`virtual:opensignoff/local`) to the two hosts; in every build it resolves to `null`, so no local host can reach a bundle. The site's entry imports it and passes it as `opensignoff({ local })` (section 4.4); the package's own code never imports a virtual module, so the dispatcher still runs in plain Node tests. When `local` is not `null`, its two values replace `OS_APP_HOST` and `OS_PUBLIC_ORIGIN` and go through the same fail-closed checks (section 5.1). The spike imported the module in its entry, which was also its dispatcher; the `local` option is not built yet (an E3 follow-up).
 - `astro preview` runs the built Worker, where the module is `null`. Preview reads `dist/server/.dev.vars`, which the Vite plugin writes at build time for preview only and `wrangler deploy` does not upload; at preview start the integration merges `OS_APP_HOST` and `OS_PUBLIC_ORIGIN` into it. They override the committed vars, also with `secrets.required` declared, because they are declared vars.
 - Rejected: setting `process.env` with `CLOUDFLARE_INCLUDE_PROCESS_ENV=true`. It hands the dev Worker the whole process environment (E2: 100 keys, `PATH` among them) and is ignored when a `.dev.vars` exists.
 
@@ -214,7 +216,7 @@ How the integration hands the local hosts to the Worker (spike E2; the Vite plug
 
 ### 5.1 The dispatcher
 
-`opensignoff()` returns a `fetch` that looks at the request's hostname first, and only then at the path. The hosts come from the vars `OS_APP_HOST` and `OS_PUBLIC_ORIGIN`, never from the `Host` header alone. Anything that does not match is treated as the site, with no opensignoff route.
+`opensignoff()` returns a `fetch` that looks at the request's hostname first, and only then at the path. The hosts come from the vars `OS_APP_HOST` and `OS_PUBLIC_ORIGIN` (under `astro dev`, from the entry's `local` option, section 4.5), never from the `Host` header alone. Anything that does not match is treated as the site, with no opensignoff route.
 
 | Host | Path | Goes to |
 |---|---|---|
