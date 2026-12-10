@@ -15,7 +15,7 @@ import { findAll, textContent, type VNode } from "../src/shell/vdom.ts";
 import { createFakeKernel } from "./fixtures/fake-kernel.ts";
 import { committedDigest, contractDigest, digestModule, GENERATED } from "./gen-contract-digest.ts";
 import { DEPLOY_CONFIG, parseDeployArgs, wranglerDeployArgs } from "./deploy.ts";
-import { committedConfigProblems, configProblems, deployConfig, digestProblems, environmentProblems, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY } from "./predeploy-check.ts";
+import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_NAMES, deployConfig, digestProblems, environmentProblems, instanceNames, instanceRateLimitBase, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, parseWranglerList, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY, type AccountResources } from "./predeploy-check.ts";
 import { startKernel, type Started } from "./harness.ts";
 
 const OTHER = "0".repeat(64);
@@ -334,19 +334,96 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.equal(JSON.stringify(raw).includes("PUBLIC_ORIGIN"), false);
   });
 
-  test("the Worker name is used only with --new-worker, and only for a name other than opensignoff", async () => {
+  test("an instance other than opensignoff is deployed only with --new-worker, and --new-worker needs one", async () => {
     const raw = await readWranglerConfig();
-    const local = read({ ...good, workerName: "example-signoff" }).config;
-    assert.match(localConfigProblems(local, {}).join("\n"), /new, empty Worker.*--new-worker/);
+    const local = read({ ...good, instance: "example-signoff" }).config;
+    assert.match(localConfigProblems(local, {}).join("\n"), /own Worker with its own database.*--new-worker/);
     assert.deepEqual(localConfigProblems(local, { newWorker: true }), []);
     assert.equal(deployConfig(raw, { newWorker: true }, local).name, "example-signoff");
-    assert.equal(deployConfig(raw, {}, local).name, "opensignoff");
-    assert.match(localConfigProblems(read(good).config, { newWorker: true }).join("\n"), /--new-worker needs a workerName/);
-    assert.match(localConfigProblems(read({ ...good, workerName: "opensignoff" }).config, { newWorker: true }).join("\n"), /--new-worker needs a workerName/);
-    assert.deepEqual(localConfigProblems(read({ ...good, workerName: "opensignoff" }).config, {}), []);
+    assert.match(localConfigProblems(read(good).config, { newWorker: true }).join("\n"), /--new-worker needs an instance/);
+    assert.match(localConfigProblems(null, { newWorker: true }).join("\n"), /--new-worker needs an instance/);
+    assert.match(localConfigProblems(read({ ...good, instance: "opensignoff" }).config, { newWorker: true }).join("\n"), /--new-worker needs an instance/);
+    assert.deepEqual(localConfigProblems(read({ ...good, instance: "opensignoff" }).config, {}), []);
     assert.deepEqual(parseDeployArgs(["--new-worker"]), { workersDev: false, dryRun: false, skipTests: false, newWorker: true });
   });
 
+  test("the default instance produces exactly today's names (#124)", async () => {
+    const raw = await readWranglerConfig();
+    const today = {
+      worker: "opensignoff",
+      database: "opensignoff",
+      workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" },
+      ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802" },
+    };
+    assert.deepEqual(DEFAULT_NAMES, today);
+    assert.deepEqual(instanceNames(raw), today);
+    assert.deepEqual(instanceNames(raw, "opensignoff"), today);
+    assert.deepEqual(committedConfigProblems(raw), []);
+    for (const workersDev of [false, true]) {
+      const plain = deployConfig(raw, { workersDev });
+      assert.deepEqual(deployConfig(raw, { workersDev }, read({ instance: "opensignoff" }).config), plain, "an explicit default instance changes nothing");
+      assert.deepEqual(deployConfig(raw, { workersDev }, read({}).config), plain, "an empty file changes nothing");
+    }
+    const withDomain = deployConfig(raw, {}, read({ ...good, instance: "opensignoff" }).config);
+    assert.deepEqual({ ...withDomain, routes: undefined, vars: undefined }, { ...deployConfig(raw), routes: undefined, vars: undefined });
+  });
+
+  test("two instances on one account get disjoint names, none of them the default's (#124)", async () => {
+    const raw = await readWranglerConfig();
+    const a = deployConfig(raw, { newWorker: true, workersDev: true }, read({ instance: "salon-a" }).config);
+    const b = deployConfig(raw, { newWorker: true, workersDev: true }, read({ instance: "salon-b" }).config);
+    const def = deployConfig(raw, { workersDev: true });
+    const names = (c: Record<string, unknown>) => ({
+      worker: [c.name as string],
+      database: (c.d1_databases as { database_name: string }[]).map((d) => d.database_name),
+      workflows: (c.workflows as { name: string }[]).map((w) => w.name),
+      ratelimits: (c.ratelimits as { namespace_id: string }[]).map((l) => l.namespace_id),
+    });
+    assert.deepEqual(names(a), {
+      worker: ["salon-a"],
+      database: ["salon-a-db"],
+      workflows: ["salon-a-approval-workflow", "salon-a-approval-ticket", "salon-a-plugin-workflow", "salon-a-event-delivery"],
+      ratelimits: [String(instanceRateLimitBase("salon-a")), String(instanceRateLimitBase("salon-a") + 1)],
+    });
+    for (const key of ["worker", "database", "workflows", "ratelimits"] as const) {
+      const all = [...names(a)[key], ...names(b)[key], ...names(def)[key]];
+      assert.equal(new Set(all).size, all.length, `${key} names are disjoint: ${all.join(", ")}`);
+    }
+    // Bindings, classes and limits are unchanged; only the names move.
+    assert.deepEqual((a.workflows as { binding: string; class_name: string }[]).map((w) => [w.binding, w.class_name]), (raw.workflows as { binding: string; class_name: string }[]).map((w) => [w.binding, w.class_name]));
+    assert.deepEqual((a.ratelimits as { simple: unknown }[]).map((l) => l.simple), (raw.ratelimits as { simple: unknown }[]).map((l) => l.simple));
+    assert.deepEqual((a.d1_databases as { binding: string }[]).map((d) => d.binding), ["DB"]);
+    assert.deepEqual(configProblems(a, { workersDev: true }), []);
+    assert.equal(raw.name, "opensignoff", "the parsed config is not changed");
+    // The rate-limit block is stable, inside 100000 to 999999, and never the default's.
+    for (const i of ["a", "salon-a", "x".repeat(40), "example-signoff"]) {
+      const base = instanceRateLimitBase(i);
+      assert.equal(base, instanceRateLimitBase(i));
+      assert.ok(base >= 100000 && base + 9 <= 999999 && base % 10 === 0, String(base));
+    }
+  });
+
+  test("an instance-only file (workers.dev, no domain) is allowed: no route, no PUBLIC_ORIGIN, --workers-dev accepted (#124)", async () => {
+    const raw = await readWranglerConfig();
+    const { config: local, problems } = read({ instance: "example-signoff" });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(localConfigProblems(local, { workersDev: true, newWorker: true }), []);
+    const config = deployConfig(raw, { workersDev: true, newWorker: true }, local);
+    assert.equal("routes" in config, false);
+    assert.equal("vars" in config, false);
+    assert.equal(config.workers_dev, true);
+    assert.deepEqual(configProblems(config, { workersDev: true }), []);
+    assert.deepEqual(read({}).problems, [], "an empty file is the default instance with no domain");
+  });
+
+  test("the instance name's length is capped so every derived Workflow name fits in 64 characters", async () => {
+    const raw = await readWranglerConfig();
+    const longest = "a" + "b".repeat(39);
+    assert.deepEqual(read({ instance: longest }).problems, []);
+    for (const name of Object.values(instanceNames(raw, longest).workflows)) assert.ok(name.length <= 64, name);
+    assert.match(read({ instance: longest + "c" }).problems.join("\n"), /instance must be 1 to 40/);
+    assert.deepEqual(read({ instance: "a" }).problems, []);
+  });
   test("an appDomain refuses --workers-dev", () => {
     assert.match(localConfigProblems(read(good).config, { workersDev: true }).join("\n"), /--workers-dev cannot be used/);
     assert.deepEqual(localConfigProblems(read(good).config, {}), []);
@@ -362,6 +439,12 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.match(committedConfigProblems({ ...raw, vars: ["x"] }).join("\n"), /vars must be an object/);
     assert.deepEqual(committedConfigProblems({ ...raw, vars: {} }), []);
     assert.match(committedConfigProblems({ ...raw, name: "example-signoff" }).join("\n"), /name must be "opensignoff"/);
+    assert.match(committedConfigProblems({ ...raw, d1_databases: [{ binding: "DB", database_name: "other" }] }).join("\n"), /d1_databases must hold exactly one database named "opensignoff"/);
+    const withId = committedConfigProblems({ ...raw, d1_databases: [{ binding: "DB", database_name: "opensignoff", database_id: "00000000-0000-0000-0000-000000000000" }] });
+    assert.equal(withId.length, 1);
+    assert.match(withId[0], /must not carry a database_id/);
+    assert.match(committedConfigProblems({ ...raw, workflows: (raw.workflows as { name: string }[]).map((w, i) => (i ? w : { ...w, name: "renamed" })) }).join("\n"), /Workflows in the committed config must keep their names/);
+    assert.match(committedConfigProblems({ ...raw, ratelimits: (raw.ratelimits as { namespace_id: string }[]).map((l, i) => (i ? l : { ...l, namespace_id: "1001" })) }).join("\n"), /rate limits in the committed config must keep their namespace ids/);
     const noName = { ...raw };
     delete noName.name;
     assert.match(committedConfigProblems(noName).join("\n"), /name must be/);
@@ -372,11 +455,19 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     ["a publicOrigin with a path", { ...good, publicOrigin: "https://example.com/site" }, /publicOrigin must be https/],
     ["a publicOrigin with a trailing slash", { ...good, publicOrigin: "https://example.com/" }, /publicOrigin must be https/],
     ["a publicOrigin that is not a URL", { ...good, publicOrigin: "example.com" }, /publicOrigin must be https/],
-    ["no publicOrigin", { appDomain: "app.example.com" }, /publicOrigin must be https/],
+    ["an appDomain without a publicOrigin", { appDomain: "app.example.com" }, /appDomain and publicOrigin go together/],
+    ["a publicOrigin without an appDomain", { publicOrigin: "https://example.com" }, /appDomain and publicOrigin go together/],
     ["an appDomain with a scheme", { ...good, appDomain: "https://app.example.com" }, /appDomain must be a bare/],
     ["an appDomain with a path", { ...good, appDomain: "app.example.com/x" }, /appDomain must be a bare/],
     ["a wildcard appDomain", { ...good, appDomain: "*.example.com" }, /appDomain must be a bare/],
-    ["a bad workerName", { ...good, workerName: "Bad Name" }, /workerName must be/],
+    ["the old workerName key", { ...good, workerName: "example-signoff" }, /workerName was replaced by "instance"/],
+    ["an instance with capitals", { instance: "Example" }, /instance must be/],
+    ["an instance with a space", { instance: "example signoff" }, /instance must be/],
+    ["an instance starting with a digit", { instance: "1signoff" }, /instance must be/],
+    ["an instance ending with a hyphen", { instance: "signoff-" }, /instance must be/],
+    ["an instance with a dot", { instance: "example.signoff" }, /instance must be/],
+    ["an empty instance", { instance: "" }, /instance must be/],
+    ["an instance that is not a string", { instance: 7 }, /instance must be/],
     ["an unknown key", { ...good, routes: [] }, /unknown key routes/],
     ["invalid JSON", "{nope", /not valid JSON/],
     ["a JSON array", "[]", /must be a JSON object/],
@@ -401,5 +492,53 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       assert.match(localFileGitProblems(dir).join("\n"), /tracked by git/);
     });
     assert.match(readFileSync(join(ROOT, ".gitignore"), "utf8"), new RegExp(`^${LOCAL_CONFIG.replace(".", "\\.")}$`, "m"));
+  });
+});
+
+describe("instance names on the Cloudflare account (#124): the decision, from injected data", () => {
+  const configFor = async (instance: string) => deployConfig(await readWranglerConfig(), { newWorker: true }, { instance });
+  const own = (instance: string) => ["approval-workflow", "approval-ticket", "plugin-workflow", "event-delivery"].map((n) => ({ name: `${instance}-${n}`, script_name: instance }));
+  const unrelated: AccountResources = { databases: [{ name: "opensignoff" }, { name: "something-else" }], workflows: [{ name: "approval-ticket", script_name: "opensignoff" }, { name: "nightly-report", script_name: "reports" }] };
+
+  test("a new instance on an account with only other names passes", async () => {
+    assert.deepEqual(accountClashProblems(await configFor("salon-b"), unrelated), []);
+    assert.deepEqual(accountClashProblems(await configFor("salon-b"), { databases: [], workflows: [] }), []);
+  });
+
+  test("a Workflow name of the instance owned by another Worker is refused", async () => {
+    const account = { ...unrelated, workflows: [...unrelated.workflows, { name: "salon-b-plugin-workflow", script_name: "another-app" }] };
+    const problems = accountClashProblems(await configFor("salon-b"), account);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /Workflow "salon-b-plugin-workflow" already belongs to the Worker "another-app".*another instance name/);
+  });
+
+  test("the instance's database existing before its first deploy is refused, with the way out", async () => {
+    const account = { ...unrelated, databases: [...unrelated.databases, { name: "salon-b-db" }] };
+    const problems = accountClashProblems(await configFor("salon-b"), account);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /D1 database named "salon-b-db" already exists.*never been deployed.*wrangler d1 delete salon-b-db/);
+  });
+
+  test("a redeploy of the same instance passes: its Workflows and database are its own", async () => {
+    const account = { databases: [...unrelated.databases, { name: "salon-b-db" }], workflows: [...unrelated.workflows, ...own("salon-b")] };
+    assert.deepEqual(accountClashProblems(await configFor("salon-b"), account), []);
+  });
+
+  test("another instance's resources never clash with this one's", async () => {
+    const account = { databases: [...unrelated.databases, { name: "salon-a-db" }], workflows: [...unrelated.workflows, ...own("salon-a")] };
+    assert.deepEqual(accountClashProblems(await configFor("salon-b"), account), []);
+  });
+
+  test("the default instance is not checked (the live deploy owns its names)", async () => {
+    const raw = await readWranglerConfig();
+    assert.deepEqual(accountClashProblems(deployConfig(raw), { databases: [{ name: "opensignoff" }], workflows: [{ name: "approval-ticket", script_name: "someone-else" }] }), []);
+  });
+
+  test("wrangler's --json output is read from the first [, and anything else is no answer", () => {
+    assert.deepEqual(parseWranglerList('[{"name":"x"}]'), [{ name: "x" }]);
+    assert.deepEqual(parseWranglerList('note line\n[\n  {"name":"x","script_name":"y"}\n]\n'), [{ name: "x", script_name: "y" }]);
+    assert.equal(parseWranglerList(""), null);
+    assert.equal(parseWranglerList("Not logged in."), null);
+    assert.equal(parseWranglerList("[nope"), null);
   });
 });
