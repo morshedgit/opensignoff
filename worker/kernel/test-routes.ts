@@ -18,6 +18,7 @@ import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
 import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
+import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -265,6 +266,29 @@ app.post("/forms/purge", async (c) => c.json({ deleted: await purgeFormCounters(
 app.get("/forms/consents", async (c) => {
   const db = await database(c.env);
   return c.json({ consents: (await db.prepare("SELECT * FROM consents WHERE contact_id = ? ORDER BY given_at").bind(c.req.query("contactId") ?? "").all()).results });
+});
+
+// Issue #130: one request through the embedded-mode dispatcher
+// (worker/embed.ts) with the real kernel, a stand-in site and a stand-in
+// ASSETS binding, on any URL (host) given here. The hosts are set on a copy
+// of this Worker's env; PUBLIC_ORIGIN too, because the kernel reads the plain
+// names until issue #131. Answers what came back and what the stand-ins saw.
+app.post("/embed", async (c) => {
+  const { url, method = "GET", headers = {}, body, siteStatus = 200 } = await c.req.json<{ url: string; method?: string; headers?: Record<string, string>; body?: string; siteStatus?: number }>();
+  type Seen = { path: string; method: string; cookie: string | null; authorization: string | null };
+  const seen = (r: Request): Seen => ({ path: new URL(r.url).pathname, method: r.method, cookie: r.headers.get("cookie"), authorization: r.headers.get("authorization") });
+  const site: Seen[] = [];
+  const assets: Seen[] = [];
+  const env = {
+    ...c.env,
+    OS_APP_HOST: "app.example.com",
+    OS_PUBLIC_ORIGIN: "https://example.com",
+    PUBLIC_ORIGIN: "https://example.com",
+    ASSETS: { fetch: async (r: Request) => (assets.push(seen(r)), new Response("shell file", { headers: { "content-type": "text/html" } })) } as unknown as Fetcher,
+  };
+  const os = opensignoff<typeof env>({ site: (r) => (site.push(seen(r)), new Response("site page", { status: siteStatus })) });
+  const res = await os.fetch(new Request(url, { method, headers, body }), env, c.executionCtx as unknown as ExecutionContext);
+  return c.json({ status: res.status, headers: [...res.headers], body: method === "HEAD" ? "" : await res.text(), site, assets });
 });
 
 app.get("/fake-core/log", async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));

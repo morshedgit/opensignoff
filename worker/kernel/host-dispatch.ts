@@ -1,0 +1,304 @@
+// The embedded-mode dispatcher (issue #130, docs/embed.md sections 4.4, 5.1
+// and 5.2): one Worker serves the business's site and opensignoff, and this
+// file decides, per request, which of them answers.
+//
+// It chooses by hostname first and only then by path:
+//   - the app host (OS_APP_HOST): the admin app, a Hono app with the kernel
+//     API under /api, the MCP server at /mcp and the shell's files at / and
+//     /_os/app/*. Anything else is a plain 404, never a site page;
+//   - the public host (the host of OS_PUBLIC_ORIGIN, and OS_PUBLIC_ALIASES):
+//     /_os/a/* and /_os/f/* go to the public app (the public router, with
+//     Cookie and Authorization deleted first); any other /_os path is 404;
+//     everything else is the site's, and a site 404 for GET or HEAD of a
+//     valid page path asks the public router before it goes back;
+//   - any other host: the site only, with /_os paths 404.
+//
+// The Host header is only ever compared with the configured hosts. Bad or
+// missing config fails closed: no admin app without a valid OS_APP_HOST (or
+// when it equals a public host), no public routes without a valid
+// OS_PUBLIC_ORIGIN.
+//
+// This file imports no kernel module, so the route table is tested in plain
+// Node with stand-ins (scripts/embed.unit.test.ts). worker/embed.ts hands it
+// the real kernel; scripts/embed.test.ts runs that wiring in workerd.
+import { Hono, type Context } from "hono";
+import { pagePathProblem } from "../../contract/v0/validate.ts";
+
+export type Handler<E> = (request: Request, env: E, ctx: ExecutionContext) => Response | Promise<Response>;
+export type ScheduledHandler<E> = (controller: ScheduledController, env: E, ctx: ExecutionContext) => void | Promise<void>;
+
+// The vars and the binding the dispatcher itself reads from the site's env.
+export type EmbedVars = {
+  OS_APP_HOST?: string;
+  OS_PUBLIC_ORIGIN?: string;
+  OS_PUBLIC_ALIASES?: string;
+  // The combined static assets (the site's and the shell's), with
+  // run_worker_first: true (docs/embed.md section 6).
+  ASSETS?: Fetcher;
+};
+
+// What the kernel provides. `api` is the kernel API with its paths under
+// /api, `public` the public router (today's servePublic), `cron` the kernel's
+// scheduled work.
+export type KernelHandlers<K> = {
+  api: Handler<K>;
+  mcp: Handler<K>;
+  public: Handler<K>;
+  cron: ScheduledHandler<K>;
+};
+
+export type DispatcherOptions<E, K> = {
+  site: Handler<E>;
+  scheduled?: ScheduledHandler<E>;
+  kernel: KernelHandlers<K>;
+  // The env kernel code sees. Today the site's env unchanged; issue #131 (E4)
+  // maps the OS_ names here.
+  kernelEnv: (env: E) => K;
+};
+
+// The kernel's own cron expression (wrangler.jsonc triggers.crons). A site
+// cron never runs the kernel's work a second time in that minute.
+export const KERNEL_CRON = "* * * * *";
+
+// The shell's security headers, set in code on every shell answer, because a
+// _headers file in the combined output is the site's (docs/embed.md section
+// 5.3). The same as public/_headers; a test keeps the two equal.
+export const SHELL_HEADERS: Readonly<Record<string, string>> = {
+  "content-security-policy":
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+};
+
+// The shell is built with Astro base "/_os/app/" (docs/embed.md section 5.1).
+export const SHELL_BASE = "/_os/app/";
+
+// Per host, what Hono registered must be exactly this (a test compares).
+export const ADMIN_HOST_ROUTES = [
+  { method: "ALL", path: "/api", serves: "the kernel API (its own 404 for /api itself)" },
+  { method: "ALL", path: "/api/*", serves: "the kernel API" },
+  { method: "ALL", path: "/mcp", serves: "the MCP server" },
+  { method: "GET", path: "/", serves: "the shell's index.html" },
+  { method: "GET", path: "/_os/app/*", serves: "the shell's files" },
+  { method: "ALL", path: "/", serves: "405 for any other method" },
+  { method: "ALL", path: "/_os/app/*", serves: "405 for any other method" },
+] as const;
+export const PUBLIC_HOST_ROUTES = [
+  { method: "ALL", path: "/_os/a/*", serves: "the public router: an image a live page uses" },
+  { method: "ALL", path: "/_os/f/*", serves: "the public router: a form post" },
+] as const;
+
+const PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
+export const NOT_FOUND_TEXT = "Not found.\n";
+export const ERROR_TEXT = "Something went wrong on our side. Please try again later.\n";
+const notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, headers: PLAIN });
+const failed = () => new Response(ERROR_TEXT, { status: 500, headers: PLAIN });
+const errorText = (err: unknown) => (err instanceof Error ? `${err.name}: ${err.message}` : String(err));
+
+// ---------------------------------------------------------------------------
+// Hosts
+// ---------------------------------------------------------------------------
+
+export type Hosts = { app: string | null; public: readonly string[] };
+
+const HOSTNAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+// A bare hostname (no scheme, port, path or trailing dot), lowercased, or null.
+export function bareHost(raw: string | undefined): string | null {
+  const h = raw?.trim().toLowerCase();
+  return h && h.length <= 253 && HOSTNAME.test(h) ? h : null;
+}
+
+const isLocal = (host: string) => host === "localhost" || host.endsWith(".localhost");
+
+// The host of OS_PUBLIC_ORIGIN: https: with no path, query or credentials;
+// http: only for localhost (docs/embed.md section 4.5). Otherwise null.
+export function originHost(raw: string | undefined): string | null {
+  const s = raw?.trim();
+  if (!s) return null;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return null;
+  }
+  if (u.username || u.password || u.search || u.hash || u.pathname !== "/") return null;
+  const host = bareHost(u.hostname);
+  if (!host) return null;
+  return u.protocol === "https:" || (u.protocol === "http:" && isLocal(host)) ? host : null;
+}
+
+export function embedHosts(vars: EmbedVars): Hosts {
+  const main = originHost(vars.OS_PUBLIC_ORIGIN);
+  const aliases = main ? (vars.OS_PUBLIC_ALIASES ?? "").split(",").map((a) => bareHost(a)).filter((a): a is string => a !== null) : [];
+  const publicHosts = main ? [main, ...aliases] : [];
+  const app = bareHost(vars.OS_APP_HOST);
+  // The admin app never shares an origin with the site (section 5.3).
+  return { app: app && !publicHosts.includes(app) ? app : null, public: publicHosts };
+}
+
+export type HostKind = "app" | "public" | "other";
+
+export function hostKind(url: URL, hosts: Hosts): HostKind {
+  const h = url.hostname.toLowerCase();
+  if (hosts.app !== null && h === hosts.app) return "app";
+  if (hosts.public.includes(h)) return "public";
+  return "other";
+}
+
+// ---------------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------------
+
+// Under the kernel's reserved prefix, in any spelling a site or the assets
+// layer might decode or fold (case, %-escapes): never handed to the site.
+export function isReserved(pathname: string): boolean {
+  let p = pathname;
+  try {
+    p = decodeURIComponent(pathname);
+  } catch {
+    // Keep the raw path; it is checked as written.
+  }
+  p = p.toLowerCase();
+  return p === "/_os" || p.startsWith("/_os/");
+}
+
+// A shell file path: under /_os/app/, plain file name characters only (the
+// shell's built names), so no %-escape or backslash can name a file outside
+// it. The URL parser has already removed "." and ".." segments.
+const SHELL_PATH = /^\/_os\/app\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]*$/;
+
+function stripCredentials(request: Request): Request {
+  const headers = new Headers(request.headers);
+  headers.delete("cookie");
+  headers.delete("authorization");
+  return new Request(request, { headers });
+}
+
+// ---------------------------------------------------------------------------
+// The dispatcher
+// ---------------------------------------------------------------------------
+
+export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOptions<E, K>): {
+  fetch(request: Request, env: E, ctx: ExecutionContext): Promise<Response>;
+  scheduled(controller: ScheduledController, env: E, ctx: ExecutionContext): Promise<void>;
+  admin: Hono<{ Bindings: E }>;
+  public: Hono<{ Bindings: E }>;
+} {
+  const { site, kernel, kernelEnv } = options;
+
+  // The public router, its cookies and credentials removed and any
+  // Set-Cookie dropped from the answer (docs/public.md section 3).
+  const askPublic = async (request: Request, env: E, ctx: ExecutionContext) => {
+    const res = await kernel.public(stripCredentials(request), kernelEnv(env), ctx);
+    const out = new Response(res.body, res);
+    out.headers.delete("set-cookie");
+    return out;
+  };
+
+  // The admin app: the app host only.
+  const admin = new Hono<{ Bindings: E }>();
+  type C = Context<{ Bindings: E }>;
+  // Hono's own ExecutionContext type lags the Workers one; it is the same object.
+  const ctxOf = (c: C) => c.executionCtx as unknown as ExecutionContext;
+  const toApi = (c: C) => kernel.api(c.req.raw, kernelEnv(c.env), ctxOf(c));
+  admin.all("/api", toApi);
+  admin.all("/api/*", toApi);
+  admin.all("/mcp", (c) => kernel.mcp(c.req.raw, kernelEnv(c.env), ctxOf(c)));
+  const shell = async (request: Request, env: E, path: string): Promise<Response> => {
+    if (!SHELL_PATH.test(path)) return notFound();
+    if (!env.ASSETS) {
+      console.error("opensignoff: no ASSETS binding, so the shell is not served");
+      return notFound();
+    }
+    const headers = new Headers(request.headers);
+    headers.delete("cookie");
+    headers.delete("authorization");
+    const res = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: request.method, headers }));
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(SHELL_HEADERS)) out.headers.set(k, v);
+    out.headers.delete("set-cookie");
+    return out;
+  };
+  admin.get("/", (c) => shell(c.req.raw, c.env, SHELL_BASE));
+  admin.get("/_os/app/*", (c) => shell(c.req.raw, c.env, new URL(c.req.url).pathname));
+  // On the raw path: Hono matches a decoded one, and its "/_os/app/*" also
+  // matches "/_os/app", which is not a shell path.
+  const notAllowed = (c: C) => {
+    const raw = new URL(c.req.url).pathname;
+    return raw === "/" || SHELL_PATH.test(raw) ? new Response("Method not allowed.\n", { status: 405, headers: { ...PLAIN, allow: "GET, HEAD" } }) : notFound();
+  };
+  admin.all("/", notAllowed);
+  admin.all("/_os/app/*", notAllowed);
+  admin.notFound(() => notFound());
+  admin.onError((err) => {
+    console.error(`opensignoff admin: ${errorText(err)}`);
+    return failed();
+  });
+
+  // The public app: the kernel's paths on the public host. Everything else
+  // on that host is the site's and never enters this app.
+  const pub = new Hono<{ Bindings: E }>();
+  const toPublic = (c: C) => {
+    // On the raw path: Hono matches a decoded one.
+    const raw = new URL(c.req.url).pathname;
+    if (!raw.startsWith("/_os/a/") && !raw.startsWith("/_os/f/")) return notFound();
+    return askPublic(c.req.raw, c.env, ctxOf(c));
+  };
+  pub.all("/_os/a/*", toPublic);
+  pub.all("/_os/f/*", toPublic);
+  pub.notFound(() => notFound());
+  pub.onError((err) => {
+    console.error(`opensignoff public: ${errorText(err)}`);
+    return failed();
+  });
+
+  // The site, then for a 404 on GET or HEAD of a valid page path, the public
+  // router. The site's own 404 goes back when the router has no page, and
+  // when the router fails: a kernel error never replaces a site answer.
+  const siteWithPages = async (request: Request, env: E, ctx: ExecutionContext, pathname: string) => {
+    const mine = await site(request, env, ctx);
+    if (mine.status !== 404 || (request.method !== "GET" && request.method !== "HEAD") || pagePathProblem(pathname) !== null) return mine;
+    let theirs: Response;
+    try {
+      theirs = await askPublic(request, env, ctx);
+    } catch (err) {
+      console.error(`opensignoff public: ${errorText(err)}`);
+      return mine;
+    }
+    if (theirs.status === 404 || theirs.status >= 500) {
+      await theirs.body?.cancel();
+      return mine;
+    }
+    await mine.body?.cancel();
+    return theirs;
+  };
+
+  return {
+    admin,
+    public: pub,
+    async fetch(request, env, ctx) {
+      const url = new URL(request.url);
+      let kind: HostKind = "other";
+      try {
+        kind = hostKind(url, embedHosts(env));
+      } catch (err) {
+        console.error(`opensignoff: host check failed, serving the site only: ${errorText(err)}`);
+      }
+      if (kind === "app") return admin.fetch(request, env, ctx);
+      if (isReserved(url.pathname)) return kind === "public" ? pub.fetch(request, env, ctx) : notFound();
+      return kind === "public" ? siteWithPages(request, env, ctx, url.pathname) : site(request, env, ctx);
+    },
+    async scheduled(controller, env, ctx) {
+      if (controller.cron === KERNEL_CRON) {
+        try {
+          await kernel.cron(controller, kernelEnv(env), ctx);
+        } catch (err) {
+          console.error(`opensignoff cron failed: ${errorText(err)}`);
+        }
+      }
+      if (options.scheduled) await options.scheduled(controller, env, ctx);
+    },
+  };
+}
