@@ -25,12 +25,13 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 ## 2. What `npm run deploy` does
 
 1. `npm test`, which builds the shell first. With `--skip-tests`: the build and both typechecks only.
-2. Writes `wrangler.deploy.json` (gitignored, removed when the script ends) next to `wrangler.jsonc`: the same config, with `workers_dev` true only when `--workers-dev` was passed. When `deploy.local.json` exists (section 4), it also adds the app domain route, the `PUBLIC_ORIGIN` var and, with `--new-worker`, the Worker name. Wrangler deploys from this file, so if Wrangler writes a provisioned D1 id back into its config, it lands there and not in git.
-3. The pre-deploy checks (section 3) on `wrangler.jsonc`, on `wrangler.deploy.json` and on `dist/`.
-4. `wrangler secret list`: stops when `VAULT_KEY` or `SETUP_TOKEN` is not set on the Worker, or when a secret is named like a test-only switch.
-5. `wrangler deploy --config wrangler.deploy.json`. The script accepts only `--workers-dev`, `--dry-run`, `--skip-tests` and `--new-worker` and passes nothing else to Wrangler: no `--var`, no `--define`, no `--keep-vars`. Without `--keep-vars`, Wrangler removes any var that is not in the config, including one added in the dashboard.
+2. Writes `wrangler.deploy.json` (gitignored, removed when the script ends) next to `wrangler.jsonc`: the same config, with `workers_dev` true only when `--workers-dev` was passed. When `deploy.local.json` exists (section 4), it also adds the app domain route and the `PUBLIC_ORIGIN` var (when it has an `appDomain`) and, for an instance other than `opensignoff`, every account-wide name derived from it (section 4, "Instance"). Wrangler deploys from this file, so if Wrangler writes a provisioned D1 id back into its config, it lands there and not in git.
+3. The pre-deploy checks (section 3) on `wrangler.jsonc`, on `wrangler.deploy.json` and on `dist/`. The script prints the instance's names: Worker, database, Workflows, rate-limit ids.
+4. For an instance other than `opensignoff`: read-only `wrangler d1 list --json` and `wrangler workflows list --json` (every page), refusing a clash (section 3). A failed lookup stops the deploy.
+5. `wrangler secret list`: stops when `VAULT_KEY` or `SETUP_TOKEN` is not set on the Worker, or when a secret is named like a test-only switch.
+6. `wrangler deploy --config wrangler.deploy.json`. The script accepts only `--workers-dev`, `--dry-run`, `--skip-tests` and `--new-worker` and passes nothing else to Wrangler: no `--var`, no `--define`, no `--keep-vars`. Without `--keep-vars`, Wrangler removes any var that is not in the config, including one added in the dashboard.
 
-`npm run deploy -- --dry-run` runs everything except the secret check and the upload and needs no login. It was run for this PR (section 7).
+`npm run deploy -- --dry-run` runs everything except the account lookups, the secret check and the upload and needs no login. It was run for this PR (section 7).
 
 **No D1 migration step.** The kernel applies its own schema the first time an isolate uses the database (`worker/kernel/schema.ts`, docs/kernel.md section 1). There are no migration files for `wrangler d1 migrations apply`, and adding them would make a second source of the schema.
 
@@ -38,14 +39,15 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 
 ## 3. What the checks refuse
 
-`npm run predeploy:check` (add `-- --workers-dev` to check that variant):
+`npm run predeploy:check` (add `-- --workers-dev` to check that variant; add `--account` for the account lookups below, which need a Cloudflare login):
 
 - `SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_TIME_SCALE`, `TEST_HTTP_ORIGINS`, `TEST_EMIT_LIMIT`, `TEST_CALL_LIMIT_MS` or `TEST_GATEWAY_TIMEOUT_MS` anywhere in the parsed config: as a var, a define, in an `env` section, or inside any string. They turn on routes that run caller-supplied code, the fake core, scaled time, redirected HTTP, a lowered emit limit and a lowered call time limit and a lowered gateway timeout. The kernel ignores all but the first unless `SPIKE_ROUTES` is `"1"`, but none belongs in a deploy.
 - `workers_dev` not `false` in `wrangler.jsonc`; in the deploy config, `workers_dev` not matching the `--workers-dev` flag; `preview_urls` not `false` in either.
 - `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`.
 - `keep_vars` other than false (a var set in the dashboard, a test switch for example, would survive every deploy, and `wrangler secret list` does not show vars); any `env` section; `CLOUDFLARE_ENV` set in the environment (Wrangler would deploy that env section even though the script passes no `--env`).
-- In `wrangler.jsonc`: `routes`, `route`, `PUBLIC_ORIGIN` anywhere, any var at all (the allowlist `COMMITTED_VARS` is empty; a new var is added there in a reviewed change), or a `name` other than `opensignoff`.
-- `deploy.local.json` (section 4) tracked by git or not ignored; unknown keys; a `publicOrigin` that is not `https:` with no path; a bad `appDomain`; `--workers-dev` together with an `appDomain`; a `workerName` other than `opensignoff` without `--new-worker`, or `--new-worker` without one.
+- In `wrangler.jsonc`: `routes`, `route`, `PUBLIC_ORIGIN` anywhere, any var at all (the allowlist `COMMITTED_VARS` is empty; a new var is added there in a reviewed change), a D1 `database_id`, or a `name`, D1 `database_name`, Workflow name or rate-limit `namespace_id` other than the default instance's (`opensignoff`, `opensignoff`, `approval-workflow`, `approval-ticket`, `plugin-workflow`, `event-delivery`, `7801`, `7802`; pinned as `DEFAULT_NAMES` in `scripts/predeploy-check.ts`).
+- `deploy.local.json` (section 4) tracked by git or not ignored; unknown keys; the old `workerName` key (replaced by `instance`); a malformed `instance`; an `appDomain` without a `publicOrigin` or the reverse; a `publicOrigin` that is not `https:` with no path; a bad `appDomain`; `--workers-dev` together with an `appDomain`; an `instance` other than `opensignoff` without `--new-worker`, or `--new-worker` without one.
+- With `--account`, and in every real deploy of an instance other than `opensignoff` (issue #124): a Workflow name of the instance that the account has under another Worker; the instance's database (`<instance>-db`) existing while no Workflow of the instance does, that is, before the instance was ever deployed. D1 does not say which Worker uses a database, so a database that is there before the first deploy may be another project's and is refused; a redeploy passes because the instance's own Workflows show the database is its own. Tests decide these refusals from injected data (`accountClashProblems`) and never call Cloudflare.
 - `contract/digest.ts` out of date with `contract/v0`; `dist/` missing; `dist/` without the current digest (a stale shell).
 
 At deploy time, also a Worker secret named like a test-only switch, and a missing required secret.
@@ -54,23 +56,40 @@ At deploy time, also a Worker secret named like a test-only switch, and a missin
 
 **`workers_dev`.** `wrangler.jsonc` keeps `workers_dev` and `preview_urls` false. With no custom domain and no route, a Worker deployed that way has no URL at all, and Claude's connector needs a public HTTPS hostname. The npm scope and domain are not registered yet (CLAUDE.md section 7), so the first deploy needs workers.dev. It is an explicit flag: `npm run deploy -- --workers-dev`. The flag must be passed on every deploy: a deploy without it turns workers.dev off again. The `/spike` and `/test` routes stay unmounted either way, because `SPIKE_ROUTES` is never set (a post-deploy check in section 5 confirms the 404).
 
-**App domain and origin: `deploy.local.json`, never `wrangler.jsonc`.** The business domain must never be committed (CLAUDE.md section 7), so a route in `wrangler.jsonc` is refused. Once a domain is on Cloudflare, create `deploy.local.json` in the repo root. It is gitignored and the pre-deploy check refuses it if git tracks it or does not ignore it:
+**`deploy.local.json`, never `wrangler.jsonc`.** The business domain must never be committed (CLAUDE.md section 7), so a route in `wrangler.jsonc` is refused. Settings for one install live in `deploy.local.json` in the repo root. It is gitignored and the pre-deploy check refuses it if git tracks it or does not ignore it. Every key is optional; without the file, or with `{}`, the deploy is exactly as before:
 
 ```json
-{ "appDomain": "app.example.com", "publicOrigin": "https://example.com" }
+{ "instance": "opensignoff", "appDomain": "app.example.com", "publicOrigin": "https://example.com" }
 ```
 
-`npm run deploy` writes `routes: [{ "pattern": "<appDomain>", "custom_domain": true }]` and the var `PUBLIC_ORIGIN` into the temporary `wrangler.deploy.json`, and deploys without `--workers-dev` (the flag is refused while an `appDomain` is set). `publicOrigin` must be `https:` with no path. Without the file, the deploy is exactly as before, and the Worker has no `PUBLIC_ORIGIN`: every page a plugin checks or asks to publish is then refused with `page.origin` ("The public address of this workspace is not configured yet ...") and no ticket is made (issue #76). Nothing else depends on it.
+**App domain and origin.** `appDomain` and `publicOrigin` come together or not at all: both for a custom domain, neither for workers.dev or no public URL. One without the other is refused, because a custom domain without the site's origin, or an origin with no domain decision, is a half-finished setup that is easier to refuse than to explain. With both, `npm run deploy` writes `routes: [{ "pattern": "<appDomain>", "custom_domain": true }]` and the var `PUBLIC_ORIGIN` into the temporary `wrangler.deploy.json`, and deploys without `--workers-dev` (the flag is refused while an `appDomain` is set). `publicOrigin` must be `https:` with no path. With neither, the Worker has no `PUBLIC_ORIGIN`: every page a plugin checks or asks to publish is then refused with `page.origin` ("The public address of this workspace is not configured yet ...") and no ticket is made (issue #76). Nothing else depends on it.
 
-**Worker name.** The deployed Worker keeps the name `opensignoff`. Its secrets and Durable Object state belong to the Worker, so a deploy under another name would start with no `VAULT_KEY` or `SETUP_TOKEN` and empty approval queue, plugin supervisors and plugin databases. `deploy.local.json` may carry `"workerName"` for a new install only; the deploy stops unless `--new-worker` is passed, and `wrangler.jsonc` must keep `opensignoff` (design: docs/public.md section 10).
+**Instance (issue #124).** Several installs can share one Cloudflare account. `instance` (1 to 40 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen; default `opensignoff`) names every account-wide resource of an install:
 
-**D1 id.** No `database_id` is committed, and none needs to be supplied. Wrangler 4.170.0 resolves a D1 binding with a `database_name` and no id itself: it reuses the database the deployed Worker is already bound to, otherwise connects to the database with that name (`opensignoff`), otherwise creates it (Wrangler's provisioning code, `D1Handler`). A D1 database id is not a secret: it is useless without an API token for the account, and committing it would be safe. It is still left out, because a committed id would point every fork of this public repo at the owner's database and fail their deploys. Recommendation: commit nothing, create the database by name (step 2 below).
+| Resource | Default instance `opensignoff` (today's names) | Any other instance, for example `example-signoff` |
+|---|---|---|
+| Worker | `opensignoff` | `example-signoff` |
+| D1 database | `opensignoff` | `example-signoff-db` |
+| Workflows | `approval-workflow`, `approval-ticket`, `plugin-workflow`, `event-delivery` | `example-signoff-approval-workflow`, and so on |
+| Rate-limit namespace ids | `7801`, `7802` | a block of ten picked by a hash of the name, in 100000 to 999999 |
+
+The default is a special case, not the formula: it keeps exactly the names the live deploy was made with, so that deploy keeps its database, Durable Objects and secrets, and `wrangler.jsonc` must keep those names (section 3). The 40-character cap keeps the longest derived name, `<instance>-approval-workflow`, inside Cloudflare's 64-character limit for Workflow names. The subdomain is not derived: on workers.dev it follows the Worker name (`https://<instance>.<your-subdomain>.workers.dev`); on a custom domain it is `appDomain`, chosen freely (`app.` is a good default).
+
+Secrets and Durable Object state belong to the Worker, so an instance other than `opensignoff` starts with no secrets and an empty approval queue, plugin supervisors and plugin databases. `instance` must not be the name of an existing Worker on the account that is not this install: `wrangler secret put --name <instance>` and the deploy would take that Worker over (nothing looks this up yet, so check the Workers list in the dashboard first). That is right for a separate install and wrong for the live one, so the deploy stops unless `--new-worker` is passed, on every deploy of that instance; `--new-worker` with the default instance is refused too.
+
+**Rate-limit ids.** A rate limit's `namespace_id` is a positive integer unique in the account; two bindings with the same id share counters, even across Workers (Cloudflare's Rate Limit binding docs). Cloudflare offers no way to list the ids in use, so neither a lookup nor a choice in the file could be checked. The ids are therefore derived: FNV-1a of the instance name picks one of 90,000 blocks of ten ids between 100000 and 999999 (`instanceRateLimitBase` in `scripts/predeploy-check.ts`), far from the default's `7801` and `7802`. The same name always gets the same ids, so a redeploy keeps its counters, and the file has nothing to get wrong. The risk left: two instance names on one account can hash to the same block, about 1 in 90,000 for a pair, and they would then share the approximate per-location form gate (the exact per-form and deploy-wide caps are D1 counters, per database, and stay separate). The deploy prints the ids; if two instances on one account ever show the same ones, rename one.
+
+**Clash check.** For an instance other than `opensignoff`, the deploy (and `npm run predeploy:check -- --account`) lists the account's D1 databases and Workflows read-only and refuses a Workflow name of the instance that belongs to another Worker, or the instance's database existing before the instance was ever deployed (section 3). So a new instance does not pre-create its database: its first deploy creates `<instance>-db` (section 5, step 2).
+
+**D1 id.** No `database_id` is committed, and none needs to be supplied. Wrangler 4.170.0 resolves a D1 binding with a `database_name` and no id itself: it reuses the database the deployed Worker is already bound to, otherwise connects to the database with that name (`opensignoff`, or `<instance>-db`), otherwise creates it (Wrangler's provisioning code, `D1Handler`). A D1 database id is not a secret: it is useless without an API token for the account, and committing it would be safe. It is still left out, because a committed id would point every fork of this public repo at the owner's database and fail their deploys. Recommendation: commit nothing, create the database by name (step 2 below). Creating it ahead is for the default instance only; another instance lets its first deploy create `<instance>-db`, because the clash check refuses a database that exists before the instance was ever deployed (section 4, "Clash check"). The pre-deploy check refuses a `database_id` in `wrangler.jsonc`: an id would pin every instance to one database, whatever its name.
 
 **Secrets.** Wrangler refuses the first deploy of a Worker whose `secrets.required` are not set, and `wrangler secret put` for a Worker that does not exist yet creates an empty placeholder Worker of that name to hold them. So the secrets are set first (step 3), then the deploy replaces the placeholder.
 
 ## 5. First deploy: the owner's commands
 
 Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the repo root. Windows PowerShell 5.1 breaks the quoting and pipes used below (step 3) and the single-quoted JSON arguments in section 6. Steps 1, 2 and 4 can ask questions (login, the workers.dev subdomain). If a question does not appear in Git Bash's own window (mintty), Wrangler may have taken a default answer without asking; run that command again from Windows Terminal with a Git Bash tab.
+
+These steps install the default instance, `opensignoff`. **For a second install on the same account** (issue #124): first create `deploy.local.json` with `{ "instance": "<instance>" }` (plus `appDomain` and `publicOrigin` for a custom domain), skip step 2 (the first deploy creates `<instance>-db`; a database that is already there is refused), add `--name <instance>` to both `secret put` commands in step 3 (without it they would overwrite the live `opensignoff` Worker's `VAULT_KEY` and `SETUP_TOKEN`), in step 4 run `npm run predeploy:check -- --workers-dev --account` and `npm run deploy -- --workers-dev --new-worker` (`--new-worker` goes on every deploy of that instance; `predeploy:check` does not take it). The URL is then `https://<instance>.<your-subdomain>.workers.dev`.
 
 No password, setup token or MCP token is ever typed into a command line, so none ends up in the shell history. The setup token is generated and piped straight into Wrangler (step 3); passwords, the setup token and MCP tokens are typed into and shown by the shell's own pages (steps 6 to 8, issue #29); the MCP token for Claude Code is read with `read -rs` (nothing echoed) and unset (step 9).
 
@@ -102,7 +121,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
    T=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('base64url'))"); echo "SETUP_TOKEN: $T"; printf %s "$T" | npx wrangler secret put SETUP_TOKEN; unset T
    ```
 
-   The first `secret put` says the Worker does not exist and creates a placeholder named `opensignoff` to hold the secret. That is expected.
+   The first `secret put` says the Worker does not exist and creates a placeholder named `opensignoff` to hold the secret. That is expected. For another instance, every `secret put` here takes `--name <instance>` (the commands read the Worker name from `wrangler.jsonc` otherwise, which is the live `opensignoff`).
 
    Optional: to keep a copy of `VAULT_KEY` (it encrypts the stored plugin credentials; if it is lost, those credentials must be entered again), generate it into a variable the same way as `SETUP_TOKEN`, print it once and store it in your password manager.
 
@@ -145,7 +164,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
 
    Then ask Claude to read the contract and build a plugin; approve the install in the shell's inbox (`$B/#/approvals`).
 
-Later deploys: `npm run deploy -- --workers-dev` again. Secrets stay; the database is found again. To rotate a secret: `npx wrangler secret put <NAME>` on the deployed Worker. Changing `VAULT_KEY` makes stored plugin credentials unreadable; enter them again after.
+Later deploys: `npm run deploy -- --workers-dev` again (another instance: `npm run deploy -- --workers-dev --new-worker`). Secrets stay; the database is found again. To rotate a secret: `npx wrangler secret put <NAME>` on the deployed Worker (another instance: add `--name <instance>`, or the command changes the live `opensignoff` Worker's secret). Changing `VAULT_KEY` makes stored plugin credentials unreadable; enter them again after.
 
 ## 6. Post-deploy checks (manager, with the owner's login)
 
@@ -170,7 +189,7 @@ curl -s -o /dev/null -w "%{http_code}\n" $B/test/plugins                    # 40
 
 There is no uninstall in v0.1 (docs/loader.md, "Install path"), so the probe stays installed afterwards. It has only the read-only `crm.contacts.read` scope and no network; note in the deploy log that `limits-probe` is a throwaway.
 
-**Workflow timeout shape (issue #10).** The spike's `approval-workflow` is deployed with the kernel. Its `isWaitTimeout` (and the kernel's, `worker/kernel/time.ts`) accepts the local shape; a deployed shape it does not match shows as `errored`, not a false pass.
+**Workflow timeout shape (issue #10).** The spike's `approval-workflow` is deployed with the kernel. On another instance every Workflow command below uses `<instance>-approval-workflow` instead. Its `isWaitTimeout` (and the kernel's, `worker/kernel/time.ts`) accepts the local shape; a deployed shape it does not match shows as `errored`, not a false pass.
 
 ```sh
 npx wrangler workflows trigger approval-workflow '{"timeout":"10 seconds"}'
@@ -221,13 +240,14 @@ Each line is `{ "iterations", "ok": true, "ms" }` or `{ "iterations", "ok": fals
 
 ## 7. Verified and not verified
 
-Verified locally on 2026-12-02: `npm test` (including `scripts/deploy.test.ts`); `npm run predeploy:check` with and without `--workers-dev`; `npm run deploy -- --dry-run --skip-tests` (Wrangler bundled the Worker and the shell and listed every binding, D1 as `opensignoff` with no id; total upload 15.5 MiB, 4.0 MiB gzipped); the PBKDF2 probe in the local runtime.
+Verified locally on 2026-12-02: `npm test` (including `scripts/deploy.test.ts`); `npm run predeploy:check` with and without `--workers-dev`; `npm run deploy -- --dry-run --skip-tests` (Wrangler bundled the Worker and the shell and listed every binding, D1 as `opensignoff` with no id; total upload 15.5 MiB, 4.0 MiB gzipped); the PBKDF2 probe in the local runtime. On 2026-12-10 (issue #124), with a temporary `deploy.local.json` of `{ "instance": "example-signoff" }` and a placeholder API token so nothing could reach an account: `npm run deploy -- --dry-run --skip-tests --new-worker --workers-dev`; Wrangler accepted the derived config and listed D1 as `example-signoff-db`.
 
 Not verified, because nothing was deployed and no Cloudflare login was used:
 
 - `npm run deploy` without `--dry-run`, including the `wrangler secret list` step and its output format.
 - D1 resolution by name on a real account, and whether an interactive deploy writes an id into `wrangler.deploy.json`.
 - `wrangler secret put` creating the placeholder Worker.
+- The instance clash lookups (`wrangler d1 list --json`, `wrangler workflows list --json`) against a real account, and their output format; tests cover the decision from injected data only. A second instance actually deployed next to the first.
 - Every step from 5 on, the claude.ai connector, and the post-deploy checks in section 6.
 - The shell's setup, sign-in, team, invite and token pages (steps 5 to 8, issue #29) in a real browser. `scripts/first-run.test.ts` runs that whole flow through the shell's renderer and HTTP client against the kernel in Wrangler's local runtime, without a browser.
 
@@ -259,7 +279,7 @@ Published pages are served by the business's own site, not by opensignoff's addr
    }
    ```
 
-   `service` is the name the opensignoff Worker was deployed under (`opensignoff` unless this install used `--new-worker`). The type for the binding is `SIGNOFF: Fetcher`.
+   `service` is the instance the opensignoff Worker was deployed as (`opensignoff` unless `deploy.local.json` names another `instance`). The type for the binding is `SIGNOFF: Fetcher`.
 
 4. **Put the site Worker on the business's Custom Domain.** In the site's Wrangler config:
 
