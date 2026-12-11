@@ -19,7 +19,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 
 // Contract versions this validator (and the kernel that embeds it) accepts.
 // Minor versions within v0 only add things, so 0.N accepts every 0.M, M <= N.
-export const CONTRACT_VERSION = "0.3";
+export const CONTRACT_VERSION = "0.4";
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 
@@ -115,9 +115,40 @@ export type Manifest = {
   // Contract 0.3 (issue #161): message classes the Owner approves at install
   // as transactional; any other contact message is marketing.
   transactionalMessages?: MessageClass[];
+  // Contract 0.4 (issue #167): automations an Owner or a Marketer approves
+  // as a whole (trigger, workflow steps, exact texts).
+  automations?: Automation[];
 };
 
 export type MessageClass = { name: string; title: string; description: string };
+
+// Contract 0.4 (issue #167). `trigger` names what starts the workflow's run;
+// `messages` are the exact texts its call steps send.
+export type AutomationTrigger = { action: string } | { event: string } | { cron: string };
+export type AutomationMessage = { action: string; channel: "email" | "sms"; subject?: string; body: string; messageClass?: string };
+export type Automation = { name: string; title: string; description: string; workflow: string; trigger: AutomationTrigger; messages: AutomationMessage[] };
+
+// What an approval of an automation covers, built from a manifest: the
+// declaration itself, the steps of its workflow (with their timing) and the
+// transactional classes its messages name (title and description as
+// installed). Two manifests give the same definition exactly when an
+// approval of one covers the other: the kernel compares the canonical JSON
+// of this with the one stored at approval (worker/kernel/automations.ts), and
+// validateUpgrade lists the automations whose definition changes. Null when
+// the manifest does not declare it.
+export type AutomationDefinition = {
+  automation: Automation;
+  steps: ({ sleep: string } | { call: string })[];
+  messageClasses: MessageClass[];
+};
+export function automationDefinition(m: Pick<Manifest, "automations" | "workflows" | "transactionalMessages">, name: string): AutomationDefinition | null {
+  const a = (m.automations ?? []).find((x) => x.name === name);
+  if (!a) return null;
+  const steps = (m.workflows ?? []).find((w) => w.name === a.workflow)?.steps ?? [];
+  const classes = new Set(a.messages.map((x) => x.messageClass).filter((x): x is string => typeof x === "string"));
+  return { automation: a, steps, messageClasses: (m.transactionalMessages ?? []).filter((c) => classes.has(c.name)) };
+}
+export const automationDefinitionJson = (d: AutomationDefinition): string => canonicalJson(d);
 
 // Contract 0.2: a form the kernel renders on published pages (docs/public.md
 // sections 7 and 9).
@@ -398,6 +429,48 @@ function checkManifest(m: Manifest, add: Add): void {
   (m.events?.emits ?? []).forEach((e, i) => {
     if (e.readScopes !== undefined && minorOf(m.contractVersion) < 3)
       add("manifest.contract-feature", F, `/events/emits/${i}/readScopes`, 'readScopes is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
+  });
+
+  // Contract 0.4: automations (issue #167).
+  if (m.automations) {
+    if (minorOf(m.contractVersion) < 4) add("manifest.contract-feature", F, "/automations", 'automations is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json');
+    needScope("notify.contact", "/automations", "automations");
+    needScope("workflows.run", "/automations", "automations");
+    unique(m.automations, "/automations", "name");
+    checkAutomations(m, add);
+  }
+}
+
+// Contract 0.4 (issue #167): an automation names a declared workflow, a
+// trigger that can start it, and texts its own call steps send.
+function checkAutomations(m: Manifest, add: Add): void {
+  const F = "manifest.json";
+  const actions = new Map(m.actions.map((a) => [a.name, a]));
+  const classes = new Set((m.transactionalMessages ?? []).map((c) => c.name));
+  (m.automations ?? []).forEach((a, i) => {
+    const at = `/automations/${i}`;
+    const wf = (m.workflows ?? []).find((w) => w.name === a.workflow);
+    if (!wf) add("manifest.automation-workflow", F, `${at}/workflow`, `no workflow named "${a.workflow}"`);
+    const t = a.trigger as Record<string, string>;
+    if (typeof t.action === "string") {
+      const target = actions.get(t.action);
+      if (!target || target.kind !== "command") add("manifest.automation-trigger", F, `${at}/trigger/action`, `"${t.action}" is not one of this plugin's command actions`);
+    } else if (typeof t.event === "string") {
+      if (!(m.events?.subscribes ?? []).includes(t.event)) add("manifest.automation-trigger", F, `${at}/trigger/event`, `"${t.event}" is not in events.subscribes`);
+    } else if (typeof t.cron === "string") {
+      if (!(m.crons ?? []).some((c) => c.name === t.cron)) add("manifest.automation-trigger", F, `${at}/trigger/cron`, `no cron named "${t.cron}"`);
+    }
+    const calls = new Set((wf?.steps ?? []).flatMap((s) => ("call" in s ? [s.call] : [])));
+    const seen = new Set<string>();
+    a.messages.forEach((msg, j) => {
+      const mat = `${at}/messages/${j}`;
+      if (wf && !calls.has(msg.action)) add("manifest.automation-message", F, `${mat}/action`, `"${msg.action}" is not a call step of workflow ${a.workflow}`);
+      if (msg.channel === "sms" && msg.subject !== undefined) add("manifest.automation-message", F, `${mat}/subject`, "a text message (sms) has no subject");
+      if (msg.messageClass !== undefined && !classes.has(msg.messageClass)) add("manifest.automation-message", F, `${mat}/messageClass`, `"${msg.messageClass}" is not one of transactionalMessages`);
+      const key = canonicalJson(msg);
+      if (seen.has(key)) add("manifest.duplicate-name", F, mat, "this message is declared twice");
+      seen.add(key);
+    });
   });
 }
 
@@ -803,6 +876,13 @@ export type UpgradeReport = BundleReport & {
   // scopes the update drops or loosens, so subscribers without them receive
   // the event again. Shown on the update card; the sign-off is the usual one.
   loosenedEvents: string[];
+  // Contract 0.4 (issue #167): automations of the installed version whose
+  // definition (declaration, workflow steps, message classes) the update
+  // changes or that it removes. An approval of any of them stops covering
+  // its sends once the update is installed; it needs a new approval. Shown
+  // on the update card; no consent of its own (an automation is approved
+  // when it is turned on, not at install).
+  changedAutomations: string[];
   needsConsent: boolean;
 };
 
@@ -881,6 +961,13 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     changedMessageClasses,
     widenedRoles,
     loosenedEvents,
+    changedAutomations: !before
+      ? []
+      : (before.automations ?? []).map((a) => a.name).filter((n) => {
+          const old = automationDefinition(before, n);
+          const now = after ? automationDefinition(after, n) : null;
+          return !now || canonicalJson(old) !== canonicalJson(now);
+        }),
     needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length > 0,
   };
 }

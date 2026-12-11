@@ -52,6 +52,7 @@ import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } fr
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
+import { changeAutomationState, listAutomations, requestAutomation } from "./automations.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
 type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
@@ -517,6 +518,39 @@ route("POST", "/pages/unpublish", OWNER_MARKETER, async (c) => {
 
 // The business name and address shown under every consent form. Owners edit
 // them; a page with a consent form cannot be published until they exist.
+// ---------------------------------------------------------------------------
+// Automations (issue #167, docs/kernel.md section 21): an Owner or a
+// Marketer asks to turn one on (a kernel.automation ticket that another of
+// them, or an Owner, approves), and pauses, resumes or stops it.
+// ---------------------------------------------------------------------------
+
+route("GET", "/plugins/:name/automations", OWNER_MARKETER, async (c) => {
+  const name = c.req.param("name")!;
+  const list = PLUGIN_NAME.test(name) ? await listAutomations(c.env, name) : null;
+  if (!list) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  return c.json({ automations: list });
+});
+
+route("POST", "/plugins/:name/automations/:automation/request", OWNER_MARKETER, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const body = c.get("body");
+  for (const k of Object.keys(body)) if (k !== "dailyCap" && k !== "endsAt") return apiError(400, "input.invalid", `Unknown field ${k}.`);
+  const r = await requestAutomation(c.env, name, c.req.param("automation")!, body, { userId: c.get("user").id, via: "shell" });
+  if (r.ok) return c.json({ ticket: r.ticket }, 202);
+  if (r.status === 404) return apiError(404, "automation.unknown", r.error);
+  if (r.status === 400) return apiError(400, "input.invalid", r.error);
+  return apiError(409, "automation.waiting", r.error);
+});
+
+route("POST", "/automations/:id/:change", OWNER_MARKETER, async (c) => {
+  const change = c.req.param("change");
+  if (change !== "pause" && change !== "resume" && change !== "stop") return apiError(404, "route.unknown", "No such route.");
+  const r = await changeAutomationState(c.env, c.req.param("id")!, change, { userId: c.get("user").id });
+  if (r.ok) return c.json({ state: r.state });
+  return r.status === 404 ? apiError(404, "automation.unknown", r.error) : apiError(409, "automation.state", r.error);
+});
+
 route("GET", "/settings/business", ANY_ROLE, async (c) => c.json({ identity: await getBusinessIdentity(c.env) }));
 
 route("POST", "/settings/business", OWNER, async (c) => {

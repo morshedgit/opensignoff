@@ -300,13 +300,39 @@ export interface ContactMessage {
   // consent for its channel, when it is queued and again when it is sent.
   // A name the installed manifest does not declare is refused.
   readonly messageClass?: string;
+  // Contract 0.4 (issue #167): the name of one of the manifest's
+  // automations. The message is sent at once, without a ticket of its own,
+  // only when all of these hold: an Owner or a Marketer turned the
+  // automation on and that approval still stands (not paused, stopped, past
+  // its end date, or changed by an update since); this call is a call step
+  // of the automation's workflow, in a run its trigger started; the channel,
+  // subject, body and messageClass are exactly one of its declared messages
+  // for this step; and its daily cap is not reached. Otherwise it gets its
+  // own ticket, as without this field. Consent, the suppression list and the
+  // daily sending limit are checked either way.
+  readonly automation?: string;
+}
+
+// Contract 0.4 (issue #167): what NOTIFY.contact returns for a message its
+// automation covered. `approvalId` is the sign-off that turned the
+// automation on. `status` "sent": the channel took it; "not_sent": it was
+// covered but did not go out, and `reason` (kernel text) says why (no
+// channel connected, consent withdrawn since, the channel refused it, or
+// this run step already sent it). Nothing retries it.
+export interface AutomatedSend {
+  readonly status: "sent" | "not_sent";
+  readonly approvalId: string;
+  readonly automation: string;
+  readonly reason?: string;
 }
 
 export interface NotifyTeam {
   team(message: TeamMessage): Promise<void>;
 }
 export interface NotifyContact {
-  // Gated: queued for approval, sent by the kernel after sign-off.
+  // Gated: queued for approval, sent by the kernel after sign-off. A message
+  // that names an automation may be sent under its approval instead (0.4).
+  contact(message: ContactMessage & { readonly automation: string }): Promise<ApprovalTicket | AutomatedSend>;
   contact(message: ContactMessage): Promise<ApprovalTicket>;
 }
 

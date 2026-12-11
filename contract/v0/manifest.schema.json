@@ -241,6 +241,49 @@
         }
       }
     },
+    "automations": {
+      "description": "Contract 0.4. Automated follow-ups an Owner or a Marketer approves as a whole: one of this plugin's workflows, what starts it, and the exact text of every message its steps send. Declaring one turns nothing on: a person asks for it to be turned on with a daily cap and an end date, and once that is approved, a message a step sends that names the automation and matches one of its texts exactly is sent without a ticket of its own (still checked for consent, suppression and the daily sending limit). Any other message gets its own ticket. Needs the scopes notify.contact and workflows.run.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["name", "title", "description", "workflow", "trigger", "messages"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "title": { "description": "Shown on the sign-off card, for example \"Aftercare and refill follow-up\".", "type": "string", "minLength": 1, "maxLength": 80 },
+          "description": { "description": "What the automation does and for whom, in plain words.", "type": "string", "minLength": 1, "maxLength": 300 },
+          "workflow": { "description": "The name of one of this plugin's workflows. Its steps and their timing are part of what is approved.", "$ref": "#/$defs/identifier" },
+          "trigger": {
+            "description": "What starts the workflow: a run started from this command action, from a handler of this subscribed event, or from this cron. A run started any other way sends no message under the automation.",
+            "oneOf": [
+              { "type": "object", "required": ["action"], "additionalProperties": false, "properties": { "action": { "$ref": "#/$defs/identifier" } } },
+              { "type": "object", "required": ["event"], "additionalProperties": false, "properties": { "event": { "$ref": "#/$defs/eventType" } } },
+              { "type": "object", "required": ["cron"], "additionalProperties": false, "properties": { "cron": { "$ref": "#/$defs/identifier" } } }
+            ]
+          },
+          "messages": {
+            "description": "Every message the automation sends, exactly as sent: the call step that sends it, the channel, the subject (email only) and the body, and the transactional class if it has one. No placeholders in this version: a text that differs in any character is not covered.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "required": ["action", "channel", "body"],
+              "additionalProperties": false,
+              "properties": {
+                "action": { "description": "The command action, a call step of the workflow, whose call sends this message.", "$ref": "#/$defs/identifier" },
+                "channel": { "enum": ["email", "sms"] },
+                "subject": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "body": { "type": "string", "minLength": 1, "maxLength": 10000 },
+                "messageClass": { "description": "One of transactionalMessages. Omitted: a marketing message, which needs the contact's consent.", "$ref": "#/$defs/identifier" }
+              }
+            }
+          }
+        }
+      }
+    },
     "public": {
       "description": "Contract 0.2. What the plugin offers on the business's public website. Page HTML is runtime data passed to PAGES, not part of the bundle; only forms are declared here.",
       "type": "object",

@@ -19,6 +19,7 @@ import { DAY_MS } from "./time.ts";
 import { deleteSecret, listSecrets } from "./vault.ts";
 import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
+import { endAutomations } from "./automations.ts";
 
 export const UNINSTALL_SCOPE = "kernel.uninstall";
 
@@ -160,6 +161,8 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
     [] as string[],
   );
   const runs = await step("stop its workflow runs", () => stopRunsOf(env, name, `plugin ${name} was uninstalled`), 0);
+  // Issue #167: its automations' approvals end; a reinstall needs new ones.
+  await step("end its automations", () => endAutomations(env, name, `the plugin was uninstalled (sign-off ${a.approvalId}).`), 0);
   // Keys are not kept with the data: a reinstall asks the Owner for them
   // again, so a key never outlives the plugin it was given to.
   const keys = await step(

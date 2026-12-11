@@ -19,7 +19,7 @@
 // Every stub is backed by the real kernel modules: crm.ts, events.ts,
 // workflows.ts, assets.ts, notify.ts, pages.ts. FakeCore (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, AutomatedSend, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, PENDING_LIMIT_ERROR, toStatus } from "./approvals.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { CALL_LIMIT_MS, callLimitMs } from "./call-limit.ts";
@@ -30,6 +30,7 @@ import { recordImplied } from "./consent.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { notifyTeam, prepareContactMessage } from "./notify.ts";
+import { coverage, sendUnderAutomation, type RunStep, type RunTrigger } from "./automations.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
@@ -60,6 +61,14 @@ export type StubProps = {
   // later. It is not the actor: the step is not a person's command, so it
   // neither names a requester (issue #27) nor allows a take-down (#109).
   startedBy?: string | null;
+  // Issue #167: what this call is, as the kernel knows it (the action, the
+  // event handler or the cron). WORKFLOWS.start records it as the run's
+  // trigger. Absent for approvalDecided and previews.
+  entry?: RunTrigger | null;
+  // Issue #167: set only on the stubs of one workflow call step: the run,
+  // its workflow, the step and its action, and what started the run. A
+  // message naming an automation is covered only in such a call.
+  run?: RunStep | null;
   // The one call (action, handler, cron, approvalDecided) these stubs were
   // minted for. The supervisor marks it ended when the call returns, and
   // `admit` refuses the stub from then on (issue #23), or once the call has
@@ -210,7 +219,8 @@ export class WorkflowsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input, options ?? null]);
     // The person whose action starts the run (or, for a run a step starts,
     // the person who started that run) is kept with the run (issue #165).
-    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options, this.ctx.props.cause, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null);
+    // What started the run (issue #167): this call's own entry, never input.
+    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options, this.ctx.props.cause, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null, this.ctx.props.entry ?? null);
   }
   // Only this plugin's own runs.
   async get(instanceId: string): Promise<WorkflowStatus | null> {
@@ -282,11 +292,27 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   }
   // Gated (notify.contact requires approval): resolve the recipient, queue
   // the exact message and recipient, send nothing.
-  async contact(message: ContactMessage): Promise<ApprovalTicket> {
+  async contact(message: ContactMessage): Promise<ApprovalTicket | AutomatedSend> {
     await admit(this.env, this.ctx.props, "NOTIFY", "contact");
     // The installed manifest: only a class the Owner approved at install
     // makes a message transactional (issue #161).
-    const stored = await prepareContactMessage(this.env, message, await plugins(this.env, this.ctx.props.plugin).manifest());
+    const manifest = await plugins(this.env, this.ctx.props.plugin).manifest();
+    // Consent, suppression and the address first, as for every message: a
+    // message refused here gets neither a send nor a ticket.
+    let stored = await prepareContactMessage(this.env, message, manifest);
+    // Contract 0.4 (issue #167): a message naming an automation is sent
+    // under its approval when that covers it exactly; otherwise it gets its
+    // own ticket, which says why.
+    if (message.automation !== undefined) {
+      const cov = await coverage(this.env, this.ctx.props.plugin, manifest, message, this.ctx.props.run ?? null);
+      let reason = cov.covered ? null : cov.reason;
+      if (cov.covered) {
+        const sent = await sendUnderAutomation(this.env, this.ctx.props.plugin, stored, cov, this.ctx.props.run!, manifest!);
+        if (!("ticket" in sent)) return sent;
+        reason = sent.ticket;
+      }
+      stored = { ...stored, automation: { name: message.automation, reason: reason! } };
+    }
     return queueSend(this.env, {
       plugin: this.ctx.props.plugin,
       scope: "notify.contact",

@@ -539,6 +539,51 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #167 (automations.ts): automations turned on by an approval.
+    // - automations: one row per approval that turned one on, keyed by that
+    //   ticket's id, with the definition it covers (canonical JSON, compared
+    //   with the installed manifest's at every send), the daily cap and the
+    //   end date the approver saw, and its state. At most one row per plugin
+    //   and automation is active or paused; a new approval stops the old one.
+    // - automation_sends: one row per message a covered call step tried to
+    //   send, so a run step sends each message to a contact at most once and
+    //   the daily cap is counted (`counted` = 1 while the row holds a place
+    //   for its UTC day).
+    name: "0023_automations",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS automations (
+        id TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        name TEXT NOT NULL,
+        definition TEXT NOT NULL,
+        daily_cap INTEGER NOT NULL,
+        ends_at TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'stopped', 'ended')),
+        requested_by TEXT,
+        approved_by TEXT NOT NULL,
+        approved_at TEXT NOT NULL,
+        changed_at TEXT,
+        changed_by TEXT,
+        reason TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS automations_plugin ON automations (plugin, name, state)`,
+      `CREATE TABLE IF NOT EXISTS automation_sends (
+        id TEXT PRIMARY KEY,
+        automation_id TEXT NOT NULL,
+        day INTEGER NOT NULL,
+        run_id TEXT NOT NULL,
+        step INTEGER NOT NULL,
+        message INTEGER NOT NULL,
+        contact_id TEXT NOT NULL,
+        counted INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'not_sent', 'ticketed')),
+        at TEXT NOT NULL,
+        UNIQUE (automation_id, run_id, step, message, contact_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS automation_sends_day ON automation_sends (automation_id, day, counted)`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

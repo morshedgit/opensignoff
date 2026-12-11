@@ -24,6 +24,7 @@ import { affectedPages, pagePayload, publishFromTicket, PUBLISH_SCOPE, type Prep
 import { database } from "./schema.ts";
 import { deferredText, SendDeferred } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
+import { automationPayload, endChangedAutomations, performAutomation } from "./automations.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
 // Who or what created a ticket: a gated scope ("notify.contact",
@@ -482,9 +483,11 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean
 // automations; installs, upgrades and spending stay Owner only). Today that
 // is a message to a contact. http.write stays Owner only: a call to a
 // partner is the one path that can spend money, and the contract cannot
-// tell a spend from a send. pages.publish stays Owner only (a21). Campaign
-// and automation tickets (contract 0.4) join this list when they exist.
-export const MARKETER_SCOPES: readonly string[] = ["notify.contact"];
+// tell a spend from a send. pages.publish stays Owner only (a21). Turning
+// on an automation (contract 0.4, issue #167) is a Marketer's too. Campaign
+// tickets (#160) join this list when they exist.
+export const AUTOMATION_SCOPE = "kernel.automation";
+export const MARKETER_SCOPES: readonly string[] = ["notify.contact", AUTOMATION_SCOPE];
 
 // Whether this user ran the action that queued this send and is not an
 // Owner (issue #165): they may not approve it. An Owner may, so a
@@ -609,8 +612,12 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       // the Owner approved at install) and the consent it relied on when the
       // ticket was created; stored, so the digest covers them. A ticket from
       // before contract 0.3 has neither and counts as marketing.
-      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null };
+      // Issue #167: a message that named an automation its approval did not
+      // cover says which one and why (kernel text).
+      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.automation ? { automation: s.automation } : {}) };
     }
+    case AUTOMATION_SCOPE:
+      return automationPayload(env, a);
     case "http.write":
       return { kind: "http_send", request: req };
     case "approvals.request":
@@ -716,8 +723,21 @@ const PERFORMERS: Record<string, Performer> = {
   },
   "kernel.upgrade": async (env, a) => {
     const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
-    return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
+    const r = await plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
+    // Issue #167: an automation the update changed needs a new approval. The
+    // send path compares definitions anyway; this marks them ended for the
+    // Owner. A failure here never undoes the install.
+    if ((r as { ok?: unknown }).ok === true) {
+      try {
+        await endChangedAutomations(env, a.plugin);
+      } catch (err) {
+        console.error(`could not end the changed automations of ${a.plugin}: ${errorMessage(err)}`);
+      }
+    }
+    return r;
   },
+  // Issue #167: turns the automation on with the stored cap and end date.
+  [AUTOMATION_SCOPE]: async (env, a) => performAutomation(env, a),
   // Sends through an outbound channel to the recipient stored in the ticket.
   // No real provider is connected yet (notify.ts).
   "notify.contact": async (env, a) => {

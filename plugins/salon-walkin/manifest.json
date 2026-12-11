@@ -1,9 +1,9 @@
 {
   "$schema": "../../contract/v0/manifest.schema.json",
-  "contractVersion": "0.3",
+  "contractVersion": "0.4",
   "name": "salon-walkin",
   "displayName": "Salon walk-ins",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Check in walk-in clients, keep their nail shade, and follow up with aftercare and a refill reminder.",
   "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
   "scopes": ["crm.contacts.write", "crm.timeline.write", "events.emit", "workflows.run", "notify.contact", "crm.consent.write"],
@@ -69,7 +69,7 @@
     {
       "name": "sendAftercare",
       "kind": "command",
-      "description": "Prepare the 24-hour aftercare message for a client. It waits for approval before it is sent.",
+      "description": "Send the 24-hour aftercare message to a client: at once from the follow-up automation once it is turned on, otherwise after approval.",
       "inputSchema": {
         "type": "object",
         "required": ["contactId"],
@@ -80,13 +80,26 @@
     {
       "name": "sendRefillReminder",
       "kind": "command",
-      "description": "Prepare the 18-day refill reminder for a client. It waits for approval before it is sent.",
+      "description": "Send the 18-day refill reminder to a client: at once from the follow-up automation once it is turned on, otherwise after approval.",
       "inputSchema": {
         "type": "object",
         "required": ["contactId"],
         "additionalProperties": false,
         "properties": { "contactId": { "type": "string", "minLength": 1 } }
       }
+    }
+  ],
+  "automations": [
+    {
+      "name": "followUp",
+      "title": "Aftercare and refill follow-up",
+      "description": "After each walk-in visit: the aftercare text the next day, and a refill reminder 18 days after the visit.",
+      "workflow": "aftercare",
+      "trigger": { "action": "checkIn" },
+      "messages": [
+        { "action": "sendAftercare", "channel": "sms", "body": "Thanks for visiting! Keep your nails dry for the next few hours and use cuticle oil daily.", "messageClass": "aftercare" },
+        { "action": "sendRefillReminder", "channel": "sms", "body": "It has been a little over two weeks since your visit. Reply to book your refill." }
+      ]
     }
   ],
   "workflows": [
