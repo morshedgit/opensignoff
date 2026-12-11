@@ -540,7 +540,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
-    // Issue #168 (contract 0.4, contact-fields.ts, docs/kernel.md section 21).
+    // Issue #168 (contract 0.4, contact-fields.ts, docs/kernel.md section 22).
     // - contact_field_values: the values of the contact fields plugins
     //   declare (manifest contactFields), one row per contact, plugin and
     //   field, kept by the kernel so segments and templates can use them.

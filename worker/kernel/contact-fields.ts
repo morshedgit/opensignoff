@@ -1,5 +1,5 @@
 // Contact fields declared by plugins (issue #168, contract 0.4; docs/kernel.md
-// section 21). A plugin lists the details it keeps on contacts in
+// section 22). A plugin lists the details it keeps on contacts in
 // manifest.contactFields; the Owner sees them at install. The kernel stores
 // the values (contact_field_values, migration 0021_contact_fields) so that
 // segments (#158) and templates (#159) can use them without asking the
@@ -165,6 +165,15 @@ export const wrapFieldView = (f: ContactFieldView) => ({
 // For templates (#159): the contact's readable values by "<plugin>.<field>".
 export async function contactFieldValues(env: KernelEnv, contactId: string): Promise<Record<string, ContactFieldValue>> {
   return Object.fromEntries((await contactFieldsView(env, contactId)).map((f) => [`${f.plugin}.${f.name}`, f.value]));
+}
+
+// For templates (#159): `{{ contact.fields.<name> }}` in a plugin's message
+// reads that plugin's own declared fields on the contact, as text: every
+// declared name, null where there is no value. A boolean is "yes" or "no".
+export const fieldText = (v: ContactFieldValue): string => (typeof v === "boolean" ? (v ? "yes" : "no") : String(v));
+export async function templateFields(env: KernelEnv, manifest: Manifest, contactId: string): Promise<Record<string, string | null>> {
+  const own = await ownValues(env, manifest, contactId);
+  return Object.fromEntries(declaredFields(manifest).map((d) => [d.name, d.name in own ? fieldText(own[d.name]) : null]));
 }
 
 // For segments (#158): the ids of contacts whose field `key`

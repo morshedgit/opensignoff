@@ -1,5 +1,5 @@
 // Issue #168 (contract 0.4): contact fields declared by plugins
-// (docs/contract.md section 3 `contactFields`, docs/kernel.md section 21).
+// (docs/contract.md section 3 `contactFields`, docs/kernel.md section 22).
 // Done when: a plugin field can be set, filtered (#158) and merged into a
 // template (#159); here through the kernel helpers those issues will use.
 import assert from "node:assert/strict";
@@ -195,6 +195,42 @@ describe("a plugin sets and reads its own contact fields", () => {
   });
 });
 
+describe("a template fills {{ contact.fields.<name> }} from the plugin's own fields (#159)", () => {
+  test("rendered when the ticket is created; undeclared names and other plugins' fields are refused", async () => {
+    const p = uniqueName();
+    const other = uniqueName();
+    await install(fieldsBundle(p, { scopes: ["crm.contacts.write", "crm.fields.write", "notify.contact"] }));
+    await install(fieldsBundle(other, { fields: [{ name: "secret", title: "Secret", type: "text" }] }));
+    assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
+    const id = await newContact(p, `tpl.${p}@example.com`);
+    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    await stubOk(p, "setContactFields", id, { nailShade: "coral", member: true });
+    await stubOk(other, "setContactFields", id, { secret: "hidden" });
+    const send = async (body: string) => {
+      const r = await k.post(`/test/plugins/${p}/actions/call`, { input: { o: { binding: "NOTIFY", method: "contact", args: [{ contactId: id, channel: "email", template: { body } }] } } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return r.body.result as { ok: boolean; value?: any; error?: string };
+    };
+    const ok = await send("Your shade: {{ contact.fields.nailShade }}. Member: {{ contact.fields.member }}. Tier: {{ contact.fields.tier | none yet }}.");
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+    const card = ((await A.get("/approvals?state=all", owner)).body.approvals as any[]).find((a) => a.approvalId === ok.value.approvalId);
+    assert.equal(card.payload.message.body, "Your shade: coral. Member: yes. Tier: none yet.");
+    assert.deepEqual(card.payload.template.vars.map((v: any) => [v.name, v.value, v.source]), [
+      ["contact.fields.nailShade", "coral", "contact"],
+      ["contact.fields.member", "yes", "contact"],
+      ["contact.fields.tier", "none yet", "default"],
+    ]);
+    for (const [body, re] of [
+      ["{{ contact.fields.secret }}", /not one of this plugin's contact fields/],
+      ["{{ contact.fields.visits }}", /no value for visits/],
+    ] as const) {
+      const r = await send(body);
+      assert.equal(r.ok, false);
+      assert.match(r.error!, re);
+    }
+  });
+});
+
 describe("a preview keeps field values in its own store with the same checks", () => {
   test("preview_plugin: set, read and refuse, and nothing real is written", async () => {
     const p = uniqueName();
@@ -208,7 +244,7 @@ describe("a preview keeps field values in its own store with the same checks", (
       return JSON.parse(text);
     };
     try {
-      const pv = await tool("preview_plugin", { bundle: fieldsBundle(p) });
+      const pv = await tool("preview_plugin", { bundle: fieldsBundle(p, { scopes: ["crm.contacts.write", "crm.fields.write", "notify.contact"] }) });
       const call = async (method: string, ...args: unknown[]) =>
         (await tool("preview_call_action", { previewId: pv.previewId, action: "call", input: { o: { binding: "CRM", method, args } } })).result.value as { ok: boolean; value?: any; error?: string };
       const c = await call("upsertContact", { email: `preview.${p}@example.com` });
@@ -220,6 +256,8 @@ describe("a preview keeps field values in its own store with the same checks", (
       assert.equal(bad.ok, false);
       assert.match(bad.error!, /choice field/);
       assert.match((await call("setContactFields", id, { colour: "red" })).error!, /not one of the contact fields/);
+      const t = await tool("preview_call_action", { previewId: pv.previewId, action: "call", input: { o: { binding: "NOTIFY", method: "contact", args: [{ contactId: id, channel: "email", template: { body: "Tier {{ contact.fields.tier }}, shade {{ contact.fields.nailShade | none }}" } }] } } });
+      assert.match(JSON.stringify(t), /Tier gold, shade none/);
       assert.equal((await rows(p)).length, 0, "nothing real is written");
     } finally {
       await client.close();

@@ -18,7 +18,7 @@
 // Versions and JSON
 // ---------------------------------------------------------------------------
 
-// A kernel that implements 0.3 accepts bundles written for 0.1, 0.2 or 0.3.
+// A kernel that implements 0.4 accepts bundles written for 0.1, 0.2, 0.3 or 0.4.
 export type ContractVersion = "0.1" | "0.2" | "0.3" | "0.4";
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -317,12 +317,41 @@ export interface ContactMessage {
   readonly messageClass?: string;
 }
 
+// Contract 0.4 (issue #159): a message written from a template. The plugin
+// keeps its templates (the kernel has no template store); it hands one over
+// with its own values, and the kernel renders it once, when the ticket is
+// created. The approver sees the rendered message, the template and every
+// value, and exactly the rendered text is sent, with the kernel's footer.
+//
+// Placeholders are logic-less: `{{ name }}` or `{{ name | default }}`, with
+// the names contact.name, contact.firstName (the first word of the name),
+// business.name, business.address (Settings, Business) and values.<key>.
+// No sections, conditions or raw output. A value is inserted as plain text
+// (HTML in it stays visible as text), is one line of at most 500 characters
+// with no control or hidden characters, and may never form or extend a link
+// or an address: put links in the template text, apart from any placeholder.
+// The default is used when the value is missing or empty; without one, a
+// missing value refuses the message.
+export interface MessageTemplate {
+  readonly subject?: string;
+  readonly body: string;
+}
+export interface TemplateMessage {
+  readonly contactId: string;
+  readonly channel: "email" | "sms";
+  readonly template: MessageTemplate;
+  // At most 20, keys a letter then letters, digits or _ (at most 40).
+  readonly values?: Readonly<Record<string, string>>;
+  readonly messageClass?: string;
+}
+
 export interface NotifyTeam {
   team(message: TeamMessage): Promise<void>;
 }
 export interface NotifyContact {
   // Gated: queued for approval, sent by the kernel after sign-off.
-  contact(message: ContactMessage): Promise<ApprovalTicket>;
+  // A TemplateMessage needs contract 0.4.
+  contact(message: ContactMessage | TemplateMessage): Promise<ApprovalTicket>;
 }
 
 // ---------------------------------------------------------------------------
