@@ -10,6 +10,8 @@ import { readPluginBundle } from "./plugin-bundle.ts";
 import { unsupportedKeywords, validateSchema } from "../contract/v0/jsonschema.ts";
 import {
   bindingsFor,
+  credentialPlaceholder,
+  credentialWire,
   cronProblem,
   effectiveScopes,
   pagePathProblem,
@@ -752,6 +754,61 @@ describe("upgrades", () => {
     assert.deepEqual(report.removedForms, []);
   });
   test("version decreased", () => expectUpgrade(mutate((p) => (p.manifest.version = "1.1.0-beta.1")), "upgrade.version-not-greater"));
+});
+
+// Contract 0.3: a credential's header and scheme (issue #14).
+describe("contract 0.3: credential header and scheme", () => {
+  const withCred = (extra: Record<string, unknown>, version = "0.3", manifestVersion?: string) =>
+    mutate((p) => {
+      p.manifest.contractVersion = p.ui.contractVersion = version;
+      if (manifestVersion) p.manifest.version = manifestVersion;
+      p.manifest.scopes.push("http.read");
+      p.manifest.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "key", description: "API key", hosts: ["api.example.com"], ...extra }] };
+    });
+
+  test("allowed: a custom header, another scheme or none; defaults stay Authorization: Bearer", () => {
+    for (const extra of [{ header: "X-Api-Key" }, { scheme: "Basic" }, { header: "authorization", scheme: "" }, { header: "X-Auth", scheme: "Token" }, {}]) {
+      assert.deepEqual(validateBundle(withCred(extra)).errors, [], JSON.stringify(extra));
+    }
+    assert.deepEqual(credentialWire({}), { header: "authorization", scheme: "Bearer" });
+    assert.deepEqual(credentialWire({ header: "X-Api-Key" }), { header: "x-api-key", scheme: "" });
+    assert.deepEqual(credentialWire({ scheme: "Basic" }), { header: "authorization", scheme: "Basic" });
+    assert.equal(credentialPlaceholder({ name: "key" }), "Bearer <credential key>");
+    assert.equal(credentialPlaceholder({ name: "key", header: "X-Api-Key" }), "<credential key>");
+  });
+
+  test("refused: header or scheme in a 0.2 bundle", () => {
+    expectOnly(withCred({ header: "X-Api-Key" }, "0.2"), "manifest.contract-feature", { path: "/http/credentials/0/header" });
+    expectOnly(withCred({ scheme: "Basic" }, "0.2"), "manifest.contract-feature", { path: "/http/credentials/0/scheme" });
+  });
+
+  test("refused: headers that frame, route or log the request, in any case", () => {
+    for (const header of ["Host", "COOKIE", "content-length", "Transfer-Encoding", "Connection", "Proxy-Authorization", "proxy-anything", "Sec-Fetch-Site", "CF-Connecting-IP", "Content-Type", "X-Forwarded-For", "x-test-original-host"]) {
+      expectOnly(withCred({ header }), "manifest.credential-header", { path: "/http/credentials/0/header" });
+    }
+  });
+
+  test("refused: a header name or scheme that is not an HTTP token", () => {
+    for (const header of ["X Api", "X-Api:", "", "X\nY", "x".repeat(65)]) expectOnly(withCred({ header }), "schema.pattern", { path: "/http/credentials/0/header" });
+    for (const scheme of ["Bearer x", "<b>", "a\r\n", "Bas\u0000ic"]) expectOnly(withCred({ scheme }), "schema.pattern", { path: "/http/credentials/0/scheme" });
+  });
+
+  test("an upgrade that changes a credential's header or scheme needs consent; writing out the defaults does not", () => {
+    const installed = withCred({});
+    for (const extra of [{ header: "X-Api-Key" }, { scheme: "Basic" }, { scheme: "" }]) {
+      const r = validateUpgrade(installed, withCred(extra, "0.3", "1.2.0"));
+      assert.deepEqual(r.errors, [], JSON.stringify(extra));
+      assert.deepEqual(r.changedCredentials, ["key"], JSON.stringify(extra));
+      assert.equal(r.needsConsent, true);
+    }
+    const back = validateUpgrade(withCred({ header: "X-Api-Key" }), withCred({}, "0.3", "1.2.0"));
+    assert.deepEqual(back.changedCredentials, ["key"], "moving the key back to Authorization is a change too");
+    for (const extra of [{ header: "Authorization", scheme: "Bearer" }, { header: "AUTHORIZATION" }]) {
+      const same = validateUpgrade(installed, withCred(extra, "0.3", "1.2.0"));
+      assert.deepEqual(same.changedCredentials, [], JSON.stringify(extra));
+      assert.equal(same.needsConsent, false);
+    }
+  });
 });
 
 describe("contract files stay consistent", () => {

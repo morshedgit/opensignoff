@@ -14,7 +14,7 @@
 // cookie is also SameSite=Strict. The shell sends no CSRF token, so the
 // kernel does not require one.
 import { Hono, type Context } from "hono";
-import type { Bundle } from "../../contract/v0/validate.ts";
+import { credentialPlaceholder, credentialWire, type Bundle } from "../../contract/v0/validate.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import * as crm from "./crm.ts";
 import { plugins, type KernelEnv } from "./env.ts";
@@ -265,10 +265,11 @@ route("GET", "/plugins/:name/log", OWNER, async (c) => {
 // secret goes in and never comes back out of the API.
 // ---------------------------------------------------------------------------
 
-async function declaredCredentials(c: C, name: string): Promise<{ name: string; description: string; hosts: string[] }[] | null> {
+type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string };
+async function declaredCredentials(c: C, name: string): Promise<DeclaredCredential[] | null> {
   const inst = await installedBundle(c, name);
   if (!inst) return null;
-  const manifest = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { http?: { credentials?: { name: string; description: string; hosts: string[] }[] } };
+  const manifest = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { http?: { credentials?: DeclaredCredential[] } };
   return manifest.http?.credentials ?? [];
 }
 
@@ -282,6 +283,8 @@ route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
       name: d.name,
       description: d.description,
       hosts: d.hosts,
+      // How the gateway sends the key (issue #14), with a placeholder for it.
+      sentAs: `${credentialWire(d).header}: ${credentialPlaceholder(d)}`,
       connected: connected.has(d.name),
       ...(connected.has(d.name) ? { updatedAt: connected.get(d.name)!.updatedAt, updatedBy: connected.get(d.name)!.updatedBy } : {}),
     })),

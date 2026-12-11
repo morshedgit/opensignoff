@@ -42,7 +42,7 @@ export default {
 
 export type BundleOpts = {
   name: string;
-  // Default "0.1"; a bundle that uses a 0.2 scope or field must say "0.2".
+  // Default "0.1"; a bundle that uses a 0.2 or 0.3 scope or field must say so.
   contractVersion?: "0.1" | "0.2" | "0.3";
   version?: string;
   scopes?: string[];
