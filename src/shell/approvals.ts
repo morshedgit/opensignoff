@@ -421,6 +421,8 @@ export function headline(a: ShellApproval): string {
       return `Uninstall ${who} version ${reveal(String(p.fromVersion), { newlines: false })}${p.deleteData === true ? " and delete its data" : ""}`;
     case "automation":
       return `Turn on automation ${reveal(String(p.automation), { newlines: false })} of ${who}`;
+    case "campaign":
+      return `${p.channel === "sms" ? "Text message" : "Email"} campaign to ${Number(p.audience?.recipients ?? 0).toLocaleString("en-US")} contacts`;
     case "plugin_upgrade":
       if (isObj(p.rollback)) {
         return `Roll back ${who}: restore the code of version ${reveal(String(p.rollback.restoredVersion), { newlines: false })} as version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })} (installed now: ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })})`;
@@ -525,6 +527,8 @@ export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): 
     }
     case "automation":
       return automationProblems(p);
+    case "campaign":
+      return campaignProblems(p);
     case "page_publish": {
       const shape = pageShapeProblems(p as unknown as Record<string, unknown>);
       return shape.length ? shape : opts.approvePageWithHiddenCharacters === undefined ? pageApproveProblems(p) : pageApproveProblems(p, opts.approvePageWithHiddenCharacters);
@@ -637,11 +641,144 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       return uninstallView(p);
     case "automation":
       return automationView(p);
+    case "campaign":
+      return campaignView(p);
     case "plugin_upgrade":
       return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, isAffectedPages(p.affectedPages) ? p.affectedPages : []);
     default:
       return errorBox("Unknown approval type. It cannot be shown.", [reveal(String((p as { kind?: unknown })?.kind))]);
   }
+}
+
+// Issue #160: a campaign, one message to a frozen list. Approve only when
+// every part is there, the list is within the Owner's limit, and each sample
+// is exactly the template rendered from its values.
+function campaignProblems(p: Record<string, unknown>): string[] {
+  const t = p.template;
+  const a = p.audience;
+  const l = p.limits;
+  const seg = p.segment;
+  if (!isStr(p.campaignId) || !isStr(p.name) || (p.channel !== "email" && p.channel !== "sms") || !isObj(t) || !isStr(t.body) || !optStr(t.subject) || !isObj(seg) || !Array.isArray(seg.description)) {
+    return ["The campaign is incomplete: it needs its name, channel, message and segment."];
+  }
+  if (!isObj(a) || typeof a.recipients !== "number" || !isObj(a.excluded) || !isObj(l) || typeof l.days !== "number" || !isStr(p.recipientsDigest) || !Array.isArray(p.samples) || !isObj(p.openTracking)) {
+    return ["The campaign's recipients or limits are missing."];
+  }
+  const out: string[] = [];
+  if (a.recipients === 0) out.push("Nobody is left on this campaign's list.");
+  if (isStr(l.refusal)) out.push(l.refusal);
+  if (p.openTracking.on === true && p.channel !== "email") out.push("Open tracking is for email only.");
+  if (p.channel === "email" && (!isObj(p.footer) || !isStr(p.footer.text) || p.footer.text === "")) out.push("The footer every email carries is missing.");
+  for (const s of p.samples as unknown[]) {
+    if (!isObj(s) || !isStr(s.address) || !strOrNull(s.name) || !isObj(s.message) || !Array.isArray(s.vars)) {
+      out.push("A sample message could not be written.");
+      break;
+    }
+    const again = renderFromVars({ body: t.body, ...(t.subject !== undefined ? { subject: t.subject } : {}) }, s.vars as TemplateVar[]);
+    if (!again || again.body !== s.message.body || again.subject !== s.message.subject) {
+      out.push("A sample message does not match the campaign's message and values, so it cannot be approved.");
+      break;
+    }
+  }
+  return out;
+}
+
+const EXCLUDED: [string, string][] = [
+  ["noAddress", "no address for this channel"],
+  ["suppressed", "on the suppression list (a bounce, a spam report or a STOP reply)"],
+  ["doNotContact", "on the do-not-contact list"],
+];
+const NO_CONSENT: [string, string][] = [
+  ["none", "no consent recorded"],
+  ["withdrawn", "withdrew consent"],
+  ["pending", "signed up but did not confirm yet"],
+  ["expired", "implied consent expired"],
+];
+
+function campaignView(p: Extract<ApprovalPayload, { kind: "campaign" }>): VNode {
+  const n = (x: unknown) => Number(x ?? 0).toLocaleString("en-US");
+  const a = p.audience;
+  const ex = a.excluded;
+  const left = [
+    ...EXCLUDED.map(([k, label]) => [label, Number((ex as unknown as Record<string, number>)[k] ?? 0)] as const),
+    ...NO_CONSENT.map(([k, label]) => [label, Number((ex.noConsent as unknown as Record<string, number>)?.[k] ?? 0)] as const),
+    ["the message could not be written for them (for example no name and no default)", Number(a.templateRefused ?? 0)] as const,
+    ["deleted on request since the list was made", Number(a.removed ?? 0)] as const,
+  ].filter(([, x]) => x > 0);
+  const samples = Array.isArray(p.samples) ? p.samples : [];
+  return h(
+    "div",
+    { class: "payload", id: "campaign-card" },
+    h(
+      "p",
+      {},
+      `If you approve, opensignoff sends the message below to each of the ${n(a.recipients)} contacts on this list, one at a time, and to nobody else. Just before each send it checks again that the contact still has the same address, still consents and is not on the suppression or do-not-contact list; anyone who no longer qualifies is skipped. Each contact gets it at most once.`,
+    ),
+    h(
+      "dl",
+      { class: "meta" },
+      h("dt", {}, "Campaign"),
+      h("dd", {}, byAuthor("requester", "the campaign's name", reveal(String(p.name), { newlines: false }))),
+      h("dt", {}, "Channel"),
+      h("dd", {}, p.channel === "sms" ? "Text message (SMS)" : "Email", p.channelConnected ? "" : h("span", { class: "notice error" }, ` No ${p.channel === "sms" ? "text message" : "email"} channel is connected, so nothing would be sent.`)),
+      h("dt", {}, "Purpose"),
+      h("dd", {}, "Marketing. Every recipient needs consent, checked again just before their message is sent."),
+      h("dt", {}, "Who"),
+      h("dd", { id: "campaign-rule" }, "Segment ", reveal(String(p.segment.name), { newlines: false }), ": ", h("ul", {}, p.segment.description.map((d) => h("li", {}, reveal(String(d)))))),
+      h("dt", {}, "Recipients"),
+      h(
+        "dd",
+        { id: "campaign-count" },
+        `${n(a.recipients)} contacts, frozen on ${String(a.evaluatedAt).slice(0, 16).replace("T", " ")} (UTC). ${n(a.matched)} matched the segment's rule; nobody is added later, even if they match it then.`,
+        left.length ? h("ul", { id: "campaign-excluded" }, left.map(([label, x]) => h("li", {}, `${n(x)} left out: ${label}`))) : null,
+      ),
+      h("dt", {}, "Limits"),
+      h(
+        "dd",
+        { id: "campaign-limits" },
+        `At most ${n(p.limits.campaignRecipients)} recipients per campaign (Settings, Sending): ${p.limits.refusal ? "this campaign is over it." : "within it."} With at most ${n(p.limits.dailyMessages)} messages a day, it goes out over ${p.limits.days === 1 ? "one day" : `about ${n(p.limits.days)} days`} (UTC), less if other messages are sent the same days.`,
+      ),
+      h("dt", {}, "Open tracking"),
+      h(
+        "dd",
+        { id: "campaign-tracking" },
+        p.openTracking.on
+          ? "On: asked for. opensignoff sends plain-text email, so no tracking pixel is added yet and opens are not counted. Links are never rewritten; put UTM tags in the message's own links."
+          : "Off. Links are never rewritten; put UTM tags in the message's own links.",
+      ),
+    ),
+    byAuthor(
+      "requester",
+      "the message as written",
+      p.template.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(p.template.subject))) : null,
+      pre(String(p.template.body)),
+    ),
+    p.channel === "email" && isObj(p.footer)
+      ? h(
+          "div",
+          { class: "footer-preview" },
+          h("p", {}, "opensignoff adds this footer below every message, with a link made for each person:"),
+          pre(String(p.footer.text)),
+          isStr(p.footer.fallbackSubject) ? h("p", {}, h("strong", {}, "No subject was written, so the subject will be: "), reveal(String(p.footer.fallbackSubject))) : null,
+          h("p", { class: "muted" }, "If your business name or address in Settings changes before the campaign finishes, the rest is not sent."),
+        )
+      : null,
+    h(
+      "div",
+      { id: "campaign-samples" },
+      h("h4", {}, `The message as the first ${samples.length === 1 ? "recipient" : `${samples.length} recipients`} will get it`),
+      samples.map((s) =>
+        h(
+          "article",
+          { class: "card" },
+          h("p", {}, h("strong", {}, "To: "), s.name === null ? "(no name)" : reveal(s.name, { newlines: false }), ", ", reveal(String(s.address), { newlines: false })),
+          s.message?.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(s.message.subject))) : null,
+          s.message ? pre(String(s.message.body)) : h("p", { class: "notice error" }, "The message could not be written for this contact."),
+        ),
+      ),
+    ),
+    h("p", {}, h("a", { href: `#/campaigns/${encodeURIComponent(String(p.campaignId))}`, id: "campaign-recipients-link" }, `See all ${n(a.recipients)} recipients`), h("span", { class: "muted" }, ` (the list's fingerprint: ${String(p.recipientsDigest).slice(0, 12)})`)),
+  );
 }
 
 // Issue #166: what approving an uninstall does, from kernel facts. The

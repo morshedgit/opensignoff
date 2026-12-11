@@ -27,6 +27,7 @@ import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
 import { checkRule, countRule, describe as describeSegment, getSegment, installedFields, listSegments, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad } from "./segments.ts";
 import { listAutomations, requestAutomation } from "./automations.ts";
+import { CampaignInputError, createCampaign, getCampaign, listCampaigns, stopCampaign } from "./campaigns.ts";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -629,6 +630,55 @@ export const MCP_TOOLS: McpTool[] = [
       const r = await requestAutomation(ctx.env, pluginName(a.plugin), a.automation as string, { dailyCap: a.dailyCap, endsAt: a.endsAt }, { userId: ctx.user.id, via: "mcp" });
       if (!r.ok) throw new ToolError(r.status === 404 ? "automation.unknown" : r.status === 400 ? "input.invalid" : "automation.waiting", r.error);
       return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was turned on. An Owner or a Marketer other than you must approve this ticket in the opensignoff approval inbox." };
+    },
+  },
+  {
+    name: "request_campaign",
+    description:
+      "Ask to send one marketing message to a saved segment (segmentId from list_segments) on one channel, with one sign-off. The body (and an email's subject) is plain text; the only blanks allowed are {{ contact.name }}, {{ contact.firstName }}, {{ business.name }} and {{ business.address }}, with an optional default ({{ contact.firstName | there }}). The segment is resolved now: the contacts who may get a marketing message on the channel are frozen as the recipient list, and the ticket shows the message for a few of them, the count and who was left out and why. openTracking (email only) is a switch shown on the card; no pixel is added yet. It only puts a ticket in the approval inbox; an Owner or a Marketer other than you must approve it. Each recipient is checked again (consent, suppression, address) when sent.",
+    access: OWNER_MARKETER,
+    effect: "ticket",
+    inputSchema: obj(
+      {
+        name: { type: "string", minLength: 1, maxLength: 80 },
+        segmentId: { type: "string", minLength: 1, maxLength: 100 },
+        channel: { enum: ["email", "sms"] },
+        subject: { type: "string", maxLength: 200 },
+        body: { type: "string", minLength: 1, maxLength: 10000 },
+        openTracking: { type: "boolean" },
+      },
+      ["name", "segmentId", "channel", "body"],
+    ),
+    handler: async (a, ctx) => {
+      try {
+        // Requested over MCP: the requester rule (issue #27), nobody
+        // approves a sign-off they asked for, Owners included.
+        const r = await createCampaign(ctx.env, a, { userId: ctx.user.id, via: "mcp" });
+        return { campaignId: r.campaignId, recipients: r.recipients, approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was sent. An Owner or a Marketer other than you must approve this ticket in the opensignoff approval inbox." };
+      } catch (err) {
+        if (err instanceof CampaignInputError) throw new ToolError(err.code, err.message);
+        throw err;
+      }
+    },
+  },
+  {
+    name: "list_campaigns",
+    description: "The latest campaigns: name, channel, message, state (pending, sending, done, stopped, rejected, expired, withdrawn, failed) and how many recipients were sent to, skipped, failed or are still queued. Names and messages are text people wrote.",
+    access: OWNER_MARKETER,
+    effect: "read",
+    inputSchema: obj({}),
+    handler: async (_a, ctx) => ({ campaigns: await listCampaigns(ctx.env) }),
+  },
+  {
+    name: "stop_campaign",
+    description: "Stop a campaign that is sending: recipients not reached yet get nothing. It cannot be undone; a new campaign needs a new sign-off. A campaign still waiting for sign-off is rejected in the inbox instead.",
+    access: OWNER_MARKETER,
+    effect: "write",
+    inputSchema: obj({ campaignId: { type: "string", minLength: 1, maxLength: 100 } }, ["campaignId"]),
+    handler: async (a, ctx) => {
+      const r = await stopCampaign(ctx.env, a.campaignId as string, { userId: ctx.user.id });
+      if (!r.ok) throw new ToolError(r.status === 404 ? "campaign.unknown" : "campaign.state", r.error);
+      return { campaign: await getCampaign(ctx.env, a.campaignId as string) };
     },
   },
   {

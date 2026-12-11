@@ -22,6 +22,7 @@ import { recordByUser } from "./consent.ts";
 import { addSuppression } from "./suppression.ts";
 import { contactFieldValues } from "./contact-fields.ts";
 import { memberIds, SegmentInputError } from "./segments.ts";
+import { sendCampaigns } from "./campaigns.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -283,6 +284,47 @@ app.post("/approvals/:id/backdate", async (c) => {
 app.post("/approvals/:id/end-expired-deferred", async (c) => {
   const a = await approvalQueue(c.env).get(c.req.param("id"));
   return a ? c.json({ ended: await endExpiredDeferred(c.env, a) }) : c.json({ error: "no such approval" }, 404);
+});
+
+// Issue #160: many contacts at once, each with a tag, an email address
+// (`<prefix>-<n>@example.com`) and active express consent to marketing email
+// recorded by `recordedBy`, in one batch, for the campaign tests.
+app.post("/contacts/seed", async (c) => {
+  const { prefix, count, tag, recordedBy = null } = await c.req.json<{ prefix: string; count: number; tag: string; recordedBy?: string | null }>();
+  const db = await database(c.env);
+  const now = new Date().toISOString();
+  const rows = Array.from({ length: count }, (_, i) => ({ id: `${prefix}-${String(i).padStart(5, "0")}`, email: `${prefix}-${i}@example.com`, name: `Guest ${i}` }));
+  const ids: string[] = [];
+  for (let i = 0; i < rows.length; i += 400) {
+    const part = JSON.stringify(rows.slice(i, i + 400));
+    await db.batch([
+      db.prepare("INSERT INTO contacts (id, name, email, tags, created_by, created_at, updated_at) SELECT json_extract(value, '$.id'), json_extract(value, '$.name'), json_extract(value, '$.email'), json_array(?), 'test', ?, ? FROM json_each(?)").bind(tag, now, now, part),
+      db.prepare("INSERT INTO contact_tags (contact_id, tag) SELECT json_extract(value, '$.id'), ? FROM json_each(?)").bind(tag, part),
+      db
+        .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) SELECT json_extract(value, '$.id') || '-consent', json_extract(value, '$.id'), 'marketing', 'email', 'express', 'active', 'recorded by a workspace user', 'core', ?, ?, ? FROM json_each(?)")
+        .bind(recordedBy, now, now, part),
+    ]);
+  }
+  for (const r of rows) ids.push(r.id);
+  return c.json({ ids });
+});
+
+// Issue #160: one cron run of campaign sending, with a smaller batch, and a
+// recipient's claim moved into the past as if its run had stopped.
+app.post("/campaigns/run", async (c) => {
+  const { perRun } = await c.req.json<{ perRun?: number }>().catch(() => ({ perRun: undefined }));
+  return c.json(await sendCampaigns(c.env, perRun !== undefined ? { perRun } : {}));
+});
+app.post("/campaigns/:id/stale", async (c) => {
+  const { contactId } = await c.req.json<{ contactId: string }>();
+  const db = await database(c.env);
+  const r = await db.prepare("UPDATE campaign_recipients SET status = 'sending', lease = ? WHERE campaign_id = ? AND contact_id = ?").bind(new Date(Date.now() - 20 * 60_000).toISOString(), c.req.param("id"), contactId).run();
+  return c.json({ changed: r.meta.changes });
+});
+app.post("/campaigns/:id/due", async (c) => {
+  const db = await database(c.env);
+  const r = await db.prepare("UPDATE campaigns SET waiting_until = ? WHERE id = ? AND waiting_until IS NOT NULL").bind(new Date(Date.now() - 1000).toISOString(), c.req.param("id")).run();
+  return c.json({ changed: r.meta.changes });
 });
 
 // Makes the test outbound channel fail (or work again).

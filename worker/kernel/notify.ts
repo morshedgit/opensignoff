@@ -77,7 +77,7 @@ export function footerFor(business: { name: string; address: string } | null, ma
   };
 }
 
-async function businessForTemplate(env: KernelEnv): Promise<{ name: string; address: string } | null> {
+export async function businessForTemplate(env: KernelEnv): Promise<{ name: string; address: string } | null> {
   const db = await database(env);
   return db.prepare("SELECT name, address FROM business_identity WHERE id = 1").first<{ name: string; address: string }>();
 }
@@ -182,7 +182,9 @@ export const BUSINESS_CHANGED_REASON = "The business name or address in Settings
 // message marketing again, so it needs consent.
 // `opts.automation` (issue #167): sent under that automation's approval
 // (`approvalId` is the sign-off that turned it on), said so on the timeline.
-export async function deliverContactMessage(env: KernelEnv, plugin: string, approvalId: string, stored: StoredContactMessage, manifest: Pick<Manifest, "transactionalMessages"> | null, opts: { automation?: string } = {}) {
+// `opts.campaign` (issue #160): one recipient of that campaign, approved as
+// a whole in `approvalId`.
+export async function deliverContactMessage(env: KernelEnv, plugin: string, approvalId: string, stored: StoredContactMessage, manifest: Pick<Manifest, "transactionalMessages"> | null, opts: { automation?: string; campaign?: string } = {}) {
   const { message, recipient } = stored;
   const contact = await crm.getContact(env, recipient.contactId);
   if (!contact) throw new Error("the contact no longer exists; nothing was sent");
@@ -237,8 +239,12 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   }
   await crm.appendHistory(env, "core", recipient.contactId, {
     kind: "message.sent",
-    summary: opts.automation ? `Sent via ${ch.name} to ${to} by automation ${opts.automation} of plugin ${plugin}, approved in ${approvalId}` : `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,
-    data: { channel: ch.name, plugin, approvalId, providerRef: sent.providerRef, ...(opts.automation ? { automation: opts.automation } : {}) },
+    summary: opts.automation
+      ? `Sent via ${ch.name} to ${to} by automation ${opts.automation} of plugin ${plugin}, approved in ${approvalId}`
+      : opts.campaign
+        ? `Sent via ${ch.name} to ${to} in campaign ${opts.campaign}, approved in ${approvalId}`
+        : `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,
+    data: { channel: ch.name, plugin, approvalId, providerRef: sent.providerRef, ...(opts.automation ? { automation: opts.automation } : {}), ...(opts.campaign ? { campaign: opts.campaign } : {}) },
   });
   return { ok: true, channel: ch.name, providerRef: sent.providerRef };
 }

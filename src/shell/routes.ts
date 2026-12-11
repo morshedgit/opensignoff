@@ -14,6 +14,8 @@
 //   #/settings/business         business name and address (Owner sets it)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
 //   #/automations/<name>        a plugin's automations (Owner, Marketer; #167)
+//   #/campaigns                 campaigns: make one, follow, stop (Owner, Marketer; #160)
+//   #/campaigns/<id>            one campaign and its frozen recipients (#160)
 //   #/sign-in                   sign in
 //   #/setup                     create the first Owner with the setup token
 //   #/invite                    an invited user sets a password
@@ -33,6 +35,7 @@ import { PluginsHome } from "./plugins-home.ts";
 import { SegmentsView } from "./segments-view.ts";
 import { SendingView } from "./sending-view.ts";
 import { AutomationsView } from "./automations-view.ts";
+import { CampaignsView } from "./campaigns-view.ts";
 import { h, type VNode } from "./vdom.ts";
 
 export type Route =
@@ -47,12 +50,15 @@ export type Route =
   | { kind: "business" }
   | { kind: "sending" }
   | { kind: "automations"; plugin: string }
+  | { kind: "campaigns" }
+  | { kind: "campaign"; id: string }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["team", "tokens", "pages", "contacts", "segments", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["team", "tokens", "pages", "contacts", "segments", "campaigns", "sign-in", "setup", "invite"] as const;
+const CAMPAIGN_ID = /^[0-9a-f-]{36}$/;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -70,6 +76,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
   if (parts[0] === "automations" && NAME.test(parts[1] ?? "") && parts.length === 2) return { kind: "automations", plugin: parts[1] };
+  if (parts[0] === "campaigns" && CAMPAIGN_ID.test(parts[1] ?? "") && parts.length === 2) return { kind: "campaign", id: parts[1] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
@@ -103,6 +110,7 @@ export class Shell {
   #sending: SendingView;
   #segments: SegmentsView;
   #automations: AutomationsView;
+  #campaigns: CampaignsView;
   #home: PluginsHome;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
@@ -118,6 +126,7 @@ export class Shell {
     this.#sending = new SendingView({ client, onChange: rerender, format });
     this.#segments = new SegmentsView({ client, onChange: rerender, format });
     this.#automations = new AutomationsView({ client, onChange: rerender, format });
+    this.#campaigns = new CampaignsView({ client, onChange: rerender, format });
     this.#home = new PluginsHome({ client, onChange: rerender, format });
     this.#account = new AccountViews({
       client,
@@ -148,6 +157,7 @@ export class Shell {
     this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#segments = new SegmentsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#automations = new AutomationsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#campaigns = new CampaignsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#home = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#account.reset();
   }
@@ -159,6 +169,7 @@ export class Shell {
     this.#sending.leave(route.kind);
     this.#segments.leave(route.kind);
     this.#automations.leave(route.kind);
+    this.#campaigns.leave(route.kind);
     this.#home.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
@@ -209,6 +220,10 @@ export class Shell {
         return this.#segments.render(me);
       case "automations":
         return this.#automations.render(me, route.plugin);
+      case "campaigns":
+        return this.#campaigns.render(me);
+      case "campaign":
+        return this.#campaigns.renderOne(me, route.id);
       case "home":
         return this.#home.render(me);
       case "plugin":
