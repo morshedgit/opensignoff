@@ -1431,7 +1431,7 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     ]);
     await byId(view, "count-draft").on.click!();
     view = await shell.render(parseHash("#/segments"));
-    assert.match(textContent(byId(view, "segment-draft-count")), /2 contacts in this segment now\..*2 of 3 matching contacts can get marketing email now; left out: 1 without consent\..*Ada Example/s);
+    assert.match(textContent(byId(view, "segment-draft-count")), /2 contacts in this segment now\..*2 of 3 matching contacts can get marketing email now; left out: 1 without consent\..*Example Client/s);
     await byId(view, "form-segment-save").on.submit!({ name: "" });
     view = await shell.render(parseHash("#/segments"));
     assert.match(textContent(view), /Give the segment a name\./);

@@ -186,7 +186,18 @@ describe("tag = salon AND last visit over 30 days ago AND email consent", () => 
     assert.equal(members.body.next, null);
     const list = await A.get("/segments", staff);
     assert.ok(list.body.segments.some((s: { id: string }) => s.id === seg.id));
-    assert.ok(list.body.fields.some((f: { key: string }) => f.key === `${p}.tier`));
+    // The shapes the shell reads (src/shell/client.ts SegmentFieldInfo, SegmentInfo).
+    const tier = list.body.fields.find((f: { key: string }) => f.key === `${p}.tier`);
+    assert.deepEqual(tier, {
+      key: `${p}.tier`,
+      plugin: p,
+      displayName: { kind: "untrusted_text", text: tier.displayName.text, source: "plugin" },
+      title: { kind: "untrusted_text", text: "Membership", source: "plugin" },
+      type: "choice",
+      options: ["silver", "gold"].map((text) => ({ kind: "untrusted_text", text, source: "plugin" })),
+    });
+    const listed = list.body.segments.find((s: { id: string }) => s.id === seg.id);
+    assert.deepEqual(listed.description[0], { kind: "untrusted_text", text: `has the tag "${tag}"`, source: "form" });
 
     const { client, tool } = await mcp(staff);
     try {

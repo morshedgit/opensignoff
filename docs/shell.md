@@ -152,6 +152,10 @@ Any non-2xx answer has the body
 
 The shell calls these kernel routes as documented in docs/kernel.md section 2: `GET /api/me`, `POST /api/login`, `POST /api/logout`, `POST /api/setup`, `POST /api/invites/accept`, `GET /api/users`, `POST /api/users`, `POST /api/users/:id/invite`, `POST /api/users/:id/disable` (issue #21), `POST /api/users/:id/enable` (issue #36), `GET /api/mcp/tokens`, `POST /api/mcp/tokens` and `POST /api/mcp/tokens/:id/revoke`. Every POST sends a JSON object, `{}` when there is nothing to send, because the kernel's CSRF rule requires `application/json`.
 
+### Segments (issue #158)
+
+`GET /api/segments` answers `{ segments, fields }`; `POST /api/segments/count` with `{ segmentId }` or `{ rule, channel? }` answers `{ count, audience, evaluatedAt, description, sample }`; `POST /api/segments` with `{ id?, name, rule }` answers `{ segment }` (Owner or Marketer); `POST /api/segments/:id/delete` (Owner or Marketer). Errors `400 segment.invalid` (one issue per problem), `422 segment.too-broad`, `404 segment.unknown`. Shapes and rules: docs/kernel.md section 23.
+
 ### `GET /api/plugins`
 
 ```json

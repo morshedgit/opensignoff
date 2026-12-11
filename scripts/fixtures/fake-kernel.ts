@@ -400,7 +400,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if ("problems" in c) return error(400, "segment.invalid", c.problems.join(" "));
       const consent = c.rule.all.find((x) => x.type === "consent");
       const audience = consent ? { channel: consent.channel, matched: 3, sendable: 2, excluded: { noAddress: 0, suppressed: 0, doNotContact: 0, noConsent: { none: 1, withdrawn: 0, pending: 0, expired: 0 } } } : null;
-      return json(200, { count: consent ? 2 : 3, audience, evaluatedAt: iso(), description: describeRule(c.rule).map((t) => wrap(t)), sample: [{ id: "c-1", name: wrap("Ada Example", "plugin") }] } as never);
+      return json(200, { count: consent ? 2 : 3, audience, evaluatedAt: iso(), description: describeRule(c.rule), sample: [{ id: "c-1", name: wrap("Example Client", "plugin") }] } as never);
     }
     const del = request.method === "POST" ? /^\/api\/segments\/([^/]+)\/delete$/.exec(path) : null;
     if (del) {
