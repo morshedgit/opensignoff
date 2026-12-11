@@ -22,6 +22,7 @@ export { shellLookups } from "./approval-view.ts";
 import { deliverContactMessage, notifyUsers, type StoredContactMessage } from "./notify.ts";
 import { affectedPages, pagePayload, publishFromTicket, PUBLISH_SCOPE, type PreparedPage } from "./pages.ts";
 import { database } from "./schema.ts";
+import { deferredText, SendDeferred } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
 
 // Who or what created a ticket: a gated scope ("notify.contact",
@@ -61,6 +62,9 @@ export type Approval = {
   comment?: { kind: "untrusted_text"; text: string; source: "approver_comment" };
   // Set after an approved ticket was performed.
   result?: { kind: "untrusted_data"; value: unknown; source: "http" | "plugin" };
+  // An approved send over the daily sending limit (issue #164): not
+  // performed yet, it waits until this time and the cron sends it then.
+  deferredUntil?: string;
 };
 
 type Row = {
@@ -79,6 +83,8 @@ type Row = {
   decided_by: string | null;
   comment: string | null;
   result: string | null;
+  deferred_until: string | null;
+  deferred_lease: string | null;
 };
 
 // Contract ApprovalRequest: "Omitted: 30 days".
@@ -108,6 +114,7 @@ const fromRow = (r: Row): Approval => ({
   ...(r.decided_by ? { decidedBy: { userId: r.decided_by } } : {}),
   ...(r.comment !== null ? { comment: { kind: "untrusted_text" as const, text: r.comment, source: "approver_comment" as const } } : {}),
   ...(r.result !== null ? { result: JSON.parse(r.result) } : {}),
+  ...(r.deferred_until && r.result === null ? { deferredUntil: r.deferred_until } : {}),
 });
 
 // What a plugin sees through APPROVALS.get / list and approvalDecided
@@ -145,6 +152,10 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
     // Issue #52: who ran the plugin action that queued a gated send.
     if (!cols.has("run_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN run_by TEXT");
+    // Issue #164: an approved send waiting for the next day's sending limit,
+    // and the cron's claim on it while it sends.
+    if (!cols.has("deferred_until")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_until TEXT");
+    if (!cols.has("deferred_lease")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_lease TEXT");
     this.backfillRequesters();
   }
 
@@ -167,11 +178,13 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // the plugin). If the Workflow cannot start, the ticket is removed again:
   // a ticket that can never expire or be announced is not created.
   // `maxPending`: refuse (PENDING_LIMIT_ERROR) when this plugin already has
-  // that many pending tickets of this scope. Checked and inserted with no
+  // that many pending tickets of this scope, or of `pendingScopes` together
+  // when given (the send cap, issue #164). Checked and inserted with no
   // await in between, so two calls cannot both take the last place.
-  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; runBy?: string | null; expiresInMs?: number; maxPending?: number }): Promise<ApprovalTicket> {
+  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; runBy?: string | null; expiresInMs?: number; maxPending?: number; pendingScopes?: readonly string[] }): Promise<ApprovalTicket> {
     if (input.maxPending !== undefined) {
-      const { n } = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE plugin = ? AND scope = ? AND state = 'pending'", input.plugin, input.scope).one();
+      const scopes = input.pendingScopes?.length ? [...input.pendingScopes] : [input.scope];
+      const { n } = this.ctx.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM approvals WHERE plugin = ? AND scope IN (${scopes.map(() => "?").join(", ")}) AND state = 'pending'`, input.plugin, ...scopes).one();
       if (n >= input.maxPending) throw new Error(`${PENDING_LIMIT_ERROR}: ${n}`);
     }
     const id = crypto.randomUUID();
@@ -269,10 +282,36 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   }
 
   setResult(id: string, result: NonNullable<Approval["result"]>): Approval | null {
-    this.ctx.storage.sql.exec("UPDATE approvals SET result = ? WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
+    this.ctx.storage.sql.exec("UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
     return this.get(id);
   }
+
+  // Issue #164: an approved send over the daily limit waits until `until`.
+  defer(id: string, until: string): Approval | null {
+    this.ctx.storage.sql.exec("UPDATE approvals SET deferred_until = ?, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL", until, id);
+    return this.get(id);
+  }
+
+  // The cron's claim on up to `limit` deferred sends that are due, oldest
+  // first. Selected and leased with no await in between, so two cron runs
+  // never both take one. A lease older than DEFERRED_LEASE_MS (a run that
+  // died) can be taken again; a send is then tried twice at worst, never lost.
+  claimDeferred(limit: number): Approval[] {
+    const now = Date.now();
+    const rows = this.ctx.storage.sql
+      .exec<Row>(
+        "SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_until <= ? AND (deferred_lease IS NULL OR deferred_lease <= ?) ORDER BY deferred_until, decided_at, id LIMIT ?",
+        new Date(now).toISOString(),
+        new Date(now - DEFERRED_LEASE_MS).toISOString(),
+        limit,
+      )
+      .toArray();
+    for (const r of rows) this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", new Date(now).toISOString(), r.id);
+    return rows.map(fromRow);
+  }
 }
+
+const DEFERRED_LEASE_MS = 10 * 60_000;
 
 export const isKernelScope = (scope: string) => scope.startsWith("kernel.");
 
@@ -403,6 +442,10 @@ export type ShellApproval = {
   // `reason` is kernel text; `detail` is the error text, capped and wrapped as
   // untrusted. The state stays "approved": the decision happened, the action did not.
   failure?: { reason: string; detail?: { kind: "untrusted_text"; text: string; source: "plugin" } };
+  // Set when the ticket was approved but the send waits for the daily
+  // sending limit (issue #164): when it goes out. Outside the payload, so
+  // the digest does not change.
+  deferredUntil?: string;
 };
 
 const FAILED_REASON = "The approved action did not complete.";
@@ -489,6 +532,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     ...(runner ? { runBy: runner } : {}),
     payload,
     ...(failureOf(a) ? { failure: failureOf(a) } : {}),
+    ...(a.deferredUntil ? { deferredUntil: a.deferredUntil } : {}),
   };
   return { approval, digest: await payloadDigest(payload) };
 }
@@ -656,11 +700,32 @@ export async function decideApproval(
     await signalTicket(env, id);
     return { status: 200, approval };
   }
+  return { status: 200, approval: await performApproved(env, approval, by) };
+}
+
+// Performs an approved ticket and records what happened: the result, a
+// failure's log line and notice, and the signal to its Workflow. A send over
+// the daily sending limit (issue #164) is not performed: the ticket keeps no
+// result, waits with `deferredUntil`, gets a log line saying when it goes,
+// and its Workflow is told only once it has gone (sendDeferredApprovals), so
+// the plugin's approvalDecided sees the real outcome.
+async function performApproved(env: KernelEnv, approval: Approval, by: { userId: string }): Promise<Approval | null> {
+  const queue = approvalQueue(env);
+  const id = approval.approvalId;
   let value: unknown;
   try {
     const perform = PERFORMERS[approval.scope];
     value = perform ? await perform(env, approval) : { ok: false, error: `no performer for ${approval.scope}` };
   } catch (err) {
+    if (err instanceof SendDeferred) {
+      const waiting = await queue.defer(id, err.until);
+      try {
+        await pluginLog(env, approval.plugin, "approval.deferred", `Sign-off ${id} was approved. ${deferredText(err.until, err.limit)}`, { approvalId: id, scope: approval.scope, until: err.until });
+      } catch (logErr) {
+        console.error(`could not log the deferral of approval ${id}: ${errorMessage(logErr)}`);
+      }
+      return waiting;
+    }
     const msg = errorMessage(err);
     value = err instanceof PerformFailure ? { ok: false, error: msg, reason: msg } : { ok: false, error: msg.length > 300 ? `${msg.slice(0, 300)} [cut]` : msg };
   }
@@ -683,5 +748,26 @@ export async function decideApproval(
   const result = { kind: "untrusted_data" as const, value, source: approval.scope === "http.write" ? ("http" as const) : ("plugin" as const) };
   const done = await queue.setResult(id, result);
   await signalTicket(env, id);
-  return { status: 200, approval: done };
+  return done;
+}
+
+// The cron (issue #164): approved sends whose waiting time is up, oldest
+// first, at most DEFERRED_PER_RUN a minute. Each goes through the same
+// performer, so its grant and the contact's consent are checked again now.
+// One still over the limit waits again until the next day, and so does the
+// rest of the batch: the day is full.
+export const DEFERRED_PER_RUN = 50;
+export async function sendDeferredApprovals(env: KernelEnv): Promise<{ sent: number; waiting: number }> {
+  const queue = approvalQueue(env);
+  const due = await queue.claimDeferred(DEFERRED_PER_RUN);
+  let sent = 0;
+  for (const [i, a] of due.entries()) {
+    const after = await performApproved(env, a, a.decidedBy ?? { userId: "unknown" });
+    if (after?.deferredUntil) {
+      for (const rest of due.slice(i + 1)) await queue.defer(rest.approvalId, after.deferredUntil);
+      return { sent, waiting: due.length - i };
+    }
+    sent++;
+  }
+  return { sent, waiting: 0 };
 }

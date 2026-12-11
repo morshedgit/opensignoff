@@ -413,6 +413,38 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #164 (send-limits.ts): the Owner's sending limits, one row
+    // (defaults in send-limits.ts when there is none); every change to them,
+    // so raising a limit is always on record; and the per-UTC-day counters of
+    // messages sent, with the once-a-day notice markers.
+    name: "0014_sending_limits",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS sending_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        campaign_recipients INTEGER NOT NULL,
+        daily_messages INTEGER NOT NULL,
+        pending_per_plugin INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS sending_limit_changes (
+        id TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        by TEXT NOT NULL,
+        setting TEXT NOT NULL,
+        from_value INTEGER NOT NULL,
+        to_value INTEGER NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS sending_limit_changes_at ON sending_limit_changes (at)`,
+      `CREATE TABLE IF NOT EXISTS send_counters (
+        key TEXT NOT NULL,
+        day INTEGER NOT NULL,
+        n INTEGER NOT NULL,
+        PRIMARY KEY (key, day)
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

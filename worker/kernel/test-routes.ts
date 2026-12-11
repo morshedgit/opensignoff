@@ -158,6 +158,13 @@ app.get("/workflow-runs/:plugin/:id", async (c) => c.json(await runStatus(c.env,
 // wait times out, to test the guard on its own.
 app.post("/approvals/:id/expire", async (c) => c.json(await approvalQueue(c.env).expire(c.req.param("id"))));
 
+// Issue #164: makes a waiting approved send due now, as if the next UTC day
+// had come, so the next cron run sends it.
+app.post("/approvals/:id/deferred-due", async (c) => {
+  const a = await approvalQueue(c.env).defer(c.req.param("id"), new Date(Date.now() - 1000).toISOString());
+  return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
+});
+
 // Makes the test outbound channel fail (or work again).
 app.post("/fake-core/channel-fails", async (c) => {
   const { on } = await c.req.json<{ on: boolean }>();

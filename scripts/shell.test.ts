@@ -1216,6 +1216,44 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.match(textContent(byId(mv, "business-identity")), /Example Salon.*1 Example Street/s);
   });
 
+  // Issue #164.
+  test("the sending limits screen saves for an Owner and lists the changes; other roles read the limits only", async () => {
+    const { kernel, shell } = await pageSetup();
+    let view = await shell.render(parseHash("#/settings/sending"));
+    assert.match(textContent(byId(view, "sent-today")), /Messages sent today \(UTC\): 12 of 1,000\./);
+    assert.match(textContent(byId(view, "sending-changes")), /No changes yet; the defaults apply\./);
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "0", pendingPerPlugin: "50", campaignRecipients: "2000" });
+    view = await shell.render(parseHash("#/settings/sending"));
+    assert.match(textContent(view), /Messages per day must be a whole number of at least 1\./);
+    assert.equal(findAll(view, (e) => e.attrs.name === "dailyMessages")[0].attrs.value, "0", "what was typed is kept");
+    assert.equal(kernel.sending.dailyMessages, 1000);
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", campaignRecipients: "2000" });
+    assert.deepEqual(kernel.sending, { campaignRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20 });
+    view = await shell.render(parseHash("#/settings/sending"));
+    assert.match(textContent(view), /Saved\./);
+    const changes = textContent(byId(view, "sending-changes"));
+    assert.match(changes, /Messages per day raised from 1,000 to 1,500 by Owner/);
+    assert.match(changes, /Waiting send requests per plugin lowered from 50 to 20 by Owner/);
+
+    for (const role of ["marketer", "staff"] as const) {
+      const m = await pageSetup(examplePagePayload(), role);
+      const mv = await m.shell.render(parseHash("#/settings/sending"));
+      assert.equal(findAll(mv, (e) => e.tag === "form" && e.attrs.id === "form-sending").length, 0, role);
+      assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Waiting send requests per plugin.*50.*Recipients per campaign.*2,000/s);
+    }
+  });
+
+  test("an approved message waiting for the daily sending limit says when it goes, and offers no decision", async () => {
+    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "N", email: null, phone: "5550100000" }, purpose: { kind: "marketing" }, consent: null };
+    const client = { listApprovals: async () => [{ approvalId: "w1", state: "approved", scope: "notify.contact", plugin: { name: "p", displayName: "P", version: "1.0.0" }, createdAt: "2026-12-11T10:00:00Z", decidedAt: "2026-12-11T10:01:00Z", payload, deferredUntil: "2026-12-12T00:00:00.000Z" }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {}, format: FORMAT }).render(), "approval-w1");
+    const text = textContent(card);
+    assert.match(text, /Approved, waiting to send/);
+    assert.match(textContent(byId(card, "waiting-w1")), /approved, but it has not been sent yet\..*goes out after .*Nothing is lost\./s);
+    assert.ok(findAll(card, (e) => e.tag === "time" && e.attrs.datetime === "2026-12-12T00:00:00.000Z").length === 1);
+    assert.equal(byTag(card, "form").length, 0);
+  });
+
   test("the upgrade card lists the live pages that place a removed form (affectedPages)", () => {
     const installed = withForms([signupForm()]);
     const view = payloadView({ kind: "plugin_upgrade", installed, next: withForms([], "1.3.0"), affectedPages: [{ path: "/holidays", forms: ["signup"] }] });
@@ -1244,6 +1282,7 @@ describe("shell plumbing", () => {
     assert.equal(parseHash("#/plugins/salon-walkin/%E0").kind, "not-found");
     for (const kind of ["team", "tokens", "pages", "sign-in", "setup", "invite"]) assert.deepEqual(parseHash(`#/${kind}`), { kind });
     assert.deepEqual(parseHash("#/settings/business"), { kind: "business" });
+    assert.deepEqual(parseHash("#/settings/sending"), { kind: "sending" });
     // An invite code never travels in the URL.
     assert.equal(parseHash("#/invite/abc").kind, "not-found");
   });

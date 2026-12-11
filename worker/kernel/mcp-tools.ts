@@ -190,6 +190,9 @@ function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"])
     ...(a.comment ? { comment: a.comment } : {}),
     ...(a.result ? { result: untrustedData(a.result.value, a.result.source) } : {}),
     ...(failureOfResult(a.result) ? { failure: failureOfResult(a.result) } : {}),
+    // Issue #164: approved, but waiting for the daily sending limit; it goes
+    // out after this time (UTC). Nothing has been sent yet.
+    ...(a.deferredUntil ? { deferredUntil: a.deferredUntil } : {}),
     ...(detail ? { request } : {}),
   };
 }

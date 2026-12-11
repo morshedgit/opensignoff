@@ -11,6 +11,9 @@ import { fakeCore, fakeCoreOn } from "./fake-core-access.ts";
 // a ticket (its wording was approved with the form; consent.ts).
 export interface OutboundChannel {
   readonly name: string;
+  // The provider's own daily limit, when it has one lower than the Owner's
+  // (issue #164): messages over it wait for the next UTC day too.
+  readonly dailyLimit?: number;
   send(to: string, message: ContactMessage, ref: { approvalId: string | null; plugin: string }): Promise<{ ok: true; providerRef: string } | { ok: false; error: string }>;
 }
 

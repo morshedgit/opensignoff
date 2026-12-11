@@ -139,6 +139,16 @@ export type DraftPreviewInfo = {
 // an Owner sets them.
 export type BusinessIdentity = { readonly name: string; readonly address: string; readonly updatedAt: string; readonly updatedBy: string };
 
+// GET /api/settings/sending (issue #164). `changes` (newest first) is sent
+// to Owners only.
+export type SendingSettingName = "campaignRecipients" | "dailyMessages" | "pendingPerPlugin";
+export type SendingLimitChange = { readonly at: string; readonly by: string; readonly byName: string | null; readonly setting: SendingSettingName; readonly from: number; readonly to: number; readonly raised: boolean };
+export type SendingLimits = {
+  readonly settings: Readonly<Record<SendingSettingName, number>> & { readonly updatedAt: string | null; readonly updatedBy: string | null };
+  readonly sentToday: number;
+  readonly changes?: readonly SendingLimitChange[];
+};
+
 export type RollbackLabel = { readonly restoredVersion: string; readonly fromVersion: string; readonly newerMigrations: readonly string[] };
 
 // The workspace user who asked for an ad-hoc sign-off, from the kernel's
@@ -166,6 +176,9 @@ export type ShellApproval = {
   // An approved ticket whose action then failed (issue #50). `reason` is kernel
   // text; `detail` is quoted data.
   readonly failure?: { readonly reason: string; readonly detail?: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string } };
+  // An approved send waiting for the daily sending limit (issue #164): it
+  // goes out after this time (UTC). Nothing has been sent yet.
+  readonly deferredUntil?: string;
 };
 
 export type Decision = "approve" | "reject" | "request_changes";
@@ -227,6 +240,10 @@ export interface KernelClient {
   unpublishPage(path: string): Promise<{ path: string; plugin: string }>;
   getBusinessIdentity(): Promise<BusinessIdentity | null>;
   setBusinessIdentity(input: { name: string; address: string }): Promise<BusinessIdentity>;
+  // Sending limits (issue #164): anyone reads them; an Owner sets them and
+  // sees every change.
+  getSendingLimits(): Promise<SendingLimits>;
+  setSendingLimits(input: Partial<Record<SendingSettingName, number>>): Promise<SendingLimits>;
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
@@ -365,6 +382,12 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async setBusinessIdentity(input) {
       return (await call<{ identity: BusinessIdentity }>("POST", "/settings/business", { name: input.name, address: input.address })).identity;
+    },
+    async getSendingLimits() {
+      return call<SendingLimits>("GET", "/settings/sending");
+    },
+    async setSendingLimits(input) {
+      return call<SendingLimits>("POST", "/settings/sending", input);
     },
     async decide(approvalId, decision, comment, shownDigest) {
       const body: Record<string, string> = { decision };

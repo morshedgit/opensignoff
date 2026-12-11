@@ -44,6 +44,7 @@ import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageIn
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings } from "./consent.ts";
+import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
@@ -507,6 +508,23 @@ route("POST", "/settings/consent", OWNER, async (c) => {
     return c.json({ settings: await setConsentSettings(c.env, c.get("body"), c.get("user").id) });
   } catch (err) {
     if (err instanceof ConsentInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+// Sending limits (issue #164): anyone may read them and today's count; an
+// Owner changes them and sees every change (raising a limit is logged).
+route("GET", "/settings/sending", ANY_ROLE, async (c) => {
+  const owner = c.get("user").role === "owner";
+  return c.json({ settings: await sendingSettings(c.env), sentToday: await sentToday(c.env), ...(owner ? { changes: await limitChanges(c.env) } : {}) });
+});
+
+route("POST", "/settings/sending", OWNER, async (c) => {
+  try {
+    const { settings } = await setSendingSettings(c.env, c.get("body"), c.get("user").id);
+    return c.json({ settings, sentToday: await sentToday(c.env), changes: await limitChanges(c.env) });
+  } catch (err) {
+    if (err instanceof SendingInputError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
 });
