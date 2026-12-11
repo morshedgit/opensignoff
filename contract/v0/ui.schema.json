@@ -19,7 +19,7 @@
         "properties": {
           "id": { "$ref": "#/$defs/id" },
           "title": { "$ref": "#/$defs/label" },
-          "group": { "description": "Contract 0.4 (issue #154): the sidebar group this page appears under. A group with no page is not shown.", "enum": ["marketing", "automations", "sales", "library", "analytics"] },
+          "group": { "description": "Contract 0.4 (issue #154): the sidebar group this page appears under. A group with no page is not shown.", "enum": ["marketing", "workflows", "sales", "library", "analytics"] },
           "components": {
             "type": "array",
             "minItems": 1,

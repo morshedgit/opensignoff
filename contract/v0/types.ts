@@ -238,6 +238,76 @@ export interface CrmFieldsWrite {
   setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;
 }
 
+// Contract 0.4 (issue #158): segments, saved filters over contacts. A rule
+// is declarative, never code: every clause must hold. The kernel evaluates
+// it with its own SQL and its own consent check. Dates are relative (days),
+// counted from when the rule is evaluated.
+//   tag      the contact has the tag
+//   has      the contact has an email address or a phone number
+//   field    a contact field ("<plugin>.<name>"); operators by its type:
+//            text, choice: is, in, set; number: is, lt, lte, gt, gte, set;
+//            boolean: is, set; date: is, before, after, olderThanDays,
+//            withinDays, set
+//   event    timeline entries of one kind from one source ("core" or a
+//            plugin): ever, withinDays (one in the last N days), or
+//            lastOlderThanDays (at least one, none in the last N days)
+//   consent  the contact may get marketing on the channel now: consent,
+//            and not suppressed or on the do-not-contact list (people's
+//            segments only)
+// `not: true` negates a clause (not consent). At most 10 clauses.
+// A plugin's rule may use only its own contact fields, tags and addresses
+// only with crm.contacts.read, and event clauses only with crm.timeline.read,
+// and never a consent clause: a count must not tell a plugin who may get
+// marketing.
+export type SegmentClause =
+  | { readonly type: "tag"; readonly tag: string; readonly not?: true }
+  | { readonly type: "has"; readonly address: "email" | "phone"; readonly not?: true }
+  | {
+      readonly type: "field";
+      readonly field: string;
+      readonly op: "is" | "in" | "set" | "lt" | "lte" | "gt" | "gte" | "before" | "after" | "olderThanDays" | "withinDays";
+      readonly value?: string | number | boolean;
+      readonly values?: readonly string[];
+      readonly days?: number;
+      readonly not?: true;
+    }
+  | { readonly type: "event"; readonly source: string; readonly kind: string; readonly when: "ever" | "withinDays" | "lastOlderThanDays"; readonly days?: number; readonly not?: true }
+  | { readonly type: "consent"; readonly channel: "email" | "sms" };
+export interface SegmentRule {
+  readonly all: readonly SegmentClause[];
+}
+export interface Segment {
+  readonly id: string;
+  // Written by a workspace user or a plugin.
+  readonly name: UntrustedText;
+  readonly rule: SegmentRule;
+  // The plugin that saved it, or null for a workspace user.
+  readonly plugin: string | null;
+  readonly createdAt: Timestamp;
+  readonly updatedAt: Timestamp;
+}
+export interface SegmentCount {
+  // Contacts in the segment now. Never who may get marketing: that is for
+  // the people who approve a send.
+  readonly count: number;
+  readonly evaluatedAt: Timestamp;
+}
+export interface CrmSegmentsRead {
+  // The segments whose rules this plugin may evaluate (none with a consent
+  // clause).
+  listSegments(): Promise<Segment[]>;
+  // A saved segment by id, or a rule not saved. Refused (an error) when the
+  // rule uses what this plugin may not read, or matches too many contacts.
+  countSegment(segment: string | SegmentRule): Promise<SegmentCount>;
+}
+export interface CrmSegmentsWrite {
+  // Creates a segment, or with `id` changes one this plugin saved. A rule
+  // with problems refuses the call with an error naming each one.
+  saveSegment(input: { readonly id?: string; readonly name: string; readonly rule: SegmentRule }): Promise<Segment>;
+  // Only a segment this plugin saved. False when there is none.
+  deleteSegment(id: string): Promise<boolean>;
+}
+
 // ---------------------------------------------------------------------------
 // core.events
 // ---------------------------------------------------------------------------
@@ -528,6 +598,8 @@ export interface ScopeBindings {
   "crm.timeline.write": { CRM: CrmTimelineWrite };
   "crm.consent.write": { CRM: CrmConsentWrite };
   "crm.fields.write": { CRM: CrmFieldsWrite };
+  "crm.segments.read": { CRM: CrmSegmentsRead };
+  "crm.segments.write": { CRM: CrmSegmentsRead & CrmSegmentsWrite };
   "crm.deals.read": { CRM: CrmDealsRead };
   "crm.deals.write": { CRM: CrmDealsRead & CrmDealsWrite };
   "events.emit": { EVENTS: EventsEmit };

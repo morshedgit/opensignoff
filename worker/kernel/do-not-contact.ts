@@ -41,8 +41,13 @@ export async function fingerprints(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, cha
 
 // The normalized forms behind those fingerprints.
 async function addressForms(env: Pick<KernelEnv, "DB">, channel: Channel, value: string): Promise<string[]> {
+  return listForms(channel, value, channel === "sms" ? await defaultCountryCode(env) : null);
+}
+
+// The address forms `fingerprints` keys, given the default country code.
+// Shared with segments (issue #158), which check many contacts at once.
+export function listForms(channel: Channel, value: string, cc: string | null): string[] {
   if (channel === "email") return [normalizeAddress("email", value)].filter((a): a is string => a !== null);
-  const cc = await defaultCountryCode(env);
   // Also the number as if its country code was typed twice (phone.ts e164Candidates).
   return [...new Set([...phoneForms(value, cc), ...e164Candidates(value, cc).flatMap((c) => phoneForms(c, cc))])];
 }

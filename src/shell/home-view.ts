@@ -15,7 +15,10 @@ import type { HomeCardDef } from "./nav.ts";
 import { h, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
-export type HomeViewOptions = { client: KernelClient; format?: FormatOptions };
+// `cardTimeoutMs` is for tests.
+export type HomeViewOptions = { client: KernelClient; format?: FormatOptions; cardTimeoutMs?: number };
+
+const CARD_TIMEOUT_MS = 5000;
 
 const FAILURES_SHOWN = 5;
 
@@ -89,7 +92,14 @@ export class HomeView {
     const id = `home-card-${c.plugin}-${c.def.id}`;
     const what = `${reveal(c.pluginName, { newlines: false })}, a card on Home`;
     try {
-      const result = await this.#o.client.runAction(c.plugin, c.def.source, {});
+      // One slow plugin must not hold Home back: give up on its card after
+      // the limit and show the same error box as any other failure.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = this.#o.cardTimeoutMs ?? CARD_TIMEOUT_MS;
+      const late = new Promise<never>((_, no) => {
+        timer = setTimeout(() => no(new Error(`The plugin did not answer within ${limit / 1000} seconds.`)), limit);
+      });
+      const result = await Promise.race([this.#o.client.runAction(c.plugin, c.def.source, {}), late]).finally(() => clearTimeout(timer));
       const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
       return h("div", { id }, byPlugin(what, h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false }))));
     } catch (err) {

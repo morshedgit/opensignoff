@@ -18,7 +18,9 @@ import { pageHref } from "./plugin-view.ts";
 // schema lists the same ids.
 export const NAV_GROUPS = [
   { id: "marketing", label: "Marketing" },
-  { id: "automations", label: "Automations" },
+  // Not "Automations": that is a kernel section (issue #167), and a plugin's
+  // heading must never read like it.
+  { id: "workflows", label: "Workflows" },
   { id: "sales", label: "Sales" },
   { id: "library", label: "Library" },
   { id: "analytics", label: "Analytics" },
@@ -111,6 +113,8 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string): VNod
       link("#/", "Home", current),
       link("#/approvals", "Approvals", current),
       link("#/contacts", "Contacts", current),
+      link("#/segments", "Segments", current),
+      me.role === "staff" ? null : link("#/automations", "Automations", current),
       link("#/pages", "Pages", current),
       link("#/plugins", "Plugins", current),
     ),

@@ -11,6 +11,7 @@
 //   #/tokens                    MCP tokens (Owner)
 //   #/pages                     live public pages, with Unpublish (issue #93)
 //   #/contacts                  contacts; Owner: delete on request (issue #163)
+//   #/segments                  segments; Owner and Marketer build them (issue #158)
 //   #/settings/business         business name and address (Owner sets it)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
 //   #/automations/<name>        a plugin's automations (Owner, Marketer; #167)
@@ -32,6 +33,7 @@ import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
 import { EMPTY_NAV, loadNavData, sidebar, type NavData } from "./nav.ts";
+import { SegmentsView } from "./segments-view.ts";
 import { SendingView } from "./sending-view.ts";
 import { AutomationsView } from "./automations-view.ts";
 import { h, type VNode } from "./vdom.ts";
@@ -45,15 +47,16 @@ export type Route =
   | { kind: "tokens" }
   | { kind: "pages" }
   | { kind: "contacts" }
+  | { kind: "segments" }
   | { kind: "business" }
   | { kind: "sending" }
-  | { kind: "automations"; plugin: string }
+  | { kind: "automations"; plugin?: string }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["plugins", "team", "tokens", "pages", "contacts", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["plugins", "team", "tokens", "pages", "contacts", "segments", "sign-in", "setup", "invite"] as const;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -70,6 +73,7 @@ export function parseHash(hash: string): Route {
   if (parts.length === 1 && (SIMPLE as readonly string[]).includes(parts[0])) return { kind: parts[0] as (typeof SIMPLE)[number] };
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
+  if (parts[0] === "automations" && parts.length === 1) return { kind: "automations" };
   if (parts[0] === "automations" && NAME.test(parts[1] ?? "") && parts.length === 2) return { kind: "automations", plugin: parts[1] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
@@ -97,6 +101,7 @@ function hashOf(route: Route): string {
     case "plugin":
       return route.page ? `#/plugins/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}` : "";
     case "automations":
+      return route.plugin ? "" : "#/automations";
     case "not-found":
       return "";
     default:
@@ -125,6 +130,7 @@ export class Shell {
   #pages: PagesViews;
   #contacts: ContactsView;
   #sending: SendingView;
+  #segments: SegmentsView;
   #automations: AutomationsView;
   #plugins: PluginsHome;
   #home: HomeView;
@@ -141,6 +147,7 @@ export class Shell {
     this.#pages = new PagesViews({ client, onChange: rerender, format });
     this.#contacts = new ContactsView({ client, onChange: rerender, format });
     this.#sending = new SendingView({ client, onChange: rerender, format });
+    this.#segments = new SegmentsView({ client, onChange: rerender, format });
     this.#automations = new AutomationsView({ client, onChange: rerender, format });
     this.#plugins = new PluginsHome({ client, onChange: rerender, format });
     this.#home = new HomeView({ client, format });
@@ -171,6 +178,7 @@ export class Shell {
     this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#contacts = new ContactsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#segments = new SegmentsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#automations = new AutomationsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#plugins = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#home = new HomeView({ client: this.#client, format: this.#format });
@@ -183,6 +191,7 @@ export class Shell {
     this.#pages.leave(route.kind);
     this.#contacts.leave(route.kind);
     this.#sending.leave(route.kind);
+    this.#segments.leave(route.kind);
     this.#automations.leave(route.kind);
     this.#plugins.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
@@ -236,8 +245,10 @@ export class Shell {
         return this.#pages.business(me);
       case "sending":
         return this.#sending.render(me);
+      case "segments":
+        return this.#segments.render(me);
       case "automations":
-        return this.#automations.render(me, route.plugin);
+        return route.plugin ? this.#automations.render(me, route.plugin) : this.#automations.index(me, nav.plugins);
       case "home":
         return this.#home.render(me, nav.cards);
       case "plugins":
