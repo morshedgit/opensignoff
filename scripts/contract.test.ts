@@ -1260,3 +1260,24 @@ describe("contract 0.4: contactFields", () => {
     assert.deepEqual([reordered.changedFields, reordered.needsConsent], [[], false], "key order is no change");
   });
 });
+
+// Contract 0.4: segments (issue #158).
+describe("contract 0.4: segment scopes", () => {
+  const withScope = (scope: string, version: string) =>
+    mutate((p) => {
+      p.manifest.contractVersion = p.ui.contractVersion = version;
+      p.manifest.scopes.push(scope);
+    });
+  for (const scope of ["crm.segments.read", "crm.segments.write"]) {
+    test(`${scope} needs 0.4`, () => {
+      assert.deepEqual(validateBundle(withScope(scope, "0.4")).errors, []);
+      const at = JSON.parse(withScope(scope, "0.4")["manifest.json"]).scopes.length - 1;
+      expectOnly(withScope(scope, "0.3"), "manifest.contract-feature", { path: `/scopes/${at}` });
+    });
+  }
+  test("crm.segments.write implies crm.segments.read; neither is gated", () => {
+    assert.deepEqual(effectiveScopes(["crm.segments.write"]), ["crm.segments.read", "crm.segments.write"]);
+    assert.deepEqual(bindingsFor(["crm.segments.write"]), { CRM: ["countSegment", "deleteSegment", "listSegments", "saveSegment"] });
+    for (const s of SCOPES.filter((x) => x.name.startsWith("crm.segments."))) assert.equal(s.requiresApproval, false);
+  });
+});

@@ -18,6 +18,7 @@
 //   so a later real install of the same bundle never reuses the preview's
 //   Worker and its env;
 // - deletes itself (facet and storage) with an alarm after PREVIEW_TTL_MS.
+import { pluginRuleProblems, readRule, ruleProblems, SEGMENT_NAME_MAX, type SegmentRule } from "../../src/shell/segment-rule.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TemplateMessage } from "../../contract/v0/types.ts";
 import { readTemplateMessage, renderTemplate, TemplateError, templateRefusal, templateVersionProblem } from "../../src/shell/template.ts";
@@ -101,7 +102,7 @@ export const PREVIEW_BUSINESS = { name: "Example Business (preview)", address: "
 // rules are a simplified copy of the real CRM's (crm.ts): enough to exercise
 // a plugin, not a second business graph.
 // `fields`: the previewed manifest's contactFields (contract 0.4).
-export function previewOp(sql: SqlStorage, plugin: string, binding: string, method: string, args: unknown[], fields: readonly ContactFieldDecl[] = []): unknown {
+export function previewOp(sql: SqlStorage, plugin: string, binding: string, method: string, args: unknown[], fields: readonly ContactFieldDecl[] = [], scopes: readonly string[] = []): unknown {
   const now = new Date().toISOString();
   const result = run();
   sql.exec("INSERT INTO _os_pv_effects (binding, method, args, result, at) VALUES (?, ?, ?, ?, ?)", binding, method, JSON.stringify(args ?? []), JSON.stringify(result ?? null), now);
@@ -214,6 +215,28 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         }
         return previewFields(id);
       }
+      // Contract 0.4 (issue #158): a preview never evaluates a rule against
+      // real contacts, and keeps no segment. A rule gets the same checks as
+      // a real save (its shape, the plugin's own fields as previewed, what
+      // its scopes let it read); a count is 0 over the preview's stand-ins.
+      case "CRM.listSegments":
+        return [];
+      case "CRM.countSegment": {
+        if (typeof args[0] === "string") throw new Error(`no segment ${args[0]} that this plugin may read (a preview keeps no segments)`);
+        const o = args[1];
+        if (o !== undefined && o !== null && (typeof o !== "object" || Object.keys(o).length > 0)) throw new Error("countSegment takes no options: a plugin cannot ask who may get marketing");
+        previewRule(args[0]);
+        return { count: 0, evaluatedAt: now, preview: true };
+      }
+      case "CRM.saveSegment": {
+        const input = obj(args[0], "input");
+        if (typeof input.name !== "string" || input.name.trim() === "" || input.name.trim().length > SEGMENT_NAME_MAX) throw new Error(`The segment was refused: name must be 1 to ${SEGMENT_NAME_MAX} characters`);
+        if (input.id !== undefined) throw new Error(`no segment ${String(input.id)} that this plugin saved (a preview keeps no segments)`);
+        const rule = previewRule(input.rule);
+        return { id: `preview-${crypto.randomUUID()}`, name: { kind: "untrusted_text", text: input.name.trim(), source: "plugin" }, rule, plugin, createdAt: now, updatedAt: now };
+      }
+      case "CRM.deleteSegment":
+        return false;
       case "EVENTS.emit":
         return { eventId: `preview-${crypto.randomUUID()}` };
       case "WORKFLOWS.start":
@@ -269,6 +292,15 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
       default:
         throw new Error(`${key} is not available in a preview`);
     }
+  }
+
+  function previewRule(input: unknown): SegmentRule {
+    const read = readRule(input);
+    if (!read.rule) throw new Error(`The segment was refused: ${read.problems.join(" ")}`);
+    const own = new Map(fields.map((f) => [`${plugin}.${f.name}`, f]));
+    const problems = [...pluginRuleProblems({ name: plugin, scopes: [...scopes] }, read.rule), ...ruleProblems(read.rule, (k) => own.get(k) ?? null)];
+    if (problems.length) throw new Error(`The segment was refused: ${problems.join(" ")}`);
+    return read.rule;
   }
 
   function previewFields(id: string): Record<string, unknown> {
@@ -331,6 +363,18 @@ export class PreviewCrmStub extends PreviewStub {
   }
   setContactFields(contactId: string, values: unknown) {
     return this.op("CRM", "setContactFields", [contactId, values]);
+  }
+  listSegments() {
+    return this.op("CRM", "listSegments", []);
+  }
+  countSegment(segment: unknown, options?: unknown) {
+    return this.op("CRM", "countSegment", options === undefined ? [segment] : [segment, options]);
+  }
+  saveSegment(input: unknown) {
+    return this.op("CRM", "saveSegment", [input]);
+  }
+  deleteSegment(id: string) {
+    return this.op("CRM", "deleteSegment", [id]);
   }
 }
 
