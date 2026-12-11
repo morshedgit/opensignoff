@@ -58,13 +58,54 @@ export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
 // Contract 0.3: the roles whose people may run an action (issue #22).
 export type ActionRole = "owner" | "marketer" | "staff";
 type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown>; roles?: ActionRole[] };
+// Contract 0.3: `header` and `scheme` say how the gateway sends the secret
+// (issue #14). Both omitted: `Authorization: Bearer <secret>`, as in 0.1 and 0.2.
+type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
+
+// How the gateway sends a credential: the header (lower-cased) and the
+// scheme before the secret ("" for none). With no `header`, it is
+// Authorization; with no `scheme`, it is Bearer for Authorization and none
+// for any other header. The validator, the gateway, the consent screens and
+// the upgrade diff all use this, so the defaults live in one place.
+export function credentialWire(cred: { header?: string; scheme?: string }): { header: string; scheme: string } {
+  const header = (cred.header ?? "Authorization").toLowerCase();
+  return { header, scheme: cred.scheme ?? (header === "authorization" ? "Bearer" : "") };
+}
+
+// How a credential looks wherever it is shown or stored before sending:
+// `Bearer <credential NAME>`, or `<credential NAME>` with no scheme. The
+// gateway puts the secret in its place only when sending.
+export const credentialPlaceholder = (cred: { name: string; header?: string; scheme?: string }): string => {
+  const { scheme } = credentialWire(cred);
+  return `${scheme ? `${scheme} ` : ""}<credential ${cred.name}>`;
+};
+
+// Header names a credential may not use (issue #14), compared lower-cased:
+// the Fetch standard's forbidden request headers and prefixes (they frame or
+// route the request, or a runtime sets or drops them), plus headers that
+// would put a key where it breaks the body or is logged as an ordinary value,
+// and the gateway's test header. Plugins already cannot set Authorization,
+// Proxy-Authorization, Cookie or Host themselves.
+export const FORBIDDEN_CREDENTIAL_HEADERS: readonly string[] = [
+  "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
+  "connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive",
+  "origin", "referer", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via",
+  "x-http-method", "x-http-method-override", "x-method-override",
+  "content-type", "content-encoding", "user-agent", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
+  "x-test-original-host",
+];
+export const FORBIDDEN_CREDENTIAL_HEADER_PREFIXES: readonly string[] = ["proxy-", "sec-", "cf-"];
+export const credentialHeaderForbidden = (header: string): boolean => {
+  const h = header.toLowerCase();
+  return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
+};
 export type Manifest = {
   contractVersion: string;
   name: string;
   version: string;
   scopes: string[];
-  http?: { allowedHosts: string[]; credentials?: { name: string; hosts: string[] }[] };
-  events?: { emits?: { type: string; payloadSchema?: Record<string, unknown> }[]; subscribes?: string[] };
+  http?: { allowedHosts: string[]; credentials?: Credential[] };
+  events?: { emits?: { type: string; payloadSchema?: Record<string, unknown>; readScopes?: string[] }[]; subscribes?: string[] };
   crons?: { name: string; schedule: string }[];
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
@@ -241,6 +282,11 @@ function checkManifest(m: Manifest, add: Add): void {
         add("manifest.credential-host", F, `/http/credentials/${i}/hosts/${j}`, `credential host ${host} is not in http.allowedHosts`);
       }
     }
+    // Contract 0.3 (issue #14): the schema checks that `header` is an HTTP
+    // token; headers that frame, route or log the request are refused here.
+    if (cred.header !== undefined && credentialHeaderForbidden(cred.header)) {
+      add("manifest.credential-header", F, `/http/credentials/${i}/header`, `a credential cannot be sent in the ${cred.header} header`);
+    }
   }
 
   // Events.
@@ -312,6 +358,13 @@ function checkManifest(m: Manifest, add: Add): void {
       if (SCOPES_SINCE_0_2.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
     });
   }
+  if (minorOf(m.contractVersion) < 3) {
+    (m.http?.credentials ?? []).forEach((cred, i) => {
+      for (const field of ["header", "scheme"] as const) {
+        if (cred[field] !== undefined) add("manifest.contract-feature", F, `/http/credentials/${i}/${field}`, `${field} is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json`);
+      }
+    });
+  }
 
   // Contract 0.3: per-action roles (issue #22). An Owner can always run every
   // action, so a list that leaves the Owner out is refused rather than
@@ -335,6 +388,32 @@ function checkManifest(m: Manifest, add: Add): void {
       }
     });
   }
+  // Contract 0.3: the read scopes an emitted event's payload needs (issue #12).
+  (m.events?.emits ?? []).forEach((e, i) => {
+    if (e.readScopes !== undefined && minorOf(m.contractVersion) < 3)
+      add("manifest.contract-feature", F, `/events/emits/${i}/readScopes`, 'readScopes is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
+  });
+}
+
+// The read scopes a subscriber needs to receive `type` (issue #12): a core
+// event's read scope, or what the emitting plugin declares in readScopes. An
+// event whose emitter declares nothing needs none; that is every event of a
+// 0.1 or 0.2 emitter. `emitters` are the installed manifests, plus the one
+// being installed when it subscribes to its own events.
+export function eventReadScopes(type: string, emitters: readonly Manifest[]): string[] {
+  const core = CORE_EVENTS.find((e) => e.type === type);
+  if (core) return [core.requires];
+  const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
+  return emitter?.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
+}
+
+// The subscribed events whose read scopes `subscriber` does not hold, with
+// the scopes it lacks.
+export function missingEventScopes(subscriber: Manifest, emitters: readonly Manifest[]): { type: string; missing: string[] }[] {
+  const held = effectiveScopes(subscriber.scopes);
+  return (subscriber.events?.subscribes ?? [])
+    .map((type) => ({ type, missing: eventReadScopes(type, emitters).filter((s) => !held.includes(s)) }))
+    .filter((x) => x.missing.length > 0);
 }
 
 // Whether a person with this role may run this action (issue #22). Absent
@@ -687,7 +766,8 @@ export type UpgradeReport = BundleReport & {
   // Credential names the owner has not connected yet.
   addedCredentials: string[];
   // Existing credentials that will now be sent to a host they were not
-  // sent to before. The owner's stored key goes somewhere new.
+  // sent to before, or in another header or with another scheme (0.3). The
+  // owner's stored key goes somewhere new.
   changedCredentials: string[];
   // Event types the plugin newly receives.
   addedSubscriptions: string[];
@@ -733,13 +813,18 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldHosts = new Set(before?.http?.allowedHosts ?? []);
   const addedScopes = newScopes.filter((s) => !oldScopes.has(s));
   const addedHosts = (after?.http?.allowedHosts ?? []).filter((h) => !oldHosts.has(h));
-  // Credentials are compared by name and host set: the same name sent to a
-  // new host is a change the owner must see.
-  const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, new Set(c.hosts)]));
+  // Credentials are compared by name, host set and how they are sent: the
+  // same name sent to a new host, in another header or with another scheme
+  // is a change the owner must see. Writing out the defaults is no change.
+  const wire = (c: Credential) => JSON.stringify(credentialWire(c));
+  const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, { hosts: new Set(c.hosts), wire: wire(c) }]));
   const newCredentials = after?.http?.credentials ?? [];
   const addedCredentials = newCredentials.map((c) => c.name).filter((n) => !oldCredentials.has(n));
   const changedCredentials = newCredentials
-    .filter((c) => oldCredentials.has(c.name) && c.hosts.some((h) => !oldCredentials.get(c.name)!.has(h)))
+    .filter((c) => {
+      const old = oldCredentials.get(c.name);
+      return old !== undefined && (c.hosts.some((h) => !old.hosts.has(h)) || wire(c) !== old.wire);
+    })
     .map((c) => c.name);
   const oldSubscriptions = new Set(before?.events?.subscribes ?? []);
   const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));

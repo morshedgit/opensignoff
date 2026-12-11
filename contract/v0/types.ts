@@ -307,7 +307,9 @@ export interface NotifyContact {
 // ---------------------------------------------------------------------------
 // core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.
 // `credential` names an entry in manifest http.credentials; the gateway adds
-// the secret, the plugin never sees it.
+// the secret, the plugin never sees it. It goes in the credential's `header`
+// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)
+// and replaces any value the plugin set for that header.
 // ---------------------------------------------------------------------------
 
 export interface HttpGetRequest {

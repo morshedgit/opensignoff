@@ -618,7 +618,7 @@ describe("vault: the Owner connects keys; stored encrypted; only the gateway rea
 
   test("the Owner connects a declared key; the API never returns it", async () => {
     const before = await A.get(`/plugins/${name}/credentials`, owner);
-    assert.deepEqual(before.body.credentials, [{ name: "partner-key", description: "Partner key.", hosts: ["api.partner.test"], connected: false }]);
+    assert.deepEqual(before.body.credentials, [{ name: "partner-key", description: "Partner key.", hosts: ["api.partner.test"], sentAs: "authorization: Bearer <credential partner-key>", connected: false }]);
     const put = await A.post(`/plugins/${name}/credentials/partner-key`, { secret: SECRET }, owner);
     assert.equal(put.status, 200, JSON.stringify(put.body));
     const after = await A.get(`/plugins/${name}/credentials`, owner);

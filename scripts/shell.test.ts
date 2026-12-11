@@ -83,6 +83,32 @@ function withForms(forms: unknown[], version = "1.2.0") {
   return files;
 }
 
+// Contract 0.3 (issue #14): the card shows how each key is sent.
+function withCredential(extra: Record<string, unknown>, version: string) {
+  const files = { ...readExampleBundle("salon-walkin") };
+  const m = JSON.parse(files["manifest.json"]);
+  const ui = JSON.parse(files["ui.json"]);
+  m.contractVersion = ui.contractVersion = "0.3";
+  m.version = version;
+  m.scopes.push("http.read");
+  m.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "api-key", description: "Booking key.", hosts: ["api.example.com"], ...extra }] };
+  files["manifest.json"] = JSON.stringify(m, null, 2);
+  files["ui.json"] = JSON.stringify(ui, null, 2);
+  return files;
+}
+
+describe("credential header on the install and upgrade cards (issue #14)", () => {
+  test("the card shows the header with a placeholder, and a changed header is flagged", () => {
+    const installed = withCredential({}, "1.2.0");
+    assert.ok(textContent(bundleView(null, installed)).includes("authorization: Bearer <credential api-key>"));
+    const text = textContent(bundleView(installed, withCredential({ header: "X-Api-Key" }, "1.3.0")));
+    assert.ok(text.includes("x-api-key: <credential api-key>"), text);
+    assert.ok(text.includes("now sent in a new header or form (was authorization: Bearer <credential api-key>)"), text);
+    assert.ok(!text.includes("now sent to a new website"));
+    assert.ok(!text.includes("No new permissions."));
+  });
+});
+
 const CHECK_IN = { name: "Ana Example", phone: "5550101", email: "", service: "gel", shade: "Ruby red" };
 
 describe("forms on the install and upgrade cards (issue #84)", () => {
