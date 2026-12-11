@@ -18,7 +18,7 @@ import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
 import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
-import { consentFor, recordByUser, recordImplied, type Channel } from "./consent.ts";
+import { recordByUser } from "./consent.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -264,18 +264,11 @@ app.post("/forms/counters/set", async (c) => {
   return c.json({ ok: true });
 });
 app.post("/forms/purge", async (c) => c.json({ deleted: await purgeFormCounters(c.env, (await c.req.json<{ now: number }>()).now) }));
-// Issue #157: consent as the kernel records it, for tests that send a
-// marketing message. `express` or `withdrawn` as a workspace user would;
-// `implied` as a plugin would, at a chosen clock; and the rule's answer at a
-// chosen clock.
+// Issue #157: express consent or a withdrawal, as a workspace user records
+// it, for tests that send a marketing message without a session.
 app.post("/consent", async (c) => {
-  const { contactId, channel, basis, plugin, reason, at, now } = await c.req.json<{ contactId: string; channel: Channel; basis: "express" | "withdrawn" | "implied"; plugin?: string; reason?: string; at?: string; now?: number }>();
-  if (basis === "implied") return c.json(await recordImplied(c.env, plugin ?? "test-plugin", { contactId, channel, reason, ...(at ? { at } : {}) }, now ?? Date.now()));
+  const { contactId, channel, basis } = await c.req.json<{ contactId: string; channel: string; basis: string }>();
   return c.json(await recordByUser(c.env, contactId, { channel, basis }, "test-user"));
-});
-app.get("/consent", async (c) => {
-  const now = c.req.query("now");
-  return c.json(await consentFor(c.env, c.req.query("contactId") ?? "", (c.req.query("channel") ?? "sms") as Channel, "marketing", now ? Number(now) : Date.now()));
 });
 app.get("/forms/consents", async (c) => {
   const db = await database(c.env);

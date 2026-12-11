@@ -35,14 +35,12 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 
 - Per-action roles (issue #22): an optional `roles` list on each manifest action (section 7), validator codes `manifest.action-roles` and `manifest.contract-feature` for `roles` in an older bundle, and `widenedRoles` in `validateUpgrade` (section 9).
 - The consent text of `notify.contact` says an Owner or a Marketer approves each message (issue #165, docs/kernel.md section 9).
-
-**Also in 0.3: consent and message purpose** (issues #157 and #161; owner decisions 2026-12-11, design review Q3, Q4 and Q5). Every addition is optional, and a bundle that uses one must say `0.3` (`manifest.contract-feature`, as for 0.2):
-
-- A manifest field `transactionalMessages`: message classes the Owner approves at install (section 3).
-- A field `messageClass` on `ContactMessage` naming one of them. A message without it is marketing (section 4, `notify.contact`).
-- A scope `crm.consent.write` (method `CRM.recordImpliedConsent`, types `ImpliedConsentInput`, `CrmConsentWrite`) to record implied consent (section 4).
-- `consent.doubleOptIn` and `consent.confirmText` on a public form (section 3), and `DEFAULT_CONFIRM_TEXT` in `validate.ts`.
-- `changedMessageClasses` in `validateUpgrade`: a new or changed class needs consent (section 9).
+- A manifest field `transactionalMessages` (issue #161): message classes the Owner approves at install (section 3).
+- A field `messageClass` on `ContactMessage` (issue #161) naming one of them. A message without it is marketing (section 4, `notify.contact`).
+- A scope `crm.consent.write` (issue #157; method `CRM.recordImpliedConsent`, types `ImpliedConsentInput`, `CrmConsentWrite`) to record implied consent (section 4).
+- `consent.doubleOptIn` and `consent.confirmText` on a public form (issue #157, section 3), and `DEFAULT_CONFIRM_TEXT` in `validate.ts`.
+- `changedMessageClasses` in `validateUpgrade` (issue #161): a new or changed class needs consent (section 9).
+- A bundle that uses any 0.3 addition must say `0.3` (`manifest.contract-feature`, as for 0.2).
 
 ## 2. The bundle
 

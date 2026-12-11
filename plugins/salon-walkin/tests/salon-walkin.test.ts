@@ -166,6 +166,21 @@ describe("salon-walkin: installed through the loader", () => {
     });
   }
 
+  // Issue #157: on day 18 the reminder step for a contact who unsubscribed
+  // fails with the kernel's reason; nothing is queued or noted as prepared.
+  test("negative: the refill reminder to a contact who withdrew consent is refused; no ticket, no prepared entry", async () => {
+    const r = await t.act("checkIn", { name: "Sample Withdrawn", phone: "5550100007", service: "gel", shade: "Red" });
+    assert.equal((await t.A.post(`/contacts/${r.contactId}/consent`, { channel: "sms", basis: "withdrawn" }, t.owner)).status, 200);
+    const before = (await t.approvals()).length;
+    const res = await t.tryAct("sendRefillReminder", { contactId: r.contactId });
+    assert.equal(res.status, 500, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, "action.failed");
+    assert.equal((await t.approvals()).length, before);
+    assert.ok(!(await t.contact(r.contactId)).history.some((h) => h.kind === "salon.refill_prepared"));
+    // The aftercare text is transactional and still goes to the queue.
+    assert.ok((await t.act("sendAftercare", { contactId: r.contactId })).approvalId);
+  });
+
   test("negative: input the manifest does not allow is refused before the plugin runs", async () => {
     for (const [action, input, path] of [
       ["checkIn", { name: "X", phone: "5550100006", service: "laser", shade: "Red" }, "/service"],

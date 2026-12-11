@@ -23,7 +23,8 @@ visitor ──> example.com (business site Worker)
                                                        └── opensignoff Worker, entrypoint PublicSite
                                                              ├── GET  <page path>       a published page
                                                              ├── GET  /_os/a/<assetId>   an image on a published page
-                                                             └── POST /_os/f/<plugin>/<formId>    a form submission
+                                                             ├── POST /_os/f/<plugin>/<formId>    a form submission
+                                                             └── GET, POST /_os/c/<token>   a sign-up confirmation (issue #157)
 
 owner, AI ──> app.example.com (Custom Domain on the same opensignoff Worker, default entrypoint)
                  ├── /          admin shell (static assets)
@@ -41,7 +42,7 @@ This split is the main structural guard. A mistake in the site's forwarding (for
 
 Two kinds of path:
 
-- **`/_os/*`, always.** Form posts and page images. The prefix is reserved: no page may be published under it.
+- **`/_os/*`, always.** Form posts, page images and sign-up confirmation links (`/_os/c/`, issue #157). The prefix is reserved: no page may be published under it.
 - **Published page paths, such as `/holidays-landingpage`.** Owner decision 1 (section 13): the site handles the request first, and only when its own answer is `404` for a `GET` or `HEAD` does it ask opensignoff. If opensignoff also answers `404`, the site's own `404` goes back to the visitor.
 
 Why the site goes first: the business's own pages always win. A plugin can never shadow `/login`, `/checkout` or any other real page by publishing at that path, and a new page needs no change to the site Worker. The cost is one extra binding call on the site's own 404s. Cloudflare documents that service bindings add no latency and no extra cost; the opensignoff Worker's own CPU still counts.
