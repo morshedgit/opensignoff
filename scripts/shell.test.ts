@@ -89,6 +89,7 @@ function withCredential(extra: Record<string, unknown>, version: string) {
   const m = JSON.parse(files["manifest.json"]);
   const ui = JSON.parse(files["ui.json"]);
   m.contractVersion = ui.contractVersion = "0.3";
+  delete m.automations;
   m.version = version;
   m.scopes.push("http.read");
   m.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "api-key", description: "Booking key.", hosts: ["api.example.com"], ...extra }] };
@@ -349,7 +350,7 @@ describe("approval inbox", () => {
     const installed = readExampleBundle("salon-walkin");
     const view = bundleView(installed, exampleUpgrade(installed));
     const text = textContent(view);
-    assert.match(text, /salon-walkin 1\.2\.0 to 1\.3\.0/);
+    assert.match(text, /salon-walkin 1\.3\.0 to 1\.4\.0/);
     assert.ok(text.includes(consentOf("crm.timeline.read")));
     assert.ok(!text.includes("does not pass"), text.slice(0, 400));
     assert.ok(!text.includes("hidden characters"), "the example has none");
@@ -771,10 +772,10 @@ describe("approval inbox", () => {
     const installed = exampleUpgrade(readExampleBundle("salon-walkin"));
     const next = { ...readExampleBundle("salon-walkin"), "migrations/0003_visit_notes.sql": installed["migrations/0003_visit_notes.sql"] };
     const m = JSON.parse(next["manifest.json"]);
-    m.version = "1.3.1";
+    m.version = "1.4.1";
     next["manifest.json"] = JSON.stringify(m, null, 2);
-    const rollback = { restoredVersion: "1.2.0", fromVersion: "1.3.0", newerMigrations: ["migrations/0003_visit_notes.sql"] };
-    const base = { state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon", version: "1.3.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const rollback = { restoredVersion: "1.2.0", fromVersion: "1.4.0", newerMigrations: ["migrations/0003_visit_notes.sql"] };
+    const base = { state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon", version: "1.4.0" }, createdAt: "2026-12-02T10:00:00Z" };
     const client = {
       listApprovals: async () => [
         { ...base, approvalId: "rb", payload: { kind: "plugin_upgrade", installed, next, rollback } },
@@ -786,7 +787,7 @@ describe("approval inbox", () => {
     } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
     const rb = byId(view, "approval-rb");
-    assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin salon-walkin: restore the code of version 1.2.0 as version 1.3.1 (installed now: 1.3.0)");
+    assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin salon-walkin: restore the code of version 1.2.0 as version 1.4.1 (installed now: 1.4.0)");
     assert.match(textContent(rb), /This update is a rollback: it restores the code and screens of version 1\.2\.0\. The plugin's data is not rolled back\./);
     assert.match(textContent(rb), /This migration was added after version 1\.2\.0 and stays applied[\s\S]*NOT NULL[\s\S]*migrations\/0003_visit_notes\.sql/);
     assert.equal(approveButtons(rb).length, 1, "a warning, not a block");
@@ -797,7 +798,7 @@ describe("approval inbox", () => {
     assert.equal(approveButtons(bad).length, 0);
     assert.match(textContent(bad), /The rollback details are incomplete/);
     const up = byId(view, "approval-up");
-    assert.match(textContent(byTag(up, "h2")[0]), /^Update plugin salon-walkin from version 1\.2\.0 to 1\.3\.0$/);
+    assert.match(textContent(byTag(up, "h2")[0]), /^Update plugin salon-walkin from version 1\.3\.0 to 1\.4\.0$/);
     assert.ok(!/rollback/i.test(textContent(up)), "a plain update is not labelled as a rollback");
   });
 

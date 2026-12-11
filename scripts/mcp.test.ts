@@ -231,7 +231,7 @@ describe("builder: contract, validate, preview, request install", () => {
   test("get_contract returns scopes with consent text, schemas, types, rules and the salon-walkin example", async () => {
     const c = await connect(tokens.staff);
     const r = await ok(c, "get_contract");
-    assert.equal(r.contractVersion, "0.3");
+    assert.equal(r.contractVersion, "0.4");
     const scopes = JSON.parse(readFileSync(new URL("../contract/v0/scopes.json", import.meta.url), "utf8")).scopes as { name: string; consent: string }[];
     assert.deepEqual(r.scopes.map((s: { name: string; consent: string }) => [s.name, s.consent]), scopes.map((s) => [s.name, s.consent]));
     assert.ok(r.rules.some((x: string) => /npm/.test(x)) && r.rules.some((x: string) => /append-only/.test(x)) && r.rules.some((x: string) => /default-exports/.test(x)));
@@ -352,7 +352,7 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed, null, "nothing installed yet");
     // A second request for the same plugin is a new ticket, still nothing installed.
     await approveAsPerson(owner, r.approvalId);
-    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed.version, "1.2.0");
+    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed.version, "1.3.0");
     // Real stubs: a check-in now writes the real CRM.
     const ck = await ok(c, "call_plugin_action", { plugin: "salon-walkin", action: "checkIn", input: { name: "Real Person", phone: "+15550009999", service: "gel", shade: "blue" } });
     assert.equal((await A.get(`/contacts/${ck.result.value.contactId}`, owner)).status, 200);
