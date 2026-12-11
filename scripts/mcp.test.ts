@@ -344,6 +344,11 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.ok(item, "the ticket is in the owner's inbox");
     assert.equal(item.payload.kind, "plugin_install");
     assert.deepEqual(approvalProblems(item as never), [], "the shell offers Approve");
+    // The transactional classes the Owner consents to, as plugin text (#161).
+    const classes = (await ok(c, "get_approval", { approvalId: r.approvalId })).approval.request.transactionalMessages;
+    assert.equal(classes.kind, "untrusted_data");
+    assert.equal(classes.source, "plugin");
+    assert.deepEqual(classes.value.map((x: { name: string }) => x.name), ["aftercare"]);
     assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed, null, "nothing installed yet");
     // A second request for the same plugin is a new ticket, still nothing installed.
     await approveAsPerson(owner, r.approvalId);
