@@ -13,7 +13,7 @@
 // message needs the contact's consent for its channel (consent.ts): checked
 // when the ticket is created (no ticket without it) and again when the
 // approved message is performed.
-import type { ContactMessage } from "../../contract/v0/types.ts";
+import type { ContactMessage, TemplateMessage } from "../../contract/v0/types.ts";
 import type { Manifest, MessageClass } from "../../contract/v0/validate.ts";
 import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
@@ -21,6 +21,8 @@ import type { KernelEnv } from "./env.ts";
 import { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
 import { takeSendSlot } from "./send-limits.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
+import { database } from "./schema.ts";
+import { readTemplateMessage, renderTemplate, TemplateError, templateRefusal, type TemplateVar } from "../../src/shell/template.ts";
 
 export { NotifyInputError, notifyTeam, notifyUsers, listNotifications, markRead, type Notification } from "./team.ts";
 import { NotifyInputError } from "./team.ts";
@@ -43,7 +45,50 @@ export type ConsentShown = Extract<ConsentBasis, { valid: true }> | null;
 // go, resolved when the ticket is created, with its purpose and the consent
 // it relies on. The approver sees all of it, and the performer sends to
 // exactly this address or not at all.
-export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown };
+//
+// `template` (contract 0.4, issue #159): when the plugin sent a template,
+// the template and every placeholder's value as rendered. `message` is the
+// rendered text, rendered once here; the card shows both, and the performer
+// sends `message` only, never rendering again.
+export type StoredTemplate = { subject?: string; body: string; vars: TemplateVar[] };
+export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; template?: StoredTemplate };
+
+async function businessForTemplate(env: KernelEnv): Promise<{ name: string; address: string } | null> {
+  const db = await database(env);
+  return db.prepare("SELECT name, address FROM business_identity WHERE id = 1").first<{ name: string; address: string }>();
+}
+
+// The size and shape rules of a plain message's text.
+function checkText(body: unknown, subject: unknown, channel: string): void {
+  if (typeof body !== "string" || body === "" || body.length > 10_000) throw new NotifyInputError("body must be 1 to 10000 characters");
+  if (subject !== undefined && (typeof subject !== "string" || subject.length > 200)) throw new NotifyInputError("subject must be at most 200 characters");
+  if (channel === "sms" && subject !== undefined) throw new NotifyInputError("an sms has no subject");
+}
+
+// The template and values of a message (contract 0.4), checked for shape,
+// or null for a plain message.
+function templateOf(raw: Record<string, unknown>): ReturnType<typeof readTemplateMessage> {
+  try {
+    return readTemplateMessage(raw);
+  } catch (err) {
+    if (err instanceof TemplateError) throw new NotifyInputError(templateRefusal(err));
+    throw err;
+  }
+}
+
+// Renders a template message for its contact (contract 0.4, issue #159), or
+// returns the plain message's text. The preview renders through the same
+// renderTemplate against its own contact (preview.ts).
+async function messageText(env: KernelEnv, raw: Record<string, unknown>, tpl: ReturnType<typeof templateOf>, contactName: string | null): Promise<{ text: { subject?: string; body: string }; template?: StoredTemplate }> {
+  if (!tpl) return { text: { body: raw.body as string, ...(raw.subject !== undefined ? { subject: raw.subject as string } : {}) } };
+  try {
+    const r = renderTemplate(tpl.template, { contact: { name: contactName }, business: await businessForTemplate(env), values: tpl.values });
+    return { text: { body: r.body, ...(r.subject !== undefined ? { subject: r.subject } : {}) }, template: { ...tpl.template, vars: r.vars } };
+  } catch (err) {
+    if (err instanceof TemplateError) throw new NotifyInputError(templateRefusal(err));
+    throw err;
+  }
+}
 
 export function messagePurpose(manifest: Pick<Manifest, "transactionalMessages"> | null, messageClass: string | undefined): MessagePurpose | null {
   if (messageClass === undefined) return { kind: "marketing" };
@@ -53,40 +98,46 @@ export function messagePurpose(manifest: Pick<Manifest, "transactionalMessages">
 
 // `manifest` is the plugin's installed manifest: only a class it declares,
 // which the Owner approved at install, makes a message transactional.
-export async function prepareContactMessage(env: KernelEnv, message: ContactMessage, manifest: Pick<Manifest, "transactionalMessages"> | null): Promise<StoredContactMessage> {
-  if (typeof message !== "object" || message === null) throw new NotifyInputError("message must be an object");
-  for (const k of Object.keys(message)) if (!["contactId", "channel", "subject", "body", "messageClass"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
-  if (typeof message.contactId !== "string" || typeof message.body !== "string" || !["email", "sms"].includes(message.channel)) {
-    throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body");
+export async function prepareContactMessage(env: KernelEnv, input: ContactMessage | TemplateMessage, manifest: Pick<Manifest, "transactionalMessages"> | null): Promise<StoredContactMessage> {
+  if (typeof input !== "object" || input === null) throw new NotifyInputError("message must be an object");
+  const raw = input as unknown as Record<string, unknown>;
+  for (const k of Object.keys(raw)) if (!["contactId", "channel", "subject", "body", "messageClass", "template", "values"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
+  const channel = raw.channel as "email" | "sms";
+  if (typeof raw.contactId !== "string" || !["email", "sms"].includes(channel)) throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body (or a template)");
+  const tpl = templateOf(raw);
+  if (!tpl) {
+    if (typeof raw.body !== "string") throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body (or a template)");
+    checkText(raw.body, raw.subject, channel);
   }
-  if (message.body === "" || message.body.length > 10_000) throw new NotifyInputError("body must be 1 to 10000 characters");
-  if (message.subject !== undefined && (typeof message.subject !== "string" || message.subject.length > 200)) throw new NotifyInputError("subject must be at most 200 characters");
-  if (message.channel === "sms" && message.subject !== undefined) throw new NotifyInputError("an sms has no subject");
-  if (message.messageClass !== undefined && typeof message.messageClass !== "string") throw new NotifyInputError("messageClass must be a string");
-  const purpose = messagePurpose(manifest, message.messageClass);
-  if (!purpose) throw new NotifyInputError(`messageClass ${message.messageClass} is not one of this plugin's transactionalMessages; leave it out for a marketing message`);
-  const contact = await crm.getContact(env, message.contactId);
-  if (!contact) throw new NotifyInputError(`contact ${message.contactId} does not exist`);
-  if (message.channel === "email" && !contact.email) throw new NotifyInputError("this contact has no email address");
-  if (message.channel === "sms" && !contact.phone) throw new NotifyInputError("this contact has no phone number");
+  if (raw.messageClass !== undefined && typeof raw.messageClass !== "string") throw new NotifyInputError("messageClass must be a string");
+  const messageClass = raw.messageClass as string | undefined;
+  const purpose = messagePurpose(manifest, messageClass);
+  if (!purpose) throw new NotifyInputError(`messageClass ${messageClass} is not one of this plugin's transactionalMessages; leave it out for a marketing message`);
+  const contact = await crm.getContact(env, raw.contactId);
+  if (!contact) throw new NotifyInputError(`contact ${raw.contactId} does not exist`);
+  if (channel === "email" && !contact.email) throw new NotifyInputError("this contact has no email address");
+  if (channel === "sms" && !contact.phone) throw new NotifyInputError("this contact has no phone number");
   // Issue #162: the suppression list, before consent (a hard bounce stops a
   // transactional message too).
-  const suppressed = await activeSuppression(env, message.channel, (message.channel === "email" ? contact.email : contact.phone)!, purpose.kind);
-  if (suppressed) throw new NotifyInputError(`${suppressedText(suppressed, message.channel)} Nothing was queued.`);
+  const suppressed = await activeSuppression(env, channel, (channel === "email" ? contact.email : contact.phone)!, purpose.kind);
+  if (suppressed) throw new NotifyInputError(`${suppressedText(suppressed, channel)} Nothing was queued.`);
   let consent: ConsentShown = null;
   if (purpose.kind === "marketing") {
-    const c = await consentFor(env, contact.id, message.channel);
-    if (!c.valid) throw new NotifyInputError(`${noConsentText(c, message.channel)} Nothing was queued.`);
+    const c = await consentFor(env, contact.id, channel);
+    if (!c.valid) throw new NotifyInputError(`${noConsentText(c, channel)} Nothing was queued.`);
     consent = c;
   }
+  // Issue #159: a template is rendered here, once, for this contact. The
+  // rendered text is the message the card shows and the channel sends.
+  const { text, template } = await messageText(env, raw, tpl, contact.name?.text ?? null);
   const exact: ContactMessage = {
-    contactId: message.contactId,
-    channel: message.channel,
-    body: message.body,
-    ...(message.subject !== undefined ? { subject: message.subject } : {}),
-    ...(message.messageClass !== undefined ? { messageClass: message.messageClass } : {}),
+    contactId: raw.contactId,
+    channel,
+    body: text.body,
+    ...(text.subject !== undefined ? { subject: text.subject } : {}),
+    ...(messageClass !== undefined ? { messageClass } : {}),
   };
-  return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent };
+  return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent, ...(template ? { template } : {}) };
 }
 
 export { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
