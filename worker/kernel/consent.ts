@@ -148,8 +148,8 @@ export async function recordImplied(env: KernelEnv, plugin: string, input: unkno
 }
 
 // Express consent a workspace user records (the person asked them in person
-// or on the phone), or withdrawal. Kernel-only: the API and, from #162, the
-// unsubscribe endpoint. Any role may record a withdrawal; express consent
+// or on the phone), or withdrawal. Kernel-only: the API here; the unsubscribe
+// link and provider events use withdrawFor below (#162). Any role may record a withdrawal; express consent
 // needs an Owner or a Marketer, and after a withdrawal an Owner (PR #175).
 export class ConsentRefused extends Error {}
 export async function recordByUser(env: KernelEnv, contactId: unknown, input: unknown, user: { id: string; role: string }): Promise<{ consentId: string }> {
@@ -167,18 +167,59 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
       throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
     }
   }
+  if (i.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
   const consentId = crypto.randomUUID();
   const now = new Date().toISOString();
   await db
-    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, ?, 'active', 'recorded by a workspace user', 'core', ?, ?, ?)")
-    .bind(consentId, id, channel, i.basis, user.id, now, now)
+    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'express', 'active', 'recorded by a workspace user', 'core', ?, ?, ?)")
+    .bind(consentId, id, channel, user.id, now, now)
     .run();
   await appendHistory(env, "core", id, {
-    kind: i.basis === "express" ? "consent.express" : "consent.withdrawn",
-    summary: i.basis === "express" ? `A workspace user recorded that the contact asked for marketing ${channelWords(channel)}` : `A workspace user recorded that the contact withdrew consent to marketing ${channelWords(channel)}`,
+    kind: "consent.express",
+    summary: `A workspace user recorded that the contact asked for marketing ${channelWords(channel)}`,
     data: { consentId, channel, recordedBy: user.id },
   });
   return { consentId };
+}
+
+// How a withdrawal reached the kernel. Each reason and summary is the
+// kernel's own wording: a provider's text never becomes one (issue #162).
+const WITHDRAWAL = {
+  byUser: { reason: "recorded by a workspace user", summary: (ch: string) => `A workspace user recorded that the contact withdrew consent to marketing ${ch}` },
+  link: { reason: "unsubscribe link", summary: (ch: string) => `The contact unsubscribed from marketing ${ch} with the unsubscribe link` },
+  complaint: { reason: "spam complaint", summary: (ch: string) => `The email provider reported that the contact marked an email as spam, so consent to marketing ${ch} is withdrawn` },
+  stop: { reason: "STOP reply", summary: (ch: string) => `The contact replied STOP, so consent to marketing ${ch} is withdrawn` },
+} as const;
+export type WithdrawalHow = keyof typeof WITHDRAWAL;
+
+async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: string, channel: Channel, how: WithdrawalHow, recordedBy: string | null): Promise<string> {
+  const w = WITHDRAWAL[how];
+  const consentId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await db
+    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'withdrawn', 'active', ?, 'core', ?, ?, ?)")
+    .bind(consentId, contactId, channel, w.reason, recordedBy, now, now)
+    .run();
+  await appendHistory(env, "core", contactId, {
+    kind: "consent.withdrawn",
+    summary: w.summary(channelWords(channel)),
+    data: { consentId, channel, how: w.reason, ...(recordedBy ? { recordedBy } : {}) },
+  });
+  return consentId;
+}
+
+// A withdrawal no workspace user made: the unsubscribe link, a spam
+// complaint or a STOP reply (issue #162). Kernel-only, like every
+// withdrawal. Idempotent: when the contact's consent for the channel is
+// already withdrawn (and no express consent counts after it), nothing is
+// written, so a link pressed twice or an event delivered twice adds one
+// record. Null when nothing was written or the contact does not exist.
+export async function withdrawFor(env: KernelEnv, contactId: string, channel: Channel, how: Exclude<WithdrawalHow, "byUser">): Promise<string | null> {
+  const db = await database(env);
+  if (!(await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first())) return null;
+  const now = await consentFor(env, contactId, channel);
+  if (!now.valid && now.status === "withdrawn") return null;
+  return insertWithdrawal(db, env, contactId, channel, how, null);
 }
 
 // The statement that writes the express consent of a public form, next to
