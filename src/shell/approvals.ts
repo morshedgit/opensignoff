@@ -1395,8 +1395,9 @@ function providerSections(c: BundleChanges, m: Manifest | undefined, upgrade: bo
   const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
   const req = isObj(p.request) ? p.request : {};
   const fields = Array.isArray(req.fields) ? req.fields.filter(isObj) : [];
+  const unsub = isObj(req.unsubscribe) ? req.unsubscribe : null;
   const errors = Array.isArray(p.errors) ? p.errors.filter(isObj) : [];
-  const ev = isObj(p.events) ? p.events : null;
+  const ev =isObj(p.events) ? p.events : null;
   const types = ev && Array.isArray(ev.types) ? ev.types.filter(isObj) : [];
   const channel = p.channel === "sms" ? "text messages" : "email";
   return [
@@ -1412,6 +1413,18 @@ function providerSections(c: BundleChanges, m: Manifest | undefined, upgrade: bo
         {},
         fields.map((f) => h("li", {}, h("code", {}, one(f.name)), ": ", isStr(f.from) ? (PROVIDER_SOURCE_WORDS[f.from] ?? one(f.from)) : byPlugin("a fixed value", h("code", {}, one(f.value))))),
       ),
+      unsub
+        ? h(
+            "p",
+            {},
+            "For marketing email it also sends the one-click unsubscribe pair, filled in by opensignoff (the person's own https unsubscribe link and the fixed one-click text), as ",
+            unsub.in === "headers" ? "request headers " : "body fields ",
+            byPlugin("named", h("code", {}, one(unsub.listUnsubscribe))),
+            " and ",
+            byPlugin("named", h("code", {}, one(unsub.listUnsubscribePost))),
+            ".",
+          )
+        : null,
       typeof p.dailyLimit === "number" ? h("p", {}, `At most ${p.dailyLimit} messages a day (UTC) through it; more wait for the next day.`) : null,
       errors.length ? [h("h4", {}, "How its refusals are read"), h("ul", {}, errors.map((e) => h("li", {}, `${one(e.status)}: ${PROVIDER_REASON_WORDS[String(e.reason)] ?? one(e.reason)}`)))] : null,
       ev

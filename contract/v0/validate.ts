@@ -131,9 +131,15 @@ export type ProviderSource = "to" | "text" | "subject" | "from" | "fromName" | "
 export type ProviderField = { name: string; from?: ProviderSource; value?: string };
 export type ProviderReason = "invalid_recipient" | "rejected" | "auth" | "rate_limited" | "account" | "unavailable";
 export type ProviderEventKind = "hard_bounce" | "complaint" | "stop";
+// Contract 0.4 (issue #200): where an email provider takes the one-click
+// unsubscribe pair. The plugin names the two targets (HTTP request headers or
+// body fields, as the provider documents them); the kernel fills the values
+// (List-Unsubscribe: <https link>, List-Unsubscribe-Post: List-Unsubscribe=One-Click),
+// for marketing email with an https link only.
+export type ProviderUnsubscribe = { in: "headers" | "fields"; listUnsubscribe: string; listUnsubscribePost: string };
 export type ProviderDecl = {
   channel: "email" | "sms";
-  request: { url: string; method: "POST" | "PUT"; credential?: string; format: "json" | "form"; fields: ProviderField[] };
+  request: { url: string; method: "POST" | "PUT"; credential?: string; format: "json" | "form"; fields: ProviderField[]; unsubscribe?: ProviderUnsubscribe };
   response: { messageId: string };
   errors?: { status: number; reason: ProviderReason }[];
   dailyLimit?: number;
@@ -159,6 +165,12 @@ export const PROVIDER_SOURCES: Record<"email" | "sms", readonly ProviderSource[]
 };
 // complaint is an email spam report, stop an SMS STOP reply (issue #162).
 export const PROVIDER_EVENT_CHANNELS: Record<ProviderEventKind, readonly ("email" | "sms")[]> = { hard_bounce: ["email", "sms"], complaint: ["email"], stop: ["sms"] };
+
+// Request headers a provider description never names: the refused-header list
+// of credentials (#14/#174) plus the ones the gateway drops from a plugin's
+// request anyway.
+const PROVIDER_HEADERS_DROPPED: readonly string[] = ["authorization", "proxy-authorization", "cookie", "host"];
+export const providerHeaderRefused = (name: string): boolean => PROVIDER_HEADERS_DROPPED.includes(name.toLowerCase()) || credentialHeaderForbidden(name);
 
 // The endpoint's problem, or null. The gateway checks it again when sending.
 export function providerEndpointProblem(m: Pick<Manifest, "http" | "provider">): string | null {
@@ -591,6 +603,28 @@ function checkProvider(m: Manifest, add: Add): void {
     p.request.fields.forEach((f, i) => {
       for (const other of names) if (other.startsWith(`${f.name}.`)) bad(`/request/fields/${i}/name`, `field ${f.name} is also the parent of ${other}`);
     });
+  }
+  const u = p.request.unsubscribe;
+  if (u) {
+    const ub = (path: string, message: string) => bad(`/request/unsubscribe${path}`, message);
+    if (p.channel !== "email") ub("", "the one-click unsubscribe pair is for email providers only");
+    if (u.listUnsubscribe.toLowerCase() === u.listUnsubscribePost.toLowerCase()) ub("/listUnsubscribePost", "the two unsubscribe targets need different names");
+    const cred = p.request.credential !== undefined ? (m.http?.credentials ?? []).find((c) => c.name === p.request.credential) : undefined;
+    const credHeader = cred ? credentialWire(cred).header : null;
+    const targets: [string, string][] = [["/listUnsubscribe", u.listUnsubscribe], ["/listUnsubscribePost", u.listUnsubscribePost]];
+    for (const [at, name] of targets) {
+      if (u.in === "headers") {
+        if (providerHeaderRefused(name)) ub(at, `${name} is a header a provider description may not set (it could carry a key or change how the request is sent)`);
+        else if (credHeader !== null && name.toLowerCase() === credHeader) ub(at, `${name} is the header that carries the key; the unsubscribe pair may not use it`);
+      } else {
+        if (name.split(".").some((part) => PROVIDER_FORBIDDEN_SEGMENTS.includes(part))) ub(at, `${name} uses a name part (${PROVIDER_FORBIDDEN_SEGMENTS.join(", ")}) that a JSON body cannot hold safely`);
+        if (names.has(name)) ub(at, `${name} is already a body field`);
+        else if (p.request.format === "json") {
+          for (const other of names) if (other.startsWith(`${name}.`) || name.startsWith(`${other}.`)) ub(at, `${name} and the body field ${other} would nest in each other`);
+        }
+        names.add(name);
+      }
+    }
   }
   for (const need of p.channel === "email" ? ["to", "text", "subject", "from"] : ["to", "text"]) {
     if (!sources.has(need)) bad("/request/fields", `a ${p.channel} provider must send the kernel field ${need}`);
