@@ -1,12 +1,13 @@
 // Install and upgrade requests. A bundle is validated in the kernel and then
-// becomes an approval ticket; nothing is compiled, loaded or migrated until
-// that ticket is approved (approvals.ts calls PluginSupervisor.install).
+// becomes an approval ticket (its worker.ts is compiled first, issue #195);
+// nothing is loaded or migrated until that ticket is approved (approvals.ts calls PluginSupervisor.install).
 // Every caller (the test routes now, the MCP server and git sync later) goes
 // through these two functions.
 import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
 import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
-import { plugins, type KernelEnv } from "./env.ts";
+import { compilePlugin } from "./compile.ts";
+import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
 import { isKeptChoice, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -53,6 +54,20 @@ async function consentItems(env: KernelEnv, manifest: Manifest): Promise<Approva
     }
   }
   return items;
+}
+
+// Issue #195: the code is compiled when the request is made, the way a
+// preview compiles it (compile.ts), so code that cannot compile never reaches
+// an approver. The compile at approval (supervisor.ts) stays as the second
+// check. The compiler's message is the plugin's text: it goes in a BundleError
+// message, which the MCP server and the shell show as untrusted text.
+async function compileErrors(bundle: Bundle): Promise<BundleError[]> {
+  try {
+    await compilePlugin(bundle["worker.ts"]);
+    return [];
+  } catch (err) {
+    return [{ code: "worker.compile-failed", file: "worker.ts", path: "", message: errorMessage(err) }];
+  }
 }
 
 // Contract 0.3 (issue #12): a plugin may not subscribe to an event whose
@@ -114,6 +129,8 @@ export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { ke
   }
   const scopeErrors = await eventScopeErrors(env, manifest);
   if (scopeErrors.length > 0) return { ok: false, status: 422, error: "bundle is not valid", errors: scopeErrors };
+  const compile = await compileErrors(bundle);
+  if (compile.length > 0) return { ok: false, status: 422, error: "worker.ts does not compile, so no sign-off was requested", errors: compile };
   // Issue #166: a pending ticket left by an earlier install of this name (the
   // uninstall's withdraw step is best effort) must never be performed under
   // the new install. Withdrawn here, and again when the install is approved.
@@ -147,6 +164,8 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
     const scopeErrors = await eventScopeErrors(env, manifest);
     if (scopeErrors.length > 0) return { ok: false, status: 422, error: "upgrade is not valid", errors: scopeErrors };
   }
+  const compile = await compileErrors(bundle);
+  if (compile.length > 0) return { ok: false, status: 422, error: "worker.ts does not compile, so no sign-off was requested", errors: compile };
   const ticket = await approvalQueue(env).create({
     plugin: current.name,
     scope: "kernel.upgrade",
