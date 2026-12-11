@@ -16,7 +16,9 @@
 //   contact.name, contact.firstName   the contact, from the kernel's contacts
 //   business.name, business.address   the Owner's Settings, Business
 //   values.<key>                      the plugin's values for this message
-//   contact.fields.<key>              reserved for custom fields (#168)
+//   contact.fields.<key>              the sending plugin's own contact field
+//                                     <key> on this contact (contract 0.4,
+//                                     issue #168); only fields it declares
 // The default is template text: used when the value is missing or empty.
 //
 // Messages are plain text (the email channel sends `text`, never `html`), so
@@ -47,6 +49,10 @@ export type RenderContext = {
   readonly contact: { readonly name: string | null };
   readonly business: { readonly name: string; readonly address: string } | null;
   readonly values: Readonly<Record<string, string>>;
+  // Contract 0.4 (issue #168): the sending plugin's declared contact fields
+  // on this contact, as text, null where the contact has no value. Absent:
+  // the plugin declares none.
+  readonly fields?: Readonly<Record<string, string | null>>;
 };
 
 export class TemplateError extends Error {}
@@ -151,7 +157,16 @@ function contextResolver(ctx: RenderContext) {
       if (p.fallback !== null) return { value: p.fallback, source: "default" };
       throw new TemplateError(`${missing} Give a default, for example {{ ${p.name} | there }}.`);
     };
-    if (p.name.startsWith("contact.fields.")) throw new TemplateError(`{{ ${p.name} }}: custom contact fields are not available in this kernel yet.`);
+    if (p.name.startsWith("contact.fields.")) {
+      const key = p.name.slice("contact.fields.".length);
+      if (!ctx.fields || !Object.prototype.hasOwnProperty.call(ctx.fields, key)) throw new TemplateError(`{{ ${p.name} }}: ${key} is not one of this plugin's contact fields (manifest contactFields).`);
+      const value = ctx.fields[key];
+      if (value) {
+        const bad = valueProblem(value, `The contact field ${key}, used by {{ ${p.name} }},`);
+        if (bad) throw new TemplateError(bad);
+      }
+      return or(value, "contact", `The contact has no value for ${key}, used by {{ ${p.name} }}.`);
+    }
     if (p.name === "contact.name" || p.name === "contact.firstName") {
       const full = ctx.contact.name?.trim() ?? "";
       const value = p.name === "contact.name" ? full : (full.split(/\s+/)[0] ?? "");

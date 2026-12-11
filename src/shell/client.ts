@@ -168,6 +168,18 @@ export type ContactSummary = {
   readonly email: string | null;
   readonly phone: string | null;
   readonly updatedAt: string;
+  // Contract 0.4 (issue #168): details installed plugins keep on the
+  // contact. Display name, title and value are plugin text.
+  readonly fields?: readonly ContactFieldInfo[];
+};
+export type ContactFieldInfo = {
+  readonly plugin: string;
+  readonly displayName: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string };
+  readonly name: string;
+  readonly title: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string };
+  readonly type: "text" | "number" | "boolean" | "date" | "choice";
+  readonly value: { readonly kind: "untrusted_data"; readonly value: unknown; readonly source: string };
+  readonly updatedAt: string;
 };
 
 // A contact deletion on request (issue #163). No personal detail: who, when,

@@ -24,6 +24,7 @@ import { defaultCountryCode } from "./phone.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 import { database } from "./schema.ts";
 import { readTemplateMessage, renderTemplate, TemplateError, templateRefusal, type TemplateVar } from "../../src/shell/template.ts";
+import { templateFields } from "./contact-fields.ts";
 
 export { NotifyInputError, notifyTeam, notifyUsers, listNotifications, markRead, type Notification } from "./team.ts";
 import { NotifyInputError } from "./team.ts";
@@ -80,10 +81,11 @@ function templateOf(raw: Record<string, unknown>): ReturnType<typeof readTemplat
 // Renders a template message for its contact (contract 0.4, issue #159), or
 // returns the plain message's text. The preview renders through the same
 // renderTemplate against its own contact (preview.ts).
-async function messageText(env: KernelEnv, raw: Record<string, unknown>, tpl: ReturnType<typeof templateOf>, contactName: string | null): Promise<{ text: { subject?: string; body: string }; template?: StoredTemplate }> {
+async function messageText(env: KernelEnv, raw: Record<string, unknown>, tpl: ReturnType<typeof templateOf>, contactName: string | null, fields?: () => Promise<Record<string, string | null> | undefined>): Promise<{ text: { subject?: string; body: string }; template?: StoredTemplate }> {
   if (!tpl) return { text: { body: raw.body as string, ...(raw.subject !== undefined ? { subject: raw.subject as string } : {}) } };
   try {
-    const r = renderTemplate(tpl.template, { contact: { name: contactName }, business: await businessForTemplate(env), values: tpl.values });
+    const f = fields ? await fields() : undefined;
+    const r = renderTemplate(tpl.template, { contact: { name: contactName }, business: await businessForTemplate(env), values: tpl.values, ...(f ? { fields: f } : {}) });
     return { text: { body: r.body, ...(r.subject !== undefined ? { subject: r.subject } : {}) }, template: { ...tpl.template, vars: r.vars } };
   } catch (err) {
     if (err instanceof TemplateError) throw new NotifyInputError(templateRefusal(err));
@@ -99,7 +101,7 @@ export function messagePurpose(manifest: Pick<Manifest, "transactionalMessages">
 
 // `manifest` is the plugin's installed manifest: only a class it declares,
 // which the Owner approved at install, makes a message transactional.
-export async function prepareContactMessage(env: KernelEnv, input: ContactMessage | TemplateMessage, manifest: Pick<Manifest, "transactionalMessages"> | null): Promise<StoredContactMessage> {
+export async function prepareContactMessage(env: KernelEnv, input: ContactMessage | TemplateMessage, manifest: (Pick<Manifest, "transactionalMessages"> & Partial<Pick<Manifest, "name" | "contactFields">>) | null): Promise<StoredContactMessage> {
   if (typeof input !== "object" || input === null) throw new NotifyInputError("message must be an object");
   const raw = input as unknown as Record<string, unknown>;
   for (const k of Object.keys(raw)) if (!["contactId", "channel", "subject", "body", "messageClass", "template", "values"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
@@ -131,7 +133,10 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
   }
   // Issue #159: a template is rendered here, once, for this contact. The
   // rendered text is the message the card shows and the channel sends.
-  const { text, template } = await messageText(env, raw, tpl, contact.name?.text ?? null);
+  // Contract 0.4 (issue #168): {{ contact.fields.<key> }} reads the
+  // plugin's own contact fields, fixed now like every other value.
+  const fields = manifest?.name && manifest.contactFields?.length ? () => templateFields(env, manifest as Manifest, contact.id) : undefined;
+  const { text, template } = await messageText(env, raw, tpl, contact.name?.text ?? null, fields);
   const exact: ContactMessage = {
     contactId: raw.contactId,
     channel,

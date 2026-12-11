@@ -17,6 +17,7 @@ import { Hono, type Context } from "hono";
 import { credentialPlaceholder, credentialWire, type Bundle } from "../../contract/v0/validate.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import * as crm from "./crm.ts";
+import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import {
   acceptInvite,
@@ -365,7 +366,10 @@ route("GET", "/contacts", ANY_ROLE, async (c) => {
   const limitText = c.req.query("limit");
   const limit = limitText === undefined ? undefined : Number(limitText);
   try {
-    return c.json({ contacts: await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) }) });
+    const contacts = await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) });
+    // Plugin-declared details (issue #168), wrapped as plugin text.
+    const fields = await contactFieldsViews(c.env, contacts.map((x) => x.id));
+    return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView) })) });
   } catch (err) {
     if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
     throw err;
@@ -377,7 +381,8 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   const contact = await crm.getContact(c.env, id);
   if (!contact) return apiError(404, "contact.unknown", "No such contact.");
   const [history, deals] = await Promise.all([crm.getHistory(c.env, id, { limit: 100 }), crm.findDeals(c.env, { contactId: id, limit: 100 })]);
-  return c.json({ contact, history, deals });
+  const fields = (await contactFieldsView(c.env, id)).map(wrapFieldView);
+  return c.json({ contact: { ...contact, fields }, history, deals });
 });
 
 // ---------------------------------------------------------------------------
