@@ -3,6 +3,7 @@
 // the test fixture (scripts/fixtures/fake-kernel.ts) answers the same API.
 import type { ApprovalItem, ApprovalState, ContactMessage, HttpSendRequest } from "../../contract/v0/types.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
+import type { TemplateVar } from "./template.ts";
 
 // A transactional class's title and description are the plugin's text.
 export type MessagePurpose = { readonly kind: "marketing" } | { readonly kind: "transactional"; readonly class: string; readonly title: string; readonly description: string };
@@ -43,6 +44,10 @@ export type ApprovalPayload =
       // both as the kernel found them when the ticket was created.
       readonly purpose: MessagePurpose;
       readonly consent: MessageConsent | null;
+      // Contract 0.4 (issue #159): the template the kernel rendered the
+      // message from, and each placeholder's value. The card renders it
+      // again and offers Approve only when that gives `message`.
+      readonly template?: { readonly subject?: string; readonly body: string; readonly vars: readonly TemplateVar[] };
     }
   // http.write: the exact request the gateway will send. The secret is never
   // included; `credential` only names it.
