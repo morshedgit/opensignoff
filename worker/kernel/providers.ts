@@ -87,12 +87,14 @@ export type ProviderFields = Partial<Record<ProviderSource, string>>;
 
 // The body the description asks for, as it will be sent. A field whose
 // kernel value is missing (no sender name, no unsubscribe link) is left out.
-export function providerBody(p: ProviderDecl, fields: ProviderFields): { contentType: string; body: string } {
+export function providerBody(p: ProviderDecl, fields: ProviderFields, unsubscribeHeaders: Record<string, string> = {}): { contentType: string; body: string } {
   const pairs: [string, string][] = [];
   for (const f of p.request.fields) {
     const v = f.value ?? (f.from !== undefined ? fields[f.from] : undefined);
     if (v !== undefined) pairs.push([f.name, v]);
   }
+  const u = p.request.unsubscribe;
+  if (u?.in === "fields") for (const [name, v] of unsubscribePairs(u, unsubscribeHeaders)) pairs.push([name, v]);
   if (p.request.format === "form") return { contentType: "application/x-www-form-urlencoded", body: new URLSearchParams(pairs).toString() };
   // Objects with no prototype, and a level is entered only when it is this
   // body's own, so a field name such as `constructor.prototype.x` can never
@@ -112,6 +114,24 @@ export function providerBody(p: ProviderDecl, fields: ProviderFields): { content
     at[parts[parts.length - 1]] = v;
   }
   return { contentType: "application/json", body: JSON.stringify(out) };
+}
+
+// Issue #200: the two kernel-filled values (List-Unsubscribe and
+// List-Unsubscribe-Post, from unsubscribeFor) at the names the description
+// gave. Empty when the message has no https link (a transactional message, or
+// an origin that is not https): unsubscribeFor then returns no headers.
+export function unsubscribePairs(u: NonNullable<ProviderDecl["request"]["unsubscribe"]>, headers: Record<string, string>): [string, string][] {
+  const link = headers["List-Unsubscribe"];
+  const post = headers["List-Unsubscribe-Post"];
+  if (link === undefined || post === undefined || !/^<https:\/\//.test(link)) return [];
+  return [[u.listUnsubscribe, link], [u.listUnsubscribePost, post]];
+}
+
+// The extra request headers a description asks for (issue #200): only the
+// two kernel-filled values, under names the validator has checked.
+export function providerHeaders(p: ProviderDecl, unsubscribeHeaders: Record<string, string>): Record<string, string> {
+  const u = p.request.unsubscribe;
+  return u?.in === "headers" ? Object.fromEntries(unsubscribePairs(u, unsubscribeHeaders)) : {};
 }
 
 // The message id at a JSON Pointer of the answer, or null. Only a short
@@ -208,6 +228,7 @@ export function providerChannel(env: KernelEnv, plugin: string, manifest: Manife
     ...(p.dailyLimit !== undefined ? { dailyLimit: p.dailyLimit } : {}),
     async send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendResult> {
       const fields: ProviderFields = { to };
+      let unsubscribeHeaders: Record<string, string> = {};
       if (channel === "email") {
         // The same email the Cloudflare channel sends: the Owner's sender,
         // the subject, the body with the kernel's footer and, for
@@ -223,6 +244,7 @@ export function providerChannel(env: KernelEnv, plugin: string, manifest: Manife
           ...(e.sender.replyTo ? { replyTo: e.sender.replyTo } : {}),
           ...(e.unsubscribe ? { unsubscribeUrl: e.unsubscribe.url } : {}),
         });
+        if (e.unsubscribe) unsubscribeHeaders = e.unsubscribe.headers;
       } else {
         // Issue #199: a marketing text message goes only through a provider
         // that reports STOP replies (checked again here, at the request).
@@ -239,8 +261,8 @@ export function providerChannel(env: KernelEnv, plugin: string, manifest: Manife
           return { ok: false, error: `no sender is set for provider ${plugin}; nothing was sent`, reason: `No sender number or name is set for the provider ${plugin} yet. An Owner sets it in Settings, where the provider for text messages is chosen. ${NOT_SENT}` };
         }
       }
-      const { contentType, body } = providerBody(p, fields);
-      const req = { url: p.request.url, method: p.request.method, headers: { "content-type": contentType }, body, ...(p.request.credential !== undefined ? { credential: p.request.credential } : {}) };
+      const { contentType, body } = providerBody(p, fields, unsubscribeHeaders);
+      const req = { url: p.request.url, method: p.request.method, headers: { ...providerHeaders(p, unsubscribeHeaders), "content-type": contentType }, body, ...(p.request.credential !== undefined ? { credential: p.request.credential } : {}) };
       // The checks the gateway makes again when sending, here first so a
       // description that cannot be sent says so in kernel words.
       try {
@@ -387,6 +409,7 @@ export function providerConsentText(p: ProviderDecl): string {
     `Once you pick it in Settings, every approved ${what(p.channel)} goes to ${p.request.method} ${p.request.url}.`,
     `What leaves for ${hostOf(p.request.url)}: ${sentFields(p).join(", ")}.`,
     fixed.length ? `Fixed values it adds: ${fixed.join(", ")}.` : "",
+    p.request.unsubscribe ? `For marketing email it also sends the one-click unsubscribe pair, filled by opensignoff, as ${p.request.unsubscribe.in === "headers" ? "request headers" : "body fields"} ${p.request.unsubscribe.listUnsubscribe} and ${p.request.unsubscribe.listUnsubscribePost}.` : "",
     p.request.credential ? `Sent with the key ${p.request.credential}.` : "No key is sent.",
     p.dailyLimit !== undefined ? `At most ${p.dailyLimit} messages a day (UTC) through it.` : "",
     p.events ? `It may report ${[...new Set(p.events.types.map((t) => t.event))].join(", ")} events, which put the address on the suppression list.` : "",
