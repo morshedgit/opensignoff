@@ -1,5 +1,5 @@
 // Contact deletion on request (issue #163, contract 0.3; owner 2026-12-11,
-// design review Q10). docs/kernel.md section 18.
+// design review Q10). docs/kernel.md section 20.
 //
 // An Owner deletes a contact when the person asks. The kernel:
 // 1. lists a one-way fingerprint of the contact's email and phone on the
@@ -65,7 +65,7 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   // Fingerprints first: without VAULT_KEY this throws and nothing is deleted.
-  const listing = await listStatements(db, env, [{ kind: "email", value: contact.email }, { kind: "phone", value: contact.phone }], now);
+  const listing = await listStatements(db, env, [{ channel: "email", value: contact.email }, { channel: "sms", value: contact.phone }], now);
 
   // Who is expected to confirm, decided now.
   const subscribers = new Set(await subscribersOf(env, CONTACT_DELETED_EVENT));
@@ -79,7 +79,7 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   const consentRecords = await counts("contact_consents");
 
   // The text the contact can still be found by elsewhere. The name is not
-  // swept: a short name would match unrelated text (docs/kernel.md 18).
+  // swept: a short name would match unrelated text (docs/kernel.md section 20).
   const needles = [contact.id, contact.email, contact.phone].filter((n): n is string => n !== null && n !== "");
   const sweep = (table: string, cols: string[]) =>
     needles.map((n) =>

@@ -44,6 +44,9 @@ import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageIn
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings } from "./consent.ts";
+import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret } from "./suppression.ts";
+import { publicOrigin } from "./public-site.ts";
+import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
@@ -553,6 +556,23 @@ route("POST", "/settings/consent", OWNER, async (c) => {
   }
 });
 
+// Sending limits (issue #164): anyone may read them and today's count; an
+// Owner changes them and sees every change (raising a limit is logged).
+route("GET", "/settings/sending", ANY_ROLE, async (c) => {
+  const owner = c.get("user").role === "owner";
+  return c.json({ settings: await sendingSettings(c.env), sentToday: await sentToday(c.env), ...(owner ? { changes: await limitChanges(c.env) } : {}) });
+});
+
+route("POST", "/settings/sending", OWNER, async (c) => {
+  try {
+    const { settings } = await setSendingSettings(c.env, c.get("body"), c.get("user").id);
+    return c.json({ settings, sentToday: await sentToday(c.env), changes: await limitChanges(c.env) });
+  } catch (err) {
+    if (err instanceof SendingInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
 route("GET", "/contacts/:id/consent", ANY_ROLE, async (c) => {
   const id = c.req.param("id")!;
   if (!(await crm.getContact(c.env, id))) return apiError(404, "contact.unknown", "No such contact.");
@@ -590,6 +610,40 @@ route("POST", "/contacts/:id/delete", OWNER, async (c) => {
 });
 
 route("GET", "/contact-deletions", OWNER, async (c) => c.json({ deletions: await listDeletions(c.env) }));
+// Issue #162: the suppression list (Owner only: it holds addresses) and the
+// secret that signs provider events.
+route("GET", "/suppressions", OWNER, async (c) => {
+  const address = c.req.query("address");
+  if (address !== undefined && address.length > 320) return apiError(400, "input.invalid", "address must be at most 320 characters.");
+  return c.json({ suppressions: await listSuppressions(c.env, address === undefined ? {} : { address }) });
+});
+
+route("DELETE", "/suppressions/:id", OWNER, async (c) => {
+  const done = await removeSuppression(c.env, c.req.param("id")!, c.get("user").id);
+  return done ? c.json({ ok: true }) : apiError(404, "suppression.unknown", "No such entry on the suppression list.");
+});
+
+const providerEndpoint = (env: Parameters<typeof publicOrigin>[0], p: string) => {
+  const o = publicOrigin(env);
+  return o ? `${o}${PROVIDER_PATH}${p}` : null;
+};
+route("GET", "/settings/provider-events", OWNER, async (c) =>
+  c.json({ providers: (await providerStatus(c.env)).map((p) => ({ ...p, endpoint: providerEndpoint(c.env, p.provider) })) }),
+);
+
+// Creates or replaces the secret. It is in this answer only; the vault
+// keeps it encrypted and no route shows it again.
+route("POST", "/settings/provider-events/:name/secret", OWNER, async (c) => {
+  const p = c.req.param("name")!;
+  if (!isProvider(p)) return apiError(404, "provider.unknown", "No such provider. The only one is generic.");
+  return c.json({ provider: p, secret: await rotateProviderSecret(c.env, p, c.get("user").id), endpoint: providerEndpoint(c.env, p) });
+});
+
+route("DELETE", "/settings/provider-events/:name/secret", OWNER, async (c) => {
+  const p = c.req.param("name")!;
+  if (!isProvider(p)) return apiError(404, "provider.unknown", "No such provider. The only one is generic.");
+  return c.json({ ok: await deleteProviderSecret(c.env, p) });
+});
 
 // The sign-in preview of a page waiting for sign-off: the stored document,
 // with only its image URLs changed to capability links (below), under the

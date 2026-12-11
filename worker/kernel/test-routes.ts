@@ -5,7 +5,7 @@
 // same kernel functions it will call.
 import { Hono } from "hono";
 import type { Bundle } from "../../contract/v0/validate.ts";
-import { approvalQueue, decideApproval } from "./approvals.ts";
+import { approvalQueue, decideApproval, endExpiredDeferred } from "./approvals.ts";
 import { EMBED_PREFIX, KERNEL_ENV_NAMES, plugins, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
@@ -19,6 +19,7 @@ import { livePage } from "./pages.ts";
 import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
 import { recordByUser } from "./consent.ts";
+import { addSuppression } from "./suppression.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -162,6 +163,13 @@ for (const decision of ["approve", "reject"] as const) {
   });
 }
 
+// Issue #163: a suppression entry without a signed provider event, so the
+// deletion test can check the entry loses its plain address.
+app.post("/suppressions/add", async (c) => {
+  const { channel, address, reason } = await c.req.json<{ channel: "email" | "sms"; address: string; reason: "hard_bounce" | "complaint" | "stop" }>();
+  return c.json({ added: await addSuppression(c.env, { channel, address, reason, source: "test" }) });
+});
+
 // Issue #163: every place in the kernel's D1 tables and the approval queue
 // that still holds one of `needles` (a deleted contact's id, email, phone or
 // name). Walks sqlite_master, so a table added later is covered without
@@ -207,6 +215,25 @@ app.get("/workflow-row/:id", async (c) => {
 // Calls the queue's expiry directly, as the ticket's Workflow does when its
 // wait times out, to test the guard on its own.
 app.post("/approvals/:id/expire", async (c) => c.json(await approvalQueue(c.env).expire(c.req.param("id"))));
+
+// Issue #164: makes a waiting approved send due now, as if the next UTC day
+// had come, so the next cron run sends it.
+app.post("/approvals/:id/deferred-due", async (c) => {
+  const a = await approvalQueue(c.env).defer(c.req.param("id"), new Date(Date.now() - 1000).toISOString());
+  return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
+});
+
+// Issue #164: moves a ticket's expiry or its send lease into the past, and
+// runs what the ticket's Workflow does when its wait ends for a waiting send.
+app.post("/approvals/:id/backdate", async (c) => {
+  const body = await c.req.json<{ expired?: boolean; leaseMinutesAgo?: number }>();
+  const a = await approvalQueue(c.env).backdateForTest(c.req.param("id"), body);
+  return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
+});
+app.post("/approvals/:id/end-expired-deferred", async (c) => {
+  const a = await approvalQueue(c.env).get(c.req.param("id"));
+  return a ? c.json({ ended: await endExpiredDeferred(c.env, a) }) : c.json({ error: "no such approval" }, 404);
+});
 
 // Makes the test outbound channel fail (or work again).
 app.post("/fake-core/channel-fails", async (c) => {
@@ -293,9 +320,9 @@ app.get("/public-routes", (c) => c.json({ routes: PUBLIC_ROUTES, registered: pub
 // ctx.exports loopback (no dev registry hop), with the raw path given here.
 // Answers what came back, read inside workerd.
 app.post("/public-loopback", async (c) => {
-  const { path, method = "GET", headers = {} } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string> }>();
+  const { path, method = "GET", headers = {}, body: sent } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string>; body?: string }>();
   const site = (c.executionCtx as unknown as { exports: { PublicSite: Fetcher } }).exports.PublicSite;
-  const req = new Request(`https://example.com${path}`, { method, headers });
+  const req = new Request(`https://example.com${path}`, { method, headers, body: sent });
   const res = await site.fetch(req);
   const bytes = new Uint8Array(await res.arrayBuffer());
   let body = "";

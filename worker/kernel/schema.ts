@@ -446,6 +446,63 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #164 (send-limits.ts): the Owner's sending limits, one row
+    // (defaults in send-limits.ts when there is none); every change to them,
+    // so raising a limit is always on record; and the per-UTC-day counters of
+    // messages sent, with the once-a-day notice markers.
+    name: "0018_sending_limits",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS sending_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        campaign_recipients INTEGER NOT NULL,
+        daily_messages INTEGER NOT NULL,
+        pending_per_plugin INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS sending_limit_changes (
+        id TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        by TEXT NOT NULL,
+        setting TEXT NOT NULL,
+        from_value INTEGER NOT NULL,
+        to_value INTEGER NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS sending_limit_changes_at ON sending_limit_changes (at)`,
+      `CREATE TABLE IF NOT EXISTS send_counters (
+        key TEXT NOT NULL,
+        day INTEGER NOT NULL,
+        n INTEGER NOT NULL,
+        PRIMARY KEY (key, day)
+      )`,
+    ],
+  },
+  {
+    // Issue #162: the suppression list (suppression.ts). One row per channel,
+    // address and reason. `fingerprint` is an HMAC of the normalized address
+    // under a key derived from VAULT_KEY, and every lookup goes by it;
+    // `address` is the normalized address itself, shown to the Owner, and may
+    // be cleared (a contact deletion, #163) without losing the entry. A
+    // removal by the Owner is recorded, not deleted; a new event for the same
+    // address and reason puts it back.
+    name: "0017_suppressions",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS suppressions (
+        id TEXT PRIMARY KEY,
+        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+        fingerprint TEXT NOT NULL,
+        address TEXT,
+        reason TEXT NOT NULL CHECK (reason IN ('hard_bounce', 'complaint', 'stop')),
+        source TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        removed_at TEXT,
+        removed_by TEXT,
+        UNIQUE (channel, fingerprint, reason)
+      )`,
+      `CREATE INDEX IF NOT EXISTS suppressions_active ON suppressions (removed_at, created_at)`,
+    ],
+  },
+  {
     // Issue #163 (deletion.ts): contact deletion on request.
     // - contact_deletions: one row per deletion, with no personal detail:
     //   who deleted, when, the event that told the plugins, and counts.
@@ -457,7 +514,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     //   holding a listed address gets no marketing message, whatever consent
     //   a later import or form records. Never the address itself.
     // This is the one place the kernel deletes timeline rows (docs/kernel.md
-    // section 18); the timeline stays append only for every other caller.
+    // section 20); the timeline stays append only for every other caller.
     name: "0019_contact_deletion",
     statements: [
       `CREATE TABLE IF NOT EXISTS contact_deletions (
@@ -477,7 +534,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
       `CREATE TABLE IF NOT EXISTS do_not_contact (
         fingerprint TEXT PRIMARY KEY,
-        kind TEXT NOT NULL CHECK (kind IN ('email', 'phone')),
+        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
         added_at TEXT NOT NULL
       )`,
     ],

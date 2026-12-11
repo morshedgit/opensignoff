@@ -11,6 +11,7 @@
 //   #/pages                     live public pages, with Unpublish (issue #93)
 //   #/contacts                  contacts; Owner: delete on request (issue #163)
 //   #/settings/business         business name and address (Owner sets it)
+//   #/settings/sending          sending limits (Owner sets them, issue #164)
 //   #/sign-in                   sign in
 //   #/setup                     create the first Owner with the setup token
 //   #/invite                    an invited user sets a password
@@ -27,6 +28,7 @@ import { ContactsView } from "./contacts-view.ts";
 import { PagesViews } from "./pages-view.ts";
 import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
+import { SendingView } from "./sending-view.ts";
 import { h, type VNode } from "./vdom.ts";
 
 export type Route =
@@ -38,6 +40,7 @@ export type Route =
   | { kind: "pages" }
   | { kind: "contacts" }
   | { kind: "business" }
+  | { kind: "sending" }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
@@ -59,6 +62,7 @@ export function parseHash(hash: string): Route {
   }
   if (parts.length === 1 && (SIMPLE as readonly string[]).includes(parts[0])) return { kind: parts[0] as (typeof SIMPLE)[number] };
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
+  if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
@@ -89,6 +93,7 @@ export class Shell {
   readonly #account: AccountViews;
   #pages: PagesViews;
   #contacts: ContactsView;
+  #sending: SendingView;
   #home: PluginsHome;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
@@ -101,6 +106,7 @@ export class Shell {
     this.#navigate = opts.navigate ?? (() => rerender());
     this.#pages = new PagesViews({ client, onChange: rerender, format });
     this.#contacts = new ContactsView({ client, onChange: rerender, format });
+    this.#sending = new SendingView({ client, onChange: rerender, format });
     this.#home = new PluginsHome({ client, onChange: rerender, format });
     this.#account = new AccountViews({
       client,
@@ -128,6 +134,7 @@ export class Shell {
     this.#inbox = null;
     this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#contacts = new ContactsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#home = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#account.reset();
   }
@@ -136,6 +143,7 @@ export class Shell {
     this.#account.leave(route.kind);
     this.#pages.leave(route.kind);
     this.#contacts.leave(route.kind);
+    this.#sending.leave(route.kind);
     this.#home.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
@@ -180,6 +188,8 @@ export class Shell {
         return this.#contacts.render(me);
       case "business":
         return this.#pages.business(me);
+      case "sending":
+        return this.#sending.render(me);
       case "home":
         return this.#home.render(me);
       case "plugin":

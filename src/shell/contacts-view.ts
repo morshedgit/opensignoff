@@ -1,4 +1,4 @@
-// The Contacts view (issue #163, docs/kernel.md section 18).
+// The Contacts view (issue #163, docs/kernel.md section 20).
 //
 // Every role sees the contact list and can search it. An Owner can delete a
 // contact on the person's request: final, so it asks for a confirm step

@@ -24,7 +24,9 @@ visitor ──> example.com (business site Worker)
                                                              ├── GET  <page path>       a published page
                                                              ├── GET  /_os/a/<assetId>   an image on a published page
                                                              ├── POST /_os/f/<plugin>/<formId>    a form submission
-                                                             └── GET, POST /_os/c/<token>   a sign-up confirmation (issue #157)
+                                                             ├── GET, POST /_os/c/<token>   a sign-up confirmation (issue #157)
+                                                             ├── GET, POST /_os/u/<token>   the unsubscribe link (issue #162)
+                                                             └── POST /_os/p/<provider>     signed provider events (issue #162)
 
 owner, AI ──> app.example.com (Custom Domain on the same opensignoff Worker, default entrypoint)
                  ├── /          admin shell (static assets)
@@ -42,7 +44,7 @@ This split is the main structural guard. A mistake in the site's forwarding (for
 
 Two kinds of path:
 
-- **`/_os/*`, always.** Form posts, page images and sign-up confirmation links (`/_os/c/`, issue #157). The prefix is reserved: no page may be published under it.
+- **`/_os/*`, always.** Form posts, page images, sign-up confirmation links (`/_os/c/`, issue #157), unsubscribe links (`/_os/u/`) and provider events (`/_os/p/`, issue #162). The prefix is reserved: no page may be published under it.
 - **Published page paths, such as `/holidays-landingpage`.** Owner decision 1 (section 13): the site handles the request first, and only when its own answer is `404` for a `GET` or `HEAD` does it ask opensignoff. If opensignoff also answers `404`, the site's own `404` goes back to the visitor.
 
 Why the site goes first: the business's own pages always win. A plugin can never shadow `/login`, `/checkout` or any other real page by publishing at that path, and a new page needs no change to the site Worker. The cost is one extra binding call on the site's own 404s. Cloudflare documents that service bindings add no latency and no extra cost; the opensignoff Worker's own CPU still counts.
@@ -274,7 +276,7 @@ Then a `303` to the form's declared thank-you page, or a plain kernel thank-you 
 
 **Budgets.** A public request never loads a plugin's Dynamic Worker, so a flood costs Worker CPU and, past the front gate, D1, not new plugin isolates. A refused post costs at most one D1 batch (the order of checks above). The CRM writes are chainless, so their core events count against the declaring plugin's existing write budget of 1000 a minute (docs/kernel.md section 12); the form limits above (300 an hour per form) keep a flood far below it. The form's own event counts against the plugin's emit budget of 60 a minute; over it, the submission is still saved and only the event is cut, with a line in the plugin log, as today.
 
-**Consent (CASL, risk 5).** A form may declare `consent: { purpose: "marketing", text }`. The kernel renders an unticked checkbox with that exact text; it is never ticked in advance and never required to submit. The kernel appends the business's identity line from the workspace settings (business name and a mailing address or web address, and that the person can unsubscribe at any time), and refuses to publish a page with a consent form until those settings are filled. When the box is ticked, the kernel stores in a new D1 table `consents`: contact id, purpose, the exact text shown (and its SHA-256), the form id, the page path and version, the time, and the declaring plugin. Unticked means no record; the contact is still created. Issue #157 (contract 0.3) adds the rest, docs/kernel.md section 17: the ticked box is also consent to marketing **email** in `contact_consents`, pending until the person confirms it (double opt-in, on unless the form declares `doubleOptIn: false`) through a confirmation email whose link is `/_os/c/<token>`; a marketing `notify.contact` without valid consent for its channel is refused when the ticket is made and again when the approved message is sent; withdrawal is recorded by the kernel only and outweighs any implied consent. The confirmation email goes through the kernel's email channel, Cloudflare Email Service (#156, docs/kernel.md section 11); without the `EMAIL` binding, or before an Owner sets the sender address, it is not sent and such consent stays pending. The unsubscribe link is #162. This design is not legal advice.
+**Consent (CASL, risk 5).** A form may declare `consent: { purpose: "marketing", text }`. The kernel renders an unticked checkbox with that exact text; it is never ticked in advance and never required to submit. The kernel appends the business's identity line from the workspace settings (business name and a mailing address or web address, and that the person can unsubscribe at any time), and refuses to publish a page with a consent form until those settings are filled. When the box is ticked, the kernel stores in a new D1 table `consents`: contact id, purpose, the exact text shown (and its SHA-256), the form id, the page path and version, the time, and the declaring plugin. Unticked means no record; the contact is still created. Issue #157 (contract 0.3) adds the rest, docs/kernel.md section 17: the ticked box is also consent to marketing **email** in `contact_consents`, pending until the person confirms it (double opt-in, on unless the form declares `doubleOptIn: false`) through a confirmation email whose link is `/_os/c/<token>`; a marketing `notify.contact` without valid consent for its channel is refused when the ticket is made and again when the approved message is sent; withdrawal is recorded by the kernel only and outweighs any implied consent. The confirmation email goes through the kernel's email channel, Cloudflare Email Service (#156, docs/kernel.md section 11); without the `EMAIL` binding, or before an Owner sets the sender address, it is not sent and such consent stays pending. The unsubscribe link, the suppression list and provider events are docs/kernel.md section 19 (issue #162). This design is not legal advice.
 
 **Remaining risk: submissions are not proof of identity.** Anyone can type someone else's email, tick the consent box, and so create a contact, add the form's tags to an existing contact, and store a consent record in that person's name. The form cannot know who typed it. The record says so plainly (it stores "given through a public form", not "confirmed"), and a marketing send should not rely on it alone: a confirmation email (double opt-in) before the first marketing message is the usual answer, and it belongs with issue 11, behind the usual sign-off.
 
@@ -288,6 +290,8 @@ Then a `303` to the form's declared thank-you page, or a plain kernel thank-you 
 | `GET` `/_os/a/:assetId` | A public image (section 5), or `404` |
 | `POST` `/_os/f/:plugin/:formId` | Section 7 |
 | `GET`, `POST` `/_os/c/:token` | The double opt-in confirmation (issue #157, docs/kernel.md section 17): `GET` shows a Confirm button and changes nothing, `POST` confirms; a bad token is `404` |
+| `GET`, `POST` `/_os/u/:token` | The unsubscribe link (issue #162, docs/kernel.md section 19): `GET` shows an Unsubscribe button and changes nothing, `POST` withdraws consent for that channel; a bad token gets the same pages |
+| `POST` `/_os/p/:provider` | Signed events from an email or SMS provider (issue #162, docs/kernel.md section 19) |
 | anything else | `404`, plain text |
 
 - **No session, no cookies.** It never reads `Cookie` or `Authorization` and never sets a cookie. It has no access to identity routes.
@@ -500,7 +504,7 @@ Proposed; the manager creates them from this list, with the owner's decisions in
     Done when: a submission with UTM shows it on the contact; page counts appear without any cookie or IP stored.
     Size: M. Depends on: 6.
 
-11. **Consent check on marketing sends.** Built in issue #157 (contract 0.3; docs/kernel.md section 17), except the unsubscribe link, which is #162, and the confirmation email, which waits for an email channel (#156); the confirmation is a kernel message, not a gated send, because the person asked for it.
+11. **Consent check on marketing sends.** Built in issue #157 (contract 0.3; docs/kernel.md section 17), with the unsubscribe link, the suppression list and provider events in #162 (docs/kernel.md section 19) and the confirmation email sent through the email channel of #156; the confirmation is a kernel message, not a gated send, because the person asked for it.
     Change: `notify.contact` tickets for a marketing purpose show the contact's consent record, or a warning when there is none; a confirmation email (double opt-in) for consent given through a public form, itself a gated send; withdrawal (unsubscribe) records `withdrawn_at`.
     Done when: the approval card shows consent status, and a withdrawn contact's marketing send is refused when it is created.
     Size: M. Depends on: 6.

@@ -7,7 +7,7 @@
 //     API under /api, the MCP server at /mcp and the shell's files at / and
 //     /_os/app/*. Anything else is a plain 404, never a site page;
 //   - the public host (the host of OS_PUBLIC_ORIGIN, and OS_PUBLIC_ALIASES):
-//     /_os/a/*, /_os/f/* and /_os/c/* go to the public app (the public router, with
+//     /_os/a/*, /_os/f/*, /_os/c/*, /_os/u/* and /_os/p/* go to the public app (the public router, with
 //     Cookie and Authorization deleted first); any other /_os path is 404;
 //     everything else is the site's, and a site 404 for GET or HEAD of a
 //     valid page path asks the public router before it goes back;
@@ -97,7 +97,12 @@ export const PUBLIC_HOST_ROUTES = [
   { method: "ALL", path: "/_os/a/*", serves: "the public router: an image a live page uses" },
   { method: "ALL", path: "/_os/f/*", serves: "the public router: a form post" },
   { method: "ALL", path: "/_os/c/*", serves: "the public router: a double opt-in confirmation" },
+  { method: "ALL", path: "/_os/u/*", serves: "the public router: the unsubscribe link" },
+  { method: "ALL", path: "/_os/p/*", serves: "the public router: signed provider events" },
 ] as const;
+
+// The kernel's public paths on the public host (the route table above).
+export const PUBLIC_PREFIXES = ["/_os/a/", "/_os/f/", "/_os/c/", "/_os/u/", "/_os/p/"] as const;
 
 const PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 export const NOT_FOUND_TEXT = "Not found.\n";
@@ -296,12 +301,14 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
   const toPublic = (c: C) => {
     // On the raw path: Hono matches a decoded one.
     const raw = new URL(c.req.url).pathname;
-    if (!raw.startsWith("/_os/a/") && !raw.startsWith("/_os/f/") && !raw.startsWith("/_os/c/")) return notFound();
+    if (!PUBLIC_PREFIXES.some((p) => raw.startsWith(p))) return notFound();
     return askPublic(c.req.raw, c.env, ctxOf(c));
   };
   pub.all("/_os/a/*", toPublic);
   pub.all("/_os/f/*", toPublic);
   pub.all("/_os/c/*", toPublic);
+  pub.all("/_os/u/*", toPublic);
+  pub.all("/_os/p/*", toPublic);
   pub.notFound(() => notFound());
   pub.onError((err) => {
     console.error(`opensignoff public: ${errorText(err)}`);

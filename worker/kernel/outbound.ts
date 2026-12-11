@@ -7,21 +7,29 @@ import type { ContactMessage } from "../../contract/v0/types.ts";
 import { cloudflareEmailChannel } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core-access.ts";
+import { activeSuppression, suppressedText } from "./suppression.ts";
 
 // `approvalId` is null only for a double opt-in confirmation, which the
 // kernel sends without a ticket (its wording was approved with the form;
 // consent.ts). `purpose` is what the caller resolved: "marketing" unless the
 // message names a declared transactional class (notify.ts messagePurpose);
 // the confirmation is "transactional". The email channel adds the
-// unsubscribe line to marketing only.
+// unsubscribe line and the one-click headers to marketing only
+// (unsubscribe.ts, issue #162), and the suppression list checks against it:
+// a transactional message is stopped only by a hard bounce.
 export type OutboundRef = { approvalId: string | null; plugin: string; purpose: "marketing" | "transactional" };
 
 // The interface a real SMS or email provider implements. A failure may carry
 // `reason`, the kernel's own words for it (issue #52); provider text is never
-// a reason.
+// a reason. Every channel is handed out by outboundChannel below, wrapped in
+// the suppression guard (issue #162).
+export type SendResult = { ok: true; providerRef: string } | { ok: false; error: string; reason?: string; suppressed?: true };
 export interface OutboundChannel {
   readonly name: string;
-  send(to: string, message: ContactMessage, ref: OutboundRef): Promise<{ ok: true; providerRef: string } | { ok: false; error: string; reason?: string }>;
+  // The provider's own daily limit, when it has one lower than the Owner's
+  // (issue #164): messages over it wait for the next UTC day too.
+  readonly dailyLimit?: number;
+  send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendResult>;
 }
 
 // Test-only channel: records the message in FakeCore and says it was sent.
@@ -35,11 +43,25 @@ const testChannel = (env: KernelEnv, channel: "email" | "sms"): OutboundChannel 
   },
 });
 
+// Issue #162: the suppression list, checked by the channel itself, so no
+// caller can send past it. The error and reason are kernel text with no
+// address in them.
+function guarded(env: KernelEnv, channel: "email" | "sms", inner: OutboundChannel): OutboundChannel {
+  return {
+    name: inner.name,
+    ...(inner.dailyLimit !== undefined ? { dailyLimit: inner.dailyLimit } : {}),
+    async send(to, message, ref) {
+      const reason = await activeSuppression(env, channel, to, ref.purpose);
+      if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, channel)} Nothing was sent.`, suppressed: true };
+      return inner.send(to, message, ref);
+    },
+  };
+}
+
 export function outboundChannel(env: KernelEnv, channel: "email" | "sms"): OutboundChannel | null {
-  if (fakeCoreOn(env)) return testChannel(env, channel);
-  if (channel === "email" && env.EMAIL) return cloudflareEmailChannel(env, env.EMAIL);
+  if (fakeCoreOn(env)) return guarded(env, channel, testChannel(env, channel));
+  if (channel === "email" && env.EMAIL) return guarded(env, channel, cloudflareEmailChannel(env, env.EMAIL));
   return null;
 }
 
 export const noChannelReason = (channel: "email" | "sms") => `No ${channel === "sms" ? "text message (SMS)" : "email"} channel is connected yet, so nothing was sent.`;
-

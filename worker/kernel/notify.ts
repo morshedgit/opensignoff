@@ -18,7 +18,9 @@ import type { Manifest, MessageClass } from "../../contract/v0/validate.ts";
 import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
-import { noChannelReason, outboundChannel } from "./outbound.ts";
+import { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
+import { takeSendSlot } from "./send-limits.ts";
+import { activeSuppression, suppressedText } from "./suppression.ts";
 
 export { NotifyInputError, notifyTeam, notifyUsers, listNotifications, markRead, type Notification } from "./team.ts";
 import { NotifyInputError } from "./team.ts";
@@ -67,6 +69,10 @@ export async function prepareContactMessage(env: KernelEnv, message: ContactMess
   if (!contact) throw new NotifyInputError(`contact ${message.contactId} does not exist`);
   if (message.channel === "email" && !contact.email) throw new NotifyInputError("this contact has no email address");
   if (message.channel === "sms" && !contact.phone) throw new NotifyInputError("this contact has no phone number");
+  // Issue #162: the suppression list, before consent (a hard bounce stops a
+  // transactional message too).
+  const suppressed = await activeSuppression(env, message.channel, (message.channel === "email" ? contact.email : contact.phone)!, purpose.kind);
+  if (suppressed) throw new NotifyInputError(`${suppressedText(suppressed, message.channel)} Nothing was queued.`);
   let consent: ConsentShown = null;
   if (purpose.kind === "marketing") {
     const c = await consentFor(env, contact.id, message.channel);
@@ -99,6 +105,12 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   // ticket waited. A ticket stored before contract 0.3 has no purpose and
   // counts as marketing.
   const purpose = messagePurpose(manifest, message.messageClass) ?? { kind: "marketing" as const };
+  // Issue #162: the suppression list first, as when the ticket was made,
+  // and before anything that counts a send (a daily send slot, a deferred
+  // send), so every path to the channel is checked. The channel checks it
+  // again on send (outbound.ts).
+  const suppressed = await activeSuppression(env, message.channel, to, purpose.kind);
+  if (suppressed) return { ok: false, error: `the address is on the suppression list (${suppressed}); nothing was sent`, reason: `${suppressedText(suppressed, message.channel)} Nothing was sent.` };
   if (purpose.kind === "marketing") {
     const c = await consentFor(env, contact.id, message.channel);
     if (!c.valid) return { ok: false, error: `no consent for marketing ${message.channel} (${c.status}); nothing was sent`, reason: `${noConsentText(c, message.channel)} Nothing was sent.` };
@@ -108,8 +120,23 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   // inbox, over MCP and in the failure notice (issue #52). A provider's
   // error (below) is upstream text and never becomes the reason.
   if (!ch) return { ok: false, error: `no ${message.channel} channel is configured; nothing was sent`, reason: noChannelReason(message.channel) };
-  const sent = await ch.send(to, message, { approvalId, plugin, purpose: purpose.kind });
-  if (!sent.ok) return { ok: false, error: sent.error, ...(sent.reason ? { reason: sent.reason } : {}) };
+  // The suppression list was checked above, before takeSendSlot, so a
+  // suppressed address takes no place for the day (issue #162).
+  // The daily sending limit (issue #164): a place for today, or SendDeferred
+  // (approvals.ts keeps the send waiting for the next UTC day). A send the
+  // channel refuses gives its place back.
+  const slot = await takeSendSlot(env, ch);
+  let sent: Awaited<ReturnType<OutboundChannel["send"]>>;
+  try {
+    sent = await ch.send(to, message, { approvalId, plugin, purpose: purpose.kind });
+  } catch (err) {
+    await slot.release();
+    throw err;
+  }
+  if (!sent.ok) {
+    await slot.release();
+    return { ok: false, error: sent.error, ...(sent.reason ? { reason: sent.reason } : {}) };
+  }
   await crm.appendHistory(env, "core", recipient.contactId, {
     kind: "message.sent",
     summary: `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,

@@ -93,6 +93,8 @@ describe("contact deletion on request", () => {
     await stubOk(keeper, "NOTIFY", "team", { title: "New walk-in", body: `Call back ${PHONE} or ${EMAIL}` });
     const t = await stubOk(keeper, "NOTIFY", "contact", { contactId, channel: "sms", body: `Hi ${NAME}, your refill is due.` });
     ticketId = t.approvalId;
+    // A suppression entry for the address (issue #162): it stays, without the plain address.
+    assert.equal((await k.post("/test/suppressions/add", { channel: "email", address: EMAIL, reason: "hard_bounce" })).body.added, true);
   });
 
   test("only an Owner can delete a contact", async () => {
@@ -109,7 +111,7 @@ describe("contact deletion on request", () => {
     const d = r.body.deletion;
     deletionId = d.id;
     assert.equal(d.deletedBy, owner.user.id);
-    assert.deepEqual(d.counts, { timelineEntries: 2, deals: 1, consentRecords: 1, approvalsWithdrawn: 1, approvalsCleaned: 1 });
+    assert.deepEqual(d.counts, { timelineEntries: 3, deals: 1, consentRecords: 1, approvalsWithdrawn: 1, approvalsCleaned: 1 });
     const status = Object.fromEntries(d.plugins.map((p: { plugin: string; status: string }) => [p.plugin, p.status]));
     assert.equal(status[keeper], "waiting");
     assert.equal(status[failer], "waiting");
@@ -138,6 +140,10 @@ describe("contact deletion on request", () => {
     // which plugins need to find their own rows.
     const ids = (await k.post("/test/scan", { needles: [contactId] })).body.hits;
     assert.deepEqual(ids.map((h: { table: string; column: string; n: number }) => `${h.table}.${h.column}:${h.n}`), ["events.payload:1"], JSON.stringify(ids));
+    // The suppression entry stays in force, keyed by its fingerprint only.
+    const sup = (await A.get(`/suppressions?address=${encodeURIComponent(EMAIL)}`, owner)).body.suppressions;
+    assert.equal(sup.length, 1, JSON.stringify(sup));
+    assert.equal(sup[0].address, null);
     // The other contact keeps their history, with the marker in place.
     const h = (await A.get(`/contacts/${otherId}`, owner)).body.history;
     const referral = h.find((e: { kind: string }) => e.kind === "note.referral");
@@ -169,7 +175,7 @@ describe("contact deletion on request", () => {
   });
 
   test("the same address added again cannot be sent marketing", async () => {
-    const again = await stubOk(keeper, "CRM", "upsertContact", { email: EMAIL.toUpperCase(), phone: "1 555 010 7788", name: "Back Again" });
+    const again = await stubOk(keeper, "CRM", "upsertContact", { email: EMAIL.toUpperCase(), phone: "+1 555 010 7788", name: "Back Again" });
     const id = again.contact.id;
     assert.notEqual(id, contactId);
     await stubOk(keeper, "CRM", "recordImpliedConsent", { contactId: id, channel: "sms", reason: "purchase" });
@@ -181,8 +187,9 @@ describe("contact deletion on request", () => {
     assert.equal(sms.ok, false);
     assert.match(sms.error!, /do-not-contact list/);
     const email = await stub(keeper, "NOTIFY", "contact", { contactId: id, channel: "email", subject: "Offer", body: "Ten percent off." });
+    // The hard bounce recorded before the deletion stops this one first.
     assert.equal(email.ok, false);
-    assert.match(email.error!, /do-not-contact list/);
+    assert.match(email.error!, /bounced permanently/);
     // Not even an Owner can record consent that could never count.
     const rec = await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, owner);
     assert.equal(rec.status, 403);
