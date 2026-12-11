@@ -822,7 +822,13 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       "section",
       { class: "consent" },
       h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
-      newLines.length ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m))) : c.changedForms.length ? h("p", { class: "muted" }, "No new permission scopes, but forms changed. They need your consent: see Forms below.") : h("p", { class: "muted" }, "No new permissions."),
+      newLines.length
+        ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m)))
+        : c.changedForms.length
+          ? h("p", { class: "muted" }, "No new permission scopes, but forms changed. They need your consent: see Forms below.")
+          : c.widenedRoles.length
+            ? h("p", { class: "muted" }, "No new permission scopes, but more roles may run some actions. They need your consent: see Who may run its actions below.")
+            : h("p", { class: "muted" }, "No new permissions."),
       c.removedScopes.length ? [h("h4", {}, "Permissions it gives up"), h("ul", {}, c.removedScopes.map((s) => h("li", {}, h("code", {}, s), " ", SCOPE_BY_NAME.get(s)?.title ?? "")))] : null,
       installed && m
         ? h(

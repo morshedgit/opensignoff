@@ -78,7 +78,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
 
     const card = byId(await ownerShell.render(parseHash("#/approvals")), `approval-${id}`);
     assert.match(textContent(card), /Install plugin salon-walkin version 1\.1\.0/);
-    assert.match(textContent(card), /Prepare emails or text messages to your contacts\. Nothing is sent until you approve it/);
+    assert.match(textContent(card), /Prepare emails or text messages to your contacts\. Nothing is sent until an Owner or a Marketer approves it/);
     assert.match(textContent(card), /use cuticle oil daily/, "the files are shown in full");
     await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
     const decided = (await t.approvals()).find((a) => a.approvalId === id);

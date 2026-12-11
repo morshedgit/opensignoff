@@ -77,7 +77,7 @@ Part 2 adds:
 
 | Route | Access | Notes |
 |-------|--------|-------|
-| `GET /api/approvals?state=&plugin=&view=` | any role | `view=decide` (default): the tickets this user may decide. Owners see every ticket; others only tickets naming them as approver. `view=requested` (issue #52): the tickets this user asked for or whose send their plugin action queued, read only. Newest first. |
+| `GET /api/approvals?state=&plugin=&view=` | any role | `view=decide` (default): the tickets this user may decide. Owners see every ticket; Marketers the sends to contacts (issue #165) and tickets naming them as approver; Staff only tickets naming them as approver. `view=requested` (issue #52): the tickets this user asked for or whose send their plugin action queued, read only. Newest first. |
 | `POST /api/approvals/:id/decision` | any role | `{ decision, comment?, shownDigest? }`; section 9; `403 approval.own_request` and `403 approval.own_send` (issue #165) |
 | `GET /api/assets/:id` | any role | the file, with `x-content-type-options: nosniff` and `content-security-policy: default-src 'none'; sandbox` |
 | `POST /api/assets` | owner, marketer | `{ contentType, data }` (base64, at most 1 MiB) |
