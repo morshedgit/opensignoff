@@ -7,7 +7,8 @@ import type { ContactMessage } from "../../contract/v0/types.ts";
 import { cloudflareEmailChannel } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core-access.ts";
-import { activeSuppression, suppressedText } from "./suppression.ts";
+import { defaultCountryCode } from "./phone.ts";
+import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 
 // `approvalId` is null only for a double opt-in confirmation, which the
 // kernel sends without a ticket (its wording was approved with the form;
@@ -46,11 +47,19 @@ const testChannel = (env: KernelEnv, channel: "email" | "sms"): OutboundChannel 
 // Issue #162: the suppression list, checked by the channel itself, so no
 // caller can send past it. The error and reason are kernel text with no
 // address in them.
+export const NOT_INTERNATIONAL = "The number is not in full international form, so it cannot be checked against the suppression list. Nothing was sent.";
 function guarded(env: KernelEnv, channel: "email" | "sms", inner: OutboundChannel): OutboundChannel {
   return {
     name: inner.name,
     ...(inner.dailyLimit !== undefined ? { dailyLimit: inner.dailyLimit } : {}),
     async send(to, message, ref) {
+      // A phone number is checked, and sent to, only in full international
+      // form (issue #183); a number that cannot be put in it is not sent.
+      if (channel === "sms") {
+        const full = normalizeAddress("sms", to, await defaultCountryCode(env));
+        if (full === null) return { ok: false, error: "the number is not in full international form; nothing was sent", reason: NOT_INTERNATIONAL, suppressed: true };
+        to = full;
+      }
       const reason = await activeSuppression(env, channel, to, ref.purpose);
       if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, channel)} Nothing was sent.`, suppressed: true };
       return inner.send(to, message, ref);
