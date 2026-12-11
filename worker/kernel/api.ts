@@ -47,6 +47,7 @@ import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordB
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
+import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
 type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
@@ -519,6 +520,20 @@ route("POST", "/settings/business", OWNER, async (c) => {
     return c.json({ identity: await setBusinessIdentity(c.env, c.get("body"), { userId: c.get("user").id }) });
   } catch (err) {
     if (err instanceof PageInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+// The sender of every email (issue #156): from address, optional name and
+// reply-to. Owners set it; `connected` says whether the deploy has the
+// Cloudflare Email Service binding at all.
+route("GET", "/settings/email", ANY_ROLE, async (c) => c.json({ sender: await getEmailSender(c.env), connected: c.env.EMAIL !== undefined }));
+
+route("POST", "/settings/email", OWNER, async (c) => {
+  try {
+    return c.json({ sender: await setEmailSender(c.env, c.get("body"), { userId: c.get("user").id }), connected: c.env.EMAIL !== undefined });
+  } catch (err) {
+    if (err instanceof EmailSettingsError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
 });

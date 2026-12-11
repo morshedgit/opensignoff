@@ -78,6 +78,7 @@ export function ourNames(required, instance, appHost) {
     ...required.durable_objects.bindings.map((b) => b.name),
     ...required.workflows.flatMap((w) => [w.binding, fill(w.name, instance)]),
     ...required.ratelimits.map((l) => l.name),
+    ...(required.send_email ?? []).map((b) => b.name),
     ...required.secrets.required,
     ...required.vars.required,
     ...required.vars.optional,
@@ -104,6 +105,8 @@ export function mergeConfig(text, required, o) {
   const problems = [];
   const warnings = [];
   const changes = [];
+  // Lines the plan shows that are not changes (issue #156).
+  const notes = [];
   const add = o.mode === "add";
 
   if (add) {
@@ -188,6 +191,16 @@ export function mergeConfig(text, required, o) {
   const rls = missing(required.ratelimits, cfg.ratelimits, "name").map((l) => ({ ...l, namespace_id: fill(l.namespace_id, o.instance) }));
   put(["ratelimits"], rls);
   named("ratelimits", rls.map((l) => `${l.name} (${l.namespace_id})`));
+  // Issue #156: the email channel (Cloudflare Email Service), only with
+  // --email. Cloudflare's Wrangler docs: "Before you can bind an email
+  // address to your Worker, you need to enable Email Routing and have at
+  // least one verified email address." A deploy of a live site must not
+  // depend on that unasked, so without the flag the plan says it was left out.
+  const mail = missing(required.send_email ?? [], cfg.send_email, "name");
+  if (o.email) {
+    put(["send_email"], mail);
+    named("send_email", mail.map((b) => `${b.name} (Cloudflare Email Service)`));
+  } else if (mail.length) notes.push(`send_email: not added (needs Email Routing enabled and a verified address; rerun with --email)`);
   const crons = required.triggers.crons.filter((c) => !(cfg.triggers?.crons ?? []).includes(c));
   put(["triggers", "crons"], crons);
   named("triggers.crons", crons);
@@ -231,7 +244,7 @@ export function mergeConfig(text, required, o) {
   if (after === undefined || !preserved(cfg, after, replaced)) {
     return { problems: ["opensignoff could not edit the Wrangler config safely (an editor fault), so nothing was written. Please report it with the config."], warnings, changes, config: cfg, form };
   }
-  return { text: out, problems, warnings, changes, form, config: cfg };
+  return { text: out, problems, warnings, changes, notes, form, config: cfg };
 }
 
 // Whether `after` keeps every value of `before`: objects keep each key,
