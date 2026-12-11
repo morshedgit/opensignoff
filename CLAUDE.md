@@ -172,7 +172,7 @@ Dated, with the owner's words where they were given.
 
 - **2026-12-11 Later owner answers (contract 0.3 and 0.4 follow-ups).**
   - **Do-not-contact removal (#189):** "Yes, Owner only, logged." Only an Owner may remove an address from the do-not-contact list; the kernel checks the address by its fingerprint, deletes the entry and records who and when, never the address. It gives no consent.
-  - **Automation consent wording (#167, PR #193):** the owner approved the text for `notify.contact`: "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it: either the message itself, or an automation that covers that exact text. In an approved automation, only the contact's name and the business's name and address are filled in for each person."
+  - **Automation consent wording (#167, PR #193):** the owner approved (owner, in chat: "approve the consent wording") the text for `notify.contact`: "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it: either the message itself, or an automation that covers that exact text. In an approved automation, only the contact's name and the business's name and address are filled in for each person."
   - **Marketing SMS opt-out line (#199):** "Yes, build it." A marketing text message ends with the kernel's line (`<business name>: Reply STOP to opt out.`), shown on the card, and goes out only through a provider that can report STOP replies.
 
 - **2026-12-11 Contract 0.3 working decisions (working assumptions made by workers, not owner decisions; the owner has not reviewed them).**
@@ -182,7 +182,7 @@ Dated, with the owner's words where they were given.
   - Unsubscribe tokens never expire; changing `VAULT_KEY` breaks unsubscribe links and the suppression list lookups (#162).
   - A send deferred past the daily limit goes at most once; only `notify.contact` counts toward the daily limit (#164).
   - A deleted contact's deals are deleted, not kept anonymised (#163).
-    - A confirmation link used after a withdrawal counts as opting back in (#157).
+  - A confirmation link used after a withdrawal counts as opting back in (#157).
 
 - **2026-12-11 Contract 0.4 working decisions (worker assumptions, not reviewed by the owner).**
   - An automation's covered send goes only to the contact who triggered it (the contact the event names; otherwise one contact per run step and message). Anything else gets its own ticket (#167).
