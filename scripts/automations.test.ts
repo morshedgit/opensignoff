@@ -22,11 +22,14 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { parseHash, Shell } from "../src/shell/routes.ts";
 import { findAll, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
-import type { Session } from "./kit.ts";
+import { SMS_OPT_OUT, type Session } from "./kit.ts";
 import { pluginTestKernel, type PluginTestKernel } from "./plugin-test-kit.ts";
 
 const AFTERCARE = "Thanks for visiting! Keep your nails dry for the next few hours and use cuticle oil daily.";
 const REFILL = "It has been a little over two weeks since your visit. Reply to book your refill.";
+// Issue #199: the refill text is marketing, so it goes out with the kernel's
+// opt-out line on a line of its own; the aftercare text is transactional.
+const REFILL_SENT = `${REFILL}\n${SMS_OPT_OUT}`;
 const NEW_REFILL = "It has been about two weeks since your visit. Reply to book your refill.";
 const SCALE = 172_800;
 const FORMAT = { locale: "en-US", timeZone: "UTC" };
@@ -132,6 +135,10 @@ describe("automations: approve a follow-up once, then its texts go out without a
     assert.match(text, /Step 4: run the action sendRefillReminder/);
     assert.ok(text.includes(AFTERCARE) && text.includes(REFILL), "both texts in full");
     assert.match(textContent(byId(card, "automation-cap")), /At most 2 messages a day/);
+    // Issue #199: the marketing refill text says the opt-out line is added; the transactional aftercare text does not.
+    const optOut = findAll(card, (e) => typeof e.attrs.class === "string" && e.attrs.class.includes("automation-sms-opt-out"));
+    assert.equal(optOut.length, 1, "one note, for the one marketing text");
+    assert.match(textContent(optOut[0]), /your business name from Settings, then "Reply STOP to opt out\."/);
     assert.match(textContent(byId(card, "automation-ends")), new RegExp(p.endsAt.slice(0, 10)));
     // Q7: a Marketer may approve automations, but not their own request.
     const own = await t.decide(first, "approve", { as: marketer });
@@ -208,7 +215,7 @@ describe("automations: approve a follow-up once, then its texts go out without a
       (await sentFor(v.contactId)).map((s) => [s.approvalId, s.message.body]),
       [
         [second, AFTERCARE],
-        [second, REFILL],
+        [second, REFILL_SENT],
       ],
     );
     assert.deepEqual(await messagesFor(v.contactId), [], "one approval, no ticket per text");
@@ -298,7 +305,7 @@ describe("automations: approve a follow-up once, then its texts go out without a
     await t.until("both texts of Ten", async () => ((await sentFor(v.contactId)).length === 2 ? true : null), 20_000);
     const [, refill] = await sentFor(v.contactId);
     assert.equal(refill.approvalId, id);
-    assert.equal(refill.message.body, "Hi Sample, it has been about two weeks since your visit. Reply to book your refill.");
+    assert.equal(refill.message.body, `Hi Sample, it has been about two weeks since your visit. Reply to book your refill.\n${SMS_OPT_OUT}`);
     assert.deepEqual(await messagesFor(v.contactId), [], "no ticket for either text");
   });
 

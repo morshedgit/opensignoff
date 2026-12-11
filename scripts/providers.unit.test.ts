@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { validateBundle, validateUpgrade, type Bundle, type Manifest, type ProviderDecl } from "../contract/v0/validate.ts";
 import { setEmailSender } from "../worker/kernel/email-channel.ts";
-import { providerBody, providerChannel, providerFailure, providerMessageId, reasonFor } from "../worker/kernel/providers.ts";
+import { marketingSmsProblem, NO_STOP_PROVIDER_REASON, providerBody, providerChannel, providerFailure, providerMessageId, reasonFor, smsOptOutLine } from "../worker/kernel/providers.ts";
+import { setPluginEventsSecret } from "../worker/kernel/provider-events.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { putSecret } from "../worker/kernel/vault.ts";
 import { outboundChannel, resolveChannel } from "../worker/kernel/outbound.ts";
@@ -204,15 +205,38 @@ test("refusals before the request: no key connected, no sender for a description
   assert.equal(seen.length, 0);
 });
 
-test("a marketing text message is refused before the request (no opt-out line yet); a transactional one goes", async () => {
+test("a marketing text message goes only through a provider that reports STOP replies with its callback secret connected (#199)", async () => {
   const seen = fakeFetch(() => Response.json({ message: { id: "msg_2" } }));
-  const ch = providerChannel(await env(), "example-sms", manifest(), { sender: "+15550100100" });
-  const refused = await ch.send("+15550100123", SMS, MARKETING);
-  assert.equal(refused.ok, false);
-  assert.equal((refused as any).reason, "Marketing text messages are not sent yet: they need an opt-out line, which is not built. Nothing was sent.");
+  const e = await env();
+  const ch = providerChannel(e, "example-sms", manifest(), { sender: "+15550100100" });
+  const noSecret = await ch.send("+15550100123", SMS, MARKETING);
+  assert.equal(noSecret.ok, false);
+  assert.equal((noSecret as any).reason, "Marketing text messages are not sent through the provider example-sms yet: its callback secret is not connected, so STOP replies to the opt-out line would not reach opensignoff. An Owner connects it in Settings. Nothing was sent.");
   assert.equal(seen.length, 0);
-  assert.deepEqual(await ch.send("+15550100123", SMS, REF), { ok: true, providerRef: "msg_2" });
-  assert.equal(seen.length, 1);
+  assert.deepEqual(await ch.send("+15550100123", SMS, REF), { ok: true, providerRef: "msg_2" }, "a transactional one goes");
+  await setPluginEventsSecret(e, "example-sms", "whsec_example", "u1");
+  const body = "20% off this week.\nNail Studio: Reply STOP to opt out.";
+  assert.deepEqual(await ch.send("+15550100123", { ...SMS, body }, MARKETING), { ok: true, providerRef: "msg_2" });
+  assert.equal(JSON.parse(seen[1].body).body, body, "sent exactly as handed over, with the line");
+  // A description with callbacks but no stop type, or no callbacks at all.
+  const ex = docExample().provider;
+  const noStop = { ...ex, events: { ...ex.events!, types: ex.events!.types.filter((t) => t.event !== "stop") } };
+  for (const p of [noStop, { ...ex, events: undefined }]) {
+    const r = await providerChannel(e, "example-sms", manifest(p as ProviderDecl), { sender: "+15550100100" }).send("+15550100123", SMS, MARKETING);
+    assert.equal((r as any).reason, "Marketing text messages are not sent through the provider example-sms: its description does not report STOP replies, so a person who replies STOP to the opt-out line could not be stopped. An Owner picks a provider that reports them in Settings. Nothing was sent.");
+  }
+  assert.equal(seen.length, 2);
+});
+
+test("marketingSmsProblem: no provider picked is refused outside tests; a picked one is judged by its description and secret (#199)", async () => {
+  const e = await env();
+  assert.equal(await marketingSmsProblem(e), NO_STOP_PROVIDER_REASON);
+  assert.equal(smsOptOutLine("Nail Studio"), "Nail Studio: Reply STOP to opt out.");
+  await register(e, manifest(), "2026-12-11T00:00:00Z");
+  await (await database(e)).prepare("INSERT INTO channel_providers (channel, plugin, sender, updated_at, updated_by) VALUES ('sms', 'example-sms', '+15550100100', '2026-12-11T00:00:00Z', 'u1')").run();
+  assert.match((await marketingSmsProblem(e))!, /its callback secret is not connected/);
+  await setPluginEventsSecret(e, "example-sms", "whsec_example", "u1");
+  assert.equal(await marketingSmsProblem(e), null);
 });
 
 test("failures after the request carry no provider text", async () => {

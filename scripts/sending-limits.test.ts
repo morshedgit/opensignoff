@@ -12,7 +12,7 @@ import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, type Session } from "./kit.ts";
+import { api, setBusiness, SMS_OPT_OUT, bundle, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -24,6 +24,7 @@ before(async () => {
   k = await startKernel();
   A = api(k);
   owner = await A.setup();
+  await setBusiness(A, owner); // a marketing text message needs it (issue #199)
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   staff = await A.addUser(owner, "staff", "s@example.test");
 });
@@ -178,7 +179,7 @@ describe("messages per day", () => {
     const stored = await raw(second);
     assert.equal(stored.result, undefined, "not performed: no result yet");
     assert.equal(stored.deferredUntil, midnight);
-    assert.deepEqual((await outbound(p)).map((e) => e.args[0].message.body), ["First of the day."], "the second was not sent");
+    assert.deepEqual((await outbound(p)).map((e) => e.args[0].message.body), [`First of the day.\n${SMS_OPT_OUT}`], "the second was not sent");
     const card = await shown(second);
     assert.equal(card.deferredUntil, midnight, "the card says when it goes");
     assert.equal(card.failure, undefined);
@@ -205,7 +206,7 @@ describe("messages per day", () => {
     });
     assert.equal(done.result.value.ok, true, JSON.stringify(done.result));
     assert.equal(done.deferredUntil, undefined);
-    assert.deepEqual((await outbound(p)).map((e) => e.args[0].message.body), ["First of the day.", "Second of the day."]);
+    assert.deepEqual((await outbound(p)).map((e) => e.args[0].message.body), [`First of the day.\n${SMS_OPT_OUT}`, `Second of the day.\n${SMS_OPT_OUT}`]);
     assert.equal((await shown(second)).deferredUntil, undefined);
     assert.equal((await A.get("/settings/sending", staff)).body.sentToday, already + 2);
     const history = await stubOk(p, "CRM", "getHistory", [contactId]);

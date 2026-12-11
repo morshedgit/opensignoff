@@ -56,7 +56,9 @@ before(async () => {
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
   marketer2 = await A.addUser(owner, "marketer", "marketer2@example.test");
   await install(bundle({ name: ROLES, contractVersion: "0.3", roles: { version: ["owner"], context: ["owner", "marketer"] } }));
-  await install(bundle({ name: SMS, scopes: ["crm.contacts.write", "notify.contact"] }));
+  // Transactional texts: with FakeCore off and no provider picked, a
+  // marketing text message is refused before any ticket (issue #199).
+  await install(bundle({ name: SMS, contractVersion: "0.3", scopes: ["crm.contacts.write", "notify.contact"], transactionalMessages: [{ name: "reminder", title: "Refill reminder", description: "When a booked refill is due." }] }));
   await install(
     bundle({
       name: SEND,
@@ -93,10 +95,8 @@ let contactId: string;
 async function queueSms(s: Session): Promise<string> {
   if (!contactId) {
     contactId = (await runAs(owner, SMS, "CRM", "upsertContact", [{ phone: "+15550001234", name: "Walk-in" }])).contact.id;
-    // A marketing text needs consent (issue #157).
-    assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
   }
-  return (await runAs(s, SMS, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Your refill is due." }])).approvalId;
+  return (await runAs(s, SMS, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Your refill is due.", messageClass: "reminder" }])).approvalId;
 }
 
 const list = async (s: Session, query: string) => (await A.get(`/approvals?${query}`, s)).body.approvals as any[];

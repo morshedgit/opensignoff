@@ -52,6 +52,8 @@ export type ApprovalPayload =
       // Issue #190: for an email, the footer opensignoff adds (the business as
       // it was when the ticket was made) and the subject used when the
       // message has none. The send is refused if the business changed since.
+      // Issue #199: for a marketing text message, the opt-out line it ends
+      // with (fallbackSubject null); refused if the business name changed.
       readonly footer?: { readonly business: { readonly name: string; readonly address: string } | null; readonly text: string; readonly fallbackSubject: string | null };
       // Contract 0.4 (issue #167): the message named an automation whose
       // approval did not cover it; `reason` is the kernel's text.

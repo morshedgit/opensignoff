@@ -741,6 +741,10 @@ function automationView(p: Extract<ApprovalPayload, { kind: "automation" }>): VN
             ),
           ]
         : byPlugin("the message", m.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(m.subject))) : null, pre(String(m.body))),
+      // Issue #199: the line opensignoff adds to a marketing text message.
+      m.channel === "sms" && !cls
+        ? h("p", { class: "muted automation-sms-opt-out" }, "opensignoff adds a line of its own below this text message: your business name from Settings, then \"Reply STOP to opt out.\" It goes only through a text message provider that reports STOP replies.")
+        : null,
     );
   };
   let step = 0;
@@ -926,7 +930,7 @@ function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message
     isObj(p.automation)
       ? h("p", { class: "notice", id: "automation-not-covered" }, `The plugin sent this from its automation ${reveal(String(p.automation.name), { newlines: false })}, but that approval does not cover it, so it needs its own sign-off: ${reveal(String(p.automation.reason))}`)
       : null,
-    p.message.channel === "email" ? footerView(p) : null,
+    p.message.channel === "email" ? footerView(p) : smsLineView(p),
     isObj(p.template) ? templateView(p.template) : null,
   );
 }
@@ -948,6 +952,24 @@ function footerView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): V
     isStr(f.fallbackSubject) ? h("p", {}, h("strong", {}, "No subject was written, so the subject will be: "), reveal(String(f.fallbackSubject))) : null,
     h("p", { class: "muted" }, note),
   );
+}
+
+// Issue #199: the opt-out line a marketing text message ends with, from your
+// business name as it was when this was asked for. A transactional text
+// message has none.
+function smsLineView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode | null {
+  const f = p.footer;
+  if (isObj(f) && isStr(f.text) && f.text !== "") {
+    return h(
+      "div",
+      { class: "footer-preview", id: "sms-opt-out" },
+      h("p", {}, "opensignoff adds this line below the message, on a line of its own:"),
+      pre(String(f.text)),
+      h("p", { class: "muted" }, "The plugin cannot change or remove it. A STOP reply reaches opensignoff through your text message provider, and that number gets no more marketing text messages. If your business name in Settings changes before this is sent, it is not sent."),
+    );
+  }
+  if (isObj(p.purpose) && p.purpose.kind === "transactional") return null;
+  return h("p", { class: "notice error", id: "sms-opt-out" }, "This marketing text message has no opt-out line, so it will not be sent. Ask for it again.");
 }
 
 const VAR_FROM: Record<string, string> = {

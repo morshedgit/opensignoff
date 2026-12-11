@@ -26,8 +26,10 @@ import type { ContactMessage } from "../../contract/v0/types.ts";
 import { PROVIDER_FORBIDDEN_SEGMENTS as FORBIDDEN_SEGMENTS, type Manifest, type ProviderDecl, type ProviderReason, type ProviderSource } from "../../contract/v0/validate.ts";
 import { prepareEmail } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
+import { fakeCoreOn } from "./fake-core-access.ts";
 import { gatewayFetch, gatewayTimeoutMs, prepareRequest } from "./gateway.ts";
 import type { OutboundChannel, OutboundRef, SendResult } from "./outbound.ts";
+import { pluginEventsSecretName } from "./provider-events.ts";
 import { registryEntry } from "./registry.ts";
 import { database } from "./schema.ts";
 import { listSecrets } from "./vault.ts";
@@ -39,14 +41,38 @@ export type ProviderChannel = "email" | "sms";
 // for the kernel's own `cloudflare-email` or a test channel.
 export const providerChannelName = (plugin: string) => `plugin:${plugin}`;
 
-// Manager decision on PR #198 (owner to decide the opt-out wording).
-export const MARKETING_SMS_REASON = "Marketing text messages are not sent yet: they need an opt-out line, which is not built. Nothing was sent.";
+// Issue #199 (owner, 2026-12-11: "Yes, build it"): every marketing text
+// message ends with this line, on a line of its own. It is stored on the
+// ticket when the ticket is made, shown on the card, and added at send
+// (notify.ts). The business name is Settings, Business.
+export const smsOptOutLine = (businessName: string) => `${businessName}: Reply STOP to opt out.`;
 
-// True when text messages are carried by a provider plugin the Owner
-// picked; a marketing text message is then refused when its ticket would be
-// made (notify.ts), as the channel refuses it.
-export async function smsByProvider(env: Pick<KernelEnv, "DB">): Promise<boolean> {
-  return (await channelChoice(env, "sms")) !== null;
+// "Reply STOP" is a promise only a provider that reports STOP replies can
+// keep: its description maps a callback type to `stop`, and the Owner has
+// connected its callback secret, so the reply reaches the suppression list.
+// Null when a marketing text message may go; otherwise the kernel's reason
+// (ending "Nothing was sent.") for refusing it.
+export async function smsStopProblem(env: KernelEnv, plugin: string, manifest: Manifest | null): Promise<string | null> {
+  const p = manifest?.provider;
+  if (!p || p.channel !== "sms") return null; // resolveChannel refuses it in its own words
+  if (!p.events?.types.some((t) => t.event === "stop")) {
+    return `Marketing text messages are not sent through the provider ${plugin}: its description does not report STOP replies, so a person who replies STOP to the opt-out line could not be stopped. An Owner picks a provider that reports them in Settings. ${NOT_SENT}`;
+  }
+  if (!(await listSecrets(env, "_kernel")).some((s) => s.name === pluginEventsSecretName(plugin))) {
+    return `Marketing text messages are not sent through the provider ${plugin} yet: its callback secret is not connected, so STOP replies to the opt-out line would not reach opensignoff. An Owner connects it in Settings. ${NOT_SENT}`;
+  }
+  return null;
+}
+
+// The same check for the provider that carries text messages now. With no
+// provider picked there is nothing to send through (the test channel stands
+// in when FakeCore is on).
+export const NO_STOP_PROVIDER_REASON = `Marketing text messages are not sent: no provider that reports STOP replies is chosen for text messages, so a person who replies STOP to the opt-out line could not be stopped. An Owner picks one in Settings. Nothing was sent.`;
+export async function marketingSmsProblem(env: KernelEnv): Promise<string | null> {
+  const choice = await channelChoice(env, "sms");
+  if (!choice) return fakeCoreOn(env) ? null : NO_STOP_PROVIDER_REASON;
+  const entry = await registryEntry(env, choice.plugin);
+  return smsStopProblem(env, choice.plugin, entry?.manifest ?? null);
 }
 
 const what = (channel: ProviderChannel) => (channel === "sms" ? "text message" : "email");
@@ -198,12 +224,15 @@ export function providerChannel(env: KernelEnv, plugin: string, manifest: Manife
           ...(e.unsubscribe ? { unsubscribeUrl: e.unsubscribe.url } : {}),
         });
       } else {
-        // Manager decision on PR #198, until the owner decides the opt-out
-        // wording: no marketing text message goes out through a provider,
-        // because it would carry no opt-out line. Transactional ones do.
-        if (ref.purpose === "marketing") return { ok: false, error: "marketing text messages are not sent yet (no opt-out line); nothing was sent", reason: MARKETING_SMS_REASON };
-        // A text message is sent exactly as approved: the card shows the
-        // body, and nothing is added to it here.
+        // Issue #199: a marketing text message goes only through a provider
+        // that reports STOP replies (checked again here, at the request).
+        // notify.ts has added the opt-out line the card showed.
+        if (ref.purpose === "marketing") {
+          const problem = await smsStopProblem(env, plugin, manifest);
+          if (problem) return { ok: false, error: `provider ${plugin} cannot carry marketing text messages (no STOP replies); nothing was sent`, reason: problem };
+        }
+        // A text message is sent exactly as approved (with the opt-out line
+        // the card showed, for marketing); nothing is added to it here.
         fields.text = message.body;
         if (choice.sender !== null) fields.from = choice.sender;
         else if (p.request.fields.some((f) => f.from === "from")) {
