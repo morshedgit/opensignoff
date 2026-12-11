@@ -119,7 +119,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     const { contact, history: timeline } = await t.contact(found.body.contacts[0].id);
     assert.equal(contact.phone, "5550101001");
     assert.equal(contact.email, "a@example.test");
-    assert.deepEqual(timeline.map((h) => [h.source, h.kind, h.summary.text]), [["salon-walkin", "salon.visit", "Walk-in: gel, shade Coral <b>crush</b>"]]);
+    assert.deepEqual(timeline.filter((h) => h.kind !== "consent.implied").map((h) => [h.source, h.kind, h.summary.text]), [["salon-walkin", "salon.visit", "Walk-in: gel, shade Coral <b>crush</b>"]]);
 
     // One workflow run for the visit, keyed by it.
     const workflow = t.runId("aftercare", `visit-${stored[0].id}`);
@@ -260,7 +260,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     const { history } = await t.contact(visits.rejected.contactId);
     assert.deepEqual(
       history.map((h) => h.kind).sort(),
-      ["salon.aftercare_prepared", "salon.refill_prepared", "salon.visit"],
+      ["consent.implied", "salon.aftercare_prepared", "salon.refill_prepared", "salon.visit"],
     );
     // The log is for the Owner.
     assert.equal((await t.A.get("/plugins/salon-walkin/log", t.staff)).status, 403);

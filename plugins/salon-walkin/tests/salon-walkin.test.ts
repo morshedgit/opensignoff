@@ -91,9 +91,11 @@ describe("salon-walkin: installed through the loader", () => {
     assert.equal(contact.name.text, "Sample Client One");
     assert.deepEqual(contact.tags, ["walk-in"]);
     assert.deepEqual(
-      history.map((h) => [h.source, h.kind, h.summary.text]),
+      history.filter((h) => h.kind !== "consent.implied").map((h) => [h.source, h.kind, h.summary.text]),
       [["salon-walkin", "salon.visit", "Walk-in: gel, shade Coral"]],
     );
+    // The implied SMS consent the visit recorded is on the timeline too.
+    assert.equal(history.filter((h) => h.kind === "consent.implied" && h.source === "salon-walkin").length, 1);
 
     const { rows } = await t.act("listVisits", {});
     const visit = rows.find((v: any) => v.id === r.visitId);
@@ -116,7 +118,7 @@ describe("salon-walkin: installed through the loader", () => {
     assert.equal(a.contactId, b.contactId);
     assert.notEqual(a.visitId, b.visitId);
     assert.notEqual(a.workflow, b.workflow, "each visit has its own follow-up");
-    const kinds = (await t.contact(a.contactId)).history.map((h) => h.summary.text);
+    const kinds = (await t.contact(a.contactId)).history.filter((h) => h.kind === "salon.visit").map((h) => h.summary.text);
     assert.deepEqual(kinds, ["Walk-in: pedicure, shade Ruby", "Walk-in: manicure, shade Nude"]);
   });
 

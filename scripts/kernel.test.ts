@@ -588,10 +588,11 @@ describe("plugins: the shell API (docs/shell.md section 4)", () => {
     assert.equal(c.body.contact.phone, "5550102020");
     assert.deepEqual(c.body.contact.name, { kind: "untrusted_text", text: "Walk In <b>", source: "plugin" });
     assert.deepEqual(c.body.contact.tags, ["walk-in"]);
-    assert.equal(c.body.history.length, 1);
-    assert.equal(c.body.history[0].source, "salon-walkin");
-    assert.equal(c.body.history[0].kind, "salon.visit");
-    assert.equal(c.body.history[0].summary.text, "Walk-in: gel, shade coral");
+    const visits = c.body.history.filter((h: { kind: string }) => h.kind !== "consent.implied");
+    assert.equal(visits.length, 1);
+    assert.equal(visits[0].source, "salon-walkin");
+    assert.equal(visits[0].kind, "salon.visit");
+    assert.equal(visits[0].summary.text, "Walk-in: gel, shade coral");
     const found = await A.get("/contacts?text=Walk", staff);
     assert.ok(found.body.contacts.some((x: { id: string }) => x.id === r.body.result.contactId));
     assert.equal((await A.get("/contacts/does-not-exist", staff)).status, 404);

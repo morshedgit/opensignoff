@@ -812,7 +812,8 @@ describe("upgrades", () => {
 describe("contract 0.3: credential header and scheme", () => {
   const withCred = (extra: Record<string, unknown>, version = "0.3", manifestVersion?: string) =>
     mutate((p) => {
-      p.manifest.contractVersion = p.ui.contractVersion = version;
+      if (version === "0.3") p.manifest.contractVersion = p.ui.contractVersion = version;
+      else downgrade(p, version as "0.1" | "0.2");
       if (manifestVersion) p.manifest.version = manifestVersion;
       p.manifest.scopes.push("http.read");
       p.manifest.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "key", description: "API key", hosts: ["api.example.com"], ...extra }] };
@@ -848,15 +849,15 @@ describe("contract 0.3: credential header and scheme", () => {
   test("an upgrade that changes a credential's header or scheme needs consent; writing out the defaults does not", () => {
     const installed = withCred({});
     for (const extra of [{ header: "X-Api-Key" }, { scheme: "Basic" }, { scheme: "" }]) {
-      const r = validateUpgrade(installed, withCred(extra, "0.3", "1.2.0"));
+      const r = validateUpgrade(installed, withCred(extra, "0.3", "1.3.0"));
       assert.deepEqual(r.errors, [], JSON.stringify(extra));
       assert.deepEqual(r.changedCredentials, ["key"], JSON.stringify(extra));
       assert.equal(r.needsConsent, true);
     }
-    const back = validateUpgrade(withCred({ header: "X-Api-Key" }), withCred({}, "0.3", "1.2.0"));
+    const back = validateUpgrade(withCred({ header: "X-Api-Key" }), withCred({}, "0.3", "1.3.0"));
     assert.deepEqual(back.changedCredentials, ["key"], "moving the key back to Authorization is a change too");
     for (const extra of [{ header: "Authorization", scheme: "Bearer" }, { header: "AUTHORIZATION" }]) {
-      const same = validateUpgrade(installed, withCred(extra, "0.3", "1.2.0"));
+      const same = validateUpgrade(installed, withCred(extra, "0.3", "1.3.0"));
       assert.deepEqual(same.changedCredentials, [], JSON.stringify(extra));
       assert.equal(same.needsConsent, false);
     }
@@ -1034,7 +1035,7 @@ describe("contract 0.3: per-action roles", () => {
 // Contract 0.3: read scopes on emitted events (issue #12).
 describe("contract 0.3: readScopes on emitted events", () => {
   const withReadScopes = (readScopes: unknown, version = "0.3") =>
-    mutate((p) => ((p.manifest.contractVersion = version), (p.ui.contractVersion = version), (p.manifest.events.emits[0].readScopes = readScopes)));
+    mutate((p) => (version === "0.3" ? ((p.manifest.contractVersion = version), (p.ui.contractVersion = version)) : downgrade(p, version as "0.1" | "0.2"), (p.manifest.events.emits[0].readScopes = readScopes)));
 
   test("a 0.3 emitter may declare them", () => assert.deepEqual(validateBundle(withReadScopes(["crm.contacts.read"])).errors, []));
   test("a 0.1 or 0.2 bundle cannot", () => expectOnly(withReadScopes(["crm.contacts.read"], "0.2"), "manifest.contract-feature", { path: "/events/emits/0/readScopes" }));
