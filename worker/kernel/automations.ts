@@ -37,8 +37,8 @@ import { deliverContactMessage, notifyUsers, type StoredContactMessage } from ".
 import { database } from "./schema.ts";
 import { SendDeferred, utcDay } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
-import { AutomationInputError, checkCap, checkEndsAt, kernelBlanksOnly, matchMessage, recipientProblem, stepsMatch, triggerMatches, type RunStep } from "./automation-rules.ts";
-export { AutomationInputError, checkEndsAt, eventEntry, repeatReason, matchMessage, MAX_AUTOMATION_DAYS, MAX_DAILY_CAP, triggerMatches, type RunStep, type RunTrigger } from "./automation-rules.ts";
+import { AutomationInputError, checkCap, checkEndsAt, kernelBlanksOnly, matchMessage, recipientProblem, repeatReason, stepsMatch, triggerMatches, type RunStep } from "./automation-rules.ts";
+export { AutomationInputError, checkEndsAt, eventEntry, matchMessage, MAX_AUTOMATION_DAYS, MAX_DAILY_CAP, triggerMatches, type RunStep, type RunTrigger } from "./automation-rules.ts";
 
 export type AutomationState = "active" | "paused" | "stopped" | "ended";
 type Row = {
