@@ -410,8 +410,14 @@ export function eventReadScopes(type: string, emitters: readonly Manifest[]): st
   const core = CORE_EVENTS.find((e) => e.type === type);
   if (core) return [core.requires];
   const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
-  return emitter?.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
+  if (!emitter) return [];
+  const declared = emitter.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
+  // The event of a public form (issue #177) carries what the visitor typed,
+  // contact details included, whatever the emitter declares.
+  const formEvent = (emitter.public?.forms ?? []).some((f) => f.event === type);
+  return formEvent && !declared.includes(FORM_EVENT_SCOPE) ? [...declared, FORM_EVENT_SCOPE] : declared;
 }
+const FORM_EVENT_SCOPE = "crm.contacts.read";
 
 // The subscribed events whose read scopes `subscriber` does not hold, with
 // the scopes it lacks.
@@ -793,6 +799,10 @@ export type UpgradeReport = BundleReport & {
   // the update removes an action that had roles and the new one is open to a
   // role the removed one left out (a rename must not drop a limit unseen).
   widenedRoles: string[];
+  // Contract 0.3 (issue #177): event types this plugin emits whose read
+  // scopes the update drops or loosens, so subscribers without them receive
+  // the event again. Shown on the update card; the sign-off is the usual one.
+  loosenedEvents: string[];
   needsConsent: boolean;
 };
 
@@ -854,6 +864,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
       return old ? wider(roles, old) : removedLimits.some((limit) => wider(roles, limit));
     })
     .map((a) => a.name);
+  const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
     ok: errors.length === 0,
     errors,
@@ -869,6 +880,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f) => f.id === id)),
     changedMessageClasses,
     widenedRoles,
+    loosenedEvents,
     needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length > 0,
   };
 }

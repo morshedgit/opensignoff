@@ -70,6 +70,11 @@ async function eventScopeErrors(env: KernelEnv, manifest: Manifest): Promise<Bun
   }));
 }
 
+// Contract 0.3 (issue #177): events whose read scopes this upgrade drops or
+// loosens. Subscribers without them receive the event again.
+const loosenedItems = (types: readonly string[]): ApprovalItem[] =>
+  types.map((type) => ({ kind: "text", label: `Loosened event: ${type}`, text: "This update drops or loosens the read scopes of this event, so plugins without those scopes receive it again." }));
+
 async function eventDescription(env: KernelEnv, type: string): Promise<string> {
   const core = CORE_EVENTS.find((e) => e.type === type);
   if (core) return `From opensignoff: ${core.description}`;
@@ -153,7 +158,7 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
       fromHash: current.hash,
       fromVersion: current.version,
       report,
-      items: await consentItems(env, manifest),
+      items: [...(await consentItems(env, manifest)), ...loosenedItems(report.loosenedEvents)],
       ...(rollback ? { rollback: { restoredVersion: rollback.restoredVersion, fromVersion: current.version, newerMigrations: rollback.newerMigrations, codeMigrations: rollback.codeMigrations } } : {}),
     },
   });

@@ -1072,4 +1072,40 @@ describe("contract 0.3: readScopes on emitted events", () => {
     assert.deepEqual(missingEventScopes(sub(["crm.contacts.write"]), [emitter]), []);
     assert.deepEqual(missingEventScopes(sub([]), []), [], "an emitter that is not installed declares nothing");
   });
+
+  test("a public form's event needs crm.contacts.read even when the emitter declares nothing (issue #177)", () => {
+    const emitter = { contractVersion: "0.3", name: "em", version: "1.0.0", scopes: [], actions: [], events: { emits: [{ type: "em.lead" }] }, public: { forms: [{ id: "lead", event: "em.lead" }] } };
+    const sub = { contractVersion: "0.1", name: "sub", version: "1.0.0", scopes: ["events.subscribe"], actions: [], events: { subscribes: ["em.lead"] } };
+    assert.deepEqual(missingEventScopes(sub, [emitter as any]), [{ type: "em.lead", missing: ["crm.contacts.read"] }]);
+  });
+
+  describe("an upgrade that drops or loosens readScopes (issue #177)", () => {
+    const installed = mutate((p) => {
+      p.manifest.contractVersion = "0.3";
+      p.ui.contractVersion = "0.3";
+      p.manifest.version = "1.2.0";
+      p.manifest.events.emits[0].readScopes = ["crm.contacts.read", "crm.timeline.read"];
+    });
+    const upgraded = (readScopes: string[] | undefined) =>
+      validateUpgrade(
+        installed,
+        mutate((p) => {
+          p.manifest.contractVersion = "0.3";
+          p.ui.contractVersion = "0.3";
+          p.manifest.version = "1.3.0";
+          if (readScopes) p.manifest.events.emits[0].readScopes = readScopes;
+        }),
+      );
+    const type = JSON.parse(installed["manifest.json"]).events.emits[0].type;
+    test("dropping them lists the event", () => {
+      const r = upgraded(undefined);
+      assert.deepEqual(r.errors, []);
+      assert.deepEqual(r.loosenedEvents, [type]);
+    });
+    test("listing fewer lists the event; the same or more does not", () => {
+      assert.deepEqual(upgraded(["crm.contacts.read"]).loosenedEvents, [type]);
+      assert.deepEqual(upgraded(["crm.contacts.read", "crm.timeline.read"]).loosenedEvents, []);
+      assert.deepEqual(upgraded(["crm.contacts.read", "crm.timeline.read", "crm.deals.read"]).loosenedEvents, []);
+    });
+  });
 });

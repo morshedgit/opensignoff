@@ -11,7 +11,7 @@ import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts
 import { bindingsFor, migrationFiles, roleMayRun, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
-import { causeForHandler, pluginLog, type Cause, type StoredEvent } from "./events.ts";
+import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
@@ -535,6 +535,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const event = stored.event;
     if (!m || !(m.events?.subscribes ?? []).includes(event.type)) return { delivered: false };
     if (stored.chain.includes(m.name)) return { delivered: false };
+    // Scopes again at delivery (issue #177): an upgrade since the find step.
+    if (!(await mayReceiveNow(this.env, m, event.type))) return { delivered: false };
     await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name))));
     return { delivered: true };
   }

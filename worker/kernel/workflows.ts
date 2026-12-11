@@ -21,7 +21,7 @@ import { reveal } from "../../src/shell/visible.ts";
 import { approvalQueue, CORE_REQUESTER, endExpiredDeferred, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
 import { CONTACT_DELETED_EVENT, recordConfirmations } from "./deletion.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
-import { loadEvent, pluginLog, pluginText, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
+import { loadEvent, pluginLog, pluginText, noticeWithheld, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { getUser, listUsers, type Role } from "./identity.ts";
 import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
@@ -323,6 +323,7 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
     // notification (issue #23).
     const subs = await step.do("find subscribers", async () => {
       const all = await subscribersOf(this.env, ev.event.type);
+      await noticeWithheld(this.env, ev.event.type);
       const echo = all.filter((n) => ev.chain.includes(n));
       for (const n of echo) await recordEcho(this.env, n, { type: ev.event.type, eventId: ev.event.eventId, rootId: ev.rootId, chain: ev.chain });
       return all.filter((n) => !ev.chain.includes(n));
@@ -337,18 +338,18 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
       // A failing handler is retried twice, then given up on; other
       // subscribers still get the event.
       try {
-        const ran = await step.do(`deliver to ${name}`, { retries: { limit: 2, delay: 1000, backoff: "constant" } }, async () => {
-          return (await plugins(this.env, name).deliverEvent(ev)).delivered;
-        });
-        delivered.push(name);
-        if (ran) handled.push(name);
+        const r = await step.do(`deliver to ${name}`, { retries: { limit: 2, delay: 1000, backoff: "constant" } }, async () => (await plugins(this.env, name).deliverEvent(ev)).delivered);
+        if (r) delivered.push(name);
+        if (r) handled.push(name);
       } catch {
         failed.push(name);
       }
     }
     if (ev.event.type === CONTACT_DELETED_EVENT) {
       const deletionId = (ev.event.payload.value as { deletionId?: unknown }).deletionId;
-      const notHandled = [...failed, ...delivered.filter((n) => !handled.includes(n))];
+      // A subscriber the scope recheck refused, or one that no longer
+      // subscribes, is in neither list and counts as not handled.
+      const notHandled = subs.filter((n) => !handled.includes(n));
       await step.do("record the deletion confirmations", async () => {
         await recordConfirmations(this.env, deletionId, handled, notHandled);
         return true;
