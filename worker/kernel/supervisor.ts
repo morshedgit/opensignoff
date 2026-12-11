@@ -11,8 +11,8 @@ import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts
 import { bindingsFor, migrationFiles, roleMayRun, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
-import { causeForHandler, type Cause, type StoredEvent } from "./events.ts";
-import { register } from "./registry.ts";
+import { causeForHandler, pluginLog, type Cause, type StoredEvent } from "./events.ts";
+import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -39,7 +39,14 @@ export type InstallOptions = {
   // own migration list: a rollback keeps every applied migration but runs
   // older code (issue #27). Kept with the version for later rollbacks.
   codeMigrations?: string[];
+  // A new install over the kept database of an uninstalled plugin of the
+  // same name (issue #166): take that data over, or delete it and start
+  // with an empty database. Required when there is kept data.
+  keptData?: "restore" | "clean";
 };
+
+// The database an uninstalled plugin left behind (issue #166).
+export type KeptData = { name: string; version: string; hash: string; uninstalledAt: string; deleteAfter: string };
 
 export type InstallResult = { ok: true; name: string; version: string; hash: string; appliedMigrations: string[] } | Refusal;
 
@@ -68,6 +75,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // running until it settles, but can no longer reach the kernel.
   // In memory only: a restarted supervisor has no running calls.
   #calls = new Map<string, number>();
+
+  // Test-only (issue #166): registers a call that never settles and returns
+  // its id, so a test can read its state across an uninstall.
+  openCallForTest(): string {
+    const call = crypto.randomUUID();
+    this.#calls.set(call, Date.now() + callLimitMs(this.env));
+    return call;
+  }
 
   callState(call: string): CallState {
     const deadline = this.#calls.get(call);
@@ -115,6 +130,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       -- Issue #7: set only on a preview supervisor (preview.ts), before any
       -- code is loaded. Never set on a supervisor that holds an install.
       CREATE TABLE IF NOT EXISTS _os_preview (id INTEGER PRIMARY KEY CHECK (id = 1), preview_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+      -- Issue #166: set while an uninstalled plugin's database is kept. The
+      -- facet, _os_migrations and _os_versions stay; the alarm deletes them
+      -- at delete_after. Never set while _os_install has a row.
+      CREATE TABLE IF NOT EXISTS _os_uninstalled (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, hash TEXT NOT NULL, uninstalled_at TEXT NOT NULL, delete_after TEXT NOT NULL);
     `);
     // Issue #27: the migrations each kept version's code was written for.
     // NULL means the version's own migration list.
@@ -124,6 +143,22 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   #row(): InstalledRow | null {
     return this.ctx.storage.sql.exec<InstalledRow>("SELECT * FROM _os_install WHERE id = 1").toArray()[0] ?? null;
+  }
+
+  #kept(): KeptData | null {
+    const r = this.ctx.storage.sql
+      .exec<{ name: string; version: string; hash: string; uninstalled_at: string; delete_after: string }>("SELECT * FROM _os_uninstalled WHERE id = 1")
+      .toArray()[0];
+    return r ? { name: r.name, version: r.version, hash: r.hash, uninstalledAt: r.uninstalled_at, deleteAfter: r.delete_after } : null;
+  }
+
+  // Deletes the plugin's database (the facet), its migration record and its
+  // kept versions: everything this supervisor holds.
+  async #purge(): Promise<void> {
+    this.ctx.facets.delete(FACET);
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.#schema();
   }
 
   #preview(): PreviewInfo | null {
@@ -169,9 +204,25 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     return previewEffects(this.ctx.storage.sql, afterSeq);
   }
 
-  // A preview deletes itself: the facet (its SQLite) and every table.
+  // A preview deletes itself: the facet (its SQLite) and every table. An
+  // uninstalled plugin's kept database is deleted once its time is up
+  // (issue #166); the checks are made again here, so a stale alarm after a
+  // reinstall deletes nothing.
   async alarm(): Promise<void> {
-    await this.disposePreview();
+    if (this.#preview()) return this.disposePreview();
+    const kept = this.#kept();
+    if (!kept || this.#row()) return;
+    if (Date.parse(kept.deleteAfter) > Date.now()) {
+      await this.ctx.storage.setAlarm(Date.parse(kept.deleteAfter));
+      return;
+    }
+    await this.#purge();
+    try {
+      await forgetKeptData(this.env, kept.name);
+      await pluginLog(this.env, kept.name, "plugin.data-deleted", `The kept database of plugin ${kept.name} ${kept.version} was deleted: it had been kept for ${KEEP_DATA_DAYS} days after the uninstall.`, { version: kept.version });
+    } catch (err) {
+      console.error(`could not record the deletion of the kept data of ${kept.name}: ${errorMessage(err)}`);
+    }
   }
 
   // `alarm` cannot be called over RPC, so the test route calls this.
@@ -183,6 +234,91 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAll();
     this.#schema();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Uninstall (issue #166)
+  // ---------------------------------------------------------------------------
+
+  // The kept database of an uninstalled plugin, or null.
+  keptData(): KeptData | null {
+    return this.#row() ? null : this.#kept();
+  }
+
+  // Applied migrations whose file the bundle lacks or changed: a restore of
+  // the kept database under this bundle would run code against tables it was
+  // not written for. Empty means the bundle can take the kept data over.
+  async restoreProblems(bundle: Bundle): Promise<string[]> {
+    const applied = this.ctx.storage.sql.exec<{ name: string; sha256: string }>("SELECT name, sha256 FROM _os_migrations ORDER BY name").toArray();
+    const out: string[] = [];
+    for (const m of applied) {
+      const text = bundle[m.name];
+      if (text === undefined) out.push(`${m.name} was applied to the kept database and is missing from this bundle`);
+      else if ((await sha256(normalize(text))) !== m.sha256) out.push(`${m.name} differs from the migration applied to the kept database`);
+    }
+    return out;
+  }
+
+  // Stops the plugin: removes the install row, so no action, event handler,
+  // cron, approvalDecided call or workflow step reaches its code again, ends
+  // every running call (their stubs are refused from now on) and unloads the
+  // code. Its database is kept until `keepUntil` (the alarm deletes it then)
+  // or deleted now. Called only by the performer of an approved
+  // kernel.uninstall ticket (uninstall.ts). `fromHash`: the version the
+  // ticket was made against; if another version was installed since, refused.
+  async uninstall(opts: { fromHash: string; deleteData: boolean; keepUntil: string }): Promise<{ ok: true; name: string; version: string; dataKeptUntil: string | null } | Refusal> {
+    let result: { ok: true; name: string; version: string; dataKeptUntil: string | null } | Refusal = { ok: false, status: 409, error: "plugin is not installed" };
+    await this.ctx.blockConcurrencyWhile(async () => {
+      if (this.#preview()) {
+        result = { ok: false, status: 409, error: "a preview cannot be uninstalled" };
+        return;
+      }
+      const row = this.#row();
+      if (!row) return;
+      if (row.hash !== opts.fromHash) {
+        result = { ok: false, status: 409, error: "the installed version changed after this uninstall was requested; request it again" };
+        return;
+      }
+      this.#calls.clear();
+      this.ctx.facets.abort(FACET, new Error("plugin uninstalled"));
+      if (opts.deleteData) {
+        await this.#purge();
+        result = { ok: true, name: row.name, version: row.version, dataKeptUntil: null };
+        return;
+      }
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec("DELETE FROM _os_install WHERE id = 1");
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO _os_uninstalled (id, name, version, hash, uninstalled_at, delete_after) VALUES (1, ?, ?, ?, ?, ?)",
+          row.name,
+          row.version,
+          row.hash,
+          new Date().toISOString(),
+          opts.keepUntil,
+        );
+      });
+      await this.ctx.storage.setAlarm(Date.parse(opts.keepUntil));
+      result = { ok: true, name: row.name, version: row.version, dataKeptUntil: opts.keepUntil };
+    });
+    return result;
+  }
+
+  // Deletes a kept database now (an Owner's request, issue #166). Refused
+  // while the plugin is installed.
+  async deleteKeptData(): Promise<KeptData | null> {
+    let kept: KeptData | null = null;
+    await this.ctx.blockConcurrencyWhile(async () => {
+      kept = this.#row() ? null : this.#kept();
+      if (kept) await this.#purge();
+    });
+    return kept;
+  }
+
+  // Test routes only: moves the kept data's delete time to now and runs the
+  // alarm, as Cloudflare would at that time.
+  async expireKeptDataForTest(): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE _os_uninstalled SET delete_after = ?", new Date(Date.now() - 1000).toISOString());
+    await this.alarm();
   }
 
   // ---------------------------------------------------------------------------
@@ -276,6 +412,25 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const mismatch = shapeProblem(manifest, shape);
     if (mismatch) return { ok: false, status: 422, error: mismatch };
 
+    // A reinstall over a kept database (issue #166): restore takes the kept
+    // data over, after the same migration check the request made; clean
+    // deletes it, only now that the new code is known to load.
+    const kept = current ? null : this.#kept();
+    if (kept && opts.keptData === undefined) return { ok: false, status: 409, error: `the database of the uninstalled ${kept.name} ${kept.version} is kept; ask again and choose to restore it or start clean` };
+    if (!kept && opts.keptData === "restore") return { ok: false, status: 409, error: "there is no kept database to restore any more; ask again for a clean install" };
+    if (kept && opts.keptData === "restore") {
+      const problems = await this.restoreProblems(bundle);
+      if (problems.length) return { ok: false, status: 409, error: `the kept database cannot be restored with this bundle: ${problems.join("; ")}` };
+    }
+    if (kept && opts.keptData === "clean") {
+      this.ctx.facets.delete(FACET);
+      this.ctx.storage.sql.exec("DELETE FROM _os_migrations");
+      this.ctx.storage.sql.exec("DELETE FROM _os_versions");
+      // Gone even if the migrations below fail: nothing is kept any more.
+      this.ctx.storage.sql.exec("DELETE FROM _os_uninstalled");
+      await this.ctx.storage.deleteAlarm();
+    }
+
     const applied = new Set(this.ctx.storage.sql.exec<{ name: string }>("SELECT name FROM _os_migrations").toArray().map((r) => r.name));
     const pending = migrationFiles(bundle).filter((f) => !applied.has(f));
 
@@ -304,6 +459,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         hash,
         now,
       );
+      // A reinstall over kept data starts a new version history: rollback
+      // never reaches the uninstalled plugin's code (manager decision,
+      // issue #166). Clean already removed it; restore removes it here.
+      if (kept) this.ctx.storage.sql.exec("DELETE FROM _os_versions");
       pending.forEach((f, i) => this.ctx.storage.sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", f, hashes[i], now));
       this.ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at, code_migrations) VALUES (?, ?, ?, ?, ?)",
@@ -313,7 +472,16 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         now,
         opts.codeMigrations ? JSON.stringify(opts.codeMigrations) : null,
       );
+      this.ctx.storage.sql.exec("DELETE FROM _os_uninstalled");
     });
+    if (kept) {
+      await this.ctx.storage.deleteAlarm();
+      try {
+        await forgetKeptData(this.env, manifest.name);
+      } catch (err) {
+        console.error(`could not update the kept data list for ${manifest.name}: ${errorMessage(err)}`);
+      }
+    }
     // A preview is never registered: it is not installed, gets no events or
     // crons, and is not listed (preview.ts).
     if (this.#preview()) return { ok: true, name: manifest.name, version: manifest.version, hash, appliedMigrations: pending };

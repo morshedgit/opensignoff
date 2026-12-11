@@ -10,7 +10,7 @@
 // be decided twice. Expiry goes through the same kind of guarded UPDATE, so
 // a decision and an expiry cannot both win.
 import { DurableObject } from "cloudflare:workers";
-import type { ApprovalState, ApprovalStatus, ApprovalTicket } from "../../contract/v0/types.ts";
+import type { ApprovalState as ContractApprovalState, ApprovalStatus, ApprovalTicket } from "../../contract/v0/types.ts";
 import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { payloadDigest } from "../../src/shell/digest.ts";
 import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
@@ -24,6 +24,7 @@ import { affectedPages, pagePayload, publishFromTicket, PUBLISH_SCOPE, type Prep
 import { database } from "./schema.ts";
 import { deferredText, SendDeferred } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
+import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
 // Who or what created a ticket: a gated scope ("notify.contact",
 // "http.write"), "approvals.request", or a kernel action ("kernel.install",
@@ -31,6 +32,11 @@ import { DAY_MS } from "./time.ts";
 export type ApprovalScope = string;
 
 export type Decision = "approved" | "rejected" | "changes_requested";
+
+// The contract's states plus "withdrawn" (issue #166): the kernel closed a
+// pending ticket because its plugin was uninstalled. Kernel-internal: a
+// plugin is shown it as "expired" (toStatus); nobody decided it either way.
+export type ApprovalState = ContractApprovalState | "withdrawn";
 
 export type Approval = {
   approvalId: string;
@@ -65,6 +71,8 @@ export type Approval = {
   // An approved send over the daily sending limit (issue #164): not
   // performed yet, it waits until this time and the cron sends it then.
   deferredUntil?: string;
+  // Kernel text: why the kernel withdrew this ticket (issue #166).
+  withdrawnReason?: string;
 };
 
 type Row = {
@@ -85,6 +93,7 @@ type Row = {
   result: string | null;
   deferred_until: string | null;
   deferred_lease: string | null;
+  withdrawn_reason: string | null;
 };
 
 // Contract ApprovalRequest: "Omitted: 30 days".
@@ -115,6 +124,7 @@ const fromRow = (r: Row): Approval => ({
   ...(r.comment !== null ? { comment: { kind: "untrusted_text" as const, text: r.comment, source: "approver_comment" as const } } : {}),
   ...(r.result !== null ? { result: JSON.parse(r.result) } : {}),
   ...(r.deferred_until && r.result === null ? { deferredUntil: r.deferred_until } : {}),
+  ...(r.withdrawn_reason ? { withdrawnReason: r.withdrawn_reason } : {}),
 });
 
 // What a plugin sees through APPROVALS.get / list and approvalDecided
@@ -122,7 +132,9 @@ const fromRow = (r: Row): Approval => ({
 export function toStatus(a: Approval): ApprovalStatus {
   return {
     approvalId: a.approvalId,
-    state: a.state,
+    // "withdrawn" is not a contract state: as with an expired ticket, nobody
+    // decided it and nothing was performed.
+    state: a.state === "withdrawn" ? "expired" : a.state,
     scope: a.scope,
     createdAt: a.createdAt,
     ...(a.decidedAt ? { decidedAt: a.decidedAt } : {}),
@@ -156,6 +168,8 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     // and the cron's claim on it while it sends.
     if (!cols.has("deferred_until")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_until TEXT");
     if (!cols.has("deferred_lease")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_lease TEXT");
+    // Issue #166: why the kernel withdrew a ticket.
+    if (!cols.has("withdrawn_reason")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN withdrawn_reason TEXT");
     this.backfillRequesters();
   }
 
@@ -279,6 +293,20 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
       new Date(now + 5000).toISOString(),
     );
     return { changed: rowsWritten > 0, approval: this.get(id) };
+  }
+
+  // Issue #166: closes every pending ticket of an uninstalled plugin, its own
+  // sends and sign-offs and the kernel's tickets for it alike. One guarded
+  // UPDATE: a ticket decided first keeps its decision, and a withdrawn ticket
+  // can never be decided (decide() needs 'pending'). Returns the ids.
+  // `exceptScope` leaves that scope's tickets pending (a reinstall keeps
+  // other install requests of the name).
+  withdrawPending(plugin: string, reason: string, exceptScope: string | null = null): string[] {
+    const now = new Date().toISOString();
+    return this.ctx.storage.sql
+      .exec<{ id: string }>("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE plugin = ? AND state = 'pending' AND scope IS NOT ? RETURNING id", now, reason, plugin, exceptScope)
+      .toArray()
+      .map((r) => r.id);
   }
 
   setResult(id: string, result: NonNullable<Approval["result"]>): Approval | null {
@@ -446,6 +474,8 @@ export type ShellApproval = {
   // sending limit (issue #164): when it goes out. Outside the payload, so
   // the digest does not change.
   deferredUntil?: string;
+  // Kernel text, set when the kernel withdrew the ticket (issue #166).
+  withdrawnReason?: string;
 };
 
 const FAILED_REASON = "The approved action did not complete.";
@@ -479,7 +509,17 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     case "approvals.request":
       return { kind: "request", title: req.title, items: req.items };
     case "kernel.install":
-      return { kind: "plugin_install", next: req.bundle };
+      // Issue #166: a reinstall over a kept database says what happens to
+      // it. The kept record is read now, so if it is deleted or changes while
+      // the ticket waits, the payload (and its digest) changes too.
+      // A decided ticket shows only the stored choice.
+      return {
+        kind: "plugin_install",
+        next: req.bundle,
+        ...(a.state === "pending" ? await keptDataView(env, a.plugin, req.keptData as KeptChoice | undefined, req.bundle as Bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {}),
+      };
+    case UNINSTALL_SCOPE:
+      return uninstallPayload(env, a);
     case "kernel.upgrade": {
       const installed = await plugins(env, a.plugin).installed();
       const rb = req.rollback as { restoredVersion: string; fromVersion: string; newerMigrations: string[] } | undefined;
@@ -533,6 +573,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     payload,
     ...(failureOf(a) ? { failure: failureOf(a) } : {}),
     ...(a.deferredUntil ? { deferredUntil: a.deferredUntil } : {}),
+    ...(a.withdrawnReason ? { withdrawnReason: a.withdrawnReason } : {}),
   };
   return { approval, digest: await payloadDigest(payload) };
 }
@@ -560,8 +601,11 @@ class PerformFailure extends Error {}
 
 const PERFORMERS: Record<string, Performer> = {
   "kernel.install": async (env, a) => {
-    const { bundle } = a.request as { bundle: Bundle };
-    return plugins(env, a.plugin).install(bundle, { mode: "install", consent: true });
+    const { bundle, keptData } = a.request as { bundle: Bundle; keptData?: KeptChoice };
+    // Issue #166: nothing left pending by an earlier install of this name
+    // may be performed under this one.
+    await withdrawLeftovers(env, a.plugin);
+    return plugins(env, a.plugin).install(bundle, { mode: "install", consent: true, ...(keptData ? { keptData } : {}) });
   },
   "kernel.upgrade": async (env, a) => {
     const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
@@ -605,6 +649,9 @@ const PERFORMERS: Record<string, Performer> = {
       throw err;
     }
   },
+  // Issue #166: stops the plugin, withdraws its tickets, takes its pages
+  // down, ends its runs; keeps or deletes its database (uninstall.ts).
+  [UNINSTALL_SCOPE]: async (env, a) => performUninstall(env, a),
   // The decision is the outcome; there is nothing to perform.
   "approvals.request": async () => ({ ok: true }),
   // Issue #76: the ticket's own serialized page becomes the live version at
@@ -674,7 +721,7 @@ async function notifyFailure(env: KernelEnv, a: Approval, by: { userId: string }
 // Tells the ticket's Workflow that it was decided, so it stops waiting and
 // tells waiting plugin workflows and the plugin. A failure here never undoes
 // the decision: the Workflow then finds out when its wait times out.
-async function signalTicket(env: KernelEnv, id: string): Promise<void> {
+export async function signalTicket(env: KernelEnv, id: string): Promise<void> {
   try {
     await (await env.TICKETS.get(id)).sendEvent({ type: "decided", payload: {} });
   } catch (err) {

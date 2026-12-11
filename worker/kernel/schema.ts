@@ -414,6 +414,21 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #166: the uninstalled plugins whose database is kept, a read
+    // copy of each supervisor's own record, for the shell's Plugins screen.
+    name: "0015_uninstall_kept_data",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS kept_plugin_data (
+        name TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        uninstalled_at TEXT NOT NULL,
+        delete_after TEXT NOT NULL,
+        uninstalled_by TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
     // Issue #164 (send-limits.ts): the Owner's sending limits, one row
     // (defaults in send-limits.ts when there is none); every change to them,
     // so raising a limit is always on record; and the per-UTC-day counters of
