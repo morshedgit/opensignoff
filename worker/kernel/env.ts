@@ -58,6 +58,10 @@ export interface KernelEnv {
   // form for posts without a client IP); FORM_GATE: 60 a minute per form.
   FORM_CLIENT_GATE?: RateLimit;
   FORM_GATE?: RateLimit;
+  // Issue #156: Cloudflare Email Service, the send_email binding (unrestricted:
+  // any recipient once a sending domain is onboarded). Absent: no email
+  // channel (outbound.ts). The sender is an Owner setting (email-channel.ts).
+  EMAIL?: SendEmail;
 }
 
 export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";
@@ -85,6 +89,7 @@ export const KERNEL_ENV_NAMES = [
   "PUBLIC_ORIGIN",
   "FORM_CLIENT_GATE",
   "FORM_GATE",
+  "EMAIL",
 ] as const satisfies readonly (keyof KernelEnv)[];
 
 // Test-only names. Never mapped, so embedded mode can never turn on the test

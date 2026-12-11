@@ -580,12 +580,16 @@ describe("the OS_ env mapping", () => {
       ...c.durable_objects.bindings.map((b: { name: string }) => b.name),
       ...c.workflows.map((b: { binding: string }) => b.binding),
       ...c.ratelimits.map((b: { name: string }) => b.name),
+      ...(c.send_email ?? []).map((b: { name: string }) => b.name),
       ...c.secrets.required,
       ...Object.keys(c.vars ?? {}),
     ];
     const unclassified = names.filter((n) => !STANDALONE_ONLY.includes(n) && !(KERNEL_ENV_NAMES as readonly string[]).includes(n));
     assert.deepEqual(unclassified, [], "a binding in wrangler.jsonc that embedded mode would not map");
-    assert.deepEqual([...KERNEL_ENV_NAMES].sort(), [...names.filter((n) => !STANDALONE_ONLY.includes(n)), "PUBLIC_ORIGIN"].sort());
+    // EMAIL (issue #156) is commented out in wrangler.jsonc: it needs Email
+    // Routing on the account, so a deploy turns it on by hand.
+    assert.match(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"), /^\s*\/\/ "send_email": \[\{ "name": "EMAIL" \}\],$/m);
+    assert.deepEqual([...KERNEL_ENV_NAMES].sort(), [...names.filter((n) => !STANDALONE_ONLY.includes(n) && n !== "EMAIL"), "PUBLIC_ORIGIN", "EMAIL"].sort());
     // No test-only name is ever mapped.
     for (const n of TEST_ENV_NAMES) assert.ok(!(KERNEL_ENV_NAMES as readonly string[]).includes(n), n);
   });

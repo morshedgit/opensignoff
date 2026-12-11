@@ -429,6 +429,22 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #156 (email-channel.ts): the sender of every email the kernel
+    // sends through Cloudflare Email Service, an Owner setting. One row; no
+    // row means no from address, and every email is refused until there is.
+    name: "0016_email_sender",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS email_sender (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        from_address TEXT NOT NULL,
+        from_name TEXT,
+        reply_to TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
     // Issue #162: the suppression list (suppression.ts). One row per channel,
     // address and reason. `fingerprint` is an HMAC of the normalized address
     // under a key derived from VAULT_KEY, and every lookup goes by it;

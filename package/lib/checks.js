@@ -112,6 +112,10 @@ export function checkOutput(o) {
     if (!has(config.workflows, (x) => x.binding === w.binding && x.class_name === w.class_name && (!want || x.name === want))) problems.push(`workflows lacks ${w.binding} (${w.class_name}${want ? `, ${want}` : ""}). ${sync}`);
   }
   for (const l of required.ratelimits) if (!has(config.ratelimits, (x) => x.name === l.name)) problems.push(`ratelimits lacks ${l.name}. ${sync}`);
+  // Issue #156: without the email binding the kernel has no email channel
+  // and refuses every approved email with a plain reason; a warning, not a
+  // problem, so a site may leave email out.
+  for (const b of required.send_email ?? []) if (!has(config.send_email, (x) => x.name === b.name)) warnings.push(`send_email lacks ${b.name}, so opensignoff has no email channel and approved emails are not sent. To turn email on, enable Email Routing and verify an address in the Cloudflare account, then run the sync command of the installed version with --email (npx github:morshedgit/opensignoff#v<version> sync --email).`);
   if (!(config.triggers?.crons ?? []).includes(KERNEL_CRON)) problems.push(`triggers.crons lacks "${KERNEL_CRON}", the kernel's cron.`);
   if ((config.compatibility_date ?? "") < required.compatibility_date) problems.push(`compatibility_date is ${config.compatibility_date ?? "not set"}; opensignoff needs ${required.compatibility_date} or later.`);
   if (config.assets?.run_worker_first !== true) problems.push("assets.run_worker_first must be exactly true, or the site's pages and scripts are served on the admin host (docs/embed.md section 6).");
