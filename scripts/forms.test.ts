@@ -116,7 +116,7 @@ function formsBundle(name: string, forms: Form[], o: { version?: string; event?:
     name,
     version: o.version ?? "1.0.0",
     contractVersion: o.contractVersion ?? "0.2",
-    scopes: ["pages.publish", "forms.collect", ...(ev ? ["events.emit", "events.subscribe", "workflows.run"] : [])],
+    scopes: ["pages.publish", "forms.collect", ...(ev ? ["events.emit", "events.subscribe", "workflows.run", "crm.contacts.read"] : [])],
     actions: ["call", "sql", "mark"],
     worker: worker(ev),
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],

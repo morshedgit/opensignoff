@@ -27,6 +27,7 @@
 // Stubs are minted per call and refused once their call has ended
 // (supervisor.ts #calls), so a plugin cannot keep a stub from a call outside
 // any chain and use it later to escape the chain (issue #23).
+import type { Manifest } from "../../contract/v0/validate.ts";
 import type { PluginEvent } from "../../contract/v0/types.ts";
 import { effectiveScopes, eventReadScopes } from "../../contract/v0/validate.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
@@ -265,13 +266,52 @@ export const causeForHandler = (ev: Pick<StoredEvent, "rootId" | "depth" | "chai
 export async function subscribersOf(env: KernelEnv, type: string, chain: readonly string[] = []): Promise<string[]> {
   const installed = await installedPlugins(env);
   const needs = eventReadScopes(type, installed.map((p) => p.manifest));
-  return installed
-    .filter((p) => {
-      if (chain.includes(p.name)) return false;
+  return installed.filter((p) => !chain.includes(p.name) && mayReceive(p.manifest, type, needs)).map((p) => p.name);
+}
+
+// Whether this manifest subscribes to `type` and holds what it needs.
+const mayReceive = (m: Manifest, type: string, needs: readonly string[]): boolean => {
+  const scopes = effectiveScopes(m.scopes);
+  return scopes.includes("events.subscribe") && (m.events?.subscribes ?? []).includes(type) && needs.every((s) => scopes.includes(s));
+};
+
+// The check again at the moment of delivery (issue #177): the subscriber list
+// is fixed at the find step, and an emitter or subscriber upgrade between
+// then and the handler call must not let the event through.
+export async function mayReceiveNow(env: KernelEnv, m: Manifest, type: string): Promise<boolean> {
+  const installed = await installedPlugins(env);
+  return mayReceive(m, type, eventReadScopes(type, installed.map((p) => p.manifest)));
+}
+
+// Installed plugins that subscribe to `type` and hold events.subscribe but
+// lack its read scopes are told about once (issue #177): one notice to the
+// Owners names the plugins not yet named for this event type, and each gets
+// a log line, which is also the record that it was told. This is how
+// subscribers of a form event installed before it needed crm.contacts.read
+// learn that they stopped receiving it.
+export async function noticeWithheld(env: KernelEnv, type: string): Promise<void> {
+  try {
+    const installed = await installedPlugins(env);
+    const needs = eventReadScopes(type, installed.map((p) => p.manifest));
+    if (needs.length === 0) return;
+    const db = await database(env);
+    const fresh: { name: string; missing: string[] }[] = [];
+    for (const p of installed) {
       const scopes = effectiveScopes(p.manifest.scopes);
-      if (!scopes.includes("events.subscribe")) return false;
-      if (!(p.manifest.events?.subscribes ?? []).includes(type)) return false;
-      return needs.every((s) => scopes.includes(s));
-    })
-    .map((p) => p.name);
+      if (!scopes.includes("events.subscribe") || !(p.manifest.events?.subscribes ?? []).includes(type)) continue;
+      const missing = needs.filter((s) => !scopes.includes(s));
+      if (missing.length === 0) continue;
+      const told = await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = 'event.withheld' AND instr(message, ?) > 0 LIMIT 1").bind(p.name, `event ${type} `).first();
+      if (told) continue;
+      await pluginLog(env, p.name, "event.withheld", `The event ${type} is not delivered to plugin ${p.name}, which lacks ${missing.join(", ")}.`, { type, missing });
+      fresh.push({ name: p.name, missing });
+    }
+    if (fresh.length === 0) return;
+    await notifyTeam(env, "core", {
+      title: `Some plugins no longer receive the event ${type}`,
+      body: `The event ${type} carries contact details, so a plugin needs the scope it requires to receive it. Not receiving it now: ${fresh.map((f) => `${f.name} (lacks ${f.missing.join(", ")})`).join("; ")}. Upgrade the plugin with that scope, through a sign-off, to receive it again.`,
+    });
+  } catch (err) {
+    console.error(`could not record withheld event ${type}: ${errorMessage(err)}`);
+  }
 }

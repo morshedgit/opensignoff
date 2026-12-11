@@ -867,6 +867,9 @@ export type BundleChanges = {
   changedMessageClasses: string[];
   // Contract 0.3: actions more roles may run than before (upgrades only).
   widenedRoles: string[];
+  // Contract 0.3 (issue #177): emitted events whose read scopes the update
+  // drops or loosens (upgrades only).
+  loosenedEvents: string[];
   needsConsent: boolean;
 };
 
@@ -894,13 +897,14 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     removedForms: [],
     changedMessageClasses: classesOf(manifest).map((c) => c.name),
     widenedRoles: [],
+    loosenedEvents: [],
     needsConsent: true,
   };
 }
 
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], widenedRoles: r.widenedRoles ?? [], needsConsent };
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
@@ -1061,6 +1065,20 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
               ),
             ),
         ),
+      ),
+    );
+  }
+
+  // Contract 0.3 (issue #177): an update that drops or loosens the read
+  // scopes of an event it emits lets plugins without them receive it again.
+  if (c.loosenedEvents.length) {
+    sections.push(
+      h(
+        "section",
+        { class: "consent" },
+        h("h3", {}, "Events it now shares more widely"),
+        h("p", { class: "muted" }, "These events used to go only to plugins holding certain permissions. After this update, plugins without them receive the events again."),
+        h("ul", {}, c.loosenedEvents.map((t) => h("li", {}, h("code", {}, reveal(t, { newlines: false })), " ", h("span", { class: "badge state-rejected" }, "now open to more plugins")))),
       ),
     );
   }
