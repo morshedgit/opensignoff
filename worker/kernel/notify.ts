@@ -108,8 +108,8 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   // inbox, over MCP and in the failure notice (issue #52). A provider's
   // error (below) is upstream text and never becomes the reason.
   if (!ch) return { ok: false, error: `no ${message.channel} channel is configured; nothing was sent`, reason: noChannelReason(message.channel) };
-  const sent = await ch.send(to, message, { approvalId, plugin });
-  if (!sent.ok) return { ok: false, error: sent.error };
+  const sent = await ch.send(to, message, { approvalId, plugin, purpose: purpose.kind });
+  if (!sent.ok) return { ok: false, error: sent.error, ...(sent.reason ? { reason: sent.reason } : {}) };
   await crm.appendHistory(env, "core", recipient.contactId, {
     kind: "message.sent",
     summary: `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,

@@ -139,6 +139,8 @@ describe("add: the config edits, byte for byte", () => {
       assert.equal(out, fixture(`${name}.added.jsonc`));
       keepsEveryLine(input, out);
       assert.deepEqual(parseJsonc(out).main, "./src/worker.ts");
+      // Issue #156: the email binding is in the plan like every other change.
+      assert.match(t.text, /\+ send_email: OS_EMAIL \(Cloudflare Email Service\)/);
     });
   }
 
@@ -326,6 +328,27 @@ describe("add: every refusal of section 4.1 changes nothing", () => {
     const t = io(dir);
     assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
     assert.match(t.text, /Warning: The environments staging will lack opensignoff/);
+  });
+});
+
+// Issue #156: a site installed before the email binding existed. sync adds
+// it, and its plan shows it.
+describe("sync adds the email binding to an older install", () => {
+  test("an install without send_email gets OS_EMAIL from sync, shown in the plan", async () => {
+    const old = join(work, "pkg-no-email");
+    if (!existsSync(old)) {
+      cpSync(PKG, old, { recursive: true });
+      const req = JSON.parse(readFileSync(join(old, "config/required.json"), "utf8"));
+      delete req.send_email;
+      writeFileSync(join(old, "config/required.json"), JSON.stringify(req, null, 2) + "\n");
+    }
+    const dir = site({ config: fixture("exports.jsonc") });
+    assert.equal(await runAdd(FLAGS, io(dir), old), 0);
+    assert.equal(parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).send_email, undefined);
+    const t = io(dir);
+    assert.equal(await runSync({ yes: true }, t, PKG), 0, t.text);
+    assert.match(t.text, /\+ send_email: OS_EMAIL \(Cloudflare Email Service\)/);
+    assert.deepEqual(parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).send_email, [{ name: "OS_EMAIL" }]);
   });
 });
 
@@ -604,6 +627,16 @@ describe("build checks (section 9)", () => {
       assert.ok(r.problems.some((p: string) => re.test(p)), r.problems.join("\n"));
     });
   }
+
+  test("a build without the email binding passes with a warning: no email channel (issue #156)", () => {
+    const b = good();
+    const c = structuredClone(b.config);
+    delete c.send_email;
+    const r = check(b, c);
+    assert.deepEqual(r.problems, []);
+    assert.ok(r.warnings.some((w: string) => /send_email lacks OS_EMAIL/.test(w)), r.warnings.join("\n"));
+    assert.ok(!check(b, b.config).warnings.some((w: string) => /send_email/.test(w)));
+  });
 
   test("a shadowed kernel class in the Worker entry fails; export * alone passes", () => {
     const b = good();

@@ -31,6 +31,7 @@
     { "name": "OS_FORM_CLIENT_GATE", "namespace_id": "13101", "simple": { "limit": 10, "period": 60 } },
     { "name": "OS_FORM_GATE", "namespace_id": "13102", "simple": { "limit": 60, "period": 60 } }
   ],
+  "send_email": [{ "name": "OS_EMAIL" }],
   "vars": {
     "OS_APP_HOST": "app.example.com",
     "OS_PUBLIC_ORIGIN": "https://example.com",

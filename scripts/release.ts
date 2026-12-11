@@ -199,6 +199,9 @@ export function requiredConfig(raw: Raw, classes: readonly string[], digest: str
     migrations,
     workflows: (raw.workflows as Raw[]).filter((w) => keep(w.binding)).map((w) => ({ name: `{instance}-${w.name}`, binding: os(w.binding), class_name: w.class_name })),
     ratelimits: (raw.ratelimits as Raw[]).flatMap((l, i) => (keep(l.name) ? [{ name: os(l.name), namespace_id: `{ratelimit+${i}}`, simple: l.simple }] : [])),
+    // Issue #156: Cloudflare Email Service, unrestricted (no attribute is
+    // copied: a restriction belongs to the site, not the package).
+    send_email: ((raw.send_email ?? []) as Raw[]).filter((b) => keep(b.name)).map((b) => ({ name: os(b.name) })),
     triggers: { crons: raw.triggers.crons },
     secrets: { required: (raw.secrets.required as string[]).map(os) },
     // The dispatcher's vars (worker/kernel/host-dispatch.ts EmbedVars).

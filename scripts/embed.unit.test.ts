@@ -576,6 +576,7 @@ describe("the OS_ env mapping", () => {
       ...c.durable_objects.bindings.map((b: { name: string }) => b.name),
       ...c.workflows.map((b: { binding: string }) => b.binding),
       ...c.ratelimits.map((b: { name: string }) => b.name),
+      ...(c.send_email ?? []).map((b: { name: string }) => b.name),
       ...c.secrets.required,
       ...Object.keys(c.vars ?? {}),
     ];

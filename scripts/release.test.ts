@@ -151,6 +151,7 @@ describe("config/required.json", () => {
       req.ratelimits.map((l: any) => ({ name: plain(l.name), namespace_id: fill(l.namespace_id), simple: l.simple })),
       want.ratelimits.filter((l: any) => !testBindings.includes(l.name)),
     );
+    assert.deepEqual(req.send_email.map((b: any) => ({ name: plain(b.name) })), raw.send_email);
     assert.deepEqual(req.triggers, raw.triggers);
     assert.deepEqual(req.secrets.required.map(plain), raw.secrets.required);
     assert.equal(req.compatibility_date, raw.compatibility_date);
@@ -163,7 +164,7 @@ describe("config/required.json", () => {
     assert.deepEqual(req.assets, { binding: "ASSETS", run_worker_first: true });
     // Every name the kernel reads in embedded mode (worker/kernel/env.ts),
     // and no other: bindings, secrets and the public origin var.
-    const names = [...req.worker_loaders.map((l: any) => l.binding), ...req.d1_databases.map((d: any) => d.binding), ...req.durable_objects.bindings.map((b: any) => b.name), ...req.workflows.map((w: any) => w.binding), ...req.ratelimits.map((l: any) => l.name), ...req.secrets.required, "OS_PUBLIC_ORIGIN"];
+    const names = [...req.worker_loaders.map((l: any) => l.binding), ...req.d1_databases.map((d: any) => d.binding), ...req.durable_objects.bindings.map((b: any) => b.name), ...req.workflows.map((w: any) => w.binding), ...req.ratelimits.map((l: any) => l.name), ...req.send_email.map((b: any) => b.name), ...req.secrets.required, "OS_PUBLIC_ORIGIN"];
     assert.deepEqual(names.map(plain).sort(), [...KERNEL_ENV_NAMES].sort());
     assert.deepEqual(req.vars, { required: ["OS_APP_HOST", "OS_PUBLIC_ORIGIN"], optional: ["OS_PUBLIC_ALIASES"] });
   });
@@ -302,6 +303,7 @@ describe("a site that imports the package by name", () => {
         migrations: req.migrations,
         workflows: req.workflows.map((w: any) => ({ ...w, name: fill(w.name) })),
         ratelimits: req.ratelimits.map((l: any) => ({ ...l, namespace_id: fill(l.namespace_id) })),
+        send_email: req.send_email,
         triggers: req.triggers,
         vars: { OS_APP_HOST: "app.example.com", OS_PUBLIC_ORIGIN: "https://example.com" },
       }),

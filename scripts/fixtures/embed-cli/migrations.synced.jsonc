@@ -39,6 +39,7 @@
       "simple": { "limit": 60, "period": 60 }
     }
   ],
+  "send_email": [{ "name": "OS_EMAIL" }],
   "vars": { "OS_APP_HOST": "app.example.com", "OS_PUBLIC_ORIGIN": "https://example.com" },
   "routes": [
     { "pattern": "example.com", "custom_domain": true },

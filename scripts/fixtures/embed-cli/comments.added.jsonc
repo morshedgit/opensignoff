@@ -40,5 +40,6 @@
       "simple": { "limit": 60, "period": 60 }
     }
   ],
+  "send_email": [{ "name": "OS_EMAIL" }],
   "triggers": { "crons": ["* * * * *"] },
 }

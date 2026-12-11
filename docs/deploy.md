@@ -164,6 +164,8 @@ No password, setup token or MCP token is ever typed into a command line, so none
 
    Then ask Claude to read the contract and build a plugin; approve the install in the shell's inbox (`$B/#/approvals`).
 
+10. Email (issue #156, optional). `wrangler.jsonc` carries the Cloudflare Email Service binding `EMAIL`, so nothing is set in a command. To send to contacts, onboard the sending domain in the Cloudflare dashboard (**Compute** > **Email Service** > **Email Sending** > **Onboard Domain**; Cloudflare adds the SPF, DKIM, DMARC and bounce records; Workers Paid; the domain must use Cloudflare DNS). Then, as the Owner, set the sender with `POST $B/api/settings/email` (`fromAddress` on that domain, optional `fromName` and `replyTo`; no shell screen yet) and the business name and address under **Settings**, **Business**: every email carries them in its footer. Until the domain is onboarded, Email Service sends only to the account's verified addresses. Not verified: whether a deploy with this binding succeeds on an account that has never onboarded a sending domain (Cloudflare's docs do not say it fails); if it is refused, remove `send_email` from `wrangler.jsonc` for that deploy, and email stays off as before.
+
 Later deploys: `npm run deploy -- --workers-dev` again (another instance: `npm run deploy -- --workers-dev --new-worker`). Secrets stay; the database is found again. To rotate a secret: `npx wrangler secret put <NAME>` on the deployed Worker (another instance: add `--name <instance>`, or the command changes the live `opensignoff` Worker's secret). Changing `VAULT_KEY` makes stored plugin credentials unreadable; enter them again after.
 
 ## 6. Post-deploy checks (manager, with the owner's login)

@@ -1,0 +1,87 @@
+// Issue #156: an approved email goes out through Cloudflare Email Service (the
+// send_email binding EMAIL in wrangler.jsonc). FakeCore is off, so this is
+// the production path; the local runtime simulates the binding and sends
+// nothing. The channel's own cases (fake binding, errors, footer) are in
+// scripts/email-channel.unit.test.ts.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { payloadDigest } from "../src/shell/digest.ts";
+import { startKernel, type Started } from "./harness.ts";
+import { api, bundle, type Session } from "./kit.ts";
+
+let k: Started;
+let A: ReturnType<typeof api>;
+let owner: Session;
+let marketer: Session;
+const PLUGIN = `mailer-${process.pid % 1000}`;
+let contactId: string;
+
+before(async () => {
+  k = await startKernel({ fakeCore: false });
+  A = api(k);
+  owner = await A.setup();
+  marketer = await A.addUser(owner, "marketer", "marketer@example.test");
+  const res = await k.post("/test/plugins/install", { bundle: bundle({ name: PLUGIN, scopes: ["crm.contacts.write", "notify.contact"] }) });
+  assert.equal(res.status, 202, JSON.stringify(res.body));
+  const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
+  assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+  contactId = (await run("CRM", "upsertContact", [{ email: "jane@example.com", name: "Jane" }])).contact.id;
+  assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+});
+
+after(async () => {
+  await k?.stop();
+});
+
+async function run(binding: string, method: string, args: unknown[]) {
+  const r = await A.post(`/plugins/${PLUGIN}/actions/call`, { input: { o: { binding, method, args } } }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result.ok, true, JSON.stringify(r.body));
+  return r.body.result.value;
+}
+
+async function sendAndApprove() {
+  const id = (await run("NOTIFY", "contact", [{ contactId, channel: "email", subject: "Your refill", body: "Your refill is due." }])).approvalId;
+  const card = ((await A.get("/approvals?state=pending", owner)).body.approvals as any[]).find((a) => a.approvalId === id);
+  const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.approval;
+}
+
+const sentEntries = async () => ((await A.get(`/contacts/${contactId}`, owner)).body.history as any[]).filter((h) => h.kind === "message.sent");
+
+describe("the email channel on the local runtime", () => {
+  test("the settings say the binding is connected and no sender is set; only an Owner sets one", async () => {
+    const r = await A.get("/settings/email", marketer);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { sender: null, connected: true });
+    assert.equal((await A.post("/settings/email", { fromAddress: "hello@example.com" }, marketer)).status, 403);
+    const bad = await A.post("/settings/email", { fromAddress: "Nail Studio <hello@example.com>" }, owner);
+    assert.equal(bad.status, 400);
+  });
+
+  test("without a from address an approved email fails with a plain reason and nothing is on the timeline", async () => {
+    const a = await sendAndApprove();
+    assert.equal(a.state, "approved");
+    assert.match(a.failure.reason, /^No sender address is set for email yet\./);
+    assert.deepEqual(await sentEntries(), []);
+  });
+
+  test("without the business name and address it fails too, because the footer carries them", async () => {
+    assert.equal((await A.post("/settings/email", { fromAddress: "hello@example.com", fromName: "Nail Studio" }, owner)).status, 200);
+    const a = await sendAndApprove();
+    assert.match(a.failure.reason, /business name and address are not set yet/);
+    assert.deepEqual(await sentEntries(), []);
+  });
+
+  test("with both set, the approved email is sent and message.sent names the channel", async () => {
+    assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
+    const a = await sendAndApprove();
+    assert.equal(a.failure, undefined, JSON.stringify(a));
+    assert.equal(a.state, "approved");
+    const entries = await sentEntries();
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].source, "core", JSON.stringify(entries[0]));
+    assert.match(entries[0].summary.text,/^Sent via cloudflare-email to jane@example\.com, approved in /);
+  });
+});

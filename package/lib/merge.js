@@ -78,6 +78,7 @@ export function ourNames(required, instance, appHost) {
     ...required.durable_objects.bindings.map((b) => b.name),
     ...required.workflows.flatMap((w) => [w.binding, fill(w.name, instance)]),
     ...required.ratelimits.map((l) => l.name),
+    ...(required.send_email ?? []).map((b) => b.name),
     ...required.secrets.required,
     ...required.vars.required,
     ...required.vars.optional,
@@ -188,6 +189,11 @@ export function mergeConfig(text, required, o) {
   const rls = missing(required.ratelimits, cfg.ratelimits, "name").map((l) => ({ ...l, namespace_id: fill(l.namespace_id, o.instance) }));
   put(["ratelimits"], rls);
   named("ratelimits", rls.map((l) => `${l.name} (${l.namespace_id})`));
+  // Issue #156: the email channel (Cloudflare Email Service). Shown in the
+  // plan like every other change.
+  const mail = missing(required.send_email ?? [], cfg.send_email, "name");
+  put(["send_email"], mail);
+  named("send_email", mail.map((b) => `${b.name} (Cloudflare Email Service)`));
   const crons = required.triggers.crons.filter((c) => !(cfg.triggers?.crons ?? []).includes(c));
   put(["triggers", "crons"], crons);
   named("triggers.crons", crons);
