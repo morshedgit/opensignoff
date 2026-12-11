@@ -57,12 +57,15 @@
     { "name": "FORM_GATE", "namespace_id": "7802", "simple": { "limit": 60, "period": 60 } }
   ],
   // Issue #156: Cloudflare Email Service, the kernel's email channel
-  // (worker/kernel/email-channel.ts). Unrestricted: it may send to any
-  // recipient once a sending domain is onboarded in the account's Email
-  // Service, and before that only to the account's verified addresses. The
-  // sender is an Owner setting, never a plugin's. Locally, wrangler dev
-  // simulates it and sends nothing.
-  "send_email": [{ "name": "EMAIL" }],
+  // (worker/kernel/email-channel.ts). Off by default: Cloudflare's Wrangler
+  // docs say "Before you can bind an email address to your Worker, you need
+  // to enable Email Routing and have at least one verified email address",
+  // so a deploy with it can fail on an account without them. Enable Email
+  // Routing and verify one address, then uncomment (docs/deploy.md section 5,
+  // step 10). Unrestricted: any recipient once a sending domain is onboarded
+  // in Email Service, before that only the account's verified addresses. The
+  // sender is an Owner setting, never a plugin's.
+  // "send_email": [{ "name": "EMAIL" }],
   // Every minute: run the plugin crons whose schedule matches.
   "triggers": { "crons": ["* * * * *"] }
 }

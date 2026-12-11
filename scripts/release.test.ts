@@ -151,7 +151,7 @@ describe("config/required.json", () => {
       req.ratelimits.map((l: any) => ({ name: plain(l.name), namespace_id: fill(l.namespace_id), simple: l.simple })),
       want.ratelimits.filter((l: any) => !testBindings.includes(l.name)),
     );
-    assert.deepEqual(req.send_email.map((b: any) => ({ name: plain(b.name) })), raw.send_email);
+    assert.deepEqual(req.send_email, [{ name: "OS_EMAIL" }], "the email binding, written by add and sync only with --email");
     assert.deepEqual(req.triggers, raw.triggers);
     assert.deepEqual(req.secrets.required.map(plain), raw.secrets.required);
     assert.equal(req.compatibility_date, raw.compatibility_date);

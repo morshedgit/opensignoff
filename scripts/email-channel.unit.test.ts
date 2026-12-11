@@ -119,6 +119,10 @@ test("Email Service errors become kernel reasons; the service's message never ap
   }
   const r = (await cloudflareEmailChannel(env, fakeBinding({ fail: err("E_RECIPIENT_SUPPRESSED") })).send("jane@example.com", MESSAGE, MARKETING)) as { error: string };
   assert.equal(r.error, "Cloudflare Email Service refused the message (E_RECIPIENT_SUPPRESSED); nothing was sent");
+  for (const code of ["E_DELIVERY_FAILED", "E_INTERNAL_SERVER_ERROR"]) {
+    const u = (await cloudflareEmailChannel(env, fakeBinding({ fail: err(code) })).send("jane@example.com", MESSAGE, MARKETING)) as { error: string };
+    assert.equal(u.error, `Cloudflare Email Service refused the message (${code}); it may not have been sent`);
+  }
 });
 
 test("a send that resolves without a message id is not counted as sent", async () => {

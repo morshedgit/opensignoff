@@ -145,7 +145,9 @@ export function emailFailure(err: unknown): { ok: false; error: string; reason: 
   const raw = err instanceof Error ? (err as Error & { code?: unknown }).code : undefined;
   const code = typeof raw === "string" && /^E_[A-Z_]{1,60}$/.test(raw) ? raw : null;
   const reason = (code && REASONS[code]) ?? (code?.startsWith("E_HEADER") ? MALFORMED : UNKNOWN_REASON);
-  return { ok: false, error: `Cloudflare Email Service refused the message (${code ?? (err instanceof TypeError ? "TypeError" : "no code")}); nothing was sent`, reason };
+  // Delivery failed or the service was down: it may have gone out after all.
+  const unsure = code === "E_DELIVERY_FAILED" || code === "E_INTERNAL_SERVER_ERROR";
+  return { ok: false, error: `Cloudflare Email Service refused the message (${code ?? (err instanceof TypeError ? "TypeError" : "no code")}); ${unsure ? "it may not have been sent" : "nothing was sent"}`, reason };
 }
 
 // ---------------------------------------------------------------------------

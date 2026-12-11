@@ -1,13 +1,20 @@
 // Issue #156: an approved email goes out through Cloudflare Email Service (the
-// send_email binding EMAIL in wrangler.jsonc). FakeCore is off, so this is
-// the production path; the local runtime simulates the binding and sends
+// send_email binding EMAIL). wrangler.jsonc has it commented out (it needs
+// Email Routing on the account), so this test runs the kernel with a copy of
+// wrangler.jsonc that turns it on. FakeCore is off, so this is the
+// production path; the local runtime simulates the binding and sends
 // nothing. The channel's own cases (fake binding, errors, footer) are in
 // scripts/email-channel.unit.test.ts.
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
+import { parseJsonc } from "../package/lib/jsonc.js";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -16,8 +23,24 @@ let marketer: Session;
 const PLUGIN = `mailer-${process.pid % 1000}`;
 let contactId: string;
 
+let dir: string;
+
+// wrangler.jsonc with the email binding uncommented, paths made absolute.
+function configWithEmail(): string {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const c = parseJsonc(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
+  assert.equal(c.send_email, undefined, "wrangler.jsonc keeps the binding commented out");
+  delete c.$schema;
+  c.main = join(root, c.main);
+  c.assets = { ...c.assets, directory: join(root, c.assets.directory) };
+  c.send_email = [{ name: "EMAIL" }];
+  dir = mkdtempSync(join(tmpdir(), "os-email-"));
+  writeFileSync(join(dir, "wrangler.json"), JSON.stringify(c));
+  return join(dir, "wrangler.json");
+}
+
 before(async () => {
-  k = await startKernel({ fakeCore: false });
+  k = await startKernel({ fakeCore: false, config: configWithEmail() });
   A = api(k);
   owner = await A.setup();
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
@@ -31,6 +54,7 @@ before(async () => {
 
 after(async () => {
   await k?.stop();
+  if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
 async function run(binding: string, method: string, args: unknown[]) {
