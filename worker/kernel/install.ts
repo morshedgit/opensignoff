@@ -4,7 +4,7 @@
 // Every caller (the test routes now, the MCP server and git sync later) goes
 // through these two functions.
 import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
-import { CORE_EVENTS, effectiveScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 
@@ -30,8 +30,8 @@ async function consentItems(env: KernelEnv, manifest: Manifest): Promise<Approva
   });
   if (manifest.http) {
     items.push({ kind: "text", label: "Websites", text: manifest.http.allowedHosts.join(", ") });
-    for (const c of (manifest.http.credentials ?? []) as { name: string; description: string; hosts: string[] }[]) {
-      items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}.` });
+    for (const c of (manifest.http.credentials ?? []) as { name: string; description: string; hosts: string[]; header?: string; scheme?: string }[]) {
+      items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}, as ${credentialWire(c).header}: ${credentialPlaceholder(c)}.` });
     }
   }
   for (const type of manifest.events?.subscribes ?? []) {

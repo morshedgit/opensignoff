@@ -35,7 +35,7 @@
 // signed-in user asked for and the sends their plugin actions queued, with
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
-import { CORE_EVENTS, SCOPES, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, SCOPES, credentialPlaceholder, credentialWire, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { AffectedPage, ApprovalPayload, BundleFiles, Decision, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -816,7 +816,11 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       "section",
       { class: "consent" },
       h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
-      newLines.length ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m))) : c.changedForms.length ? h("p", { class: "muted" }, "No new permission scopes, but forms changed. They need your consent: see Forms below.") : h("p", { class: "muted" }, "No new permissions."),
+      newLines.length ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m))) : c.changedForms.length
+          ? h("p", { class: "muted" }, "No new permission scopes, but forms changed. They need your consent: see Forms below.")
+          : c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length
+            ? h("p", { class: "muted" }, "No new permission scopes, but websites, keys or events changed. They need your consent: see below.")
+            : h("p", { class: "muted" }, "No new permissions."),
       c.removedScopes.length ? [h("h4", {}, "Permissions it gives up"), h("ul", {}, c.removedScopes.map((s) => h("li", {}, h("code", {}, s), " ", SCOPE_BY_NAME.get(s)?.title ?? "")))] : null,
       installed && m
         ? h(
@@ -832,7 +836,13 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   // Websites, keys and events.
   if (m?.http || c.addedSubscriptions.length || installed) {
     const hosts = m?.http?.allowedHosts ?? [];
-    const creds = (m?.http?.credentials ?? []) as { name: string; description?: string; hosts: string[] }[];
+    type Cred = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
+    const creds = (m?.http?.credentials ?? []) as Cred[];
+    const oldCreds = (c.before?.http?.credentials ?? []) as Cred[];
+    const wireOf = (cr: Cred) => JSON.stringify(credentialWire(cr));
+    // How the key travels (issue #14): the header and a placeholder, never
+    // the key itself.
+    const sentAs = (cr: Cred) => `${credentialWire(cr).header}: ${credentialPlaceholder(cr)}`;
     sections.push(
       h(
         "section",
@@ -849,10 +859,17 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
                     "li",
                     {},
                     h("code", {}, cr.name),
-                    ` sent to ${cr.hosts.join(", ")}. `,
+                    ` sent to ${cr.hosts.join(", ")} as `,
+                    h("code", {}, reveal(sentAs(cr))),
+                    ". ",
                     byPlugin("what this key is for", reveal(String(cr.description ?? ""))),
                     installed && c.addedCredentials.includes(cr.name) ? h("span", { class: "badge state-pending" }, " new") : null,
-                    c.changedCredentials.includes(cr.name) ? h("span", { class: "badge state-rejected" }, " now sent to a new website") : null,
+                    c.changedCredentials.includes(cr.name) && cr.hosts.some((host) => !oldCreds.find((o) => o.name === cr.name)?.hosts.includes(host))
+                      ? h("span", { class: "badge state-rejected" }, " now sent to a new website")
+                      : null,
+                    c.changedCredentials.includes(cr.name) && oldCreds.some((o) => o.name === cr.name && wireOf(o) !== wireOf(cr))
+                      ? h("span", { class: "badge state-rejected" }, " now sent in a new header or form (was ", h("code", {}, reveal(sentAs(oldCreds.find((o) => o.name === cr.name)!))), ")")
+                      : null,
                   ),
                 ),
               ),

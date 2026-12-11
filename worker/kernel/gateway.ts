@@ -3,7 +3,7 @@
 // in the kernel, checks the host against the plugin's http.allowedHosts, adds
 // a connected credential the plugin never sees, and does not follow redirects
 // (a redirect could point at a host outside the allowlist).
-import type { Manifest } from "../../contract/v0/validate.ts";
+import { credentialHeaderForbidden, credentialPlaceholder, credentialWire, type Manifest } from "../../contract/v0/validate.ts";
 import { testMode, type KernelEnv } from "./env.ts";
 import { readSecret } from "./vault.ts";
 
@@ -44,7 +44,8 @@ export function hostAllowed(host: string, patterns: readonly string[]): boolean 
 // The request as it will be sent: the URL as the WHATWG parser normalizes it
 // (tabs and newlines removed, ".." resolved), only the headers that are sent,
 // lower-cased, with string values. A credential appears as a named
-// placeholder in `authorization`; the secret replaces it only when sending.
+// placeholder in its header (`authorization: Bearer <credential NAME>` by
+// default, issue #14); the secret replaces it only when sending.
 // An http.write ticket stores exactly this, so the approver sees what runs.
 export type PreparedRequest = {
   url: string;
@@ -53,8 +54,6 @@ export type PreparedRequest = {
   body?: string;
   credential?: string;
 };
-
-export const credentialPlaceholder = (name: string) => `Bearer <credential ${name}>`;
 
 // Checks a request and returns it normalized, without sending it. Used by
 // HTTP.get before sending, by HTTP.send before creating a ticket (so a request
@@ -75,10 +74,16 @@ export function prepareRequest(plugin: string, http: HttpConfig | null, req: Gat
   url.hash = "";
   const host = normalizeHost(url.hostname);
   if (!hostAllowed(host, http.allowedHosts)) throw new Error(`host ${host} is not in the plugin's allowed hosts`);
+  let cred: NonNullable<HttpConfig["credentials"]>[number] | undefined;
   if (req.credential !== undefined) {
-    const cred = (http.credentials ?? []).find((c) => c.name === req.credential);
+    cred = (http.credentials ?? []).find((c) => c.name === req.credential);
     if (!cred) throw new Error(`credential ${req.credential} is not declared in the manifest`);
     if (!hostAllowed(host, cred.hosts)) throw new Error(`credential ${req.credential} may not be sent to ${host}`);
+    // The validator refuses these at install; checked again so a stored
+    // manifest that slipped past it still cannot send a key there.
+    const { header, scheme } = credentialWire(cred);
+    if (!HEADER_NAME.test(header) || credentialHeaderForbidden(header)) throw new Error(`credential ${req.credential} cannot be sent in the ${header} header`);
+    if (scheme !== "" && !HEADER_NAME.test(scheme)) throw new Error(`credential ${req.credential} has an invalid scheme`);
   }
   if (req.headers !== undefined && (typeof req.headers !== "object" || req.headers === null || Array.isArray(req.headers))) throw new Error("headers must be an object");
   if (req.body !== undefined && typeof req.body !== "string") throw new Error("body must be a string");
@@ -92,7 +97,9 @@ export function prepareRequest(plugin: string, http: HttpConfig | null, req: Gat
     if (/[\u0000-\u001f\u007f]/.test(v)) throw new Error(`header ${k} has a control character`);
     if (!DROPPED_HEADERS.has(k.toLowerCase())) headers.set(k, v);
   }
-  if (req.credential !== undefined) headers.set("authorization", credentialPlaceholder(req.credential));
+  // Set after the plugin's headers, so it replaces any value the plugin gave
+  // that header.
+  if (cred) headers.set(credentialWire(cred).header, credentialPlaceholder(cred));
   const out: Record<string, string> = {};
   headers.forEach((v, k) => (out[k] = v));
   return {
@@ -139,11 +146,13 @@ export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpCon
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
   if (prepared.credential !== undefined) {
+    const cred = http!.credentials!.find((c) => c.name === prepared.credential)!;
     const secret = await readSecret(env, plugin, prepared.credential);
     if (secret === null) throw new Error(`credential ${prepared.credential} is not connected yet`);
-    // v0.1 sends a credential as a bearer token (owner decision 2026-12-02;
-    // a configurable header is issue #14).
-    headers.set("authorization", `Bearer ${secret}`);
+    // The credential's header and scheme (contract 0.3, issue #14); by
+    // default `Authorization: Bearer <secret>` (owner decision 2026-12-02).
+    const { header, scheme } = credentialWire(cred);
+    headers.set(header, scheme ? `${scheme} ${secret}` : secret);
   }
   const url = new URL(prepared.url);
   let target = prepared.url;
