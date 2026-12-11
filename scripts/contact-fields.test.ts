@@ -144,12 +144,12 @@ describe("a plugin sets and reads its own contact fields", () => {
     let seen: any[] = [];
     while (Date.now() < end) {
       const r = await k.post(`/test/plugins/${watcher}/actions/sql`, { input: { s: "SELECT body FROM notes" } });
-      seen = (r.body.result.value ?? []).map((x: { body: string }) => JSON.parse(x.body)).filter((x: any) => Array.isArray(x.fields));
+      // Only this write's event: an earlier write's may still arrive.
+      seen = (r.body.result.value ?? []).map((x: { body: string }) => JSON.parse(x.body)).filter((x: any) => Array.isArray(x.fields) && x.fields.length === 1 && x.fields[0] === `${p}.nailShade`);
       if (seen.length) break;
       await new Promise((res) => setTimeout(res, 200));
     }
-    assert.equal(seen.length, 1, JSON.stringify(seen));
-    assert.deepEqual(seen[0], { contactId: id, by: p, fields: [`${p}.nailShade`] });
+    assert.deepEqual(seen[0], { contactId: id, by: p, fields: [`${p}.nailShade`] }, "the payload names the field, not its value");
     // The same value again changes nothing and raises nothing.
     await stubOk(p, "setContactFields", id, { nailShade: "plum" });
   });
@@ -189,6 +189,38 @@ describe("a plugin sets and reads its own contact fields", () => {
       const v = JSON.parse(r.content.map((c) => c.text).join(""));
       const f = v.contact.fields.find((x: any) => x.plugin === p && x.name === "nailShade");
       assert.deepEqual([f.title.kind, f.value.kind, f.value.value], ["untrusted_text", "untrusted_data", "plum"]);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe("a preview keeps field values in its own store with the same checks", () => {
+  test("preview_plugin: set, read and refuse, and nothing real is written", async () => {
+    const p = uniqueName();
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "preview" }, owner);
+    const client = new Client({ name: "opensignoff-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+      const text = r.content.map((c) => c.text).join("");
+      assert.notEqual(r.isError, true, text);
+      return JSON.parse(text);
+    };
+    try {
+      const pv = await tool("preview_plugin", { bundle: fieldsBundle(p) });
+      const call = async (method: string, ...args: unknown[]) =>
+        (await tool("preview_call_action", { previewId: pv.previewId, action: "call", input: { o: { binding: "CRM", method, args } } })).result.value as { ok: boolean; value?: any; error?: string };
+      const c = await call("upsertContact", { email: `preview.${p}@example.com` });
+      assert.equal(c.ok, true, JSON.stringify(c));
+      const id = c.value.contact.id;
+      assert.deepEqual((await call("setContactFields", id, { tier: "gold", visits: 2 })).value, { tier: "gold", visits: 2 });
+      assert.deepEqual((await call("getContactFields", id)).value, { tier: "gold", visits: 2 });
+      const bad = await call("setContactFields", id, { tier: "platinum" });
+      assert.equal(bad.ok, false);
+      assert.match(bad.error!, /choice field/);
+      assert.match((await call("setContactFields", id, { colour: "red" })).error!, /not one of the contact fields/);
+      assert.equal((await rows(p)).length, 0, "nothing real is written");
     } finally {
       await client.close();
     }

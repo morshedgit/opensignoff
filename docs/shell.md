@@ -33,7 +33,7 @@ Plugins are installed at run time, so their pages cannot be prerendered. The she
 | `#/approvals/all` | Every approval the user may decide |
 | `#/approvals/requested` | Requested by you: what the user asked for and the sends their actions queued, read only (issue #52) |
 | `#/pages` | Live public pages, with Unpublish for Owners and Marketers (issue #93, section 3b) |
-| `#/contacts` | Contacts and a search; Owners delete one on request after a confirm step and see past deletions with each plugin's confirmation (issue #163, `src/shell/contacts-view.ts`, docs/kernel.md section 20) |
+| `#/contacts` | Contacts and a search, with a read-only "Details from plugins" column (the contact fields installed plugins keep, each naming its plugin, as text; contract 0.4, docs/kernel.md section 21); Owners delete one on request after a confirm step and see past deletions with each plugin's confirmation (issue #163, `src/shell/contacts-view.ts`, docs/kernel.md section 20) |
 | `#/settings/business` | The business name and address shown under consent forms: Owners edit, others read (issue #93) |
 | `#/settings/sending` | Sending limits: messages per day, waiting send requests per plugin, recipients per campaign; Owners edit and see every change, others read (issue #164, docs/kernel.md section 18) |
 | `#/team` | Workspace users and invites (Owner only, section 3a) |
