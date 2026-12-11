@@ -202,6 +202,8 @@ export class ApprovalInbox {
     // Who ran the plugin action that queued a gated send (issue #52).
     const runner = isObj(a.runBy) && isStr(a.runBy.userId) ? a.runBy : null;
     const failure = failureView(a);
+    // Approved, but waiting for the daily sending limit (issue #164).
+    const waiting = !failure && a.state === "approved" && isStr(a.deferredUntil) ? a.deferredUntil : null;
     // Asked for directly by a workspace user (plugin "core", a reserved name),
     // not by a plugin action that a person ran.
     const direct = requester !== null && isCore(a);
@@ -222,8 +224,16 @@ export class ApprovalInbox {
     return h(
       "article",
       { class: "card approval", id: `approval-${a.approvalId}` },
-      h("header", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+      h("header", {}, h("span", { class: `badge state-${failure ? "rejected" : waiting ? "pending" : a.state}` }, failure ? "Approved, but it failed" : waiting ? "Approved, waiting to send" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
       failure ? failureBox(failure) : null,
+      waiting
+        ? h(
+            "div",
+            { class: "notice", role: "status", id: `waiting-${a.approvalId}` },
+            h("strong", {}, "This was approved, but it has not been sent yet."),
+            h("p", {}, "Today's sending limit was reached, so it waits and goes out after ", h("time", { datetime: waiting }, fmt(waiting)), ". Nothing is lost. An Owner can change the limit in ", h("a", { href: "#/settings/sending" }, "Sending limits"), "."),
+          )
+        : null,
       a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
       meta,
       direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),

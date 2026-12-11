@@ -18,7 +18,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type Workflo
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
-import { approvalQueue, CORE_REQUESTER, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
+import { approvalQueue, CORE_REQUESTER, endExpiredDeferred, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, pluginText, noticeWithheld, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { getUser, listUsers, type Role } from "./identity.ts";
@@ -83,6 +83,12 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
     } catch (err) {
       if (!isWaitTimeout(err)) throw err;
       await step.do("expire", async () => (await queue.expire(approvalId)).changed);
+      // Issue #164: an approved send still waiting for the daily sending
+      // limit when its life ends is never sent; it gets a failure now.
+      await step.do("end waiting send", async () => {
+        const a = await queue.get(approvalId);
+        return a ? endExpiredDeferred(this.env, a) : false;
+      });
     }
 
     // The queue's state decides what happens next, never the event payload.

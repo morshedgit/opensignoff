@@ -18,7 +18,8 @@ import type { Manifest, MessageClass } from "../../contract/v0/validate.ts";
 import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
-import { noChannelReason, outboundChannel } from "./outbound.ts";
+import { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
+import { takeSendSlot } from "./send-limits.ts";
 
 export { NotifyInputError, notifyTeam, notifyUsers, listNotifications, markRead, type Notification } from "./team.ts";
 import { NotifyInputError } from "./team.ts";
@@ -108,8 +109,23 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   // inbox, over MCP and in the failure notice (issue #52). A provider's
   // error (below) is upstream text and never becomes the reason.
   if (!ch) return { ok: false, error: `no ${message.channel} channel is configured; nothing was sent`, reason: noChannelReason(message.channel) };
-  const sent = await ch.send(to, message, { approvalId, plugin, purpose: purpose.kind });
-  if (!sent.ok) return { ok: false, error: sent.error, ...(sent.reason ? { reason: sent.reason } : {}) };
+  // Issue #162 (suppression): the suppression check goes here, before
+  // takeSendSlot, so a suppressed address takes no place for the day.
+  // The daily sending limit (issue #164): a place for today, or SendDeferred
+  // (approvals.ts keeps the send waiting for the next UTC day). A send the
+  // channel refuses gives its place back.
+  const slot = await takeSendSlot(env, ch);
+  let sent: Awaited<ReturnType<OutboundChannel["send"]>>;
+  try {
+    sent = await ch.send(to, message, { approvalId, plugin, purpose: purpose.kind });
+  } catch (err) {
+    await slot.release();
+    throw err;
+  }
+  if (!sent.ok) {
+    await slot.release();
+    return { ok: false, error: sent.error, ...(sent.reason ? { reason: sent.reason } : {}) };
+  }
   await crm.appendHistory(env, "core", recipient.contactId, {
     kind: "message.sent",
     summary: `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,
