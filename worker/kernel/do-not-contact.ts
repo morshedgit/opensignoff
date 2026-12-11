@@ -27,25 +27,30 @@
 import type { Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
+import { defaultCountryCode, phoneForms } from "./phone.ts";
 import { addressFingerprint, normalizeAddress } from "./suppression.ts";
 
-// The fingerprint of an address, or null when it does not normalize.
-export async function fingerprint(env: Pick<KernelEnv, "VAULT_KEY">, channel: Channel, value: string): Promise<string | null> {
-  const a = normalizeAddress(channel, value);
-  return a === null ? null : addressFingerprint(env, channel, a);
+// The fingerprints of an address: the normalized one, and for a phone number
+// one for every form it may be stored in (phone.ts phoneForms, issue #183),
+// so a number listed in a local form (before the Owner set a default country)
+// is still found in its full form, and the other way round. Empty when it does
+// not normalize.
+export async function fingerprints(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string): Promise<string[]> {
+  const forms = channel === "email" ? [normalizeAddress("email", value)].filter((a): a is string => a !== null) : phoneForms(value, await defaultCountryCode(env));
+  return Promise.all(forms.map((a) => addressFingerprint(env, channel, a)));
 }
 
 // The statements that list an address, for the deletion's D1 batch.
-export async function listStatements(db: D1Database, env: Pick<KernelEnv, "VAULT_KEY">, addresses: { channel: Channel; value: string | null }[], at: string): Promise<D1PreparedStatement[]> {
+export async function listStatements(db: D1Database, env: Pick<KernelEnv, "DB" | "VAULT_KEY">, addresses: { channel: Channel; value: string | null }[], at: string): Promise<D1PreparedStatement[]> {
   const out: D1PreparedStatement[] = [];
   for (const a of addresses) {
     if (a.value === null) continue;
-    const fp = await fingerprint(env, a.channel, a.value);
-    if (fp === null) continue;
-    out.push(db.prepare("INSERT OR IGNORE INTO do_not_contact (fingerprint, channel, added_at) VALUES (?, ?, ?)").bind(fp, a.channel, at));
-    // The suppression list keeps its entries for the address (they still
-    // stop sends), without the plain address (issue #162 left it clearable).
-    out.push(db.prepare("UPDATE suppressions SET address = NULL WHERE channel = ? AND fingerprint = ?").bind(a.channel, fp));
+    for (const fp of await fingerprints(env, a.channel, a.value)) {
+      out.push(db.prepare("INSERT OR IGNORE INTO do_not_contact (fingerprint, channel, added_at) VALUES (?, ?, ?)").bind(fp, a.channel, at));
+      // The suppression list keeps its entries for the address (they still
+      // stop sends), without the plain address (issue #162 left it clearable).
+      out.push(db.prepare("UPDATE suppressions SET address = NULL WHERE channel = ? AND fingerprint = ?").bind(a.channel, fp));
+    }
   }
   return out;
 }
@@ -53,9 +58,9 @@ export async function listStatements(db: D1Database, env: Pick<KernelEnv, "VAULT
 // When the address is listed, the time it was listed; null otherwise.
 export async function listedAt(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string | null): Promise<string | null> {
   if (value === null) return null;
-  const fp = await fingerprint(env, channel, value);
-  if (fp === null) return null;
+  const fps = await fingerprints(env, channel, value);
+  if (fps.length === 0) return null;
   const db = await database(env);
-  const r = await db.prepare("SELECT added_at FROM do_not_contact WHERE fingerprint = ? AND channel = ?").bind(fp, channel).first<{ added_at: string }>();
+  const r = await db.prepare(`SELECT MIN(added_at) AS added_at FROM do_not_contact WHERE channel = ? AND fingerprint IN (${fps.map(() => "?").join(", ")})`).bind(channel, ...fps).first<{ added_at: string | null }>();
   return r?.added_at ?? null;
 }

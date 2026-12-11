@@ -34,11 +34,12 @@
 // `_kernel`, which no plugin can have). Everything in an event is untrusted:
 // only its type, channel and address are read, the address is normalized,
 // and no text from it becomes a reason, a timeline summary or a notice.
-import { appendHistory, normalizePhone } from "./crm.ts";
+import { appendHistory } from "./crm.ts";
 import { withdrawFor, type Channel } from "./consent.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { derivedKey, readCapped } from "./forms.ts";
 import { normalizeEmail } from "./identity.ts";
+import { defaultCountryCode, parsePhone, phoneForms } from "./phone.ts";
 import { database } from "./schema.ts";
 import { deleteSecret, listSecrets, putSecret, readSecret } from "./vault.ts";
 
@@ -48,8 +49,11 @@ const REASONS: Record<SuppressionReason, Channel[]> = { hard_bounce: ["email", "
 const FINGERPRINT_LABEL = "opensignoff-suppression-v1";
 const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-export function normalizeAddress(channel: Channel, raw: unknown): string | null {
-  return channel === "email" ? normalizeEmail(raw) : normalizePhone(raw);
+// A phone number is an SMS address only in full international form (E.164,
+// phone.ts, issue #183): written without + or 00 it needs the Owner's default
+// country (`cc`), and without one it is not an address.
+export function normalizeAddress(channel: Channel, raw: unknown, cc: string | null = null): string | null {
+  return channel === "email" ? normalizeEmail(raw) : (parsePhone(raw, cc)?.e164 ?? null);
 }
 
 // The keyed one-way fingerprint of a normalized address. Exported for #163
@@ -76,7 +80,7 @@ export function suppressedText(reason: SuppressionReason, channel: Channel): str
 // hard bounce; anything else counts as marketing. An address that does not
 // normalize cannot be on the list.
 export async function activeSuppression(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string, purpose: "marketing" | "transactional" = "marketing"): Promise<SuppressionReason | null> {
-  const a = normalizeAddress(channel, address);
+  const a = normalizeAddress(channel, address, channel === "sms" ? await defaultCountryCode(env) : null);
   if (!a) return null;
   const fp = await addressFingerprint(env, channel, a);
   const db = await database(env);
@@ -92,7 +96,8 @@ export async function activeSuppression(env: Pick<KernelEnv, "DB" | "VAULT_KEY">
 // for the channel. True when the entry is new or was put back.
 export async function addSuppression(env: KernelEnv, o: { channel: Channel; address: string; reason: SuppressionReason; source: string }, now = Date.now()): Promise<boolean> {
   if (!REASONS[o.reason].includes(o.channel)) throw new Error(`a ${o.reason} cannot be on the ${o.channel} list`);
-  const address = normalizeAddress(o.channel, o.address);
+  const cc = o.channel === "sms" ? await defaultCountryCode(env) : null;
+  const address = normalizeAddress(o.channel, o.address, cc);
   if (!address) throw new Error("the address does not normalize");
   const fp = await addressFingerprint(env, o.channel, address);
   const db = await database(env);
@@ -104,7 +109,9 @@ export async function addSuppression(env: KernelEnv, o: { channel: Channel; addr
     .bind(crypto.randomUUID(), o.channel, fp, address, o.reason, o.source, at)
     .run();
   const changed = r.meta.changes > 0;
-  const contact = await db.prepare(`SELECT id FROM contacts WHERE ${o.channel === "email" ? "email" : "phone"} = ?`).bind(address).first<{ id: string }>();
+  // A phone matches a contact stored in any form of the number.
+  const forms = o.channel === "email" ? [address] : phoneForms(address, cc);
+  const contact = await db.prepare(`SELECT id FROM contacts WHERE ${o.channel === "email" ? "email" : "phone"} IN (${forms.map(() => "?").join(", ")}) ORDER BY created_at LIMIT 1`).bind(...forms).first<{ id: string }>();
   // Only for a new (or put back) entry: an event repeated while the entry
   // stands does not withdraw again consent an Owner recorded since.
   if (contact && changed) {
@@ -142,8 +149,9 @@ export async function listSuppressions(env: KernelEnv, o: { address?: string } =
   const binds: string[] = [];
   if (o.address !== undefined) {
     const fps: string[] = [];
+    const cc = await defaultCountryCode(env);
     for (const ch of ["email", "sms"] as const) {
-      const a = normalizeAddress(ch, o.address);
+      const a = normalizeAddress(ch, o.address, cc);
       if (a) fps.push(await addressFingerprint(env, ch, a));
     }
     if (fps.length === 0) return [];

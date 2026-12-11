@@ -730,6 +730,25 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     }
   });
 
+  test("the default country is an Owner setting; a plugin's phone is stored in full form (issue #183)", async () => {
+    assert.equal((await A.get("/settings/phone", marketer)).body.settings.defaultCountryCode, null, "no default country");
+    assert.equal((await A.post("/settings/phone", { defaultCountryCode: "+1" }, marketer)).status, 403, "Owner only");
+    for (const bad of [{ defaultCountryCode: "12345" }, { defaultCountryCode: "+0" }, { country: "us" }, {}]) assert.equal((await A.post("/settings/phone", bad, owner)).status, 400, JSON.stringify(bad));
+    try {
+      const set = await A.post("/settings/phone", { defaultCountryCode: "+1" }, owner);
+      assert.equal(set.status, 200, JSON.stringify(set.body));
+      assert.equal((await A.get("/settings/phone", marketer)).body.settings.defaultCountryCode, "1");
+      const c = await stubOk(p, "CRM", "upsertContact", [{ phone: "(555) 010-0181", name: "Full Form" }]);
+      assert.equal(c.contact.phone, "+15550100181");
+      const same = await stubOk(p, "CRM", "upsertContact", [{ phone: "0015550100181" }]);
+      assert.equal(same.created, false);
+      assert.equal(same.contact.id, c.contact.id);
+    } finally {
+      await A.post("/settings/phone", { defaultCountryCode: null }, owner);
+    }
+    assert.equal((await A.get("/settings/phone", marketer)).body.settings.defaultCountryCode, null);
+  });
+
   test("a declared transactional class needs no consent and shows on the card; an undeclared class is refused", async () => {
     const id = await newContact("5550707070");
     const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Paid: 40.00", messageClass: "receipt" }]);
