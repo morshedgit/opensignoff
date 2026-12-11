@@ -115,6 +115,7 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string): VNod
       link("#/contacts", "Contacts", current),
       link("#/segments", "Segments", current),
       me.role === "staff" ? null : link("#/automations", "Automations", current),
+      me.role === "staff" ? null : link("#/campaigns", "Campaigns", current),
       link("#/pages", "Pages", current),
       link("#/plugins", "Plugins", current),
     ),

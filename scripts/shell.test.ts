@@ -1645,6 +1645,7 @@ describe("sidebar and Home (issue #154)", () => {
       const bar = byId(await new Shell(clientFor(role), () => {}).render(parseHash("#/")), "sidebar");
       assert.ok(links(bar).includes("#/segments"), `${role} sees Segments`);
       assert.equal(links(bar).includes("#/automations"), auto, `${role} Automations`);
+      assert.equal(links(bar).includes("#/campaigns"), auto, `${role} Campaigns`);
     }
     const ui = { contractVersion: "0.4", pages: [{ id: "flows", title: "Flows", group: "workflows", components: [stat(false)] }] };
     const bar = byId(await new Shell(clientFor("owner", { getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui }) }), () => {}).render(parseHash("#/")), "sidebar");

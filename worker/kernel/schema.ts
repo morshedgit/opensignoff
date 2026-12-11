@@ -692,6 +692,57 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #160 (contract 0.4, campaigns.ts, docs/kernel.md section 26): a
+    // message to a segment with one sign-off.
+    // - campaigns: one row per campaign, the message as written (template
+    //   text with kernel blanks only), the segment's rule as it was, the
+    //   state and who approved or stopped it. No contact data.
+    // - campaign_recipients: the frozen list, written once when the ticket
+    //   is made (each contact's id, the address and name the approver saw),
+    //   and each recipient's outcome. Rows are only ever removed (a contact
+    //   deleted on request, a campaign that was not approved), never added,
+    //   so the list can only shrink.
+    name: "0028_campaigns",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS campaigns (
+        id TEXT PRIMARY KEY,
+        approval_id TEXT,
+        name TEXT NOT NULL,
+        segment_id TEXT,
+        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+        subject TEXT,
+        body TEXT NOT NULL,
+        open_tracking INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'done', 'stopped', 'rejected', 'expired', 'withdrawn', 'failed')),
+        reason TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        approved_by TEXT,
+        approved_at TEXT,
+        stopped_by TEXT,
+        finished_at TEXT,
+        waiting_until TEXT,
+        failure_noticed INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX IF NOT EXISTS campaigns_state ON campaigns (state, approved_at)`,
+      `CREATE INDEX IF NOT EXISTS campaigns_approval ON campaigns (approval_id)`,
+      `CREATE TABLE IF NOT EXISTS campaign_recipients (
+        campaign_id TEXT NOT NULL,
+        contact_id TEXT NOT NULL,
+        address TEXT NOT NULL,
+        name TEXT,
+        status TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'sent', 'skipped', 'failed', 'unknown', 'cancelled')),
+        reason TEXT,
+        lease TEXT,
+        provider_ref TEXT,
+        at TEXT,
+        PRIMARY KEY (campaign_id, contact_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS campaign_recipients_status ON campaign_recipients (campaign_id, status, contact_id)`,
+      `CREATE INDEX IF NOT EXISTS campaign_recipients_contact ON campaign_recipients (contact_id)`,
+    ],
+  },
+  {
     // Issue #194 (automations.ts, docs/kernel.md section 23): an event can be
     // delivered twice, and each delivery starts its own run. `event_id` is the
     // triggering event of the run ('' for a run not started by an event, or

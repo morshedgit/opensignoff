@@ -81,6 +81,15 @@ async function approve(id: string) {
 }
 const sendAndApprove = async (body = "Your appointment is at 10:00 tomorrow.") => approve(await ask(body));
 let waitingMarketing: string;
+// Issue #160: SMS campaigns made before the pick (a campaign is always
+// marketing).
+const MARKETING_SMS = "Marketing text messages are not sent yet: they need an opt-out line, which is not built.";
+let smsSegment: string;
+let campaignSending: { campaignId: string; approvalId: string };
+let campaignWaiting: { campaignId: string; approvalId: string };
+async function smsCampaign(): Promise<{ status: number; body: any }> {
+  return A.post("/campaigns", { name: "Spring offer", segmentId: smsSegment, channel: "sms", body: "Hi {{ contact.firstName | there }}, 20% off this week." }, marketer);
+}
 const sentEntries = async () => ((await A.get(`/contacts/${contactId}`, owner)).body.history as any[]).filter((h) => h.kind === "message.sent");
 const channels = async (s: Session = owner) => (await A.get("/settings/channels", s)).body.channels as any[];
 
@@ -105,6 +114,26 @@ describe("a provider plugin for text messages", () => {
     assert.equal(seen.length, 0);
     // A marketing text asked for before any provider is picked; approved later.
     waitingMarketing = await ask("20% off this week.", true);
+  });
+
+  test("an SMS campaign made before any provider is picked waits for sign-off as usual (issue #160)", async () => {
+    const tag = `sms${process.pid % 1000}`;
+    assert.equal((await k.post("/test/contacts/seed", { prefix: tag, count: 3, tag, channel: "sms" })).status, 200);
+    const seg = await A.post("/segments", { name: "Text list", rule: { all: [{ type: "tag", tag }] } }, owner);
+    assert.equal(seg.status, 201, JSON.stringify(seg.body));
+    smsSegment = seg.body.segment.id;
+    for (const which of ["sending", "waiting"] as const) {
+      const r = await smsCampaign();
+      assert.equal(r.status, 202, JSON.stringify(r.body));
+      assert.equal(r.body.recipients, 3);
+      const c = { campaignId: r.body.campaignId, approvalId: r.body.ticket.approvalId };
+      if (which === "sending") campaignSending = c;
+      else campaignWaiting = c;
+    }
+    // Approved now; nothing is sent until the cron runs.
+    const a = await approve(campaignSending.approvalId);
+    assert.equal(a.failure, undefined, JSON.stringify(a));
+    assert.equal((await A.get(`/campaigns/${campaignSending.campaignId}`, owner)).body.campaign.state, "sending");
   });
 
   test("Settings list it; only an Owner picks it, for its own channel, with a valid sender", async () => {
@@ -150,6 +179,33 @@ describe("a provider plugin for text messages", () => {
     const a = await approve(waitingMarketing);
     assert.equal(a.failure.reason, "Marketing text messages are not sent yet: they need an opt-out line, which is not built. Nothing was sent.");
     assert.equal(seen.length, before, "nothing reached the provider");
+  });
+
+  test("SMS campaigns through the provider are refused: not made, failed at approval, and one already sending stops once with nothing sent (issue #160)", async () => {
+    const before = seen.length;
+    const made = await smsCampaign();
+    assert.equal(made.status, 422, JSON.stringify(made.body));
+    assert.match(JSON.stringify(made.body), /campaign\.sms-marketing/);
+    assert.ok(JSON.stringify(made.body).includes(`${MARKETING_SMS} Nothing was created.`), JSON.stringify(made.body));
+
+    const a = await approve(campaignWaiting.approvalId);
+    assert.equal(a.failure.reason, `${MARKETING_SMS} Nothing was sent.`);
+    const waiting = (await A.get(`/campaigns/${campaignWaiting.campaignId}`, owner)).body.campaign;
+    assert.equal(waiting.state, "failed");
+    assert.equal(waiting.counts.total, 0, "its list is dropped");
+
+    const notices = async () => ((await A.get("/notifications", owner)).body.notifications as { title: string; body: string }[]).filter((x) => x.title === "A campaign did not reach everyone" && x.body.includes(campaignSending.campaignId));
+    const noticesBefore = (await notices()).length;
+    const run = (await k.post("/test/campaigns/run", {})).body;
+    assert.equal(run.handled, 1, "the first recipient's refusal stops the campaign");
+    const c = (await A.get(`/campaigns/${campaignSending.campaignId}`, owner)).body.campaign;
+    assert.equal(c.state, "stopped");
+    assert.match(c.reason, /^Marketing text messages are not sent yet/);
+    assert.equal(c.counts.sent, 0);
+    assert.equal(c.counts.cancelled, 3);
+    assert.equal((await k.post("/test/campaigns/run", {})).body.handled, 0, "a stopped campaign sends nothing more");
+    assert.equal(seen.length, before, "nothing reached the provider");
+    assert.equal((await notices()).length, noticesBefore + 1, "one notice");
   });
 
   test("a refusal is in kernel words, by the description's mapping; no provider text anywhere", async () => {
