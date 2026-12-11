@@ -120,7 +120,66 @@ export type Manifest = {
   automations?: Automation[];
   // Contract 0.4 (issue #168): details the plugin keeps on contacts.
   contactFields?: ContactFieldDecl[];
+  // Contract 0.4 (issue #155): a message provider the kernel carries out.
+  provider?: ProviderDecl;
 };
+
+// Contract 0.4 (issue #155): a provider plugin is a description, never code
+// (owner 2026-12-11, design review Q2). The kernel builds one HTTPS request
+// per message from it (worker/kernel/providers.ts), through the gateway.
+export type ProviderSource = "to" | "text" | "subject" | "from" | "fromName" | "replyTo" | "unsubscribeUrl";
+export type ProviderField = { name: string; from?: ProviderSource; value?: string };
+export type ProviderReason = "invalid_recipient" | "rejected" | "auth" | "rate_limited" | "account" | "unavailable";
+export type ProviderEventKind = "hard_bounce" | "complaint" | "stop";
+export type ProviderDecl = {
+  channel: "email" | "sms";
+  request: { url: string; method: "POST" | "PUT"; credential?: string; format: "json" | "form"; fields: ProviderField[] };
+  response: { messageId: string };
+  errors?: { status: number; reason: ProviderReason }[];
+  dailyLimit?: number;
+  events?: {
+    signature: { header: string; prefix?: string; encoding: "hex" | "base64"; timestampHeader?: string };
+    list?: string;
+    type: string;
+    address: string;
+    types: { value: string; event: ProviderEventKind }[];
+  };
+};
+// The kernel's own provider events path (issue #162); no provider plugin may
+// take it.
+export const KERNEL_PROVIDER_NAMES: readonly string[] = ["generic"];
+// Field name parts a body may not use: in a JSON object they would reach the
+// object's prototype (PR #198 review).
+export const PROVIDER_FORBIDDEN_SEGMENTS: readonly string[] = ["constructor", "prototype", "__proto__"];
+// Which kernel fields a channel has: an SMS has no subject, sender name,
+// reply-to or unsubscribe link field.
+export const PROVIDER_SOURCES: Record<"email" | "sms", readonly ProviderSource[]> = {
+  email: ["to", "text", "subject", "from", "fromName", "replyTo", "unsubscribeUrl"],
+  sms: ["to", "text", "from"],
+};
+// complaint is an email spam report, stop an SMS STOP reply (issue #162).
+export const PROVIDER_EVENT_CHANNELS: Record<ProviderEventKind, readonly ("email" | "sms")[]> = { hard_bounce: ["email", "sms"], complaint: ["email"], stop: ["sms"] };
+
+// The endpoint's problem, or null. The gateway checks it again when sending.
+export function providerEndpointProblem(m: Pick<Manifest, "http" | "provider">): string | null {
+  const p = m.provider;
+  if (!p) return null;
+  let url: URL;
+  try {
+    url = new URL(p.request.url);
+  } catch {
+    return "request.url is not a URL";
+  }
+  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "" || url.hash !== "") return "request.url must be https on the default port, with no user info and no #fragment";
+  const host = url.hostname.toLowerCase();
+  if (!m.http || !m.http.allowedHosts.some((a) => hostCovers(a, host))) return `the endpoint host ${host} is not in http.allowedHosts`;
+  if (p.request.credential !== undefined) {
+    const cred = (m.http.credentials ?? []).find((c) => c.name === p.request.credential);
+    if (!cred) return `credential ${p.request.credential} is not declared in http.credentials`;
+    if (!cred.hosts.some((a) => hostCovers(a, host))) return `credential ${p.request.credential} may not be sent to ${host}`;
+  }
+  return null;
+}
 
 // Contract 0.4 (issue #168): a contact field a plugin declares. The kernel
 // stores its values under "<plugin>.<name>".
@@ -346,7 +405,9 @@ function checkManifest(m: Manifest, add: Add): void {
   // HTTP: the allowlist and the scope come together.
   const holdsHttp = scopes.has("http.read") || scopes.has("http.write");
   if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read and http.write need http.allowedHosts");
-  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds neither http.read nor http.write");
+  // Contract 0.4 (issue #155): a provider declares its endpoint's host
+  // without an http scope; the kernel, not the plugin, sends to it.
+  if (!holdsHttp && m.http && !m.provider) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds neither http.read nor http.write");
   for (const [i, cred] of (m.http?.credentials ?? []).entries()) {
     for (const [j, host] of cred.hosts.entries()) {
       if (!m.http!.allowedHosts.some((allowed) => hostCovers(allowed, host))) {
@@ -497,6 +558,54 @@ function checkManifest(m: Manifest, add: Add): void {
     unique(m.automations, "/automations", "name");
     checkAutomations(m, add);
   }
+  // Contract 0.4: a provider description (issue #155).
+  if (m.provider) {
+    if (minorOf(m.contractVersion) < 4) add("manifest.contract-feature", F, "/provider", 'provider is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json');
+    checkProvider(m, add);
+  }
+}
+
+function checkProvider(m: Manifest, add: Add): void {
+  const p = m.provider!;
+  const bad = (path: string, message: string) => add("manifest.provider", "manifest.json", `/provider${path}`, message);
+  if (KERNEL_PROVIDER_NAMES.includes(m.name)) bad("", `"${m.name}" is the kernel's own provider events path; a provider plugin needs another name`);
+  const problem = providerEndpointProblem(m);
+  if (problem) bad(problem.startsWith("credential") ? "/request/credential" : "/request/url", problem);
+  const allowed = PROVIDER_SOURCES[p.channel];
+  const names = new Set<string>();
+  const sources = new Set<string>();
+  p.request.fields.forEach((f, i) => {
+    if ((f.from === undefined) === (f.value === undefined)) bad(`/request/fields/${i}`, `field ${f.name} needs exactly one of from (a kernel field) or value (a fixed text)`);
+    if (f.from !== undefined && !allowed.includes(f.from)) bad(`/request/fields/${i}/from`, `${f.from} is not a field of the ${p.channel} channel; it has ${allowed.join(", ")}`);
+    if (f.value !== undefined && /[\u0000-\u001f\u007f]/.test(f.value)) bad(`/request/fields/${i}/value`, "a fixed value has no control characters");
+    if (f.name.split(".").some((part) => PROVIDER_FORBIDDEN_SEGMENTS.includes(part))) bad(`/request/fields/${i}/name`, `field ${f.name} uses a name part (${PROVIDER_FORBIDDEN_SEGMENTS.join(", ")}) that a JSON body cannot hold safely`);
+    if (names.has(f.name)) bad(`/request/fields/${i}/name`, `field ${f.name} is declared twice`);
+    names.add(f.name);
+    if (f.from !== undefined) {
+      if (sources.has(f.from)) bad(`/request/fields/${i}/from`, `the kernel field ${f.from} is sent twice`);
+      sources.add(f.from);
+    }
+  });
+  // A JSON body nests on dots, so "a" and "a.b" cannot both be set.
+  if (p.request.format === "json") {
+    p.request.fields.forEach((f, i) => {
+      for (const other of names) if (other.startsWith(`${f.name}.`)) bad(`/request/fields/${i}/name`, `field ${f.name} is also the parent of ${other}`);
+    });
+  }
+  for (const need of p.channel === "email" ? ["to", "text", "subject", "from"] : ["to", "text"]) {
+    if (!sources.has(need)) bad("/request/fields", `a ${p.channel} provider must send the kernel field ${need}`);
+  }
+  const statuses = new Set<number>();
+  (p.errors ?? []).forEach((e, i) => {
+    if (statuses.has(e.status)) bad(`/errors/${i}/status`, `status ${e.status} is listed twice`);
+    statuses.add(e.status);
+  });
+  const values = new Set<string>();
+  (p.events?.types ?? []).forEach((t, i) => {
+    if (!PROVIDER_EVENT_CHANNELS[t.event].includes(p.channel)) bad(`/events/types/${i}/event`, `${t.event} is not an event of the ${p.channel} channel`);
+    if (values.has(t.value)) bad(`/events/types/${i}/value`, `type ${t.value} is listed twice`);
+    values.add(t.value);
+  });
 }
 
 // Contract 0.4 (issue #167): the only template blanks an automation sends
@@ -995,6 +1104,10 @@ export type UpgradeReport = BundleReport & {
   // Names of installed contact fields the new version no longer declares.
   // Their values are kept but not read; no consent is needed.
   removedFields: string[];
+  // Contract 0.4 (issue #155): the provider description is new, changed in
+  // any way (endpoint, fields, errors, limit, callbacks) or removed. What
+  // leaves for the provider changes, so it needs consent again.
+  changedProvider: boolean;
   needsConsent: boolean;
 };
 
@@ -1059,6 +1172,9 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldFields = new Map((before?.contactFields ?? []).map((f) => [f.name, canonicalJson(f)]));
   const changedFields = (after?.contactFields ?? []).filter((f) => oldFields.get(f.name) !== canonicalJson(f)).map((f) => f.name);
   const removedFields = [...oldFields.keys()].filter((n) => !(after?.contactFields ?? []).some((f) => f.name === n));
+  // A first install (no `before`) is not an upgrade: the install card shows
+  // the whole description.
+  const changedProvider = !!before && canonicalJson(before.provider ?? null) !== canonicalJson(after?.provider ?? null);
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
     ok: errors.length === 0,
@@ -1085,7 +1201,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
         }),
     changedFields,
     removedFields,
-    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0,
+    changedProvider,
+    needsConsent: changedProvider || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0,
   };
 }
 

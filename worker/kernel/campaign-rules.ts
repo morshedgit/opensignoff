@@ -1,4 +1,4 @@
-// The pure rules of a campaign (issue #160, docs/kernel.md section 25),
+// The pure rules of a campaign (issue #160, docs/kernel.md section 26),
 // apart from campaigns.ts so plain Node tests can load them
 // (scripts/campaigns.unit.test.ts): the message's checks and rendering, the
 // days the daily limit spreads a campaign over, and what a failed send means
@@ -68,20 +68,28 @@ export const daysToSend = (n: number, dailyMessages: number): number => Math.max
 // - skip: this recipient may not get it now (consent, suppression, the
 //   address); the rest go on;
 // - wait: the provider's rate or daily limit; the recipient waits;
+// - unknown: the channel cannot tell whether it went (a timeout, an answer
+//   without a message id); never sent again (issue #164's rule);
 // - stop: every recipient would fail alike (no channel, no sender, the
 //   business changed, the provider refuses the sender or the account), so
 //   the campaign stops once with this reason;
 // - fail: this message failed; it is counted, the rest go on.
-export type Outcome = "skip" | "wait" | "stop" | "fail";
+export type Outcome = "skip" | "wait" | "unknown" | "stop" | "fail";
 export function classify(error: string): Outcome {
   if (error.startsWith("no consent for marketing") || error.startsWith("the address is on the suppression list") || error.startsWith("the number is not in full international form")) return "skip";
   if (/E_RATE_LIMIT_EXCEEDED|E_DAILY_LIMIT_EXCEEDED/.test(error)) return "wait";
+  if (/may (still )?have been sent|may not have been sent|cannot tell whether|without a message id|no message id/.test(error)) return "unknown";
   if (
     /^no (email|sms) channel is configured/.test(error) ||
     error.startsWith("no sender address is set") ||
     error.startsWith("the business name and address are not set") ||
     error.startsWith("the business name or address changed") ||
     error.startsWith("the subject has a line break") ||
+    error.startsWith("marketing text messages are not sent yet") ||
+    /^the (email|sms) provider .* is not installed/.test(error) ||
+    /^no sender is set for provider/.test(error) ||
+    /^credential .* is not connected/.test(error) ||
+    /request is not allowed by its manifest/.test(error) ||
     /E_SENDER_NOT_VERIFIED|E_SENDER_DOMAIN_NOT_AVAILABLE|E_SENDER_DOMAIN_NOT_CONFIGURED|E_EMAIL_SENDING_NOT_READY|E_ACCOUNT_SUSPENDED/.test(error)
   )
     return "stop";

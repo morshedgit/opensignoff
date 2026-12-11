@@ -290,19 +290,26 @@ app.post("/approvals/:id/end-expired-deferred", async (c) => {
 // (`<prefix>-<n>@example.com`) and active express consent to marketing email
 // recorded by `recordedBy`, in one batch, for the campaign tests.
 app.post("/contacts/seed", async (c) => {
-  const { prefix, count, tag, recordedBy = null } = await c.req.json<{ prefix: string; count: number; tag: string; recordedBy?: string | null }>();
+  // `channel: "sms"`: each contact gets a fictional number (+1 555 010
+  // 0000 and up) and a consent to marketing text messages instead.
+  const { prefix, count, tag, recordedBy = null, channel = "email" } = await c.req.json<{ prefix: string; count: number; tag: string; recordedBy?: string | null; channel?: "email" | "sms" }>();
   const db = await database(c.env);
   const now = new Date().toISOString();
-  const rows = Array.from({ length: count }, (_, i) => ({ id: `${prefix}-${String(i).padStart(5, "0")}`, email: `${prefix}-${i}@example.com`, name: `Guest ${i}` }));
+  const rows = Array.from({ length: count }, (_, i) => ({
+    id: `${prefix}-${String(i).padStart(5, "0")}`,
+    email: channel === "email" ? `${prefix}-${i}@example.com` : null,
+    phone: channel === "sms" ? `+1555010${String(i).padStart(4, "0")}` : null,
+    name: `Guest ${i}`,
+  }));
   const ids: string[] = [];
   for (let i = 0; i < rows.length; i += 400) {
     const part = JSON.stringify(rows.slice(i, i + 400));
     await db.batch([
-      db.prepare("INSERT INTO contacts (id, name, email, tags, created_by, created_at, updated_at) SELECT json_extract(value, '$.id'), json_extract(value, '$.name'), json_extract(value, '$.email'), json_array(?), 'test', ?, ? FROM json_each(?)").bind(tag, now, now, part),
+      db.prepare("INSERT INTO contacts (id, name, email, phone, tags, created_by, created_at, updated_at) SELECT json_extract(value, '$.id'), json_extract(value, '$.name'), json_extract(value, '$.email'), json_extract(value, '$.phone'), json_array(?), 'test', ?, ? FROM json_each(?)").bind(tag, now, now, part),
       db.prepare("INSERT INTO contact_tags (contact_id, tag) SELECT json_extract(value, '$.id'), ? FROM json_each(?)").bind(tag, part),
       db
-        .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) SELECT json_extract(value, '$.id') || '-consent', json_extract(value, '$.id'), 'marketing', 'email', 'express', 'active', 'recorded by a workspace user', 'core', ?, ?, ? FROM json_each(?)")
-        .bind(recordedBy, now, now, part),
+        .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) SELECT json_extract(value, '$.id') || '-consent', json_extract(value, '$.id'), 'marketing', ?, 'express', 'active', 'recorded by a workspace user', 'core', ?, ?, ? FROM json_each(?)")
+        .bind(channel, recordedBy, now, now, part),
     ]);
   }
   for (const r of rows) ids.push(r.id);

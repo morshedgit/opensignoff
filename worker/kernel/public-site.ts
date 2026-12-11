@@ -25,7 +25,8 @@ import { handleConfirm, handleFormPost, serveForms, type FormEnv } from "./forms
 import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
 import { acceptedOrigin, ASSET_PATH } from "./page-sanitizer.ts";
 import { database, schemaRefusal } from "./schema.ts";
-import { handleProviderEvents } from "./suppression.ts";
+import { handlePluginProviderEvents } from "./provider-events.ts";
+import { handleProviderEvents, isProvider } from "./suppression.ts";
 import { handleUnsubscribe } from "./unsubscribe.ts";
 
 export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string };
@@ -188,7 +189,9 @@ const PROVIDER_TARGET = /^\/_os\/p\/([a-z][a-z0-9-]{0,39})$/;
 publicApp.post("/_os/p/:provider", async (c) => {
   const m = PROVIDER_TARGET.exec(new URL(c.req.url).pathname);
   if (!m) return notFound();
-  return handleProviderEvents(c.req.raw, c.env, m[1]);
+  // `generic` is the kernel's own format (issue #162); any other name is a
+  // provider plugin's described callbacks (issue #155).
+  return isProvider(m[1]) ? handleProviderEvents(c.req.raw, c.env, m[1]) : handlePluginProviderEvents(c.req.raw, c.env, m[1]);
 });
 
 publicApp.get("/*", async (c) => {

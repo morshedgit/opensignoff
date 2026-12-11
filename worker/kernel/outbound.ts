@@ -1,13 +1,16 @@
 // The outbound channel an approved contact message, or a double opt-in
 // confirmation, goes through (notify.ts, forms.ts). Email goes through
 // Cloudflare Email Service when the deploy has the send_email binding
-// (EMAIL; issue #156, email-channel.ts). No SMS provider is connected. Kept
-// apart from notify.ts so plain Node tests can load forms.ts.
+// (EMAIL; issue #156, email-channel.ts), or through the provider plugin an
+// Owner picked for the channel (issue #155, providers.ts). Kept apart from
+// notify.ts so plain Node tests can load forms.ts.
 import type { ContactMessage } from "../../contract/v0/types.ts";
 import { cloudflareEmailChannel } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core-access.ts";
 import { defaultCountryCode } from "./phone.ts";
+import { channelChoice, providerChannel } from "./providers.ts";
+import { registryEntry } from "./registry.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 
 // `approvalId` is null only for a double opt-in confirmation, which the
@@ -67,10 +70,35 @@ function guarded(env: KernelEnv, channel: "email" | "sms", inner: OutboundChanne
   };
 }
 
-export function outboundChannel(env: KernelEnv, channel: "email" | "sms"): OutboundChannel | null {
-  if (fakeCoreOn(env)) return guarded(env, channel, testChannel(env, channel));
-  if (channel === "email" && env.EMAIL) return guarded(env, channel, cloudflareEmailChannel(env, env.EMAIL));
-  return null;
+// Which channel carries a message (issue #155): the provider plugin the
+// Owner picked for the channel in Settings, if any; otherwise the test
+// channel when FakeCore is on, Cloudflare Email Service for email when the
+// deploy has the binding, and nothing for SMS. A choice whose plugin is gone
+// or no longer serves the channel gives no channel, with a kernel reason:
+// never a quiet switch to another provider.
+export type ResolvedChannel = { ok: true; channel: OutboundChannel } | { ok: false; error: string; reason: string };
+
+export async function resolveChannel(env: KernelEnv, channel: "email" | "sms"): Promise<ResolvedChannel> {
+  const choice = await channelChoice(env, channel);
+  if (choice) {
+    const entry = await registryEntry(env, choice.plugin);
+    if (!entry || entry.manifest.provider?.channel !== channel) {
+      return {
+        ok: false,
+        error: `the ${channel} provider ${choice.plugin} is not installed or no longer serves ${channel}; nothing was sent`,
+        reason: `The provider chosen for ${channel === "sms" ? "text messages" : "email"}, ${choice.plugin}, is not installed or no longer serves them. An Owner picks one again in Settings. Nothing was sent.`,
+      };
+    }
+    return { ok: true, channel: guarded(env, channel, providerChannel(env, entry.name, entry.manifest, choice)) };
+  }
+  if (fakeCoreOn(env)) return { ok: true, channel: guarded(env, channel, testChannel(env, channel)) };
+  if (channel === "email" && env.EMAIL) return { ok: true, channel: guarded(env, channel, cloudflareEmailChannel(env, env.EMAIL)) };
+  return { ok: false, error: `no ${channel} channel is configured; nothing was sent`, reason: noChannelReason(channel) };
+}
+
+export async function outboundChannel(env: KernelEnv, channel: "email" | "sms"): Promise<OutboundChannel | null> {
+  const r = await resolveChannel(env, channel);
+  return r.ok ? r.channel : null;
 }
 
 export const noChannelReason = (channel: "email" | "sms") => `No ${channel === "sms" ? "text message (SMS)" : "email"} channel is connected yet, so nothing was sent.`;

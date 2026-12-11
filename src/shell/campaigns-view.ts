@@ -1,4 +1,4 @@
-// The Campaigns screen (issue #160, docs/kernel.md section 25), for an Owner
+// The Campaigns screen (issue #160, docs/kernel.md section 26), for an Owner
 // or a Marketer: write one message to a saved segment, which becomes one
 // ticket in the approval inbox; follow each campaign's progress; stop one
 // that is sending. `#/campaigns/<id>` lists the frozen recipients with each

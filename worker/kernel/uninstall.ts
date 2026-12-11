@@ -20,6 +20,8 @@ import { deleteSecret, listSecrets } from "./vault.ts";
 import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
 import { endAutomations } from "./automations.ts";
+import { deletePluginEventsSecret } from "./provider-events.ts";
+import { forgetChannelChoices } from "./providers.ts";
 
 export const UNINSTALL_SCOPE = "kernel.uninstall";
 
@@ -148,6 +150,12 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
   };
   const name = a.plugin;
   await step("remove from the plugin list", () => unregister(env, name), undefined);
+  // Issue #155: a provider stops being any channel's choice, and its callback
+  // secret goes, so a later install of the name is not picked unseen.
+  await step("stop it carrying messages", async () => {
+    await forgetChannelChoices(env, name);
+    await deletePluginEventsSecret(env, name);
+  }, undefined);
   const reason = `The plugin ${name} was uninstalled (sign-off ${a.approvalId}), so this request was withdrawn and nothing was performed.`;
   const withdrawn = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), [] as string[]);
   for (const id of withdrawn) await signalTicket(env, id);

@@ -1,5 +1,5 @@
 // Campaigns: one message to a segment with one sign-off (issue #160,
-// contract 0.4; docs/kernel.md section 25). Owner decisions 2026-12-11
+// contract 0.4; docs/kernel.md section 26). Owner decisions 2026-12-11
 // (design review): Q7, Owners and Marketers approve campaigns (a Marketer not
 // their own; a sign-off asked for over MCP keeps the requester rule); Q8, at
 // most `campaignRecipients` (default 2,000) recipients per campaign; Q9, an
@@ -12,7 +12,7 @@
 //   whose only blanks are the kernel's own: the contact's name and first
 //   name, the business name and address) and picks a saved segment and a
 //   channel, in the shell or over MCP. Plugins cannot make campaigns in this
-//   version (docs/kernel.md section 25 says why).
+//   version (docs/kernel.md section 26 says why).
 // - When the ticket is made the segment is resolved once (segments.ts
 //   resolveAudience: the send path's own checks) and the list is frozen in
 //   D1: each recipient's id, the address and the name the approver is shown.
@@ -31,7 +31,8 @@
 import { approvalQueue, CAMPAIGN_SCOPE, CORE_REQUESTER, type Approval } from "./approvals.ts";
 import { errorMessage, sha256, type KernelEnv } from "./env.ts";
 import { getUser, listUsers } from "./identity.ts";
-import { businessForTemplate, deliverContactMessage, footerFor, notifyUsers, outboundChannel, type StoredContactMessage, type StoredFooter } from "./notify.ts";
+import { businessForTemplate, deliverContactMessage, footerFor, notifyUsers, resolveChannel, type StoredContactMessage, type StoredFooter } from "./notify.ts";
+import { MARKETING_SMS_REASON, smsByProvider } from "./providers.ts";
 import { database } from "./schema.ts";
 import { getSegment, resolveAudience, SegmentInputError, SegmentTooBroad, type Excluded } from "./segments.ts";
 import { campaignRefusal, nextUtcDay, SendDeferred, sendingSettings } from "./send-limits.ts";
@@ -53,6 +54,16 @@ export const CARD_SAMPLES = 3;
 export const RECIPIENTS_PAGE = 100;
 // Rows per insert statement (one JSON bind through json_each).
 const CHUNK = 500;
+
+// Why a campaign by text message cannot go out now, or null. A campaign is
+// always marketing, and while a provider plugin carries SMS a marketing text
+// message is refused (PR #198: no opt-out line is built). Issue #199 replaces
+// this test with "the provider can take STOP replies"; keep it in this one
+// place. Checked when the campaign is made and again when it is approved.
+async function smsCampaignRefusal(env: KernelEnv, channel: "email" | "sms"): Promise<string | null> {
+  if (channel !== "sms") return null;
+  return (await smsByProvider(env)) ? MARKETING_SMS_REASON : null;
+}
 
 // What a kernel.campaign ticket stores. No contact id, address or name: the
 // frozen list is in campaign_recipients, so a contact deleted on request
@@ -123,6 +134,8 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
   const openTracking = input.openTracking === true;
   if (openTracking && ch !== "email") bad("Open tracking is for email only.");
   const template = readCampaignMessage(input, ch);
+  const smsRefusal = await smsCampaignRefusal(env, ch);
+  if (smsRefusal) throw new CampaignInputError(422, "campaign.sms-marketing", smsRefusal.replace(" Nothing was sent.", " Nothing was created."));
   const segment = await getSegment(env, input.segmentId);
   if (!segment) throw new CampaignInputError(404, "segment.unknown", "No such segment.");
 
@@ -263,7 +276,7 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
     ...(req.footer ? { footer: req.footer } : {}),
     openTracking: { on: req.openTracking, active: false },
     limits: { campaignRecipients: settings.campaignRecipients, refusal: campaignRefusal(settings, rows.length), dailyMessages: settings.dailyMessages, days: daysToSend(rows.length, settings.dailyMessages) },
-    channelConnected: outboundChannel(env, req.channel) !== null,
+    channelConnected: (await resolveChannel(env, req.channel)).ok,
   };
 }
 
@@ -301,6 +314,8 @@ export async function performCampaign(env: KernelEnv, a: Approval): Promise<unkn
   if (req.business?.name !== now?.name || req.business?.address !== now?.address) {
     return end("The business name or address in Settings, Business changed after this campaign was made, and its messages use them, so what was approved is no longer what would go out. Nothing was sent. Make the campaign again, so the new text can be approved.");
   }
+  const smsRefusal = await smsCampaignRefusal(env, row.channel);
+  if (smsRefusal) return end(smsRefusal);
   const at = new Date().toISOString();
   const r = await db.prepare("UPDATE campaigns SET state = 'sending', approved_by = ?, approved_at = ? WHERE id = ? AND state = 'pending'").bind(a.decidedBy?.userId ?? null, at, row.id).run();
   if ((r.meta.changes ?? 0) === 0) return failed("This campaign is no longer waiting for sign-off, so nothing was sent.");
@@ -327,8 +342,12 @@ export async function endCampaignTicket(env: KernelEnv, a: Pick<Approval, "scope
 // Sending (the cron)
 // ---------------------------------------------------------------------------
 
-export const CAMPAIGN_PER_RUN = 200;
-export const CAMPAIGN_RUN_MS = 40_000;
+// The same bound as the waiting approved sends (approvals.ts, issue #164):
+// at most 50 recipients a run and about 50 seconds of wall time, so runs a
+// minute apart never overlap. The cron gives campaigns what the waiting sends
+// left of the 50 seconds.
+export const CAMPAIGN_PER_RUN = 50;
+export const CAMPAIGN_RUN_MS = 50_000;
 // A recipient claimed this long ago with no outcome belongs to a run that
 // stopped: it may have been sent, so it is never sent again.
 const STALE_MS = 15 * 60_000;
@@ -336,6 +355,7 @@ const STALE_MS = 15 * 60_000;
 const RATE_WAIT_MS = 5 * 60_000;
 export const CAMPAIGN_STALE_REASON = "The run sending this message stopped before it finished, so it may have been sent. It is not sent again.";
 export const CAMPAIGN_STOPPED_REASON = "The campaign was stopped before this message went out.";
+export const CAMPAIGN_THREW_REASON = "The send of this message broke off before the kernel knew how it ended, so it may have been sent. It is not sent again.";
 
 async function stopWith(env: KernelEnv, campaignId: string, reason: string, by: string | null): Promise<boolean> {
   const db = await database(env);
@@ -391,8 +411,16 @@ async function sendOne(env: KernelEnv, c: CampaignRow, req: CampaignRequest, r: 
       return "day-full";
     }
     // The contact is gone or its address changed since the list was frozen
-    // (deliverContactMessage's own words): this recipient is skipped.
-    await settle("skipped", `Not sent: ${errorMessage(err)}.`);
+    // (deliverContactMessage's own words, both before anything is sent):
+    // this recipient is skipped. Any other throw may have come after the
+    // channel took the message, so it may have been sent: never sent again.
+    const message = errorMessage(err);
+    if (message.startsWith("the contact no longer exists") || / changed after this was approved/.test(message)) {
+      await settle("skipped", `Not sent: ${message}.`);
+      return "next";
+    }
+    console.error(`campaign ${c.id}: a send threw: ${message}`);
+    await settle("unknown", CAMPAIGN_THREW_REASON);
     return "next";
   }
   if (res.ok) {
@@ -411,6 +439,11 @@ async function sendOne(env: KernelEnv, c: CampaignRow, req: CampaignRequest, r: 
       await db.prepare("UPDATE campaigns SET waiting_until = ? WHERE id = ? AND state = 'sending'").bind(until, c.id).run();
       return "campaign-waits";
     }
+    case "unknown":
+      // The channel cannot tell whether it went (a timeout, no message id):
+      // never sent again (the rule of issue #164).
+      await settle("unknown", reason);
+      return "next";
     case "stop":
       await settle("cancelled", reason);
       await stopWith(env, c.id, reason, null);

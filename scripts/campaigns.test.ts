@@ -1,5 +1,5 @@
 // Issue #160 (contract 0.4): bulk send, one sign-off for a message to a
-// segment (docs/kernel.md section 25), through the real kernel in Wrangler's
+// segment (docs/kernel.md section 26), through the real kernel in Wrangler's
 // local runtime. Owner decisions 2026-12-11 (design review Q7, Q8, Q9).
 //
 // Done when: "A send to 500 test contacts makes one approval, sends to

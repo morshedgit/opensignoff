@@ -8,7 +8,7 @@
 // old plugin log lines (events.ts prunePluginLog) and ended form counter
 // windows (forms.ts purgeFormCounters, issue #78).
 import { sendDeferredApprovals } from "./approvals.ts";
-import { sendCampaigns } from "./campaigns.ts";
+import { CAMPAIGN_RUN_MS, sendCampaigns } from "./campaigns.ts";
 import type { KernelEnv } from "./env.ts";
 import { prunePluginLog } from "./events.ts";
 import { purgeFormCounters } from "./forms.ts";
@@ -30,12 +30,13 @@ export function runKernelCron(controller: ScheduledController, env: KernelEnv, c
   // Issue #160: after them (they were approved first), the approved
   // campaigns' next recipients. Each recipient is claimed before it is sent,
   // so overlapping runs never send one twice. Both share one budget of about
-  // 50 seconds, so runs a minute apart rarely overlap.
+  // 50 seconds (campaigns get what is left), so runs a minute apart never
+  // overlap.
   const sendsStart = Date.now();
   ctx.waitUntil(
     sendDeferredApprovals(env)
       .catch((err) => console.error(`deferred sends failed: ${err}`))
-      .then(() => sendCampaigns(env, { budgetMs: Math.max(5_000, 50_000 - (Date.now() - sendsStart)) }))
+      .then(() => sendCampaigns(env, { budgetMs: Math.max(0, CAMPAIGN_RUN_MS - (Date.now() - sendsStart)) }))
       .catch((err) => console.error(`campaign sends failed: ${err}`)),
   );
   ctx.waitUntil(purgeSendCounters(env).catch((err) => console.error(`send counter purge failed: ${err}`)));

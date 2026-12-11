@@ -677,7 +677,22 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
-    // Issue #160 (contract 0.4, campaigns.ts, docs/kernel.md section 25): a
+    // Issue #155 (providers.ts): the provider plugin an Owner picked per
+    // channel, and the SMS sender it sends as. No row: the kernel's default
+    // (Cloudflare Email Service for email when bound, nothing for SMS).
+    name: "0026_channel_providers",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS channel_providers (
+        channel TEXT PRIMARY KEY CHECK (channel IN ('email', 'sms')),
+        plugin TEXT NOT NULL,
+        sender TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
+    // Issue #160 (contract 0.4, campaigns.ts, docs/kernel.md section 26): a
     // message to a segment with one sign-off.
     // - campaigns: one row per campaign, the message as written (template
     //   text with kernel blanks only), the segment's rule as it was, the

@@ -1,5 +1,5 @@
 // Issue #160: the pure rules of a campaign (worker/kernel/campaign-rules.ts,
-// docs/kernel.md section 25). The kernel paths are scripts/campaigns.test.ts.
+// docs/kernel.md section 26). The kernel paths are scripts/campaigns.test.ts.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { CampaignInputError, classify, daysToSend, readCampaignMessage, renderFor } from "../worker/kernel/campaign-rules.ts";
@@ -65,6 +65,18 @@ test("what a failed send means for the campaign", () => {
   assert.equal(classify("no sender address is set; nothing was sent"), "stop");
   assert.equal(classify("the business name or address changed after this was approved; nothing was sent"), "stop");
   assert.equal(classify("Cloudflare Email Service refused the message (E_SENDER_NOT_VERIFIED); nothing was sent"), "stop");
+  // Provider plugins (issue #155): refusals that hit every recipient alike.
+  assert.equal(classify("marketing text messages are not sent yet (no opt-out line); nothing was sent"), "stop");
+  assert.equal(classify("the sms provider example-sms is not installed or no longer serves sms; nothing was sent"), "stop");
+  assert.equal(classify("no sender is set for provider example-sms; nothing was sent"), "stop");
+  assert.equal(classify("credential api-key of provider example-sms is not connected; nothing was sent"), "stop");
+  assert.equal(classify("provider example-sms's request is not allowed by its manifest; nothing was sent"), "stop");
+  // It may have gone: never sent again (issue #164's rule).
+  assert.equal(classify("provider example-sms did not answer within 30 seconds; it may have been sent"), "unknown");
+  assert.equal(classify("provider example-sms could not be reached; it may not have been sent"), "unknown");
+  assert.equal(classify("provider example-sms answered 503 (unavailable); it may not have been sent"), "unknown");
+  assert.equal(classify("provider example-sms answered 201 without a message id at message.id"), "unknown");
+  assert.equal(classify("provider example-sms answered 402 (account); nothing was sent"), "fail");
   assert.equal(classify("the test channel refused the message"), "fail");
   assert.equal(classify("Cloudflare Email Service refused the message (E_RECIPIENT_SUPPRESSED); nothing was sent"), "fail");
 });
