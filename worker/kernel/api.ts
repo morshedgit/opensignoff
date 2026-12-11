@@ -36,10 +36,10 @@ import {
   type Role,
   type User,
 } from "./identity.ts";
-import { installedPlugins } from "./registry.ts";
+import { installedPlugins, keptPluginData } from "./registry.ts";
+import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
-import type { ApprovalState } from "../../contract/v0/types.ts";
-import { approvalQueue, decidableApprovals, decideApproval, mayDecide, mayRead, ranOwnSend, recordedOwnConsent, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
+import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, ranOwnSend, recordedOwnConsent, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
@@ -325,6 +325,32 @@ route("DELETE", "/plugins/:name/credentials/:credential", OWNER, async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// Uninstall (issue #166): an Owner asks, an Owner approves the ticket.
+// ---------------------------------------------------------------------------
+
+route("POST", "/plugins/:name/uninstall", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const r = await requestUninstall(c.env, name, { deleteData: c.get("body").deleteData });
+  if (r.ok) return c.json({ ticket: r.ticket }, 202);
+  if (r.status === 404) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  if (r.status === 400) return apiError(400, "input.invalid", r.error);
+  return apiError(409, "uninstall.waiting", r.error);
+});
+
+// The databases uninstalled plugins left behind, and when each is deleted.
+route("GET", "/kept-data", OWNER, async (c) => c.json({ kept: await keptPluginData(c.env) }));
+
+// Deletes a kept database now. No sign-off: nothing is published, sent,
+// spent or installed, and only an Owner can do it.
+route("POST", "/kept-data/:name/delete", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "kept-data.unknown", "No data of an uninstalled plugin is kept under this name.");
+  const deleted = await deleteKeptData(c.env, name, { userId: c.get("user").id });
+  return deleted ? c.json({ ok: true }) : apiError(404, "kept-data.unknown", "No data of an uninstalled plugin is kept under this name.");
+});
+
+// ---------------------------------------------------------------------------
 // Business graph, read only for the workspace team.
 // ---------------------------------------------------------------------------
 
@@ -352,7 +378,7 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
 // Approvals (docs/shell.md section 4)
 // ---------------------------------------------------------------------------
 
-const STATES = ["pending", "approved", "rejected", "changes_requested", "expired"] as const;
+const STATES = ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn"] as const;
 const DECISIONS: Record<string, Decision> = { approve: "approved", reject: "rejected", request_changes: "changes_requested" };
 
 // `view=decide` (the default): the tickets this user may decide. The inbox's
@@ -363,7 +389,7 @@ const DECISIONS: Record<string, Decision> = { approve: "approved", reject: "reje
 // below still checks mayDecide, so reading a ticket never lets anyone decide it.
 route("GET", "/approvals", ANY_ROLE, async (c) => {
   const state = c.req.query("state") ?? "pending";
-  if (state !== "all" && !STATES.includes(state as (typeof STATES)[number])) return apiError(400, "input.invalid", "state must be pending, approved, rejected, changes_requested, expired or all.");
+  if (state !== "all" && !STATES.includes(state as (typeof STATES)[number])) return apiError(400, "input.invalid", "state must be pending, approved, rejected, changes_requested, expired, withdrawn or all.");
   const view = c.req.query("view") ?? "decide";
   if (view !== "decide" && view !== "requested") return apiError(400, "input.invalid", "view must be decide or requested.");
   const plugin = c.req.query("plugin");

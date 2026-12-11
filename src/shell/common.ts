@@ -16,6 +16,6 @@ export function errorMessages(err: unknown): string[] {
 }
 
 export function stateLabel(state: string): string {
-  return { pending: "Waiting", approved: "Approved", rejected: "Rejected", changes_requested: "Changes requested", expired: "Expired" }[state] ?? state;
+  return { pending: "Waiting", approved: "Approved", rejected: "Rejected", changes_requested: "Changes requested", expired: "Expired", withdrawn: "Withdrawn" }[state] ?? state;
 }
 

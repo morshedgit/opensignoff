@@ -51,7 +51,23 @@ export type ApprovalPayload =
   | { readonly kind: "request"; readonly title: string; readonly items: readonly ShellApprovalItem[] }
   // Kernel install and upgrade: the full bundles. The shell diffs them and
   // reads consent text from its own copy of contract/v0/scopes.json.
-  | { readonly kind: "plugin_install"; readonly next: BundleFiles }
+  // `keptData` (issue #166): a reinstall over the kept database of an
+  // uninstalled plugin of the same name, and whether it restores it.
+  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel }
+  // Kernel uninstall (issue #166). The live facts (pages, waiting sign-offs,
+  // runs, keys) are present only while the ticket waits.
+  | {
+      readonly kind: "plugin_uninstall";
+      readonly fromVersion: string;
+      readonly deleteData: boolean;
+      readonly keepDays: number;
+      readonly installedVersion?: string | null;
+      readonly sameVersion?: boolean;
+      readonly livePages?: readonly string[];
+      readonly pendingTickets?: number;
+      readonly runningWorkflows?: number;
+      readonly credentials?: readonly string[];
+    }
   // `rollback` is set by the kernel when the update restores an earlier
   // version's code (MCP rollback_plugin). `newerMigrations` are the applied
   // migrations the restored code was not written for; they stay applied.
@@ -147,7 +163,7 @@ export type Requester = { readonly userId: string; readonly email: string | null
 
 export type ShellApproval = {
   readonly approvalId: string;
-  readonly state: ApprovalState;
+  readonly state: ShellApprovalState;
   // Scope that created it; null for kernel actions (install, upgrade).
   readonly scope: string | null;
   // Plugin that asked; for install and upgrade, the plugin being installed.
@@ -166,13 +182,28 @@ export type ShellApproval = {
   // An approved ticket whose action then failed (issue #50). `reason` is kernel
   // text; `detail` is quoted data.
   readonly failure?: { readonly reason: string; readonly detail?: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string } };
+  // Kernel text: why the kernel withdrew the ticket (issue #166).
+  readonly withdrawnReason?: string;
 };
+
+// The contract's states plus the kernel's "withdrawn" (issue #166): the
+// ticket's plugin was uninstalled before anyone decided it.
+export type ShellApprovalState = ApprovalState | "withdrawn";
+
+// GET /api/kept-data (Owner): the databases uninstalled plugins left behind.
+export type KeptDataInfo = { readonly name: string; readonly displayName: string; readonly version: string; readonly uninstalledAt: string; readonly deleteAfter: string; readonly uninstalledBy: string };
+
+// The kept-data part of an install sign-off (issue #166). `choice` is null
+// when the request was made before the plugin's data was kept. `exists` and
+// the rest are read live while the ticket waits; a decided ticket has only
+// `choice`.
+export type KeptDataLabel = { readonly choice: "restore" | "clean" | null; readonly exists?: boolean; readonly version?: string; readonly uninstalledAt?: string; readonly deleteAfter?: string; readonly displayName?: string; readonly author?: string | null; readonly sameCode?: boolean };
 
 export type Decision = "approve" | "reject" | "request_changes";
 // `view`: "decide" (default) lists what the user may decide; "requested"
 // lists, read only, what they asked for or what their plugin action queued
 // (issue #52).
-export type ApprovalFilter = { readonly state?: ApprovalState | "all"; readonly plugin?: string; readonly view?: "decide" | "requested" };
+export type ApprovalFilter = { readonly state?: ShellApprovalState | "all"; readonly plugin?: string; readonly view?: "decide" | "requested" };
 
 // Identity (docs/kernel.md section 2). Owner, Marketer or Staff.
 export type Role = "owner" | "marketer" | "staff";
@@ -215,6 +246,11 @@ export interface KernelClient {
   revokeMcpToken(id: string): Promise<void>;
   listPlugins(): Promise<PluginSummary[]>;
   getPluginUi(plugin: string): Promise<PluginUi>;
+  // Issue #166, Owner only. Asks for an uninstall: resolves with the ticket
+  // id; nothing changes until an Owner approves it in the inbox.
+  requestUninstall(plugin: string, deleteData: boolean): Promise<{ approvalId: string }>;
+  listKeptData(): Promise<readonly KeptDataInfo[]>;
+  deleteKeptData(plugin: string): Promise<void>;
   // Query and command actions alike. Resolves with the action's result.
   runAction(plugin: string, action: string, input: Record<string, unknown>): Promise<unknown>;
   listApprovals(filter?: ApprovalFilter): Promise<ShellApproval[]>;
@@ -336,6 +372,15 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async getPluginUi(plugin) {
       return call<PluginUi>("GET", `/plugins/${seg(plugin)}/ui`);
+    },
+    async requestUninstall(plugin, deleteData) {
+      return (await call<{ ticket: { approvalId: string } }>("POST", `/plugins/${seg(plugin)}/uninstall`, { deleteData })).ticket;
+    },
+    async listKeptData() {
+      return (await call<{ kept: KeptDataInfo[] }>("GET", "/kept-data")).kept;
+    },
+    async deleteKeptData(plugin) {
+      await call("POST", `/kept-data/${seg(plugin)}/delete`, {});
     },
     async runAction(plugin, action, input) {
       return (await call<{ result: unknown }>("POST", `/plugins/${seg(plugin)}/actions/${seg(action)}`, { input })).result;

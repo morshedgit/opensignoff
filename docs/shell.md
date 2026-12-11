@@ -27,7 +27,7 @@ Plugins are installed at run time, so their pages cannot be prerendered. The she
 
 | Route | Shows |
 |-------|-------|
-| `#/` | Installed plugins |
+| `#/` | Installed plugins. Owners also get "Uninstall..." on each (asks for a `kernel.uninstall` sign-off, with a box to delete its data when approved) and the data of uninstalled plugins, with when it is deleted and "Delete now" behind a confirm step (issue #166, section 4 "Uninstall") |
 | `#/plugins/<name>/<page>` | A page from the plugin's `ui.json` (the first page when `<page>` is empty) |
 | `#/approvals` | Approvals waiting for a decision |
 | `#/approvals/all` | Every approval the user may decide |
@@ -162,6 +162,14 @@ The shell calls these kernel routes as documented in docs/kernel.md section 2: `
 ```
 
 `ui` is the installed `ui.json` as parsed JSON. `404` with `plugin.unknown` when the plugin is not installed.
+
+### Uninstall (issue #166, Owner only)
+
+- `POST /api/plugins/:name/uninstall` with `{ "deleteData": false }` answers `202 { ticket }`; nothing changes until an Owner approves the ticket. `409 uninstall.waiting` when one already waits.
+- `GET /api/kept-data` answers `{ kept: [{ name, displayName, version, uninstalledAt, deleteAfter, uninstalledBy }] }`.
+- `POST /api/kept-data/:name/delete` deletes that data now; `404 kept-data.unknown` when none is kept.
+
+The inbox card for an uninstall (`kind: "plugin_uninstall"`) lists what approving it stops, read from kernel facts when it is shown: the plugin's waiting sign-offs, running workflows, live pages and connected keys, and whether its database is kept for `keepDays` or deleted at once. Approve is withdrawn when those facts are missing or the installed version changed (`sameVersion` false). An install card over kept data (`plugin_install` with `keptData`) says whether it restores that data or deletes it, names the uninstalled plugin (`displayName`, `author`, shown as plugin text) and says whether the new `worker.ts` is the same code (`sameCode`; different code over restored data is shown as a warning); Approve is withdrawn when the request made no choice or would restore data that is gone. A ticket the kernel withdrew (state `withdrawn`) shows the kernel's reason.
 
 ### `POST /api/plugins/:name/actions/:action`
 
