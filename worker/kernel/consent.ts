@@ -164,8 +164,9 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
   if (i.basis === "express") {
     if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
     const now = await consentFor(env, id, channel);
-    // Nothing lifts the do-not-contact list in this version (issue #163), so
-    // recording consent that could never count is refused, for every role.
+    // Only the Owner's removal of the address (issue #189) lifts the
+    // do-not-contact list (issue #163), so recording consent that could never
+    // count is refused, for every role.
     if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
     if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
       throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);

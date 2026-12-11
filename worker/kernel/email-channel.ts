@@ -103,6 +103,13 @@ export async function unsubscribeLink(env: KernelEnv, to: { contactId: string; c
   }
 }
 
+// What the approval card shows where the personal unsubscribe link goes: the
+// link is made for the contact when the email is sent (issue #190).
+// The subject of an email whose message has none.
+export const fallbackSubject = (business: { name: string }): string => `A message from ${business.name}`;
+
+export const FOOTER_LINK_STANDIN = "[a link made for this person when the email is sent]";
+
 export function emailFooter(business: { name: string; address: string }, marketing: boolean, unsubscribeUrl: string | null): string {
   const lines = ["-- ", business.name, business.address];
   if (marketing) {
@@ -183,7 +190,7 @@ export function cloudflareEmailChannel(env: KernelEnv, binding: EmailBinding): O
       const business = await businessIdentity(env);
       if (!business) return { ok: false, error: "the business name and address are not set; nothing was sent", reason: NO_BUSINESS_REASON };
       // Email needs a subject; a contact message may have none.
-      const subject = message.subject ?? `A message from ${business.name}`;
+      const subject = message.subject ?? fallbackSubject(business);
       if (/[\r\n]/.test(subject)) return { ok: false, error: "the subject has a line break; nothing was sent", reason: SUBJECT_LINE_BREAK };
       // The purpose the caller resolved (notify.ts messagePurpose; a double
       // opt-in confirmation is not marketing).
