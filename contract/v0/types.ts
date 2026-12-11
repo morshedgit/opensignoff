@@ -232,6 +232,12 @@ export interface EventsEmit {
   emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;
 }
 
+// Core events (source "core") are listed in scopes.json `coreEvents`. One is
+// a duty, not a notice (contract 0.3, issue #163): crm.contact.deleted, with
+// the payload { contactId, deletionId, dealIds }, means an Owner deleted the
+// contact on the person's request. A plugin that keeps anything about
+// contacts subscribes to it and deletes what it keeps for that contactId
+// (and those dealIds); returning without an error confirms the deletion.
 export interface PluginEvent {
   readonly eventId: string;
   readonly type: string;

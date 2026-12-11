@@ -19,6 +19,7 @@ import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
 import { approvalQueue, CORE_REQUESTER, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
+import { CONTACT_DELETED_EVENT, recordConfirmations } from "./deletion.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, pluginText, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { getUser, listUsers, type Role } from "./identity.ts";
@@ -322,18 +323,30 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
     });
     const delivered: string[] = [];
     const failed: string[] = [];
+    // Plugins whose handler ran to the end (deliverEvent answers false when
+    // the plugin no longer subscribes): a contact deletion counts only these
+    // as confirmed (issue #163).
+    const handled: string[] = [];
     for (const name of subs) {
       // A failing handler is retried twice, then given up on; other
       // subscribers still get the event.
       try {
-        await step.do(`deliver to ${name}`, { retries: { limit: 2, delay: 1000, backoff: "constant" } }, async () => {
-          await plugins(this.env, name).deliverEvent(ev);
-          return true;
+        const ran = await step.do(`deliver to ${name}`, { retries: { limit: 2, delay: 1000, backoff: "constant" } }, async () => {
+          return (await plugins(this.env, name).deliverEvent(ev)).delivered;
         });
         delivered.push(name);
+        if (ran) handled.push(name);
       } catch {
         failed.push(name);
       }
+    }
+    if (ev.event.type === CONTACT_DELETED_EVENT) {
+      const deletionId = (ev.event.payload.value as { deletionId?: unknown }).deletionId;
+      const notHandled = [...failed, ...delivered.filter((n) => !handled.includes(n))];
+      await step.do("record the deletion confirmations", async () => {
+        await recordConfirmations(this.env, deletionId, handled, notHandled);
+        return true;
+      });
     }
     return { delivered, failed };
   }

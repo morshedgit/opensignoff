@@ -389,6 +389,10 @@ function checkManifest(m: Manifest, add: Add): void {
         if (f.consent && f.consent[k] !== undefined) add("manifest.contract-feature", F, `/public/forms/${i}/consent/${k}`, why(`consent.${k}`));
       }
     });
+    // Issue #163: the core event of a contact deleted on request.
+    (m.events?.subscribes ?? []).forEach((t, i) => {
+      if (EVENTS_SINCE_0_3.includes(t)) add("manifest.contract-feature", F, `/events/subscribes/${i}`, why(`the core event ${t}`));
+    });
   }
   // Contract 0.3: the read scopes an emitted event's payload needs (issue #12).
   (m.events?.emits ?? []).forEach((e, i) => {
@@ -424,6 +428,7 @@ export const roleMayRun = (action: { roles?: readonly string[] }, role: string):
 
 const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const SCOPES_SINCE_0_3 = ["crm.consent.write"];
+const EVENTS_SINCE_0_3 = ["crm.contact.deleted"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
 // The field type each contact field must use (manager decision on PR #88).
 const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };

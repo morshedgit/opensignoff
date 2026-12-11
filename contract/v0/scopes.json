@@ -5,6 +5,7 @@
   "coreEvents": [
     { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
     { "type": "crm.contact.updated", "requires": "crm.contacts.read", "description": "A contact's details changed." },
+    { "type": "crm.contact.deleted", "requires": "crm.contacts.read", "description": "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion." },
     { "type": "crm.timeline.appended", "requires": "crm.timeline.read", "description": "An entry was added to a contact's history." },
     { "type": "crm.deal.created", "requires": "crm.deals.read", "description": "A deal or order was created." },
     { "type": "crm.deal.updated", "requires": "crm.deals.read", "description": "A deal or order changed stage or amount." }

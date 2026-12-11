@@ -499,11 +499,13 @@ describe("roles: every route declares who may call it", () => {
     const ownerOnly = routes.filter((r) => Array.isArray(r.access) && r.access.length === 1 && r.access[0] === "owner");
     assert.deepEqual(ownerOnly.map((r) => `${r.method} ${r.path}`).sort(), [
       "DELETE /plugins/:name/credentials/:credential",
+      "GET /contact-deletions",
       "GET /kept-data",
       "GET /mcp/tokens",
       "GET /plugins/:name/credentials",
       "GET /plugins/:name/log",
       "GET /users",
+      "POST /contacts/:id/delete",
       "POST /kept-data/:name/delete",
       "POST /mcp/tokens",
       "POST /mcp/tokens/:id/revoke",

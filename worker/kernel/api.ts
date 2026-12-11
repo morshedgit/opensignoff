@@ -48,6 +48,7 @@ import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
+import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
 type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
@@ -572,6 +573,23 @@ route("POST", "/contacts/:id/consent", ANY_ROLE, async (c) => {
     throw err;
   }
 });
+
+// Contact deletion on request (issue #163, deletion.ts): Owner only, and
+// final. The shell asks for a confirm step first. The answer lists the
+// plugins expected to confirm; their answers arrive with the event and show
+// in GET /api/contact-deletions. No MCP tool can do this.
+route("POST", "/contacts/:id/delete", OWNER, async (c) => {
+  try {
+    const deletion = await deleteContact(c.env, c.req.param("id")!, { userId: c.get("user").id });
+    if (!deletion) return apiError(404, "contact.unknown", "No such contact.");
+    return c.json({ deletion });
+  } catch (err) {
+    if (err instanceof DeletionError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+route("GET", "/contact-deletions", OWNER, async (c) => c.json({ deletions: await listDeletions(c.env) }));
 
 // The sign-in preview of a page waiting for sign-off: the stored document,
 // with only its image URLs changed to capability links (below), under the

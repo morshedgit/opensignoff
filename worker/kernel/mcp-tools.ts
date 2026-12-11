@@ -262,6 +262,7 @@ const AUTHORING_RULES = [
   "An upgrade must raise the semver version and keep the plugin name. Adding scopes, hosts, credentials or event subscriptions, sending a credential to a new host or in another header or scheme, or adding or changing a public form, needs the owner's consent again; every upgrade waits for sign-off.",
   "A sign-off can be approved and still fail when the kernel performs it (for example a send that times out). In approvalDecided and APPROVALS.get, check result.value.ok, not only the state, before recording that something was sent.",
   "Workflows in the manifest are lists of { sleep: \"24 hours\" } and { call: \"<command action>\" } steps, started with ctx.env.WORKFLOWS.start. A workflow never pauses for an approval; a call that sends gets its own ticket.",
+  "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId, dealIds }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
 ];
 
 async function getContract() {
