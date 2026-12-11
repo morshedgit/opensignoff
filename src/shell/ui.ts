@@ -28,7 +28,7 @@ export type KanbanDef = {
   card: { title: string; subtitle?: string };
   move?: string;
 };
-export type StatCardDef = { type: "StatCard"; id: string; label: string; source: string; field: string; format?: Format };
+export type StatCardDef = { type: "StatCard"; id: string; label: string; source: string; field: string; format?: Format; home?: boolean };
 export type ApprovalCardDef = { type: "ApprovalCard"; id: string; title?: string; status?: "pending" | "approved" | "rejected" | "changes_requested" | "expired" | "all" };
 export type ComponentDef = FormDef | DataTableDef | KanbanDef | StatCardDef | ApprovalCardDef;
 export type { Format };

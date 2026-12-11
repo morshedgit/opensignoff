@@ -4,7 +4,7 @@
 // messages sent today), and the buttons to ask for it to be turned on, or to
 // pause, resume or stop it. Turning one on only makes a ticket; an Owner, or
 // a Marketer other than the one who asked, approves it in the inbox.
-import type { AutomationInfo, KernelClient, WorkspaceUser } from "./client.ts";
+import type { AutomationInfo, KernelClient, PluginSummary, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -30,6 +30,23 @@ export class AutomationsView {
 
   leave(route: string): void {
     if (route !== "automations") this.#status = undefined;
+  }
+
+  // #/automations: the way in from the sidebar. Every installed plugin links
+  // to its own automations page, which says when it declares none.
+  index(me: WorkspaceUser, plugins: readonly PluginSummary[] | null): VNode {
+    const title = h("h1", {}, "Automations");
+    if (me.role === "staff") return h("section", { class: "account" }, title, h("p", { class: "muted" }, "Only an Owner or a Marketer can see and turn on automations."));
+    if (!plugins) return h("section", { class: "account" }, title, errorBox("Could not load the plugins.", []));
+    return h(
+      "section",
+      { class: "account", id: "automations-index" },
+      title,
+      h("p", { class: "muted" }, "An automation sends a plugin's follow-up messages without a sign-off each, once one approval turned it on. Pick a plugin to see its automations."),
+      plugins.length
+        ? h("ul", { class: "plugin-list" }, plugins.map((p) => h("li", { class: "card" }, h("a", { href: `#/automations/${encodeURIComponent(p.name)}` }, reveal(p.displayName, { newlines: false })), " ", h("small", { class: "muted" }, p.name))))
+        : h("p", { class: "muted" }, "No plugins are installed."),
+    );
   }
 
   async render(me: WorkspaceUser, plugin: string): Promise<VNode> {

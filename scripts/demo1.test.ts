@@ -87,7 +87,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
     const decided = (await t.approvals()).find((a) => a.approvalId === id);
     assert.equal(decided.state, "approved");
-    const list = await staffShell.render(parseHash("#/"));
+    const list = await staffShell.render(parseHash("#/plugins"));
     assert.match(textContent(list), /Salon walk-ins/);
   });
 

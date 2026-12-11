@@ -128,8 +128,8 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     assert.match(owner.cookie(), /^__Host-os_session=/);
     const home = await owner.current();
     assert.match(textContent(byId(home, "session")), /Signed in as Olu Owner \(owner@example\.test\), Owner/);
-    assert.match(textContent(home), /No plugins are installed/);
-    assert.ok(findAll(byId(home, "session"), (e) => e.attrs.href === "#/tokens").length === 1);
+    assert.match(textContent(home), /Waiting for a decision/);
+    assert.ok(findAll(byId(home, "sidebar"), (e) => e.attrs.href === "#/tokens").length === 1);
   });
 
   test("setup a second time is refused: the workspace already has an owner", async () => {
@@ -180,7 +180,7 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     assert.equal(staff.navigated.at(-1), "#/");
     const home = await staff.current();
     assert.match(textContent(byId(home, "session")), /Signed in as Ana Staff \(ana@example\.test\), Staff/);
-    assert.equal(findAll(byId(home, "session"), (e) => e.attrs.href === "#/team" || e.attrs.href === "#/tokens").length, 0, "no Owner links for Staff");
+    assert.equal(findAll(byId(home, "sidebar"), (e) => e.attrs.href === "#/team" || e.attrs.href === "#/tokens").length, 0, "no Owner links for Staff");
     assert.match(textContent(await staff.open("#/tokens")), /Only an Owner can open this page/);
     assert.match(textContent(await staff.open("#/team")), /Only an Owner can open this page/);
     assert.match(textContent(await owner.open("#/team")), /Ana Staff.*Staff.*Active/);
@@ -259,7 +259,7 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     byText(page, "h1", "Approvals");
   });
 
-  test("signing in on the sign-in page itself opens the plugin list", async () => {
+  test("signing in on the sign-in page itself opens Home", async () => {
     let page = await owner.open("#/");
     await byId(page, "sign-out").on.click!();
     assert.equal(owner.navigated.at(-1), "#/sign-in");
@@ -268,6 +268,6 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     assert.equal(owner.navigated.at(-1), "#/");
     page = await owner.current();
     assert.match(textContent(byId(page, "session")), /Olu Owner/);
-    byText(page, "h1", "Plugins");
+    byText(page, "h1", "Home");
   });
 });

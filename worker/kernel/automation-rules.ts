@@ -11,7 +11,7 @@ import { DAY_MS } from "./time.ts";
 // (WORKFLOWS.start from an action, an event handler or a cron), never taken
 // from the plugin. `contactId`: the contact the starting event names
 // (a form submission, a contact event), when it names one.
-export type RunTrigger = { kind: "action" | "event" | "cron"; name: string; contactId?: string };
+export type RunTrigger = { kind: "action" | "event" | "cron"; name: string; contactId?: string; eventId?: string };
 // Set on the stubs of one workflow call step (supervisor.ts). `steps` are
 // the run's own steps, fixed when it started (an upgrade does not change a
 // run already sleeping).
@@ -23,10 +23,18 @@ export const MAX_AUTOMATION_DAYS = 365;
 export class AutomationInputError extends Error {}
 
 // The entry recorded for a run an event handler starts.
-export function eventEntry(event: { type: string; payload?: unknown }): RunTrigger {
+export function eventEntry(event: { type: string; eventId?: string; payload?: unknown }): RunTrigger {
   const p = event.payload as { contactId?: unknown; value?: { contactId?: unknown } } | undefined;
   const contactId = typeof p?.contactId === "string" ? p.contactId : typeof p?.value?.contactId === "string" ? p.value.contactId : undefined;
-  return { kind: "event", name: event.type, ...(contactId ? { contactId } : {}) };
+  return { kind: "event", name: event.type, ...(contactId ? { contactId } : {}), ...(typeof event.eventId === "string" && event.eventId ? { eventId: event.eventId } : {}) };
+}
+
+// Why a covered send that an earlier row already holds is not made again
+// (issue #194): kernel text that says how the earlier one ended. `byEvent`:
+// the earlier row is another run started by the same event.
+export function repeatReason(status: string, byEvent: boolean): string {
+  const how = status === "sending" ? "already started sending this message to this contact" : status === "not_sent" ? "already tried to send this message to this contact and it did not go" : status === "ticketed" ? "already turned this message into a ticket for its own sign-off" : "already sent this message to this contact";
+  return byEvent ? `The event that started this run was delivered more than once. An earlier run it started ${how}, so it was not sent again.` : `This step of the run ${how}, so it was not sent again.`;
 }
 
 export const triggerMatches = (declared: AutomationTrigger, run: RunTrigger | null): boolean => {

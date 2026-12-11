@@ -66,7 +66,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .state-approved { color: var(--ok); border-color: var(--ok); }
 .state-rejected, .state-expired { color: var(--bad); border-color: var(--bad); }
 .state-changes_requested { color: var(--accent); border-color: var(--accent); }
-.stat-value { font-size: 2rem; font-weight: 700; margin: 0.25rem 0 0; }
+.stat-value { font-size: 2rem; font-weight: 700; margin: 0.25rem 0 0; overflow-wrap: anywhere; }
 .kanban { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
 .lane { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem; }
 .lane h4 { margin: 0 0 0.5rem; }
@@ -121,6 +121,24 @@ pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; fon
 .hidden-chars ul { max-height: 20rem; overflow-y: auto; }
 .page-image-list { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
 .hash { overflow-wrap: anywhere; font-size: 0.8rem; }
+/* Sidebar and Home (issue #154). Phone width first: the menu is a block above
+   the page; from 48rem it is a column beside it. */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin: 0; padding: 0; }
+.layout .content { min-width: 0; }
+.sidebar { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.75rem; align-self: start; }
+.nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.sidebar a { display: inline-block; padding: 0.4rem 0; text-decoration: none; }
+.sidebar a[aria-current="page"] { font-weight: 700; text-decoration: underline; }
+.nav-group { border-top: 1px solid var(--line); margin-top: 0.4rem; padding-top: 0.2rem; }
+.nav-group h2 { margin: 0.2rem 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.plugin-mark { font-size: 0.75rem; }
+.card-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); align-items: start; }
+.card-grid .card { margin: 0; }
+@media (min-width: 48rem) {
+  .layout { grid-template-columns: 13rem minmax(0, 1fr); }
+  .nav-list { display: block; }
+  .sidebar a { display: block; }
+}
 @media (max-width: 60rem) {
   .page-preview, .preview-frames { grid-template-columns: minmax(0, 1fr); }
 }

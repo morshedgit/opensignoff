@@ -360,6 +360,42 @@ describe("builder: contract, validate, preview, request install", () => {
   });
 });
 
+describe("code that does not compile is refused when asked for (issue #195)", () => {
+  const BROKEN = "\nconst notCompilable = { run() { await Promise.resolve(1); } };\n";
+  const pending = async () => ((await A.get("/approvals", owner)).body.approvals as { approvalId: string }[]).length;
+
+  test("request_install refuses worker code that cannot compile, with no ticket, and the compiler's message is untrusted text", async () => {
+    const c = await connect(tokens.owner);
+    const b = bundle({ name: "no-compile", worker: probeWorker() + BROKEN });
+    assert.equal((await ok(c, "validate_plugin", { bundle: b })).ok, true, "the contract validator accepts it; only the compiler objects");
+    const before = await pending();
+    const e = await fails(c, "request_install", { bundle: b }, "bundle.invalid");
+    assert.match(e.message, /does not compile, so no sign-off was requested/);
+    const err = e.details.errors.find((x) => x.code === "worker.compile-failed");
+    assert.ok(err, JSON.stringify(e.details));
+    assert.equal(err.file, "worker.ts");
+    assert.equal(err.message.kind, "untrusted_text");
+    assert.equal(err.message.source, "plugin");
+    assert.equal(await pending(), before, "no ticket was made");
+    assert.equal((await k.get("/test/plugins/no-compile/state")).body.installed, null);
+  });
+
+  test("request_upgrade refuses it too, and the installed version keeps running", async () => {
+    const c = await connect(tokens.owner);
+    await installViaTestRoute(bundle({ name: "no-compile-up", version: "1.0.0" }));
+    const before = await pending();
+    const b = bundle({ name: "no-compile-up", version: "2.0.0", worker: probeWorker() + BROKEN });
+    const e = await fails(c, "request_upgrade", { plugin: "no-compile-up", bundle: b }, "bundle.invalid");
+    assert.ok(e.details.errors.some((x) => x.code === "worker.compile-failed"));
+    assert.equal(await pending(), before, "no ticket was made");
+    assert.equal((await k.get("/test/plugins/no-compile-up/state")).body.installed.version, "1.0.0");
+    // The route the shell and tests use (the same request function) refuses it in the same way.
+    const route = await k.post("/test/plugins/no-compile-up/upgrade", { bundle: b });
+    assert.equal(route.status, 422);
+    assert.equal(route.body.errors[0].code, "worker.compile-failed");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Versions and rollback
 // ---------------------------------------------------------------------------
