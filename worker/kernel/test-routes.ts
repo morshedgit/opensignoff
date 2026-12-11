@@ -20,6 +20,7 @@ import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
 import { recordByUser } from "./consent.ts";
 import { addSuppression } from "./suppression.ts";
+import { contactFieldValues, contactIdsWhereField, contactIdsWithTag } from "./contact-fields.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -192,6 +193,30 @@ app.post("/scan", async (c) => {
   for (const needle of needles) if (queue.includes(needle)) hits.push({ table: "approval queue", column: "*", needle, n: 1 });
   return c.json({ tables, hits });
 });
+
+// Contract 0.4 (issue #168): the stored field rows of a plugin (readable or
+// not), and the helpers segments and templates will use.
+app.get("/contact-fields/rows", async (c) => {
+  const db = await database(c.env);
+  return c.json({ rows: (await db.prepare("SELECT * FROM contact_field_values WHERE plugin = ? ORDER BY contact_id, field").bind(c.req.query("plugin") ?? "").all()).results });
+});
+app.get("/contact-fields/values/:id", async (c) => c.json({ values: await contactFieldValues(c.env, c.req.param("id")) }));
+app.post("/contact-fields/where", async (c) => {
+  const { key, value } = await c.req.json<{ key: string; value: string | number | boolean }>();
+  return c.json({ ids: await contactIdsWhereField(c.env, key, value) });
+});
+// Makes every delete of a plugin's field values fail (a D1 trigger), or
+// stops doing so, to test what happens when that delete fails.
+app.post("/contact-fields/block-delete", async (c) => {
+  const { plugin, block } = await c.req.json<{ plugin: string; block: boolean }>();
+  if (!/^[a-z0-9-]{1,64}$/.test(plugin)) return c.json({ error: "plugin" }, 400);
+  const db = await database(c.env);
+  const name = `test_block_${plugin.replace(/-/g, "_")}`;
+  await db.prepare(`DROP TRIGGER IF EXISTS ${name}`).run();
+  if (block) await db.prepare(`CREATE TRIGGER ${name} BEFORE DELETE ON contact_field_values WHEN OLD.plugin = '${plugin}' BEGIN SELECT RAISE(ABORT, 'delete blocked by a test'); END`).run();
+  return c.json({ ok: true });
+});
+app.get("/contact-tags", async (c) => c.json({ ids: await contactIdsWithTag(c.env, c.req.query("tag") ?? "") }));
 
 // A plugin workflow run with its outcome (the plugin's WORKFLOWS.get does not
 // show the outcome).

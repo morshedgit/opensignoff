@@ -618,7 +618,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       // was created; `message` is still exactly what is sent. Issue #167: a
       // message that named an automation its approval did not cover says
       // which one and why (kernel text).
-      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.template ? { template: s.template } : {}), ...(s.automation ? { automation: s.automation } : {}) };
+      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.template ? { template: s.template } : {}), ...(s.footer ? { footer: s.footer } : {}), ...(s.automation ? { automation: s.automation } : {}) };
     }
     case AUTOMATION_SCOPE:
       return automationPayload(env, a);

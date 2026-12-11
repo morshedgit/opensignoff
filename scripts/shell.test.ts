@@ -384,6 +384,37 @@ describe("approval inbox", () => {
     assert.ok(!view.includes("No new permissions."), "a changed class is a consent change");
   });
 
+  // Issue #168 (contract 0.4).
+  test("the install screen lists the contact fields; an update that changes one needs consent and says what is kept unused", () => {
+    const withFields = (b: Record<string, string>, fields: unknown, version?: string) => {
+      const m = JSON.parse(b["manifest.json"]);
+      m.contractVersion = "0.4";
+      if (version) m.version = version;
+      m.scopes = [...m.scopes, "crm.fields.write"];
+      m.contactFields = fields;
+      const ui = JSON.parse(b["ui.json"]);
+      ui.contractVersion = "0.4";
+      return { ...b, "manifest.json": JSON.stringify(m, null, 2), "ui.json": JSON.stringify(ui) };
+    };
+    const base = readExampleBundle("salon-walkin");
+    const fields = [
+      { name: "nailShade", title: "Nail shade", type: "text", description: "The shade chosen at the last visit." },
+      { name: "tier", title: "Membership", type: "choice", options: ["silver", "gold"] },
+    ];
+    const installed = withFields(base, fields);
+    const install = textContent(bundleView(null, installed));
+    assert.match(install, /Details it keeps on your contacts/);
+    assert.match(install, /nailShade.*Nail shade: text\. The shade chosen at the last visit\./s);
+    assert.match(install, /tier.*Membership: one of silver, gold/s);
+    const same = withFields(exampleUpgrade(base), fields);
+    assert.doesNotMatch(textContent(bundleView(installed, same)), /Contact details this update/);
+    const changed = withFields(exampleUpgrade(base), [{ ...fields[1], options: ["silver", "bronze"] }]);
+    const view = textContent(bundleView(installed, changed));
+    assert.match(view, /Contact details this update adds or changes \(you consent to these again\)/);
+    assert.match(view, /values that no longer fit are kept but no longer used/);
+    assert.match(view, /Contact details this update removes.*Their values are kept but no longer shown or used\..*nailShade/s);
+  });
+
   test("a contact message card shows its purpose and consent; a marketing message without valid consent, or an unknown purpose, offers no Approve", () => {
     const base = { kind: "contact_message", message: { contactId: "c", channel: "sms", body: "Offer" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } };
     const implied = { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" };
@@ -429,7 +460,23 @@ describe("approval inbox", () => {
     assert.ok(text.includes("Hi Ana, shade <b>Coral</b>."), text);
     assert.match(text, /Written from a template with 2 placeholders/);
     assert.match(text, /\{\{ values\.shade \}\}<b>Coral<\/b>the plugin/);
-    assert.match(text, /opensignoff adds your business name and address at the bottom/);
+    assert.match(text, /opensignoff adds your business name and address at the bottom/, "an older ticket has no footer text, so the general note stays");
+    // Issue #190: a ticket with the footer shows its exact text and the fallback subject.
+    const withFooter = {
+      ...ok,
+      message: { contactId: "c", channel: "email", body: "Hi Ana." },
+      template: undefined,
+      footer: { business: { name: "Nail Studio", address: "1 Main St" }, text: "-- \nNail Studio\n1 Main St\n\nTo stop, open [a link made for this person when the email is sent]", fallbackSubject: "A message from Nail Studio" },
+    };
+    assert.deepEqual(payloadProblems(withFooter as never), []);
+    const ft = textContent(payloadView(withFooter as never));
+    assert.match(ft, /opensignoff adds this footer below the message:/);
+    assert.ok(ft.includes("Nail Studio\n1 Main St"), ft);
+    assert.match(ft, /the subject will be: A message from Nail Studio/);
+    assert.match(ft, /changes before this is sent, it is not sent/);
+    // A default used for a value that could not be used says so.
+    const dflt = { ...ok, template: { ...template, vars: [{ ...vars[0], value: "there", source: "default" }, vars[1]] }, message: { ...ok.message, subject: "For there", body: "Hi there, shade <b>Coral</b>." } };
+    assert.match(textContent(payloadView(dflt as never)), /the template's default \(the value was missing or could not be used\)/);
     // The stored message and the template disagree: no Approve.
     for (const bad of [
       { ...ok, message: { ...ok.message, body: "Hi Ana, shade Teal." } },
@@ -1225,6 +1272,21 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.match(d, /keeper confirmed/);
     assert.match(d, /salon-walkin did not confirm: it was not told/);
 
+    // Issue #168: what plugins keep on the contact, as text, naming the plugin.
+    assert.match(textContent(byId(view, "contact-c-2")), /None/);
+    kernel.contacts.push({
+      ...person,
+      id: "c-3",
+      fields: [
+        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "nailShade", title: { kind: "untrusted_text", text: "Nail shade", source: "plugin" }, type: "text", value: { kind: "untrusted_data", value: "<b>coral</b>", source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
+        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "member", title: { kind: "untrusted_text", text: "Member", source: "plugin" }, type: "boolean", value: { kind: "untrusted_data", value: true, source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
+      ],
+    } as never);
+    view = await shell.render(parseHash("#/contacts"));
+    const fields = byId(view, "contact-fields-c-3");
+    assert.equal(textContent(fields), "Nail shade: <b>coral</b> (from Salon walk-ins)Member: yes (from Salon walk-ins)");
+    assert.equal(byTag(fields, "b").length, 0, "a value is text, never markup");
+
     // Search goes to the kernel.
     await byId(view, "form-contact-search").on.submit!({ text: "other" });
     view = await shell.render(parseHash("#/contacts"));
@@ -1237,6 +1299,40 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.ok(byId(mv, "contact-c-1"));
     assert.equal(findAll(mv, (e) => (e.attrs.id ?? "").startsWith("delete-contact-")).length, 0);
     assert.ok(!textContent(mv).includes("Deletions on request"));
+    assert.ok(!textContent(mv).includes("Do-not-contact list"), "a Marketer does not see the list");
+  });
+
+  test("the Contacts view: an Owner checks an address on the do-not-contact list and removes it after a confirm step (issue #189)", async () => {
+    const { kernel, shell } = await pageSetup();
+    kernel.doNotContact.add("gone@example.com");
+    let view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(view), /Do-not-contact list/);
+    assert.match(textContent(view), /No address has been removed from the list\./);
+    assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0, "nothing to remove before an address is checked");
+
+    await byId(view, "form-dnc-check").on.submit!({ address: "fine@example.com" });
+    view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(byId(view, "dnc-result")), /is not on the list/);
+    assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0);
+
+    await byId(view, "form-dnc-check").on.submit!({ address: "gone@example.com" });
+    view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(byId(view, "dnc-result")), /is on the do-not-contact list/);
+    await byId(view, "dnc-remove").on.click!();
+    view = await shell.render(parseHash("#/contacts"));
+    assert.ok(kernel.doNotContact.has("gone@example.com"), "nothing happens before the confirm step");
+    assert.match(textContent(byId(view, "dnc-result")), /not given consent|not given/);
+    await byId(view, "dnc-remove-cancel").on.click!();
+    view = await shell.render(parseHash("#/contacts"));
+    assert.ok(kernel.doNotContact.has("gone@example.com"));
+    await byId(view, "dnc-remove").on.click!();
+    view = await shell.render(parseHash("#/contacts"));
+    await byId(view, "dnc-remove-now").on.click!();
+    assert.ok(!kernel.doNotContact.has("gone@example.com"));
+    view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(view), /Removed from the do-not-contact list/);
+    assert.ok(byId(view, "dnc-removals-table"));
+    assert.ok(!textContent(view).includes("gone@example.com"), "the address is not shown again");
   });
 
   test("the Pages view lists draft previews for Owners and Marketers, read-only, each linking to its preview route; Staff gets no list", async () => {

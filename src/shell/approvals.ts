@@ -918,8 +918,27 @@ function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message
     isObj(p.automation)
       ? h("p", { class: "notice", id: "automation-not-covered" }, `The plugin sent this from its automation ${reveal(String(p.automation.name), { newlines: false })}, but that approval does not cover it, so it needs its own sign-off: ${reveal(String(p.automation.reason))}`)
       : null,
-    p.message.channel === "email" ? h("p", { class: "muted" }, "opensignoff adds your business name and address at the bottom, and for a marketing email an unsubscribe link. The plugin cannot change or remove them.") : null,
+    p.message.channel === "email" ? footerView(p) : null,
     isObj(p.template) ? templateView(p.template) : null,
+  );
+}
+
+// Issue #190: the exact footer the email will carry, from your business
+// settings as they were when this was asked for. If they change before it is
+// sent, it is not sent.
+function footerView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode {
+  const f = p.footer;
+  const note = "The plugin cannot change or remove it. If your business name or address in Settings changes before this is sent, it is not sent.";
+  if (!isObj(f) || !isStr(f.text) || f.text === "") {
+    return h("p", { class: "muted" }, "opensignoff adds your business name and address at the bottom, and for a marketing email an unsubscribe link. The plugin cannot change or remove them.");
+  }
+  return h(
+    "div",
+    { class: "footer-preview" },
+    h("p", {}, "opensignoff adds this footer below the message:"),
+    pre(String(f.text)),
+    isStr(f.fallbackSubject) ? h("p", {}, h("strong", {}, "No subject was written, so the subject will be: "), reveal(String(f.fallbackSubject))) : null,
+    h("p", { class: "muted" }, note),
   );
 }
 
@@ -927,7 +946,7 @@ const VAR_FROM: Record<string, string> = {
   contact: "the contact, from your contacts",
   business: "Settings, Business",
   plugin: "the plugin",
-  default: "the template's default (the value was missing)",
+  default: "the template's default (the value was missing or could not be used)",
 };
 
 // Issue #159: the template the message was written from and each value put
@@ -1070,6 +1089,10 @@ export type BundleChanges = {
   // Contract 0.3 (issue #177): emitted events whose read scopes the update
   // drops or loosens (upgrades only).
   loosenedEvents: string[];
+  // Contract 0.4 (issue #168): contact fields, on an install every one, on
+  // an upgrade the new or changed ones; removedFields are names only.
+  changedFields: string[];
+  removedFields: string[];
   needsConsent: boolean;
 };
 
@@ -1098,20 +1121,22 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     changedMessageClasses: classesOf(manifest).map((c) => c.name),
     widenedRoles: [],
     loosenedEvents: [],
+    changedFields: fieldsOf(manifest).map((f) => f.name),
+    removedFields: [],
     needsConsent: true,
   };
 }
 
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], needsConsent };
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
 // subscriptions: everything the owner consents to again.
 function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
   const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.changedForms.length + c.changedMessageClasses.length + c.widenedRoles.length;
+  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.changedForms.length + c.changedMessageClasses.length + c.widenedRoles.length + c.changedFields.length;
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
@@ -1169,8 +1194,8 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
       newLines.length
         ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m)))
-        : c.changedForms.length || c.changedMessageClasses.length
-          ? h("p", { class: "muted" }, `No new permission scopes, but ${c.changedForms.length && c.changedMessageClasses.length ? "forms and transactional messages" : c.changedForms.length ? "forms" : "transactional messages"} changed. They need your consent: see below.`)
+        : c.changedForms.length || c.changedMessageClasses.length || c.changedFields.length
+          ? h("p", { class: "muted" }, `No new permission scopes, but ${changedKinds(c)} changed. They need your consent: see below.`)
           : c.widenedRoles.length
             ? h("p", { class: "muted" }, "No new permission scopes, but more roles may run some actions. They need your consent: see Who may run its actions below.")
             : c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length
@@ -1239,6 +1264,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
 
   sections.push(...formsSections(c, m, installed !== null, affectedPages));
   sections.push(...messageClassSections(c, m, installed !== null));
+  sections.push(...contactFieldSections(c, m, installed !== null));
 
   // Contract 0.3 (issue #22): who may run each action that limits it. An
   // update that lets more roles run an action needs consent again.
@@ -1312,6 +1338,77 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   );
 
   return h("div", { class: "payload bundle" }, sections);
+}
+
+// "forms", "forms and contact details", ...: what changed besides scopes.
+function changedKinds(c: BundleChanges): string {
+  const kinds = [c.changedForms.length ? "forms" : "", c.changedMessageClasses.length ? "transactional messages" : "", c.changedFields.length ? "contact details" : ""].filter(Boolean);
+  return kinds.length < 2 ? kinds.join("") : `${kinds.slice(0, -1).join(", ")} and ${kinds[kinds.length - 1]}`;
+}
+
+type FieldDecl = { name: string; title?: unknown; description?: unknown; type?: unknown; options?: unknown };
+function fieldsOf(m: Manifest | undefined): FieldDecl[] {
+  const f = (m as { contactFields?: unknown } | undefined)?.contactFields;
+  return Array.isArray(f) ? f.filter((x): x is FieldDecl => isObj(x) && isStr(x.name)) : [];
+}
+
+const FIELD_TYPE_WORDS: Record<string, string> = { text: "text", number: "a number", boolean: "yes or no", date: "a date", choice: "one of" };
+
+// Contract 0.4 (issue #168): the details the plugin keeps on contacts. A new
+// or changed one needs consent. Values that no longer fit a changed type or
+// options, and a removed field's values, are kept but no longer used (a
+// rollback brings them back); they go with the plugin's data.
+// Titles, descriptions and options are plugin text.
+function contactFieldSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
+  const shown = fieldsOf(m).filter((x) => c.changedFields.includes(x.name));
+  const before = fieldsOf(c.before);
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  const out: VNode[] = [];
+  if (shown.length) {
+    out.push(
+      h(
+        "section",
+        { class: "consent contact-fields" },
+        h("h3", {}, upgrade ? "Contact details this update adds or changes (you consent to these again)" : "Details it keeps on your contacts"),
+        h("p", { class: "muted" }, "Shown on each contact under this plugin's name. You can use them to pick contacts and fill in messages. The plugin can read and change only these details."),
+        h(
+          "ul",
+          {},
+          shown.map((x) => {
+            const old = before.find((b) => b.name === x.name);
+            const retyped = old !== undefined && (old.type !== x.type || (Array.isArray(old.options) && old.options.some((o) => !(Array.isArray(x.options) && x.options.includes(o)))));
+            return h(
+              "li",
+              {},
+              h("code", {}, one(x.name)),
+              " ",
+              byPlugin(
+                "the detail's title, description and options",
+                h("strong", {}, one(x.title)),
+                `: ${FIELD_TYPE_WORDS[String(x.type)] ?? String(x.type)}`,
+                Array.isArray(x.options) ? [" ", x.options.map((o, i) => [i ? ", " : "", h("code", {}, one(o))])] : null,
+                x.description !== undefined ? [". ", reveal(String(x.description))] : null,
+              ),
+              old === undefined && upgrade ? h("span", { class: "badge state-pending" }, " new") : null,
+              retyped ? h("span", { class: "badge state-rejected" }, " values that no longer fit are kept but no longer used") : null,
+            );
+          }),
+        ),
+      ),
+    );
+  }
+  if (c.removedFields.length) {
+    out.push(
+      h(
+        "section",
+        { class: "consent contact-fields" },
+        h("h3", {}, "Contact details this update removes"),
+        h("p", { class: "muted" }, "Their values are kept but no longer shown or used. They are deleted with the plugin's data, or come back if a later version declares the detail again."),
+        h("ul", {}, c.removedFields.map((n) => h("li", {}, h("code", {}, one(n)), " ", byPlugin("the detail's title", one(before.find((b) => b.name === n)?.title))))),
+      ),
+    );
+  }
+  return out;
 }
 
 type ClassDecl = { name: string; title?: unknown; description?: unknown };

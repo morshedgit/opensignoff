@@ -61,8 +61,15 @@ describe("rendering", () => {
     assert.equal(renderTemplate({ body: "a }} b" }, ctx()).body, "a }} b");
   });
 
-  test("custom contact fields are reserved until they exist (#168)", () => {
-    refused(() => renderTemplate({ body: "{{ contact.fields.birthday }}" }, ctx()), /custom contact fields are not available/);
+  test("contact.fields.<key> reads the sending plugin's own declared fields (#168)", () => {
+    refused(() => renderTemplate({ body: "{{ contact.fields.birthday }}" }, ctx()), /not one of this plugin's contact fields/);
+    const fields = { nailShade: "coral", tier: null };
+    refused(() => renderTemplate({ body: "{{ contact.fields.birthday }}" }, ctx({ fields })), /not one of this plugin's contact fields/);
+    const r = renderTemplate({ body: "Your shade: {{ contact.fields.nailShade }}, {{ contact.fields.tier | no tier yet }}." }, ctx({ fields }));
+    assert.equal(r.body, "Your shade: coral, no tier yet.");
+    assert.deepEqual(r.vars.map((v) => [v.name, v.source]), [["contact.fields.nailShade", "contact"], ["contact.fields.tier", "default"]]);
+    refused(() => renderTemplate({ body: "{{ contact.fields.tier }}" }, ctx({ fields })), /no value for tier/);
+    refused(() => renderTemplate({ body: "{{ contact.fields.nailShade }}" }, ctx({ fields: { nailShade: "see example.com" } })), /link or an address/);
   });
 
   test("a value is one line of plain text: no line break, control or hidden character, at most 500 characters", () => {
@@ -131,8 +138,52 @@ describe("a placeholder never goes into a link", () => {
     for (const s of ["a.example", "x@y", "http://a", "www.a", "mailto:x", "St.John"]) assert.equal(looksLikeLink(s), true, s);
   });
 
+  test("fullwidth and ideographic characters that mail clients read as an at sign or a full stop are caught (issue #190)", () => {
+    for (const s of ["x＠y", "a．example", "a。example", "a｡example", "ｗｗｗ．example", "ｈｔｔｐ：//a"]) assert.equal(looksLikeLink(s), true, s);
+    assert.throws(() => renderTemplate({ body: "Hi {{ contact.name }}" }, ctx({ contact: { name: "jane＠example" } })), TemplateError);
+    assert.throws(() => renderTemplate({ body: "Shade {{ values.v }}" }, ctx({ values: { v: "evil。example" } })), TemplateError);
+  });
+
   test("business values are the Owner's own and may be a web address", () => {
     assert.equal(renderTemplate({ body: "{{ business.address }}" }, ctx({ business: { name: "N", address: "example.com" } })).body, "example.com");
+  });
+});
+
+describe("a value that fails the rules uses the default (issue #190)", () => {
+  test("a contact name that looks like a link, or hides characters, gives the default, and no refusal either way tells which", () => {
+    for (const name of ["evil.example", "x@y.example", "Jane‮Doe", "Jane\u0001x", "x".repeat(501)]) {
+      const r = renderTemplate({ subject: "Hi {{ contact.firstName | there }}", body: "Dear {{ contact.name | customer }}, see you soon." }, ctx({ contact: { name } }));
+      assert.equal(r.subject, "Hi there", name);
+      assert.equal(r.body, "Dear customer, see you soon.", name);
+      assert.deepEqual(r.vars.map((v) => [v.tag, v.value, v.source]), [["contact.firstName|there", "there", "default"], ["contact.name|customer", "customer", "default"]], name);
+    }
+    // Without a default it is refused, as before.
+    refused(() => renderTemplate({ body: "Hi {{ contact.name }}" }, ctx({ contact: { name: "evil.example" } })), /never goes into a link/);
+    refused(() => renderTemplate({ body: "Hi {{ contact.name }}" }, ctx({ contact: { name: "Jane‮Doe" } })), /contact's name/);
+  });
+
+  test("a plugin value that fails the rules gives the default; with none, the message is refused", () => {
+    for (const v of ["a\nb", "a‮b", "evil.example", "x@y.example", "x".repeat(501)]) {
+      const r = renderTemplate({ body: "Shade: {{ values.shade | house blend }}" }, ctx({ values: { shade: v } }));
+      assert.equal(r.body, "Shade: house blend", JSON.stringify(v));
+      assert.equal(r.vars[0].source, "default");
+      assert.throws(() => renderTemplate({ body: "Shade: {{ values.shade }}" }, ctx({ values: { shade: v } })), TemplateError, JSON.stringify(v));
+    }
+    // Other values in the same message are used as given.
+    assert.equal(renderTemplate({ body: "{{ values.a | A }} {{ values.b | B }}" }, ctx({ values: { a: "evil.example", b: "fine" } })).body, "A fine");
+  });
+
+  test("one placeholder has one value in the subject and the body, and the card's check agrees", () => {
+    const t = { subject: "Hi {{ contact.firstName | there }}", body: "{{ contact.firstName | there }} and {{ values.v }}" };
+    const c = ctx({ contact: { name: "ok.example" }, values: { v: "fine" } });
+    const r = renderTemplate(t, c);
+    assert.equal(r.subject, "Hi there");
+    assert.equal(r.body, "there and fine");
+    assert.deepEqual(renderFromVars(t, r.vars), { subject: r.subject, body: r.body });
+  });
+
+  test("a value that is fine is still used", () => {
+    assert.equal(renderTemplate({ body: "Hi {{ contact.firstName | there }}" }, ctx()).body, "Hi Jane");
   });
 });
 

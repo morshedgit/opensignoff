@@ -13,6 +13,7 @@ import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
+import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import type { RunStep, RunTrigger } from "./automations.ts";
 import { releasePreview } from "./preview-cap.ts";
@@ -155,7 +156,16 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   // Deletes the plugin's database (the facet), its migration record and its
   // kept versions: everything this supervisor holds.
-  async #purge(): Promise<void> {
+  // `name`: the plugin whose data this is. Its contact field values (issue
+  // #168) are kept and deleted with its database; a failure there leaves
+  // values no one reads (contact-fields.ts) and the next install of the name
+  // deletes them.
+  async #purge(name: string): Promise<void> {
+    try {
+      await deleteFieldValuesOf(this.env, name);
+    } catch (err) {
+      console.error(`could not delete the contact field values of ${name}: ${errorMessage(err)}`);
+    }
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -197,7 +207,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!p || !row) throw new Error("not a preview");
     const state = this.callState(call);
     if (state !== "running") throw refusedCallError(state, { plugin: row.name }, binding, method);
-    return previewOp(this.ctx.storage.sql, row.name, binding, method, args);
+    return previewOp(this.ctx.storage.sql, row.name, binding, method, args, declaredFields(this.manifest()));
   }
 
   previewEffects(afterSeq = 0): PreviewEffect[] {
@@ -217,7 +227,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       await this.ctx.storage.setAlarm(Date.parse(kept.deleteAfter));
       return;
     }
-    await this.#purge();
+    await this.#purge(kept.name);
     try {
       await forgetKeptData(this.env, kept.name);
       await pluginLog(this.env, kept.name, "plugin.data-deleted", `The kept database of plugin ${kept.name} ${kept.version} was deleted: it had been kept for ${KEEP_DATA_DAYS} days after the uninstall.`, { version: kept.version });
@@ -283,7 +293,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       this.#calls.clear();
       this.ctx.facets.abort(FACET, new Error("plugin uninstalled"));
       if (opts.deleteData) {
-        await this.#purge();
+        await this.#purge(row.name);
         result = { ok: true, name: row.name, version: row.version, dataKeptUntil: null };
         return;
       }
@@ -310,7 +320,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     let kept: KeptData | null = null;
     await this.ctx.blockConcurrencyWhile(async () => {
       kept = this.#row() ? null : this.#kept();
-      if (kept) await this.#purge();
+      if (kept) await this.#purge(kept.name);
     });
     return kept;
   }
@@ -422,6 +432,18 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (kept && opts.keptData === "restore") {
       const problems = await this.restoreProblems(bundle);
       if (problems.length) return { ok: false, status: 409, error: `the kept database cannot be restored with this bundle: ${problems.join("; ")}` };
+    }
+    // Contact field values (issue #168): a first install, or a reinstall that
+    // does not restore kept data, starts with none. Values an earlier plugin
+    // of this name left (a failed delete) go first; if they cannot, nothing
+    // changes and the install fails, so the new plugin never reads them. A
+    // preview keeps its own values and never touches these.
+    if (!current && opts.keptData !== "restore" && !this.#preview()) {
+      try {
+        await clearLeftoverFields(this.env, manifest.name);
+      } catch (err) {
+        return { ok: false, status: 409, error: `could not delete the contact field values an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
+      }
     }
     if (kept && opts.keptData === "clean") {
       this.ctx.facets.delete(FACET);

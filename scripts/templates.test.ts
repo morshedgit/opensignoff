@@ -162,3 +162,35 @@ describe("a template message", () => {
     assert.doesNotMatch(JSON.stringify(a), /Lee Sample|your gel is ready/);
   });
 });
+
+describe("the footer on the card and a business rename (issue #190)", () => {
+  const set = async (name: string, address: string) => assert.equal((await A.post("/settings/business", { name, address }, owner)).status, 200);
+  after(async () => set("Nail Studio", "1 Main St, Example City"));
+
+  test("the card holds the exact footer; a rename after approval refuses the send with a kernel reason", async () => {
+    const contactId = await newContact("rena@example.com", "Rena Sample");
+    const t = await stubOk(P, "NOTIFY", "contact", [{ contactId, channel: "email", template: { body: "Hello from {{ business.name }}" } }]);
+    const a = await card(t.approvalId);
+    assert.deepEqual(a.payload.footer.business, { name: "Nail Studio", address: "1 Main St, Example City" });
+    assert.match(a.payload.footer.text, /^-- \nNail Studio\n1 Main St, Example City\n\nYou are getting this email because you agreed to hear from Nail Studio\. To stop, open \[a link made for this person when the email is sent\]$/);
+    assert.equal(a.payload.footer.fallbackSubject, "A message from Nail Studio", "no subject was written");
+    assert.equal(a.payload.message.body, "Hello from Nail Studio");
+    await set("Renamed Studio", "2 Side St, Example City");
+    const r = await k.post(`/test/approvals/${t.approvalId}/approve`, { userId: owner.user.id });
+    assert.equal(r.body.approval.result.value.ok, false, JSON.stringify(r.body));
+    const failed = await card(t.approvalId);
+    assert.match(failed.failure.reason, /business name or address in Settings, Business changed after this email was approved/);
+    assert.equal((await outbound(t.approvalId)).length, 0, "nothing reached the channel");
+  });
+
+  test("the same business at send time sends as before", async () => {
+    await set("Nail Studio", "1 Main St, Example City");
+    const contactId = await newContact("same@example.com", "Same Sample");
+    const t = await stubOk(P, "NOTIFY", "contact", [{ contactId, channel: "email", subject: "Hi", body: "Plain body" }]);
+    const a = await card(t.approvalId);
+    assert.equal(a.payload.footer.fallbackSubject, null);
+    const r = await A.post(`/approvals/${t.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(a.payload) }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await outbound(t.approvalId)).length, 1);
+  });
+});

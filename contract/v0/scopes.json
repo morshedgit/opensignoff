@@ -1,6 +1,6 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
-  "contractVersion": "0.3",
+  "contractVersion": "0.4",
   "reservedNames": ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
   "coreEvents": [
     { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
@@ -60,6 +60,16 @@
       "requiresApproval": false,
       "title": "Record that a contact did business with you",
       "consent": "Record that a contact bought from you or asked you something, which lets you send them marketing messages by email or text message for a limited time that you set in your settings (implied consent). Each record names this plugin. It cannot record that someone asked for your messages, and it cannot undo an unsubscribe."
+    },
+    {
+      "name": "crm.fields.write",
+      "binding": "CRM",
+      "methods": ["getContactFields", "setContactFields"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Keep its own details on your contacts",
+      "consent": "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. It cannot see or change other contact details or other plugins' details."
     },
     {
       "name": "crm.deals.read",

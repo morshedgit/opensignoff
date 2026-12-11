@@ -70,6 +70,10 @@ export type FakeKernel = {
   // one that does not handle the event.
   readonly contacts: { id: string; name: { kind: "untrusted_text"; text: string; source: string } | null; email: string | null; phone: string | null; updatedAt: string }[];
   readonly contactDeletions: { id: string; deletedBy: string; deletedAt: string; counts: Record<string, number>; plugins: { plugin: string; status: string; updatedAt: string }[] }[];
+  // The do-not-contact list (issue #189): the plain addresses the fake
+  // treats as listed (the real kernel keeps fingerprints), and the removals.
+  readonly doNotContact: Set<string>;
+  readonly dncRemovals: { id: string; channel: string; listedAt: string; removedBy: string; removedByName: string | null; removedAt: string }[];
   // Sending limits (issue #164), as GET /api/settings/sending answers them.
   sending: { campaignRecipients: number; dailyMessages: number; pendingPerPlugin: number };
   sendingChanges: { at: string; by: string; byName: string | null; setting: string; from: number; to: number; raised: boolean }[];
@@ -340,6 +344,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const draftPreviews: FakeKernel["draftPreviews"] = [];
   const listedContacts: FakeKernel["contacts"] = [];
   const contactDeletions: FakeKernel["contactDeletions"] = [];
+  const doNotContact: FakeKernel["doNotContact"] = new Set();
+  const dncRemovals: FakeKernel["dncRemovals"] = [];
   const state = {
     identity: null as FakeKernel["identity"],
     sending: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
@@ -400,6 +406,20 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
       return json(200, { deletions: contactDeletions as never });
     }
+    if (path.startsWith("/api/do-not-contact/")) {
+      if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
+      if (request.method === "GET" && path === "/api/do-not-contact/removals") return json(200, { removals: dncRemovals as never });
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const address = typeof body.address === "string" ? body.address.trim().toLowerCase() : "";
+      if (address === "") return error(400, "input.invalid", "address must be a non-empty string");
+      const channel = address.includes("@") ? "email" : "sms";
+      if (path === "/api/do-not-contact/check") return json(200, { entries: [{ channel, listed: doNotContact.has(address), addedAt: doNotContact.has(address) ? "2026-12-10T10:00:00.000Z" : null }] as never });
+      if (path === "/api/do-not-contact/remove") {
+        if (!doNotContact.delete(address)) return error(404, "do-not-contact.unknown", "That address is not on the do-not-contact list.");
+        dncRemovals.unshift({ id: `removal-${dncRemovals.length + 1}`, channel, listedAt: "2026-12-10T10:00:00.000Z", removedBy: users[0].id, removedByName: null, removedAt: iso() });
+        return json(200, { removed: [{ channel, listed: false, addedAt: "2026-12-10T10:00:00.000Z" }] as never });
+      }
+    }
     if (request.method === "GET" && path === "/api/settings/business") return json(200, { identity: state.identity });
     if (request.method === "POST" && path === "/api/settings/business") {
       if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
@@ -447,7 +467,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await identity(request, path);
       if (r) return r;
     }
-    if (/^\/api\/(pages|settings|contacts|contact-deletions)(\/|$)/.test(path)) {
+    if (/^\/api\/(pages|settings|contacts|contact-deletions|do-not-contact)(\/|$)/.test(path)) {
       if (request.method === "POST" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
       const r = await pagesRoutes(request, path);
       if (r) return r;
@@ -534,6 +554,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     unpublished,
     draftPreviews,
     contacts: listedContacts,
+    doNotContact,
+    dncRemovals,
     contactDeletions,
     get identity() {
       return state.identity;

@@ -19,7 +19,7 @@
 // Every stub is backed by the real kernel modules: crm.ts, events.ts,
 // workflows.ts, assets.ts, notify.ts, pages.ts. FakeCore (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, AutomatedSend, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, TemplateMessage, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, AutomatedSend, ContactFieldValue, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, TemplateMessage, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, PENDING_LIMIT_ERROR, toStatus } from "./approvals.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { CALL_LIMIT_MS, callLimitMs } from "./call-limit.ts";
@@ -27,7 +27,9 @@ import { database } from "./schema.ts";
 import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
 import { recordImplied } from "./consent.ts";
+import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
+import type { Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { notifyTeam, prepareContactMessage } from "./notify.ts";
 import { coverage, sendUnderAutomation, type RunStep, type RunTrigger } from "./automations.ts";
@@ -196,6 +198,25 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "CRM", "recordImpliedConsent", [input]);
     return recordImplied(this.env, this.ctx.props.plugin, input);
   }
+  // Contract 0.4 (crm.fields.write, issue #168): only the fields the
+  // installed manifest declares, under this plugin's name
+  // (contact-fields.ts).
+  async getContactFields(contactId: string) {
+    await admit(this.env, this.ctx.props, "CRM", "getContactFields");
+    await spy(this.env, this.ctx.props, "CRM", "getContactFields", [contactId]);
+    return getOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId);
+  }
+  async setContactFields(contactId: string, values: Record<string, ContactFieldValue | null>) {
+    await admit(this.env, this.ctx.props, "CRM", "setContactFields");
+    await spy(this.env, this.ctx.props, "CRM", "setContactFields", [contactId, values]);
+    return setOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId, values, this.ctx.props.cause);
+  }
+}
+
+async function installedManifest(env: KernelEnv, plugin: string): Promise<Manifest> {
+  const m = await plugins(env, plugin).manifest();
+  if (!m) throw new Error(`plugin ${plugin} is not installed`);
+  return m;
 }
 
 export class EventsStub extends WorkerEntrypoint<KernelEnv, StubProps> {

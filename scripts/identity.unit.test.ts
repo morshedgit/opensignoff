@@ -27,6 +27,25 @@ async function insertUser(db: D1Like, o: { id: string; email: string; role: stri
     .run(o.id, o.email, o.id, o.role, b64(hash), b64(salt), PBKDF2_ITERATIONS, now());
 }
 
+// Issue #168: 0021 fills the tag index from the contacts already there.
+describe("schema upgrade to 0021", () => {
+  test("existing contacts' tags are copied into contact_tags", async () => {
+    const db = fakeD1();
+    await migrate(db as any, KERNEL_MIGRATIONS.slice(0, KERNEL_MIGRATIONS.findIndex((m) => m.name.startsWith("0021"))));
+    const add = db.raw.prepare("INSERT INTO contacts (id, email, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, 'x', 'a', 'a')");
+    add.run("c1", "one@example.com", JSON.stringify(["vip", "walk-in"]));
+    add.run("c2", "two@example.com", "[]");
+    add.run("c3", "three@example.com", JSON.stringify(["vip"]));
+    await migrate(db as any);
+    const rows = db.raw.prepare("SELECT contact_id, tag FROM contact_tags ORDER BY tag, contact_id").all();
+    assert.deepEqual(JSON.parse(JSON.stringify(rows)), [
+      { contact_id: "c1", tag: "vip" },
+      { contact_id: "c3", tag: "vip" },
+      { contact_id: "c1", tag: "walk-in" },
+    ]);
+  });
+});
+
 describe("schema upgrade to 0008", () => {
   test("a database from before 0008 is upgraded in place: users, passwords and sessions keep working", async () => {
     const db = fakeD1();

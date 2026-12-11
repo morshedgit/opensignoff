@@ -16,8 +16,13 @@
 //   contact.name, contact.firstName   the contact, from the kernel's contacts
 //   business.name, business.address   the Owner's Settings, Business
 //   values.<key>                      the plugin's values for this message
-//   contact.fields.<key>              reserved for custom fields (#168)
-// The default is template text: used when the value is missing or empty.
+//   contact.fields.<key>              the sending plugin's own contact field
+//                                     <key> on this contact (contract 0.4,
+//                                     issue #168); only fields it declares
+// The default is template text: used when the value is missing or empty, and
+// when it fails the rules below (a hidden character, a line break, too long,
+// or part of a link or an address; issue #190). Only a placeholder with no
+// default refuses the message.
 //
 // Messages are plain text (the email channel sends `text`, never `html`), so
 // "escaped" means: a value is inserted exactly as text, HTML in a value stays
@@ -47,9 +52,23 @@ export type RenderContext = {
   readonly contact: { readonly name: string | null };
   readonly business: { readonly name: string; readonly address: string } | null;
   readonly values: Readonly<Record<string, string>>;
+  // Contract 0.4 (issue #168): the sending plugin's declared contact fields
+  // on this contact, as text, null where the contact has no value. Absent:
+  // the plugin declares none.
+  readonly fields?: Readonly<Record<string, string | null>>;
 };
 
 export class TemplateError extends Error {}
+
+// A value that would be part of a link or an address, and the placeholder it
+// came from. renderWith catches it to use the placeholder's default instead.
+class LinkError extends TemplateError {
+  readonly tag: string;
+  constructor(message: string, tag: string) {
+    super(message);
+    this.tag = tag;
+  }
+}
 
 type Part = { kind: "text"; text: string } | { kind: "tag"; tag: string; name: string; fallback: string | null };
 
@@ -106,7 +125,13 @@ const LINKISH: RegExp[] = [
   // Any script: café.example and the like are domain names too.
   /[\p{L}\p{N}\p{M}-]\.\p{L}[\p{L}\p{M}]{1,62}(?![\p{L}\p{N}\p{M}])/u,
 ];
-export const looksLikeLink = (run: string): boolean => LINKISH.some((r) => r.test(run));
+// Compatibility-normalized first, so a fullwidth "@" (U+FF20) or full stop
+// (U+FF0E) counts as the ASCII one a mail client may treat it as; U+3002 and
+// U+FF61 are full stops NFKC leaves alone (issue #190).
+export const looksLikeLink = (run: string): boolean => {
+  const n = run.normalize("NFKC").replace(/[\u3002\uFF61]/g, ".");
+  return LINKISH.some((r) => r.test(n));
+};
 
 type Resolved = { value: string; source: VarSource };
 
@@ -136,7 +161,7 @@ function renderField(parts: Part[], field: string, resolve: (p: Extract<Part, { 
     // The refusal names the placeholder only, never the text: a contact's
     // name must not reach a plugin that has no right to read it.
     if (out.slice(a, b).split(/\s+/).some(looksLikeLink)) {
-      throw new TemplateError(`${field}: the value of {{ ${s.tag.split("|")[0]} }} would be part of a link or an address. A value never goes into a link: put links in the template text, with a space between them and any placeholder.`);
+      throw new LinkError(`${field}: the value of {{ ${s.tag.split("|")[0]} }} would be part of a link or an address. A value never goes into a link: put links in the template text, with a space between them and any placeholder.`, s.tag);
     }
   }
   return out;
@@ -144,20 +169,35 @@ function renderField(parts: Part[], field: string, resolve: (p: Extract<Part, { 
 
 // The kernel's answer to each placeholder, from the contact, the business
 // settings and the plugin's values.
-function contextResolver(ctx: RenderContext) {
+// Issue #190: a value that fails the rules is replaced by the placeholder's
+// default; only a placeholder with no default refuses the message. `bad`
+// holds the plugin's values that failed (renderTemplate), by key.
+function contextResolver(ctx: RenderContext, bad: ReadonlyMap<string, string>) {
   return (p: Extract<Part, { kind: "tag" }>): Resolved => {
     const or = (value: string | null | undefined, source: VarSource, missing: string): Resolved => {
       if (value !== null && value !== undefined && value !== "") return { value, source };
       if (p.fallback !== null) return { value: p.fallback, source: "default" };
       throw new TemplateError(`${missing} Give a default, for example {{ ${p.name} | there }}.`);
     };
-    if (p.name.startsWith("contact.fields.")) throw new TemplateError(`{{ ${p.name} }}: custom contact fields are not available in this kernel yet.`);
+    if (p.name.startsWith("contact.fields.")) {
+      const key = p.name.slice("contact.fields.".length);
+      if (!ctx.fields || !Object.prototype.hasOwnProperty.call(ctx.fields, key)) throw new TemplateError(`{{ ${p.name} }}: ${key} is not one of this plugin's contact fields (manifest contactFields).`);
+      const value = ctx.fields[key];
+      if (value) {
+        const bad = valueProblem(value, `The contact field ${key}, used by {{ ${p.name} }},`);
+        if (bad) throw new TemplateError(bad);
+      }
+      return or(value, "contact", `The contact has no value for ${key}, used by {{ ${p.name} }}.`);
+    }
     if (p.name === "contact.name" || p.name === "contact.firstName") {
       const full = ctx.contact.name?.trim() ?? "";
       const value = p.name === "contact.name" ? full : (full.split(/\s+/)[0] ?? "");
       if (value !== "") {
-        const bad = valueProblem(value, `The contact's name, used by {{ ${p.name} }},`);
-        if (bad) throw new TemplateError(bad);
+        const problem = valueProblem(value, `The contact's name, used by {{ ${p.name} }},`);
+        if (problem) {
+          if (p.fallback !== null) return { value: p.fallback, source: "default" };
+          throw new TemplateError(problem);
+        }
       }
       return or(value, "contact", `The contact has no name, used by {{ ${p.name} }}.`);
     }
@@ -167,6 +207,11 @@ function contextResolver(ctx: RenderContext) {
     }
     const key = p.name.slice("values.".length);
     if (!Object.prototype.hasOwnProperty.call(ctx.values, key)) throw new TemplateError(`{{ ${p.name} }}: no value named ${key} was given in values.`);
+    const problem = bad.get(key);
+    if (problem !== undefined) {
+      if (p.fallback !== null) return { value: p.fallback, source: "default" };
+      throw new TemplateError(problem);
+    }
     return or(ctx.values[key], "plugin", `{{ ${p.name} }}: the value ${key} is empty.`);
   };
 }
@@ -174,10 +219,23 @@ function contextResolver(ctx: RenderContext) {
 export type Rendered = { subject?: string; body: string; vars: TemplateVar[] };
 
 function renderWith(template: MessageTemplate, resolve: (p: Extract<Part, { kind: "tag" }>) => Resolved): Rendered {
-  const vars = new Map<string, TemplateVar>();
-  const subject = template.subject === undefined ? undefined : renderField(parseTemplate(template.subject, "subject"), "subject", resolve, vars);
-  const body = renderField(parseTemplate(template.body, "body"), "body", resolve, vars);
-  return { ...(subject !== undefined ? { subject } : {}), body, vars: [...vars.values()] };
+  // A placeholder whose value would form a link, and that has a default, uses
+  // the default in the subject and the body alike (one value per placeholder,
+  // as the card re-renders it); with no default the refusal stands.
+  const useDefault = new Set<string>();
+  const pick = (p: Extract<Part, { kind: "tag" }>): Resolved => (useDefault.has(p.tag) ? { value: p.fallback!, source: "default" } : resolve(p));
+  for (;;) {
+    const vars = new Map<string, TemplateVar>();
+    try {
+      const subject = template.subject === undefined ? undefined : renderField(parseTemplate(template.subject, "subject"), "subject", pick, vars);
+      const body = renderField(parseTemplate(template.body, "body"), "body", pick, vars);
+      return { ...(subject !== undefined ? { subject } : {}), body, vars: [...vars.values()] };
+    } catch (err) {
+      const tag = err instanceof LinkError ? err.tag : null;
+      if (tag === null || useDefault.has(tag) || !tag.includes("|")) throw err;
+      useDefault.add(tag);
+    }
+  }
 }
 
 // Checks the plugin's values, then renders. Throws TemplateError with a
@@ -185,16 +243,21 @@ function renderWith(template: MessageTemplate, resolve: (p: Extract<Part, { kind
 // itself are the caller's (notify.ts) checks.
 export function renderTemplate(template: MessageTemplate, ctx: RenderContext): Rendered {
   const keys = Object.keys(ctx.values);
+  const bad = new Map<string, string>();
   if (keys.length > MAX_TEMPLATE_VALUES) throw new TemplateError(`values has more than ${MAX_TEMPLATE_VALUES} entries.`);
   for (const k of keys) {
     if (!VALUE_KEY.test(k)) throw new TemplateError(`values: "${k.slice(0, 60)}" is not a value name (a letter, then letters, digits or _; at most 40).`);
     const v = ctx.values[k];
     if (typeof v !== "string") throw new TemplateError(`values.${k} must be a string.`);
-    const bad = valueProblem(v, `values.${k}`);
-    if (bad) throw new TemplateError(bad);
+    const problem = valueProblem(v, `values.${k}`);
+    if (problem) bad.set(k, problem);
   }
   if (template.subject !== undefined && /[\r\n]/.test(template.subject)) throw new TemplateError("subject: a subject is one line.");
-  const r = renderWith(template, contextResolver(ctx));
+  const r = renderWith(template, contextResolver(ctx, bad));
+  // A bad value no placeholder asked for is still refused, as before: a
+  // default replaces a bad value only where one is used.
+  const asked = new Set(r.vars.map((v) => v.name));
+  for (const [k, problem] of bad) if (!asked.has(`values.${k}`)) throw new TemplateError(problem);
   // The rendered text has a message's limits too.
   if (r.body === "" || r.body.length > 10_000) throw new TemplateError("the rendered body must be 1 to 10000 characters.");
   if (r.subject !== undefined && r.subject.length > 200) throw new TemplateError("the rendered subject is longer than 200 characters.");

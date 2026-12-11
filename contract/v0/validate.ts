@@ -118,7 +118,42 @@ export type Manifest = {
   // Contract 0.4 (issue #167): automations an Owner or a Marketer approves
   // as a whole (trigger, workflow steps, exact texts).
   automations?: Automation[];
+  // Contract 0.4 (issue #168): details the plugin keeps on contacts.
+  contactFields?: ContactFieldDecl[];
 };
+
+// Contract 0.4 (issue #168): a contact field a plugin declares. The kernel
+// stores its values under "<plugin>.<name>".
+export type ContactFieldType = "text" | "number" | "boolean" | "date" | "choice";
+export type ContactFieldDecl = { name: string; title: string; description?: string; type: ContactFieldType; options?: string[] };
+export type ContactFieldValue = string | number | boolean;
+export const CONTACT_FIELD_TEXT_MAX = 500;
+
+// Why `value` cannot be stored in `field`, or null. Shared by the kernel's CRM
+// stub, the preview stub and the upgrade cleanup, so a value that passes once
+// passes everywhere.
+const isCalendarDay = (v: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === v;
+};
+
+export function contactFieldProblem(field: ContactFieldDecl, value: unknown): string | null {
+  switch (field.type) {
+    case "text":
+      return typeof value === "string" && value.length >= 1 && value.length <= CONTACT_FIELD_TEXT_MAX ? null : `${field.name} is a text field: 1 to ${CONTACT_FIELD_TEXT_MAX} characters`;
+    case "number":
+      return typeof value === "number" && Number.isFinite(value) ? null : `${field.name} is a number field: a finite number`;
+    case "boolean":
+      return typeof value === "boolean" ? null : `${field.name} is a boolean field: true or false`;
+    case "date":
+      return typeof value === "string" && isCalendarDay(value) ? null : `${field.name} is a date field: a calendar day as YYYY-MM-DD`;
+    case "choice":
+      return typeof value === "string" && (field.options ?? []).includes(value) ? null : `${field.name} is a choice field: one of ${(field.options ?? []).map((o) => JSON.stringify(o)).join(", ")}`;
+    default:
+      return `${(field as { name: string }).name} has an unknown type`;
+  }
+}
 
 export type MessageClass = { name: string; title: string; description: string };
 
@@ -382,6 +417,18 @@ function checkManifest(m: Manifest, add: Add): void {
     unique(m.transactionalMessages, "/transactionalMessages", "name");
   }
 
+  // Contract 0.4 (issue #168): contact fields and their scope come together.
+  if (m.contactFields) {
+    needScope("crm.fields.write", "/contactFields", "contactFields");
+    unique(m.contactFields, "/contactFields", "name");
+    m.contactFields.forEach((f, i) => {
+      if (f.type === "choice" && !f.options) add("manifest.contact-field", F, `/contactFields/${i}`, `field ${f.name} is a choice field and needs options`);
+      if (f.type !== "choice" && f.options) add("manifest.contact-field", F, `/contactFields/${i}/options`, "options are only for choice fields");
+    });
+  } else if (scopes.has("crm.fields.write")) {
+    add("manifest.contact-field", F, "/scopes", "crm.fields.write is declared but the manifest lists no contactFields");
+  }
+
   // A bundle that uses a 0.2 feature says 0.2, so a 0.1 kernel refuses it by
   // version rather than with a schema error.
   if (minorOf(m.contractVersion) < 2) {
@@ -431,6 +478,14 @@ function checkManifest(m: Manifest, add: Add): void {
       add("manifest.contract-feature", F, `/events/emits/${i}/readScopes`, 'readScopes is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
   });
 
+  // The same for 0.4 (the marketing suite).
+  if (minorOf(m.contractVersion) < 4) {
+    const why = (what: string) => `${what} is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json`;
+    if (m.contactFields) add("manifest.contract-feature", F, "/contactFields", why("contactFields"));
+    m.scopes.forEach((s, i) => {
+      if (SCOPES_SINCE_0_4.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
+    });
+  }
   // Contract 0.4: automations (issue #167).
   if (m.automations) {
     if (minorOf(m.contractVersion) < 4) add("manifest.contract-feature", F, "/automations", 'automations is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json');
@@ -518,6 +573,7 @@ export const roleMayRun = (action: { roles?: readonly string[] }, role: string):
 const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const SCOPES_SINCE_0_3 = ["crm.consent.write"];
 const EVENTS_SINCE_0_3 = ["crm.contact.deleted"];
+const SCOPES_SINCE_0_4: string[] = ["crm.fields.write"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
 // The field type each contact field must use (manager decision on PR #88).
 const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };
@@ -893,6 +949,14 @@ export type UpgradeReport = BundleReport & {
   // on the update card; no consent of its own (an automation is approved
   // when it is turned on, not at install).
   changedAutomations: string[];
+  // Contract 0.4 (issue #168): names of contact fields that are new or whose
+  // declaration changed in any way (title, description, type, options). Each
+  // needs consent again. Stored values that do not fit the new type or
+  // options are kept but not read (a rollback brings them back).
+  changedFields: string[];
+  // Names of installed contact fields the new version no longer declares.
+  // Their values are kept but not read; no consent is needed.
+  removedFields: string[];
   needsConsent: boolean;
 };
 
@@ -954,6 +1018,9 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
       return old ? wider(roles, old) : removedLimits.some((limit) => wider(roles, limit));
     })
     .map((a) => a.name);
+  const oldFields = new Map((before?.contactFields ?? []).map((f) => [f.name, canonicalJson(f)]));
+  const changedFields = (after?.contactFields ?? []).filter((f) => oldFields.get(f.name) !== canonicalJson(f)).map((f) => f.name);
+  const removedFields = [...oldFields.keys()].filter((n) => !(after?.contactFields ?? []).some((f) => f.name === n));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
     ok: errors.length === 0,
@@ -978,7 +1045,9 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
           const now = after ? automationDefinition(after, n) : null;
           return !now || canonicalJson(old) !== canonicalJson(now);
         }),
-    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length > 0,
+    changedFields,
+    removedFields,
+    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0,
   };
 }
 

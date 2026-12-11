@@ -47,6 +47,7 @@
           "crm.timeline.read",
           "crm.timeline.write",
           "crm.consent.write",
+          "crm.fields.write",
           "crm.deals.read",
           "crm.deals.write",
           "events.emit",
@@ -288,6 +289,34 @@
                 "messageClass": { "description": "One of transactionalMessages. Omitted: a marketing message, which needs the contact's consent.", "$ref": "#/$defs/identifier" }
               }
             }
+          }
+        }
+      }
+    },
+    "contactFields": {
+      "description": "Contract 0.4. Details this plugin keeps on contacts, such as a favourite nail shade or a membership level. The kernel stores the values with the contact under \"<name>.<field>\", shows them on the contact under this plugin's name, and lets segments and templates use them. The plugin reads and writes only its own fields (CRM.getContactFields, CRM.setContactFields). The Owner sees each field at install; a new or changed field needs consent again. Needs the scope crm.fields.write.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["name", "title", "type"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "title": { "description": "The label on the contact and the consent screen, for example \"Nail shade\".", "type": "string", "minLength": 1, "maxLength": 80 },
+          "description": { "description": "What the value means and where it comes from.", "type": "string", "minLength": 1, "maxLength": 300 },
+          "type": {
+            "description": "text: 1 to 500 characters. number: a finite number. boolean: true or false. date: a calendar day, YYYY-MM-DD. choice: one of options.",
+            "enum": ["text", "number", "boolean", "date", "choice"]
+          },
+          "options": {
+            "description": "The values of a choice field, and only of one.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1, "maxLength": 80 }
           }
         }
       }

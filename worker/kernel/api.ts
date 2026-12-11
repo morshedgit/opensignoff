@@ -17,6 +17,7 @@ import { Hono, type Context } from "hono";
 import { credentialPlaceholder, credentialWire, type Bundle } from "../../contract/v0/validate.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import * as crm from "./crm.ts";
+import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import {
   acceptInvite,
@@ -54,6 +55,7 @@ import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 import { changeAutomationState, listAutomations, requestAutomation } from "./automations.ts";
+import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
 type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
@@ -366,7 +368,10 @@ route("GET", "/contacts", ANY_ROLE, async (c) => {
   const limitText = c.req.query("limit");
   const limit = limitText === undefined ? undefined : Number(limitText);
   try {
-    return c.json({ contacts: await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) }) });
+    const contacts = await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) });
+    // Plugin-declared details (issue #168), wrapped as plugin text.
+    const fields = await contactFieldsViews(c.env, contacts.map((x) => x.id));
+    return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView) })) });
   } catch (err) {
     if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
     throw err;
@@ -378,7 +383,8 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   const contact = await crm.getContact(c.env, id);
   if (!contact) return apiError(404, "contact.unknown", "No such contact.");
   const [history, deals] = await Promise.all([crm.getHistory(c.env, id, { limit: 100 }), crm.findDeals(c.env, { contactId: id, limit: 100 })]);
-  return c.json({ contact, history, deals });
+  const fields = (await contactFieldsView(c.env, id)).map(wrapFieldView);
+  return c.json({ contact: { ...contact, fields }, history, deals });
 });
 
 // ---------------------------------------------------------------------------
@@ -520,7 +526,7 @@ route("POST", "/pages/unpublish", OWNER_MARKETER, async (c) => {
 // The business name and address shown under every consent form. Owners edit
 // them; a page with a consent form cannot be published until they exist.
 // ---------------------------------------------------------------------------
-// Automations (issue #167, docs/kernel.md section 22): an Owner or a
+// Automations (issue #167, docs/kernel.md section 23): an Owner or a
 // Marketer asks to turn one on (a kernel.automation ticket that another of
 // them, or an Owner, approves), and pauses, resumes or stops it.
 // ---------------------------------------------------------------------------
@@ -659,6 +665,30 @@ route("POST", "/contacts/:id/delete", OWNER, async (c) => {
 });
 
 route("GET", "/contact-deletions", OWNER, async (c) => c.json({ deletions: await listDeletions(c.env) }));
+
+// The do-not-contact list (issue #189): Owner only, no MCP tool. The list
+// holds fingerprints, so the Owner types an address; the answers never list
+// addresses. A removal gives no consent and is recorded (who, when).
+const addressOf = (body: unknown) => (typeof body === "object" && body !== null ? (body as { address?: unknown }).address : undefined);
+route("POST", "/do-not-contact/check", OWNER, async (c) => {
+  try {
+    return c.json({ entries: await checkAddress(c.env, addressOf(c.get("body"))) });
+  } catch (err) {
+    if (err instanceof DncInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+route("POST", "/do-not-contact/remove", OWNER, async (c) => {
+  try {
+    const removed = await removeAddress(c.env, addressOf(c.get("body")), { userId: c.get("user").id });
+    if (removed.length === 0) return apiError(404, "do-not-contact.unknown", "That address is not on the do-not-contact list.");
+    return c.json({ removed });
+  } catch (err) {
+    if (err instanceof DncInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+route("GET", "/do-not-contact/removals", OWNER, async (c) => c.json({ removals: await listRemovals(c.env) }));
 // Issue #162: the suppression list (Owner only: it holds addresses) and the
 // secret that signs provider events.
 route("GET", "/suppressions", OWNER, async (c) => {

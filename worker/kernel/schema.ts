@@ -554,6 +554,42 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #168 (contract 0.4, contact-fields.ts, docs/kernel.md section 22).
+    // - contact_field_values: the values of the contact fields plugins
+    //   declare (manifest contactFields), one row per contact, plugin and
+    //   field, kept by the kernel so segments and templates can use them.
+    //   text, choice and date (YYYY-MM-DD) values are in text_value; number
+    //   and boolean (0 or 1) in num_value. `type` is the declared type when
+    //   the value was written: a value whose type no longer matches the
+    //   installed declaration is never read; it is kept (a rollback may
+    //   bring it back) and deleted only with the plugin's data or the contact.
+    // - contact_tags: one row per contact and tag, a copy of contacts.tags
+    //   kept in step by crm.ts, so a segment can find contacts by tag through
+    //   an index instead of reading every contact's JSON.
+    name: "0021_contact_fields",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS contact_field_values (
+        contact_id TEXT NOT NULL REFERENCES contacts (id),
+        plugin TEXT NOT NULL,
+        field TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('text', 'number', 'boolean', 'date', 'choice')),
+        text_value TEXT,
+        num_value REAL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (contact_id, plugin, field)
+      )`,
+      `CREATE INDEX IF NOT EXISTS contact_field_values_text ON contact_field_values (plugin, field, text_value)`,
+      `CREATE INDEX IF NOT EXISTS contact_field_values_num ON contact_field_values (plugin, field, num_value)`,
+      `CREATE TABLE IF NOT EXISTS contact_tags (
+        contact_id TEXT NOT NULL REFERENCES contacts (id),
+        tag TEXT NOT NULL,
+        PRIMARY KEY (contact_id, tag)
+      )`,
+      `CREATE INDEX IF NOT EXISTS contact_tags_tag ON contact_tags (tag, contact_id)`,
+      `INSERT OR IGNORE INTO contact_tags (contact_id, tag) SELECT c.id, j.value FROM contacts c, json_each(c.tags) j WHERE j.type = 'text'`,
+    ],
+  },
+  {
     // Issue #167 (automations.ts): automations turned on by an approval.
     // - automations: one row per approval that turned one on, keyed by that
     //   ticket's id, with the definition it covers (canonical JSON, compared
@@ -596,6 +632,23 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         UNIQUE (automation_id, run_id, step, message, contact_id)
       )`,
       `CREATE INDEX IF NOT EXISTS automation_sends_day ON automation_sends (automation_id, day, counted)`,
+    ],
+  },
+  {
+    // Issue #189 (do-not-contact.ts): an Owner may remove an address from the
+    // do-not-contact list. The entry leaves do_not_contact; this table keeps
+    // the record: who, when and the fingerprint, never the address.
+    name: "0024_do_not_contact_removals",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS do_not_contact_removals (
+        id TEXT PRIMARY KEY,
+        fingerprint TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+        listed_at TEXT NOT NULL,
+        removed_by TEXT NOT NULL,
+        removed_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS do_not_contact_removals_at ON do_not_contact_removals (removed_at)`,
     ],
   },
 ];
