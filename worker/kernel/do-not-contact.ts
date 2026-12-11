@@ -36,14 +36,15 @@ import { addressFingerprint, normalizeAddress } from "./suppression.ts";
 // is still found in its full form, and the other way round. Empty when it does
 // not normalize.
 export async function fingerprints(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string): Promise<string[]> {
-  let forms: string[];
-  if (channel === "email") forms = [normalizeAddress("email", value)].filter((a): a is string => a !== null);
-  else {
-    const cc = await defaultCountryCode(env);
-    // Also the number as if its country code was typed twice (phone.ts e164Candidates).
-    forms = [...new Set([...phoneForms(value, cc), ...e164Candidates(value, cc).flatMap((c) => phoneForms(c, cc))])];
-  }
-  return Promise.all(forms.map((a) => addressFingerprint(env, channel, a)));
+  return Promise.all((await addressForms(env, channel, value)).map((a) => addressFingerprint(env, channel, a)));
+}
+
+// The normalized forms behind those fingerprints.
+async function addressForms(env: Pick<KernelEnv, "DB">, channel: Channel, value: string): Promise<string[]> {
+  if (channel === "email") return [normalizeAddress("email", value)].filter((a): a is string => a !== null);
+  const cc = await defaultCountryCode(env);
+  // Also the number as if its country code was typed twice (phone.ts e164Candidates).
+  return [...new Set([...phoneForms(value, cc), ...e164Candidates(value, cc).flatMap((c) => phoneForms(c, cc))])];
 }
 
 // The statements that list an address, for the deletion's D1 batch.
@@ -123,7 +124,27 @@ export async function removeAddress(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, ad
         db.prepare("INSERT INTO do_not_contact_removals (id, fingerprint, channel, listed_at, removed_by, removed_at) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), fp, channel, row.added_at, by.userId, now),
       );
     }
-    if (first !== null) removed.push({ channel, listed: false, addedAt: first });
+    if (first !== null) {
+      removed.push({ channel, listed: false, addedAt: first });
+      // Removing the entry grants no consent to anyone: every contact now
+      // holding the address gets a withdrawal (source core, at this time) for
+      // each purpose it has records for, so old express consent that the list
+      // was masking cannot count again. Only a fresh opt-in does.
+      const forms = await addressForms(env, channel, value);
+      const column = channel === "email" ? "email" : "phone";
+      const contacts = (await db.prepare(`SELECT id FROM contacts WHERE ${column} IN (${forms.map(() => "?").join(", ")})`).bind(...forms).all<{ id: string }>()).results;
+      for (const c of contacts) {
+        const purposes = new Set(["marketing"]);
+        for (const r of (await db.prepare("SELECT DISTINCT purpose FROM contact_consents WHERE contact_id = ? AND channel = ?").bind(c.id, channel).all<{ purpose: string }>()).results) purposes.add(r.purpose);
+        for (const purpose of purposes) {
+          statements.push(
+            db
+              .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, ?, ?, 'withdrawn', 'active', 'removed from the do-not-contact list', 'core', ?, ?, ?)")
+              .bind(crypto.randomUUID(), c.id, purpose, channel, by.userId, now, now),
+          );
+        }
+      }
+    }
   }
   if (statements.length > 0) await db.batch(statements);
   return removed;

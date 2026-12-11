@@ -211,3 +211,32 @@ test("a template message: the rendered body, then the kernel's footer, which the
   assert.match(m.text, /shade <b>Coral<\/b>\./);
   assert.match(m.text, /To stop, reply to this email and ask to unsubscribe\.\n$/);
 });
+
+// Issue #190: a ticket stored before the footer was kept on it has no
+// `footer` and still sends; one with a footer sends only while the business
+// is the one the approver saw.
+test("deliverContactMessage: a ticket without a footer still sends; a changed business refuses", async () => {
+  const { deliverContactMessage } = await import("../worker/kernel/notify.ts");
+  const { upsertContact } = await import("../worker/kernel/crm.ts");
+  const env = await setup();
+  const b = fakeBinding();
+  env.EMAIL = b;
+  env.VAULT_KEY = TEST_SECRETS.VAULT_KEY;
+  const { contact } = await upsertContact(env, "core", { email: "jane@example.com", name: "Jane" });
+  const message = { contactId: contact.id, channel: "email" as const, subject: "Receipt", body: "Thanks.", messageClass: "receipt" };
+  const manifest = { transactionalMessages: [{ name: "receipt", title: "Receipt", description: "x" }] } as any;
+  const recipient = { contactId: contact.id, name: "Jane", email: "jane@example.com", phone: null };
+  const stored = { message, recipient, purpose: { kind: "transactional" as const, class: "receipt", title: "Receipt", description: "x" } };
+  const r = await deliverContactMessage(env, "p", "a1", stored as any, manifest);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(b.sent.length, 1);
+  // The same ticket with the business it was approved under: sends.
+  const same = { ...stored, footer: { business: { name: "Nail Studio", address: "1 Main St, Example City" }, text: "x", fallbackSubject: null } };
+  assert.equal((await deliverContactMessage(env, "p", "a2", same as any, manifest)).ok, true);
+  // Another name: refused, nothing more reaches the binding.
+  const renamed = { ...stored, footer: { ...same.footer, business: { name: "Old Name", address: "1 Main St, Example City" } } };
+  const refused = await deliverContactMessage(env, "p", "a3", renamed as any, manifest);
+  assert.equal(refused.ok, false);
+  assert.match((refused as any).reason, /changed after this email was approved/);
+  assert.equal(b.sent.length, 2);
+});
