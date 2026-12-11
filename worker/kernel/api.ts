@@ -46,6 +46,7 @@ import { listNotifications, markRead } from "./notify.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings } from "./consent.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
+import { PhoneSettingsError, phoneSettings, setPhoneSettings } from "./phone.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
@@ -552,6 +553,20 @@ route("POST", "/settings/consent", OWNER, async (c) => {
     return c.json({ settings: await setConsentSettings(c.env, c.get("body"), c.get("user").id) });
   } catch (err) {
     if (err instanceof ConsentInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+// The default country calling code (issue #183): the country a phone number
+// written without + or 00 belongs to. Anyone may read it; an Owner sets it.
+// Without one, such a number is not an SMS address (docs/kernel.md section 17).
+route("GET", "/settings/phone", ANY_ROLE, async (c) => c.json({ settings: await phoneSettings(c.env) }));
+
+route("POST", "/settings/phone", OWNER, async (c) => {
+  try {
+    return c.json({ settings: await setPhoneSettings(c.env, c.get("body"), c.get("user").id) });
+  } catch (err) {
+    if (err instanceof PhoneSettingsError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
 });

@@ -112,7 +112,7 @@ describe("waiting send requests per plugin", () => {
     const scopes = ["notify.contact", "http.write", "crm.contacts.write"];
     await install(bundle({ name: p, contractVersion: "0.3", scopes, http: { allowedHosts: ["api.partner.test"] } }));
     await install(bundle({ name: other, contractVersion: "0.3", scopes, http: { allowedHosts: ["api.partner.test"] } }));
-    contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "5550164001", name: "Cap Client" }])).contact.id;
+    contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550164001", name: "Cap Client" }])).contact.id;
     assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
     await setLimits({ pendingPerPlugin: 2 });
   });
@@ -157,7 +157,7 @@ describe("messages per day", () => {
   let contactId: string;
   before(async () => {
     await install(bundle({ name: p, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write", "crm.timeline.read"] }));
-    contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "5550164002", name: "Day Client" }])).contact.id;
+    contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550164002", name: "Day Client" }])).contact.id;
     assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
     await setLimits({ pendingPerPlugin: 50 });
   });
@@ -244,7 +244,7 @@ describe("messages per day", () => {
   });
 
   test("at most once: a send whose run stopped is ended, never sent again; one past its life is ended by its Workflow, never sent", async () => {
-    const id = (await stubOk(p, "CRM", "upsertContact", [{ phone: "5550164003", name: "Once Client" }])).contact.id as string;
+    const id = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550164003", name: "Once Client" }])).contact.id as string;
     assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
     const send = async (body: string) => (await stubOk(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body }])).approvalId as string;
     const already = (await A.get("/settings/sending", owner)).body.sentToday as number;

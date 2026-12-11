@@ -539,6 +539,20 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #183: phone numbers in full international form. One row: the
+    // Owner's default country calling code ("1", "44"), NULL when none is set.
+    // Stored rows are not rewritten (phone.ts).
+    name: "0020_phone_settings",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS phone_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        default_country_code TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.
