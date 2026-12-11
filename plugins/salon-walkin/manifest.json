@@ -1,12 +1,19 @@
 {
   "$schema": "../../contract/v0/manifest.schema.json",
-  "contractVersion": "0.1",
+  "contractVersion": "0.3",
   "name": "salon-walkin",
   "displayName": "Salon walk-ins",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Check in walk-in clients, keep their nail shade, and follow up with aftercare and a refill reminder.",
   "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
-  "scopes": ["crm.contacts.write", "crm.timeline.write", "events.emit", "workflows.run", "notify.contact"],
+  "scopes": ["crm.contacts.write", "crm.timeline.write", "events.emit", "workflows.run", "notify.contact", "crm.consent.write"],
+  "transactionalMessages": [
+    {
+      "name": "aftercare",
+      "title": "Aftercare instructions",
+      "description": "How to look after the nails just done, sent the day after a visit. No offers."
+    }
+  ],
   "events": {
     "emits": [{ "type": "salon-walkin.checked_in", "description": "A walk-in client was checked in." }]
   },

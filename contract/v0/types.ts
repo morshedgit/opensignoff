@@ -205,6 +205,24 @@ export interface CrmDealsWrite {
   upsertDeal(input: DealInput): Promise<Deal>;
 }
 
+// Contract 0.3 (issue #157): implied consent. A contact who bought from the
+// business ("purchase") or asked it something ("enquiry") may get marketing
+// messages on a channel for a limited time. The kernel sets the expiry from
+// the Owner's settings (defaults: about 2 years after a purchase, 6 months
+// after an enquiry) and records this plugin as the source. Express consent
+// and withdrawal are kernel-only: a plugin cannot write them, and implied
+// consent never outweighs a withdrawal.
+export interface ImpliedConsentInput {
+  readonly contactId: string;
+  readonly channel: "email" | "sms";
+  readonly reason: "purchase" | "enquiry";
+  // When the purchase or enquiry happened. Omitted: now. Not in the future.
+  readonly at?: Timestamp;
+}
+export interface CrmConsentWrite {
+  recordImpliedConsent(input: ImpliedConsentInput): Promise<{ readonly consentId: string; readonly expiresAt: Timestamp }>;
+}
+
 // ---------------------------------------------------------------------------
 // core.events
 // ---------------------------------------------------------------------------
@@ -270,6 +288,12 @@ export interface ContactMessage {
   readonly channel: "email" | "sms";
   readonly subject?: string;
   readonly body: string;
+  // Contract 0.3 (issue #161): the name of one of the manifest's
+  // transactionalMessages, which the Owner approved at install. Omitted: the
+  // message is marketing, and the kernel refuses it unless the contact has
+  // consent for its channel, when it is queued and again when it is sent.
+  // A name the installed manifest does not declare is refused.
+  readonly messageClass?: string;
 }
 
 export interface NotifyTeam {
@@ -404,7 +428,9 @@ export interface PublicForm {
   readonly submitLabel: string;
   readonly fields: readonly PublicFormField[];
   readonly tags?: readonly string[];
-  readonly consent?: { readonly purpose: "marketing"; readonly text: string };
+  // The consent covers email. doubleOptIn (default true) and confirmText are
+  // contract 0.3: the consent stays pending until the person confirms it.
+  readonly consent?: { readonly purpose: "marketing"; readonly text: string; readonly doubleOptIn?: boolean; readonly confirmText?: string };
   readonly event?: string;
   readonly thanksPath?: string;
 }
@@ -418,6 +444,7 @@ export interface ScopeBindings {
   "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };
   "crm.timeline.read": { CRM: CrmTimelineRead };
   "crm.timeline.write": { CRM: CrmTimelineWrite };
+  "crm.consent.write": { CRM: CrmConsentWrite };
   "crm.deals.read": { CRM: CrmDealsRead };
   "crm.deals.write": { CRM: CrmDealsRead & CrmDealsWrite };
   "events.emit": { EVENTS: EventsEmit };

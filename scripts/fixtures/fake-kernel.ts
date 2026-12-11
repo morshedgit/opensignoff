@@ -78,6 +78,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const approvals: ApprovalRecord[] = [];
   const contacts = new Map<string, { id: string; name: string | null; email: string | null; phone: string | null; tags: string[]; createdAt: string; updatedAt: string }>();
   const history: unknown[] = [];
+  const consents: { consentId: string; contactId: string; channel: string; reason: string; givenAt: string; expiresAt: string }[] = [];
   const sent: FakeKernel["sent"] = [];
   const workflows: FakeKernel["workflows"] = [];
   const events: FakeKernel["events"] = [];
@@ -120,6 +121,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
           history.push(e);
           return e;
         },
+        // Contract 0.3: remembered so a marketing message can show it.
+        async recordImpliedConsent(input: { contactId: string; channel: "sms" | "email"; reason: string; at?: string }) {
+          const at = input.at ?? iso();
+          const r = { consentId: id("cns"), contactId: input.contactId, channel: input.channel, reason: input.reason, givenAt: at, expiresAt: new Date(Date.parse(at) + 730 * 86400_000).toISOString() };
+          consents.push(r);
+          return { consentId: r.consentId, expiresAt: r.expiresAt };
+        },
       },
       EVENTS: {
         async emit(type: string, payload: unknown) {
@@ -139,12 +147,20 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       },
       NOTIFY: {
         async team() {},
-        async contact(message: { contactId: string; channel: "sms" | "email"; subject?: string; body: string }) {
+        // As the kernel: marketing unless a declared class is named, and a
+        // marketing message only with consent for its channel.
+        async contact(message: { contactId: string; channel: "sms" | "email"; subject?: string; body: string; messageClass?: string }) {
           const c = contacts.get(message.contactId);
+          const cls = message.messageClass === undefined ? null : ((manifest as { transactionalMessages?: { name: string; title: string; description: string }[] }).transactionalMessages ?? []).find((x) => x.name === message.messageClass);
+          if (message.messageClass !== undefined && !cls) throw new Error(`messageClass ${message.messageClass} is not declared`);
+          const consent = cls ? null : consents.filter((x) => x.contactId === message.contactId && x.channel === message.channel).at(-1);
+          if (consent === undefined) throw new Error("This contact has not consented to marketing messages on this channel.");
           const approvalId = queueApproval(manifest, "notify.contact", {
             kind: "contact_message",
             message,
             recipient: { contactId: message.contactId, name: c?.name ?? null, email: c?.email ?? null, phone: c?.phone ?? null },
+            purpose: cls ? { kind: "transactional", class: cls.name, title: cls.title, description: cls.description } : { kind: "marketing" },
+            consent: consent ? { valid: true, basis: "implied", consentId: consent.consentId, givenAt: consent.givenAt, source: manifest.name, how: consent.reason, expiresAt: consent.expiresAt } : null,
           });
           return { status: "pending_approval", approvalId };
         },
@@ -488,11 +504,11 @@ function seedApprovals(k: { plugins: Map<string, Installed>; queueApproval: (m: 
   });
 }
 
-// A made-up version 1.2.0 of the example: one more scope, a new migration and
+// A made-up version 1.3.0 of the example: one more scope, a new migration and
 // a changed message, so the update view has real differences to show.
 export function exampleUpgrade(installed: Bundle): Bundle {
   const manifest = JSON.parse(installed["manifest.json"]);
-  manifest.version = "1.2.0";
+  manifest.version = "1.3.0";
   manifest.scopes = [...manifest.scopes, "crm.timeline.read"];
   return {
     ...installed,

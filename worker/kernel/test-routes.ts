@@ -18,6 +18,7 @@ import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
 import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
+import { recordByUser } from "./consent.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -263,6 +264,12 @@ app.post("/forms/counters/set", async (c) => {
   return c.json({ ok: true });
 });
 app.post("/forms/purge", async (c) => c.json({ deleted: await purgeFormCounters(c.env, (await c.req.json<{ now: number }>()).now) }));
+// Issue #157: express consent or a withdrawal, as a workspace user records
+// it, for tests that send a marketing message without a session.
+app.post("/consent", async (c) => {
+  const { contactId, channel, basis } = await c.req.json<{ contactId: string; channel: string; basis: string }>();
+  return c.json(await recordByUser(c.env, contactId, { channel, basis }, { id: "test-user", role: "owner" }));
+});
 app.get("/forms/consents", async (c) => {
   const db = await database(c.env);
   return c.json({ consents: (await db.prepare("SELECT * FROM consents WHERE contact_id = ? ORDER BY given_at").bind(c.req.query("contactId") ?? "").all()).results });

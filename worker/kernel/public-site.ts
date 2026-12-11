@@ -8,6 +8,7 @@
 // - GET/HEAD <page path>   the live page at exactly that path, or 404
 // - GET/HEAD /_os/a/<id>    an image a live page uses, or 404
 // - POST /_os/f/<plugin>/<formId>   a form submission (forms.ts, issue #78)
+// - GET/POST /_os/c/<token>  the double opt-in confirmation (forms.ts, issue #157)
 // - anything else           404, plain text
 //
 // Requests are classified on the raw URL path, before any database query: a
@@ -18,7 +19,7 @@
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
-import { handleFormPost, serveForms, type FormEnv } from "./forms.ts";
+import { handleConfirm, handleFormPost, serveForms, type FormEnv } from "./forms.ts";
 import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
 import { acceptedOrigin, ASSET_PATH } from "./page-sanitizer.ts";
 import { database, schemaRefusal } from "./schema.ts";
@@ -31,6 +32,8 @@ export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string
 export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "GET", path: "/_os/a/:assetId", serves: "an image used by a live page" },
   { method: "POST", path: "/_os/f/:plugin/:formId", serves: "a submission of a form placed on a live page" },
+  { method: "GET", path: "/_os/c/:token", serves: "the double opt-in confirmation page (changes nothing)" },
+  { method: "POST", path: "/_os/c/:token", serves: "a double opt-in confirmation" },
   { method: "GET", path: "/*", serves: "the live page at exactly this path" },
 ];
 
@@ -146,6 +149,19 @@ publicApp.post("/_os/f/:plugin/:formId", async (c) => {
   }
   return handleFormPost(c.req.raw, c.env as FormEnv, m[1], m[2], origin);
 });
+
+// Issue #157: double opt-in. GET shows a Confirm button and changes nothing
+// (mail scanners open links); POST confirms.
+const CONFIRM_TARGET = /^\/_os\/c\/([A-Za-z0-9._-]{1,200})$/;
+const confirm = (c: { req: { url: string; raw: Request }; env: KernelEnv }) => {
+  const m = CONFIRM_TARGET.exec(new URL(c.req.url).pathname);
+  if (!m) return notFound();
+  const origin = publicOrigin(c.env);
+  if (!origin) return notFound();
+  return handleConfirm(c.req.raw, c.env as FormEnv, m[1], origin);
+};
+publicApp.get("/_os/c/:token", (c) => confirm(c));
+publicApp.post("/_os/c/:token", (c) => confirm(c));
 
 publicApp.get("/*", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);

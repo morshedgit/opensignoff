@@ -317,6 +317,17 @@ export const MARKETER_SCOPES: readonly string[] = ["notify.contact"];
 // one-person business still works.
 export const ranOwnSend = (user: Pick<User, "id" | "role">, a: Approval): boolean => user.role !== "owner" && ranBy(user, a);
 
+// Whether this non-Owner recorded, themselves, the consent a marketing
+// message relies on (PR #175 review): they may not approve that send, so one
+// Marketer cannot both say a contact agreed and send them marketing. An Owner
+// may. They may still reject it. Kept out of mayDecide, which also decides
+// who may read the ticket.
+export const recordedOwnConsent = (user: Pick<User, "id" | "role">, a: Approval): boolean => {
+  if (user.role === "owner" || a.scope !== "notify.contact") return false;
+  const consent = (a.request as { consent?: { recordedBy?: { userId?: unknown } | null } | null } | null)?.consent;
+  return consent?.recordedBy?.userId === user.id;
+};
+
 // The plugin value of a sign-off a workspace user asked for directly (over
 // MCP, issue #7) rather than through a plugin. "core" is a reserved name
 // (contract scopes.json reservedNames), so no plugin can own these tickets.
@@ -414,7 +425,11 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
   switch (a.scope) {
     case "notify.contact": {
       const s = req as unknown as StoredContactMessage;
-      return { kind: "contact_message", message: s.message, recipient: s.recipient };
+      // Issues #157, #161: the purpose (marketing, or a transactional class
+      // the Owner approved at install) and the consent it relied on when the
+      // ticket was created; stored, so the digest covers them. A ticket from
+      // before contract 0.3 has neither and counts as marketing.
+      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null };
     }
     case "http.write":
       return { kind: "http_send", request: req };
@@ -511,8 +526,8 @@ const PERFORMERS: Record<string, Performer> = {
   // Sends through an outbound channel to the recipient stored in the ticket.
   // No real provider is connected yet (notify.ts).
   "notify.contact": async (env, a) => {
-    await stillGranted(env, a);
-    return deliverContactMessage(env, a.plugin, a.approvalId, a.request as StoredContactMessage);
+    const manifest = await stillGranted(env, a);
+    return deliverContactMessage(env, a.plugin, a.approvalId, a.request as StoredContactMessage, manifest);
   },
   // Sends exactly the stored (already normalized) request, after checking it
   // against the plugin's current manifest: scope, host and credential.

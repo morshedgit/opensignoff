@@ -61,7 +61,11 @@ describe("salon-walkin: the bundle", () => {
   });
 
   test("asks only for the scopes it uses; sending a text needs the Owner's approval", () => {
-    assert.deepEqual([...report().scopes].sort(), ["crm.contacts.write", "crm.timeline.write", "events.emit", "notify.contact", "workflows.run"]);
+    assert.deepEqual([...report().scopes].sort(), ["crm.consent.write", "crm.contacts.write", "crm.timeline.write", "events.emit", "notify.contact", "workflows.run"]);
+  });
+
+  test("declares the aftercare text transactional; the refill reminder is marketing (issue #161)", () => {
+    assert.deepEqual(report().transactionalMessages?.map((c) => c.name), ["aftercare"]);
   });
 });
 
@@ -87,9 +91,11 @@ describe("salon-walkin: installed through the loader", () => {
     assert.equal(contact.name.text, "Sample Client One");
     assert.deepEqual(contact.tags, ["walk-in"]);
     assert.deepEqual(
-      history.map((h) => [h.source, h.kind, h.summary.text]),
+      history.filter((h) => h.kind !== "consent.implied").map((h) => [h.source, h.kind, h.summary.text]),
       [["salon-walkin", "salon.visit", "Walk-in: gel, shade Coral"]],
     );
+    // The implied SMS consent the visit recorded is on the timeline too.
+    assert.equal(history.filter((h) => h.kind === "consent.implied" && h.source === "salon-walkin").length, 1);
 
     const { rows } = await t.act("listVisits", {});
     const visit = rows.find((v: any) => v.id === r.visitId);
@@ -112,7 +118,7 @@ describe("salon-walkin: installed through the loader", () => {
     assert.equal(a.contactId, b.contactId);
     assert.notEqual(a.visitId, b.visitId);
     assert.notEqual(a.workflow, b.workflow, "each visit has its own follow-up");
-    const kinds = (await t.contact(a.contactId)).history.map((h) => h.summary.text);
+    const kinds = (await t.contact(a.contactId)).history.filter((h) => h.kind === "salon.visit").map((h) => h.summary.text);
     assert.deepEqual(kinds, ["Walk-in: pedicure, shade Ruby", "Walk-in: manicure, shade Nude"]);
   });
 
@@ -137,11 +143,23 @@ describe("salon-walkin: installed through the loader", () => {
       const a = (await t.approvals()).find((x) => x.approvalId === approvalId);
       assert.equal(a.state, "pending");
       assert.equal(a.scope, "notify.contact");
-      assert.deepEqual(a.payload, {
+      const { purpose, consent, ...rest } = a.payload;
+      assert.deepEqual(rest, {
         kind: "contact_message",
-        message: { contactId: r.contactId, channel: "sms", body },
+        message: { contactId: r.contactId, channel: "sms", body, ...(action === "sendAftercare" ? { messageClass: "aftercare" } : {}) },
         recipient: { contactId: r.contactId, name: `Sample ${action}`, email: null, phone: action === "sendAftercare" ? "5550100004" : "5550100005" },
       });
+      if (action === "sendAftercare") {
+        assert.equal(purpose.kind, "transactional");
+        assert.equal(purpose.class, "aftercare");
+        assert.equal(consent, null, "a transactional message relies on no consent");
+      } else {
+        // Marketing, on the implied consent the check-in recorded.
+        assert.deepEqual(purpose, { kind: "marketing" });
+        assert.equal(consent.basis, "implied");
+        assert.equal(consent.source, "salon-walkin");
+        assert.equal(consent.how, "purchase");
+      }
       assert.equal((await t.sent()).length, sentBefore, "nothing sent while it waits");
       // Staff cannot see or decide it: contact messages are Owner only.
       assert.ok(!(await t.approvals(t.staff)).some((x) => x.approvalId === approvalId));
@@ -149,6 +167,21 @@ describe("salon-walkin: installed through the loader", () => {
       assert.equal(entry.summary.text, `${label} prepared; it waits for approval ${approvalId} before it is sent`);
     });
   }
+
+  // Issue #157: on day 18 the reminder step for a contact who unsubscribed
+  // fails with the kernel's reason; nothing is queued or noted as prepared.
+  test("negative: the refill reminder to a contact who withdrew consent is refused; no ticket, no prepared entry", async () => {
+    const r = await t.act("checkIn", { name: "Sample Withdrawn", phone: "5550100007", service: "gel", shade: "Red" });
+    assert.equal((await t.A.post(`/contacts/${r.contactId}/consent`, { channel: "sms", basis: "withdrawn" }, t.owner)).status, 200);
+    const before = (await t.approvals()).length;
+    const res = await t.tryAct("sendRefillReminder", { contactId: r.contactId });
+    assert.equal(res.status, 500, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, "action.failed");
+    assert.equal((await t.approvals()).length, before);
+    assert.ok(!(await t.contact(r.contactId)).history.some((h) => h.kind === "salon.refill_prepared"));
+    // The aftercare text is transactional and still goes to the queue.
+    assert.ok((await t.act("sendAftercare", { contactId: r.contactId })).approvalId);
+  });
 
   test("negative: input the manifest does not allow is refused before the plugin runs", async () => {
     for (const [action, input, path] of [

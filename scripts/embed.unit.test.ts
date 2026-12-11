@@ -49,6 +49,8 @@ const PATHS = [
   "/_os/a/",
   "/_os/f/salon-walkin/checkin",
   "/_os/f/",
+  "/_os/c/v1.token",
+  "/_os/c/",
   "/_os/x",
   "/_OS/app/index.html",
   "/%5Fos/app/index.html",
@@ -142,7 +144,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
     return "404";
   }
   if (reserved) {
-    if (kind === "public" && (raw.startsWith("/_os/a/") || raw.startsWith("/_os/f/"))) return "public";
+    if (kind === "public" && (raw.startsWith("/_os/a/") || raw.startsWith("/_os/f/") || raw.startsWith("/_os/c/"))) return "public";
     return "404";
   }
   return "site";

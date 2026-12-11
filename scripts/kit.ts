@@ -53,6 +53,7 @@ export type BundleOpts = {
   roles?: Record<string, string[]>;
   migrations?: string[];
   events?: unknown;
+  transactionalMessages?: { name: string; title: string; description: string }[];
 };
 
 export function bundle(o: BundleOpts): Bundle {
@@ -68,6 +69,7 @@ export function bundle(o: BundleOpts): Bundle {
   };
   if (o.http) manifest.http = o.http;
   if (o.events) manifest.events = o.events;
+  if (o.transactionalMessages) manifest.transactionalMessages = o.transactionalMessages;
   const files: Bundle = {
     "manifest.json": JSON.stringify(manifest, null, 2),
     "ui.json": JSON.stringify({ contractVersion: o.contractVersion ?? "0.1", pages: [] }),

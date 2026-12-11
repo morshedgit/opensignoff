@@ -135,6 +135,19 @@ function formsForConsent(bundle: Bundle, report: unknown) {
   return shown.length ? { forms: untrustedData(shown, "plugin") } : {};
 }
 
+// Contract 0.3 (issue #161): the transactional message classes the Owner
+// consents to, all on an install, the new or changed ones on an upgrade.
+function messageClassesForConsent(bundle: Bundle, report: unknown) {
+  let classes: unknown[] = [];
+  try {
+    const c = JSON.parse(bundle["manifest.json"] ?? "")?.transactionalMessages;
+    if (Array.isArray(c)) classes = c;
+  } catch {}
+  const changed = report && typeof report === "object" && Array.isArray((report as { changedMessageClasses?: unknown }).changedMessageClasses) ? (report as { changedMessageClasses: unknown[] }).changedMessageClasses : null;
+  const shown = changed ? classes.filter((c) => changed.includes((c as { name?: unknown })?.name)) : classes;
+  return shown.length ? { transactionalMessages: untrustedData(shown, "plugin") } : {};
+}
+
 // An approval as the AI sees it. The title, the request and the result can
 // all hold text a plugin or a person wrote.
 function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"]) {
@@ -151,6 +164,7 @@ function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"])
         // an install, the new or changed ones on an upgrade. Owner only, like
         // hosts: they come from manifest.json, which no other role can read.
         ...(viewer.role === "owner" ? formsForConsent(bundle, req.report) : {}),
+        ...(viewer.role === "owner" ? messageClassesForConsent(bundle, req.report) : {}),
       };
     } else request = untrustedData(a.request, a.plugin === CORE_REQUESTER ? "form" : "plugin");
   }
