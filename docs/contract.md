@@ -17,7 +17,7 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 
 ## 1. Versioning
 
-- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.3`. The kernel accepts `0.1`, `0.2` and `0.3` bundles; a `0.1` or `0.2` bundle validates unchanged. salon-walkin is a `0.3` bundle from issue #157 (it records implied consent and declares its aftercare text as transactional); the contract tests build its `0.1` and `0.2` forms by removing those two parts.
+- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.4`. The kernel accepts `0.1` to `0.4` bundles; an older bundle validates unchanged. salon-walkin is a `0.4` bundle from issue #167 (version 1.3.0 declares its follow-up as an automation; from issue #157 it records implied consent and declares its aftercare text as transactional); the contract tests build its older forms by removing those parts.
 - The major version is the directory: `contract/v0`, later `contract/v1`. A breaking change (a removed or renamed field, scope or method, or a stricter rule that rejects a bundle that used to pass) starts a new major directory. The kernel keeps loading the old major until every installed plugin has moved.
 - A minor version only adds things: new optional fields, new scopes, new components, new stub methods. A kernel that implements `0.N` accepts any `0.M` with `M <= N`, and rejects a newer minor with `manifest.contract-version` so that a plugin never relies on something the kernel does not have.
 - `ui.json` must name the same `contractVersion` as `manifest.json`.
@@ -44,6 +44,13 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 - `changedMessageClasses` in `validateUpgrade` (issue #161): a new or changed class needs consent (section 9).
 - A core event `crm.contact.deleted` (issue #163, needs `crm.contacts.read` like the other contact events): an Owner deleted a contact on the person's request. Payload `{ contactId, deletionId, dealIds }`. A plugin that keeps anything about contacts subscribes to it and deletes what it keeps for that contact and those deals; handling it without an error is the plugin's confirmation, and every plugin that could hold contact data and did not confirm is listed to the Owner and gets an attention line in its log (docs/kernel.md section 20). Subscribing to it needs `0.3` (`manifest.contract-feature`). The MCP `get_contract` rules say so.
 - A bundle that uses any 0.3 addition must say `0.3` (`manifest.contract-feature`, as for 0.2).
+
+**What 0.4 adds** (milestone "contract 0.4", owner decision 2026-12-11, design review Q6 and Q7). Every addition is optional:
+
+- A manifest field `automations` (issue #167, section 3): a follow-up whose messages are approved once, as a whole, instead of one ticket each.
+- A field `automation` on `ContactMessage` naming one of them, and the result type `AutomatedSend` (section 3, `automations`).
+- Validator codes `manifest.automation-workflow`, `manifest.automation-trigger` and `manifest.automation-message`, and `changedAutomations` in `validateUpgrade` (section 9).
+- A bundle that uses `automations` must say `0.4` (`manifest.contract-feature`).
 
 ## 2. The bundle
 
@@ -99,6 +106,31 @@ Full definition: `contract/v0/manifest.schema.json`. The reference example is `p
 | `transactionalMessages` | no (0.3) | Message classes the plugin may send to a contact without marketing consent: 1 to 16 of `{ name, title, description }` (`name` an identifier, `title` up to 80 characters, `description` up to 300). Needs `notify.contact`. See below. |
 
 `workflows` is new surface that neither the issue nor CLAUDE.md names. A plugin cannot define its own Cloudflare Workflow class, because Workflow bindings are fixed in the kernel's `wrangler.jsonc`. So the kernel runs one generic workflow that interprets these steps. Declaring the steps in the manifest makes them visible on the consent screen and in the approval diff. The step types are the minimum demo 1 needs (wait 24 hours, run an action, wait until day 18, run an action). Waiting for an approval is not a step: a step that calls a gated stub gets a ticket, and the kernel sends the message only after sign-off.
+
+### `automations` (contract 0.4)
+
+An automation is a declared follow-up that an Owner or a Marketer turns on with one approval (issue #167; owner 2026-12-11, Q6: "the approval should be for the automation not individual actions"). The declaration is the whole of what that approval covers:
+
+```json
+"automations": [{
+  "name": "followUp",
+  "title": "Aftercare and refill follow-up",
+  "description": "After each walk-in visit: the aftercare text the next day, and a refill reminder 18 days after the visit.",
+  "workflow": "aftercare",
+  "trigger": { "action": "checkIn" },
+  "messages": [
+    { "action": "sendAftercare", "channel": "sms", "body": "Thanks for visiting! ...", "messageClass": "aftercare" },
+    { "action": "sendRefillReminder", "channel": "sms", "body": "It has been a little over two weeks ..." }
+  ]
+}]
+```
+
+- `name` (identifier, unique), `title` (up to 80 characters), `description` (up to 300): shown on the approval card. At most 16 automations.
+- `workflow`: one of the manifest's `workflows`. `trigger`: how a run of it starts, exactly one of `{ "action": <command> }` (the run was started by that action), `{ "event": <type> }` (by the handler of that subscribed event) or `{ "cron": <name> }` (by that scheduled job).
+- `messages` (1 to 16): every message the automation may send, each with the `action` of a `call` step of that workflow that sends it, `channel` (`email` or `sms`), `subject` (email only, up to 200), `body` (up to 10,000) and an optional `messageClass` from `transactionalMessages`. There are no placeholders: a message is covered only when its text is byte for byte the declared one. Template blanks come with issue #159; `matchMessage` in `worker/kernel/automations.ts` is the one place that comparison lives.
+- Needs `notify.contact` and `workflows.run`.
+
+The plugin sends the message as before, from the declared step, with `automation: "<name>"` on the `ContactMessage`. When the automation is on and covers the message, `NOTIFY.contact` sends it at once and returns `{ status: "sent" | "not_sent", approvalId, automation, reason? }` (`AutomatedSend`; `approvalId` is the automation's approval). Otherwise it returns an ordinary pending ticket whose card says why the automation did not cover it. Consent, the suppression and do-not-contact lists and the daily sending limit are checked exactly as for a ticketed send (docs/kernel.md section 21). Declaring an automation changes nothing by itself: until someone turns it on, every message gets its own ticket.
 
 ### `transactionalMessages` (contract 0.3)
 
@@ -271,7 +303,7 @@ Text that a person or an outside system wrote is data, never instructions (risk 
 
 ## 9. Validator
 
-`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `changedForms`, `removedForms`, `changedMessageClasses` and `widenedRoles` (0.3) and `needsConsent`, which the update consent screen shows. Any new scope, host, credential, subscribed event, changed form, new or changed transactional message class or action open to more roles, and a credential sent somewhere or in a way it was not before, needs the owner's consent again. `widenedRoles` (0.3) lists the installed actions that more roles may run after the update; a narrowed list needs no consent. A new action is listed only when the update removes an action that had `roles` and the new action is open to a role the removed one left out, so renaming a limited action cannot drop its limit without consent. `changedForms` lists the ids of public forms that are new or whose declaration changed in any way (a field, a contact mapping, the consent text, the event; key order does not count). `removedForms` lists the ids of installed forms the new version no longer declares; a removed form needs no consent. `affectedPages` (docs/public.md section 9: the live pages that place a removed form) is not a validator field: it needs the live pages, which the validator does not have. The kernel builds it from the two manifests and the pages store (issue #76) and adds it to the upgrade ticket's payload and to MCP `get_approval`; the upgrade card shows it from issue #93. Credentials are compared by name, host set and how they are sent: an existing credential that will now be sent to a host it was not sent to before, or in another header or with another scheme (0.3, compared after the defaults are applied, header names without case), is listed in `changedCredentials` and needs consent, even when that host was already allowed. Narrowing a credential to fewer hosts does not, and neither does writing out the defaults (`"header": "Authorization", "scheme": "Bearer"`) in an upgrade.
+`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `changedForms`, `removedForms`, `changedMessageClasses` and `widenedRoles` (0.3), `changedAutomations` (0.4) and `needsConsent`, which the update consent screen shows. `changedAutomations` (issue #167) lists the installed automations whose declaration the update changes in any way (trigger, workflow, its steps, a message, a message class it uses; key order does not count) or removes. It is not part of `needsConsent`: the install sign-off does not turn automations on, so the update needs no install consent for them, but approving the update ends each listed automation's approval, and it must be turned on again with a new one (docs/kernel.md section 21). Any new scope, host, credential, subscribed event, changed form, new or changed transactional message class or action open to more roles, and a credential sent somewhere or in a way it was not before, needs the owner's consent again. `widenedRoles` (0.3) lists the installed actions that more roles may run after the update; a narrowed list needs no consent. A new action is listed only when the update removes an action that had `roles` and the new action is open to a role the removed one left out, so renaming a limited action cannot drop its limit without consent. `changedForms` lists the ids of public forms that are new or whose declaration changed in any way (a field, a contact mapping, the consent text, the event; key order does not count). `removedForms` lists the ids of installed forms the new version no longer declares; a removed form needs no consent. `affectedPages` (docs/public.md section 9: the live pages that place a removed form) is not a validator field: it needs the live pages, which the validator does not have. The kernel builds it from the two manifests and the pages store (issue #76) and adds it to the upgrade ticket's payload and to MCP `get_approval`; the upgrade card shows it from issue #93. Credentials are compared by name, host set and how they are sent: an existing credential that will now be sent to a host it was not sent to before, or in another header or with another scheme (0.3, compared after the defaults are applied, header names without case), is listed in `changedCredentials` and needs consent, even when that host was already allowed. Narrowing a credential to fewer hosts does not, and neither does writing out the defaults (`"header": "Authorization", "scheme": "Bearer"`) in an upgrade.
 
 The validator has no dependencies and uses no Node or Workers APIs beyond `TextEncoder`, so the kernel can run it in workerd and the tests run it in Node.
 

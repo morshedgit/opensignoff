@@ -54,11 +54,14 @@ function expectOnly(bundle: Bundle, code: string, where: { file?: string; path?:
   assert.ok(hit.message.length > 0);
 }
 
-// salon-walkin without its contract 0.3 parts (implied consent, the aftercare
-// class), as a bundle of an older minor version.
-function downgrade(p: Parts, version: "0.1" | "0.2"): void {
+// salon-walkin as a bundle of an older minor version: without its contract
+// 0.4 automation (issue #167) and, below 0.3, its 0.3 parts (implied consent,
+// the aftercare class).
+function downgrade(p: Parts, version: "0.1" | "0.2" | "0.3"): void {
   p.manifest.contractVersion = version;
   p.ui.contractVersion = version;
+  delete p.manifest.automations;
+  if (version === "0.3") return;
   p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "crm.consent.write");
   delete p.manifest.transactionalMessages;
 }
@@ -179,10 +182,11 @@ describe("manifest.json schema", () => {
 });
 
 describe("manifest.json cross-field rules", () => {
-  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.4"), (p.ui.contractVersion = "0.4"))), "manifest.contract-version", { path: "/contractVersion" }));
-  test("the kernel accepts contract 0.3 and still accepts 0.2 and 0.1", () => {
-    assert.equal(JSON.parse(example()["manifest.json"]).contractVersion, "0.3", "salon-walkin is a 0.3 bundle (issue #157)");
+  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.5"), (p.ui.contractVersion = "0.5"))), "manifest.contract-version", { path: "/contractVersion" }));
+  test("the kernel accepts contract 0.4 and still accepts 0.3, 0.2 and 0.1", () => {
+    assert.equal(JSON.parse(example()["manifest.json"]).contractVersion, "0.4", "salon-walkin is a 0.4 bundle (issue #167)");
     assert.deepEqual(validateBundle(example()).errors, []);
+    assert.deepEqual(validateBundle(mutate((p) => downgrade(p, "0.3"))).errors, []);
     assert.deepEqual(validateBundle(mutate((p) => downgrade(p, "0.2"))).errors, []);
     assert.deepEqual(validateBundle(mutate((p) => downgrade(p, "0.1"))).errors, []);
   });
@@ -254,6 +258,7 @@ describe("manifest.json cross-field rules", () => {
   test("subscribing to crm.contact.deleted needs contract 0.3", () =>
     expectOnly(
       mutate((p) => {
+        delete p.manifest.automations;
         p.manifest.contractVersion = "0.2";
         p.ui.contractVersion = "0.2";
         p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "crm.consent.write");
@@ -290,8 +295,8 @@ describe("manifest.json cross-field rules", () => {
     expectOnly(mutate((p) => (p.manifest.crons = [{ name: "digest", schedule: "61 9 * * *", description: "Daily digest" }])), "manifest.cron-schedule", { path: "/crons/0/schedule" }));
   test("cron with six fields", () =>
     expectOnly(mutate((p) => (p.manifest.crons = [{ name: "digest", schedule: "0 0 9 * * 1", description: "Daily digest" }])), "manifest.cron-schedule"));
-  test("workflow calls an unknown action", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[1] = { call: "sendPostcard" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
-  test("workflow calls a query action", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[1] = { call: "listVisits" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
+  test("workflow calls an unknown action", () => expectOnly(mutate((p) => (delete p.manifest.automations, p.manifest.workflows[0].steps[1] = { call: "sendPostcard" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
+  test("workflow calls a query action", () => expectOnly(mutate((p) => (delete p.manifest.automations, p.manifest.workflows[0].steps[1] = { call: "listVisits" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
 });
 
 // ---------------------------------------------------------------------------
@@ -552,7 +557,7 @@ describe("contract 0.3: consent and transactional message classes", () => {
     expectOnly(mutate((p) => p.manifest.transactionalMessages.push({ ...p.manifest.transactionalMessages[0] })), "manifest.duplicate-name", { path: "/transactionalMessages/1/name" }));
   test("a class without a description", () => expectOnly(mutate((p) => delete p.manifest.transactionalMessages[0].description), "schema.required", { path: "/transactionalMessages/0" }));
   test("a 0.2 bundle cannot use a 0.3 feature", () => {
-    expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"), delete p.manifest.transactionalMessages)), "manifest.contract-feature", { path: "/scopes/5" });
+    expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"), delete p.manifest.automations, delete p.manifest.transactionalMessages)), "manifest.contract-feature", { path: "/scopes/5" });
     const receipt = { name: "receipt", title: "Receipt", description: "What was bought." };
     expectOnly(mutate((p) => (downgrade(p, "0.2"), (p.manifest.transactionalMessages = [receipt]))), "manifest.contract-feature", { path: "/transactionalMessages" });
     for (const k of ["doubleOptIn", "confirmText"]) {
@@ -567,7 +572,7 @@ describe("contract 0.3: consent and transactional message classes", () => {
     assert.deepEqual(validateBundle(withForms([f])).errors, []);
   });
   test("upgrades: a new or changed class needs consent; the same class does not", () => {
-    const next = (change: (p: Parts) => void) => mutate((p) => ((p.manifest.version = "1.3.0"), change(p)));
+    const next = (change: (p: Parts) => void) => mutate((p) => ((p.manifest.version = "1.4.0"), change(p)));
     const added = validateUpgrade(example(), next((p) => p.manifest.transactionalMessages.push({ name: "receipt", title: "Receipt", description: "What was bought." })));
     assert.deepEqual(added.errors, []);
     assert.deepEqual(added.changedMessageClasses, ["receipt"]);
@@ -609,6 +614,7 @@ describe("ui.json", () => {
     expectOnly(
       mutate((p) => {
         p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "notify.contact");
+        delete p.manifest.automations;
         delete p.manifest.transactionalMessages;
       }),
       "ui.approval-scope",
@@ -675,7 +681,7 @@ describe("worker.ts imports", () => {
 describe("upgrades", () => {
   const next = (change: (p: Parts) => void) =>
     mutate((p) => {
-      p.manifest.version = "1.3.0";
+      p.manifest.version = "1.4.0";
       change(p);
     });
 
@@ -767,7 +773,7 @@ describe("upgrades", () => {
     assert.equal(narrowed.needsConsent, false);
   });
   // Contract 0.2: changedForms (docs/public.md section 9).
-  const formsNext = (forms: any[], change: (p: Parts) => void = () => {}) => withForms(forms, (p) => ((p.manifest.version = "1.3.0"), change(p)));
+  const formsNext = (forms: any[], change: (p: Parts) => void = () => {}) => withForms(forms, (p) => ((p.manifest.version = "1.4.0"), change(p)));
   test("adding a public form to a plugin without forms lists it in changedForms and needs consent", () => {
     const report = validateUpgrade(example(), formsNext([signupForm()]));
     assert.deepEqual(report.errors, []);
@@ -827,7 +833,7 @@ describe("upgrades", () => {
 describe("contract 0.3: credential header and scheme", () => {
   const withCred = (extra: Record<string, unknown>, version = "0.3", manifestVersion?: string) =>
     mutate((p) => {
-      if (version === "0.3") p.manifest.contractVersion = p.ui.contractVersion = version;
+      if (version === "0.3") downgrade(p, "0.3");
       else downgrade(p, version as "0.1" | "0.2");
       if (manifestVersion) p.manifest.version = manifestVersion;
       p.manifest.scopes.push("http.read");
@@ -872,15 +878,15 @@ describe("contract 0.3: credential header and scheme", () => {
   test("an upgrade that changes a credential's header or scheme needs consent; writing out the defaults does not", () => {
     const installed = withCred({});
     for (const extra of [{ header: "X-Api-Key" }, { scheme: "Basic" }, { scheme: "" }]) {
-      const r = validateUpgrade(installed, withCred(extra, "0.3", "1.3.0"));
+      const r = validateUpgrade(installed, withCred(extra, "0.3", "1.4.0"));
       assert.deepEqual(r.errors, [], JSON.stringify(extra));
       assert.deepEqual(r.changedCredentials, ["key"], JSON.stringify(extra));
       assert.equal(r.needsConsent, true);
     }
-    const back = validateUpgrade(withCred({ header: "X-Api-Key" }), withCred({}, "0.3", "1.3.0"));
+    const back = validateUpgrade(withCred({ header: "X-Api-Key" }), withCred({}, "0.3", "1.4.0"));
     assert.deepEqual(back.changedCredentials, ["key"], "moving the key back to Authorization is a change too");
     for (const extra of [{ header: "Authorization", scheme: "Bearer" }, { header: "AUTHORIZATION" }]) {
-      const same = validateUpgrade(installed, withCred(extra, "0.3", "1.3.0"));
+      const same = validateUpgrade(installed, withCred(extra, "0.3", "1.4.0"));
       assert.deepEqual(same.changedCredentials, [], JSON.stringify(extra));
       assert.equal(same.needsConsent, false);
     }
@@ -1002,7 +1008,7 @@ describe("contract files stay consistent", () => {
 
 // Contract 0.3: per-action roles (issue #22).
 describe("contract 0.3: per-action roles", () => {
-  const v03 = (p: Parts) => ((p.manifest.contractVersion = "0.3"), (p.ui.contractVersion = "0.3"));
+  const v03 = (p: Parts) => downgrade(p, "0.3");
   const withRoles = (roles: unknown, version = v03) => mutate((p) => (version(p), (p.manifest.actions[0].roles = roles)));
 
   test("a 0.3 bundle may limit an action to some roles", () => assert.deepEqual(validateBundle(withRoles(["owner", "marketer"])).errors, []));
@@ -1015,7 +1021,7 @@ describe("contract 0.3: per-action roles", () => {
       withRoles(from),
       mutate((p) => {
         v03(p);
-        p.manifest.version = "1.3.0";
+        p.manifest.version = "1.4.0";
         if (to === undefined) delete p.manifest.actions[0].roles;
         else p.manifest.actions[0].roles = to;
       }),
@@ -1034,7 +1040,7 @@ describe("contract 0.3: per-action roles", () => {
       withRoles(["owner"]),
       mutate((p) => {
         v03(p);
-        p.manifest.version = "1.3.0";
+        p.manifest.version = "1.4.0";
         const a = p.manifest.actions[0];
         const old = a.name;
         a.name = "renamedAction";
@@ -1058,7 +1064,7 @@ describe("contract 0.3: per-action roles", () => {
 // Contract 0.3: read scopes on emitted events (issue #12).
 describe("contract 0.3: readScopes on emitted events", () => {
   const withReadScopes = (readScopes: unknown, version = "0.3") =>
-    mutate((p) => (version === "0.3" ? ((p.manifest.contractVersion = version), (p.ui.contractVersion = version)) : downgrade(p, version as "0.1" | "0.2"), (p.manifest.events.emits[0].readScopes = readScopes)));
+    mutate((p) => (downgrade(p, version as "0.1" | "0.2" | "0.3"), (p.manifest.events.emits[0].readScopes = readScopes)));
 
   test("a 0.3 emitter may declare them", () => assert.deepEqual(validateBundle(withReadScopes(["crm.contacts.read"])).errors, []));
   test("a 0.1 or 0.2 bundle cannot", () => expectOnly(withReadScopes(["crm.contacts.read"], "0.2"), "manifest.contract-feature", { path: "/events/emits/0/readScopes" }));
@@ -1081,8 +1087,7 @@ describe("contract 0.3: readScopes on emitted events", () => {
 
   describe("an upgrade that drops or loosens readScopes (issue #177)", () => {
     const installed = mutate((p) => {
-      p.manifest.contractVersion = "0.3";
-      p.ui.contractVersion = "0.3";
+      downgrade(p, "0.3");
       p.manifest.version = "1.2.0";
       p.manifest.events.emits[0].readScopes = ["crm.contacts.read", "crm.timeline.read"];
     });
@@ -1090,9 +1095,8 @@ describe("contract 0.3: readScopes on emitted events", () => {
       validateUpgrade(
         installed,
         mutate((p) => {
-          p.manifest.contractVersion = "0.3";
-          p.ui.contractVersion = "0.3";
-          p.manifest.version = "1.3.0";
+          downgrade(p, "0.3");
+          p.manifest.version = "1.4.0";
           if (readScopes) p.manifest.events.emits[0].readScopes = readScopes;
         }),
       );
@@ -1106,6 +1110,61 @@ describe("contract 0.3: readScopes on emitted events", () => {
       assert.deepEqual(upgraded(["crm.contacts.read"]).loosenedEvents, [type]);
       assert.deepEqual(upgraded(["crm.contacts.read", "crm.timeline.read"]).loosenedEvents, []);
       assert.deepEqual(upgraded(["crm.contacts.read", "crm.timeline.read", "crm.deals.read"]).loosenedEvents, []);
+    });
+  });
+});
+
+// Contract 0.4: automations approved as a whole (issue #167).
+describe("contract 0.4: automations", () => {
+  const auto = (change: (a: any, p: Parts) => void) => mutate((p) => change(p.manifest.automations[0], p));
+  test("salon-walkin declares its follow-up as an automation", () => {
+    const m = JSON.parse(example()["manifest.json"]);
+    assert.equal(m.automations[0].name, "followUp");
+    assert.deepEqual(m.automations[0].trigger, { action: "checkIn" });
+  });
+  test("a 0.3 bundle cannot declare automations", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.3"), (p.ui.contractVersion = "0.3"))), "manifest.contract-feature", { path: "/automations" }));
+  test("the workflow must exist", () => expectOnly(auto((a) => (a.workflow = "nothing")), "manifest.automation-workflow", { path: "/automations/0/workflow" }));
+  test("an action trigger must be a command action", () => expectOnly(auto((a) => (a.trigger = { action: "listVisits" })), "manifest.automation-trigger", { path: "/automations/0/trigger/action" }));
+  test("an event trigger must be subscribed", () => expectOnly(auto((a) => (a.trigger = { event: "crm.contact.created" })), "manifest.automation-trigger", { path: "/automations/0/trigger/event" }));
+  test("a cron trigger must exist", () => expectOnly(auto((a) => (a.trigger = { cron: "nightly" })), "manifest.automation-trigger", { path: "/automations/0/trigger/cron" }));
+  test("a trigger is exactly one kind", () => {
+    const { errors } = validateBundle(auto((a) => (a.trigger = { action: "checkIn", cron: "nightly" })));
+    assert.ok(errors.length > 0 && errors.every((e) => e.path.startsWith("/automations/0/trigger")), show(errors));
+  });
+  test("a message must come from a call step of the workflow", () => expectOnly(auto((a) => (a.messages[0].action = "checkIn")), "manifest.automation-message", { path: "/automations/0/messages/0/action" }));
+  test("a text message has no subject", () => expectOnly(auto((a) => (a.messages[1].subject = "Refill")), "manifest.automation-message", { path: "/automations/0/messages/1/subject" }));
+  test("a message class must be declared", () => expectOnly(auto((a) => (a.messages[1].messageClass = "receipt")), "manifest.automation-message", { path: "/automations/0/messages/1/messageClass" }));
+  test("the same message twice", () => expectOnly(auto((a) => a.messages.push({ ...a.messages[0] })), "manifest.duplicate-name", { path: "/automations/0/messages/2" }));
+  test("two automations with one name", () => expectOnly(mutate((p) => p.manifest.automations.push({ ...p.manifest.automations[0] })), "manifest.duplicate-name", { path: "/automations/1/name" }));
+  test("needs notify.contact", () => {
+    const { errors } = validateBundle(mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "notify.contact"))));
+    assert.ok(errors.some((e) => e.path === "/automations"), show(errors));
+  });
+  describe("upgrades", () => {
+    const next = (change: (a: any, p: Parts) => void) => auto((a, p) => ((p.manifest.version = "1.4.0"), change(a, p)));
+    test("the same automation, keys in another order, is not a change", () => {
+      const r = validateUpgrade(example(), next((a, p) => (p.manifest.automations[0] = Object.fromEntries(Object.entries(a).reverse()))));
+      assert.deepEqual(r.errors, []);
+      assert.deepEqual(r.changedAutomations, []);
+    });
+    test("a changed text, trigger, step or class is a change, and needs no install consent", () => {
+      const changes: ((a: any, p: Parts) => void)[] = [
+        (a) => (a.messages[1].body += " Thanks!"),
+        (a) => (a.trigger = { action: "sendAftercare" }),
+        (_a, p) => (p.manifest.workflows[0].steps[2] = { sleep: "16 days" }),
+        (_a, p) => (p.manifest.transactionalMessages[0].description += " Really."),
+        (a) => (a.title = "Follow-up"),
+      ];
+      for (const change of changes) {
+        const r = validateUpgrade(example(), next(change));
+        assert.deepEqual(r.errors, [], String(change));
+        assert.deepEqual(r.changedAutomations, ["followUp"], String(change));
+        if (!String(change).includes("transactionalMessages")) assert.equal(r.needsConsent, false, String(change));
+      }
+    });
+    test("dropping an automation lists it", () => {
+      const r = validateUpgrade(example(), mutate((p) => ((p.manifest.version = "1.4.0"), delete p.manifest.automations)));
+      assert.deepEqual(r.changedAutomations, ["followUp"]);
     });
   });
 });
