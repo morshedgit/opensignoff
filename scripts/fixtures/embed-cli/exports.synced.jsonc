@@ -8,21 +8,21 @@
   "exports": { "Cart": { "type": "durable-object", "storage": "sqlite" }, "PluginSupervisor": { "type": "durable-object", "storage": "sqlite" }, "ApprovalQueue": { "type": "durable-object", "storage": "sqlite" }, "ReportQueue": { "type": "durable-object", "storage": "sqlite" } },
   "vars": { "SHOP_CURRENCY": "CAD", "OS_APP_HOST": "app.example.com", "OS_PUBLIC_ORIGIN": "https://example.com" },
   "worker_loaders": [{ "binding": "OS_LOADER" }],
-  "d1_databases": [{ "binding": "OS_DB", "database_name": "shop-db" }],
+  "d1_databases": [{ "binding": "OS_DB", "database_name": "app-example-com-db" }],
   "workflows": [
-    { "name": "shop-approval-ticket", "binding": "OS_TICKETS", "class_name": "TicketWorkflow" },
-    { "name": "shop-plugin-workflow", "binding": "OS_PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" },
-    { "name": "shop-event-delivery", "binding": "OS_EVENT_DELIVERY", "class_name": "EventWorkflow" }
+    { "name": "app-example-com-approval-ticket", "binding": "OS_TICKETS", "class_name": "TicketWorkflow" },
+    { "name": "app-example-com-plugin-workflow", "binding": "OS_PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" },
+    { "name": "app-example-com-event-delivery", "binding": "OS_EVENT_DELIVERY", "class_name": "EventWorkflow" }
   ],
   "ratelimits": [
     {
       "name": "OS_FORM_CLIENT_GATE",
-      "namespace_id": "828570",
+      "namespace_id": "347870",
       "simple": { "limit": 10, "period": 60 }
     },
     {
       "name": "OS_FORM_GATE",
-      "namespace_id": "828571",
+      "namespace_id": "347871",
       "simple": { "limit": 60, "period": 60 }
     }
   ],

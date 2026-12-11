@@ -87,11 +87,12 @@ What is left out, at build time, not by a runtime switch:
 Run in the site's repo: `npx github:morshedgit/opensignoff#<tag> add`. One command does the whole setup, in this order:
 
 1. **Checks the folder** (section 4.1), including that git shows no uncommitted changes, so the result is one clear diff.
-2. **Asks what it cannot work out**, each with a suggested answer: the admin hostname (required, suggests `app.` plus the domain in the site's `routes`, Q11), the public origin (suggests the site's own domain), and the #124 `instance` name (suggests the site's Worker name). Every question has a flag (`--app-host`, `--public-origin`, `--instance`), and `--yes` accepts the rest, so a script or a test can run it with no questions.
-3. **Shows every change and asks "Apply? (y/n)"**: the `wrangler.jsonc` edits (4.3), `src/worker.ts` (4.4), `astro.config.mjs` (4.2), the `opensignoff/` folder, the `package.json` line and `.gitignore` (4.5). Nothing is written before the yes.
-4. **Creates the database** (`wrangler d1 create <instance>-db`) with the person's own Wrangler login, after a yes; `--no-create-db` skips it.
-5. **Sets the two secrets** in the person's terminal (section 7), after a yes; `--no-secrets` skips it.
-6. **Prints what is left:** `npm install`, commit, push, then open the admin address and create the first Owner with the setup token.
+2. **Asks one thing: the admin subdomain** (issue #147, owner 2026-12-10: "on the user side, I just provide the subdomain"), such as `app` (`--subdomain app`; required, Q11: in a terminal it suggests `app`, and `--yes` without `--subdomain` is refused). It must be one DNS label (letters, digits and hyphens, no dots). The domain is read from the site (section 4.6): when the site names exactly one, that one; when it names several, `add` asks which (`--domain`); when it names none, `add` asks for it (`--domain example.com`) and never guesses. The admin address is `<subdomain>.<domain>`. The public origin is `https://<domain>` (the site's routed `www.` host when only that is routed); `--public-origin` overrides it and is refused when local. `--app-host` and `--instance` are refused with a plain message: the address and every account-wide name are one thing (section 4.3).
+3. **Checks the Cloudflare account** for the names derived from the admin address (section 4.6), before anything is written.
+4. **Shows every change and asks "Apply? (y/n)"**: the admin address, the public origin and the Cloudflare names once ("Cloudflare names (from app.example.com): app-example-com-db, app-example-com-approval-ticket, ..."), the `wrangler.jsonc` edits (4.3), `src/worker.ts` (4.4), `astro.config.mjs` (4.2), the `opensignoff/` folder, the `package.json` line and `.gitignore` (4.5). Nothing is written before the yes.
+5. **Creates the database** (`wrangler d1 create <instance>-db`) with the person's own Wrangler login, after a yes; `--no-create-db` skips it, and so does reusing an earlier install's database (section 4.6).
+6. **Sets the two secrets** in the person's terminal (section 7), after a yes; `--no-secrets` skips it.
+7. **Prints what is left:** `npm install`, commit, push, then open the admin address and create the first Owner with the setup token.
 
 It never deploys: the site's own push does. It stops at the first failure with a plain message and leaves files it has not reached untouched.
 
@@ -129,31 +130,32 @@ The integration has no options. Hosts and names live in `wrangler.jsonc` (sectio
 
 Two namespaces, kept apart:
 
-- **Account-wide names** (database, Workflows, rate-limit namespace ids) come from #124's `instance`, so two installs on one account never share a database.
+- **Account-wide names** (database, Workflows, rate-limit namespace ids) come from one instance name, so two installs on one account never share a database. In embedded mode the instance is derived from the full admin hostname and from nothing else (issue #147, owner 2026-12-10: "the instance name and app name and subdomain all should be one thing!"): lower case, a trailing dot dropped, every character other than `a-z`, `0-9` and `-` becomes `-`, leading and trailing `-` trimmed, so `app.example.com` gives `app-example-com` (`instanceFromHost` in `package/lib/merge.js`). It satisfies #124's rule `^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$`: a name starting with a digit gets `h-` in front, and a name longer than 40 characters is cut and ends in `-` plus a 7-character FNV-1a hash (base 36) of the whole host, so two long hosts stay apart. Punycode hosts keep their `xn--`. Hosts that differ only in `.` against `-` (`a-b.example.com`, `a.b-example.com`) give the same name; on one account the check of section 4.6 catches that. The rate-limit ids come from the instance through #124's hash, as in standalone mode. One admin address serves one app: several opensignoff apps in one site are postponed (owner, 2026-12-10: "it is not possible to serve two apps on the same subdomain").
+- **The recorded name wins after `add`.** `sync` never derives the name again: it reads the instance recorded in the site's config (the `OS_DB` `database_name`, `<instance>-db`), so changing `OS_APP_HOST` later cannot silently switch databases. When `OS_APP_HOST` no longer derives to the recorded name (the address changed, or the site was set up with 0.2.0, whose `add` took the name as a question), `sync` and the build check print a warning, not a failure: the data stays with the recorded name. The build check skips it under `astro dev` and `astro preview`.
 - **In-Worker names** (bindings, vars, secrets) carry a fixed `OS_` prefix, because the site may already have a `DB` or a `SETUP_TOKEN`. The kernel code keeps reading `env.DB`; the package's classes and dispatcher map `OS_DB` to `DB` before kernel code sees `env` (section 13, E4). One function does it, `embeddedKernelEnv` in `worker/kernel/env.ts`, from one list, `KERNEL_ENV_NAMES` (a test keeps it equal to `wrangler.jsonc`'s bindings and secrets plus `PUBLIC_ORIGIN`). The dispatcher calls it for `fetch` and `scheduled` (`kernelEnv` in `worker/embed.ts`), and `worker/embed-classes.ts` (the package's `opensignoff/worker/classes`) exports each kernel class as a subclass of the same name whose constructor calls it, because the runtime hands Durable Objects, Workflows and the stubs the site's env directly. The mapped env holds only the `OS_` names, renamed: a site's own `DB`, `SETUP_TOKEN` or `PUBLIC_ORIGIN` is never read in place of a missing `OS_` name, and the test-only switches (`SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_*`) are never mapped, whatever their prefix. The standalone Worker exports the base classes and never maps.
 - **Class names** stay as they are (`PluginSupervisor`, `ApprovalQueue`, `TicketWorkflow`, `CrmStub` and so on). The supervisor finds the stub classes by name through `ctx.exports` (`worker/kernel/supervisor.ts`, `STUB_CLASSES`), so an aliased export would break it. A clash with a site class is refused in 4.1 and caught again by the build check.
 
-What is added, for instance `example`:
+What is added, for the admin address `app.example.com` (instance `app-example-com`):
 
 ```jsonc
 {
   "main": "./src/worker.ts",                      // only when main was the adapter's default
   "assets": { "binding": "ASSETS", "run_worker_first": true },   // section 6
   "worker_loaders": [{ "binding": "OS_LOADER" }],
-  "d1_databases": [{ "binding": "OS_DB", "database_name": "example-db" }],
+  "d1_databases": [{ "binding": "OS_DB", "database_name": "app-example-com-db" }],
   "durable_objects": { "bindings": [
     { "name": "OS_PLUGINS", "class_name": "PluginSupervisor" },
     { "name": "OS_APPROVAL_QUEUE", "class_name": "ApprovalQueue" }
   ] },
   // Durable Object lifecycle: the form the site already uses (below).
   "workflows": [
-    { "name": "example-approval-ticket", "binding": "OS_TICKETS", "class_name": "TicketWorkflow" },
-    { "name": "example-plugin-workflow", "binding": "OS_PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" },
-    { "name": "example-event-delivery", "binding": "OS_EVENT_DELIVERY", "class_name": "EventWorkflow" }
+    { "name": "app-example-com-approval-ticket", "binding": "OS_TICKETS", "class_name": "TicketWorkflow" },
+    { "name": "app-example-com-plugin-workflow", "binding": "OS_PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" },
+    { "name": "app-example-com-event-delivery", "binding": "OS_EVENT_DELIVERY", "class_name": "EventWorkflow" }
   ],
   "ratelimits": [
-    { "name": "OS_FORM_CLIENT_GATE", "namespace_id": "<from #124>", "simple": { "limit": 10, "period": 60 } },
-    { "name": "OS_FORM_GATE", "namespace_id": "<from #124>", "simple": { "limit": 60, "period": 60 } }
+    { "name": "OS_FORM_CLIENT_GATE", "namespace_id": "<from the instance, #124 hash>", "simple": { "limit": 10, "period": 60 } },
+    { "name": "OS_FORM_GATE", "namespace_id": "<from the instance, #124 hash>", "simple": { "limit": 60, "period": 60 } }
   ],
   "triggers": { "crons": ["* * * * *"] },          // appended to the site's crons
   "vars": { "OS_APP_HOST": "app.example.com", "OS_PUBLIC_ORIGIN": "https://example.com" },
@@ -222,7 +224,21 @@ How the integration hands the local hosts to the Worker (spike E2; the Vite plug
 
 `add` appends, only when absent, to `.gitignore`: `opensignoff.local.json`, `.dev.vars*`, `.wrangler/`.
 
-`http:` is accepted for the public origin only when its host is `localhost` or `*.localhost`, in the dispatcher and in the kernel's page and form routes (`acceptedOrigin`, `worker/kernel/page-sanitizer.ts`), so public pages work under `astro dev` and `astro preview`. `add` refuses local hosts for both questions (they belong in `opensignoff.local.json`). The build check refuses `localhost` values in the output config of a production build.
+`http:` is accepted for the public origin only when its host is `localhost` or `*.localhost`, in the dispatcher and in the kernel's page and form routes (`acceptedOrigin`, `worker/kernel/page-sanitizer.ts`), so public pages work under `astro dev` and `astro preview`. `add` refuses a local domain and a local `--public-origin` (they belong in `opensignoff.local.json`). The build check refuses `localhost` values in the output config of a production build.
+
+### 4.6 The domain and the account check (issue #147)
+
+Owner, 2026-12-10: "you have to make sure all resources on the account come from subdomain and domain name. it should resolve conflicts and on the user side, I just provide the subdomain."
+
+**The domain** comes from the site (`siteDomains` in `package/lib/cli.js`): the hosts of its `routes` (and a singular `route`), custom domains included, with a leading `*.` and `www.` dropped; workers.dev, pages.dev and local hosts do not count. When the routes name none, a single string `site:` in `astro.config` (comments ignored) is read instead. One domain is used; several or none are asked in a terminal and refused otherwise, naming `--domain`.
+
+**The account check** runs after every local refusal and before the preview, with the person's own Wrangler login: read-only `wrangler d1 list --json` and every page of `wrangler workflows list --json`, the same lookups as `scripts/predeploy-check.ts` (`readAccountResources`, #124), ported to `package/lib/account.js` because the package cannot import from `scripts/` (a test keeps the two parsers equal). Then:
+
+- **Nothing found:** `add` goes on.
+- **The derived database, or Workflows that belong to the site's own Worker:** an earlier install for this address exists, possibly a leftover. `add` says so and, in a terminal, asks "Reuse them?". Yes keeps them, data included, and skips `wrangler d1 create`; anything else (and always under `--yes` or without a terminal) stops with nothing written and prints the delete commands for exactly what was found (`npx wrangler d1 delete ...`, `npx wrangler workflows delete ...`), saying that deleting the database deletes its data. The default is always to stop: the case where it could default to reuse (the site's config already records the same names) is refused earlier as a name clash (section 4.1).
+- **A derived Workflow under another Worker:** refused, no reuse offered (the deploy would take it over or fail), with the delete commands, or another subdomain.
+
+`add` never adds a suffix to get around a clash: that would break the one name. Run by an agent (`CLAUDECODE`) or with `--no-create-db`, the lookup is skipped with a note; when a lookup fails (not logged in, no network) `add` prints a warning and goes on, and the deploy then connects to whatever holds those names. Rate-limit namespace ids cannot be listed, so they stay derived without a check: two instances share an id only when their #124 hashes land in the same block of 90,000, a small chance per pair, and a shared id only shares a form rate-limit counter, never data.
 
 ## 5. Request routing in the one Worker
 
@@ -360,7 +376,7 @@ Each with a recommendation.
 
 ## 12. Questions for the owner (answered 2026-12-10)
 
-The owner accepted every recommendation below on 2026-12-10 ("Accept" on each of Q1 to Q12). The same day the owner changed how the package travels: through GitHub, not the npm registry (section 3), with an interactive `add` that does the whole setup (section 4). Q7 is therefore not needed now. On 2026-12-10 `npm view opensignoff` returned 404 (not taken).
+The owner accepted every recommendation below on 2026-12-10 ("Accept" on each of Q1 to Q12). Later the same day the owner made the admin address the one name (issue #147, sections 4, 4.3 and 4.6): `add` asks only for the subdomain, and every account-wide name derives from `<subdomain>.<domain>`; Q11 holds with `--subdomain` in place of the hostname. The same day the owner changed how the package travels: through GitHub, not the npm registry (section 3), with an interactive `add` that does the whole setup (section 4). Q7 is therefore not needed now. On 2026-12-10 `npm view opensignoff` returned 404 (not taken).
 
 - **Q1. Add embedded mode as a second install mode?** It reverses "Service Binding from the business site Worker" (2026-12-04) for sites that choose it. Recommendation: yes, as a second mode; standalone stays the default and the documented path until embedded mode has passed its own post-deploy checks.
 - **Q2. Vite in the site's build, and in our tests.** The Astro adapter builds with Cloudflare's Vite plugin. This repo stays free of Vite (2026-12-02, "No vite !"), and the package needs no Vite plugin of ours. But testing embedded mode for real means building a fixture Astro site with the adapter, which runs Vite. Recommendation: allow it only in a separate folder with its own `package.json` (`fixtures/embed-site/`), outside the root dependencies and outside `npm test`, run by its own command (`npm run test:embed`) before a package release.

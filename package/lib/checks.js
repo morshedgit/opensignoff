@@ -3,7 +3,7 @@
 // check`. A problem fails the build; a warning is printed.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { fill, KERNEL_CRON } from "./merge.js";
+import { fill, instanceFromHost, KERNEL_CRON } from "./merge.js";
 
 const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const SYNC = "Run the sync command of the installed opensignoff version (npx github:morshedgit/opensignoff#v<version> sync).";
@@ -21,6 +21,19 @@ export function siteInstance(config, required) {
   const binding = required.d1_databases[0].binding;
   const name = (config.d1_databases ?? []).find((d) => d.binding === binding)?.database_name;
   return typeof name === "string" && name.endsWith("-db") ? name.slice(0, -3) : null;
+}
+
+// Issue #147: the account-wide names come from the admin address when add
+// runs, and afterwards stay with the recorded instance (sync never derives
+// them again, so a changed OS_APP_HOST cannot switch databases). A warning
+// when OS_APP_HOST no longer gives the recorded name, else null.
+export function recordedNameWarning(config, required) {
+  const instance = siteInstance(config, required);
+  const app = config.vars?.OS_APP_HOST;
+  if (!instance || typeof app !== "string" || !HOST.test(app) || isLocal(app)) return null;
+  const derived = instanceFromHost(app);
+  if (derived === instance) return null;
+  return `The admin address OS_APP_HOST ${app} would give the name ${derived}, but this site's data is recorded under ${instance} (database ${instance}-db). The admin address changed (or the site was set up before names came from it); the data stays with ${instance}, and opensignoff keeps using it.`;
 }
 
 // A _headers rule pattern (path only) that matches a shell path.
@@ -108,6 +121,10 @@ export function checkOutput(o) {
     if ((u.protocol !== "https:" && !local) || u.origin !== origin.replace(/\/$/, "") || (u.pathname !== "/" && u.pathname !== "")) problems.push(`OS_PUBLIC_ORIGIN must be an https origin with no path, such as https://example.com; it is ${origin}.`);
   } catch {
     problems.push(`OS_PUBLIC_ORIGIN must be an https origin such as https://example.com; it is ${JSON.stringify(origin)}.`);
+  }
+  if (!o.local) {
+    const w = recordedNameWarning(config, required);
+    if (w) warnings.push(w);
   }
   if (typeof app === "string" && publicHost === app) problems.push("OS_APP_HOST and the host of OS_PUBLIC_ORIGIN must differ: the admin app needs its own origin (docs/embed.md section 5.3).");
   if (!o.local) {

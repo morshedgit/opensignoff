@@ -9,6 +9,42 @@ export const ENTRY = "./src/worker.ts";
 export const KERNEL_CRON = "* * * * *";
 export const INSTANCE_PATTERN = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
+// Issue #147 (owner, 2026-12-10: "the instance name and app name and
+// subdomain all should be one thing"): every account-wide name of an
+// embedded install comes from the admin hostname. Lower case, a trailing
+// dot dropped, each character other than a-z, 0-9 and "-" becomes "-",
+// leading and trailing "-" trimmed: app.example.com -> app-example-com. A
+// name that starts with a digit gets "h-" in front. A name longer than the
+// instance rule allows is cut and ends in "-" plus the FNV-1a hash of the
+// whole host in base 36 (7 characters), so two long hosts stay apart. Hosts
+// that differ only in "." against "-" (a-b.example.com, a.b-example.com)
+// give the same name; add's account check catches that on one account.
+// Returns null for an empty host.
+export const INSTANCE_MAX = 40;
+export function instanceFromHost(host) {
+  const h = String(host ?? "").trim().toLowerCase().replace(/\.+$/, "");
+  let s = h.replace(/[^a-z0-9-]/g, "-").replace(/^-+|-+$/g, "");
+  if (!s) return null;
+  if (!/^[a-z]/.test(s)) s = `h-${s}`;
+  if (s.length > INSTANCE_MAX) {
+    let x = 0x811c9dc5;
+    for (const c of new TextEncoder().encode(h)) x = Math.imul(x ^ c, 0x01000193) >>> 0;
+    const hash = x.toString(36).padStart(7, "0");
+    s = `${s.slice(0, INSTANCE_MAX - hash.length - 1).replace(/-+$/, "")}-${hash}`;
+  }
+  return s;
+}
+
+// The account-wide names of an instance, from config/required.json: the
+// database, the Workflows and the rate-limit namespace ids.
+export function accountNames(required, instance) {
+  return {
+    database: fill(required.d1_databases[0].database_name, instance),
+    workflows: required.workflows.map((w) => fill(w.name, instance)),
+    ratelimits: required.ratelimits.map((l) => fill(l.namespace_id, instance)),
+  };
+}
+
 // The same hash and block as scripts/predeploy-check.ts instanceRateLimitBase.
 export function instanceRateLimitBase(instance) {
   let h = 0x811c9dc5;

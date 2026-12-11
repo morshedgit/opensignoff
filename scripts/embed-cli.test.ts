@@ -20,11 +20,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import opensignoff, { afterBuild, localModulePlugin, VIRTUAL_LOCAL } from "../package/astro/index.js";
-import { checkOutput, headersRulesForShell, shadowedClasses } from "../package/lib/checks.js";
-import { editAstroConfig, parseArgs, runAdd, runCheck, runSync, WORKER_ENTRY } from "../package/lib/cli.js";
+import { parseWranglerList as cliParseList } from "../package/lib/account.js";
+import { checkOutput, headersRulesForShell, recordedNameWarning, shadowedClasses } from "../package/lib/checks.js";
+import { editAstroConfig, parseArgs, runAdd, runCheck, runSync, siteDomains, WORKER_ENTRY } from "../package/lib/cli.js";
 import { parseJsonc } from "../package/lib/jsonc.js";
-import { instanceRateLimitBase as cliBase, mergeConfig, preserved } from "../package/lib/merge.js";
-import { instanceRateLimitBase, TEST_ONLY } from "./predeploy-check.ts";
+import { INSTANCE_PATTERN, instanceFromHost, instanceRateLimitBase as cliBase, mergeConfig, preserved } from "../package/lib/merge.js";
+import { instanceRateLimitBase, parseWranglerList, TEST_ONLY } from "./predeploy-check.ts";
 import { buildPackage, outProblem, ROOT } from "./release.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/embed-cli/", import.meta.url));
@@ -46,7 +47,7 @@ after(() => rmSync(work, { recursive: true, force: true }));
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8").replace(/\r\n/g, "\n");
 const ASTRO_CONFIG = 'import { defineConfig } from "astro/config";\nimport cloudflare from "@astrojs/cloudflare";\n\nexport default defineConfig({\n  output: "server",\n  adapter: cloudflare(),\n});\n';
 const PACKAGE_JSON = '{\n  "name": "shop",\n  "dependencies": {\n    "astro": "7.5.0"\n  }\n}\n';
-const FLAGS = { yes: true, "app-host": "app.example.com", "public-origin": "https://example.com", instance: "shop" };
+const FLAGS = { yes: true, subdomain: "app", domain: "example.com" };
 
 let n = 0;
 function site(o: { config?: string; configName?: string; adapter?: string | null; astro?: string | null; files?: Record<string, string> } = {}) {
@@ -67,7 +68,8 @@ function site(o: { config?: string; configName?: string; adapter?: string | null
 }
 
 type Call = { cmd: string; args: string[]; input?: string };
-function io(cwd: string, o: { tty?: boolean; env?: Record<string, string>; answers?: string[]; git?: { status: number; stdout: string }; fail?: string } = {}) {
+type Account = { databases: { name: string }[]; workflows: { name: string; script_name?: string }[] };
+function io(cwd: string, o: { tty?: boolean; env?: Record<string, string>; answers?: string[]; git?: { status: number; stdout: string }; fail?: string; account?: Account } = {}) {
   const calls: Call[] = [];
   const questions: string[] = [];
   let text = "";
@@ -86,6 +88,9 @@ function io(cwd: string, o: { tty?: boolean; env?: Record<string, string>; answe
     run: (cmd: string, args: string[], x: { input?: string } = {}) => {
       calls.push({ cmd, args, input: x.input });
       if (cmd === "git") return { status: o.git?.status ?? 0, stdout: o.git?.stdout ?? "", stderr: "" };
+      // The account lookups: no login (empty output) unless an account is given.
+      if (args[1] === "d1" && args[2] === "list") return { status: 0, stdout: o.account ? JSON.stringify(o.account.databases) : "", stderr: "" };
+      if (args[1] === "workflows" && args[2] === "list") return { status: 0, stdout: o.account ? JSON.stringify(args.at(-1) === "1" ? o.account.workflows : []) : "", stderr: "" };
       return { status: o.fail && args.includes(o.fail) ? 1 : 0, stdout: "", stderr: "" };
     },
     random: (bytes: number) => Buffer.alloc(bytes, 7),
@@ -134,7 +139,7 @@ describe("add: the config edits, byte for byte", () => {
 
   test("a comment between the last entry and its comma, and a comment after the last entry", () => {
     for (const text of ['{\n  "name": "shop", "compatibility_date": "2026-11-25" /* c */,\n}\n', '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25" // c\n}\n']) {
-      const r = mergeConfig(text, required, { mode: "add", instance: "shop", appHost: "app.example.com", publicOrigin: "https://example.com" });
+      const r = mergeConfig(text, required, { mode: "add", instance: "app-example-com", appHost: "app.example.com", publicOrigin: "https://example.com" });
       assert.deepEqual(r.problems, [], text);
       keepsEveryLine(text, r.text);
     }
@@ -159,7 +164,9 @@ describe("add: the config edits, byte for byte", () => {
     assert.match(readFileSync(join(dir, ".dev.vars"), "utf8"), /^OS_VAULT_KEY=\S+\nOS_SETUP_TOKEN=\S+\n$/);
     assert.equal(readFileSync(join(dir, "opensignoff/package.json"), "utf8"), readFileSync(join(PKG, "package.json"), "utf8"));
     assert.ok(existsSync(join(dir, "opensignoff/worker/esbuild.wasm")));
-    assert.deepEqual(t.calls.map((c) => [c.cmd, ...c.args].join(" ")), ["git status --porcelain", "npx wrangler d1 create shop-db"]);
+    assert.deepEqual(t.calls.map((c) => [c.cmd, ...c.args].join(" ")), ["git status --porcelain", "npx wrangler d1 list --json", "npx wrangler d1 create app-example-com-db"]);
+    assert.match(t.text, /Warning: add could not list the D1 databases on the Cloudflare account \(is Wrangler logged in/);
+    assert.match(t.text, /Cloudflare names \(from app\.example\.com\): app-example-com-db, app-example-com-approval-ticket, app-example-com-plugin-workflow, app-example-com-event-delivery; rate-limit ids \d+, \d+/);
     // Not a terminal: the secrets are printed as commands, never set or shown.
     assert.match(t.text, /Skipped: the secrets \(not an interactive terminal\)/);
     assert.doesNotMatch(t.text, /BwcH/, "no local or real secret value is printed");
@@ -168,9 +175,10 @@ describe("add: the config edits, byte for byte", () => {
   test("questions in a terminal: suggestions from the site's routes; no to Apply changes nothing", async () => {
     const input = fixture("exports.jsonc");
     const dir = site({ config: input });
-    const t = io(dir, { tty: true, answers: ["", "", "", "n"] });
+    const t = io(dir, { tty: true, answers: ["", "n"] });
     assert.equal(await runAdd({}, t, PKG), 1);
-    assert.deepEqual(t.questions, ["Admin hostname (required) [app.example.com]: ", "Public origin [https://example.com]: ", "Instance name for the database and Workflows [shop]: ", "Apply? (y/n) "]);
+    assert.deepEqual(t.questions, ["Admin subdomain (required; the admin address is <subdomain>.example.com) [app]: ", "Apply? (y/n) "]);
+    assert.match(t.text, /Admin address: app\.example\.com; public origin: https:\/\/example\.com/);
     assert.match(t.text, /\+ routes: app\.example\.com \(custom domain\)/);
     assert.match(t.text, /Nothing was changed/);
     assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), input);
@@ -204,7 +212,7 @@ describe("add: the config edits, byte for byte", () => {
     const t = io(dir, { tty: true });
     assert.equal(await runAdd({ ...FLAGS, "no-create-db": true, "no-secrets": true }, t, PKG), 0, t.text);
     assert.deepEqual(t.calls.map((c) => c.cmd), ["git"]);
-    assert.match(t.text, /npx wrangler d1 create shop-db/);
+    assert.match(t.text, /npx wrangler d1 create app-example-com-db/);
   });
 
   test("--declare-secrets adds secrets.required with the site's own .dev.vars keys", async () => {
@@ -218,7 +226,7 @@ describe("add: the config edits, byte for byte", () => {
     const dir = site({ config: fixture("empty.jsonc") });
     const t = io(dir, { fail: "create" });
     assert.equal(await runAdd(FLAGS, t, PKG), 1);
-    assert.match(t.text, /wrangler d1 create shop-db failed/);
+    assert.match(t.text, /wrangler d1 create app-example-com-db failed/);
     assert.ok(!t.calls.some((c) => c.args.includes("secret")));
   });
 });
@@ -233,7 +241,7 @@ describe("the real bin", () => {
     git("config", "core.autocrlf", "false");
     git("add", "-A");
     git("commit", "-q", "-m", "site");
-    const r = spawnSync(process.execPath, [join(PKG, "bin/opensignoff.js"), "add", "--yes", "--app-host", "app.example.com", "--public-origin", "https://example.com", "--instance", "shop", "--no-create-db", "--no-secrets"], { cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const r = spawnSync(process.execPath, [join(PKG, "bin/opensignoff.js"), "add", "--yes", "--subdomain", "app", "--domain", "example.com", "--no-create-db", "--no-secrets"], { cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), fixture("empty.added.jsonc"));
     assert.match(r.stdout, /Skipped: the secrets/);
@@ -260,8 +268,8 @@ describe("add: every refusal of section 4.1 changes nothing", () => {
     ["secret name clash", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "secrets": { "required": ["OS_SETUP_TOKEN"] }\n}\n' }) }), /already has "OS_SETUP_TOKEN"/],
     ["var name clash", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "vars": { "OS_APP_HOST": "x" }\n}\n' }) }), /already has "OS_APP_HOST"/],
     ["class name clash", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "durable_objects": { "bindings": [{ "name": "Q", "class_name": "ApprovalQueue" }] }\n}\n' }) }), /already has "ApprovalQueue"/],
-    ["Workflow name clash", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "workflows": [{ "name": "shop-event-delivery", "binding": "W", "class_name": "W" }]\n}\n' }) }), /already has "shop-event-delivery"/],
-    ["database name clash", () => ({ dir: site({ config: fixture("migrations.jsonc").replace("shop-site-db", "shop-db") }) }), /already has "shop-db"/],
+    ["Workflow name clash", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "workflows": [{ "name": "app-example-com-event-delivery", "binding": "W", "class_name": "W" }]\n}\n' }) }), /already has "app-example-com-event-delivery"/],
+    ["database name clash", () => ({ dir: site({ config: fixture("migrations.jsonc").replace("shop-site-db", "app-example-com-db") }) }), /already has "app-example-com-db"/],
     ["migrations tag clash", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "migrations": [{ "tag": "opensignoff-1", "new_sqlite_classes": ["X"] }]\n}\n' }) }), /already has "opensignoff-1"/],
     ["admin hostname already routed", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "routes": [{ "pattern": "app.example.com", "custom_domain": true }]\n}\n' }) }), /already has "app\.example\.com"/],
     ["run_worker_first not true", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "assets": { "run_worker_first": ["/api/*"] }\n}\n' }) }), /run_worker_first is \["\/api\/\*"\]/],
@@ -269,14 +277,21 @@ describe("add: every refusal of section 4.1 changes nothing", () => {
     ["opensignoff/ exists", () => ({ dir: site({ config: empty(), files: { "opensignoff/package.json": "{}" } }) }), /run sync instead/],
     ["uncommitted changes", () => ({ dir: site({ config: empty() }), git: { status: 0, stdout: " M src/pages/index.astro\n" } }), /uncommitted changes/],
     ["not a git repository", () => ({ dir: site({ config: empty() }), git: { status: 128, stdout: "" } }), /not a git repository/],
-    ["--yes without --app-host (no silent default)", () => ({ dir: site({ config: fixture("exports.jsonc") }), flags: { yes: true } }), /admin hostname must be a bare hostname[\s\S]*Pass --app-host/],
-    ["admin host equal to the public host", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "app-host": "example.com" } }), /must differ/],
+    ["--yes without --subdomain (no silent default)", () => ({ dir: site({ config: fixture("exports.jsonc") }), flags: { yes: true } }), /admin subdomain is required[\s\S]*pass --subdomain/],
+    ["--instance (the name comes from the admin address)", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, instance: "shop" } }), /--instance is not an option any more: the names of the database and Workflows come from the admin address/],
+    ["--app-host (only the subdomain is asked)", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "app-host": "app.example.com" } }), /--app-host is not an option any more: pass --subdomain/],
+    ["a subdomain with a dot", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, subdomain: "admin.app" } }), /one DNS label[\s\S]*got "admin\.app"/],
+    ["a subdomain with an underscore", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, subdomain: "my_app" } }), /one DNS label/],
+    ["a subdomain ending in a hyphen", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, subdomain: "app-" } }), /one DNS label/],
+    ["no domain in the site and no --domain", () => ({ dir: site({ config: empty() }), flags: { yes: true, subdomain: "app" } }), /name no domain\. Pass --domain[\s\S]*never guesses/],
+    ["several domains and no --domain", () => ({ dir: site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "routes": [{ "pattern": "example.com", "custom_domain": true }, "shop.example.org/*"]\n}\n' }), flags: { yes: true, subdomain: "app" } }), /several domains \(example\.com, shop\.example\.org\)\. Pass --domain/],
+    ["a workers.dev domain", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, domain: "shop.workers.dev" } }), /Cloudflare preview domain/],
+    ["admin host equal to the public host", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "public-origin": "https://app.example.com" } }), /must differ/],
     ["public origin not https", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "public-origin": "http://example.com" } }), /public origin must be https/],
-    ["a local admin host", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "app-host": "app.localhost" } }), /admin hostname app\.localhost is a local host[\s\S]*opensignoff\.local\.json/],
-    ["127.0.0.1 as the admin host", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "app-host": "127.0.0.1" } }), /127\.0\.0\.1 is a local host/],
+    ["a local domain", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, domain: "localhost" } }), /domain localhost is a local host[\s\S]*opensignoff\.local\.json/],
+    ["127.0.0.1 as the domain", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, domain: "127.0.0.1" } }), /127\.0\.0\.1 is a local host/],
     ["a local public origin", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "public-origin": "http://localhost:4321" } }), /public origin http:\/\/localhost:4321 is a local host/],
     ["a local public origin over https", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, "public-origin": "https://shop.localhost" } }), /is a local host/],
-    ["bad instance name", () => ({ dir: site({ config: empty() }), flags: { ...FLAGS, instance: "Shop_1" } }), /instance name must be/],
   ];
   for (const [name, make, re] of cases) {
     test(name, async () => {
@@ -417,7 +432,7 @@ describe("pieces", () => {
     assert.match(t.text, /Written before it: wrangler\.jsonc, src\/worker\.ts, astro\.config\.mjs, opensignoff, package\.json\./);
     assert.match(t.text, /To undo everything add wrote: git checkout -- wrangler\.jsonc astro\.config\.mjs package\.json \.gitignore && git clean -fdx -- src\/worker\.ts opensignoff$/m);
     assert.doesNotMatch(t.text, /\n\s+at /, "no stack trace");
-    assert.ok(!t.calls.some((c) => c.cmd !== "git"), "no Wrangler step after a failed write");
+    assert.ok(!t.calls.some((c) => c.cmd !== "git" && !c.args.includes("list")), "no Wrangler step after a failed write (only the read-only account lookup before it)");
   });
 
   test("release --out refuses the repo, a folder above it and a folder of other files", () => {
@@ -487,9 +502,11 @@ describe("pieces", () => {
   });
 
   test("arguments", () => {
-    assert.deepEqual(parseArgs(["add", "--app-host", "app.example.com", "--yes", "--instance=shop"]), { command: "add", flags: { "app-host": "app.example.com", yes: true, instance: "shop" }, errors: [] });
+    assert.deepEqual(parseArgs(["add", "--subdomain", "app", "--yes", "--domain=example.com"]), { command: "add", flags: { subdomain: "app", yes: true, domain: "example.com" }, errors: [] });
+    // --instance and --app-host still take their value, so add can refuse them plainly.
+    assert.deepEqual(parseArgs(["add", "--instance", "shop"]), { command: "add", flags: { instance: "shop" }, errors: [] });
     assert.deepEqual(parseArgs(["add", "--force"]).errors, ["Unknown argument: --force."]);
-    assert.deepEqual(parseArgs(["add", "--app-host"]).errors, ["--app-host needs a value."]);
+    assert.deepEqual(parseArgs(["add", "--subdomain"]).errors, ["--subdomain needs a value."]);
   });
 
   test("the virtual module: the local hosts under dev, null otherwise", () => {
@@ -548,7 +565,7 @@ describe("build checks (section 9)", () => {
     ["a missing Durable Object binding", (c) => c.durable_objects.bindings.pop(), /durable_objects lacks OS_APPROVAL_QUEUE/],
     ["a class in neither exports nor migrations", (c) => delete c.exports.ApprovalQueue, /ApprovalQueue is in neither exports nor migrations/],
     ["a missing Workflow", (c) => c.workflows.pop(), /workflows lacks OS_EVENT_DELIVERY/],
-    ["a Workflow of another instance", (c) => (c.workflows[0].name = "other-approval-ticket"), /workflows lacks OS_TICKETS \(TicketWorkflow, shop-approval-ticket\)/],
+    ["a Workflow of another instance", (c) => (c.workflows[0].name = "other-approval-ticket"), /workflows lacks OS_TICKETS \(TicketWorkflow, app-example-com-approval-ticket\)/],
     ["a missing rate limit", (c) => (c.ratelimits = []), /ratelimits lacks OS_FORM_GATE/],
     ["no kernel cron", (c) => (c.triggers.crons = ["0 * * * *"]), /triggers\.crons lacks/],
     ["an old compatibility_date", (c) => (c.compatibility_date = "2026-01-01"), /compatibility_date is 2026-01-01/],
@@ -613,5 +630,196 @@ describe("build checks (section 9)", () => {
     const t = io(b.dir);
     assert.equal(runCheck({}, t), 1);
     assert.match(t.text, /Refused: keep_vars/);
+  });
+});
+
+describe("one name from the admin address (issue #147)", () => {
+  test("instanceFromHost: normal, upper case, trailing dot, digit start, punycode, long", () => {
+    const cases: [string, string][] = [
+      ["app.example.com", "app-example-com"],
+      ["APP.Example.COM", "app-example-com"],
+      ["app.example.com.", "app-example-com"],
+      ["admin.shop.example.co.uk", "admin-shop-example-co-uk"],
+      ["1app.example.com", "h-1app-example-com"],
+      ["9.example.com", "h-9-example-com"],
+      ["app.xn--bcher-kva.example", "app-xn--bcher-kva-example"],
+      ["xn--80ak6aa92e.example.com", "xn--80ak6aa92e-example-com"],
+    ];
+    for (const [host, want] of cases) {
+      assert.equal(instanceFromHost(host), want, host);
+      assert.match(want, INSTANCE_PATTERN, want);
+    }
+    const long1 = "admin.a-very-long-business-name-for-testing.example.com";
+    const long2 = "admin.a-very-long-business-name-for-testing.example.org";
+    const a = instanceFromHost(long1)!;
+    const b = instanceFromHost(long2)!;
+    assert.ok(a.length <= 40 && b.length <= 40, `${a} ${b}`);
+    assert.match(a, INSTANCE_PATTERN);
+    assert.match(b, INSTANCE_PATTERN);
+    assert.notEqual(a, b, "two long hosts stay apart");
+    assert.equal(instanceFromHost(long1), a, "stable");
+    assert.ok(a.startsWith("admin-a-very-long-business-name"), a);
+    assert.equal(instanceFromHost(`${long1}.`), a, "a trailing dot is the same host");
+    // A host of exactly 40 characters is not cut; 41 is.
+    assert.equal(instanceFromHost(`a${"b".repeat(35)}.com`), `a${"b".repeat(35)}-com`);
+    assert.match(instanceFromHost(`a${"b".repeat(36)}.com`)!, /^ab{31}-[0-9a-z]{7}$/);
+    // A cut that lands on a hyphen does not leave two before the hash.
+    assert.doesNotMatch(instanceFromHost(`${"a".repeat(31)}.${"b".repeat(20)}.com`)!, /--/);
+    // Dots and hyphens give the same name: the account check is the backstop.
+    assert.equal(instanceFromHost("a-b.example.com"), instanceFromHost("a.b-example.com"));
+    assert.equal(instanceFromHost(""), null);
+    assert.equal(instanceFromHost("..."), null);
+  });
+
+  test("siteDomains: one, www, several, none, the astro site setting", () => {
+    const astroSite = 'import { defineConfig } from "astro/config";\nexport default defineConfig({ site: "https://www.example.net/blog" });\n';
+    assert.deepEqual(siteDomains({ routes: [{ pattern: "example.com", custom_domain: true }] }), [{ domain: "example.com", origin: "https://example.com" }]);
+    assert.deepEqual(siteDomains({ routes: [{ pattern: "example.com", custom_domain: true }, { pattern: "www.example.com/*", zone_name: "example.com" }] }), [{ domain: "example.com", origin: "https://example.com" }]);
+    assert.deepEqual(siteDomains({ routes: ["www.example.com/*"] }), [{ domain: "example.com", origin: "https://www.example.com" }], "only www routed: the origin keeps www");
+    assert.deepEqual(siteDomains({ route: "https://*.example.com/*" }), [{ domain: "example.com", origin: "https://example.com" }]);
+    assert.deepEqual(siteDomains({ routes: ["example.com/*", "shop.example.org/*"] }).map((d) => d.domain), ["example.com", "shop.example.org"]);
+    assert.deepEqual(siteDomains({ routes: ["shop.workers.dev/*", "localhost/*"] }), []);
+    assert.deepEqual(siteDomains({}), []);
+    assert.deepEqual(siteDomains({}, astroSite), [{ domain: "example.net", origin: "https://www.example.net" }]);
+    assert.deepEqual(siteDomains({ routes: ["example.com/*"] }, astroSite).map((d) => d.domain), ["example.com"], "routes win over the astro site");
+    assert.deepEqual(siteDomains({}, '// site: "https://example.org"\nexport default defineConfig({});\n'), [], "a commented-out site is not read");
+    assert.deepEqual(siteDomains({}, 'export default defineConfig({ site: process.env.SITE });\n'), []);
+  });
+
+  test("add takes the domain from the astro site setting when the routes name none", async () => {
+    const astro = ASTRO_CONFIG.replace('output: "server",', 'output: "server",\n  site: "https://example.com",');
+    const dir = site({ config: fixture("empty.jsonc"), astro });
+    const t = io(dir);
+    assert.equal(await runAdd({ yes: true, subdomain: "app" }, t, PKG), 0, t.text);
+    assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), fixture("empty.added.jsonc"));
+  });
+
+  test("several domains in a terminal: add asks which one", async () => {
+    const dir = site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "routes": ["example.com/*", "example.org/*"]\n}\n' });
+    const t = io(dir, { tty: true, answers: ["example.org", "admin", "n"] });
+    assert.equal(await runAdd({}, t, PKG), 1);
+    assert.deepEqual(t.questions, ["The site has several domains (example.com, example.org). Which one gets the admin app? ", "Admin subdomain (required; the admin address is <subdomain>.example.org) [app]: ", "Apply? (y/n) "]);
+    assert.match(t.text, /Admin address: admin\.example\.org; public origin: https:\/\/example\.org/);
+    assert.match(t.text, /Cloudflare names \(from admin\.example\.org\): admin-example-org-db/);
+  });
+
+  test("--public-origin overrides the default", async () => {
+    const dir = site({ config: fixture("exports.jsonc") });
+    const t = io(dir);
+    assert.equal(await runAdd({ ...FLAGS, "public-origin": "https://www.example.com" }, t, PKG), 0, t.text);
+    assert.equal(parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).vars.OS_PUBLIC_ORIGIN, "https://www.example.com");
+  });
+
+  test("the account lookup parses Wrangler's output like scripts/predeploy-check.ts", () => {
+    for (const s of ["", "[]", 'Wrangler 4\n[{"name":"a"}]', "[{", "{}", "no list", '[{"name":"a"}]\n']) assert.deepEqual(cliParseList(s), parseWranglerList(s), s);
+  });
+});
+
+describe("add: the account check before anything is written (issue #147)", () => {
+  const untouched = (dir: string) => {
+    assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), fixture("empty.jsonc"));
+    assert.ok(!existsSync(join(dir, "opensignoff")));
+  };
+
+  test("names not on the account: add goes ahead and lists every Workflow page", async () => {
+    const dir = site({ config: fixture("empty.jsonc") });
+    const t = io(dir, { account: { databases: [{ name: "other-db" }], workflows: [{ name: "other-approval-ticket", script_name: "other" }] } });
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.deepEqual(t.calls.map((c) => [c.cmd, ...c.args].join(" ")), ["git status --porcelain", "npx wrangler d1 list --json", "npx wrangler workflows list --json --per-page 100 --page 1", "npx wrangler workflows list --json --per-page 100 --page 2", "npx wrangler d1 create app-example-com-db"]);
+    assert.doesNotMatch(t.text, /Warning: add could not/);
+  });
+
+  test("a leftover database under --yes: stop, nothing written, the delete command printed", async () => {
+    const dir = site({ config: fixture("empty.jsonc") });
+    const t = io(dir, { account: { databases: [{ name: "app-example-com-db" }], workflows: [] } });
+    assert.equal(await runAdd(FLAGS, t, PKG), 1);
+    assert.match(t.text, /An earlier install for app\.example\.com exists on this account \(possibly a leftover\): app-example-com-db/);
+    assert.match(t.text, /Refused: Stopped: [\s\S]*deleting the database deletes its data[\s\S]*npx wrangler d1 delete app-example-com-db/);
+    assert.doesNotMatch(t.text, /workflows delete/, "only what was found");
+    assert.deepEqual(t.questions, [], "--yes never means reuse");
+    assert.ok(!t.calls.some((c) => c.args.includes("create")));
+    untouched(dir);
+  });
+
+  test("an earlier install of this site in a terminal: no stops, yes reuses it and skips d1 create", async () => {
+    const account = { databases: [{ name: "app-example-com-db" }], workflows: [{ name: "app-example-com-approval-ticket", script_name: "shop" }] };
+    const no = site({ config: fixture("empty.jsonc") });
+    const tn = io(no, { tty: true, account, answers: ["n"] });
+    assert.equal(await runAdd({ subdomain: "app", domain: "example.com" }, tn, PKG), 1);
+    assert.deepEqual(tn.questions, ["Reuse them? (y/n) "]);
+    assert.match(tn.text, /npx wrangler d1 delete app-example-com-db\n {2}npx wrangler workflows delete app-example-com-approval-ticket/);
+    untouched(no);
+
+    const dir = site({ config: fixture("empty.jsonc") });
+    const t = io(dir, { tty: true, account, answers: ["y", "y", "n"] });
+    assert.equal(await runAdd({ subdomain: "app", domain: "example.com" }, t, PKG), 0, t.text);
+    assert.deepEqual(t.questions, ["Reuse them? (y/n) ", "Apply? (y/n) ", "Set the secrets now? (y/n) "]);
+    assert.match(t.text, /Kept: the existing database app-example-com-db, reused/);
+    assert.ok(!t.calls.some((c) => c.args.includes("create")));
+    assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), fixture("empty.added.jsonc"));
+  });
+
+  test("a Workflow of the derived name under another Worker: refused, no reuse offered", async () => {
+    const dir = site({ config: fixture("empty.jsonc") });
+    const t = io(dir, { tty: true, account: { databases: [], workflows: [{ name: "app-example-com-event-delivery", script_name: "old-site" }] } });
+    assert.equal(await runAdd({ subdomain: "app", domain: "example.com" }, t, PKG), 1);
+    assert.match(t.text, /app-example-com-event-delivery \(Worker old-site\) already exists on this account under another Worker[\s\S]*npx wrangler workflows delete app-example-com-event-delivery/);
+    assert.deepEqual(t.questions, []);
+    untouched(dir);
+  });
+
+  test("run by an agent or with --no-create-db: no lookup, a note instead", async () => {
+    for (const [flags, env, why] of [[{ ...FLAGS, "no-create-db": true }, {}, "--no-create-db"], [FLAGS, { CLAUDECODE: "1" }, "run by an agent"]] as const) {
+      const dir = site({ config: fixture("empty.jsonc") });
+      const t = io(dir, { env, account: { databases: [{ name: "app-example-com-db" }], workflows: [] } });
+      assert.equal(await runAdd(flags, t, PKG), 0, t.text);
+      assert.ok(!t.calls.some((c) => c.args.includes("list")), why);
+      assert.match(t.text, new RegExp(`Note: the Cloudflare account was not checked for app-example-com-db and the Workflows \\(${why}\\)`));
+    }
+  });
+});
+
+describe("sync and check keep the recorded name (issue #147)", () => {
+  test("sync keeps the recorded database after OS_APP_HOST changed, and warns", async () => {
+    const dir = site({ config: fixture("exports.jsonc") });
+    assert.equal(await runAdd(FLAGS, io(dir), PKG), 0);
+    const p = join(dir, "wrangler.jsonc");
+    writeFileSync(p, readFileSync(p, "utf8").replace('"OS_APP_HOST": "app.example.com"', '"OS_APP_HOST": "admin.example.com"'));
+    const t = io(dir);
+    assert.equal(await runSync({ yes: true }, t, nextPackage()), 0, t.text);
+    const cfg = parseJsonc(readFileSync(p, "utf8"));
+    assert.equal(cfg.d1_databases.find((d: any) => d.binding === "OS_DB").database_name, "app-example-com-db");
+    assert.deepEqual(cfg.workflows.map((w: any) => w.name), ["app-example-com-approval-ticket", "app-example-com-plugin-workflow", "app-example-com-event-delivery"]);
+    assert.match(t.text, /Warning: The admin address OS_APP_HOST admin\.example\.com would give the name admin-example-com, but this site's data is recorded under app-example-com[\s\S]*the data stays with app-example-com/);
+    // Unchanged address: no warning.
+    const same = site({ config: fixture("exports.jsonc") });
+    assert.equal(await runAdd(FLAGS, io(same), PKG), 0);
+    const s = io(same);
+    assert.equal(await runSync({ yes: true }, s, nextPackage()), 0, s.text);
+    assert.doesNotMatch(s.text, /Warning: The admin address/);
+  });
+
+  test("a site set up with its own instance name (0.2.0) keeps it on sync", async () => {
+    const text = fixture("empty.added.jsonc").replace(/app-example-com/g, "shop");
+    const dir = site({ config: text, files: { "opensignoff/package.json": '{ "version": "0.2.0" }\n' } });
+    const t = io(dir);
+    assert.equal(await runSync({ yes: true }, t, PKG), 0, t.text);
+    assert.match(t.text, /nothing to add/);
+    assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), text);
+    assert.match(t.text, /recorded under shop/);
+  });
+
+  test("the build check warns (not fails) on a changed admin address, but not under dev", () => {
+    const config = parseJsonc(fixture("empty.added.jsonc"));
+    assert.equal(recordedNameWarning(config, required), null);
+    config.vars.OS_APP_HOST = "admin.example.com";
+    config.routes = [{ pattern: "admin.example.com", custom_domain: true }];
+    assert.match(recordedNameWarning(config, required)!, /would give the name admin-example-com/);
+    const full = { ...config, main: "entry.mjs" };
+    const r = checkOutput({ config: full, required });
+    assert.ok(r.warnings.some((w: string) => /data stays with app-example-com/.test(w)), r.warnings.join("\n"));
+    assert.ok(!r.problems.some((p: string) => /admin address/.test(p)));
+    const local = { ...full, vars: { ...full.vars, OS_APP_HOST: "app.localhost", OS_PUBLIC_ORIGIN: "http://localhost:4321" } };
+    assert.ok(!checkOutput({ config: local, required, local: true }).warnings.some((w: string) => /admin address/.test(w)));
   });
 });
