@@ -6,7 +6,7 @@
 // deletions, with no personal detail, and for each plugin that could hold the
 // contact's data whether it confirmed. Names are plugin or visitor text:
 // shown as text, hidden characters as markers.
-import type { ContactDeletionInfo, ContactDeletionStatus, ContactSummary, KernelClient, WorkspaceUser } from "./client.ts";
+import type { ContactDeletionInfo, ContactDeletionStatus, ContactSummary, DoNotContactEntry, DoNotContactRemoval, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -33,6 +33,12 @@ export class ContactsView {
   #text = "";
   #confirm: string | null = null;
   #status: Status | undefined;
+  // Issue #189: the address the Owner typed, what the kernel said about it,
+  // and the status of the last removal. The address stays in this page only.
+  #dncAddress = "";
+  #dncResult: readonly DoNotContactEntry[] | null = null;
+  #dncConfirm = false;
+  #dncStatus: Status | undefined;
 
   constructor(o: ContactsOptions) {
     this.#o = o;
@@ -44,6 +50,10 @@ export class ContactsView {
       this.#confirm = null;
       this.#status = undefined;
       this.#text = "";
+      this.#dncAddress = "";
+      this.#dncResult = null;
+      this.#dncConfirm = false;
+      this.#dncStatus = undefined;
     }
   }
 
@@ -101,6 +111,79 @@ export class ContactsView {
             ),
           ),
       deletions === null ? null : this.#deletions(deletions, fmt),
+      owner ? await this.#doNotContact(fmt) : null,
+    );
+  }
+
+  // Issue #189: an Owner checks an address against the do-not-contact list
+  // and may remove it, after a confirm step. The list holds fingerprints, so
+  // it is never shown; removals are listed below, with no address.
+  async #doNotContact(fmt: (s: string) => string): Promise<VNode> {
+    let removals: readonly DoNotContactRemoval[] | Error;
+    try {
+      removals = await this.#o.client.listDoNotContactRemovals();
+    } catch (err) {
+      removals = err instanceof Error ? err : new Error(String(err));
+    }
+    const listed = this.#dncResult?.filter((e) => e.listed) ?? [];
+    const channelWord = (c: string) => (c === "sms" ? "phone number" : "email address");
+    return h(
+      "section",
+      { class: "do-not-contact" },
+      h("h2", {}, "Do-not-contact list"),
+      h("p", { class: "muted" }, "An address goes on this list when its contact is deleted on request, and never gets marketing while it is listed. The list holds only fingerprints, so type the address to see whether it is on it. Removing it does not give consent: the person has to opt in again."),
+      this.#dncStatus ? (this.#dncStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#dncStatus.messages.join(" ")) : errorBox("Could not check the list.", this.#dncStatus.messages)) : null,
+      hOn(
+        "form",
+        { class: "form", id: "form-dnc-check" },
+        { submit: (v) => this.checkDoNotContact(v) },
+        h("div", { class: "field" }, h("label", { for: "f-dnc-address" }, "Email address or phone number"), h("input", { id: "f-dnc-address", name: "address", value: this.#dncAddress, autocomplete: "off" })),
+        h("button", { type: "submit" }, "Check"),
+      ),
+      this.#dncResult === null
+        ? null
+        : h(
+            "div",
+            { id: "dnc-result" },
+            this.#dncResult.map((e) =>
+              h("p", { class: e.listed ? "attention" : "muted" }, e.listed ? `This ${channelWord(e.channel)} is on the do-not-contact list (since ${fmt(e.addedAt ?? "")}).` : `This ${channelWord(e.channel)} is not on the list.`),
+            ),
+            listed.length === 0
+              ? null
+              : this.#dncConfirm
+                ? h(
+                    "div",
+                    { class: "confirm" },
+                    h("span", {}, "Remove this address from the do-not-contact list? It stays a record: who removed it and when, never the address. The person is not given consent; they have to opt in again."),
+                    hOn("button", { type: "button", class: "danger", id: "dnc-remove-now" }, { click: () => this.removeDoNotContact() }, "Remove from the list"),
+                    hOn("button", { type: "button", id: "dnc-remove-cancel" }, { click: () => ((this.#dncConfirm = false), this.#o.onChange()) }, "Cancel"),
+                  )
+                : hOn("button", { type: "button", class: "danger", id: "dnc-remove" }, { click: () => ((this.#dncConfirm = true), this.#o.onChange()) }, "Remove from the list"),
+          ),
+      h("h3", {}, "Removals"),
+      removals instanceof Error
+        ? errorBox("Could not load the removals.", errorMessages(removals))
+        : removals.length === 0
+          ? h("p", { class: "muted" }, "No address has been removed from the list.")
+          : h(
+              "table",
+              { class: "table", id: "dnc-removals-table" },
+              h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Removed"), h("th", { scope: "col" }, "By"), h("th", { scope: "col" }, "Kind"), h("th", { scope: "col" }, "Listed since"))),
+              h(
+                "tbody",
+                {},
+                removals.map((r) =>
+                  h(
+                    "tr",
+                    { id: `dnc-removal-${r.id}` },
+                    h("td", {}, h("time", { datetime: r.removedAt }, fmt(r.removedAt))),
+                    h("td", {}, reveal(r.removedByName ?? r.removedBy, { newlines: false })),
+                    h("td", {}, channelWord(r.channel)),
+                    h("td", {}, h("time", { datetime: r.listedAt }, fmt(r.listedAt))),
+                  ),
+                ),
+              ),
+            ),
     );
   }
 
@@ -168,6 +251,32 @@ export class ContactsView {
   async search(values: FormValues): Promise<void> {
     this.#text = typeof values.text === "string" ? values.text.trim() : "";
     this.#confirm = null;
+    this.#o.onChange();
+  }
+
+  async checkDoNotContact(values: FormValues): Promise<void> {
+    this.#dncAddress = typeof values.address === "string" ? values.address.trim() : "";
+    this.#dncConfirm = false;
+    this.#dncStatus = undefined;
+    this.#dncResult = null;
+    try {
+      this.#dncResult = await this.#o.client.checkDoNotContact(this.#dncAddress);
+    } catch (err) {
+      this.#dncStatus = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#o.onChange();
+  }
+
+  async removeDoNotContact(): Promise<void> {
+    this.#dncConfirm = false;
+    try {
+      const removed = await this.#o.client.removeDoNotContact(this.#dncAddress);
+      this.#dncStatus = { kind: "ok", messages: [`Removed from the do-not-contact list (${removed.length === 1 ? "1 entry" : `${removed.length} entries`}). This does not give consent: the person has to opt in again.`] };
+      this.#dncAddress = "";
+      this.#dncResult = null;
+    } catch (err) {
+      this.#dncStatus = { kind: "error", messages: errorMessages(err) };
+    }
     this.#o.onChange();
   }
 

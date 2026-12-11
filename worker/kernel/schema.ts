@@ -539,6 +539,23 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #189 (do-not-contact.ts): an Owner may remove an address from the
+    // do-not-contact list. The entry leaves do_not_contact; this table keeps
+    // the record: who, when and the fingerprint, never the address.
+    name: "0024_do_not_contact_removals",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS do_not_contact_removals (
+        id TEXT PRIMARY KEY,
+        fingerprint TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+        listed_at TEXT NOT NULL,
+        removed_by TEXT NOT NULL,
+        removed_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS do_not_contact_removals_at ON do_not_contact_removals (removed_at)`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

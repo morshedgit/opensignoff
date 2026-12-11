@@ -21,9 +21,9 @@
 // comes back on a new contact or is added later to another one.
 // Transactional messages are not blocked.
 //
-// Nothing lifts a listed address in this version: not a plugin, not a ticked
-// box, not a confirmed sign-up, not a workspace user (docs/kernel.md section
-// 20). The double opt-in email is not sent to a listed address either.
+// Only an Owner lifts a listed address (issue #189, below): not a plugin, not
+// a ticked box, not a confirmed sign-up, not another role (docs/kernel.md
+// section 20). The double opt-in email is not sent to a listed address.
 import type { Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
@@ -58,4 +58,70 @@ export async function listedAt(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel
   const db = await database(env);
   const r = await db.prepare("SELECT added_at FROM do_not_contact WHERE fingerprint = ? AND channel = ?").bind(fp, channel).first<{ added_at: string }>();
   return r?.added_at ?? null;
+}
+
+// Issue #189 (owner 2026-12-11: "Yes, Owner only, logged."). The list holds
+// only fingerprints, so the Owner types the address; the kernel fingerprints
+// it and answers per channel whether it is listed. Addresses are never
+// listed back. A channel is tried when the text normalizes for it.
+export type ListedEntry = { channel: Channel; listed: boolean; addedAt: string | null };
+export type DncRemoval = { id: string; channel: Channel; listedAt: string; removedBy: string; removedByName: string | null; removedAt: string };
+
+export class DncInputError extends Error {}
+
+const CHANNELS: Channel[] = ["email", "sms"];
+
+function addressInput(address: unknown): string {
+  if (typeof address !== "string" || address.trim() === "") throw new DncInputError("address must be a non-empty string");
+  if (address.length > 320) throw new DncInputError("address must be at most 320 characters");
+  return address;
+}
+
+// The channels this text could be an address on, and whether each is listed.
+export async function checkAddress(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, address: unknown): Promise<ListedEntry[]> {
+  const value = addressInput(address);
+  const out: ListedEntry[] = [];
+  for (const channel of CHANNELS) {
+    if (normalizeAddress(channel, value) === null) continue;
+    const at = await listedAt(env, channel, value);
+    out.push({ channel, listed: at !== null, addedAt: at });
+  }
+  if (out.length === 0) throw new DncInputError("That is not an email address or a phone number.");
+  return out;
+}
+
+// Owner only (api.ts). Removes the entry on every channel it is listed on and
+// records who, when and the fingerprint. Removing it gives no consent: the
+// person must opt in again. Returns the removed entries, empty when the
+// address was not listed.
+export async function removeAddress(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, address: unknown, by: { userId: string }): Promise<ListedEntry[]> {
+  const value = addressInput(address);
+  const db = await database(env);
+  const now = new Date().toISOString();
+  const removed: ListedEntry[] = [];
+  const statements: D1PreparedStatement[] = [];
+  for (const channel of CHANNELS) {
+    const fp = await fingerprint(env, channel, value);
+    if (fp === null) continue;
+    const row = await db.prepare("SELECT added_at FROM do_not_contact WHERE fingerprint = ? AND channel = ?").bind(fp, channel).first<{ added_at: string }>();
+    if (!row) continue;
+    removed.push({ channel, listed: false, addedAt: row.added_at });
+    statements.push(
+      db.prepare("DELETE FROM do_not_contact WHERE fingerprint = ? AND channel = ?").bind(fp, channel),
+      db.prepare("INSERT INTO do_not_contact_removals (id, fingerprint, channel, listed_at, removed_by, removed_at) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), fp, channel, row.added_at, by.userId, now),
+    );
+  }
+  if (statements.length > 0) await db.batch(statements);
+  return removed;
+}
+
+// Newest first, at most 50. No address, no fingerprint.
+export async function listRemovals(env: Pick<KernelEnv, "DB">): Promise<DncRemoval[]> {
+  const db = await database(env);
+  const rows = (
+    await db
+      .prepare("SELECT r.id, r.channel, r.listed_at, r.removed_by, r.removed_at, u.name AS user_name FROM do_not_contact_removals r LEFT JOIN users u ON u.id = r.removed_by ORDER BY r.removed_at DESC, r.id DESC LIMIT 50")
+      .all<{ id: string; channel: Channel; listed_at: string; removed_by: string; removed_at: string; user_name: string | null }>()
+  ).results;
+  return rows.map((r) => ({ id: r.id, channel: r.channel, listedAt: r.listed_at, removedBy: r.removed_by, removedByName: r.user_name, removedAt: r.removed_at }));
 }

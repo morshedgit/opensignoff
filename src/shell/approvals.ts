@@ -798,8 +798,27 @@ function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message
       p.message.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(p.message.subject))) : null,
       isStr(p.message.body) ? pre(p.message.body) : h("p", { class: "notice error" }, "The message has no body."),
     ),
-    p.message.channel === "email" ? h("p", { class: "muted" }, "opensignoff adds your business name and address at the bottom, and for a marketing email an unsubscribe link. The plugin cannot change or remove them.") : null,
+    p.message.channel === "email" ? footerView(p) : null,
     isObj(p.template) ? templateView(p.template) : null,
+  );
+}
+
+// Issue #190: the exact footer the email will carry, from your business
+// settings as they were when this was asked for. If they change before it is
+// sent, it is not sent.
+function footerView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode {
+  const f = p.footer;
+  const note = "The plugin cannot change or remove it. If your business name or address in Settings changes before this is sent, it is not sent.";
+  if (!isObj(f) || !isStr(f.text) || f.text === "") {
+    return h("p", { class: "muted" }, "opensignoff adds your business name and address at the bottom, and for a marketing email an unsubscribe link. The plugin cannot change or remove them.");
+  }
+  return h(
+    "div",
+    { class: "footer-preview" },
+    h("p", {}, "opensignoff adds this footer below the message:"),
+    pre(String(f.text)),
+    isStr(f.fallbackSubject) ? h("p", {}, h("strong", {}, "No subject was written, so the subject will be: "), reveal(String(f.fallbackSubject))) : null,
+    h("p", { class: "muted" }, note),
   );
 }
 
@@ -807,7 +826,7 @@ const VAR_FROM: Record<string, string> = {
   contact: "the contact, from your contacts",
   business: "Settings, Business",
   plugin: "the plugin",
-  default: "the template's default (the value was missing)",
+  default: "the template's default (the value was missing or could not be used)",
 };
 
 // Issue #159: the template the message was written from and each value put

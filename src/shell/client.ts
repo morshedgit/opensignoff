@@ -48,6 +48,10 @@ export type ApprovalPayload =
       // message from, and each placeholder's value. The card renders it
       // again and offers Approve only when that gives `message`.
       readonly template?: { readonly subject?: string; readonly body: string; readonly vars: readonly TemplateVar[] };
+      // Issue #190: for an email, the footer opensignoff adds (the business as
+      // it was when the ticket was made) and the subject used when the
+      // message has none. The send is refused if the business changed since.
+      readonly footer?: { readonly business: { readonly name: string; readonly address: string } | null; readonly text: string; readonly fallbackSubject: string | null };
     }
   // http.write: the exact request the gateway will send. The secret is never
   // included; `credential` only names it.
@@ -169,6 +173,11 @@ export type ContactSummary = {
   readonly phone: string | null;
   readonly updatedAt: string;
 };
+
+// The do-not-contact list (issue #189): the Owner types an address, the kernel
+// says whether it is listed. Never a list of addresses.
+export type DoNotContactEntry = { readonly channel: "email" | "sms"; readonly listed: boolean; readonly addedAt: string | null };
+export type DoNotContactRemoval = { readonly id: string; readonly channel: "email" | "sms"; readonly listedAt: string; readonly removedBy: string; readonly removedByName: string | null; readonly removedAt: string };
 
 // A contact deletion on request (issue #163). No personal detail: who, when,
 // counts, and per plugin whether it confirmed.
@@ -308,6 +317,10 @@ export interface KernelClient {
   findContacts(text?: string): Promise<readonly ContactSummary[]>;
   deleteContact(contactId: string): Promise<ContactDeletionInfo>;
   listContactDeletions(): Promise<readonly ContactDeletionInfo[]>;
+  // The do-not-contact list (issue #189), Owner only.
+  checkDoNotContact(address: string): Promise<readonly DoNotContactEntry[]>;
+  removeDoNotContact(address: string): Promise<readonly DoNotContactEntry[]>;
+  listDoNotContactRemovals(): Promise<readonly DoNotContactRemoval[]>;
   // Sending limits (issue #164): anyone reads them; an Owner sets them and
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
@@ -463,6 +476,15 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async listContactDeletions() {
       return (await call<{ deletions: ContactDeletionInfo[] }>("GET", "/contact-deletions")).deletions;
+    },
+    async checkDoNotContact(address) {
+      return (await call<{ entries: DoNotContactEntry[] }>("POST", "/do-not-contact/check", { address })).entries;
+    },
+    async removeDoNotContact(address) {
+      return (await call<{ removed: DoNotContactEntry[] }>("POST", "/do-not-contact/remove", { address })).removed;
+    },
+    async listDoNotContactRemovals() {
+      return (await call<{ removals: DoNotContactRemoval[] }>("GET", "/do-not-contact/removals")).removals;
     },
     async getBusinessIdentity() {
       return (await call<{ identity: BusinessIdentity | null }>("GET", "/settings/business")).identity;

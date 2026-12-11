@@ -17,6 +17,7 @@ import type { ContactMessage, TemplateMessage } from "../../contract/v0/types.ts
 import type { Manifest, MessageClass } from "../../contract/v0/validate.ts";
 import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
+import { emailFooter, fallbackSubject, FOOTER_LINK_STANDIN } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
 import { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
 import { takeSendSlot } from "./send-limits.ts";
@@ -51,7 +52,24 @@ export type ConsentShown = Extract<ConsentBasis, { valid: true }> | null;
 // rendered text, rendered once here; the card shows both, and the performer
 // sends `message` only, never rendering again.
 export type StoredTemplate = { subject?: string; body: string; vars: TemplateVar[] };
-export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; template?: StoredTemplate };
+//
+// `footer` (issue #190): for an email, the business name and address as they
+// were when the ticket was made, the footer text the email channel will add
+// (the unsubscribe link stands in as FOOTER_LINK_STANDIN, since it is made
+// for the person when the email is sent) and the subject used when the
+// message has none. The send is refused if Settings, Business changed since,
+// so what was approved is what goes out.
+export type StoredFooter = { business: { name: string; address: string } | null; text: string; fallbackSubject: string | null };
+export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; template?: StoredTemplate; footer?: StoredFooter };
+
+// The exact footer an email will carry, from the business as it is now.
+export function footerFor(business: { name: string; address: string } | null, marketing: boolean, subject: string | undefined): StoredFooter {
+  return {
+    business,
+    text: business ? emailFooter(business, marketing, FOOTER_LINK_STANDIN) : "",
+    fallbackSubject: business && subject === undefined ? fallbackSubject(business) : null,
+  };
+}
 
 async function businessForTemplate(env: KernelEnv): Promise<{ name: string; address: string } | null> {
   const db = await database(env);
@@ -137,10 +155,13 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
     ...(text.subject !== undefined ? { subject: text.subject } : {}),
     ...(messageClass !== undefined ? { messageClass } : {}),
   };
-  return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent, ...(template ? { template } : {}) };
+  const footer = channel === "email" ? footerFor(await businessForTemplate(env), purpose.kind === "marketing", text.subject) : undefined;
+  return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent, ...(template ? { template } : {}), ...(footer ? { footer } : {}) };
 }
 
 export { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
+
+export const BUSINESS_CHANGED_REASON = "The business name or address in Settings, Business changed after this email was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask for the message again, so the new footer can be approved.";
 
 // Performs an approved notify.contact ticket. `manifest` is the plugin's
 // manifest now: a transactional class it no longer declares makes the
@@ -152,6 +173,16 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   const to = message.channel === "email" ? recipient.email : recipient.phone;
   const now = message.channel === "email" ? contact.email : contact.phone;
   if (!to || to !== now) throw new Error(`the contact's ${message.channel === "email" ? "email address" : "phone number"} changed after this was approved; nothing was sent`);
+  // Issue #190: the footer the approver saw carries the business name and
+  // address as they were then; if Settings changed since, the email would
+  // not be what was approved.
+  if (message.channel === "email" && stored.footer) {
+    const now = await businessForTemplate(env);
+    const was = stored.footer.business;
+    if (was?.name !== now?.name || was?.address !== now?.address) {
+      return { ok: false, error: "the business name or address changed after this was approved; nothing was sent", reason: BUSINESS_CHANGED_REASON };
+    }
+  }
   // Consent again, now: it may have been withdrawn or expired while the
   // ticket waited. A ticket stored before contract 0.3 has no purpose and
   // counts as marketing.

@@ -428,7 +428,23 @@ describe("approval inbox", () => {
     assert.ok(text.includes("Hi Ana, shade <b>Coral</b>."), text);
     assert.match(text, /Written from a template with 2 placeholders/);
     assert.match(text, /\{\{ values\.shade \}\}<b>Coral<\/b>the plugin/);
-    assert.match(text, /opensignoff adds your business name and address at the bottom/);
+    assert.match(text, /opensignoff adds your business name and address at the bottom/, "an older ticket has no footer text, so the general note stays");
+    // Issue #190: a ticket with the footer shows its exact text and the fallback subject.
+    const withFooter = {
+      ...ok,
+      message: { contactId: "c", channel: "email", body: "Hi Ana." },
+      template: undefined,
+      footer: { business: { name: "Nail Studio", address: "1 Main St" }, text: "-- \nNail Studio\n1 Main St\n\nTo stop, open [a link made for this person when the email is sent]", fallbackSubject: "A message from Nail Studio" },
+    };
+    assert.deepEqual(payloadProblems(withFooter as never), []);
+    const ft = textContent(payloadView(withFooter as never));
+    assert.match(ft, /opensignoff adds this footer below the message:/);
+    assert.ok(ft.includes("Nail Studio\n1 Main St"), ft);
+    assert.match(ft, /the subject will be: A message from Nail Studio/);
+    assert.match(ft, /changes before this is sent, it is not sent/);
+    // A default used for a value that could not be used says so.
+    const dflt = { ...ok, template: { ...template, vars: [{ ...vars[0], value: "there", source: "default" }, vars[1]] }, message: { ...ok.message, subject: "For there", body: "Hi there, shade <b>Coral</b>." } };
+    assert.match(textContent(payloadView(dflt as never)), /the template's default \(the value was missing or could not be used\)/);
     // The stored message and the template disagree: no Approve.
     for (const bad of [
       { ...ok, message: { ...ok.message, body: "Hi Ana, shade Teal." } },
@@ -1236,6 +1252,40 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.ok(byId(mv, "contact-c-1"));
     assert.equal(findAll(mv, (e) => (e.attrs.id ?? "").startsWith("delete-contact-")).length, 0);
     assert.ok(!textContent(mv).includes("Deletions on request"));
+    assert.ok(!textContent(mv).includes("Do-not-contact list"), "a Marketer does not see the list");
+  });
+
+  test("the Contacts view: an Owner checks an address on the do-not-contact list and removes it after a confirm step (issue #189)", async () => {
+    const { kernel, shell } = await pageSetup();
+    kernel.doNotContact.add("gone@example.com");
+    let view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(view), /Do-not-contact list/);
+    assert.match(textContent(view), /No address has been removed from the list\./);
+    assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0, "nothing to remove before an address is checked");
+
+    await byId(view, "form-dnc-check").on.submit!({ address: "fine@example.com" });
+    view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(byId(view, "dnc-result")), /is not on the list/);
+    assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0);
+
+    await byId(view, "form-dnc-check").on.submit!({ address: "gone@example.com" });
+    view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(byId(view, "dnc-result")), /is on the do-not-contact list/);
+    await byId(view, "dnc-remove").on.click!();
+    view = await shell.render(parseHash("#/contacts"));
+    assert.ok(kernel.doNotContact.has("gone@example.com"), "nothing happens before the confirm step");
+    assert.match(textContent(byId(view, "dnc-result")), /not given consent|not given/);
+    await byId(view, "dnc-remove-cancel").on.click!();
+    view = await shell.render(parseHash("#/contacts"));
+    assert.ok(kernel.doNotContact.has("gone@example.com"));
+    await byId(view, "dnc-remove").on.click!();
+    view = await shell.render(parseHash("#/contacts"));
+    await byId(view, "dnc-remove-now").on.click!();
+    assert.ok(!kernel.doNotContact.has("gone@example.com"));
+    view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(view), /Removed from the do-not-contact list/);
+    assert.ok(byId(view, "dnc-removals-table"));
+    assert.ok(!textContent(view).includes("gone@example.com"), "the address is not shown again");
   });
 
   test("the Pages view lists draft previews for Owners and Marketers, read-only, each linking to its preview route; Staff gets no list", async () => {
