@@ -6,7 +6,7 @@
 // deletions, with no personal detail, and for each plugin that could hold the
 // contact's data whether it confirmed. Names are plugin or visitor text:
 // shown as text, hidden characters as markers.
-import type { ContactDeletionInfo, ContactDeletionStatus, ContactSummary, DoNotContactEntry, DoNotContactRemoval, KernelClient, WorkspaceUser } from "./client.ts";
+import type { ContactDeletionInfo, ContactDeletionStatus, ContactFieldInfo, ContactSummary, DoNotContactEntry, DoNotContactRemoval, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -93,7 +93,7 @@ export class ContactsView {
         : h(
             "table",
             { class: "table", id: "contacts-table" },
-            h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Name"), h("th", { scope: "col" }, "Email"), h("th", { scope: "col" }, "Phone"), h("th", { scope: "col" }, "Updated"), owner ? h("th", { scope: "col" }, "") : null)),
+            h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Name"), h("th", { scope: "col" }, "Email"), h("th", { scope: "col" }, "Phone"), h("th", { scope: "col" }, "Details from plugins"), h("th", { scope: "col" }, "Updated"), owner ? h("th", { scope: "col" }, "") : null)),
             h(
               "tbody",
               {},
@@ -104,6 +104,7 @@ export class ContactsView {
                   h("td", {}, c.name ? one(c.name.text) : h("span", { class: "muted" }, "No name")),
                   h("td", {}, one(c.email)),
                   h("td", {}, one(c.phone)),
+                  h("td", {}, this.#fields(c.id, c.fields ?? [])),
                   h("td", {}, h("time", { datetime: c.updatedAt }, fmt(c.updatedAt))),
                   owner ? h("td", {}, this.#deleteControl(c.id)) : null,
                 ),
@@ -184,6 +185,20 @@ export class ContactsView {
                 ),
               ),
             ),
+    );
+  }
+
+  // Contract 0.4 (issue #168): what installed plugins keep on the contact,
+  // read only. Each line names the plugin; everything but the type is the
+  // plugin's text, shown as text.
+  #fields(id: string, fields: readonly ContactFieldInfo[]): VNode {
+    if (fields.length === 0) return h("span", { class: "muted" }, "None");
+    const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+    const value = (f: ContactFieldInfo) => (f.type === "boolean" ? (f.value.value ? "yes" : "no") : one(f.value.value));
+    return h(
+      "ul",
+      { class: "contact-fields", id: `contact-fields-${id}` },
+      fields.map((f) => h("li", {}, h("strong", {}, one(f.title.text)), ": ", value(f), " ", h("span", { class: "muted" }, "(from ", one(f.displayName.text), ")"))),
     );
   }
 

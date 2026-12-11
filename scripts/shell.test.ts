@@ -383,6 +383,37 @@ describe("approval inbox", () => {
     assert.ok(!view.includes("No new permissions."), "a changed class is a consent change");
   });
 
+  // Issue #168 (contract 0.4).
+  test("the install screen lists the contact fields; an update that changes one needs consent and says what is kept unused", () => {
+    const withFields = (b: Record<string, string>, fields: unknown, version?: string) => {
+      const m = JSON.parse(b["manifest.json"]);
+      m.contractVersion = "0.4";
+      if (version) m.version = version;
+      m.scopes = [...m.scopes, "crm.fields.write"];
+      m.contactFields = fields;
+      const ui = JSON.parse(b["ui.json"]);
+      ui.contractVersion = "0.4";
+      return { ...b, "manifest.json": JSON.stringify(m, null, 2), "ui.json": JSON.stringify(ui) };
+    };
+    const base = readExampleBundle("salon-walkin");
+    const fields = [
+      { name: "nailShade", title: "Nail shade", type: "text", description: "The shade chosen at the last visit." },
+      { name: "tier", title: "Membership", type: "choice", options: ["silver", "gold"] },
+    ];
+    const installed = withFields(base, fields);
+    const install = textContent(bundleView(null, installed));
+    assert.match(install, /Details it keeps on your contacts/);
+    assert.match(install, /nailShade.*Nail shade: text\. The shade chosen at the last visit\./s);
+    assert.match(install, /tier.*Membership: one of silver, gold/s);
+    const same = withFields(exampleUpgrade(base), fields);
+    assert.doesNotMatch(textContent(bundleView(installed, same)), /Contact details this update/);
+    const changed = withFields(exampleUpgrade(base), [{ ...fields[1], options: ["silver", "bronze"] }]);
+    const view = textContent(bundleView(installed, changed));
+    assert.match(view, /Contact details this update adds or changes \(you consent to these again\)/);
+    assert.match(view, /values that no longer fit are kept but no longer used/);
+    assert.match(view, /Contact details this update removes.*Their values are kept but no longer shown or used\..*nailShade/s);
+  });
+
   test("a contact message card shows its purpose and consent; a marketing message without valid consent, or an unknown purpose, offers no Approve", () => {
     const base = { kind: "contact_message", message: { contactId: "c", channel: "sms", body: "Offer" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } };
     const implied = { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" };
@@ -1239,6 +1270,21 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     const d = textContent(byId(view, "contact-deletion-deletion-1"));
     assert.match(d, /keeper confirmed/);
     assert.match(d, /salon-walkin did not confirm: it was not told/);
+
+    // Issue #168: what plugins keep on the contact, as text, naming the plugin.
+    assert.match(textContent(byId(view, "contact-c-2")), /None/);
+    kernel.contacts.push({
+      ...person,
+      id: "c-3",
+      fields: [
+        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "nailShade", title: { kind: "untrusted_text", text: "Nail shade", source: "plugin" }, type: "text", value: { kind: "untrusted_data", value: "<b>coral</b>", source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
+        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "member", title: { kind: "untrusted_text", text: "Member", source: "plugin" }, type: "boolean", value: { kind: "untrusted_data", value: true, source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
+      ],
+    } as never);
+    view = await shell.render(parseHash("#/contacts"));
+    const fields = byId(view, "contact-fields-c-3");
+    assert.equal(textContent(fields), "Nail shade: <b>coral</b> (from Salon walk-ins)Member: yes (from Salon walk-ins)");
+    assert.equal(byTag(fields, "b").length, 0, "a value is text, never markup");
 
     // Search goes to the kernel.
     await byId(view, "form-contact-search").on.submit!({ text: "other" });

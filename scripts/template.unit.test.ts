@@ -61,8 +61,15 @@ describe("rendering", () => {
     assert.equal(renderTemplate({ body: "a }} b" }, ctx()).body, "a }} b");
   });
 
-  test("custom contact fields are reserved until they exist (#168)", () => {
-    refused(() => renderTemplate({ body: "{{ contact.fields.birthday }}" }, ctx()), /custom contact fields are not available/);
+  test("contact.fields.<key> reads the sending plugin's own declared fields (#168)", () => {
+    refused(() => renderTemplate({ body: "{{ contact.fields.birthday }}" }, ctx()), /not one of this plugin's contact fields/);
+    const fields = { nailShade: "coral", tier: null };
+    refused(() => renderTemplate({ body: "{{ contact.fields.birthday }}" }, ctx({ fields })), /not one of this plugin's contact fields/);
+    const r = renderTemplate({ body: "Your shade: {{ contact.fields.nailShade }}, {{ contact.fields.tier | no tier yet }}." }, ctx({ fields }));
+    assert.equal(r.body, "Your shade: coral, no tier yet.");
+    assert.deepEqual(r.vars.map((v) => [v.name, v.source]), [["contact.fields.nailShade", "contact"], ["contact.fields.tier", "default"]]);
+    refused(() => renderTemplate({ body: "{{ contact.fields.tier }}" }, ctx({ fields })), /no value for tier/);
+    refused(() => renderTemplate({ body: "{{ contact.fields.nailShade }}" }, ctx({ fields: { nailShade: "see example.com" } })), /link or an address/);
   });
 
   test("a value is one line of plain text: no line break, control or hidden character, at most 500 characters", () => {

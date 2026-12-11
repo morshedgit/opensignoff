@@ -63,7 +63,7 @@ No tool approves, rejects, decides or publishes. `scripts/mcp.test.ts` checks th
 | `get_plugin_log` | owner | read | `readPluginLog` |
 | `list_plugin_actions` | any | read | the registry's manifests; each action's `roles` (contract 0.3), `null` when every role may run it |
 | `call_plugin_action` | any | plugin_action | `PluginSupervisor.callAction`; `action.forbidden` when the action's `roles` leave out the user's role (issue #22) |
-| `find_contacts`, `get_contact`, `find_deals` | any | read | `crm.findContacts`, `getContact`, `getHistory`, `findDeals` |
+| `find_contacts`, `get_contact`, `find_deals` | any | read | `crm.findContacts`, `getContact`, `getHistory`, `findDeals`; `get_contact` adds `contact.fields`, the values installed plugins keep on the contact (contract 0.4, docs/kernel.md section 22), with title, display name and value wrapped |
 | `list_approvals` | any | read | `readableApprovals`: what the user may decide plus what they asked for or their plugin action queued (issue #52) |
 | `get_approval` | any | read | `ApprovalQueue.get` with `mayRead` (`mayDecide`, `requestedBy` or `runBy`) |
 | `request_approval` | owner, marketer | ticket | `checkApprovalRequest`, `ApprovalQueue.create` |

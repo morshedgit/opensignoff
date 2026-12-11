@@ -10,6 +10,7 @@ import { readPluginBundle } from "./plugin-bundle.ts";
 import { unsupportedKeywords, validateSchema } from "../contract/v0/jsonschema.ts";
 import {
   bindingsFor,
+  contactFieldProblem,
   credentialPlaceholder,
   credentialWire,
   cronProblem,
@@ -1107,5 +1108,79 @@ describe("contract 0.3: readScopes on emitted events", () => {
       assert.deepEqual(upgraded(["crm.contacts.read", "crm.timeline.read"]).loosenedEvents, []);
       assert.deepEqual(upgraded(["crm.contacts.read", "crm.timeline.read", "crm.deals.read"]).loosenedEvents, []);
     });
+  });
+});
+
+// Contract 0.4: contact fields declared by plugins (issue #168).
+describe("contract 0.4: contactFields", () => {
+  const FIELDS = [
+    { name: "nailShade", title: "Nail shade", type: "text" },
+    { name: "tier", title: "Membership", type: "choice", options: ["silver", "gold"] },
+  ];
+  const withFields = (fields: unknown, o: { version?: string; scope?: boolean } = {}) =>
+    mutate((p) => {
+      p.manifest.contractVersion = p.ui.contractVersion = o.version ?? "0.4";
+      if (o.scope !== false) p.manifest.scopes.push("crm.fields.write");
+      if (fields !== undefined) p.manifest.contactFields = fields;
+    });
+
+  test("a 0.4 bundle may declare contact fields with crm.fields.write", () => assert.deepEqual(validateBundle(withFields(FIELDS)).errors, []));
+  test("a 0.3 bundle cannot use them", () => {
+    const scopeAt = JSON.parse(withFields(FIELDS)["manifest.json"]).scopes.length - 1;
+    const { errors } = validateBundle(withFields(FIELDS, { version: "0.3" }));
+    assert.deepEqual(errors.map((e) => [e.code, e.path]).sort(), [["manifest.contract-feature", "/contactFields"], ["manifest.contract-feature", `/scopes/${scopeAt}`]].sort());
+  });
+  test("contactFields need the scope, and the scope needs contactFields", () => {
+    expectOnly(withFields(FIELDS, { scope: false }), "manifest.scope-missing", { path: "/contactFields" });
+    expectOnly(withFields(undefined), "manifest.contact-field", { path: "/scopes" });
+  });
+  test("options go with choice fields only", () => {
+    expectOnly(withFields([{ name: "tier", title: "Membership", type: "choice" }]), "manifest.contact-field", { path: "/contactFields/0" });
+    expectOnly(withFields([{ name: "shade", title: "Shade", type: "text", options: ["a"] }]), "manifest.contact-field", { path: "/contactFields/0/options" });
+  });
+  test("names are unique identifiers; at most 20 fields; only the five types", () => {
+    expectOnly(withFields([FIELDS[0], { ...FIELDS[0], title: "Again" }]), "manifest.duplicate-name", { path: "/contactFields/1/name" });
+    expectOnly(withFields([{ ...FIELDS[0], name: "nail-shade" }]), "schema.pattern", { path: "/contactFields/0/name" });
+    expectOnly(withFields([{ ...FIELDS[0], type: "email" }]), "schema.enum", { path: "/contactFields/0/type" });
+    expectOnly(withFields(Array.from({ length: 21 }, (_, i) => ({ name: `f${i}`, title: `F${i}`, type: "number" }))), "schema.maxItems", { path: "/contactFields" });
+  });
+  test("contactFieldProblem: the one value check", () => {
+    const f = (type: string, options?: string[]) => ({ name: "x", title: "X", type, ...(options ? { options } : {}) }) as Parameters<typeof contactFieldProblem>[0];
+    assert.equal(contactFieldProblem(f("text"), "coral"), null);
+    assert.match(contactFieldProblem(f("text"), "")!, /text field/);
+    assert.match(contactFieldProblem(f("text"), "x".repeat(501))!, /text field/);
+    assert.equal(contactFieldProblem(f("number"), -1.5), null);
+    assert.match(contactFieldProblem(f("number"), Infinity)!, /number field/);
+    assert.match(contactFieldProblem(f("number"), "3")!, /number field/);
+    assert.equal(contactFieldProblem(f("boolean"), false), null);
+    assert.match(contactFieldProblem(f("boolean"), 0)!, /boolean field/);
+    assert.equal(contactFieldProblem(f("date"), "2028-02-29"), null);
+    for (const bad of ["2026-02-29", "2026-13-01", "2026-1-01", "2026-12-11T00:00:00Z"]) assert.match(contactFieldProblem(f("date"), bad)!, /date field/, bad);
+    assert.equal(contactFieldProblem(f("choice", ["a", "b"]), "b"), null);
+    assert.match(contactFieldProblem(f("choice", ["a", "b"]), "c")!, /choice field/);
+  });
+
+  const up = (from: unknown, to: unknown) => {
+    const r = validateUpgrade(
+      withFields(from),
+      mutate((p) => {
+        p.manifest.contractVersion = p.ui.contractVersion = "0.4";
+        p.manifest.version = "1.3.0";
+        p.manifest.scopes.push("crm.fields.write");
+        p.manifest.contactFields = to;
+      }),
+    );
+    assert.deepEqual(r.errors, []);
+    return r;
+  };
+  test("an upgrade lists new and changed fields (consent) and removed ones (no consent)", () => {
+    const r = up(FIELDS, [{ ...FIELDS[0], title: "Shade" }, { name: "visits", title: "Visits", type: "number" }]);
+    assert.deepEqual(r.changedFields, ["nailShade", "visits"]);
+    assert.deepEqual(r.removedFields, ["tier"]);
+    assert.equal(r.needsConsent, true);
+    const removedOnly = up(FIELDS, [FIELDS[0]]);
+    assert.deepEqual([removedOnly.changedFields, removedOnly.removedFields, removedOnly.needsConsent], [[], ["tier"], false]);
+    const reordered = up(FIELDS, [{ type: "text", title: "Nail shade", name: "nailShade" }, FIELDS[1]]);
+    assert.deepEqual([reordered.changedFields, reordered.needsConsent], [[], false], "key order is no change");
   });
 });

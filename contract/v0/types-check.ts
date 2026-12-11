@@ -63,6 +63,15 @@ gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", messageClass:
 // @ts-expect-error there is no purpose field: undeclared messages are marketing
 gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", purpose: "transactional" });
 
+// Contract 0.4: contact fields need crm.fields.write.
+declare const keeper: PluginEnv<"crm.fields.write">;
+export const fieldValues: Promise<Readonly<Record<string, string | number | boolean>> | null> = keeper.CRM.getContactFields("c1");
+keeper.CRM.setContactFields("c1", { nailShade: "coral", visits: 3, member: true, lastVisit: "2026-12-11", note: null });
+// @ts-expect-error a field value is a string, a number, a boolean or null
+keeper.CRM.setContactFields("c1", { nailShade: ["coral"] });
+// @ts-expect-error crm.contacts.read does not grant contact fields
+readOnly.CRM.setContactFields("c1", { nailShade: "coral" });
+
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs
 none.CRM;
