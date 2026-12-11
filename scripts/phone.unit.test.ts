@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { findContacts, upsertContact } from "../worker/kernel/crm.ts";
 import { listedAt, listStatements } from "../worker/kernel/do-not-contact.ts";
 import { defaultCountryCode, normalizeCountryCode, normalizePhone, phoneForms, PhoneSettingsError, phoneSettings, setPhoneSettings } from "../worker/kernel/phone.ts";
-import { addSuppression, activeSuppression } from "../worker/kernel/suppression.ts";
+import { addSuppression, activeSuppression, listSuppressions } from "../worker/kernel/suppression.ts";
 import { fakeD1 } from "./fake-d1.ts";
 import { TEST_SECRETS } from "./harness.ts";
 
@@ -93,6 +93,40 @@ test("suppression: the E.164 form blocks a contact stored in a local form, and t
   await addSuppression(e, { channel: "sms", address: "+15550100114", reason: "stop", source: "t" });
   const history = await e.DB.prepare("SELECT kind FROM timeline WHERE contact_id = ?").bind(stored.contact.id).all();
   assert.ok(history.results.some((h: { kind: string }) => h.kind === "suppression.added"), "the local-form contact was found by its number");
+});
+
+test("a country code typed twice without + is still checked as the full number", async () => {
+  const e = env();
+  await setPhoneSettings(e, { defaultCountryCode: "1" }, "owner-1");
+  await addSuppression(e, { channel: "sms", address: "+15550100120", reason: "stop", source: "t" });
+  assert.equal(await activeSuppression(e, "sms", "15550100120"), "stop", "1 555 010 0120 read as national would be +1 1555...");
+  assert.equal(await activeSuppression(e, "sms", "5550100120"), "stop");
+  await e.DB.batch(await listStatements(e.DB, e, [{ channel: "sms", value: "+15550100121" }], AT));
+  assert.equal(await listedAt(e, "sms", "15550100121"), AT);
+});
+
+test("changing a set default country is refused while a contact phone has no +; setting or clearing it is fine", async () => {
+  const e = env();
+  await upsertContact(e, "x", { phone: "5550100122", name: "Local" }); // no country: stored as typed
+  await setPhoneSettings(e, { defaultCountryCode: "1" }, "owner-1"); // from null: fine
+  await assert.rejects(setPhoneSettings(e, { defaultCountryCode: "44" }, "owner-1"), /changing the default country would change which numbers they are/);
+  assert.equal(await defaultCountryCode(e), "1");
+  await setPhoneSettings(e, { defaultCountryCode: "+1" }, "owner-1"); // the same code: fine
+  await setPhoneSettings(e, { defaultCountryCode: null }, "owner-1"); // to null: fine
+  await setPhoneSettings(e, { defaultCountryCode: "44" }, "owner-1"); // from null: fine
+  const e2 = env();
+  await setPhoneSettings(e2, { defaultCountryCode: "1" }, "owner-1");
+  await upsertContact(e2, "x", { phone: "(555) 010-0123" }); // stored with +
+  assert.equal((await setPhoneSettings(e2, { defaultCountryCode: "44" }, "owner-1")).defaultCountryCode, "44", "every number has a +");
+});
+
+test("the suppression list shows the contact of a phone entry stored in a local form", async () => {
+  const e = env();
+  const c = await upsertContact(e, "x", { phone: "5550100124", name: "Legacy" });
+  await setPhoneSettings(e, { defaultCountryCode: "1" }, "owner-1");
+  await addSuppression(e, { channel: "sms", address: "+15550100124", reason: "stop", source: "t" });
+  const list = await listSuppressions(e);
+  assert.equal(list[0]!.contact?.id, c.contact.id);
 });
 
 test("do-not-contact: a deletion blocks the number in both forms", async () => {

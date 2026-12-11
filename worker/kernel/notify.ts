@@ -18,9 +18,10 @@ import type { Manifest, MessageClass } from "../../contract/v0/validate.ts";
 import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
-import { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
+import { NOT_INTERNATIONAL, noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
 import { takeSendSlot } from "./send-limits.ts";
-import { activeSuppression, suppressedText } from "./suppression.ts";
+import { defaultCountryCode } from "./phone.ts";
+import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 
 export { NotifyInputError, notifyTeam, notifyUsers, listNotifications, markRead, type Notification } from "./team.ts";
 import { NotifyInputError } from "./team.ts";
@@ -69,6 +70,7 @@ export async function prepareContactMessage(env: KernelEnv, message: ContactMess
   if (!contact) throw new NotifyInputError(`contact ${message.contactId} does not exist`);
   if (message.channel === "email" && !contact.email) throw new NotifyInputError("this contact has no email address");
   if (message.channel === "sms" && !contact.phone) throw new NotifyInputError("this contact has no phone number");
+  if (message.channel === "sms" && normalizeAddress("sms", contact.phone, await defaultCountryCode(env)) === null) throw new NotifyInputError(`${NOT_INTERNATIONAL.replace(" Nothing was sent.", "")} Nothing was queued.`);
   // Issue #162: the suppression list, before consent (a hard bounce stops a
   // transactional message too).
   const suppressed = await activeSuppression(env, message.channel, (message.channel === "email" ? contact.email : contact.phone)!, purpose.kind);

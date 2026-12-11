@@ -548,7 +548,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
   const RECEIPT = { name: "receipt", title: "Receipt", description: "What was bought and what it cost. No offers." };
   before(async () => {
     await install(bundle({ name: p, contractVersion: "0.3", scopes: ["notify.team", "notify.contact", "crm.contacts.write", "crm.timeline.read", "crm.consent.write"], transactionalMessages: [RECEIPT] }));
-    contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "5550101010", name: "Client N" }])).contact.id;
+    contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550101010", name: "Client N" }])).contact.id;
     // The client told the team they want texts: a Marketer records it.
     const c = await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, marketer);
     assert.equal(c.status, 200, JSON.stringify(c.body));
@@ -581,7 +581,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     assert.deepEqual(a.payload, {
       kind: "contact_message",
       message: { contactId, channel: "sms", body: "Your refill is due." },
-      recipient: { contactId, name: "Client N", email: null, phone: "5550101010" },
+      recipient: { contactId, name: "Client N", email: null, phone: "+15550101010" },
       purpose: { kind: "marketing" },
       consent,
     });
@@ -590,12 +590,12 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const sent = (await fakeLog(p)).filter((e) => e.binding === "OUTBOUND");
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].args[0].to, "5550101010");
+    assert.equal(sent[0].args[0].to, "+15550101010");
     assert.equal(sent[0].args[0].message.body, "Your refill is due.");
     const history = await stubOk(p, "CRM", "getHistory", [contactId]);
     const entry = history.find((h: any) => h.kind === "message.sent");
     assert.equal(entry.source, "core");
-    assert.equal(entry.summary.text, `Sent via test-sms to 5550101010, approved in ${t.approvalId}`);
+    assert.equal(entry.summary.text, `Sent via test-sms to +15550101010, approved in ${t.approvalId}`);
   });
 
   test("negative: when the channel reports a failure, nothing is recorded as sent", async () => {
@@ -614,10 +614,10 @@ describe("notify: team notifications and approval-gated contact messages", () =>
   });
 
   test("negative: if the contact's phone changed after the ticket was made, nothing is sent", async () => {
-    const { contact } = await stubOk(p, "CRM", "upsertContact", [{ email: "moving@example.test", phone: "5550202020" }]);
+    const { contact } = await stubOk(p, "CRM", "upsertContact", [{ email: "moving@example.test", phone: "+15550202020" }]);
     await A.post(`/contacts/${contact.id}/consent`, { channel: "sms", basis: "express" }, owner);
     const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: contact.id, channel: "sms", body: "Hi" }]);
-    await stubOk(p, "CRM", "upsertContact", [{ email: "moving@example.test", phone: "5550303030" }]);
+    await stubOk(p, "CRM", "upsertContact", [{ email: "moving@example.test", phone: "+15550303030" }]);
     const r = await decide(t.approvalId, "approve");
     assert.equal(r.status, 200);
     const after = await A.get("/approvals?state=approved", owner);
@@ -630,7 +630,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
 
   // Issues #157 and #161.
   test("a marketing message needs consent for its channel when it is queued: none, implied from a purchase, withdrawn", async () => {
-    const id = await newContact("5550404040");
+    const id = await newContact("+15550404040");
     const none = await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "20% off this week." }]);
     assert.equal(none.ok, false);
     assert.equal(none.error, "This contact has not consented to marketing text messages, so a marketing message cannot be sent to them. Nothing was queued.");
@@ -647,7 +647,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     assert.equal(a.payload.consent.how, "purchase");
     assert.equal(a.payload.consent.expiresAt, implied.expiresAt);
     // Email is another channel: no consent there.
-    await stubOk(p, "CRM", "upsertContact", [{ phone: "5550404040", email: "buyer@example.test" }]);
+    await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550404040", email: "buyer@example.test" }]);
     assert.match((await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "email", subject: "Offer", body: "x" }])).error!, /not consented to marketing email/);
     // A withdrawal outweighs every implied consent, even one recorded after it.
     assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "withdrawn" }, marketer)).status, 200);
@@ -673,7 +673,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
   });
 
   test("any role records a withdrawal; Staff cannot record express consent", async () => {
-    const id = await newContact("5550808080");
+    const id = await newContact("+15550808080");
     const w = await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "withdrawn" }, staff);
     assert.equal(w.status, 200, JSON.stringify(w.body));
     assert.equal((await smsConsent(id)).status, "withdrawn");
@@ -694,7 +694,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
   });
 
   test("consent is checked again when the approved message is sent: withdrawn while it waited, nothing is sent", async () => {
-    const id = await newContact("5550505050");
+    const id = await newContact("+15550505050");
     await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "enquiry" }]);
     const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Spring offer." }]);
     await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "withdrawn" }, owner);
@@ -710,7 +710,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
   });
 
   test("implied consent expires after the Owner's period; the period is a setting, fixed when the consent is recorded", async () => {
-    const id = await newContact("5550606060");
+    const id = await newContact("+15550606060");
     const at = new Date(Date.now() - 200 * 86400_000).toISOString();
     await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "enquiry", at }]);
     assert.equal((await smsConsent(id)).status, "expired", "183 days after an enquiry by default");
@@ -749,8 +749,15 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     assert.equal((await A.get("/settings/phone", marketer)).body.settings.defaultCountryCode, null);
   });
 
+  test("a text message to a number that is not in full international form is refused when the ticket would be made (issue #183)", async () => {
+    const id = await newContact("5550101999");
+    assert.equal((await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "purchase" }])).ok !== false, true);
+    const r = await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Offer" }]);
+    assert.match(r.error!, /not in full international form, so it cannot be checked against the suppression list\. Nothing was queued\./);
+  });
+
   test("a declared transactional class needs no consent and shows on the card; an undeclared class is refused", async () => {
-    const id = await newContact("5550707070");
+    const id = await newContact("+15550707070");
     const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Paid: 40.00", messageClass: "receipt" }]);
     const a = await shown(t.approvalId);
     assert.deepEqual(a.payload.purpose, { kind: "transactional", class: "receipt", title: RECEIPT.title, description: RECEIPT.description });

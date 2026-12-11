@@ -75,6 +75,19 @@ export function phoneForms(phone: unknown, defaultCode: string | null = null): s
   return [...out];
 }
 
+// The full forms a number may mean. A national number that already starts
+// with the default code (typed without + or 00) may be that code written
+// twice by mistake, or the full number without its +: both are candidates, so
+// a list entry for either one still stops it.
+export function e164Candidates(phone: unknown, defaultCode: string | null = null): string[] {
+  const parts = parsePhone(phone, defaultCode);
+  if (parts === null) return [];
+  const out: string[] = [];
+  if (parts.e164 !== null) out.push(parts.e164);
+  if (defaultCode !== null && /^[0-9]+$/.test(parts.local) && parts.local.startsWith(defaultCode) && INTERNATIONAL.test(parts.local)) out.push(`+${parts.local}`);
+  return [...new Set(out)];
+}
+
 // ---------------------------------------------------------------------------
 // The Owner setting
 // ---------------------------------------------------------------------------
@@ -106,6 +119,12 @@ export async function setPhoneSettings(env: Pick<KernelEnv, "DB">, input: unknow
     if (code === null) throw new PhoneSettingsError("defaultCountryCode must be a country calling code such as +1 or 44, or null");
   }
   const db = await database(env);
+  // Changing one set code to another would give every stored number without a
+  // + (kept as typed, or written under the old code) a new meaning.
+  const current = await defaultCountryCode(env);
+  if (current !== null && code !== null && code !== current && (await db.prepare("SELECT 1 FROM contacts WHERE phone IS NOT NULL AND phone NOT LIKE '+%' LIMIT 1").first())) {
+    throw new PhoneSettingsError("Some contacts have phone numbers written without a country code, so changing the default country would change which numbers they are. Clear the default country first, or rewrite those numbers with a + and the country code.");
+  }
   const now = new Date().toISOString();
   await db
     .prepare("INSERT INTO phone_settings (id, default_country_code, updated_at, updated_by) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET default_country_code = excluded.default_country_code, updated_at = excluded.updated_at, updated_by = excluded.updated_by")

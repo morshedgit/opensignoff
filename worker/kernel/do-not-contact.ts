@@ -27,7 +27,7 @@
 import type { Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
-import { defaultCountryCode, phoneForms } from "./phone.ts";
+import { defaultCountryCode, e164Candidates, phoneForms } from "./phone.ts";
 import { addressFingerprint, normalizeAddress } from "./suppression.ts";
 
 // The fingerprints of an address: the normalized one, and for a phone number
@@ -36,7 +36,13 @@ import { addressFingerprint, normalizeAddress } from "./suppression.ts";
 // is still found in its full form, and the other way round. Empty when it does
 // not normalize.
 export async function fingerprints(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string): Promise<string[]> {
-  const forms = channel === "email" ? [normalizeAddress("email", value)].filter((a): a is string => a !== null) : phoneForms(value, await defaultCountryCode(env));
+  let forms: string[];
+  if (channel === "email") forms = [normalizeAddress("email", value)].filter((a): a is string => a !== null);
+  else {
+    const cc = await defaultCountryCode(env);
+    // Also the number as if its country code was typed twice (phone.ts e164Candidates).
+    forms = [...new Set([...phoneForms(value, cc), ...e164Candidates(value, cc).flatMap((c) => phoneForms(c, cc))])];
+  }
   return Promise.all(forms.map((a) => addressFingerprint(env, channel, a)));
 }
 
