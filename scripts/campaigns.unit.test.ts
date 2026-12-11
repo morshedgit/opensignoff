@@ -66,7 +66,7 @@ test("what a failed send means for the campaign", () => {
   assert.equal(classify("the business name or address changed after this was approved; nothing was sent"), "stop");
   assert.equal(classify("Cloudflare Email Service refused the message (E_SENDER_NOT_VERIFIED); nothing was sent"), "stop");
   // Provider plugins (issue #155): refusals that hit every recipient alike.
-  assert.equal(classify("marketing text messages are not sent yet (no opt-out line); nothing was sent"), "stop");
+  for (const e of ["the text message provider does not report STOP replies; nothing was sent", "provider example-sms cannot carry marketing text messages (no STOP replies); nothing was sent", "the business name changed after this was approved; nothing was sent", "no opt-out line was approved with this marketing text message; nothing was sent"]) assert.equal(classify(e), "stop", e);
   assert.equal(classify("the sms provider example-sms is not installed or no longer serves sms; nothing was sent"), "stop");
   assert.equal(classify("no sender is set for provider example-sms; nothing was sent"), "stop");
   assert.equal(classify("credential api-key of provider example-sms is not connected; nothing was sent"), "stop");

@@ -495,6 +495,14 @@ describe("approval inbox", () => {
     assert.ok(ft.includes("Nail Studio\n1 Main St"), ft);
     assert.match(ft, /the subject will be: A message from Nail Studio/);
     assert.match(ft, /changes before this is sent, it is not sent/);
+    // Issue #199: a marketing text message shows its opt-out line; a
+    // transactional one has none; a marketing one without it says it will not go.
+    const sms = { ...ok, message: { contactId: "c", channel: "sms", body: "20% off this week." }, recipient: { ...ok.recipient, email: null, phone: "+15550100123" }, template: undefined };
+    const line = textContent(payloadView({ ...sms, footer: { business: { name: "Nail Studio", address: "1 Main St" }, text: "Nail Studio: Reply STOP to opt out.", fallbackSubject: null } } as never));
+    assert.match(line, /opensignoff adds this line below the message, on a line of its own:Nail Studio: Reply STOP to opt out\./);
+    assert.match(line, /If your business name in Settings changes before this is sent, it is not sent\./);
+    assert.doesNotMatch(textContent(payloadView({ ...sms, purpose: { kind: "transactional", class: "reminder", title: "Reminder", description: "A reminder." }, consent: null } as never)), /opt out|opt-out/);
+    assert.match(textContent(payloadView(sms as never)), /This marketing text message has no opt-out line, so it will not be sent\./);
     // A default used for a value that could not be used says so.
     const dflt = { ...ok, template: { ...template, vars: [{ ...vars[0], value: "there", source: "default" }, vars[1]] }, message: { ...ok.message, subject: "For there", body: "Hi there, shade <b>Coral</b>." } };
     assert.match(textContent(payloadView(dflt as never)), /the template's default \(the value was missing or could not be used\)/);

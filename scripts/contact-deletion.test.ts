@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, PROBE_ACTIONS, probeWorker, type Session } from "./kit.ts";
+import { api, setBusiness, bundle, PROBE_ACTIONS, probeWorker, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -17,6 +17,7 @@ before(async () => {
   k = await startKernel();
   A = api(k);
   owner = await A.setup();
+  await setBusiness(A, owner); // a marketing text message needs it (issue #199)
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
 });
 

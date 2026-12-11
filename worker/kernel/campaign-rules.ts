@@ -85,7 +85,12 @@ export function classify(error: string): Outcome {
     error.startsWith("the business name and address are not set") ||
     error.startsWith("the business name or address changed") ||
     error.startsWith("the subject has a line break") ||
-    error.startsWith("marketing text messages are not sent yet") ||
+    // Issue #199: a marketing text message with no provider that reports STOP
+    // replies, or whose opt-out line no longer matches (every recipient alike).
+    error.startsWith("the text message provider does not report STOP replies") ||
+    /^provider .* cannot carry marketing text messages/.test(error) ||
+    error.startsWith("the business name changed") ||
+    error.startsWith("no opt-out line was approved") ||
     /^the (email|sms) provider .* is not installed/.test(error) ||
     /^no sender is set for provider/.test(error) ||
     /^credential .* is not connected/.test(error) ||

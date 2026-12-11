@@ -9,7 +9,7 @@ import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, OPEN_INPUT, type Session } from "./kit.ts";
+import { api, BUSINESS, setBusiness, SMS_OPT_OUT, bundle, OPEN_INPUT, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -23,6 +23,7 @@ before(async () => {
   k = await startKernel({ vars: { TEST_EMIT_LIMIT: "20" } });
   A = api(k);
   owner = await A.setup();
+  await setBusiness(A, owner); // a marketing text message needs it (issue #199)
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   staff = await A.addUser(owner, "staff", "s@example.test");
 });
@@ -584,6 +585,8 @@ describe("notify: team notifications and approval-gated contact messages", () =>
       recipient: { contactId, name: "Client N", email: null, phone: "+15550101010" },
       purpose: { kind: "marketing" },
       consent,
+      // Issue #199: the opt-out line, from Settings, Business as it is now.
+      footer: { business: BUSINESS, text: SMS_OPT_OUT, fallbackSubject: null },
     });
     assert.deepEqual((await fakeLog(p)).filter((e) => e.binding === "OUTBOUND"), [], "nothing sent while pending");
     const r = await decide(t.approvalId, "approve");
@@ -591,7 +594,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     const sent = (await fakeLog(p)).filter((e) => e.binding === "OUTBOUND");
     assert.equal(sent.length, 1);
     assert.equal(sent[0].args[0].to, "+15550101010");
-    assert.equal(sent[0].args[0].message.body, "Your refill is due.");
+    assert.equal(sent[0].args[0].message.body, `Your refill is due.\n${SMS_OPT_OUT}`, "the line on a line of its own");
     const history = await stubOk(p, "CRM", "getHistory", [contactId]);
     const entry = history.find((h: any) => h.kind === "message.sent");
     assert.equal(entry.source, "core");

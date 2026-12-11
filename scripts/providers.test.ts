@@ -1,5 +1,5 @@
 // Issue #155: a provider plugin described in the manifest carries approved
-// text messages, in the local runtime with FakeCore off (so no test channel
+// text messages (issue #199: marketing ones with the kernel's opt-out line), in the local runtime with FakeCore off (so no test channel
 // stands in), and a local server standing in for the fictional
 // api.example.com of docs/contract.md section 3. The pure parts (validator,
 // body, id, failures, email) are in scripts/providers.unit.test.ts.
@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, test } from "node:test";
+import { payloadProblems, payloadView } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
+import { textContent } from "../src/shell/vdom.ts";
 import { signPluginEvents } from "../worker/kernel/provider-events.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
@@ -68,8 +70,8 @@ async function run(binding: string, method: string, args: unknown[]) {
   return r.body.result.value;
 }
 
-// Transactional unless said otherwise: a marketing text message is refused
-// while a provider carries SMS (manager decision on PR #198).
+// Transactional unless said otherwise: a marketing text message needs a
+// provider that reports STOP replies (issue #199).
 async function ask(body: string, marketing = false): Promise<string> {
   return (await run("NOTIFY", "contact", [{ contactId, channel: "sms", body, ...(marketing ? {} : { messageClass: "reminder" }) }])).approvalId;
 }
@@ -80,16 +82,24 @@ async function approve(id: string) {
   return r.body.approval;
 }
 const sendAndApprove = async (body = "Your appointment is at 10:00 tomorrow.") => approve(await ask(body));
-let waitingMarketing: string;
-// Issue #160: SMS campaigns made before the pick (a campaign is always
-// marketing).
-const MARKETING_SMS = "Marketing text messages are not sent yet: they need an opt-out line, which is not built.";
+const LINE = "Nail Studio: Reply STOP to opt out.";
+const askMarketing = (body: string) => A.post(`/plugins/${SENDER}/actions/call`, { input: { o: { binding: "NOTIFY", method: "contact", args: [{ contactId, channel: "sms", body }] } } }, owner);
+const refusal = (r: { body: any }) => {
+  assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
+  return JSON.stringify(r.body.result);
+};
+// Issue #160 and #199: SMS campaigns through the provider.
 let smsSegment: string;
-let campaignSending: { campaignId: string; approvalId: string };
-let campaignWaiting: { campaignId: string; approvalId: string };
 async function smsCampaign(): Promise<{ status: number; body: any }> {
   return A.post("/campaigns", { name: "Spring offer", segmentId: smsSegment, channel: "sms", body: "Hi {{ contact.firstName | there }}, 20% off this week." }, marketer);
 }
+async function madeCampaign(): Promise<{ campaignId: string; approvalId: string }> {
+  const r = await smsCampaign();
+  assert.equal(r.status, 202, JSON.stringify(r.body));
+  assert.equal(r.body.recipients, 3);
+  return { campaignId: r.body.campaignId, approvalId: r.body.ticket.approvalId };
+}
+const campaign = async (id: string) => (await A.get(`/campaigns/${id}`, owner)).body.campaign;
 const sentEntries = async () => ((await A.get(`/contacts/${contactId}`, owner)).body.history as any[]).filter((h) => h.kind === "message.sent");
 const channels = async (s: Session = owner) => (await A.get("/settings/channels", s)).body.channels as any[];
 
@@ -112,28 +122,20 @@ describe("a provider plugin for text messages", () => {
     const a = await sendAndApprove();
     assert.equal(a.failure.reason, "No text message (SMS) channel is connected yet, so nothing was sent.");
     assert.equal(seen.length, 0);
-    // A marketing text asked for before any provider is picked; approved later.
-    waitingMarketing = await ask("20% off this week.", true);
+    // No provider that reports STOP replies is picked: no marketing ticket.
+    assert.match(refusal(await askMarketing("20% off this week.")), /no provider that reports STOP replies is chosen for text messages, so a person who replies STOP to the opt-out line could not be stopped\. An Owner picks one in Settings\. Nothing was queued\./);
   });
 
-  test("an SMS campaign made before any provider is picked waits for sign-off as usual (issue #160)", async () => {
+  test("an SMS campaign is not made while no provider that reports STOP replies is picked (issues #160, #199)", async () => {
     const tag = `sms${process.pid % 1000}`;
     assert.equal((await k.post("/test/contacts/seed", { prefix: tag, count: 3, tag, channel: "sms" })).status, 200);
     const seg = await A.post("/segments", { name: "Text list", rule: { all: [{ type: "tag", tag }] } }, owner);
     assert.equal(seg.status, 201, JSON.stringify(seg.body));
     smsSegment = seg.body.segment.id;
-    for (const which of ["sending", "waiting"] as const) {
-      const r = await smsCampaign();
-      assert.equal(r.status, 202, JSON.stringify(r.body));
-      assert.equal(r.body.recipients, 3);
-      const c = { campaignId: r.body.campaignId, approvalId: r.body.ticket.approvalId };
-      if (which === "sending") campaignSending = c;
-      else campaignWaiting = c;
-    }
-    // Approved now; nothing is sent until the cron runs.
-    const a = await approve(campaignSending.approvalId);
-    assert.equal(a.failure, undefined, JSON.stringify(a));
-    assert.equal((await A.get(`/campaigns/${campaignSending.campaignId}`, owner)).body.campaign.state, "sending");
+    const r = await smsCampaign();
+    assert.equal(r.status, 422, JSON.stringify(r.body));
+    assert.match(JSON.stringify(r.body), /campaign\.sms-marketing/);
+    assert.match(JSON.stringify(r.body), /no provider that reports STOP replies is chosen for text messages.*Nothing was created\./);
   });
 
   test("Settings list it; only an Owner picks it, for its own channel, with a valid sender", async () => {
@@ -171,43 +173,6 @@ describe("a provider plugin for text messages", () => {
     assert.equal(entries[0].data.value?.providerRef ?? entries[0].data.providerRef, "msg_1");
   });
 
-  test("marketing text messages are refused while a provider carries SMS: no ticket now, and a waiting one is not sent", async () => {
-    const r = await A.post(`/plugins/${SENDER}/actions/call`, { input: { o: { binding: "NOTIFY", method: "contact", args: [{ contactId, channel: "sms", body: "20% off this week." }] } } }, owner);
-    assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
-    assert.match(JSON.stringify(r.body.result), /Marketing text messages are not sent yet: they need an opt-out line, which is not built\. Nothing was queued\./);
-    const before = seen.length;
-    const a = await approve(waitingMarketing);
-    assert.equal(a.failure.reason, "Marketing text messages are not sent yet: they need an opt-out line, which is not built. Nothing was sent.");
-    assert.equal(seen.length, before, "nothing reached the provider");
-  });
-
-  test("SMS campaigns through the provider are refused: not made, failed at approval, and one already sending stops once with nothing sent (issue #160)", async () => {
-    const before = seen.length;
-    const made = await smsCampaign();
-    assert.equal(made.status, 422, JSON.stringify(made.body));
-    assert.match(JSON.stringify(made.body), /campaign\.sms-marketing/);
-    assert.ok(JSON.stringify(made.body).includes(`${MARKETING_SMS} Nothing was created.`), JSON.stringify(made.body));
-
-    const a = await approve(campaignWaiting.approvalId);
-    assert.equal(a.failure.reason, `${MARKETING_SMS} Nothing was sent.`);
-    const waiting = (await A.get(`/campaigns/${campaignWaiting.campaignId}`, owner)).body.campaign;
-    assert.equal(waiting.state, "failed");
-    assert.equal(waiting.counts.total, 0, "its list is dropped");
-
-    const notices = async () => ((await A.get("/notifications", owner)).body.notifications as { title: string; body: string }[]).filter((x) => x.title === "A campaign did not reach everyone" && x.body.includes(campaignSending.campaignId));
-    const noticesBefore = (await notices()).length;
-    const run = (await k.post("/test/campaigns/run", {})).body;
-    assert.equal(run.handled, 1, "the first recipient's refusal stops the campaign");
-    const c = (await A.get(`/campaigns/${campaignSending.campaignId}`, owner)).body.campaign;
-    assert.equal(c.state, "stopped");
-    assert.match(c.reason, /^Marketing text messages are not sent yet/);
-    assert.equal(c.counts.sent, 0);
-    assert.equal(c.counts.cancelled, 3);
-    assert.equal((await k.post("/test/campaigns/run", {})).body.handled, 0, "a stopped campaign sends nothing more");
-    assert.equal(seen.length, before, "nothing reached the provider");
-    assert.equal((await notices()).length, noticesBefore + 1, "one notice");
-  });
-
   test("a refusal is in kernel words, by the description's mapping; no provider text anywhere", async () => {
     answer = () => ({ status: 402, body: JSON.stringify({ error: UPSTREAM }) });
     const a = await sendAndApprove("Second message.");
@@ -227,6 +192,90 @@ describe("a provider plugin for text messages", () => {
     assert.ok(!everything.includes(KEY), "the key leaked");
     assert.equal((await sentEntries()).length, 1, "failed sends are not on the timeline");
     answer = () => ({ status: 201, body: JSON.stringify({ message: { id: "msg_2" } }) });
+  });
+
+  test("a marketing text message (#199): refused until STOP replies can arrive, then sent with the opt-out line the card shows", async () => {
+    assert.match(refusal(await askMarketing("20% off this week.")), /its callback secret is not connected, so STOP replies to the opt-out line would not reach opensignoff\. An Owner connects it in Settings\. Nothing was queued\./);
+    assert.equal((await A.post(`/settings/provider-events/${PROVIDER}/secret`, { secret: HOOK_SECRET }, owner)).status, 200);
+    assert.match(refusal(await askMarketing("20% off this week.")), /The business name is not set yet, and every marketing text message ends with it in its opt-out line\. An Owner sets it in Settings, Business\. Nothing was queued\./);
+    assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
+    // The line counts toward the 10000-character limit.
+    assert.match(refusal(await askMarketing("x".repeat(10_000 - LINE.length))), new RegExp(`body must be at most ${10_000 - 1 - LINE.length} characters for a marketing text message`));
+    assert.ok(await ask("x".repeat(10_000 - 1 - LINE.length), true), "exactly fits");
+    // The card shows the line; the send adds it on a line of its own.
+    const id = await ask("20% off this week.", true);
+    const card = ((await A.get("/approvals?state=pending", owner)).body.approvals as any[]).find((a) => a.approvalId === id);
+    assert.equal(card.payload.footer.text, LINE);
+    assert.equal(card.payload.footer.business.name, "Nail Studio");
+    const before = seen.length;
+    const a = await approve(id);
+    assert.equal(a.failure, undefined, JSON.stringify(a));
+    assert.equal(JSON.parse(seen[before].body).body, `20% off this week.\n${LINE}`);
+    // A transactional text message has no line.
+    assert.equal((await sendAndApprove("See you at 10:00.")).failure, undefined);
+    assert.equal(JSON.parse(seen[before + 1].body).body, "See you at 10:00.");
+    // The business name changed while it waited (the #190 check): not sent.
+    const renamed = await ask("Last day!", true);
+    assert.equal((await A.post("/settings/business", { name: "Nail Studio Two", address: "1 Main St, Example City" }, owner)).status, 200);
+    assert.equal((await approve(renamed)).failure.reason, "The business name in Settings, Business changed after this text message was approved, and every marketing text message ends with it in its opt-out line, so what was approved is no longer what would go out. Nothing was sent. Ask for the message again, so the new line can be approved.");
+    assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
+    // The callback secret removed while it waited: not sent.
+    const waiting = await ask("Last day!", true);
+    assert.equal((await A.call("DELETE", `/settings/provider-events/${PROVIDER}/secret`, { session: owner })).status, 200);
+    assert.match((await approve(waiting)).failure.reason, /its callback secret is not connected, so STOP replies to the opt-out line would not reach opensignoff\. An Owner connects it in Settings\. Nothing was sent\./);
+    assert.equal(seen.length, before + 2, "nothing else reached the provider");
+  });
+
+  test("a transactional text message whose class an update removed is marketing at send, and has no approved opt-out line: not sent (#199)", async () => {
+    const id = await ask("See you at 10:00.");
+    const up = await k.post(`/test/plugins/${SENDER}/upgrade`, { bundle: bundle({ name: SENDER, version: "1.0.1", contractVersion: "0.3", scopes: ["crm.contacts.write", "notify.contact"] }) });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    assert.equal((await k.post(`/test/approvals/${up.body.ticket.approvalId}/approve`, { userId: owner.user.id })).body.approval.result?.value?.ok, true);
+    const before = seen.length;
+    assert.equal((await approve(id)).failure.reason, "This marketing text message was approved without the opt-out line that every marketing text message ends with, so what was approved is not what would go out. Nothing was sent. Ask for the message again, so the line can be approved.");
+    assert.equal(seen.length, before);
+  });
+
+  test("an SMS campaign (#199): made only once STOP replies can arrive; every text carries the opt-out line the card shows; a removed secret stops it", async () => {
+    // The previous test left the callback secret removed.
+    const none = await smsCampaign();
+    assert.equal(none.status, 422, JSON.stringify(none.body));
+    assert.match(JSON.stringify(none.body), /its callback secret is not connected.*Nothing was created\./);
+    assert.equal((await A.post(`/settings/provider-events/${PROVIDER}/secret`, { secret: HOOK_SECRET }, owner)).status, 200);
+    const sending = await madeCampaign();
+    const later = await madeCampaign();
+    const waiting = await madeCampaign();
+    // The card shows the line, from the business as it is now.
+    const card = ((await A.get("/approvals?state=pending", owner)).body.approvals as any[]).find((a) => a.approvalId === sending.approvalId);
+    assert.equal(card.payload.footer.text, LINE);
+    assert.equal(card.payload.footer.fallbackSubject, null);
+    assert.deepEqual(payloadProblems(card.payload), []);
+    const shown = textContent(payloadView(card.payload, "requester"));
+    assert.ok(shown.includes(`opensignoff adds this line below every message, on a line of its own:${LINE}`), shown);
+    // Without the line, the card offers no Approve.
+    assert.ok(payloadProblems({ ...card.payload, footer: undefined }).includes("The opt-out line every marketing text message ends with is missing."));
+    // Approved and sent: each of the three texts ends with the line.
+    const before = seen.length;
+    assert.equal((await approve(sending.approvalId)).failure, undefined);
+    for (let i = 0; i < 5 && (await campaign(sending.campaignId)).state === "sending"; i++) await k.post("/test/campaigns/run", {});
+    const c = await campaign(sending.campaignId);
+    assert.equal(c.state, "done", JSON.stringify(c));
+    assert.equal(c.counts.sent, 3);
+    const bodies = seen.slice(before).map((x) => JSON.parse(x.body).body as string);
+    assert.equal(bodies.length, 3);
+    for (const b of bodies) assert.match(b, new RegExp(`^Hi \\S+, 20% off this week\\.\\n${LINE.replace(/\./g, "\\.")}$`), b);
+    // Approved, then the secret is removed before it sends: it stops once, nothing sent.
+    assert.equal((await approve(later.approvalId)).failure, undefined);
+    assert.equal((await A.call("DELETE", `/settings/provider-events/${PROVIDER}/secret`, { session: owner })).status, 200);
+    await k.post("/test/campaigns/run", {});
+    const stopped = await campaign(later.campaignId);
+    assert.equal(stopped.state, "stopped", JSON.stringify(stopped));
+    assert.match(stopped.reason, /its callback secret is not connected/);
+    assert.equal(stopped.counts.sent, 0);
+    // Approved with the secret gone: fails at approval and drops its list.
+    assert.match((await approve(waiting.approvalId)).failure.reason, /its callback secret is not connected, so STOP replies to the opt-out line would not reach opensignoff\. An Owner connects it in Settings\. Nothing was sent\./);
+    assert.equal((await campaign(waiting.campaignId)).state, "failed");
+    assert.equal(seen.length, before + 3, "nothing else reached the provider");
   });
 
   test("signed delivery callbacks put the number on the suppression list; a bad signature gets the one refusal", async () => {

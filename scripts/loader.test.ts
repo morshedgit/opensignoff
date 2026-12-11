@@ -556,8 +556,10 @@ const GATED: Record<string, Gated> = {
   // Issue #4: the message goes to a real contact, and "performed" means the
   // test outbound channel (FakeCore log, binding OUTBOUND) was asked to send.
   "notify.contact": {
-    bundle: (name) => bundle({ name, scopes: ["notify.contact", "crm.contacts.write"] }),
-    call: async (name, marker) => callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: marker }]),
+    // Transactional: a marketing text message also needs a business name and
+    // a provider that reports STOP replies (issue #199; scripts/providers.test.ts).
+    bundle: (name) => bundle({ name, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write"], transactionalMessages: [REMINDER] }),
+    call: async (name, marker) => callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: marker, messageClass: "reminder" }]),
     performed: async (name, marker) => (await fakeLog(name)).filter((e) => e.binding === "OUTBOUND" && JSON.stringify(e.args).includes(marker)).length,
   },
   "http.write": {
@@ -592,6 +594,8 @@ async function contactFor(name: string): Promise<string> {
   await consentTo(r.value.contact.id);
   return r.value.contact.id;
 }
+
+const REMINDER = { name: "reminder", title: "Appointment reminder", description: "The time of a booked appointment." };
 
 async function consentTo(contactId: string, kernel = k): Promise<void> {
   const c = await kernel.post("/test/consent", { contactId, channel: "sms", basis: "express" });
@@ -692,12 +696,12 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
   test("negative: a queued send does nothing once an upgrade removed its scope", async () => {
     const name = uniqueName("gate");
     const http = { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Key.", hosts: ["api.partner.test"] }] };
-    await install(bundle({ name, scopes: ["http.read", "http.write", "notify.contact", "crm.contacts.write"], http }));
+    await install(bundle({ name, contractVersion: "0.3", scopes: ["http.read", "http.write", "notify.contact", "crm.contacts.write"], http, transactionalMessages: [REMINDER] }));
     await k.post(`/test/plugins/${name}/credentials`, { name: "partner-key", secret: SECRET });
     const m = `d${++pathCounter}`;
     const send = await callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${m}`, method: "POST", purpose: "x", credential: "partner-key" }]);
-    const msg = await callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: m }]);
-    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, version: "1.0.1", scopes: ["http.read"], http }) });
+    const msg = await callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: m, messageClass: "reminder" }]);
+    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, contractVersion: "0.3", version: "1.0.1", scopes: ["http.read"], http }) });
     await approveOk(up.body.ticket.approvalId);
     for (const [id, scope] of [[send.value.approvalId, "http.write"], [msg.value.approvalId, "notify.contact"]]) {
       const res = await approve(id);
@@ -880,7 +884,7 @@ describe("FakeCore is off unless the test harness turns it on", () => {
   // message is recorded as not sent.
   test("without FAKE_CORE_ON, the stubs use the real modules, and an approved contact message is not sent (no channel configured)", async () => {
     const name = uniqueName();
-    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "notify.team", "notify.contact"] }) })).body.ticket;
+    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, contractVersion: "0.3", scopes: ["crm.contacts.write", "notify.team", "notify.contact"], transactionalMessages: [REMINDER] }) })).body.ticket;
     const ok = await real.post(`/test/approvals/${ticket.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(ok.body.approval.result.value.ok, true, JSON.stringify(ok.body));
     const call = async (binding: string, method: string, args: unknown[]) => {
@@ -896,7 +900,12 @@ describe("FakeCore is off unless the test harness turns it on", () => {
     assert.equal(got.value.phone, "+15550009999");
     const team = await call("NOTIFY", "team", [{ title: "t", body: "b" }]);
     assert.equal(team.ok, true, JSON.stringify(team));
-    const msg = await call("NOTIFY", "contact", [{ contactId: up.value.contact.id, channel: "sms", body: "hello" }]);
+    // A marketing text message is refused before any ticket: no provider
+    // that reports STOP replies is chosen (issue #199).
+    const marketing = await call("NOTIFY", "contact", [{ contactId: up.value.contact.id, channel: "sms", body: "hello" }]);
+    assert.equal(marketing.ok, false, JSON.stringify(marketing));
+    assert.match(JSON.stringify(marketing), /no provider that reports STOP replies is chosen for text messages/);
+    const msg = await call("NOTIFY", "contact", [{ contactId: up.value.contact.id, channel: "sms", body: "hello", messageClass: "reminder" }]);
     assert.equal(msg.ok, true, JSON.stringify(msg));
     const sent = await real.post(`/test/approvals/${msg.value.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(sent.body.approval.state, "approved");

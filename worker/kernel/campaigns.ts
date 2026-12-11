@@ -31,8 +31,8 @@
 import { approvalQueue, CAMPAIGN_SCOPE, CORE_REQUESTER, type Approval } from "./approvals.ts";
 import { errorMessage, sha256, type KernelEnv } from "./env.ts";
 import { getUser, listUsers } from "./identity.ts";
-import { businessForTemplate, deliverContactMessage, footerFor, notifyUsers, resolveChannel, type StoredContactMessage, type StoredFooter } from "./notify.ts";
-import { MARKETING_SMS_REASON, smsByProvider } from "./providers.ts";
+import { businessForTemplate, deliverContactMessage, footerFor, NO_SMS_BUSINESS, notifyUsers, resolveChannel, smsFooterFor, SMS_BODY_MAX, type StoredContactMessage, type StoredFooter } from "./notify.ts";
+import { marketingSmsProblem } from "./providers.ts";
 import { database } from "./schema.ts";
 import { getSegment, resolveAudience, SegmentInputError, SegmentTooBroad, type Excluded } from "./segments.ts";
 import { campaignRefusal, nextUtcDay, SendDeferred, sendingSettings } from "./send-limits.ts";
@@ -56,13 +56,15 @@ export const RECIPIENTS_PAGE = 100;
 const CHUNK = 500;
 
 // Why a campaign by text message cannot go out now, or null. A campaign is
-// always marketing, and while a provider plugin carries SMS a marketing text
-// message is refused (PR #198: no opt-out line is built). Issue #199 replaces
-// this test with "the provider can take STOP replies"; keep it in this one
-// place. Checked when the campaign is made and again when it is approved.
+// always marketing, and a marketing text message ends with "Reply STOP to
+// opt out.", so it goes only through a provider that reports STOP replies
+// with its callback secret connected (issue #199, the same rule as one
+// message: providers.ts marketingSmsProblem). Checked when the campaign is
+// made and again when it is approved; every send checks it again
+// (deliverContactMessage).
 async function smsCampaignRefusal(env: KernelEnv, channel: "email" | "sms"): Promise<string | null> {
   if (channel !== "sms") return null;
-  return (await smsByProvider(env)) ? MARKETING_SMS_REASON : null;
+  return marketingSmsProblem(env);
 }
 
 // What a kernel.campaign ticket stores. No contact id, address or name: the
@@ -145,6 +147,10 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
 
   const business = await businessForTemplate(env);
   if (ch === "email" && !business) throw new CampaignInputError(422, "campaign.no-business", "Every email carries the business name and address, and they are not set. Nothing was created. An Owner sets them in Settings, Business.");
+  if (ch === "sms" && !business?.name) throw new CampaignInputError(422, "campaign.no-business", `${NO_SMS_BUSINESS} Nothing was created.`);
+  // Issue #199: the opt-out line a text message campaign ends with; it and
+  // its line break count toward the size of each rendered message.
+  const smsLine = ch === "sms" && business ? smsFooterFor(business) : null;
 
   let audience: Awaited<ReturnType<typeof resolveAudience>>;
   try {
@@ -170,7 +176,10 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
       const address = c ? (ch === "email" ? c.email : c.phone) : null;
       if (!c || !address) continue;
       try {
-        renderFor(template, c.name, business);
+        const r = renderFor(template, c.name, business);
+        if (smsLine && r.body.length + 1 + smsLine.text.length > SMS_BODY_MAX) {
+          throw new TemplateError(`The message for this contact is longer than ${SMS_BODY_MAX - 1 - smsLine.text.length} characters, so the opt-out line (${smsLine.text.length} characters, on a line of its own) does not fit in ${SMS_BODY_MAX}.`);
+        }
       } catch (err) {
         if (!(err instanceof TemplateError)) throw err;
         templateRefused++;
@@ -214,7 +223,7 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
     segment: { id: segment.id, name: segment.name, rule: audience.rule, description: audience.description },
     audience: { recipients: frozen.length, matched: audience.matched, excluded: audience.excluded, templateRefused, evaluatedAt: audience.evaluatedAt },
     business,
-    footer: ch === "email" ? footerFor(business, true, template.subject) : null,
+    footer: ch === "email" ? footerFor(business, true, template.subject) : smsLine,
     openTracking,
     consentRecorders: audience.consentRecorders,
   };

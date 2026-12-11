@@ -21,7 +21,7 @@ import { emailFooter, fallbackSubject, FOOTER_LINK_STANDIN } from "./email-chann
 import type { KernelEnv } from "./env.ts";
 import { NOT_INTERNATIONAL, resolveChannel, type OutboundChannel } from "./outbound.ts";
 import { takeSendSlot } from "./send-limits.ts";
-import { MARKETING_SMS_REASON, smsByProvider } from "./providers.ts";
+import { marketingSmsProblem, smsOptOutLine } from "./providers.ts";
 import { defaultCountryCode } from "./phone.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 import { database } from "./schema.ts";
@@ -62,6 +62,10 @@ export type StoredTemplate = { subject?: string; body: string; vars: TemplateVar
 // for the person when the email is sent) and the subject used when the
 // message has none. The send is refused if Settings, Business changed since,
 // so what was approved is what goes out.
+// For a marketing text message (issue #199): the business as it was and the
+// opt-out line (`<business name>: Reply STOP to opt out.`) that the send
+// adds on a line of its own; `fallbackSubject` is null. The send is refused
+// if the business name changed since.
 export type StoredFooter = { business: { name: string; address: string } | null; text: string; fallbackSubject: string | null };
 //
 // `automation` (contract 0.4, issue #167): the message named an automation
@@ -78,6 +82,16 @@ export function footerFor(business: { name: string; address: string } | null, ma
   };
 }
 
+// Issue #199: the opt-out line of a marketing text message, stored on the
+// ticket like an email's footer.
+export function smsFooterFor(business: { name: string; address: string }): StoredFooter {
+  return { business, text: smsOptOutLine(business.name), fallbackSubject: null };
+}
+export const NO_SMS_BUSINESS = "The business name is not set yet, and every marketing text message ends with it in its opt-out line. An Owner sets it in Settings, Business.";
+const queued = (reason: string) => reason.replace(/ Nothing was sent\.$/, " Nothing was queued.");
+const BODY_MAX = 10_000;
+export const SMS_BODY_MAX = BODY_MAX;
+
 export async function businessForTemplate(env: KernelEnv): Promise<{ name: string; address: string } | null> {
   const db = await database(env);
   return db.prepare("SELECT name, address FROM business_identity WHERE id = 1").first<{ name: string; address: string }>();
@@ -85,7 +99,7 @@ export async function businessForTemplate(env: KernelEnv): Promise<{ name: strin
 
 // The size and shape rules of a plain message's text.
 function checkText(body: unknown, subject: unknown, channel: string): void {
-  if (typeof body !== "string" || body === "" || body.length > 10_000) throw new NotifyInputError("body must be 1 to 10000 characters");
+  if (typeof body !== "string" || body === "" || body.length > BODY_MAX) throw new NotifyInputError(`body must be 1 to ${BODY_MAX} characters`);
   if (subject !== undefined && (typeof subject !== "string" || subject.length > 200)) throw new NotifyInputError("subject must be at most 200 characters");
   if (channel === "sms" && subject !== undefined) throw new NotifyInputError("an sms has no subject");
 }
@@ -151,11 +165,16 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
   // transactional message too).
   const suppressed = await activeSuppression(env, channel, (channel === "email" ? contact.email : contact.phone)!, purpose.kind);
   if (suppressed) throw new NotifyInputError(`${suppressedText(suppressed, channel)} Nothing was queued.`);
-  // Manager decision on PR #198: while a provider plugin carries text
-  // messages, a marketing one is refused before any ticket, because it would
-  // go out with no opt-out line (providers.ts refuses it at send too).
-  if (channel === "sms" && purpose.kind === "marketing" && (await smsByProvider(env))) {
-    throw new NotifyInputError(MARKETING_SMS_REASON.replace(" Nothing was sent.", " Nothing was queued."));
+  // Issue #199: a marketing text message ends with an opt-out line that
+  // promises "Reply STOP", so it is queued only while the provider that
+  // carries text messages reports STOP replies (and is checked again at
+  // send), and only with a business name to put in the line.
+  let smsBusiness: { name: string; address: string } | null = null;
+  if (channel === "sms" && purpose.kind === "marketing") {
+    const problem = await marketingSmsProblem(env);
+    if (problem) throw new NotifyInputError(queued(problem));
+    smsBusiness = await businessForTemplate(env);
+    if (!smsBusiness?.name) throw new NotifyInputError(`${NO_SMS_BUSINESS} Nothing was queued.`);
   }
   let consent: ConsentShown = null;
   if (purpose.kind === "marketing") {
@@ -176,12 +195,18 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
     ...(text.subject !== undefined ? { subject: text.subject } : {}),
     ...(messageClass !== undefined ? { messageClass } : {}),
   };
-  const footer = channel === "email" ? footerFor(await businessForTemplate(env), purpose.kind === "marketing", text.subject) : undefined;
+  const footer = channel === "email" ? footerFor(await businessForTemplate(env), purpose.kind === "marketing", text.subject) : smsBusiness ? smsFooterFor(smsBusiness) : undefined;
+  // The opt-out line counts toward the size of the message (issue #199).
+  if (footer && channel === "sms" && text.body.length + 1 + footer.text.length > BODY_MAX) {
+    throw new NotifyInputError(`body must be at most ${BODY_MAX - 1 - footer.text.length} characters for a marketing text message, so the opt-out line (${footer.text.length} characters, on a line of its own) fits in ${BODY_MAX}`);
+  }
   return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent, ...(template ? { template } : {}), ...(footer ? { footer } : {}) };
 }
 
 export { noChannelReason, outboundChannel, resolveChannel, type OutboundChannel } from "./outbound.ts";
 
+export const BUSINESS_CHANGED_SMS_REASON = "The business name in Settings, Business changed after this text message was approved, and every marketing text message ends with it in its opt-out line, so what was approved is no longer what would go out. Nothing was sent. Ask for the message again, so the new line can be approved.";
+export const NO_SMS_LINE_REASON = "This marketing text message was approved without the opt-out line that every marketing text message ends with, so what was approved is not what would go out. Nothing was sent. Ask for the message again, so the line can be approved.";
 export const BUSINESS_CHANGED_REASON = "The business name or address in Settings, Business changed after this email was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask for the message again, so the new footer can be approved.";
 
 // Performs an approved notify.contact ticket. `manifest` is the plugin's
@@ -200,12 +225,18 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   if (!to || to !== now) throw new Error(`the contact's ${message.channel === "email" ? "email address" : "phone number"} changed after this was approved; nothing was sent`);
   // Issue #190: the footer the approver saw carries the business name and
   // address as they were then; if Settings changed since, the email would
-  // not be what was approved.
-  if (message.channel === "email" && stored.footer) {
+  // not be what was approved. Issue #199: the same for the business name in
+  // a marketing text message's opt-out line.
+  if (stored.footer) {
     const now = await businessForTemplate(env);
     const was = stored.footer.business;
-    if (was?.name !== now?.name || was?.address !== now?.address) {
+    if (message.channel === "email" && (was?.name !== now?.name || was?.address !== now?.address)) {
       return { ok: false, error: "the business name or address changed after this was approved; nothing was sent", reason: BUSINESS_CHANGED_REASON };
+    }
+    // A transactional text message carries no line, so the name does not
+    // matter to it (a stored line counts only for marketing).
+    if (message.channel === "sms" && (messagePurpose(manifest, message.messageClass)?.kind ?? "marketing") === "marketing" && was?.name !== now?.name) {
+      return { ok: false, error: "the business name changed after this was approved; nothing was sent", reason: BUSINESS_CHANGED_SMS_REASON };
     }
   }
   // Consent again, now: it may have been withdrawn or expired while the
@@ -222,6 +253,17 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
     const c = await consentFor(env, contact.id, message.channel);
     if (!c.valid) return { ok: false, error: `no consent for marketing ${message.channel} (${c.status}); nothing was sent`, reason: `${noConsentText(c, message.channel)} Nothing was sent.` };
   }
+  // Issue #199: a marketing text message goes out with the opt-out line the
+  // card showed, on a line of its own, and only through a provider that
+  // reports STOP replies. A ticket without the line (made before #199, or
+  // transactional when it was made) is not sent as marketing.
+  let outgoing = message;
+  if (message.channel === "sms" && purpose.kind === "marketing") {
+    if (!stored.footer?.text) return { ok: false, error: "no opt-out line was approved with this marketing text message; nothing was sent", reason: NO_SMS_LINE_REASON };
+    const problem = await marketingSmsProblem(env);
+    if (problem) return { ok: false, error: "the text message provider does not report STOP replies; nothing was sent", reason: problem };
+    outgoing = { ...message, body: `${message.body}\n${stored.footer.text}` };
+  }
   // The Owner's provider for the channel, or the kernel's default (issue
   // #155). `reason` is the kernel's own words, shown as the failure reason
   // in the inbox, over MCP and in the failure notice (issue #52). A
@@ -237,7 +279,7 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   const slot = await takeSendSlot(env, ch);
   let sent: Awaited<ReturnType<OutboundChannel["send"]>>;
   try {
-    sent = await ch.send(to, message, { approvalId, plugin, purpose: purpose.kind });
+    sent = await ch.send(to, outgoing, { approvalId, plugin, purpose: purpose.kind });
   } catch (err) {
     await slot.release();
     throw err;

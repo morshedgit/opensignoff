@@ -94,6 +94,15 @@ export const exampleBundle = (): Bundle => readPluginBundle("salon-walkin");
 
 export type Session = { cookie: string; user: { id: string; role: string; email: string } };
 
+// Settings, Business (issue #199): a marketing text message ends with the
+// business name in its opt-out line, so it is not queued without one.
+export const BUSINESS = { name: "Nail Studio", address: "1 Main St, Example City" };
+export const SMS_OPT_OUT = `${BUSINESS.name}: Reply STOP to opt out.`;
+export async function setBusiness(A: ReturnType<typeof api>, owner: Session): Promise<void> {
+  const r = await A.post("/settings/business", BUSINESS, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+}
+
 export function api(k: Started) {
   const call = <T = any>(method: string, path: string, o: { body?: unknown; session?: Session | null; headers?: Record<string, string> } = {}): Promise<Reply<T>> => {
     const headers: Record<string, string> = {};

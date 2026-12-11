@@ -18,7 +18,7 @@ import type { Bundle } from "../contract/v0/validate.ts";
 import { httpClient, type KernelClient } from "../src/shell/client.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, type Session } from "./kit.ts";
+import { api, setBusiness, type Session } from "./kit.ts";
 import { readPluginBundle } from "./plugin-bundle.ts";
 
 export type PluginTestKernel = Awaited<ReturnType<typeof pluginTestKernel>>;
@@ -38,6 +38,8 @@ export async function pluginTestKernel(name: string, opts: { timeScale?: number;
   const A = api(k);
   const owner = await A.setup("owner@example.test");
   const staff = await A.addUser(owner, "staff", "front-desk@example.test");
+  // A marketing text message needs the business name (issue #199).
+  await setBusiness(A, owner);
   const bundle: Bundle = readPluginBundle(name);
 
   // Polls until `fn` returns something truthy.

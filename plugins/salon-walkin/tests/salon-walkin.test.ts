@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { validateBundle } from "../../../contract/v0/validate.ts";
 import { parseDuration } from "../../../worker/kernel/time.ts";
+import { BUSINESS, SMS_OPT_OUT } from "../../../scripts/kit.ts";
 import { pluginTestKernel, type PluginTestKernel } from "../../../scripts/plugin-test-kit.ts";
 
 // The exact texts the Owner signs off. Written out here, not read from
@@ -151,6 +152,8 @@ describe("salon-walkin: installed through the loader", () => {
         kind: "contact_message",
         message: { contactId: r.contactId, channel: "sms", body, ...(action === "sendAftercare" ? { messageClass: "aftercare" } : {}) },
         recipient: { contactId: r.contactId, name: `Sample ${action}`, email: null, phone: action === "sendAftercare" ? "+15550100004" : "+15550100005" },
+        // Issue #199: a marketing text message ends with the kernel's opt-out line.
+        ...(action === "sendAftercare" ? {} : { footer: { business: BUSINESS, text: SMS_OPT_OUT, fallbackSubject: null } }),
       });
       if (action === "sendAftercare") {
         assert.equal(purpose.kind, "transactional");
