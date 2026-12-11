@@ -29,7 +29,7 @@
 // Provider events. POST /_os/p/<provider> on the public router. The one
 // provider is `generic` (Cloudflare Email Service, #156, keeps its own
 // suppression list and sends the kernel no events): signed
-// JSON, documented in docs/kernel.md section 18, verified with a secret the
+// JSON, documented in docs/kernel.md section 19, verified with a secret the
 // Owner creates (stored in the vault, AES-GCM, under the kernel's own name
 // `_kernel`, which no plugin can have). Everything in an event is untrusted:
 // only its type, channel and address are read, the address is normalized,

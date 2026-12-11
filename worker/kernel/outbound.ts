@@ -26,6 +26,9 @@ export type OutboundRef = { approvalId: string | null; plugin: string; purpose: 
 export type SendResult = { ok: true; providerRef: string } | { ok: false; error: string; reason?: string; suppressed?: true };
 export interface OutboundChannel {
   readonly name: string;
+  // The provider's own daily limit, when it has one lower than the Owner's
+  // (issue #164): messages over it wait for the next UTC day too.
+  readonly dailyLimit?: number;
   send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendResult>;
 }
 
@@ -46,6 +49,7 @@ const testChannel = (env: KernelEnv, channel: "email" | "sms"): OutboundChannel 
 function guarded(env: KernelEnv, channel: "email" | "sms", inner: OutboundChannel): OutboundChannel {
   return {
     name: inner.name,
+    ...(inner.dailyLimit !== undefined ? { dailyLimit: inner.dailyLimit } : {}),
     async send(to, message, ref) {
       const reason = await activeSuppression(env, channel, to, ref.purpose);
       if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, channel)} Nothing was sent.`, suppressed: true };

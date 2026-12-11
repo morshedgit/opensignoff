@@ -517,6 +517,7 @@ describe("roles: every route declares who may call it", () => {
       "POST /settings/consent",
       "POST /settings/email",
       "POST /settings/provider-events/:name/secret",
+      "POST /settings/sending",
       "POST /users",
       "POST /users/:id/disable",
       "POST /users/:id/enable",

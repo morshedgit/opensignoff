@@ -5,7 +5,7 @@
 // same kernel functions it will call.
 import { Hono } from "hono";
 import type { Bundle } from "../../contract/v0/validate.ts";
-import { approvalQueue, decideApproval } from "./approvals.ts";
+import { approvalQueue, decideApproval, endExpiredDeferred } from "./approvals.ts";
 import { EMBED_PREFIX, KERNEL_ENV_NAMES, plugins, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
@@ -184,6 +184,25 @@ app.get("/workflow-row/:id", async (c) => {
 // Calls the queue's expiry directly, as the ticket's Workflow does when its
 // wait times out, to test the guard on its own.
 app.post("/approvals/:id/expire", async (c) => c.json(await approvalQueue(c.env).expire(c.req.param("id"))));
+
+// Issue #164: makes a waiting approved send due now, as if the next UTC day
+// had come, so the next cron run sends it.
+app.post("/approvals/:id/deferred-due", async (c) => {
+  const a = await approvalQueue(c.env).defer(c.req.param("id"), new Date(Date.now() - 1000).toISOString());
+  return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
+});
+
+// Issue #164: moves a ticket's expiry or its send lease into the past, and
+// runs what the ticket's Workflow does when its wait ends for a waiting send.
+app.post("/approvals/:id/backdate", async (c) => {
+  const body = await c.req.json<{ expired?: boolean; leaseMinutesAgo?: number }>();
+  const a = await approvalQueue(c.env).backdateForTest(c.req.param("id"), body);
+  return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
+});
+app.post("/approvals/:id/end-expired-deferred", async (c) => {
+  const a = await approvalQueue(c.env).get(c.req.param("id"));
+  return a ? c.json({ ended: await endExpiredDeferred(c.env, a) }) : c.json({ error: "no such approval" }, 404);
+});
 
 // Makes the test outbound channel fail (or work again).
 app.post("/fake-core/channel-fails", async (c) => {

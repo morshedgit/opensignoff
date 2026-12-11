@@ -1,5 +1,5 @@
 // Issue #162: the unsubscribe link, the suppression list and signed provider
-// events (docs/kernel.md section 18). Public requests go to the PublicSite
+// events (docs/kernel.md section 19). Public requests go to the PublicSite
 // entrypoint in-process (the /test/public-loopback route); the stand-in
 // site and its binding are covered by scripts/public-site.test.ts.
 import assert from "node:assert/strict";

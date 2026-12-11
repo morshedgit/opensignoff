@@ -64,6 +64,9 @@ export type FakeKernel = {
   // Draft previews as GET /api/pages/previews returns them (Owner or Marketer).
   readonly draftPreviews: { id: string; plugin: string; path: string; createdBy: string | null; createdAt: string; expiresAt: string; preview: string }[];
   identity: { name: string; address: string; updatedAt: string; updatedBy: string } | null;
+  // Sending limits (issue #164), as GET /api/settings/sending answers them.
+  sending: { campaignRecipients: number; dailyMessages: number; pendingPerPlugin: number };
+  sendingChanges: { at: string; by: string; byName: string | null; setting: string; from: number; to: number; raised: boolean }[];
   // Every request the fixture answered, as "GET /api/..." (for tests).
   readonly requests: string[];
 };
@@ -322,7 +325,11 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const livePages: FakeKernel["livePages"] = [];
   const unpublished: string[] = [];
   const draftPreviews: FakeKernel["draftPreviews"] = [];
-  const state = { identity: null as FakeKernel["identity"] };
+  const state = {
+    identity: null as FakeKernel["identity"],
+    sending: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
+    sendingChanges: [] as FakeKernel["sendingChanges"],
+  };
   const requests: string[] = [];
   const pageSummary = (a: ApprovalRecord) =>
     a.payload.kind === "page_publish" ? { ...a, payload: { kind: "page_publish_summary", url: a.payload.url, path: a.payload.path, title: a.payload.title } } : a;
@@ -358,6 +365,22 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (typeof body.name !== "string" || !body.name.trim() || typeof body.address !== "string" || !body.address.trim()) return error(400, "input.invalid", "name and address are required.");
       state.identity = { name: body.name.trim(), address: body.address.trim(), updatedAt: iso(), updatedBy: users[0].id };
       return json(200, { identity: state.identity });
+    }
+    if (request.method === "GET" && path === "/api/settings/sending") {
+      return json(200, { settings: { ...state.sending, updatedAt: null, updatedBy: null }, sentToday: 12, ...(role === "owner" ? { changes: state.sendingChanges } : {}) });
+    }
+    if (request.method === "POST" && path === "/api/settings/sending") {
+      if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      for (const [key, v] of Object.entries(body)) {
+        if (!(key in state.sending)) return error(400, "input.invalid", `unknown field ${key}`);
+        if (!Number.isInteger(v) || (v as number) < 1) return error(400, "input.invalid", `${key} must be a whole number from 1`);
+      }
+      for (const [key, v] of Object.entries(body) as [keyof FakeKernel["sending"], number][]) {
+        if (state.sending[key] !== v) state.sendingChanges.unshift({ at: iso(), by: users[0].id, byName: "Owner", setting: key, from: state.sending[key], to: v, raised: v > state.sending[key] });
+        state.sending[key] = v;
+      }
+      return json(200, { settings: { ...state.sending, updatedAt: iso(), updatedBy: users[0].id }, sentToday: 12, changes: state.sendingChanges });
     }
     let match: RegExpMatchArray | null;
     // The stored document under the preview CSP, for a look in a browser.
@@ -474,6 +497,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     set identity(v) {
       state.identity = v;
     },
+    sending: state.sending,
+    sendingChanges: state.sendingChanges,
     requests,
   };
 }
