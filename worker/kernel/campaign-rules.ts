@@ -90,6 +90,7 @@ export function classify(error: string): Outcome {
     /^no sender is set for provider/.test(error) ||
     /^credential .* is not connected/.test(error) ||
     /request is not allowed by its manifest/.test(error) ||
+    /^provider .* answered \d+ \(account\)/.test(error) ||
     /E_SENDER_NOT_VERIFIED|E_SENDER_DOMAIN_NOT_AVAILABLE|E_SENDER_DOMAIN_NOT_CONFIGURED|E_EMAIL_SENDING_NOT_READY|E_ACCOUNT_SUSPENDED/.test(error)
   )
     return "stop";

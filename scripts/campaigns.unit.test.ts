@@ -76,7 +76,8 @@ test("what a failed send means for the campaign", () => {
   assert.equal(classify("provider example-sms could not be reached; it may not have been sent"), "unknown");
   assert.equal(classify("provider example-sms answered 503 (unavailable); it may not have been sent"), "unknown");
   assert.equal(classify("provider example-sms answered 201 without a message id at message.id"), "unknown");
-  assert.equal(classify("provider example-sms answered 402 (account); nothing was sent"), "fail");
+  assert.equal(classify("provider example-sms answered 402 (account); nothing was sent"), "stop");
+  assert.equal(classify("provider example-sms answered 400 (address); nothing was sent"), "fail");
   assert.equal(classify("the test channel refused the message"), "fail");
   assert.equal(classify("Cloudflare Email Service refused the message (E_RECIPIENT_SUPPRESSED); nothing was sent"), "fail");
 });
