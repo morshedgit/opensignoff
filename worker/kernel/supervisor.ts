@@ -333,7 +333,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // in the kernel, before plugin code sees it.
   // `cause` is set for a workflow step whose run an event handler started: the
   // action then gets stubs that carry the causation chain (events.ts).
-  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null): Promise<{ ok: true; result: unknown } | Refusal> {
+  // `startedBy` (workflow steps only, issue #165): the user whose action
+  // started the run; it fills run_by on gated sends and nothing else.
+  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null): Promise<{ ok: true; result: unknown } | Refusal> {
     const row = this.#row();
     if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
     const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
@@ -352,7 +354,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // the action asks for records that person as requester and they cannot
     // approve it themselves (issue #27). Kernel-known, never from the input.
     const actor = meta.actor?.userId ?? null;
-    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor)));
+    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy)));
     return { ok: true, result };
   }
 
@@ -425,7 +427,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null): Record<string, unknown> {
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -444,6 +446,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
           cause,
           actor,
+          ...(startedBy ? { startedBy } : {}),
           call,
           ...(p ? { preview: previewName(p.previewId) } : {}),
         },

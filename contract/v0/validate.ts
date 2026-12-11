@@ -667,8 +667,9 @@ export type UpgradeReport = BundleReport & {
   // that place them stop showing a working form; no consent is needed.
   removedForms: string[];
   // Contract 0.3: names of actions that more roles may run than before (a
-  // role added, or the roles list removed). Actions new in this version are
-  // not listed: the update card shows every action's roles.
+  // role added, or the roles list removed). A new action is listed only when
+  // the update removes an action that had roles and the new one is open to a
+  // role the removed one left out (a rename must not drop a limit unseen).
   widenedRoles: string[];
   needsConsent: boolean;
 };
@@ -711,7 +712,19 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const changedForms = (after?.public?.forms ?? []).filter((f) => oldForms.get(f.id) !== canonicalJson(f)).map((f) => f.id);
   const ALL_ROLES: readonly ActionRole[] = ["owner", "marketer", "staff"];
   const oldRoles = new Map((before?.actions ?? []).map((a) => [a.name, new Set<string>(a.roles ?? ALL_ROLES)]));
-  const widenedRoles = (after?.actions ?? []).filter((a) => oldRoles.has(a.name) && (a.roles ?? ALL_ROLES).some((r) => !oldRoles.get(a.name)!.has(r))).map((a) => a.name);
+  // An action the update removes that was limited to some roles: renaming it
+  // must not drop the limit unseen, so every new action open to a role the
+  // narrowest removed one left out counts as widened too.
+  const newNames = new Set((after?.actions ?? []).map((a) => a.name));
+  const removedLimits = (before?.actions ?? []).filter((a) => !newNames.has(a.name) && a.roles !== undefined).map((a) => new Set<string>(a.roles));
+  const wider = (roles: readonly string[], than: Set<string>) => roles.some((r) => !than.has(r));
+  const widenedRoles = (after?.actions ?? [])
+    .filter((a) => {
+      const roles = a.roles ?? ALL_ROLES;
+      const old = oldRoles.get(a.name);
+      return old ? wider(roles, old) : removedLimits.some((limit) => wider(roles, limit));
+    })
+    .map((a) => a.name);
   return {
     ok: errors.length === 0,
     errors,

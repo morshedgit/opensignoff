@@ -896,6 +896,25 @@ describe("contract 0.3: per-action roles", () => {
       assert.equal(r.needsConsent, true);
     }
   });
+  test("renaming an action that had roles to one with wider roles needs consent", () => {
+    const r = validateUpgrade(
+      withRoles(["owner"]),
+      mutate((p) => {
+        v03(p);
+        p.manifest.version = "1.2.0";
+        const a = p.manifest.actions[0];
+        const old = a.name;
+        a.name = "renamedAction";
+        delete a.roles;
+        p.files["worker.ts"] = p.files["worker.ts"].replace(`${old}(`, "renamedAction(");
+        for (const page of p.ui.pages) for (const c of page.components) for (const k of ["action", "source", "move"]) if (c[k] === old) c[k] = "renamedAction";
+        for (const w of p.manifest.workflows ?? []) for (const s of w.steps) if (s.call === old) s.call = "renamedAction";
+      }),
+    );
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.widenedRoles, ["renamedAction"]);
+    assert.equal(r.needsConsent, true);
+  });
   test("narrowing the roles needs no consent", () => {
     const r = upgrade(["owner", "marketer"], ["owner"]);
     assert.deepEqual(r.widenedRoles, []);
