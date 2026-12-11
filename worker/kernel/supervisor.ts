@@ -8,7 +8,7 @@ import { PLUGIN_LIMITS } from "./plugin-limits.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { bindingsFor, migrationFiles, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { bindingsFor, migrationFiles, roleMayRun, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, type Cause, type StoredEvent } from "./events.ts";
@@ -339,6 +339,13 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
     const def = manifest.actions.find((a) => a.name === action);
     if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
+    // Contract 0.3 per-action roles (issue #22) govern people: a run from the
+    // shell or an AI client needs a signed-in user whose role the action
+    // lists. Workflow steps, events, crons and approvals run no person's
+    // command, so roles do not apply to them.
+    if ((meta.origin === "ui" || meta.origin === "mcp") && def.roles !== undefined && !(meta.actor && roleMayRun(def, meta.actor.role))) {
+      return { ok: false, status: 403, error: `action ${action} of plugin ${manifest.name} may be run only by: ${def.roles.join(", ")}` };
+    }
     const errors = validateSchema(def.inputSchema as JsonSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
     // An action a person runs gets stubs that know who ran it, so a sign-off

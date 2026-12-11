@@ -18,10 +18,10 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type Workflo
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
-import { approvalQueue, CORE_REQUESTER, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
+import { approvalQueue, CORE_REQUESTER, isKernelScope, MARKETER_SCOPES, ranOwnSend, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, pluginText, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
-import { getUser, listUsers } from "./identity.ts";
+import { getUser, listUsers, type Role } from "./identity.ts";
 import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
@@ -54,7 +54,14 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
     await step.do("notify approvers", ONCE, async () => {
       const a = await queue.get(approvalId);
       if (!a || a.state !== "pending") return 0;
-      const to = a.approver ? [a.approver.userId] : (await listUsers(this.env, { roles: ["owner"] })).filter((u) => u.active).map((u) => u.id);
+      // Owners, and for a send a Marketer may decide (issue #165) the active
+      // Marketers too, except one who ran the action and so cannot approve it.
+      const roles: Role[] = MARKETER_SCOPES.includes(a.scope) ? ["owner", "marketer"] : ["owner"];
+      const to = a.approver
+        ? [a.approver.userId]
+        : (await listUsers(this.env, { roles }))
+            .filter((u) => u.active && !ranOwnSend(u, a))
+            .map((u) => u.id);
       // Kernel-written text only: the plugin name (validated) and the scope.
       // The plugin's own title is shown in the inbox, labelled as the
       // plugin's.
