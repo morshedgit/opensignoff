@@ -1136,6 +1136,18 @@ describe("contract 0.4: automations", () => {
   test("a message class must be declared", () => expectOnly(auto((a) => (a.messages[1].messageClass = "receipt")), "manifest.automation-message", { path: "/automations/0/messages/1/messageClass" }));
   test("the same message twice", () => expectOnly(auto((a) => a.messages.push({ ...a.messages[0] })), "manifest.duplicate-name", { path: "/automations/0/messages/2" }));
   test("two automations with one name", () => expectOnly(mutate((p) => p.manifest.automations.push({ ...p.manifest.automations[0] })), "manifest.duplicate-name", { path: "/automations/1/name" }));
+  describe("a message written from a template (issue #159)", () => {
+    const withTemplate = (template: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      auto((a) => a.messages.push({ action: "sendRefillReminder", channel: "sms", template, ...extra }));
+    test("may use the kernel's blanks", () =>
+      assert.deepEqual(validateBundle(withTemplate({ body: "Hi {{ contact.firstName | there }}, book your refill at {{ business.name }}." })).errors, []));
+    test("may not use values", () => expectOnly(withTemplate({ body: "Hi, {{ values.offer }}" }), "manifest.automation-message", { path: "/automations/0/messages/2/template/body" }));
+    test("a text message template has no subject", () => expectOnly(withTemplate({ subject: "Refill", body: "Hi" }), "manifest.automation-message", { path: "/automations/0/messages/2/template/subject" }));
+    test("a body and a template together", () => {
+      const { errors } = validateBundle(withTemplate({ body: "Hi" }, { body: "Hi" }));
+      assert.ok(errors.length > 0 && errors.every((e) => e.path.startsWith("/automations/0/messages/2")), show(errors));
+    });
+  });
   test("needs notify.contact", () => {
     const { errors } = validateBundle(mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "notify.contact"))));
     assert.ok(errors.some((e) => e.path === "/automations"), show(errors));

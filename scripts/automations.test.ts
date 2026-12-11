@@ -79,7 +79,7 @@ describe("automations: approve a follow-up once, then its texts go out without a
     );
     assert.equal(a.current, null);
     assert.equal((await t.A.get(`/plugins/${PLUGIN}/automations`, t.staff)).status, 403);
-    const v = await checkIn("Sample Off", "5550200001");
+    const v = await checkIn("Sample Off", "+15550200001");
     const ticket = await ticketFor(v.contactId, AFTERCARE);
     assert.equal(ticket.state, "pending");
     assert.deepEqual(ticket.payload.automation, { name: "followUp", reason: "Automation followUp is not turned on." });
@@ -150,7 +150,7 @@ describe("automations: approve a follow-up once, then its texts go out without a
   });
 
   test("three visits: two aftercare texts go out with no ticket each and are logged on the contact; the third is over the cap and gets its own ticket", async () => {
-    const visits = [await checkIn("Sample One", "5550200011"), await checkIn("Sample Two", "5550200012"), await checkIn("Sample Three", "5550200013")];
+    const visits = [await checkIn("Sample One", "+15550200011"), await checkIn("Sample Two", "+15550200012"), await checkIn("Sample Three", "+15550200013")];
     await t.until("two automated sends", async () => ((await t.sent()).filter((s) => s.approvalId === first).length === 2 ? true : null));
     const sentTo = [];
     for (const v of visits) if ((await sentFor(v.contactId)).length) sentTo.push(v);
@@ -195,8 +195,8 @@ describe("automations: approve a follow-up once, then its texts go out without a
         [second, "active"],
       ],
     );
-    const v = await checkIn("Sample Four", "5550200014");
-    const w = await checkIn("Sample Five", "5550200015");
+    const v = await checkIn("Sample Four", "+15550200014");
+    const w = await checkIn("Sample Five", "+15550200015");
     await t.until("the aftercare of both", async () => ((await sentFor(v.contactId)).length && (await sentFor(w.contactId)).length ? true : null));
     // Five withdraws marketing texts; the refill is marketing.
     const wd = await t.A.post(`/contacts/${w.contactId}/consent`, { channel: "sms", basis: "withdrawn" }, t.staff);
@@ -223,7 +223,7 @@ describe("automations: approve a follow-up once, then its texts go out without a
 
   test("a covered text sent any other way, while paused, or after the end date gets its own ticket; resuming works", async () => {
     // Run by a person, not by a step of the workflow.
-    const v = await checkIn("Sample Six", "5550200016");
+    const v = await checkIn("Sample Six", "+15550200016");
     await t.until("the automated aftercare of Six", async () => ((await sentFor(v.contactId)).length ? true : null));
     await t.act("sendAftercare", { contactId: v.contactId });
     const manual = await ticketFor(v.contactId, AFTERCARE);
@@ -234,13 +234,13 @@ describe("automations: approve a follow-up once, then its texts go out without a
     assert.match(textContent(byId(page, "automation-state-followUp")), /On: at most 10 messages a day/);
     await byId(page, "automation-pause-followUp").on.submit!({});
     assert.equal((await list())[0].current.state, "paused");
-    const p = await checkIn("Sample Seven", "5550200017");
+    const p = await checkIn("Sample Seven", "+15550200017");
     assert.match((await ticketFor(p.contactId, AFTERCARE)).payload.automation.reason, /is paused/);
     assert.equal((await t.A.post(`/automations/${second}/resume`, {}, marketer)).status, 200);
     assert.equal((await list())[0].current.state, "active");
     // Past its end date.
     assert.equal((await t.k.post(`/test/automations/${second}/expire`, {})).body.changed, 1);
-    const e = await checkIn("Sample Eight", "5550200018");
+    const e = await checkIn("Sample Eight", "+15550200018");
     assert.match((await ticketFor(e.contactId, AFTERCARE)).payload.automation.reason, /end date .* has passed/);
     assert.equal((await t.A.post(`/automations/${second}/resume`, {}, marketer)).status, 409, "only a paused one resumes");
     assert.equal((await t.A.post(`/automations/${second}/stop`, {}, t.staff)).status, 403);
@@ -257,7 +257,7 @@ describe("automations: approve a follow-up once, then its texts go out without a
     const rows = (await t.k.get(`/test/automations/${PLUGIN}`)).body.rows as any[];
     assert.equal(rows.find((x) => x.id === second).state, "ended");
     assert.equal((await list())[0].current, null);
-    const v = await checkIn("Sample Nine", "5550200019");
+    const v = await checkIn("Sample Nine", "+15550200019");
     assert.match((await ticketFor(v.contactId, AFTERCARE)).payload.automation.reason, /not turned on/);
     // Asking again shows the new text.
     const r = await ask({ dailyCap: 10, endsAt: inDays(30) });
@@ -266,5 +266,36 @@ describe("automations: approve a follow-up once, then its texts go out without a
     assert.equal(p.messages[1].body, NEW_REFILL);
     assert.equal(p.pluginVersion, "1.3.1");
     assert.equal(p.replaces, undefined);
+  });
+
+  test("a message written from a template (issue #159) is covered when the template is the declared one and only the kernel fills its blanks", async () => {
+    const pending = (await list())[0].pendingApprovalId;
+    if (pending) assert.equal((await t.decide(pending, "reject")).status, 200);
+    const TPL = "Hi {{ contact.firstName | there }}, it has been about two weeks since your visit. Reply to book your refill.";
+    const next = { ...t.bundle };
+    const m = JSON.parse(next["manifest.json"]);
+    m.version = "1.3.2";
+    m.automations[0].messages[1] = { action: "sendRefillReminder", channel: "sms", template: { body: TPL } };
+    next["manifest.json"] = JSON.stringify(m, null, 2);
+    next["worker.ts"] = next["worker.ts"].replace("body: MESSAGES[which],", `...(which === "refill" ? { template: { body: ${JSON.stringify(TPL)} } } : { body: MESSAGES[which] }),`);
+    assert.notEqual(next["worker.ts"], t.bundle["worker.ts"], "the worker sends the template");
+    const up = await t.k.post(`/test/plugins/${PLUGIN}/upgrade`, { bundle: next });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    assert.equal((await t.decide(up.body.ticket.approvalId, "approve")).status, 200);
+    const r = await ask({ dailyCap: 10, endsAt: inDays(30) });
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    const id = r.body.ticket.approvalId;
+    // The card shows the template and says who fills its blanks.
+    const shell = new Shell(t.shellClient(t.owner), () => {}, FORMAT);
+    const card = textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${id}`));
+    assert.ok(card.includes(TPL), "the template in full");
+    assert.match(card, /opensignoff fills its blanks for each contact/);
+    assert.equal((await t.decide(id, "approve", { as: marketer2 })).status, 200);
+    const v = await checkIn("Sample Ten", "+15550200020");
+    await t.until("both texts of Ten", async () => ((await sentFor(v.contactId)).length === 2 ? true : null), 20_000);
+    const [, refill] = await sentFor(v.contactId);
+    assert.equal(refill.approvalId, id);
+    assert.equal(refill.message.body, "Hi Sample, it has been about two weeks since your visit. Reply to book your refill.");
+    assert.deepEqual(await messagesFor(v.contactId), [], "no ticket for either text");
   });
 });
