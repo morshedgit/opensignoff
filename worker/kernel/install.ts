@@ -7,6 +7,7 @@ import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
 import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
+import { providerConsentText } from "./providers.ts";
 import { installedPlugins } from "./registry.ts";
 import { isKeptChoice, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -35,6 +36,10 @@ async function consentItems(env: KernelEnv, manifest: Manifest): Promise<Approva
     for (const c of (manifest.http.credentials ?? []) as { name: string; description: string; hosts: string[]; header?: string; scheme?: string }[]) {
       items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}, as ${credentialWire(c).header}: ${credentialPlaceholder(c)}.` });
     }
+  }
+  // Contract 0.4 (issue #155): a provider's endpoint and what leaves for it.
+  if (manifest.provider) {
+    items.push({ kind: "text", label: `Provider for ${manifest.provider.channel === "sms" ? "text messages" : "email"}`, text: providerConsentText(manifest.provider) });
   }
   for (const type of manifest.events?.subscribes ?? []) {
     items.push({ kind: "text", label: `Receives event: ${type}`, text: await eventDescription(env, type) });

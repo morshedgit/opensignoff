@@ -1101,6 +1101,9 @@ export type BundleChanges = {
   // an upgrade the new or changed ones; removedFields are names only.
   changedFields: string[];
   removedFields: string[];
+  // Contract 0.4 (issue #155): the provider description is new (every
+  // install that has one), changed or removed.
+  changedProvider: boolean;
   needsConsent: boolean;
 };
 
@@ -1131,13 +1134,14 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     loosenedEvents: [],
     changedFields: fieldsOf(manifest).map((f) => f.name),
     removedFields: [],
+    changedProvider: !!(manifest as { provider?: unknown } | undefined)?.provider,
     needsConsent: true,
   };
 }
 
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], needsConsent };
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], changedProvider: r.changedProvider ?? false, needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
@@ -1202,7 +1206,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
       newLines.length
         ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m)))
-        : c.changedForms.length || c.changedMessageClasses.length || c.changedFields.length
+        : c.changedForms.length || c.changedMessageClasses.length || c.changedFields.length || c.changedProvider
           ? h("p", { class: "muted" }, `No new permission scopes, but ${changedKinds(c)} changed. They need your consent: see below.`)
           : c.widenedRoles.length
             ? h("p", { class: "muted" }, "No new permission scopes, but more roles may run some actions. They need your consent: see Who may run its actions below.")
@@ -1273,6 +1277,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   sections.push(...formsSections(c, m, installed !== null, affectedPages));
   sections.push(...messageClassSections(c, m, installed !== null));
   sections.push(...contactFieldSections(c, m, installed !== null));
+  sections.push(...providerSections(c, m, installed !== null));
 
   // Contract 0.3 (issue #22): who may run each action that limits it. An
   // update that lets more roles run an action needs consent again.
@@ -1350,8 +1355,74 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
 
 // "forms", "forms and contact details", ...: what changed besides scopes.
 function changedKinds(c: BundleChanges): string {
-  const kinds = [c.changedForms.length ? "forms" : "", c.changedMessageClasses.length ? "transactional messages" : "", c.changedFields.length ? "contact details" : ""].filter(Boolean);
+  const kinds = [c.changedForms.length ? "forms" : "", c.changedMessageClasses.length ? "transactional messages" : "", c.changedFields.length ? "contact details" : "", c.changedProvider ? "the provider description" : ""].filter(Boolean);
   return kinds.length < 2 ? kinds.join("") : `${kinds.slice(0, -1).join(", ")} and ${kinds[kinds.length - 1]}`;
+}
+
+// Contract 0.4 (issue #155): a provider plugin's description, which the
+// kernel carries out once an Owner picks it for a channel. Everything here
+// but the kernel's own words is plugin text, shown as text.
+const PROVIDER_SOURCE_WORDS: Record<string, string> = {
+  to: "the recipient's address or number",
+  text: "the message text (for email, with opensignoff's footer)",
+  subject: "the subject",
+  from: "your sender (Settings)",
+  fromName: "your sender name (Settings)",
+  replyTo: "your reply-to address (Settings)",
+  unsubscribeUrl: "the person's unsubscribe link",
+};
+const PROVIDER_REASON_WORDS: Record<string, string> = {
+  invalid_recipient: "the address or number was refused",
+  rejected: "the message was refused",
+  auth: "the key was not accepted",
+  rate_limited: "a sending limit was reached",
+  account: "a problem with the account there",
+  unavailable: "the provider was unavailable (it may have been sent)",
+};
+function providerSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
+  if (!c.changedProvider) return [];
+  const p = (m as { provider?: unknown } | undefined)?.provider;
+  if (!isObj(p)) {
+    return [
+      h(
+        "section",
+        { class: "consent provider" },
+        h("h3", {}, "This update removes its provider description"),
+        h("p", { class: "muted" }, "If it was picked to carry email or text messages, nothing is sent on that channel until an Owner picks a provider again in Settings."),
+      ),
+    ];
+  }
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  const req = isObj(p.request) ? p.request : {};
+  const fields = Array.isArray(req.fields) ? req.fields.filter(isObj) : [];
+  const errors = Array.isArray(p.errors) ? p.errors.filter(isObj) : [];
+  const ev = isObj(p.events) ? p.events : null;
+  const types = ev && Array.isArray(ev.types) ? ev.types.filter(isObj) : [];
+  const channel = p.channel === "sms" ? "text messages" : "email";
+  return [
+    h(
+      "section",
+      { class: "consent provider" },
+      h("h3", {}, upgrade ? `Its provider description changes (you consent to it again): ${channel}` : `It can carry your ${channel}`),
+      h("p", { class: "muted" }, `Nothing is sent through it until an Owner picks it for ${channel} in Settings. Then every approved message on that channel goes to the endpoint below, after opensignoff checks consent, the suppression and do-not-contact lists and the daily limits. The plugin runs no code to send: opensignoff builds each request from this description.`),
+      h("p", {}, "Endpoint: ", h("code", {}, one(req.method), " ", one(req.url)), isStr(req.credential) ? [" with the key ", h("code", {}, one(req.credential))] : " with no key", "."),
+      h("h4", {}, "What leaves for it, field by field"),
+      h(
+        "ul",
+        {},
+        fields.map((f) => h("li", {}, h("code", {}, one(f.name)), ": ", isStr(f.from) ? (PROVIDER_SOURCE_WORDS[f.from] ?? one(f.from)) : byPlugin("a fixed value", h("code", {}, one(f.value))))),
+      ),
+      typeof p.dailyLimit === "number" ? h("p", {}, `At most ${p.dailyLimit} messages a day (UTC) through it; more wait for the next day.`) : null,
+      errors.length ? [h("h4", {}, "How its refusals are read"), h("ul", {}, errors.map((e) => h("li", {}, `${one(e.status)}: ${PROVIDER_REASON_WORDS[String(e.reason)] ?? one(e.reason)}`)))] : null,
+      ev
+        ? [
+            h("h4", {}, "Reports it may send back"),
+            h("p", { class: "muted" }, "Signed reports posted to opensignoff. Only the type and the address are read; these put the address on the suppression list:"),
+            h("ul", {}, types.map((t) => h("li", {}, h("code", {}, one(t.value)), `: ${t.event === "hard_bounce" ? "a hard bounce (nothing more is sent to it)" : t.event === "complaint" ? "a spam complaint (no more marketing email)" : "a STOP reply (no more marketing text messages)"}`))),
+          ]
+        : null,
+    ),
+  ];
 }
 
 type FieldDecl = { name: string; title?: unknown; description?: unknown; type?: unknown; options?: unknown };

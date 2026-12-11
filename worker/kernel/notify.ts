@@ -19,7 +19,7 @@ import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
 import { emailFooter, fallbackSubject, FOOTER_LINK_STANDIN } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
-import { NOT_INTERNATIONAL, noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
+import { NOT_INTERNATIONAL, resolveChannel, type OutboundChannel } from "./outbound.ts";
 import { takeSendSlot } from "./send-limits.ts";
 import { defaultCountryCode } from "./phone.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
@@ -173,7 +173,7 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
   return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent, ...(template ? { template } : {}), ...(footer ? { footer } : {}) };
 }
 
-export { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
+export { noChannelReason, outboundChannel, resolveChannel, type OutboundChannel } from "./outbound.ts";
 
 export const BUSINESS_CHANGED_REASON = "The business name or address in Settings, Business changed after this email was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask for the message again, so the new footer can be approved.";
 
@@ -213,11 +213,13 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
     const c = await consentFor(env, contact.id, message.channel);
     if (!c.valid) return { ok: false, error: `no consent for marketing ${message.channel} (${c.status}); nothing was sent`, reason: `${noConsentText(c, message.channel)} Nothing was sent.` };
   }
-  const ch = outboundChannel(env, message.channel);
-  // `reason` is the kernel's own words, shown as the failure reason in the
-  // inbox, over MCP and in the failure notice (issue #52). A provider's
-  // error (below) is upstream text and never becomes the reason.
-  if (!ch) return { ok: false, error: `no ${message.channel} channel is configured; nothing was sent`, reason: noChannelReason(message.channel) };
+  // The Owner's provider for the channel, or the kernel's default (issue
+  // #155). `reason` is the kernel's own words, shown as the failure reason
+  // in the inbox, over MCP and in the failure notice (issue #52). A
+  // provider's own answer never becomes the reason.
+  const resolved = await resolveChannel(env, message.channel);
+  if (!resolved.ok) return { ok: false, error: resolved.error, reason: resolved.reason };
+  const ch = resolved.channel;
   // The suppression list was checked above, before takeSendSlot, so a
   // suppressed address takes no place for the day (issue #162).
   // The daily sending limit (issue #164): a place for today, or SendDeferred

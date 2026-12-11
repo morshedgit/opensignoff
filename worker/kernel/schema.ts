@@ -651,6 +651,21 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS do_not_contact_removals_at ON do_not_contact_removals (removed_at)`,
     ],
   },
+  {
+    // Issue #155 (providers.ts): the provider plugin an Owner picked per
+    // channel, and the SMS sender it sends as. No row: the kernel's default
+    // (Cloudflare Email Service for email when bound, nothing for SMS).
+    name: "0026_channel_providers",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS channel_providers (
+        channel TEXT PRIMARY KEY CHECK (channel IN ('email', 'sms')),
+        plugin TEXT NOT NULL,
+        sender TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.
