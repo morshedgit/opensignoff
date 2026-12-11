@@ -8,9 +8,10 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkOutput, readOutputConfig, siteInstance } from "./checks.js";
+import { checkOutput, readOutputConfig, recordedNameWarning, siteInstance } from "./checks.js";
 import { appendEntries, applyInsertions, lineEnding, parseJsonc, parseTree } from "./jsonc.js";
-import { adapterDefaultMain, ENTRY, INSTANCE_PATTERN, mergeConfig } from "./merge.js";
+import { deleteCommands, existingNames, readAccount } from "./account.js";
+import { accountNames, adapterDefaultMain, ENTRY, INSTANCE_PATTERN, instanceFromHost, mergeConfig } from "./merge.js";
 
 export const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 export const ADAPTER_MAJOR = 14;
@@ -41,6 +42,8 @@ export default {
 const GITIGNORE = ["opensignoff.local.json", ".dev.vars*", ".wrangler/"];
 const LOCAL_CONFIG = { appHost: "app.localhost", publicOrigin: "http://localhost:4321" };
 const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const isLocalHost = (h) => h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1";
 
 export const HELP = (version) => `opensignoff ${version}: install opensignoff inside an Astro site on Cloudflare.
 
@@ -52,9 +55,12 @@ Commands:
   check    run the build checks on the last build's output (after astro build)
 
 Options for add:
-  --app-host <host>        the admin app's hostname, such as app.example.com (required)
-  --public-origin <url>    the site's public origin, such as https://example.com
-  --instance <name>        the name of the database and Workflows (#124)
+  --subdomain <label>      the admin app's subdomain, such as app (required): the
+                           admin address is <subdomain>.<domain>, and the names of
+                           the database and Workflows come from it
+  --domain <domain>        the site's domain, such as example.com, when its routes
+                           and astro.config site name none or several
+  --public-origin <url>    override the public origin (default https://<domain>)
   --yes                    accept every suggestion and apply without asking
   --no-create-db           do not run wrangler d1 create
   --no-secrets             do not set the two secrets; print the commands instead
@@ -65,7 +71,7 @@ Options for add:
 
 export function parseArgs(argv) {
   const o = { command: null, flags: {}, errors: [] };
-  const valued = ["--app-host", "--public-origin", "--instance"];
+  const valued = ["--subdomain", "--domain", "--public-origin", "--app-host", "--instance"];
   const bool = ["--yes", "--no-create-db", "--no-secrets", "--declare-secrets", "--help", "-h", "--version", "-v"];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -185,17 +191,32 @@ function appendLines(path, lines) {
 
 const devVarsKeys = (cwd) => (existsSync(join(cwd, ".dev.vars")) ? readFileSync(join(cwd, ".dev.vars"), "utf8").split(/\r?\n/).map((l) => /^\s*([A-Za-z_][\w]*)\s*=/.exec(l)?.[1]).filter(Boolean) : []);
 
-// The domain in the site's routes, for the suggestions.
-function siteDomain(cfg) {
-  const routes = [...(cfg.routes ?? []), ...(cfg.route ? [cfg.route] : [])];
-  for (const r of routes) {
+// The site's domains (issue #147), from its routes and custom domains, or,
+// when they name none, from a single string `site:` in astro.config. Each is
+// { domain, origin }: the domain without "www.", and the public origin, the
+// bare domain when the site is routed there, else the routed www. host.
+// workers.dev, pages.dev and local hosts are not domains.
+export function siteDomains(cfg, astroText = "") {
+  const usable = (h) => HOST.test(h) && !isLocalHost(h) && !/\.(workers|pages)\.dev$/.test(h);
+  let hosts = [];
+  for (const r of [...(Array.isArray(cfg.routes) ? cfg.routes : []), ...(cfg.route ? [cfg.route] : [])]) {
     const p = typeof r === "string" ? r : r?.pattern;
-    if (typeof p === "string") {
-      const host = p.replace(/^https?:\/\//, "").split("/")[0].replace(/^\*\.?/, "");
-      if (HOST.test(host)) return host.replace(/^www\./, "");
+    if (typeof p !== "string") continue;
+    const host = p.toLowerCase().replace(/^https?:\/\//, "").split("/")[0].split(":")[0].replace(/^\*\.?/, "").replace(/\.$/, "");
+    if (usable(host)) hosts.push(host);
+  }
+  if (!hosts.length && astroText) {
+    const code = codeOnly(astroText);
+    const sites = [...code.matchAll(/\bsite\s*:\s*(["'`])(https?:\/\/[^"'`\s]+)\1/g)];
+    if (sites.length === 1) {
+      try {
+        const host = new URL(sites[0][2]).hostname.toLowerCase();
+        if (usable(host)) hosts.push(host);
+      } catch {}
     }
   }
-  return null;
+  const domains = [...new Set(hosts.map((h) => h.replace(/^www\./, "")))];
+  return domains.map((d) => ({ domain: d, origin: `https://${hosts.includes(d) || !hosts.includes(`www.${d}`) ? d : `www.${d}`}` }));
 }
 
 // Node one-liners, so they work the same in bash, Git Bash, PowerShell and
@@ -264,36 +285,45 @@ export function preconditions(cwd, io) {
   return { problems, config: cfg, text, configFile: found, astro };
 }
 
-async function ask(io, flags, key, question, suggestion) {
-  if (flags[key] !== undefined) return String(flags[key]).trim();
-  if (flags.yes || !io.isTTY) return suggestion ?? "";
-  const a = (await io.ask(`${question}${suggestion ? ` [${suggestion}]` : ""}: `)).trim();
-  return a || suggestion || "";
-}
-
 export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   const out = io.out;
   const required = readJson(join(pkgDir, "config", "required.json"));
   const version = readJson(join(pkgDir, "package.json")).version;
+  // One name (issue #147): the admin address decides every account-wide name.
+  const gone = [];
+  if (flags.instance !== undefined) gone.push("--instance is not an option any more: the names of the database and Workflows come from the admin address (the subdomain on the site's domain), so the address and the names are one thing. Pass --subdomain, such as --subdomain app.");
+  if (flags["app-host"] !== undefined) gone.push("--app-host is not an option any more: pass --subdomain, such as --subdomain app. The domain comes from the site's routes (or --domain).");
+  if (gone.length) return fail(out, gone);
   const pre = preconditions(io.cwd, io);
   if (pre.problems.length) return fail(out, pre.problems);
   const cfg = pre.config;
 
-  // Questions (section 4, step 2).
-  const domain = siteDomain(cfg);
-  // The admin hostname has no silent default (Q11): --yes does not pick it.
-  const appHost = (flags["app-host"] !== undefined || flags.yes || !io.isTTY ? String(flags["app-host"] ?? "").trim() : await ask(io, flags, "app-host", "Admin hostname (required)", domain ? `app.${domain}` : undefined)).toLowerCase();
-  const publicOrigin = await ask(io, flags, "public-origin", "Public origin", domain ? `https://${domain}` : undefined);
-  const instance = await ask(io, flags, "instance", "Instance name for the database and Workflows", typeof cfg.name === "string" ? cfg.name.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 40) : undefined);
+  // Questions (section 4, step 2): only the subdomain, and the domain when
+  // the site does not name exactly one (issue #147).
+  const interactive = io.isTTY && !flags.yes;
+  const found = siteDomains(cfg, pre.astro.text);
+  let domain = flags.domain !== undefined ? String(flags.domain) : null;
+  if (domain === null && found.length === 1) domain = found[0].domain;
+  if (domain === null && interactive) domain = await io.ask(found.length ? `The site has several domains (${found.map((f) => f.domain).join(", ")}). Which one gets the admin app? ` : "The site's domain, such as example.com (its routes and astro.config name none): ");
+  if (domain === null) {
+    return fail(out, [found.length ? `The site has several domains (${found.map((f) => f.domain).join(", ")}). Pass --domain with the one that gets the admin app.` : "The site's routes and astro.config name no domain. Pass --domain, such as --domain example.com; add never guesses it."]);
+  }
+  domain = domain.trim().toLowerCase().replace(/\.$/, "");
+  let subdomain = flags.subdomain !== undefined ? String(flags.subdomain) : interactive ? (await io.ask(`Admin subdomain (required; the admin address is <subdomain>.${domain}) [app]: `)).trim() || "app" : "";
+  subdomain = subdomain.trim().toLowerCase();
+  const appHost = `${subdomain}.${domain}`;
+  const publicOrigin = flags["public-origin"] !== undefined ? String(flags["public-origin"]).trim() : found.find((f) => f.domain === domain)?.origin ?? `https://${domain}`;
   const problems = [];
-  const local = (h) => h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1";
-  if (local(appHost)) problems.push(`The admin hostname ${appHost} is a local host. The committed hosts are the production ones; local hosts for astro dev and preview go in opensignoff.local.json, which add writes.`);
-  else if (!HOST.test(appHost)) problems.push(`The admin hostname must be a bare hostname such as app.example.com; got "${appHost}". Pass --app-host (there is no default, docs/embed.md Q11).`);
+  if (!subdomain) problems.push("The admin subdomain is required, such as app: pass --subdomain (there is no default, docs/embed.md Q11).");
+  else if (!LABEL.test(subdomain)) problems.push(`The subdomain must be one DNS label, letters, digits and hyphens with no dots, such as app; got "${subdomain}".`);
+  else if (isLocalHost(domain)) problems.push(`The domain ${domain} is a local host. The committed hosts are the production ones; local hosts for astro dev and preview go in opensignoff.local.json, which add writes.`);
+  else if (!HOST.test(domain) || !HOST.test(appHost)) problems.push(`The domain must be a bare domain such as example.com; got "${domain}". Pass --domain.`);
+  else if (/\.(workers|pages)\.dev$/.test(domain)) problems.push(`The domain ${domain} is a Cloudflare preview domain; the admin app needs a subdomain of the site's own domain (docs/embed.md Q11).`);
   let originHost = null;
   try {
     const u = new URL(publicOrigin);
     originHost = u.hostname;
-    if (local(u.hostname)) {
+    if (isLocalHost(u.hostname)) {
       problems.push(`The public origin ${publicOrigin} is a local host. The committed hosts are the production ones; local hosts for astro dev and preview go in opensignoff.local.json, which add writes.`);
       originHost = null;
     } else if (u.protocol !== "https:" || u.origin !== publicOrigin.replace(/\/$/, "")) throw new Error();
@@ -301,15 +331,42 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
     problems.push(`The public origin must be https with no path, such as https://example.com; got "${publicOrigin}". Pass --public-origin.`);
   }
   if (originHost && originHost === appHost) problems.push("The admin hostname must differ from the public origin's host: the admin app needs its own origin.");
-  if (!INSTANCE_PATTERN.test(instance)) problems.push(`The instance name must be 1 to 40 lower-case letters, digits and hyphens, starting with a letter; got "${instance}". Pass --instance.`);
+  const instance = instanceFromHost(appHost);
+  if (!problems.length && !INSTANCE_PATTERN.test(instance ?? "")) problems.push(`The admin address ${appHost} gives no usable name for the database and Workflows.`);
   if (problems.length) return fail(out, problems);
 
   const merged = mergeConfig(pre.text, required, { mode: "add", instance, appHost, publicOrigin: publicOrigin.replace(/\/$/, ""), declareSecrets: flags["declare-secrets"] === true, devVarsKeys: devVarsKeys(io.cwd) });
   if (merged.problems.length) return fail(out, merged.problems);
   const astroEdit = editAstroConfig(pre.astro.text);
 
+  // The account check (section 4.6): before anything is written, whether the
+  // derived names already exist on the account. Never a silent suffix.
+  const agent = Boolean(io.env.CLAUDECODE);
+  const cfNames = accountNames(required, instance);
+  let reuseDatabase = false;
+  if (flags["no-create-db"] || agent) {
+    out(`Note: the Cloudflare account was not checked for ${cfNames.database} and the Workflows (${agent ? "run by an agent" : "--no-create-db"}). If an earlier install for ${appHost} left them, the deploy connects to them.\n`);
+  } else {
+    const account = readAccount(io);
+    if (account.problem) out(`Warning: add ${account.problem} on the Cloudflare account (is Wrangler logged in? npx wrangler login), so it could not check that ${cfNames.database} and the Workflows are new. If an earlier install for ${appHost} left them, the deploy connects to them.\n`);
+    else {
+      const f = existingNames(account, cfNames, cfg.name);
+      const cmds = deleteCommands(f).map((c) => `  ${c}`).join("\n");
+      if (f.others.length) {
+        return fail(out, [`The Workflow${f.others.length > 1 ? "s" : ""} ${f.others.map((w) => `${w.name} (Worker ${w.worker ?? "unknown"})`).join(", ")} already exist${f.others.length > 1 ? "" : "s"} on this account under another Worker. Their names come from the admin address ${appHost}, so an earlier install for this address, possibly a leftover, still holds them. Nothing was changed. If nothing there is needed, remove the leftovers (deleting the database deletes its data) and run add again:\n${cmds}\nOr pick another subdomain.`]);
+      }
+      if (f.any) {
+        out(`An earlier install for ${appHost} exists on this account (possibly a leftover): ${[f.database, ...f.ours.map((w) => w.name)].filter(Boolean).join(", ")}. The names come from the admin address, so this install would use them, data included.\n`);
+        const yes = interactive && /^y(es)?$/i.test((await io.ask("Reuse them? (y/n) ")).trim());
+        if (!yes) return fail(out, [`Stopped: ${appHost} already has a database or Workflows on this account. Nothing was changed. To reuse them, run add in a terminal and answer yes. To start fresh, remove the leftovers (deleting the database deletes its data) and run add again:\n${cmds}`]);
+        reuseDatabase = Boolean(f.database);
+      }
+    }
+  }
+
   // The preview (step 3).
   out(`opensignoff ${version} will make these changes in ${io.cwd}:\n`);
+  out(`  Admin address: ${appHost}; public origin: ${publicOrigin.replace(/\/$/, "")}\n  Cloudflare names (from ${appHost}): ${cfNames.database}, ${cfNames.workflows.join(", ")}; rate-limit ids ${cfNames.ratelimits.join(", ")}\n`);
   out(`  ${pre.configFile.name}:\n${merged.changes.map((c) => `    + ${c}`).join("\n")}\n`);
   if (adapterDefaultMain(cfg.main)) out(`  ${ENTRY}: new, the Worker entry (docs/embed.md section 4.4)\n`);
   out(astroEdit.manual ? `  ${pre.astro.name}: not edited (add could not do it safely); add these two lines by hand:\n    ${ASTRO_LINES.join("\n    ")}\n` : `  ${pre.astro.name}: import opensignoff from "opensignoff/astro" and opensignoff() in integrations\n`);
@@ -323,7 +380,6 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
 
   // Writes, in order. A failure stops there and says what was written and
   // how to undo it with git.
-  const agent = Boolean(io.env.CLAUDECODE);
   const changed = [];
   const created = [];
   const written = [];
@@ -360,7 +416,8 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
 
   // The database (step 4).
   const db = `${instance}-db`;
-  if (flags["no-create-db"]) out(`Skipped: the database. Create it with: npx wrangler d1 create ${db}\n`);
+  if (reuseDatabase) out(`Kept: the existing database ${db}, reused.\n`);
+  else if (flags["no-create-db"]) out(`Skipped: the database. Create it with: npx wrangler d1 create ${db}\n`);
   else if (await confirm(io, flags, `Create the D1 database ${db} with your Wrangler login?`)) {
     const r = io.run("npx", ["wrangler", "d1", "create", db], {});
     if (r.status !== 0) return fail(out, [`wrangler d1 create ${db} failed (see above). The files are written; create the database by hand, then continue.`]);
@@ -369,8 +426,8 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
 
   // The secrets (step 5, section 7).
   const names = required.secrets.required;
-  const interactive = io.isTTY && !agent && !flags["no-secrets"];
-  if (!interactive) {
+  const secretsHere = io.isTTY && !agent && !flags["no-secrets"];
+  if (!secretsHere) {
     out(`Skipped: the secrets${agent ? " (run by an agent: the setup token is never made in an agent session)" : !io.isTTY ? " (not an interactive terminal)" : ""}. Set them in your own terminal:\n${secretCommands(names).map((c) => `  ${c}`).join("\n")}\n`);
   } else {
     out(`Setting ${names.join(" and ")} with wrangler secret put. When the site's Worker does not exist yet, Wrangler first creates an empty Worker with its name, which the first deploy replaces.\n`);
@@ -431,6 +488,9 @@ export async function runSync(flags, io, pkgDir = PACKAGE_DIR) {
   if (merged.problems.length) return fail(out, merged.problems);
   const installed = readJson(join(folder, "package.json")).version;
   out(`opensignoff sync: ${FOLDER}/ ${installed} -> ${version}\n`);
+  const renamed = recordedNameWarning(cfg, required);
+  if (renamed) out(`Warning: ${renamed}
+`);
   out(merged.changes.length ? `  ${found.name}:\n${merged.changes.map((c) => `    + ${c}`).join("\n")}\n` : `  ${found.name}: nothing to add\n`);
   if (!(await confirm(io, flags, "Apply?"))) {
     out("Nothing was changed.\n");
