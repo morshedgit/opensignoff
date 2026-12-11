@@ -317,6 +317,17 @@ export const MARKETER_SCOPES: readonly string[] = ["notify.contact"];
 // one-person business still works.
 export const ranOwnSend = (user: Pick<User, "id" | "role">, a: Approval): boolean => user.role !== "owner" && ranBy(user, a);
 
+// Whether this non-Owner recorded, themselves, the consent a marketing
+// message relies on (PR #175 review): they may not approve that send, so one
+// Marketer cannot both say a contact agreed and send them marketing. An Owner
+// may. They may still reject it. Kept out of mayDecide, which also decides
+// who may read the ticket.
+export const recordedOwnConsent = (user: Pick<User, "id" | "role">, a: Approval): boolean => {
+  if (user.role === "owner" || a.scope !== "notify.contact") return false;
+  const consent = (a.request as { consent?: { recordedBy?: { userId?: unknown } | null } | null } | null)?.consent;
+  return consent?.recordedBy?.userId === user.id;
+};
+
 // The plugin value of a sign-off a workspace user asked for directly (over
 // MCP, issue #7) rather than through a plugin. "core" is a reserved name
 // (contract scopes.json reservedNames), so no plugin can own these tickets.

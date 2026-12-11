@@ -399,6 +399,9 @@ describe("approval inbox", () => {
     ]) {
       assert.equal(canApprove(bad), false, JSON.stringify(bad));
     }
+    // Consent a workspace user recorded names them (PR #175 review).
+    const byUser = { ...ok, consent: { valid: true, basis: "express", consentId: "k2", givenAt: "2026-12-01T10:00:00Z", source: "core", how: "recorded by a workspace user", confirmedAt: null, recordedBy: { userId: "u1", name: "Morgan Marketer" } } };
+    assert.match(textContent(payloadView(byUser as never)), /told your team they want these messages on 2026-12-01 \(recorded by Morgan Marketer\)/);
     const tx = { ...base, message: { ...base.message, messageClass: "receipt" }, purpose: { kind: "transactional", class: "receipt", title: "Receipt", description: "What was bought." }, consent: null };
     assert.equal(canApprove(tx), true);
     assert.match(textContent(payloadView(tx as never)), /ConsentNot needed for a transactional message\./);
@@ -823,6 +826,7 @@ describe("approval inbox", () => {
     assert.match(text, /POST request to api\.example\.com, requested by plugin holiday-campaign/);
     assert.match(text, /Written by the plugin: the request/);
     assert.match(text, /Stated reason: Publish the approved holiday post\./);
+    assert.ok(text.includes("opensignoff does not check marketing consent for web requests; if this sends a message to a person, check their consent yourself."), "the http card says consent is not checked (PR #175)");
 
     const payload = { kind: "http_send", request: { url: "https://api.example.com/x", method: "POST", headers: { "x-note": 'a\n\n{"fake":1}' }, body: '{"real":1}', purpose: "p" } };
     const client = { listApprovals: async () => [{ approvalId: "r1", state: "pending", scope: "http.write", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;

@@ -268,7 +268,7 @@ app.post("/forms/purge", async (c) => c.json({ deleted: await purgeFormCounters(
 // it, for tests that send a marketing message without a session.
 app.post("/consent", async (c) => {
   const { contactId, channel, basis } = await c.req.json<{ contactId: string; channel: string; basis: string }>();
-  return c.json(await recordByUser(c.env, contactId, { channel, basis }, "test-user"));
+  return c.json(await recordByUser(c.env, contactId, { channel, basis }, { id: "test-user", role: "owner" }));
 });
 app.get("/forms/consents", async (c) => {
   const db = await database(c.env);

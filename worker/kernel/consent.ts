@@ -18,12 +18,17 @@
 // The rule (consentFor):
 // - a withdrawal outweighs every implied consent, whatever their dates, so a
 //   plugin recording a new visit never re-subscribes someone who said stop;
-// - only an express consent given after the latest withdrawal counts again;
+// - only an express consent given after the latest withdrawal counts again,
+//   and only two kinds can be (manager decision on PR #175): the person
+//   confirming a double opt-in link (counted from the confirmation), or an
+//   Owner recording it; a Marketer cannot record express consent for a
+//   contact who withdrew it;
 // - pending (unconfirmed) consent and expired implied consent do not count.
 //
 // The periods are the Owner's settings, not law in code: the owner confirms
 // the legal reading (CLAUDE.md section 7, 2026-12-11 Q4). This is not legal
 // advice.
+import { appendHistory } from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
 import { database } from "./schema.ts";
@@ -90,6 +95,8 @@ export type ConsentRow = {
   reason: string | null;
   source: string;
   recorded_by: string | null;
+  // The recorder's name (users.name), joined in by consentFor.
+  recorder_name?: string | null;
   given_at: string;
   expires_at: string | null;
   confirmed_at: string | null;
@@ -107,7 +114,7 @@ async function contactExists(db: D1Database, contactId: unknown): Promise<string
 
 // CRM.recordImpliedConsent (crm.consent.write). The plugin names the contact,
 // the channel and what happened; the kernel sets the expiry.
-export async function recordImplied(env: Pick<KernelEnv, "DB">, plugin: string, input: unknown, now = Date.now()): Promise<{ consentId: string; expiresAt: string }> {
+export async function recordImplied(env: KernelEnv, plugin: string, input: unknown, now = Date.now()): Promise<{ consentId: string; expiresAt: string }> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("input must be an object");
   const i = input as Record<string, unknown>;
   for (const k of Object.keys(i)) if (!["contactId", "channel", "reason", "at"].includes(k)) bad(`unknown field ${k}`);
@@ -130,13 +137,22 @@ export async function recordImplied(env: Pick<KernelEnv, "DB">, plugin: string, 
     .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, expires_at, created_at) VALUES (?, ?, 'marketing', ?, 'implied', 'active', ?, ?, ?, ?, ?)")
     .bind(id, contactId, channel, reason, plugin, new Date(at).toISOString(), expiresAt, new Date(now).toISOString())
     .run();
+  // Every record shows on the timeline, so a plugin recording "purchase"
+  // again and again to keep consent alive is visible (PR #175 review).
+  await appendHistory(env, plugin, contactId, {
+    kind: "consent.implied",
+    summary: `Implied consent to marketing ${channelWords(channel)} recorded: the contact ${reason === "purchase" ? "bought from you" : "asked you something"}; it expires on ${expiresAt.slice(0, 10)}`,
+    data: { consentId: id, channel, reason, expiresAt },
+  });
   return { consentId: id, expiresAt };
 }
 
 // Express consent a workspace user records (the person asked them in person
-// or on the phone), or withdrawal. Kernel-only: the API (Owner or Marketer)
-// and, from #162, the unsubscribe endpoint.
-export async function recordByUser(env: Pick<KernelEnv, "DB">, contactId: unknown, input: unknown, userId: string): Promise<{ consentId: string }> {
+// or on the phone), or withdrawal. Kernel-only: the API and, from #162, the
+// unsubscribe endpoint. Any role may record a withdrawal; express consent
+// needs an Owner or a Marketer, and after a withdrawal an Owner (PR #175).
+export class ConsentRefused extends Error {}
+export async function recordByUser(env: KernelEnv, contactId: unknown, input: unknown, user: { id: string; role: string }): Promise<{ consentId: string }> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("input must be an object");
   const i = input as Record<string, unknown>;
   for (const k of Object.keys(i)) if (!["channel", "basis"].includes(k)) bad(`unknown field ${k}`);
@@ -144,12 +160,24 @@ export async function recordByUser(env: Pick<KernelEnv, "DB">, contactId: unknow
   if (i.basis !== "express" && i.basis !== "withdrawn") bad("basis must be express or withdrawn");
   const db = await database(env);
   const id = await contactExists(db, contactId);
+  if (i.basis === "express") {
+    if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
+    const now = await consentFor(env, id, channel);
+    if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
+      throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
+    }
+  }
   const consentId = crypto.randomUUID();
   const now = new Date().toISOString();
   await db
     .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, ?, 'active', 'recorded by a workspace user', 'core', ?, ?, ?)")
-    .bind(consentId, id, channel, i.basis, userId, now, now)
+    .bind(consentId, id, channel, i.basis, user.id, now, now)
     .run();
+  await appendHistory(env, "core", id, {
+    kind: i.basis === "express" ? "consent.express" : "consent.withdrawn",
+    summary: i.basis === "express" ? `A workspace user recorded that the contact asked for marketing ${channelWords(channel)}` : `A workspace user recorded that the contact withdrew consent to marketing ${channelWords(channel)}`,
+    data: { consentId, channel, recordedBy: user.id },
+  });
   return { consentId };
 }
 
@@ -166,22 +194,31 @@ export function formConsentStatement(db: D1Database, o: { id: string; contactId:
 // ---------------------------------------------------------------------------
 
 // What a sign-off card shows and what a send relies on.
+// `recordedBy`: the workspace user who recorded it (express consent they
+// recorded), else null. A Marketer may not approve a marketing send that
+// relies on consent they recorded themselves (approvals.ts mayDecide).
+export type RecordedBy = { userId: string; name: string | null } | null;
 export type ConsentBasis =
-  | { valid: true; basis: "express"; consentId: string; givenAt: string; source: string; how: string; confirmedAt: string | null }
-  | { valid: true; basis: "implied"; consentId: string; givenAt: string; source: string; how: string; expiresAt: string }
+  | { valid: true; basis: "express"; consentId: string; givenAt: string; source: string; how: string; confirmedAt: string | null; recordedBy: RecordedBy }
+  | { valid: true; basis: "implied"; consentId: string; givenAt: string; source: string; how: string; expiresAt: string; recordedBy: RecordedBy }
   | { valid: false; status: "none" | "withdrawn" | "pending" | "expired"; at: string | null };
+
+// When an express consent counts from, against a withdrawal: a confirmed
+// sign-up from its confirmation (the person acting now), else when given.
+const effectiveAt = (r: ConsentRow) => r.confirmed_at ?? r.given_at;
+const recorder = (r: ConsentRow): RecordedBy => (r.recorded_by ? { userId: r.recorded_by, name: r.recorder_name ?? null } : null);
 
 export function decide(rows: readonly ConsentRow[], now: number): ConsentBasis {
   const withdrawals = rows.filter((r) => r.basis === "withdrawn").map((r) => r.given_at).sort();
   const lastWithdrawal = withdrawals.at(-1) ?? null;
   const express = rows
-    .filter((r) => r.basis === "express" && r.state === "active" && (lastWithdrawal === null || r.given_at > lastWithdrawal))
-    .sort((a, b) => (a.given_at < b.given_at ? 1 : -1))[0];
-  if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", confirmedAt: express.confirmed_at };
+    .filter((r) => r.basis === "express" && r.state === "active" && (lastWithdrawal === null || effectiveAt(r) > lastWithdrawal))
+    .sort((a, b) => (effectiveAt(a) < effectiveAt(b) ? 1 : -1))[0];
+  if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", confirmedAt: express.confirmed_at, recordedBy: recorder(express) };
   if (lastWithdrawal !== null) return { valid: false, status: "withdrawn", at: lastWithdrawal };
   const nowIso = new Date(now).toISOString();
   const implied = rows.filter((r) => r.basis === "implied" && r.expires_at !== null && r.expires_at > nowIso).sort((a, b) => (a.expires_at! < b.expires_at! ? 1 : -1))[0];
-  if (implied) return { valid: true, basis: "implied", consentId: implied.id, givenAt: implied.given_at, source: implied.source, how: implied.reason ?? "", expiresAt: implied.expires_at! };
+  if (implied) return { valid: true, basis: "implied", consentId: implied.id, givenAt: implied.given_at, source: implied.source, how: implied.reason ?? "", expiresAt: implied.expires_at!, recordedBy: recorder(implied) };
   const pending = rows.find((r) => r.basis === "express" && r.state === "pending");
   if (pending) return { valid: false, status: "pending", at: pending.given_at };
   const expired = rows.filter((r) => r.basis === "implied").map((r) => r.expires_at!).sort().at(-1);
@@ -191,13 +228,20 @@ export function decide(rows: readonly ConsentRow[], now: number): ConsentBasis {
 
 export async function consentFor(env: Pick<KernelEnv, "DB">, contactId: string, channel: Channel, purpose: Purpose = "marketing", now = Date.now()): Promise<ConsentBasis> {
   const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = ? AND channel = ?").bind(contactId, purpose, channel).all<ConsentRow>()).results;
+  const rows = (
+    await db
+      .prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = ? AND cc.channel = ?")
+      .bind(contactId, purpose, channel)
+      .all<ConsentRow>()
+  ).results;
   return decide(rows, now);
 }
 
 // Kernel words for a marketing message that may not go out.
+const channelWords = (channel: Channel) => (channel === "sms" ? "text messages" : "email");
+
 export function noConsentText(c: Exclude<ConsentBasis, { valid: true }>, channel: Channel): string {
-  const ch = channel === "sms" ? "text messages" : "email";
+  const ch = channelWords(channel);
   switch (c.status) {
     case "withdrawn":
       return `This contact withdrew consent to marketing ${ch}, so a marketing message cannot be sent to them.`;

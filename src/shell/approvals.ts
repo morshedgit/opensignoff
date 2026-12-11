@@ -621,7 +621,9 @@ function purposeProblems(purpose: unknown, consent: unknown, messageClass: unkno
 // kernel's; `source` is a plugin name or "core".
 export function consentText(c: MessageConsent): string {
   const day = (iso: string) => iso.slice(0, 10);
-  const src = c.source === "core" ? "recorded by opensignoff" : `recorded by plugin ${reveal(c.source, { newlines: false })}`;
+  // A user name is that user's own text: shown revealed, never as markup.
+  const who = c.recordedBy ? (c.recordedBy.name ? reveal(c.recordedBy.name, { newlines: false }) : "a workspace user") : null;
+  const src = who ? `recorded by ${who}` : c.source === "core" ? "recorded by opensignoff" : `recorded by plugin ${reveal(c.source, { newlines: false })}`;
   if (c.basis === "express") {
     const how = c.how === "public form" ? "ticked the consent box on a public form" : c.how === "recorded by a workspace user" ? "told your team they want these messages" : "gave consent";
     return `Express consent: the contact ${how} on ${day(c.givenAt)}${c.confirmedAt ? ` and confirmed it by email on ${day(c.confirmedAt)}` : ""} (${src}).`;
@@ -693,6 +695,7 @@ function httpSendView(req: Extract<ApprovalPayload, { kind: "http_send" }>["requ
       h("p", {}, h("strong", {}, "Stated reason: "), reveal(String(req.purpose))),
     ),
     req.credential ? h("p", {}, `The kernel adds your connected key "${one(req.credential)}" to this request. The plugin never sees it.`) : null,
+    h("p", { class: "muted" }, "opensignoff does not check marketing consent for web requests; if this sends a message to a person, check their consent yourself."),
   );
 }
 

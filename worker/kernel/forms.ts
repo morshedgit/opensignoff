@@ -40,7 +40,7 @@
 import type { PublicForm, PublicFormField } from "../../contract/v0/types.ts";
 import { DEFAULT_CONFIRM_TEXT, effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { appendHistory, normalizePhone, publicFormContact } from "./crm.ts";
-import { claimConfirmSend, confirmConsent, CONFIRM_PATH, formConsentStatement, pendingConsent, signConfirm, verifyConfirm } from "./consent.ts";
+import { claimConfirmSend, confirmConsent, CONFIRM_PATH, consentFor, formConsentStatement, pendingConsent, signConfirm, verifyConfirm } from "./consent.ts";
 import { outboundChannel } from "./outbound.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
 import { emitEvent } from "./events.ts";
@@ -681,7 +681,9 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
     const typed = contact.email !== undefined ? normalizeEmail(contact.email) : null;
     const stored = typed === null ? null : ((await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first<{ email: string | null }>())?.email ?? null);
     if (typed !== null && stored === typed) {
-      const pending = decl.consent!.doubleOptIn !== false;
+      // A contact who withdrew is always asked to confirm: a ticked box on a
+      // form without double opt-in must not undo a withdrawal (PR #175).
+      const pending = decl.consent!.doubleOptIn !== false || (await withdrawn(env as KernelEnv, who.contactId));
       const id = crypto.randomUUID();
       const at = new Date(t).toISOString();
       await db.batch([
@@ -827,4 +829,9 @@ async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], plugi
     }
   }
   return refuse("form.rate", "", { "retry-after": String(retry) });
+}
+
+async function withdrawn(env: KernelEnv, contactId: string): Promise<boolean> {
+  const c = await consentFor(env, contactId, "email");
+  return !c.valid && c.status === "withdrawn";
 }

@@ -389,7 +389,7 @@ describe("double opt-in", () => {
     assert.match((await pub(tokenPath)).text, /already confirmed/);
   });
 
-  test("switched off for a form (contract 0.3): a ticked box is express consent at once, and nothing is sent", async () => {
+  test("switched off for a form (contract 0.3): a ticked box is express consent at once, and nothing is sent; after a withdrawal it needs confirming", async () => {
     const name = uniqueName();
     const path = freshPath();
     const form = formOf("signup", { consent: true });
@@ -405,6 +405,21 @@ describe("double opt-in", () => {
     assert.equal(consent.basis, "express");
     assert.equal(consent.confirmedAt, null);
     assert.deepEqual(await confirmations(name), []);
+
+    // A withdrawal is final against the box (PR #175 review): after it, the
+    // same form's ticked box is pending and needs the confirmation link,
+    // which only the person can use.
+    assert.equal((await A.post(`/contacts/${c.id}/consent`, { channel: "email", basis: "withdrawn" }, owner)).status, 200);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await formPost(name, { _os_t: t, email, _os_consent: "yes" })).status, 200);
+    assert.equal((await emailConsent(c.id)).status, "withdrawn");
+    const sent = await confirmations(name);
+    assert.equal(sent.length, 1, "the confirmation is asked for");
+    const link = /\/_os\/c\/(\S+)/.exec(sent[0].message.body)!;
+    assert.equal((await pub(`/_os/c/${link[1]}`, { method: "POST", headers: { origin: ORIGIN } })).status, 200);
+    const back = await emailConsent(c.id);
+    assert.equal(back.valid, true, "the person's own confirmation lifts the withdrawal");
+    assert.ok(back.confirmedAt);
   });
 });
 

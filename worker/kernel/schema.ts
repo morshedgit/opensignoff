@@ -402,7 +402,8 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
       `CREATE INDEX IF NOT EXISTS contact_consents_key ON contact_consents (contact_id, purpose, channel)`,
       `INSERT OR IGNORE INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, created_at)
-        SELECT id, contact_id, purpose, 'email', 'express', 'active', 'public form', plugin, given_at, given_at FROM consents`,
+        SELECT k.id, k.contact_id, k.purpose, 'email', 'express', 'active', 'public form', k.plugin, k.given_at, k.given_at
+        FROM consents k JOIN contacts c ON c.id = k.contact_id WHERE c.email IS NOT NULL`,
       `CREATE TABLE IF NOT EXISTS consent_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         implied_purchase_days INTEGER NOT NULL,

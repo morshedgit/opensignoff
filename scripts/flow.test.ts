@@ -654,10 +654,43 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "purchase" }]);
     assert.equal((await smsConsent(id)).status, "withdrawn");
     assert.match((await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Again." }])).error!, /withdrew consent to marketing text messages/);
-    // Only express consent given after it lifts it.
+    // After a withdrawal a Marketer cannot record express consent; an Owner
+    // can, and that lifts it (PR #175 review).
     await new Promise((r) => setTimeout(r, 5));
-    await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, owner);
+    const refused = await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, marketer);
+    assert.equal(refused.status, 403, JSON.stringify(refused.body));
+    assert.equal(refused.body.error.code, "consent.refused");
+    assert.match(refused.body.error.message, /withdrew consent to marketing text messages\. Only an Owner can record/);
+    assert.equal((await smsConsent(id)).status, "withdrawn");
+    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
     assert.equal((await smsConsent(id)).basis, "express");
+    // Every record is on the timeline: the implied ones under the plugin,
+    // the users' under core.
+    const kinds = ((await stubOk(p, "CRM", "getHistory", [id])) as { kind: string; source: string }[]).map((h) => `${h.source}:${h.kind}`);
+    assert.equal(kinds.filter((k) => k === `${p}:consent.implied`).length, 2);
+    assert.equal(kinds.filter((k) => k === "core:consent.withdrawn").length, 1);
+    assert.equal(kinds.filter((k) => k === "core:consent.express").length, 1);
+  });
+
+  test("any role records a withdrawal; Staff cannot record express consent", async () => {
+    const id = await newContact("5550808080");
+    const w = await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "withdrawn" }, staff);
+    assert.equal(w.status, 200, JSON.stringify(w.body));
+    assert.equal((await smsConsent(id)).status, "withdrawn");
+    const e = await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, staff);
+    assert.equal(e.status, 403);
+    assert.equal(e.body.error.code, "consent.refused");
+  });
+
+  test("a Marketer cannot approve a marketing send relying on consent they recorded; the card names them; an Owner can approve it", async () => {
+    // contactId's consent was recorded by the Marketer in before().
+    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Marketer's own." }]);
+    const a = await shown(t.approvalId, marketer);
+    assert.deepEqual(a.payload.consent.recordedBy, { userId: marketer.user.id, name: (await A.get("/me", marketer)).body.user.name });
+    const r = await decide(t.approvalId, "approve", { as: marketer });
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "approval.own_consent");
+    assert.equal((await decide(t.approvalId, "approve")).status, 200);
   });
 
   test("consent is checked again when the approved message is sent: withdrawn while it waited, nothing is sent", async () => {
