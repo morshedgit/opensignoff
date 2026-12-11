@@ -349,9 +349,9 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
       const deletionId = (ev.event.payload.value as { deletionId?: unknown }).deletionId;
       // A subscriber the scope recheck refused, or one that no longer
       // subscribes, is in neither list and counts as not handled.
-      const notHandled = subs.filter((n) => !handled.includes(n));
+      const notDelivered = subs.filter((n) => !handled.includes(n) && !failed.includes(n));
       await step.do("record the deletion confirmations", async () => {
-        await recordConfirmations(this.env, deletionId, handled, notHandled);
+        await recordConfirmations(this.env, deletionId, handled, failed, notDelivered);
         return true;
       });
     }

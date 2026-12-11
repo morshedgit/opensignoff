@@ -528,7 +528,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE TABLE IF NOT EXISTS contact_deletion_plugins (
         deletion_id TEXT NOT NULL REFERENCES contact_deletions (id),
         plugin TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('waiting', 'confirmed', 'failed', 'not_subscribed')),
+        status TEXT NOT NULL CHECK (status IN ('waiting', 'confirmed', 'failed', 'not_subscribed', 'kept_data')),
         updated_at TEXT NOT NULL,
         PRIMARY KEY (deletion_id, plugin)
       )`,

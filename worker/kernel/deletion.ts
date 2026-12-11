@@ -21,11 +21,11 @@
 //    and gets an attention line in its log.
 // Companies are not touched: they hold no data about the person.
 import { effectiveScopes } from "../../contract/v0/validate.ts";
-import { approvalQueue, signalTicket } from "./approvals.ts";
+import { approvalQueue, DEFERRED_CONTACT_DELETED_REASON, deferredFailure, signalTicket } from "./approvals.ts";
 import { listStatements } from "./do-not-contact.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { emitEvent, pluginLog, subscribersOf } from "./events.ts";
-import { installedPlugins } from "./registry.ts";
+import { installedPlugins, keptPluginData } from "./registry.ts";
 import { database } from "./schema.ts";
 
 export const CONTACT_DELETED_EVENT = "crm.contact.deleted";
@@ -38,8 +38,8 @@ export const DELETED_MARKER = "[deleted contact]";
 // events (another plugin's event can carry contact data).
 const CONTACT_SCOPES = ["crm.contacts.read", "crm.contacts.write", "crm.timeline.read", "crm.timeline.write", "crm.consent.write", "crm.deals.read", "crm.deals.write", "notify.contact", "events.subscribe"];
 
-export type DeletionPluginStatus = "waiting" | "confirmed" | "failed" | "not_subscribed";
-export type DeletionCounts = { timelineEntries: number; deals: number; consentRecords: number; approvalsWithdrawn: number; approvalsCleaned: number };
+export type DeletionPluginStatus = "waiting" | "confirmed" | "failed" | "not_subscribed" | "kept_data";
+export type DeletionCounts = { timelineEntries: number; deals: number; consentRecords: number; approvalsWithdrawn: number; sendsEnded: number; approvalsCleaned: number };
 export type ContactDeletion = {
   id: string;
   deletedBy: string;
@@ -72,6 +72,12 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   const expected = (await installedPlugins(env))
     .filter((p) => subscribers.has(p.name) || effectiveScopes(p.manifest.scopes).some((s) => CONTACT_SCOPES.includes(s)))
     .map((p) => ({ plugin: p.name, status: (subscribers.has(p.name) ? "waiting" : "not_subscribed") as DeletionPluginStatus }));
+  // Uninstalled plugins whose database is kept (issue #166) run no code, so
+  // they cannot be told; a reinstall that restores the data lists what they
+  // missed (missedDeletions).
+  for (const k of await keptPluginData(env)) {
+    if (!expected.some((e) => e.plugin === k.name)) expected.push({ plugin: k.name, status: "kept_data" });
+  }
 
   const counts = async (table: string) => (await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE contact_id = ?`).bind(contact.id).first<{ n: number }>())!.n;
   const dealIds = (await db.prepare("SELECT id FROM deals WHERE contact_id = ?").bind(contact.id).all<{ id: string }>()).results.map((r) => r.id);
@@ -101,7 +107,7 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     ...sweep("plugin_log", ["message", "data"]),
     ...sweep("notifications", ["title", "body"]),
     ...sweep("workflow_runs", ["outcome"]),
-    db.prepare("INSERT INTO contact_deletions (id, deleted_by, deleted_at, event_id, counts) VALUES (?, ?, ?, NULL, ?)").bind(id, by.userId, now, JSON.stringify({ timelineEntries, deals: dealIds.length, consentRecords, approvalsWithdrawn: 0, approvalsCleaned: 0 })),
+    db.prepare("INSERT INTO contact_deletions (id, deleted_by, deleted_at, event_id, counts) VALUES (?, ?, ?, NULL, ?)").bind(id, by.userId, now, JSON.stringify({ timelineEntries, deals: dealIds.length, consentRecords, approvalsWithdrawn: 0, sendsEnded: 0, approvalsCleaned: 0 })),
     ...expected.map((e) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?)").bind(id, e.plugin, e.status, now)),
   ]);
 
@@ -109,13 +115,18 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   // name it (prepareContactMessage refuses an unknown contact).
   let approvalsWithdrawn = 0;
   let approvalsCleaned = 0;
+  let sendsEnded = 0;
   let warning: string | undefined;
   try {
     const reason = `The contact this request was about was deleted on request (deletion ${id}), so it was withdrawn and nothing was performed.`;
-    const r = await approvalQueue(env).forgetContact(contact.id, needles, DELETED_MARKER, reason);
+    // An approved message still waiting for the daily limit ends with kernel
+    // text and is never sent. Ended here, not by the performer, so no
+    // approval.failed notice reaches the approver.
+    const r = await approvalQueue(env).forgetContact(contact.id, needles, DELETED_MARKER, reason, deferredFailure(DEFERRED_CONTACT_DELETED_REASON));
     approvalsWithdrawn = r.withdrawn.length;
     approvalsCleaned = r.scrubbed;
-    for (const t of r.withdrawn) await signalTicket(env, t);
+    sendsEnded = r.ended.length;
+    for (const t of [...r.withdrawn, ...r.ended]) await signalTicket(env, t);
   } catch (err) {
     // The contact is already gone, so a waiting message to it can no longer
     // be sent (the performer finds no contact); only the stored text stays.
@@ -124,13 +135,16 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   } finally {
     await db
       .prepare("UPDATE contact_deletions SET counts = ? WHERE id = ?")
-      .bind(JSON.stringify({ timelineEntries, deals: dealIds.length, consentRecords, approvalsWithdrawn, approvalsCleaned }), id)
+      .bind(JSON.stringify({ timelineEntries, deals: dealIds.length, consentRecords, approvalsWithdrawn, sendsEnded, approvalsCleaned }), id)
       .run();
   }
 
   for (const e of expected) {
-    if (e.status !== "not_subscribed") continue;
-    await logSafe(env, e.plugin, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${id}), and plugin ${e.plugin} was not told, because it does not handle the ${CONTACT_DELETED_EVENT} event. Data it keeps about that contact may remain.`, { deletionId: id, reason: "not subscribed" });
+    if (e.status === "not_subscribed") {
+      await logSafe(env, e.plugin, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${id}), and plugin ${e.plugin} was not told, because it does not handle the ${CONTACT_DELETED_EVENT} event. Data it keeps about that contact may remain.`, { deletionId: id, reason: "not subscribed" });
+    } else if (e.status === "kept_data") {
+      await logSafe(env, e.plugin, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${id}), and plugin ${e.plugin} was not told, because it is uninstalled and its database is kept. Data it keeps about that contact may remain; a reinstall that restores the data lists this deletion.`, { deletionId: id, reason: "uninstalled, data kept" });
+    }
   }
 
   // Told last, with no cause and no plugin to charge, so the event is never
@@ -155,8 +169,10 @@ async function logSafe(env: KernelEnv, plugin: string, kind: string, message: st
 }
 
 // Called by EventWorkflow once the crm.contact.deleted event was delivered:
-// `confirmed` handled it without an error, `failed` did not.
-export async function recordConfirmations(env: KernelEnv, deletionId: unknown, confirmed: readonly string[], failed: readonly string[]): Promise<void> {
+// `confirmed` handled it without an error, `failed` did not, and
+// `notDelivered` were not given it (no longer subscribed, or refused by the
+// scope check at delivery).
+export async function recordConfirmations(env: KernelEnv, deletionId: unknown, confirmed: readonly string[], failed: readonly string[], notDelivered: readonly string[] = []): Promise<void> {
   if (typeof deletionId !== "string") return;
   const db = await database(env);
   if (!(await db.prepare("SELECT 1 FROM contact_deletions WHERE id = ?").bind(deletionId).first())) return;
@@ -165,11 +181,28 @@ export async function recordConfirmations(env: KernelEnv, deletionId: unknown, c
     db
       .prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (deletion_id, plugin) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at")
       .bind(deletionId, plugin, status, now);
-  if (confirmed.length + failed.length > 0) await db.batch([...confirmed.map((p) => set(p, "confirmed")), ...failed.map((p) => set(p, "failed"))]);
+  if (confirmed.length + failed.length + notDelivered.length > 0) await db.batch([...confirmed.map((p) => set(p, "confirmed")), ...failed.map((p) => set(p, "failed")), ...notDelivered.map((p) => set(p, "not_subscribed"))]);
+  for (const p of notDelivered) {
+    await logSafe(env, p, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${deletionId}), and plugin ${p} was not told: the ${CONTACT_DELETED_EVENT} event was not delivered to it (it no longer subscribes, or it lacks the read scope). Data it keeps about that contact may remain.`, { deletionId, reason: "not delivered" });
+  }
   for (const p of confirmed) await logSafe(env, p, "contact.deletion.confirmed", `Plugin ${p} confirmed that it handled the deletion of a contact (deletion ${deletionId}).`, { deletionId });
   for (const p of failed) {
     await logSafe(env, p, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${deletionId}), and plugin ${p} did not confirm it: its ${CONTACT_DELETED_EVENT} handler failed. Data it keeps about that contact may remain.`, { deletionId, reason: "handler failed" });
   }
+}
+
+// Issue #163 with #166: the contact deletions an uninstalled plugin with
+// kept data missed since `since` (its uninstall), for the reinstall card.
+// Dates only, no personal detail. Newest first, at most 50 dates.
+export async function missedDeletions(env: KernelEnv, plugin: string, since: string): Promise<{ count: number; dates: string[] }> {
+  const db = await database(env);
+  const rows = (
+    await db
+      .prepare("SELECT d.deleted_at AS at FROM contact_deletion_plugins p JOIN contact_deletions d ON d.id = p.deletion_id WHERE p.plugin = ? AND p.status = 'kept_data' AND d.deleted_at >= ? ORDER BY d.deleted_at DESC")
+      .bind(plugin, since)
+      .all<{ at: string }>()
+  ).results;
+  return { count: rows.length, dates: rows.slice(0, 50).map((r) => r.at) };
 }
 
 type DeletionRow = { id: string; deleted_by: string; deleted_at: string; event_id: string | null; counts: string };

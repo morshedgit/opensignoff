@@ -1188,7 +1188,7 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.match(textContent(view), /The contact was deleted\. 2 plugins were asked/);
     const d = textContent(byId(view, "contact-deletion-deletion-1"));
     assert.match(d, /keeper confirmed/);
-    assert.match(d, /salon-walkin did not confirm: it does not handle contact deletions/);
+    assert.match(d, /salon-walkin did not confirm: it was not told/);
 
     // Search goes to the kernel.
     await byId(view, "form-contact-search").on.submit!({ text: "other" });
@@ -1323,6 +1323,11 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.ok(payloadProblems({ kind: "plugin_install", next, keptData: { choice: null, exists: true, ...base } }).some((p) => /restore it or delete it/.test(p)));
     assert.ok(payloadProblems({ kind: "plugin_install", next, keptData: { choice: "restore", exists: false } }).some((p) => /has been deleted/.test(p)));
     assert.match(textContent(payloadView({ kind: "plugin_install", next, keptData: { choice: "clean", exists: true, ...base } })), /is deleted and the plugin starts with an empty one/);
+    // Issue #163: contacts deleted on request while it was uninstalled.
+    const missed = textContent(payloadView({ kind: "plugin_install", next, keptData: { choice: "restore", exists: true, ...base, missedDeletions: { count: 2, dates: ["2026-12-05T10:00:00Z", "2026-12-03T09:00:00Z"] } } }));
+    assert.match(missed, /2 contacts were deleted on request\. The plugin was not told.*restoring it brings that data back/);
+    assert.match(missed, /Deleted on: 2026-12-05T10:00:00Z, 2026-12-03T09:00:00Z\./);
+    assert.doesNotMatch(textContent(payloadView({ kind: "plugin_install", next, keptData: { choice: "restore", exists: true, ...base, missedDeletions: { count: 0, dates: [] } } })), /deleted on request/);
   });
 
   test("the Plugins screen: an Owner asks to uninstall and sees kept data; others see neither", async () => {

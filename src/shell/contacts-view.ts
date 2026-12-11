@@ -24,7 +24,8 @@ const STATUS_WORDS: Record<ContactDeletionStatus, string> = {
   confirmed: "confirmed",
   waiting: "not confirmed yet",
   failed: "did not confirm: its handler failed",
-  not_subscribed: "did not confirm: it does not handle contact deletions",
+  not_subscribed: "did not confirm: it was not told (it does not handle contact deletions)",
+  kept_data: "not told: it is uninstalled and its data is kept",
 };
 
 export class ContactsView {
@@ -138,7 +139,7 @@ export class ContactsView {
                     "tr",
                     { id: `contact-deletion-${d.id}` },
                     h("td", {}, h("time", { datetime: d.deletedAt }, fmt(d.deletedAt))),
-                    h("td", {}, `${d.counts.timelineEntries} history entries, ${d.counts.deals} deals, ${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn`),
+                    h("td", {}, `${d.counts.timelineEntries} history entries, ${d.counts.deals} deals, ${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`),
                     h(
                       "td",
                       {},

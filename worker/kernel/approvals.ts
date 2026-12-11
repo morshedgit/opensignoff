@@ -320,20 +320,33 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   //   replaced by the marker. None of them, nor the marker, holds a quote or
   //   a backslash, so the stored JSON stays valid.
   // Returns the ids withdrawn and how many tickets were changed.
-  forgetContact(contactId: string, needles: string[], marker: string, reason: string): { withdrawn: string[]; scrubbed: number } {
+  // - An approved message to it still waiting for the daily sending limit
+  //   (issue #164) is ended with `endedResult`, kernel text, and is never
+  //   sent; its ids come back in `ended` so the caller wakes their Workflows.
+  forgetContact(contactId: string, needles: string[], marker: string, reason: string, endedResult: NonNullable<Approval["result"]>): { withdrawn: string[]; ended: string[]; scrubbed: number } {
     const sql = this.ctx.storage.sql;
     const terms = needles.filter((n) => n !== "");
     const match = terms.map(() => "(instr(title, ?) > 0 OR instr(request, ?) > 0 OR instr(COALESCE(comment, ''), ?) > 0 OR instr(COALESCE(result, ''), ?) > 0)").join(" OR ");
     const args = terms.flatMap((t) => [t, t, t, t]);
     const ids = sql.exec<{ id: string }>(`SELECT id FROM approvals WHERE json_extract(request, '$.recipient.contactId') = ?${match ? ` OR ${match}` : ""}`, contactId, ...args).toArray().map((r) => r.id);
-    if (ids.length === 0) return { withdrawn: [], scrubbed: 0 };
+    if (ids.length === 0) return { withdrawn: [], ended: [], scrubbed: 0 };
     const now = new Date().toISOString();
     const withdrawn: string[] = [];
+    const ended: string[] = [];
     // One ticket at a time: no statement binds more than a few values, and
     // the object runs these with no await in between, so no decision lands
     // half way.
     for (const id of ids) {
       if (sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", now, reason, id).rowsWritten > 0) withdrawn.push(id);
+      if (
+        sql.exec(
+          "UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND json_extract(request, '$.recipient.contactId') = ?",
+          JSON.stringify(endedResult),
+          id,
+          contactId,
+        ).rowsWritten > 0
+      )
+        ended.push(id);
       // The contact message itself.
       sql.exec(`UPDATE approvals SET request = json_set(request, '$.message.subject', ?) WHERE id = ? AND json_extract(request, '$.recipient.contactId') = ? AND json_type(request, '$.message.subject') = 'text'`, marker, id, contactId);
       sql.exec(
@@ -360,7 +373,7 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
         );
       }
     }
-    return { withdrawn, scrubbed: ids.length };
+    return { withdrawn, ended, scrubbed: ids.length };
   }
 
   setResult(id: string, result: NonNullable<Approval["result"]>): Approval | null {
@@ -895,7 +908,8 @@ async function performApproved(env: KernelEnv, approval: Approval, by: { userId:
 // Kernel text for a waiting send that will never go (issue #164).
 export const DEFERRED_STOPPED_REASON = "The run sending this approved message stopped before it finished, so it may have been sent. It is not sent again; check before asking again.";
 export const DEFERRED_EXPIRED_REASON = "Its 30-day life ended while it waited for the daily sending limit. Nothing was sent.";
-const deferredFailure = (reason: string) => ({ kind: "untrusted_data" as const, value: { ok: false, error: reason, reason }, source: "plugin" as const });
+export const DEFERRED_CONTACT_DELETED_REASON = "The contact was deleted on request before this message went out. Nothing was sent.";
+export const deferredFailure = (reason: string) => ({ kind: "untrusted_data" as const, value: { ok: false, error: reason, reason }, source: "plugin" as const });
 
 async function logDeferredEnd(env: KernelEnv, a: Approval, reason: string): Promise<void> {
   try {

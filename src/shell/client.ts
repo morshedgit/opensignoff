@@ -167,12 +167,12 @@ export type ContactSummary = {
 
 // A contact deletion on request (issue #163). No personal detail: who, when,
 // counts, and per plugin whether it confirmed.
-export type ContactDeletionStatus = "waiting" | "confirmed" | "failed" | "not_subscribed";
+export type ContactDeletionStatus = "waiting" | "confirmed" | "failed" | "not_subscribed" | "kept_data";
 export type ContactDeletionInfo = {
   readonly id: string;
   readonly deletedBy: string;
   readonly deletedAt: string;
-  readonly counts: { readonly timelineEntries: number; readonly deals: number; readonly consentRecords: number; readonly approvalsWithdrawn: number; readonly approvalsCleaned: number };
+  readonly counts: { readonly timelineEntries: number; readonly deals: number; readonly consentRecords: number; readonly approvalsWithdrawn: number; readonly sendsEnded?: number; readonly approvalsCleaned: number };
   readonly plugins: readonly { readonly plugin: string; readonly status: ContactDeletionStatus; readonly updatedAt: string }[];
   readonly warning?: string;
 };
@@ -232,7 +232,7 @@ export type KeptDataInfo = { readonly name: string; readonly displayName: string
 // when the request was made before the plugin's data was kept. `exists` and
 // the rest are read live while the ticket waits; a decided ticket has only
 // `choice`.
-export type KeptDataLabel = { readonly choice: "restore" | "clean" | null; readonly exists?: boolean; readonly version?: string; readonly uninstalledAt?: string; readonly deleteAfter?: string; readonly displayName?: string; readonly author?: string | null; readonly sameCode?: boolean };
+export type KeptDataLabel = { readonly choice: "restore" | "clean" | null; readonly exists?: boolean; readonly version?: string; readonly uninstalledAt?: string; readonly deleteAfter?: string; readonly displayName?: string; readonly author?: string | null; readonly sameCode?: boolean; readonly missedDeletions?: { readonly count: number; readonly dates: readonly string[] } };
 
 export type Decision = "approve" | "reject" | "request_changes";
 // `view`: "decide" (default) lists what the user may decide; "requested"

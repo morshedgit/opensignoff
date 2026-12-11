@@ -379,7 +379,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         id: `deletion-${contactDeletions.length + 1}`,
         deletedBy: users[0].id,
         deletedAt: iso(),
-        counts: { timelineEntries: 2, deals: 0, consentRecords: 1, approvalsWithdrawn: 1, approvalsCleaned: 1 },
+        counts: { timelineEntries: 2, deals: 0, consentRecords: 1, approvalsWithdrawn: 1, sendsEnded: 0, approvalsCleaned: 1 },
         plugins: [
           { plugin: "salon-walkin", status: "not_subscribed", updatedAt: iso() },
           { plugin: "keeper", status: "confirmed", updatedAt: iso() },

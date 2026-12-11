@@ -9,6 +9,7 @@
 // or to start clean (install.ts, keptData).
 import type { Bundle } from "../../contract/v0/validate.ts";
 import { approvalQueue, signalTicket, type Approval } from "./approvals.ts";
+import { missedDeletions } from "./deletion.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import type { RequestResult } from "./install.ts";
@@ -103,6 +104,9 @@ export async function keptDataView(env: KernelEnv, plugin: string, choice: KeptC
       displayName: typeof m.displayName === "string" ? m.displayName : plugin,
       author: typeof m.author?.name === "string" ? m.author.name : null,
       sameCode: old !== null && old["worker.ts"] === next["worker.ts"],
+      // Contacts deleted on request while it was uninstalled: it was never
+      // told, so restored data may still hold them (issue #163).
+      missedDeletions: await missedDeletions(env, plugin, kept.uninstalledAt),
     };
   }
   return { keptData: { choice: choice ?? null, exists: kept !== null, ...about } };

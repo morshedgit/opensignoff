@@ -698,6 +698,22 @@ function keptDataView(k: Record<string, unknown>): VNode {
     k.sameCode === true
       ? h("p", { class: "id" }, "This bundle has the same code (worker.ts) as the uninstalled plugin.")
       : h("p", { class: `notice${k.choice === "restore" ? " error" : ""}` }, "This bundle's code (worker.ts) is different from the uninstalled plugin's. Different code would read and change that data."),
+    missedDeletionsView(k.missedDeletions, k.choice === "restore"),
+  );
+}
+
+// Issue #163: contacts deleted on request while the plugin was uninstalled.
+// It was never told, so the kept data may still hold them. Kernel text,
+// dates only.
+function missedDeletionsView(m: unknown, restoring: boolean): VNode | null {
+  if (!isObj(m) || typeof m.count !== "number" || m.count < 1 || !Array.isArray(m.dates)) return null;
+  const dates = m.dates.filter(isStr);
+  const shown = dates.length < m.count ? `${dates.join(", ")} and ${m.count - dates.length} more` : dates.join(", ");
+  return h(
+    "div",
+    { class: `notice${restoring ? " error" : ""}`, id: "missed-deletions" },
+    h("p", {}, `While it was uninstalled, ${m.count === 1 ? "1 contact was" : `${m.count} contacts were`} deleted on request. The plugin was not told, so its kept data may still hold ${m.count === 1 ? "that contact" : "them"}${restoring ? "; restoring it brings that data back" : ""}.`),
+    h("p", { class: "id" }, `Deleted on: ${shown}.`),
   );
 }
 
