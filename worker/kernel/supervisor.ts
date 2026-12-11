@@ -76,6 +76,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // In memory only: a restarted supervisor has no running calls.
   #calls = new Map<string, number>();
 
+  // Test-only (issue #166): registers a call that never settles and returns
+  // its id, so a test can read its state across an uninstall.
+  openCallForTest(): string {
+    const call = crypto.randomUUID();
+    this.#calls.set(call, Date.now() + callLimitMs(this.env));
+    return call;
+  }
+
   callState(call: string): CallState {
     const deadline = this.#calls.get(call);
     if (deadline === undefined) return "ended";

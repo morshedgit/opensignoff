@@ -29,13 +29,15 @@ after(async () => {
 let counter = 0;
 const uniqueName = () => `un-${process.pid % 1000}-${++counter}`;
 
-// The probe worker plus `slow`: waits input.o.ms, then calls a stub, so a test
-// can approve an uninstall while the call runs.
+// The probe worker plus `slow`: writes a "slow" note (so a test sees it has
+// started), waits input.o.ms, then calls a stub, so a test can approve an
+// uninstall while the call runs.
 const slowWorker = (version: string) =>
   probeWorker(version).replace(
     "  actions: {",
     `  actions: {
     async slow(input: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO notes (body) VALUES ('slow')");
       await new Promise((r) => setTimeout(r, input.o.ms));
       const o = input.o;
       try { return { ok: true, value: await ctx.env[o.binding][o.method](...(o.args ?? [])) }; }
@@ -280,10 +282,20 @@ describe("nothing of the plugin outlives an approved uninstall", () => {
     await install(uninstallBundle(name));
     const ask = { binding: "APPROVALS", method: "request", args: [{ title: "Late", items: [{ kind: "text", label: "a", text: "b" }] }] };
     const start = { binding: "WORKFLOWS", method: "start", args: ["later", {}] };
+    // A call the kernel counts as running (its stubs work) until the uninstall.
+    const open = (await k.post(`/test/plugins/${name}/calls/open`, {})).body.call as string;
+    assert.equal((await k.get(`/test/plugins/${name}/calls/${open}`)).body.state, "running");
     const began = Date.now();
     const calls = [act(name, "slow", { o: { ...ask, ms: 3000 } }), act(name, "slow", { o: { ...start, ms: 3000 } })];
-    await pause(500);
+    // Both calls have started (each writes a note first) before the uninstall.
+    for (let i = 0; i < 50; i++) {
+      const r = await act(name, "sql", { s: "SELECT COUNT(*) AS n FROM notes WHERE body = 'slow'" });
+      if (r.body.result?.value?.[0]?.n === 2) break;
+      await pause(100);
+    }
     await uninstall(name);
+    // Every stub of a call that was running is refused from now on.
+    assert.equal((await k.get(`/test/plugins/${name}/calls/${open}`)).body.state, "ended");
     for (const res of await Promise.all(calls)) {
       // The call either ended with the plugin (local workerd aborts it with
       // the facet: "plugin uninstalled"), or its stub refused.
@@ -295,7 +307,8 @@ describe("nothing of the plugin outlives an approved uninstall", () => {
     await pause(Math.max(0, began + 4500 - Date.now()));
     const left = (await k.get(`/test/approvals?plugin=${name}`)).body.approvals as { state: string }[];
     assert.deepEqual(left.filter((a) => a.state === "pending"), [], JSON.stringify(left));
-    assert.ok(!(await logOf(name)).some((l) => l.kind === "workflow.started"), "no run was started");  });
+    assert.ok(!(await logOf(name)).some((l) => l.kind === "workflow.started"), "no run was started");
+  });
 
   test("a run the kernel marked done without terminating it stops when it wakes", async () => {
     const name = uniqueName();

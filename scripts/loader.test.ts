@@ -940,6 +940,8 @@ describe("test routes are off unless the test harness enables them", () => {
       ["POST", "/test/plugins/x/kept-data/expire"],
       ["GET", "/test/plugins/x/versions"],
       ["POST", "/test/approvals/leftover"],
+      ["POST", "/test/plugins/x/calls/open"],
+      ["GET", "/test/plugins/x/calls/y"],
       ["GET", "/test/workflow-row/x"],
       ["POST", "/test/workflow-row/x/mark-done"],
     ] as const) {

@@ -35,6 +35,9 @@ app.post("/plugins/install", async (c) => {
 // now as if the time were up.
 app.get("/plugins/:name/kept-data", async (c) => c.json({ kept: await plugins(c.env, c.req.param("name")).keptData() }));
 app.get("/plugins/:name/versions", async (c) => c.json({ versions: await plugins(c.env, c.req.param("name")).versions() }));
+// A call that never settles, and the state its stubs would see.
+app.post("/plugins/:name/calls/open", async (c) => c.json({ call: await plugins(c.env, c.req.param("name")).openCallForTest() }));
+app.get("/plugins/:name/calls/:call", async (c) => c.json({ state: await plugins(c.env, c.req.param("name")).callState(c.req.param("call")) }));
 app.post("/plugins/:name/kept-data/expire", async (c) => {
   await plugins(c.env, c.req.param("name")).expireKeptDataForTest();
   return c.json({ ok: true });
