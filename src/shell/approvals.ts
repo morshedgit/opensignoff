@@ -816,7 +816,8 @@ function templateView(t: NonNullable<Extract<ApprovalPayload, { kind: "contact_m
   const vars = Array.isArray(t.vars) ? t.vars : [];
   return h(
     "details",
-    { class: "template" },
+    // Open: the approver sees the template and its values without a click (risk 3).
+    { class: "template", open: true },
     h("summary", {}, `Written from a template with ${vars.length} placeholder${vars.length === 1 ? "" : "s"}`),
     byPlugin(
       "the template",

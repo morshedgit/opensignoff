@@ -103,7 +103,8 @@ const LINKISH: RegExp[] = [
   /(?:^|[^A-Za-z0-9])(?:mailto|tel|sms|javascript|data|vbscript|file|ftp|news|callto|skype|whatsapp):/i,
   /(?:^|[^A-Za-z0-9])www\./i,
   /[^\s@]@[^\s@]/,
-  /[A-Za-z0-9-]\.[A-Za-z]{2,63}(?![A-Za-z0-9])/,
+  // Any script: café.example and the like are domain names too.
+  /[\p{L}\p{N}\p{M}-]\.\p{L}[\p{L}\p{M}]{1,62}(?![\p{L}\p{N}\p{M}])/u,
 ];
 export const looksLikeLink = (run: string): boolean => LINKISH.some((r) => r.test(run));
 
@@ -132,14 +133,10 @@ function renderField(parts: Part[], field: string, resolve: (p: Extract<Part, { 
     let b = s.to;
     while (a > 0 && !/\s/.test(out[a - 1])) a--;
     while (b < out.length && !/\s/.test(out[b])) b++;
-    const run = out
-      .slice(a, b)
-      .split(/\s+/)
-      .find((w) => looksLikeLink(w));
-    if (run !== undefined) {
-      throw new TemplateError(
-        `${field}: the value of {{ ${s.tag.split("|")[0]} }} would be part of a link or an address ("${run.slice(0, 80)}"). A value never goes into a link: put links in the template text, with a space between them and any placeholder.`,
-      );
+    // The refusal names the placeholder only, never the text: a contact's
+    // name must not reach a plugin that has no right to read it.
+    if (out.slice(a, b).split(/\s+/).some(looksLikeLink)) {
+      throw new TemplateError(`${field}: the value of {{ ${s.tag.split("|")[0]} }} would be part of a link or an address. A value never goes into a link: put links in the template text, with a space between them and any placeholder.`);
     }
   }
   return out;

@@ -99,8 +99,26 @@ describe("a placeholder never goes into a link", () => {
     }
   });
 
-  test("a contact's name that looks like a domain is refused too (inbound text)", () => {
+  test("a contact's name that looks like a domain is refused too (inbound text), and the refusal never quotes it", () => {
     refused(() => renderTemplate({ body: "Hi {{ contact.name }}" }, ctx({ contact: { name: "evil.example" } })), /never goes into a link/);
+    // A plugin without crm.contacts.read must not learn the name from the error.
+    for (const body of ["a.bc/{{ contact.name }}", "Hi {{ contact.name }}"]) {
+      for (const name of ["Jane Doe", "jane.example", "Jane‮Doe"]) {
+        try {
+          renderTemplate({ body }, ctx({ contact: { name } }));
+        } catch (e) {
+          assert.ok(e instanceof TemplateError);
+          assert.ok(!e.message.includes("Jane") && !e.message.includes("jane"), e.message);
+        }
+      }
+    }
+  });
+
+  test("domain names in any script are links", () => {
+    for (const v of ["café.example", "пример.рф", "例え.テスト", "mañana.es"]) {
+      assert.throws(() => renderTemplate({ body: "Shade {{ values.v }}" }, ctx({ values: { v } })), TemplateError, v);
+    }
+    assert.equal(renderTemplate({ body: "Hi {{ contact.firstName }}" }, ctx({ contact: { name: "José María" } })).body, "Hi José");
   });
 
   test("links in the template text itself, apart from placeholders, are the plugin's and allowed", () => {
