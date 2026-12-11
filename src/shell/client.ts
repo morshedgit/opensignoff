@@ -155,6 +155,28 @@ export type DraftPreviewInfo = {
 // an Owner sets them.
 export type BusinessIdentity = { readonly name: string; readonly address: string; readonly updatedAt: string; readonly updatedBy: string };
 
+// A contact as GET /api/contacts lists it. The name was written by a plugin
+// or a visitor, so it comes wrapped as untrusted text.
+export type ContactSummary = {
+  readonly id: string;
+  readonly name: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string } | null;
+  readonly email: string | null;
+  readonly phone: string | null;
+  readonly updatedAt: string;
+};
+
+// A contact deletion on request (issue #163). No personal detail: who, when,
+// counts, and per plugin whether it confirmed.
+export type ContactDeletionStatus = "waiting" | "confirmed" | "failed" | "not_subscribed";
+export type ContactDeletionInfo = {
+  readonly id: string;
+  readonly deletedBy: string;
+  readonly deletedAt: string;
+  readonly counts: { readonly timelineEntries: number; readonly deals: number; readonly consentRecords: number; readonly approvalsWithdrawn: number; readonly approvalsCleaned: number };
+  readonly plugins: readonly { readonly plugin: string; readonly status: ContactDeletionStatus; readonly updatedAt: string }[];
+  readonly warning?: string;
+};
+
 export type RollbackLabel = { readonly restoredVersion: string; readonly fromVersion: string; readonly newerMigrations: readonly string[] };
 
 // The workspace user who asked for an ad-hoc sign-off, from the kernel's
@@ -263,6 +285,11 @@ export interface KernelClient {
   unpublishPage(path: string): Promise<{ path: string; plugin: string }>;
   getBusinessIdentity(): Promise<BusinessIdentity | null>;
   setBusinessIdentity(input: { name: string; address: string }): Promise<BusinessIdentity>;
+  // Contacts (issue #163). Any role lists them; only an Owner deletes one on
+  // request, and only an Owner reads the deletions.
+  findContacts(text?: string): Promise<readonly ContactSummary[]>;
+  deleteContact(contactId: string): Promise<ContactDeletionInfo>;
+  listContactDeletions(): Promise<readonly ContactDeletionInfo[]>;
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
@@ -404,6 +431,16 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async unpublishPage(path) {
       return call<{ path: string; plugin: string }>("POST", "/pages/unpublish", { path });
+    },
+    async findContacts(text) {
+      const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=100` : "?limit=100";
+      return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts${q}`)).contacts;
+    },
+    async deleteContact(contactId) {
+      return (await call<{ deletion: ContactDeletionInfo }>("POST", `/contacts/${seg(contactId)}/delete`, {})).deletion;
+    },
+    async listContactDeletions() {
+      return (await call<{ deletions: ContactDeletionInfo[] }>("GET", "/contact-deletions")).deletions;
     },
     async getBusinessIdentity() {
       return (await call<{ identity: BusinessIdentity | null }>("GET", "/settings/business")).identity;

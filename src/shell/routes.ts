@@ -9,6 +9,7 @@
 //   #/team                      workspace users and invites (Owner)
 //   #/tokens                    MCP tokens (Owner)
 //   #/pages                     live public pages, with Unpublish (issue #93)
+//   #/contacts                  contacts; Owner: delete on request (issue #163)
 //   #/settings/business         business name and address (Owner sets it)
 //   #/sign-in                   sign in
 //   #/setup                     create the first Owner with the setup token
@@ -22,6 +23,7 @@ import { AccountViews } from "./account.ts";
 import { ApprovalInbox } from "./approvals.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
+import { ContactsView } from "./contacts-view.ts";
 import { PagesViews } from "./pages-view.ts";
 import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
@@ -34,13 +36,14 @@ export type Route =
   | { kind: "team" }
   | { kind: "tokens" }
   | { kind: "pages" }
+  | { kind: "contacts" }
   | { kind: "business" }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["team", "tokens", "pages", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["team", "tokens", "pages", "contacts", "sign-in", "setup", "invite"] as const;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -85,6 +88,7 @@ export class Shell {
   readonly #navigate: (hash: string) => void;
   readonly #account: AccountViews;
   #pages: PagesViews;
+  #contacts: ContactsView;
   #home: PluginsHome;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
@@ -96,6 +100,7 @@ export class Shell {
     this.#format = format;
     this.#navigate = opts.navigate ?? (() => rerender());
     this.#pages = new PagesViews({ client, onChange: rerender, format });
+    this.#contacts = new ContactsView({ client, onChange: rerender, format });
     this.#home = new PluginsHome({ client, onChange: rerender, format });
     this.#account = new AccountViews({
       client,
@@ -122,6 +127,7 @@ export class Shell {
     this.#view = null;
     this.#inbox = null;
     this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#contacts = new ContactsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#home = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#account.reset();
   }
@@ -129,6 +135,7 @@ export class Shell {
   async render(route: Route): Promise<VNode> {
     this.#account.leave(route.kind);
     this.#pages.leave(route.kind);
+    this.#contacts.leave(route.kind);
     this.#home.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
@@ -169,6 +176,8 @@ export class Shell {
         return this.#account.tokens(me);
       case "pages":
         return this.#pages.pages(me);
+      case "contacts":
+        return this.#contacts.render(me);
       case "business":
         return this.#pages.business(me);
       case "home":

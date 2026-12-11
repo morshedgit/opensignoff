@@ -1169,6 +1169,41 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.equal(findAll(sv, (e) => (e.attrs.id ?? "").startsWith("unpublish-")).length, 0);
   });
 
+  test("the Contacts view: an Owner deletes a contact on request after a confirm step and sees who confirmed; a Marketer cannot", async () => {
+    const { kernel, shell } = await pageSetup();
+    const person = { id: "c-1", name: { kind: "untrusted_text" as const, text: "Pat‮Example", source: "plugin" }, email: "pat@example.com", phone: "+15550100000", updatedAt: "2026-12-11T10:00:00.000Z" };
+    kernel.contacts.push(person, { ...person, id: "c-2", name: null, email: "other@example.com", phone: null });
+    let view = await shell.render(parseHash("#/contacts"));
+    const row = byId(view, "contact-c-1");
+    assert.ok(textContent(row).includes("pat@example.com"));
+    assert.ok(!textContent(row).includes("‮"), "hidden characters are shown as markers");
+    assert.match(textContent(view), /No contact has been deleted\./);
+    await byId(row, "delete-contact-c-1").on.click!();
+    view = await shell.render(parseHash("#/contacts"));
+    assert.equal(kernel.contacts.length, 2, "nothing happens before the confirm step");
+    assert.match(textContent(byId(view, "contact-c-1")), /do-not-contact list.*cannot be undone/s);
+    await byId(view, "delete-contact-now-c-1").on.click!();
+    assert.deepEqual(kernel.contacts.map((c) => c.id), ["c-2"]);
+    view = await shell.render(parseHash("#/contacts"));
+    assert.match(textContent(view), /The contact was deleted\. 2 plugins were asked/);
+    const d = textContent(byId(view, "contact-deletion-deletion-1"));
+    assert.match(d, /keeper confirmed/);
+    assert.match(d, /salon-walkin did not confirm: it does not handle contact deletions/);
+
+    // Search goes to the kernel.
+    await byId(view, "form-contact-search").on.submit!({ text: "other" });
+    view = await shell.render(parseHash("#/contacts"));
+    assert.ok(byId(view, "contact-c-2"));
+    assert.ok(kernel.requests.some((r) => r.includes("/api/contacts?text=other")), JSON.stringify(kernel.requests));
+
+    const m = await pageSetup(examplePagePayload(), "marketer");
+    m.kernel.contacts.push(person);
+    const mv = await m.shell.render(parseHash("#/contacts"));
+    assert.ok(byId(mv, "contact-c-1"));
+    assert.equal(findAll(mv, (e) => (e.attrs.id ?? "").startsWith("delete-contact-")).length, 0);
+    assert.ok(!textContent(mv).includes("Deletions on request"));
+  });
+
   test("the Pages view lists draft previews for Owners and Marketers, read-only, each linking to its preview route; Staff gets no list", async () => {
     const { kernel, shell } = await pageSetup();
     let view = await shell.render(parseHash("#/pages"));
