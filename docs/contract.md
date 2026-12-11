@@ -17,7 +17,7 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 
 ## 1. Versioning
 
-- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.3`. The kernel accepts `0.1`, `0.2` and `0.3` bundles; a `0.1` or `0.2` bundle validates unchanged. salon-walkin is a `0.3` bundle from issue #157 (it records implied consent and declares its aftercare text as transactional); the contract tests build its `0.1` and `0.2` forms by removing those two parts.
+- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.4`. The kernel accepts `0.1`, `0.2`, `0.3` and `0.4` bundles; a `0.1`, `0.2` or `0.3` bundle validates unchanged. salon-walkin is a `0.3` bundle from issue #157 (it records implied consent and declares its aftercare text as transactional); the contract tests build its `0.1` and `0.2` forms by removing those two parts.
 - The major version is the directory: `contract/v0`, later `contract/v1`. A breaking change (a removed or renamed field, scope or method, or a stricter rule that rejects a bundle that used to pass) starts a new major directory. The kernel keeps loading the old major until every installed plugin has moved.
 - A minor version only adds things: new optional fields, new scopes, new components, new stub methods. A kernel that implements `0.N` accepts any `0.M` with `M <= N`, and rejects a newer minor with `manifest.contract-version` so that a plugin never relies on something the kernel does not have.
 - `ui.json` must name the same `contractVersion` as `manifest.json`.
