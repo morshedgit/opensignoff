@@ -37,7 +37,7 @@ import { deliverContactMessage, notifyUsers, type StoredContactMessage } from ".
 import { database } from "./schema.ts";
 import { SendDeferred, utcDay } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
-import { AutomationInputError, checkCap, checkEndsAt, kernelBlanksOnly, matchMessage, recipientProblem, stepsMatch, triggerMatches, type RunStep } from "./automation-rules.ts";
+import { AutomationInputError, checkCap, checkEndsAt, kernelBlanksOnly, matchMessage, recipientProblem, repeatReason, stepsMatch, triggerMatches, type RunStep } from "./automation-rules.ts";
 export { AutomationInputError, checkEndsAt, eventEntry, matchMessage, MAX_AUTOMATION_DAYS, MAX_DAILY_CAP, triggerMatches, type RunStep, type RunTrigger } from "./automation-rules.ts";
 
 export type AutomationState = "active" | "paused" | "stopped" | "ended";
@@ -316,16 +316,17 @@ export async function sendUnderAutomation(env: KernelEnv, plugin: string, stored
   const day = utcDay(now);
   const id = crypto.randomUUID();
   const contactId = stored.recipient.contactId;
+  const eventId = run.trigger?.kind === "event" && run.trigger.eventId ? run.trigger.eventId : "";
   const out = (status: AutomatedSend["status"], reason?: string): AutomatedSend => ({ status, approvalId: row.id, automation: row.name, ...(reason ? { reason } : {}) });
   // One place in the cap, and one contact per run step and message (manager
   // decision on PR #193: a covered message goes to one person per run): a
   // single statement, so two sends cannot both take the last place.
   const claim = await db
     .prepare(
-      `INSERT OR IGNORE INTO automation_sends (id, automation_id, day, run_id, step, message, contact_id, counted, status, at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, 1, 'sending', ? WHERE (SELECT COUNT(*) FROM automation_sends WHERE automation_id = ? AND day = ? AND counted = 1) < ?`,
+      `INSERT OR IGNORE INTO automation_sends (id, automation_id, day, run_id, step, message, contact_id, counted, status, at, event_id)
+       SELECT ?, ?, ?, ?, ?, ?, ?, 1, 'sending', ?, ? WHERE (SELECT COUNT(*) FROM automation_sends WHERE automation_id = ? AND day = ? AND counted = 1) < ?`,
     )
-    .bind(id, row.id, day, run.instanceId, run.step, messageIndex, contactId, new Date(now).toISOString(), row.id, day, row.daily_cap)
+    .bind(id, row.id, day, run.instanceId, run.step, messageIndex, contactId, new Date(now).toISOString(), eventId, row.id, day, row.daily_cap)
     .run();
   if (claim.meta.changes === 0) {
     const was = await db
@@ -335,8 +336,17 @@ export async function sendUnderAutomation(env: KernelEnv, plugin: string, stored
     if (was && was.contact_id !== contactId) return { ticket: `Automation ${row.name} covers this message for one contact per run, and this step already used it for another contact, so this one needs its own sign-off.` };
     // The same contact: a step that ran again. One that was sent (or tried)
     // is not sent twice; one that became a ticket becomes a ticket again.
-    if (was && was.status !== "ticketed") return out("not_sent", "This step of the run already sent this message to this contact, so it was not sent again.");
+    if (was && was.status !== "ticketed") return out("not_sent", repeatReason(was.status, false));
     if (was) return { ticket: `This message already needed its own sign-off when this step first ran, so it needs one again.` };
+    // Another run started by the same event (a second delivery, issue #194):
+    // the first delivery decided, so this one reports how that ended.
+    if (eventId) {
+      const dup = await db
+        .prepare("SELECT status FROM automation_sends WHERE automation_id = ? AND message = ? AND contact_id = ? AND event_id = ?")
+        .bind(row.id, messageIndex, contactId, eventId)
+        .first<{ status: string }>();
+      if (dup) return out("not_sent", repeatReason(dup.status, true));
+    }
     return { ticket: `Automation ${row.name} reached its daily cap of ${row.daily_cap} messages (UTC day), so this message needs its own sign-off.` };
   }
   const settle = (status: "sent" | "not_sent" | "ticketed", counted: 0 | 1) => db.prepare("UPDATE automation_sends SET status = ?, counted = ? WHERE id = ?").bind(status, counted, id).run();

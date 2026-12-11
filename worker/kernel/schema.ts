@@ -676,6 +676,18 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS timeline_contact_kind ON timeline (contact_id, source, kind, at)`,
     ],
   },
+  {
+    // Issue #194 (automations.ts, docs/kernel.md section 23): an event can be
+    // delivered twice, and each delivery starts its own run. `event_id` is the
+    // triggering event of the run ('' for a run not started by an event, or
+    // started before this version); at most one covered send per automation
+    // approval, declared message, contact and event.
+    name: "0029_automation_sends_event",
+    statements: [
+      `ALTER TABLE automation_sends ADD COLUMN event_id TEXT NOT NULL DEFAULT ''`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS automation_sends_event ON automation_sends (automation_id, message, contact_id, event_id) WHERE event_id <> ''`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.
