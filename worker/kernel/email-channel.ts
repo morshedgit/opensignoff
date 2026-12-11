@@ -12,7 +12,8 @@
 //   plain reason.
 // - The kernel adds a footer to every email: the business name and address
 //   (Settings, Business) and, for a marketing message, an unsubscribe line.
-//   The unsubscribe link is issue #162 (unsubscribeLink below).
+//   The unsubscribe link and the one-click List-Unsubscribe headers are
+//   issue #162 (unsubscribeLink below, unsubscribe.ts).
 // - Email Service errors are mapped to kernel words by their `code`; the
 //   service's own message never becomes a reason (issue #52).
 //
@@ -26,6 +27,7 @@ import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
 import type { OutboundChannel, OutboundRef } from "./outbound.ts";
 import { database } from "./schema.ts";
+import { unsubscribeFor, type UnsubscribeLink } from "./unsubscribe.ts";
 
 export const EMAIL_CHANNEL_NAME = "cloudflare-email";
 
@@ -85,13 +87,20 @@ export async function setEmailSender(env: Pick<KernelEnv, "DB">, input: Record<s
 // The footer
 // ---------------------------------------------------------------------------
 
-// HOOK for issue #162 (unsubscribe, suppression): return the signed public
-// unsubscribe link for this contact and channel. Until #162 is built there
-// is no such link, so this returns null and the footer asks the reader to
-// reply instead. #162 fills this in (and adds the one-click
-// List-Unsubscribe headers in send() below); nothing else here changes.
-export async function unsubscribeLink(_env: KernelEnv, _to: { contactId: string; channel: "email" }): Promise<string | null> {
-  return null;
+// Issue #162: the signed public unsubscribe link for this contact and
+// channel, with the one-click List-Unsubscribe and List-Unsubscribe-Post
+// headers (RFC 8058; both on Email Service's header allowlist, checked on
+// developers.cloudflare.com "Email headers", last updated 2026-11-11, on
+// 2026-12-11; List-Unsubscribe must be an https: URI). Null when PUBLIC_ORIGIN is
+// not an https: origin or VAULT_KEY is missing: then the footer asks the
+// reader to reply instead, and no header is sent.
+export async function unsubscribeLink(env: KernelEnv, to: { contactId: string; channel: "email" }): Promise<UnsubscribeLink | null> {
+  try {
+    return await unsubscribeFor(env, to);
+  } catch (err) {
+    console.error(`email channel: the unsubscribe link could not be made, so this marketing email asks for a reply instead: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
 }
 
 export function emailFooter(business: { name: string; address: string }, marketing: boolean, unsubscribeUrl: string | null): string {
@@ -179,7 +188,8 @@ export function cloudflareEmailChannel(env: KernelEnv, binding: EmailBinding): O
       // The purpose the caller resolved (notify.ts messagePurpose; a double
       // opt-in confirmation is not marketing).
       const marketing = ref.purpose === "marketing";
-      const footer = emailFooter(business, marketing, marketing ? await unsubscribeLink(env, { contactId: message.contactId, channel: "email" }) : null);
+      const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message.contactId, channel: "email" }) : null;
+      const footer = emailFooter(business, marketing, unsubscribe?.url ?? null);
       // Plain text only: the body is the approved text, never HTML.
       const builder: EmailMessageBuilder = {
         from: sender.fromName ? { email: sender.fromAddress, name: sender.fromName } : sender.fromAddress,
@@ -187,6 +197,7 @@ export function cloudflareEmailChannel(env: KernelEnv, binding: EmailBinding): O
         subject,
         text: `${message.body}\n\n${footer}\n`,
         ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
+        ...(unsubscribe ? { headers: unsubscribe.headers } : {}),
       };
       let result: EmailSendResult | undefined;
       try {

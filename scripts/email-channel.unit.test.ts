@@ -7,7 +7,9 @@ import { test } from "node:test";
 import { cloudflareEmailChannel, emailFooter, EMAIL_CHANNEL_NAME, getEmailSender, NO_BUSINESS_REASON, NO_SENDER_REASON, setEmailSender } from "../worker/kernel/email-channel.ts";
 import { noChannelReason, outboundChannel } from "../worker/kernel/outbound.ts";
 import { database } from "../worker/kernel/schema.ts";
+import { addSuppression } from "../worker/kernel/suppression.ts";
 import { fakeD1 } from "./fake-d1.ts";
+import { TEST_SECRETS } from "./harness.ts";
 
 type Sent = Parameters<EmailBindingLike["send"]>[0];
 type EmailBindingLike = { send(m: any): Promise<{ messageId: string }> };
@@ -50,7 +52,7 @@ test("a sent email: the Owner's sender, the exact body, the footer with the busi
   assert.equal(m.html, undefined, "plain text only");
   assert.ok(m.text.startsWith("Your refill is due.\n\n-- \nNail Studio\n1 Main St, Example City\n"), m.text);
   assert.match(m.text, /To stop, reply to this email and ask to unsubscribe\./);
-  assert.equal(m.headers, undefined, "no List-Unsubscribe header until issue #162");
+  assert.equal(m.headers, undefined, "no public origin or vault key here: no link and no List-Unsubscribe header (issue #162)");
 });
 
 test("a transactional email carries the business footer but no unsubscribe line", async () => {
@@ -158,4 +160,33 @@ test("sender settings: a plain address is required; name and reply-to are option
   const s = await setEmailSender(env, { fromAddress: " hello@example.com ", fromName: "", replyTo: null }, { userId: "u1" });
   assert.deepEqual({ ...s, updatedAt: "" }, { fromAddress: "hello@example.com", fromName: null, replyTo: null, updatedAt: "", updatedBy: "u1" });
   assert.equal((await getEmailSender(env))?.fromAddress, "hello@example.com");
+});
+
+// Issue #162.
+test("a marketing email carries the signed unsubscribe link and the one-click List-Unsubscribe headers; a transactional one neither", async () => {
+  const env = Object.assign(await setup(), { VAULT_KEY: TEST_SECRETS.VAULT_KEY, PUBLIC_ORIGIN: "https://example.com" });
+  const b = fakeBinding();
+  assert.equal((await cloudflareEmailChannel(env, b).send("jane@example.com", MESSAGE, MARKETING)).ok, true);
+  const m = b.sent[0];
+  const url = /To stop, open (https:\/\/example\.com\/_os\/u\/v1\.email\.c1\.[A-Za-z0-9_-]{43})$/m.exec(m.text)?.[1];
+  assert.ok(url, m.text);
+  assert.deepEqual(m.headers, { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+  assert.equal((await cloudflareEmailChannel(env, b).send("jane@example.com", MESSAGE, TRANSACTIONAL)).ok, true);
+  assert.equal(b.sent[1].headers, undefined);
+  assert.doesNotMatch(b.sent[1].text, /_os\/u\//);
+});
+
+test("outboundChannel wraps the email channel in the suppression list: nothing reaches the binding for a suppressed address", async () => {
+  const env = Object.assign(await setup(), { VAULT_KEY: TEST_SECRETS.VAULT_KEY });
+  const b = fakeBinding();
+  const ch = outboundChannel({ ...env, EMAIL: b }, "email")!;
+  await addSuppression(env, { channel: "email", address: "Gone@Example.com", reason: "hard_bounce", source: "generic" });
+  await addSuppression(env, { channel: "email", address: "spam@example.com", reason: "complaint", source: "generic" });
+  const r = await ch.send("gone@example.com", MESSAGE, TRANSACTIONAL);
+  assert.equal(r.ok, false);
+  assert.match((r as { reason: string }).reason, /bounced permanently.*Nothing was sent\.$/);
+  assert.equal((await ch.send("spam@example.com", MESSAGE, MARKETING)).ok, false);
+  assert.equal(b.sent.length, 0);
+  assert.equal((await ch.send("spam@example.com", MESSAGE, TRANSACTIONAL)).ok, true, "a complaint stops marketing only");
+  assert.equal(b.sent.length, 1);
 });

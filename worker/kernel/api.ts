@@ -44,6 +44,8 @@ import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageIn
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings } from "./consent.ts";
+import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret } from "./suppression.ts";
+import { publicOrigin } from "./public-site.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
@@ -589,6 +591,41 @@ route("POST", "/contacts/:id/consent", ANY_ROLE, async (c) => {
     if (err instanceof ConsentInputError) return apiError(err.message.includes("does not exist") ? 404 : 400, err.message.includes("does not exist") ? "contact.unknown" : "input.invalid", err.message);
     throw err;
   }
+});
+
+// Issue #162: the suppression list (Owner only: it holds addresses) and the
+// secret that signs provider events.
+route("GET", "/suppressions", OWNER, async (c) => {
+  const address = c.req.query("address");
+  if (address !== undefined && address.length > 320) return apiError(400, "input.invalid", "address must be at most 320 characters.");
+  return c.json({ suppressions: await listSuppressions(c.env, address === undefined ? {} : { address }) });
+});
+
+route("DELETE", "/suppressions/:id", OWNER, async (c) => {
+  const done = await removeSuppression(c.env, c.req.param("id")!, c.get("user").id);
+  return done ? c.json({ ok: true }) : apiError(404, "suppression.unknown", "No such entry on the suppression list.");
+});
+
+const providerEndpoint = (env: Parameters<typeof publicOrigin>[0], p: string) => {
+  const o = publicOrigin(env);
+  return o ? `${o}${PROVIDER_PATH}${p}` : null;
+};
+route("GET", "/settings/provider-events", OWNER, async (c) =>
+  c.json({ providers: (await providerStatus(c.env)).map((p) => ({ ...p, endpoint: providerEndpoint(c.env, p.provider) })) }),
+);
+
+// Creates or replaces the secret. It is in this answer only; the vault
+// keeps it encrypted and no route shows it again.
+route("POST", "/settings/provider-events/:name/secret", OWNER, async (c) => {
+  const p = c.req.param("name")!;
+  if (!isProvider(p)) return apiError(404, "provider.unknown", "No such provider. The only one is generic.");
+  return c.json({ provider: p, secret: await rotateProviderSecret(c.env, p, c.get("user").id), endpoint: providerEndpoint(c.env, p) });
+});
+
+route("DELETE", "/settings/provider-events/:name/secret", OWNER, async (c) => {
+  const p = c.req.param("name")!;
+  if (!isProvider(p)) return apiError(404, "provider.unknown", "No such provider. The only one is generic.");
+  return c.json({ ok: await deleteProviderSecret(c.env, p) });
 });
 
 // The sign-in preview of a page waiting for sign-off: the stored document,

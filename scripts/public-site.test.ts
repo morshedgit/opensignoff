@@ -181,7 +181,7 @@ describe("the route table", () => {
   test("Hono registered exactly the declared routes, the form endpoint (#78) and the confirmation link (#157) among them", async () => {
     const r = (await k.get("/test/public-routes")).body as { routes: { method: string; path: string }[]; registered: { method: string; path: string }[] };
     const declared = r.routes.map((x) => `${x.method} ${x.path}`).sort();
-    assert.deepEqual(declared, ["GET /*", "GET /_os/a/:assetId", "GET /_os/c/:token", "POST /_os/c/:token", "POST /_os/f/:plugin/:formId"]);
+    assert.deepEqual(declared, ["GET /*", "GET /_os/a/:assetId", "GET /_os/c/:token", "GET /_os/u/:token", "POST /_os/c/:token", "POST /_os/f/:plugin/:formId", "POST /_os/p/:provider", "POST /_os/u/:token"]);
     assert.deepEqual(r.registered.map((x) => `${x.method} ${x.path}`).sort(), declared);
   });
 

@@ -170,7 +170,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
     3. Uncomment `"send_email": [{ "name": "EMAIL" }]` in `wrangler.jsonc` and deploy.
     4. As the Owner, set the sender with `POST $B/api/settings/email` (`fromAddress` on that domain, optional `fromName` and `replyTo`; no shell screen yet), and the business name and address under **Settings**, **Business**: every email carries them in its footer. `GET $B/api/settings/email` shows `connected: true` once the binding is deployed.
 
-Later deploys: `npm run deploy -- --workers-dev` again (another instance: `npm run deploy -- --workers-dev --new-worker`). Secrets stay; the database is found again. To rotate a secret: `npx wrangler secret put <NAME>` on the deployed Worker (another instance: add `--name <instance>`, or the command changes the live `opensignoff` Worker's secret). Changing `VAULT_KEY` makes stored plugin credentials unreadable; enter them again after.
+Later deploys: `npm run deploy -- --workers-dev` again (another instance: `npm run deploy -- --workers-dev --new-worker`). Secrets stay; the database is found again. To rotate a secret: `npx wrangler secret put <NAME>` on the deployed Worker (another instance: add `--name <instance>`, or the command changes the live `opensignoff` Worker's secret). Changing `VAULT_KEY` makes stored plugin credentials unreadable; enter them again after. It also breaks every unsubscribe link already sent (the page still says unsubscribed but nothing is withdrawn) and empties the suppression list in effect; do not change `VAULT_KEY` once marketing email has gone out.
 
 ## 6. Post-deploy checks (manager, with the owner's login)
 

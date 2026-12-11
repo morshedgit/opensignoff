@@ -476,6 +476,31 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #162: the suppression list (suppression.ts). One row per channel,
+    // address and reason. `fingerprint` is an HMAC of the normalized address
+    // under a key derived from VAULT_KEY, and every lookup goes by it;
+    // `address` is the normalized address itself, shown to the Owner, and may
+    // be cleared (a contact deletion, #163) without losing the entry. A
+    // removal by the Owner is recorded, not deleted; a new event for the same
+    // address and reason puts it back.
+    name: "0017_suppressions",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS suppressions (
+        id TEXT PRIMARY KEY,
+        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+        fingerprint TEXT NOT NULL,
+        address TEXT,
+        reason TEXT NOT NULL CHECK (reason IN ('hard_bounce', 'complaint', 'stop')),
+        source TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        removed_at TEXT,
+        removed_by TEXT,
+        UNIQUE (channel, fingerprint, reason)
+      )`,
+      `CREATE INDEX IF NOT EXISTS suppressions_active ON suppressions (removed_at, created_at)`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

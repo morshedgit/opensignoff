@@ -289,9 +289,9 @@ app.get("/public-routes", (c) => c.json({ routes: PUBLIC_ROUTES, registered: pub
 // ctx.exports loopback (no dev registry hop), with the raw path given here.
 // Answers what came back, read inside workerd.
 app.post("/public-loopback", async (c) => {
-  const { path, method = "GET", headers = {} } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string> }>();
+  const { path, method = "GET", headers = {}, body: sent } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string>; body?: string }>();
   const site = (c.executionCtx as unknown as { exports: { PublicSite: Fetcher } }).exports.PublicSite;
-  const req = new Request(`https://example.com${path}`, { method, headers });
+  const req = new Request(`https://example.com${path}`, { method, headers, body: sent });
   const res = await site.fetch(req);
   const bytes = new Uint8Array(await res.arrayBuffer());
   let body = "";
