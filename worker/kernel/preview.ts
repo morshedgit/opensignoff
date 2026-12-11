@@ -19,7 +19,8 @@
 //   Worker and its env;
 // - deletes itself (facet and storage) with an alarm after PREVIEW_TTL_MS.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TemplateMessage } from "../../contract/v0/types.ts";
+import { readTemplateMessage, renderTemplate, TemplateError, templateRefusal, templateVersionProblem } from "../../src/shell/template.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import type { KernelEnv, Remote } from "./env.ts";
 import { checkApprovalShape } from "./assets.ts";
@@ -90,6 +91,9 @@ const obj = (v: unknown, what: string): Record<string, unknown> => {
 };
 const limitOf = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100 ? v : 50);
 const previewTicket = () => ({ status: "pending_approval" as const, approvalId: `preview-${crypto.randomUUID()}` });
+// A preview reads no real settings, so business.name and business.address
+// render as these stand-ins (issue #159).
+export const PREVIEW_BUSINESS = { name: "Example Business (preview)", address: "1 Example Street (preview)" };
 
 // One stub call in a preview. `plugin` is the previewed plugin's name. The
 // rules are a simplified copy of the real CRM's (crm.ts): enough to exercise
@@ -191,8 +195,27 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return null;
       case "WORKFLOWS.cancel":
         return null;
+      case "NOTIFY.contact": {
+        const m = obj(args[0], "message");
+        let tpl;
+        try {
+          tpl = readTemplateMessage(m);
+        } catch (err) {
+          throw err instanceof TemplateError ? new Error(templateRefusal(err)) : err;
+        }
+        if (!tpl) return previewTicket();
+        const r = sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE id = ?", String(m.contactId)).toArray()[0];
+        if (!r) throw new Error(`contact ${String(m.contactId)} does not exist`);
+        try {
+          const out = renderTemplate(tpl.template, { contact: { name: r.name }, business: PREVIEW_BUSINESS, values: tpl.values });
+          // The effect shows the message as it would be queued.
+          args[0] = { ...m, rendered: { ...(out.subject !== undefined ? { subject: out.subject } : {}), body: out.body, vars: out.vars }, businessIsStandIn: true };
+        } catch (err) {
+          throw err instanceof TemplateError ? new Error(templateRefusal(err)) : err;
+        }
+        return previewTicket();
+      }
       case "APPROVALS.request":
-      case "NOTIFY.contact":
       case "HTTP.send":
         return previewTicket();
       case "APPROVALS.get":
@@ -323,8 +346,13 @@ export class PreviewNotifyStub extends PreviewStub {
   team(message: unknown) {
     return this.op("NOTIFY", "team", [message]);
   }
-  // Recorded with the exact message; nothing is queued or sent.
-  contact(message: ContactMessage) {
+  // Recorded with the exact message; nothing is queued or sent. A template
+  // message (contract 0.4, issue #159) is rendered by the kernel's renderer
+  // against the preview contact, and the effect records what it rendered.
+  contact(message: ContactMessage | TemplateMessage) {
+    allow(this.ctx.props, "NOTIFY", "contact");
+    const older = templateVersionProblem(this.ctx.props.contractVersion, message);
+    if (older) return Promise.reject(new Error(older));
     return this.op("NOTIFY", "contact", [message]);
   }
 }

@@ -231,7 +231,7 @@ describe("builder: contract, validate, preview, request install", () => {
   test("get_contract returns scopes with consent text, schemas, types, rules and the salon-walkin example", async () => {
     const c = await connect(tokens.staff);
     const r = await ok(c, "get_contract");
-    assert.equal(r.contractVersion, "0.3");
+    assert.equal(r.contractVersion, "0.4");
     const scopes = JSON.parse(readFileSync(new URL("../contract/v0/scopes.json", import.meta.url), "utf8")).scopes as { name: string; consent: string }[];
     assert.deepEqual(r.scopes.map((s: { name: string; consent: string }) => [s.name, s.consent]), scopes.map((s) => [s.name, s.consent]));
     assert.ok(r.rules.some((x: string) => /npm/.test(x)) && r.rules.some((x: string) => /append-only/.test(x)) && r.rules.some((x: string) => /default-exports/.test(x)));

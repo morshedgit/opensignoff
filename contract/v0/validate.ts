@@ -19,7 +19,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 
 // Contract versions this validator (and the kernel that embeds it) accepts.
 // Minor versions within v0 only add things, so 0.N accepts every 0.M, M <= N.
-export const CONTRACT_VERSION = "0.3";
+export const CONTRACT_VERSION = "0.4";
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 

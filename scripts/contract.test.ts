@@ -179,7 +179,7 @@ describe("manifest.json schema", () => {
 });
 
 describe("manifest.json cross-field rules", () => {
-  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.4"), (p.ui.contractVersion = "0.4"))), "manifest.contract-version", { path: "/contractVersion" }));
+  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.5"), (p.ui.contractVersion = "0.5"))), "manifest.contract-version", { path: "/contractVersion" }));
   test("the kernel accepts contract 0.3 and still accepts 0.2 and 0.1", () => {
     assert.equal(JSON.parse(example()["manifest.json"]).contractVersion, "0.3", "salon-walkin is a 0.3 bundle (issue #157)");
     assert.deepEqual(validateBundle(example()).errors, []);
