@@ -9,7 +9,10 @@ import { prepareRequest, type GatewayRequest } from "../worker/kernel/gateway.ts
 
 const http = {
   allowedHosts: ["api.partner.test", "*.cdn.partner.test"],
-  credentials: [{ name: "partner-key", description: "Key.", hosts: ["api.partner.test"] }],
+  credentials: [
+    { name: "partner-key", description: "Key.", hosts: ["api.partner.test"] },
+    { name: "api-key", description: "Key.", hosts: ["api.partner.test"], header: "X-Api-Key" },
+  ],
 };
 
 const CASES: GatewayRequest[] = [
@@ -18,7 +21,21 @@ const CASES: GatewayRequest[] = [
   { url: "https://api.partner.test/x\t\ny", method: "PATCH", headers: { Authorization: "Bearer plugin-set", Cookie: "a=b", "Content-Type": "text/plain" }, credential: "partner-key", body: "hi" },
   { url: "https://a.b.cdn.partner.test/", method: "DELETE" },
   { url: "https://api.partner.test/%7Euser?x=%20", method: "POST", headers: { "x-empty": "" } },
+  { url: "https://api.partner.test/k", method: "POST", headers: { "X-Api-Key": "plugin-set", Authorization: "Bearer plugin-set" }, credential: "api-key" },
 ];
+
+// Issue #14: a credential's own header carries the placeholder, replacing any
+// value the plugin gave it; a stored manifest with a refused header sends nothing.
+test("a credential with a custom header: placeholder in that header, no Authorization", () => {
+  const { headers } = prepareRequest("p", http, { url: "https://api.partner.test/k", method: "GET", headers: { "x-api-key": "plugin-set" }, credential: "api-key" });
+  assert.deepEqual(headers, { "x-api-key": "<credential api-key>" });
+  const basic = { allowedHosts: ["api.partner.test"], credentials: [{ name: "b", description: "K.", hosts: ["api.partner.test"], scheme: "Basic" }] };
+  assert.deepEqual(prepareRequest("p", basic, { url: "https://api.partner.test/k", method: "GET", credential: "b" }).headers, { authorization: "Basic <credential b>" });
+  for (const header of ["Host", "cookie", "Content-Length", "proxy-authorization"]) {
+    const bad = { allowedHosts: ["api.partner.test"], credentials: [{ name: "b", description: "K.", hosts: ["api.partner.test"], header }] };
+    assert.throws(() => prepareRequest("p", bad, { url: "https://api.partner.test/k", method: "GET", credential: "b" }), /cannot be sent in the/, header);
+  }
+});
 
 test("prepareRequest on an already prepared request returns the same request", () => {
   for (const req of CASES) {

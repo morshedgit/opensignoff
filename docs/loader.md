@@ -79,9 +79,9 @@ Local workerd does not enforce them: with `cpuMs: 200` a 600 ms busy loop comple
 ## HTTP gateway
 
 - The host check runs on the URL the plugin sent. The hostname is lowercased and a trailing dot is removed. `*.x.test` matches `a.x.test` and `a.b.x.test`, not `x.test` or `evilx.test`.
-- Every request is first prepared by `prepareRequest`: checked, then normalized the way it will be sent. The URL is the WHATWG parser's output (tabs and newlines removed, `..` resolved, fragment dropped), headers are lower-cased with the dropped ones removed, and a header value that is not a string is refused. A credential appears as the placeholder `authorization: Bearer <credential NAME>`; the secret replaces it only when sending.
+- Every request is first prepared by `prepareRequest`: checked, then normalized the way it will be sent. The URL is the WHATWG parser's output (tabs and newlines removed, `..` resolved, fragment dropped), headers are lower-cased with the dropped ones removed, and a header value that is not a string is refused. A credential appears as a placeholder in its header, `authorization: Bearer <credential NAME>` by default or for example `x-api-key: <credential NAME>` (contract 0.3, issue #14; docs/contract.md section 4, "Network"); the secret replaces it only when sending, and the placeholder replaces any value the plugin gave that header.
 - `HTTP.get` is sent immediately. `HTTP.send` stores the prepared request (plus `purpose`) as an `http.write` ticket, and the title is built from the normalized URL; a request that could never be sent does not reach the queue. On approval the performer checks that the plugin still holds `http.write`, prepares the stored request again against the plugin's current manifest, refuses if the result differs from what was stored, and sends exactly that.
-- The plugin's `Authorization`, `Proxy-Authorization`, `Cookie` and `Host` headers are dropped. A named credential is read from the vault (`worker/kernel/vault.ts`, encrypted in D1 since issue #4; the plugin cannot read it) and sent as `Authorization: Bearer <secret>`. `Set-Cookie` is removed from the response. The body comes back as `UntrustedText` with source `http`.
+- The plugin's `Authorization`, `Proxy-Authorization`, `Cookie` and `Host` headers are dropped. A named credential is read from the vault (`worker/kernel/vault.ts`, encrypted in D1 since issue #4; the plugin cannot read it) and sent in the credential's header with its scheme, `Authorization: Bearer <secret>` unless the manifest names another (issue #14). Before sending, the gateway checks the header against the same refused list as the validator. `Set-Cookie` is removed from the response. The body comes back as `UntrustedText` with source `http`.
 - **Test seam.** The tests cannot use the internet, and the manifest host pattern rejects `localhost` and IP addresses. So the gateway reads `TEST_HTTP_ORIGINS`, a JSON map from hostname to a local origin, but only when `SPIKE_ROUTES` is `"1"`, and only after every check above. The tests map the hosts a plugin must not reach (`evil.test`, `cdn.partner.test`, `evilcdn.partner.test`) to the same local server, so a missing check produces a request the server records, not a DNS error.
 
 ## Approval queue interface (for issue #4)
@@ -127,7 +127,7 @@ Issue #4 extended this queue: Workflow waits, expiry, `changes_requested`, appro
 ## Owner decisions (2026-12-02, PR #13)
 
 - Every code change waits for sign-off: install is `kernel.install`, and every upgrade is `kernel.upgrade`, even one that needs no new consent. Consent is an extra requirement checked by the supervisor.
-- Credentials are sent as `Authorization: Bearer <secret>` in v0.1. A configurable header is issue #14.
+- Credentials are sent as `Authorization: Bearer <secret>` in v0.1. Contract 0.3 lets a credential name its header and scheme (issue #14); the default is unchanged.
 - All pending migrations of one install or upgrade run in one transaction (all or nothing). `docs/contract.md` section 2 now says so. The record is still per migration.
 - The kernel's install and upgrade tickets stay hidden from `APPROVALS.get` and `list`.
 
