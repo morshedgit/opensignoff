@@ -33,6 +33,8 @@ const io = {
     return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? String(r.error ?? "") };
   },
   random: (n) => randomBytes(n),
+  // Read-only Cloudflare API lookups of add (lib/account.js).
+  fetch: (url, init) => fetch(url, init),
 };
 
 process.exitCode = await main(process.argv.slice(2), io);

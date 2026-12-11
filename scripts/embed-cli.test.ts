@@ -69,14 +69,20 @@ function site(o: { config?: string; configName?: string; adapter?: string | null
 
 type Call = { cmd: string; args: string[]; input?: string };
 type Account = { databases: { name: string }[]; workflows: { name: string; script_name?: string }[] };
-function io(cwd: string, o: { tty?: boolean; env?: Record<string, string>; answers?: string[]; git?: { status: number; stdout: string }; fail?: string; account?: Account } = {}) {
+// The Worker's custom domains on the stand-in account (issue #151): the
+// login's token, its accounts and the API's answer.
+type Cf = { token?: string; accounts?: { id: string }[]; domains?: { hostname: string; service: string; environment?: string }[]; status?: number };
+const ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
+function io(cwd: string, o: { tty?: boolean; env?: Record<string, string>; answers?: string[]; git?: { status: number; stdout: string }; fail?: string; account?: Account; cf?: Cf } = {}) {
   const calls: Call[] = [];
   const questions: string[] = [];
+  const fetches: { url: string; headers: Record<string, string> }[] = [];
   let text = "";
   const answers = [...(o.answers ?? [])];
   return {
     calls,
     questions,
+    fetches,
     get text() {
       return text;
     },
@@ -91,9 +97,16 @@ function io(cwd: string, o: { tty?: boolean; env?: Record<string, string>; answe
       // The account lookups: no login (empty output) unless an account is given.
       if (args[1] === "d1" && args[2] === "list") return { status: 0, stdout: o.account ? JSON.stringify(o.account.databases) : "", stderr: "" };
       if (args[1] === "workflows" && args[2] === "list") return { status: 0, stdout: o.account ? JSON.stringify(args.at(-1) === "1" ? o.account.workflows : []) : "", stderr: "" };
+      if (args[1] === "auth" && args[2] === "token") return o.cf?.token ? { status: 0, stdout: JSON.stringify({ type: "oauth", token: o.cf.token }), stderr: "" } : { status: 1, stdout: "", stderr: "Not logged in." };
+      if (args[1] === "whoami") return o.cf ? { status: 0, stdout: JSON.stringify({ loggedIn: true, accounts: o.cf.accounts ?? [{ id: ACCOUNT_ID }] }), stderr: "" } : { status: 1, stdout: "", stderr: "" };
       return { status: o.fail && args.includes(o.fail) ? 1 : 0, stdout: "", stderr: "" };
     },
     random: (bytes: number) => Buffer.alloc(bytes, 7),
+    fetch: async (url: string, init: { headers: Record<string, string> }) => {
+      fetches.push({ url, headers: init.headers });
+      const status = o.cf?.status ?? 200;
+      return { ok: status === 200, status, json: async () => ({ success: status === 200, result: o.cf?.domains ?? [], result_info: { page: 1, total_pages: 1 } }) };
+    },
   };
 }
 
@@ -725,7 +738,7 @@ describe("add: the account check before anything is written (issue #147)", () =>
     const dir = site({ config: fixture("empty.jsonc") });
     const t = io(dir, { account: { databases: [{ name: "other-db" }], workflows: [{ name: "other-approval-ticket", script_name: "other" }] } });
     assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
-    assert.deepEqual(t.calls.map((c) => [c.cmd, ...c.args].join(" ")), ["git status --porcelain", "npx wrangler d1 list --json", "npx wrangler workflows list --json --per-page 100 --page 1", "npx wrangler workflows list --json --per-page 100 --page 2", "npx wrangler d1 create app-example-com-db"]);
+    assert.deepEqual(t.calls.map((c) => [c.cmd, ...c.args].join(" ")), ["git status --porcelain", "npx wrangler d1 list --json", "npx wrangler workflows list --json --per-page 100 --page 1", "npx wrangler workflows list --json --per-page 100 --page 2", "npx wrangler auth token --json", "npx wrangler d1 create app-example-com-db"]);
     assert.doesNotMatch(t.text, /Warning: add could not/);
   });
 
@@ -821,5 +834,182 @@ describe("sync and check keep the recorded name (issue #147)", () => {
     assert.ok(!r.problems.some((p: string) => /admin address/.test(p)));
     const local = { ...full, vars: { ...full.vars, OS_APP_HOST: "app.localhost", OS_PUBLIC_ORIGIN: "http://localhost:4321" } };
     assert.ok(!checkOutput({ config: local, required, local: true }).warnings.some((w: string) => /admin address/.test(w)));
+  });
+});
+
+describe("add keeps the site's own domains in routes (issue #151)", () => {
+  const LOGIN = { databases: [], workflows: [] };
+  const routesOf = (dir: string) => parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).routes;
+  const cd = (host: string) => ({ pattern: host, custom_domain: true });
+
+  test("no routes and --domain example.com, no login: both hosts in routes, and the plan names them and why", async () => {
+    const dir = site({ config: fixture("empty.jsonc") });
+    const t = io(dir);
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.deepEqual(routesOf(dir), [cd("example.com"), cd("app.example.com")]);
+    assert.match(t.text, /routes after add, so the domains the next deploy keeps: example\.com \(custom domain\), app\.example\.com \(custom domain\)\. A deploy removes any custom domain not in this list\./);
+    assert.match(t.text, /Note: add could not read the custom domains the site's Worker has now \(no Wrangler login\)\. If the site serves any domain not listed above/);
+    assert.match(t.text, /Warning: The deploy points example\.com at this Worker\. In CI, without a terminal, Wrangler replaces any DNS record or other Worker serving it without asking\. If the public site is served from somewhere else, take it out of routes before deploying\./);
+    assert.match(t.text, /"workers_dev": true/, "the workers.dev address the routes turn off is named");
+    assert.ok(t.text.indexOf("routes after add") < t.text.indexOf("Done: the files above are written"), "in the plan, before anything is written");
+  });
+
+  test("run by an agent: no account read, the public domain is still kept, and the line names every domain kept", async () => {
+    const dir = site({ config: fixture("empty.jsonc") });
+    const t = io(dir, { env: { CLAUDECODE: "1" }, cf: { token: "tok-secret" } });
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.deepEqual(routesOf(dir), [cd("example.com"), cd("app.example.com")]);
+    assert.deepEqual(t.fetches, []);
+    assert.ok(!t.calls.some((c) => c.args.includes("auth")));
+    assert.match(t.text, /could not read the custom domains the site's Worker has now \(run by an agent\)/);
+    assert.match(t.text, /Warning: The deploy points example\.com at this Worker\. In CI/);
+    assert.match(t.text, /domains the next deploy keeps: example\.com \(custom domain\), app\.example\.com \(custom domain\)\. A deploy removes any custom domain not in this list/);
+  });
+
+  test("with a login: the Worker's custom domains are read and kept, the token is never printed", async () => {
+    const dir = site({ config: fixture("empty.jsonc") });
+    const domains = [{ hostname: "example.com", service: "shop", environment: "production" }, { hostname: "www.example.com", service: "shop" }, { hostname: "other.example.org", service: "another-worker" }];
+    const t = io(dir, { account: LOGIN, cf: { token: "tok-secret", domains } });
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.deepEqual(routesOf(dir), [cd("example.com"), cd("www.example.com"), cd("app.example.com")]);
+    assert.equal(t.fetches.length, 1);
+    assert.equal(t.fetches[0].url, `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/workers/domains?service=shop&page=1&per_page=100`);
+    assert.equal(t.fetches[0].headers.Authorization, "Bearer tok-secret");
+    assert.ok(!t.text.includes("tok-secret"), "the token is never printed");
+    assert.match(t.text, /\+ routes: example\.com, www\.example\.com \(the site's custom domains, kept\)/);
+    assert.match(t.text, /domains the next deploy keeps: example\.com \(custom domain\), www\.example\.com \(custom domain\), app\.example\.com \(custom domain\)/);
+    assert.doesNotMatch(t.text, /could not read/);
+    assert.doesNotMatch(t.text, /The deploy points/, "example.com is already this Worker's custom domain");
+  });
+
+  test("the config's account_id is used; a public host the Worker does not serve yet is named", async () => {
+    const dir = site({ config: '{\n  "name": "shop",\n  "account_id": "fedcba9876543210fedcba9876543210",\n  "compatibility_date": "2026-11-25"\n}\n' });
+    const t = io(dir, { account: LOGIN, cf: { token: "tok", accounts: [{ id: ACCOUNT_ID }, { id: "1".repeat(32) }], domains: [] } });
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.ok(!t.calls.some((c) => c.args.includes("whoami")), "no account lookup when the config names one");
+    assert.match(t.fetches[0].url, /accounts\/fedcba9876543210fedcba9876543210\/workers\/domains/);
+    assert.deepEqual(routesOf(dir), [cd("example.com"), cd("app.example.com")]);
+    assert.match(t.text, /Warning: The deploy points example\.com at this Worker \(it is not a custom domain of the Worker shop now\)\. In CI, without a terminal, Wrangler replaces any DNS record or other Worker serving it without asking\. If the public site is served from somewhere else, take it out of routes before deploying\./);
+  });
+
+  test("a login with several accounts and no account_id, or an API error: the public domain is kept and add says it could not read", async () => {
+    for (const [cf, why] of [[{ token: "tok", accounts: [{ id: ACCOUNT_ID }, { id: "1".repeat(32) }] }, /the login has 2 accounts and the config names none/], [{ token: "tok", status: 403 }, /could not list the Worker's custom domains \(HTTP 403\)/]] as const) {
+      const dir = site({ config: fixture("empty.jsonc") });
+      const t = io(dir, { account: LOGIN, cf });
+      assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+      assert.deepEqual(routesOf(dir), [cd("example.com"), cd("app.example.com")]);
+      assert.match(t.text, why);
+      assert.match(t.text, /A deploy removes any custom domain not in this list/);
+    }
+  });
+
+  test("routes with a custom domain already: kept, only the admin host is added, nothing is read", async () => {
+    const dir = site({ config: fixture("exports.jsonc") });
+    const t = io(dir, { account: LOGIN, cf: { token: "tok", domains: [{ hostname: "old.example.com", service: "shop" }] } });
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.deepEqual(routesOf(dir), [cd("example.com"), cd("app.example.com")]);
+    assert.deepEqual(t.fetches, []);
+    assert.match(t.text, /domains the next deploy keeps: example\.com \(custom domain\), app\.example\.com \(custom domain\)\. A deploy removes/);
+    assert.doesNotMatch(t.text, /Note: add could not read the custom domains/);
+  });
+
+  test("only zone routes: a route that serves the public host is not doubled as a custom domain; the Worker's custom domains are kept", async () => {
+    const dir = site({ config: '{\n  "name": "shop",\n  "compatibility_date": "2026-11-25",\n  "routes": ["example.com/*"]\n}\n' });
+    const t = io(dir, { account: LOGIN, cf: { token: "tok", domains: [{ hostname: "shop.example.com", service: "shop" }] } });
+    assert.equal(await runAdd({ yes: true, subdomain: "app" }, t, PKG), 0, t.text);
+    assert.deepEqual(routesOf(dir), ["example.com/*", cd("shop.example.com"), cd("app.example.com")]);
+    assert.match(t.text, /domains the next deploy keeps: example\.com\/\* \(route\), shop\.example\.com \(custom domain\), app\.example\.com \(custom domain\)/);
+    assert.doesNotMatch(t.text, /workers_dev/, "the site had routes, so workers.dev was already its own choice");
+  });
+});
+
+describe("build check: routes keep the public host (issue #152)", () => {
+  const base = () => ({ ...parseJsonc(fixture("empty.added.jsonc")), main: "entry.mjs" });
+  const routeProblem = (config: any, o: Record<string, unknown> = {}) => checkOutput({ config, required, ...o }).problems.filter((p: string) => /leave out the public host/.test(p));
+
+  test("routes with only the admin host fail, naming the host and the line to add", () => {
+    const c = base();
+    c.routes = [{ pattern: "app.example.com", custom_domain: true }];
+    const p = routeProblem(c);
+    assert.equal(p.length, 1, p.join("\n"));
+    assert.match(p[0], /^routes leave out the public host example\.com \(OS_PUBLIC_ORIGIN\)\..*a deploy removes every custom domain of the Worker that is not in them.*Add this entry to "routes" in the Wrangler config: \{ "pattern": "example\.com", "custom_domain": true \}$/);
+    // Through the integration too.
+    const b = builtSite();
+    const out = JSON.parse(readFileSync(join(b.dir, "dist/server/wrangler.json"), "utf8"));
+    out.routes = [{ pattern: "app.example.com", custom_domain: true }];
+    writeFileSync(join(b.dir, "dist/server/wrangler.json"), JSON.stringify(out));
+    assert.ok(afterBuild(b.dir, b.client, PKG).problems.some((x: string) => /leave out the public host example\.com/.test(x)));
+  });
+
+  test("both hosts, a zone route that serves the public host, zone routes only, or no routes at all pass", () => {
+    for (const routes of [[{ pattern: "example.com", custom_domain: true }, { pattern: "app.example.com", custom_domain: true }], ["example.com/*", { pattern: "app.example.com", custom_domain: true }], [{ pattern: "*example.com/*", zone_name: "example.com" }], ["shop.example.org/*"], undefined, []]) {
+      const c = base();
+      if (routes === undefined) delete c.routes;
+      else c.routes = routes;
+      assert.deepEqual(routeProblem(c), [], JSON.stringify(routes));
+    }
+  });
+
+  test("a custom domain on another host does not count; under dev nothing is checked; Astro site stands in for a missing origin", () => {
+    const c = base();
+    c.routes = [{ pattern: "www.example.com", custom_domain: true }, { pattern: "app.example.com", custom_domain: true }];
+    assert.equal(routeProblem(c).length, 1);
+    assert.deepEqual(routeProblem(c, { local: true }), []);
+    delete c.vars.OS_PUBLIC_ORIGIN;
+    assert.match(routeProblem(c, { siteHost: "shop.example.com" })[0], /public host shop\.example\.com \(Astro site\)/);
+  });
+});
+
+describe("add: a custom main (issue #150)", () => {
+  const customMain = (main: string) => `{\n  "name": "shop",\n  "main": "${main}",\n  "compatibility_date": "2026-11-25"\n}\n`;
+  const tsc = (project: string) => spawnSync(process.execPath, [join(ROOT, "node_modules/typescript/bin/tsc"), "-p", project], { encoding: "utf8" });
+
+  test("the printed entry is complete: the one add writes, and it type-checks", async () => {
+    const dir = site({ config: customMain("./src/entry.ts") });
+    const t = io(dir);
+    assert.equal(await runAdd(FLAGS, t, PKG), 1);
+    const lines = t.text.split("\n");
+    const start = lines.findIndex((l) => l.startsWith("  import "));
+    const end = lines.findIndex((l, i) => i > start && l.startsWith("  } satisfies"));
+    const snippet = lines.slice(start, end + 1).map((l) => l.replace(/^ {2}/, "")).join("\n") + "\n";
+    assert.equal(snippet, WORKER_ENTRY, "the whole entry: site(), export default { ... } and its closing brace");
+    // Type-check it against the package's declared opensignoff/worker and
+    // stand-ins for the adapter's and Astro's modules.
+    const proj = join(work, `entry-check-${++n}`);
+    mkdirSync(proj);
+    writeFileSync(join(proj, "worker.ts"), snippet);
+    writeFileSync(join(proj, "stubs.d.ts"), [
+      'declare module "@astrojs/cloudflare/fetch" { export function cf(state: import("astro/fetch").FetchState, env: unknown, ctx: ExecutionContext): Promise<Response | undefined>; export function finalize(state: import("astro/fetch").FetchState, response: Response): Response; }',
+      'declare module "astro/fetch" { export class FetchState { constructor(request: Request); } export function astro(state: FetchState): Promise<Response>; }',
+      'declare module "virtual:opensignoff/local" { const local: { appHost: string; publicOrigin: string } | null; export default local; }',
+      'declare module "opensignoff/worker/classes" {}',
+      "interface Env { OS_APP_HOST?: string; OS_PUBLIC_ORIGIN?: string }",
+      "",
+    ].join("\n"));
+    const nm = join(ROOT, "node_modules").replace(/\\/g, "/");
+    const paths = { "opensignoff/worker": [join(ROOT, "package/worker/index.d.ts").replace(/\\/g, "/")] };
+    writeFileSync(join(proj, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "es2022", module: "esnext", moduleResolution: "bundler", lib: ["es2022"], strict: true, noEmit: true, skipLibCheck: true, typeRoots: [`${nm}/@cloudflare`], types: ["workers-types"], paths }, files: ["worker.ts", "stubs.d.ts"] }));
+    const r = tsc(join(proj, "tsconfig.json"));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    // A cut-down entry (no site()) fails, so the check means something.
+    writeFileSync(join(proj, "worker.ts"), snippet.replace(/async function site[\s\S]*?\n}\n/, ""));
+    assert.notEqual(tsc(join(proj, "tsconfig.json")).status, 0);
+  });
+
+  test("another adapter major with its own build output as main: only the adapter refusal", async () => {
+    const dir = site({ config: customMain("./dist/_worker.js/index.js"), adapter: "12.6.0" });
+    const t = io(dir);
+    assert.equal(await runAdd(FLAGS, t, PKG), 1);
+    assert.match(t.text, /@astrojs\/cloudflare 12\.6\.0 is installed; opensignoff supports 14\.x/);
+    assert.doesNotMatch(t.text, /main is already a custom entry/);
+  });
+
+  test("a custom main that is already an opensignoff entry: add goes ahead and keeps it", async () => {
+    const dir = site({ config: customMain("./src/entry.ts"), files: { "src/entry.ts": WORKER_ENTRY } });
+    const t = io(dir);
+    assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
+    assert.equal(parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).main, "./src/entry.ts");
+    assert.ok(!existsSync(join(dir, "src/worker.ts")));
+    assert.match(t.text, /main: kept \(\.\/src\/entry\.ts, already an opensignoff entry\)/);
   });
 });
