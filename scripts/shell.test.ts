@@ -29,6 +29,7 @@ import { CONTRACT_DIGEST } from "../contract/digest.ts";
 import { createFakeKernel, examplePagePayload, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeKernel } from "./fixtures/fake-kernel.ts";
 import { APPROVE_PAGE_WITH_HIDDEN_CHARACTERS, pageApproveProblems } from "../src/shell/page-signoff.ts";
 import { startKernel } from "./harness.ts";
+import { providerBundle } from "./provider-example.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FORMAT = { locale: "en-US", timeZone: "UTC" };
@@ -414,6 +415,25 @@ describe("approval inbox", () => {
     assert.match(view, /Contact details this update adds or changes \(you consent to these again\)/);
     assert.match(view, /values that no longer fit are kept but no longer used/);
     assert.match(view, /Contact details this update removes.*Their values are kept but no longer shown or used\..*nailShade/s);
+  });
+
+  // Issue #155 (contract 0.4).
+  test("the install screen shows a provider's endpoint, key and every field it sends; an update that changes it needs consent", () => {
+    const installed = providerBundle();
+    const install = textContent(bundleView(null, installed));
+    assert.match(install, /It can carry your text messages/);
+    assert.match(install, /Nothing is sent through it until an Owner picks it/);
+    assert.match(install, /Endpoint: POST https:\/\/api\.example\.com\/v1\/messages with the key api-key\./);
+    assert.match(install, /to: the recipient's address or number.*from: your sender \(Settings\).*body: the message text.*options\.kind: .*sms/s);
+    assert.match(install, /At most 500 messages a day \(UTC\)/);
+    assert.match(install, /402: a problem with the account there/);
+    assert.match(install, /opted_out: a STOP reply/);
+    assert.doesNotMatch(textContent(bundleView(installed, providerBundle({ version: "1.0.1" }))), /provider description/);
+    const p = JSON.parse(installed["manifest.json"]).provider;
+    p.request.url = "https://api.example.com/v2/messages";
+    const view = textContent(bundleView(installed, providerBundle({ version: "1.0.1", provider: p })));
+    assert.match(view, /Its provider description changes \(you consent to it again\): text messages/);
+    assert.match(view, /No new permission scopes, but the provider description changed/);
   });
 
   test("a contact message card shows its purpose and consent; a marketing message without valid consent, or an unknown purpose, offers no Approve", () => {

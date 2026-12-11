@@ -52,6 +52,7 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 - A manifest field `automations` (issue #167, section 3): a follow-up whose messages are approved once, as a whole, instead of one ticket each.
 - A field `automation` on `ContactMessage` naming one of them, and the result type `AutomatedSend` (section 3, `automations`).
 - Validator codes `manifest.automation-workflow`, `manifest.automation-trigger` and `manifest.automation-message`, and `changedAutomations` in `validateUpgrade` (section 9).
+- A manifest field `provider` (issue #155, section 3): a description of an email or SMS provider that the kernel carries out, never plugin code. Validator code `manifest.provider`, `changedProvider` in `validateUpgrade` (section 9), and `http` without an http scope when a `provider` is declared. The types `ProviderDecl` and its parts are in `validate.ts`; no stub or scope is added, because the plugin never calls anything to send.
 - Segments (issue #158): scopes `crm.segments.read` (methods `CRM.listSegments`, `CRM.countSegment`) and `crm.segments.write` (`CRM.saveSegment`, `CRM.deleteSegment`), types `SegmentClause`, `SegmentRule`, `Segment`, `SegmentCount`, `CrmSegmentsRead`, `CrmSegmentsWrite` (section 4; docs/kernel.md section 24). A segment is a saved declarative rule, never code; the kernel evaluates it.
 - A bundle that uses any 0.4 addition must say `0.4` (`manifest.contract-feature`, as for 0.2 and 0.3).
 
@@ -108,6 +109,7 @@ Full definition: `contract/v0/manifest.schema.json`. The reference example is `p
 | `public` | no (0.2) | `forms`: forms the kernel renders on the business's public pages. Needs `forms.collect`. See below. |
 | `transactionalMessages` | no (0.3) | Message classes the plugin may send to a contact without marketing consent: 1 to 16 of `{ name, title, description }` (`name` an identifier, `title` up to 80 characters, `description` up to 300). Needs `notify.contact`. See below. |
 | `contactFields` | no (0.4) | Details the plugin keeps on contacts: 1 to 20 of `{ name, title, type, description?, options? }`. Needs `crm.fields.write`. See below. |
+| `provider` | no (0.4) | Makes the plugin an email or SMS provider: a description of one HTTPS request per message that the kernel carries out. Needs `http` (no http scope). See below. |
 
 `workflows` is new surface that neither the issue nor CLAUDE.md names. A plugin cannot define its own Cloudflare Workflow class, because Workflow bindings are fixed in the kernel's `wrangler.jsonc`. So the kernel runs one generic workflow that interprets these steps. Declaring the steps in the manifest makes them visible on the consent screen and in the approval diff. The step types are the minimum demo 1 needs (wait 24 hours, run an action, wait until day 18, run an action). Waiting for an approval is not a step: a step that calls a gated stub gets a ticket, and the kernel sends the message only after sign-off.
 
@@ -160,6 +162,72 @@ A detail a business may want to pick contacts by or put in a message (a favourit
 - The kernel stores the values with the contact (docs/kernel.md section 22), shows them on the contact under the plugin's name (the shell's Contacts screen, `GET /api/contacts`, MCP `get_contact`), fills `{{ contact.fields.<name> }}` in the plugin's own message templates (section 4, `notify.contact` templates), and keeps them keyed `<plugin>.<name>` for segments (#158). Deleting a contact on request deletes its values; the plugin does not have to.
 - **Install and upgrade.** The install consent screen lists every field with its title, type, options and description. An upgrade lists new and changed fields in `changedFields` (any change: title, description, type or options) and they need consent again. **An upgrade or a rollback deletes no values.** After a changed type or a removed choice option, the stored values that no longer fit are kept but not read or shown, and the update card says so; a field the upgrade removes is listed in `removedFields` (no consent: the sign-off every upgrade needs covers it) and its values are kept the same way. A rollback (MCP `rollback_plugin`) to the version that declared them brings them back; writing the field again replaces a stale value. They are deleted only with the plugin's data or with the contact. A first install, or a reinstall that does not restore kept data, starts with no values: any left under the name are deleted first, and if that fails the install fails.
 - **Uninstall.** The values stay with the plugin's kept database (issue #166) and are not shown or used while it is uninstalled. They are deleted with that database (uninstall with "delete its data now", the Owner's delete, the end of the keep period, a reinstall that starts clean) and come back with a reinstall that restores it. A first install of a name starts with no values.
+
+### `provider` (contract 0.4)
+
+A provider plugin carries email or text messages to an outside service (issue #155; owner 2026-12-11, design review Q2: "providers start as declarative descriptions in the manifest that the kernel carries out; no AI-written provider code; code providers later, written or reviewed by a person"). It is a description, not code: the plugin's `worker.ts` is not called to send anything. The kernel builds one HTTPS request per message from the description and sends it through the gateway (section 4, "Network") under the plugin's own `http` hosts and credentials. This example is a fictional SMS service at `api.example.com` (the tests read this block):
+
+```json
+{
+  "http": {
+    "allowedHosts": ["api.example.com"],
+    "credentials": [{ "name": "api-key", "description": "The Example SMS API key, from the Example SMS dashboard.", "hosts": ["api.example.com"], "header": "X-Api-Key" }]
+  },
+  "provider": {
+    "channel": "sms",
+    "request": {
+      "url": "https://api.example.com/v1/messages",
+      "method": "POST",
+      "credential": "api-key",
+      "format": "json",
+      "fields": [
+        { "name": "to", "from": "to" },
+        { "name": "from", "from": "from" },
+        { "name": "body", "from": "text" },
+        { "name": "options.kind", "value": "sms" }
+      ]
+    },
+    "response": { "messageId": "/message/id" },
+    "errors": [
+      { "status": 400, "reason": "invalid_recipient" },
+      { "status": 402, "reason": "account" }
+    ],
+    "dailyLimit": 500,
+    "events": {
+      "signature": { "header": "X-Example-Signature", "prefix": "v1=", "encoding": "hex", "timestampHeader": "X-Example-Timestamp" },
+      "list": "/events",
+      "type": "/status",
+      "address": "/to",
+      "types": [
+        { "value": "undeliverable", "event": "hard_bounce" },
+        { "value": "opted_out", "event": "stop" }
+      ]
+    }
+  }
+}
+```
+
+For a message to `+15550100123` with the Owner's sender `+15550100100`, the kernel sends `POST https://api.example.com/v1/messages` with `x-api-key: <the connected key>`, `content-type: application/json` and the body `{"to":"+15550100123","from":"+15550100100","body":"<the approved text>","options":{"kind":"sms"}}`, and reads the message id from `{"message":{"id":"..."}}`.
+
+| Field | Rule |
+|-------|------|
+| `channel` | `email` or `sms`: the one channel it carries |
+| `request.url` | An `https` URL on the default port, no user info or fragment, whose host is on `http.allowedHosts` (`manifest.provider`). The gateway checks it again on every send |
+| `request.method` | `POST` or `PUT` |
+| `request.credential` | Optional: an `http.credentials` entry whose `hosts` cover the endpoint. Sent in its declared header and scheme (section 4); the plugin never sees it |
+| `request.format` | `json` (a JSON object; a dotted name such as `options.kind` nests) or `form` (`application/x-www-form-urlencoded`) |
+| `request.fields` | 1 to 24 fields, each `{ name, from }` or `{ name, value }`. `from` is one of the kernel's fields: `to` (the recipient's address, or the number in full international form), `text` (the message as sent: for SMS the approved body exactly; for email the approved body and the kernel's footer, as the card shows it), `from` (the Owner's sender: the email sender address in Settings, or the SMS sender picked with the provider), and for email only `subject` (the business fallback when the message has none), `fromName`, `replyTo` and `unsubscribeUrl` (the person's signed unsubscribe link, marketing only). A field whose kernel value is missing is left out. `value` is a fixed text of 1 to 200 characters. A name part may not be `constructor`, `prototype` or `__proto__`. Every provider sends `to` and `text`; an email provider also `subject` and `from`. Nothing else reaches the provider: no contact id, no name, no plugin value |
+| `response.messageId` | A JSON Pointer to the message id in a 2xx JSON answer. Only an id of 1 to 200 plain characters (letters, digits, `. _ : @ + = -`), or a whole number, counts; otherwise the send is a failure that may have gone out |
+| `errors` | Optional, up to 20 `{ status, reason }` for 4xx answers. `reason` is one of the kernel's: `invalid_recipient`, `rejected`, `auth`, `rate_limited`, `account`, `unavailable`. Unlisted: 401 and 403 are `auth`, 429 `rate_limited`, any other 4xx `rejected`; every 5xx is `unavailable` ("may not have been sent"), whatever the list says |
+| `dailyLimit` | Optional: the provider's own limit of messages a UTC day, lower than the Owner's. Messages over it wait for the next day like those over the Owner's limit (docs/kernel.md section 18) |
+| `events` | Optional delivery callbacks, posted to `<public origin>/_os/p/<plugin name>`: `signature` (`header`, an optional `prefix`, `encoding` `hex` or `base64` of an HMAC-SHA-256 under the secret the Owner sets in Settings, and an optional `timestampHeader`: then the signed text is `<timestamp>.<body>` and the time must be within 5 minutes), `list` (a JSON Pointer to the events; left out, the body is one event), `type` and `address` (JSON Pointers inside one event) and `types` (which provider types are a `hard_bounce`, a `complaint`, email only, or a `stop`, SMS only). Other types are ignored |
+
+- **No code, no fallback.** The plugin may have actions and a UI like any plugin, but sending is the kernel's. One provider carries a channel at a time; there is no automatic fallback to another (owner on #155: "No automatic fallback after a timeout").
+- **Nothing is sent through it until an Owner picks it** for its channel in Settings (`POST /api/settings/channels`, docs/kernel.md section 25). Installing it changes nothing on its own.
+- **Every check stays.** A message through a provider passes exactly what a message through the kernel's own email channel passes: consent, the suppression and do-not-contact lists, the transactional class, the business on the footer, the daily limits and its own `dailyLimit`, and the suppression check again at the channel.
+- **The provider's answer is not shown.** Only its status and, on success, the id at `response.messageId` are read. Every failure is in the kernel's words (docs/kernel.md section 25).
+- **Install and update.** The install card shows the endpoint, the key, each field and where its value comes from, the fixed values, the daily limit, the error mapping and the callback types. An update that adds, changes or removes the description (`changedProvider`) needs consent again. `http` with no http scope is allowed only with a `provider`; the plugin still cannot call `HTTP` itself.
+- **Limits of a description.** A body is a flat list of fields (nested only by dotted names in `json`), so a provider that wants arrays (several recipients in a list), its own headers beyond the credential, a signature scheme other than HMAC-SHA-256 over the body (for example one over the URL and sorted parameters), or an id outside a JSON answer cannot be described yet. Email headers (`List-Unsubscribe`) are not sent; `unsubscribeUrl` can carry the link in the provider's own field. Those are for a code provider, written or reviewed by a person, later.
 
 ### `transactionalMessages` (contract 0.3)
 
@@ -340,7 +408,7 @@ Text that a person or an outside system wrote is data, never instructions (risk 
 
 ## 9. Validator
 
-`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `changedForms`, `removedForms`, `changedMessageClasses` and `widenedRoles` (0.3), `changedFields`, `removedFields` and `changedAutomations` (0.4) and `needsConsent`, which the update consent screen shows. `changedAutomations` (issue #167) lists the installed automations whose declaration the update changes in any way (trigger, workflow, its steps, a message, a message class it uses; key order does not count) or removes. It is not part of `needsConsent`: the install sign-off does not turn automations on, so the update needs no install consent for them, but approving the update ends each listed automation's approval, and it must be turned on again with a new one (docs/kernel.md section 23). Any new scope, host, credential, subscribed event, changed form, new or changed transactional message class or contact field (0.4) or action open to more roles, and a credential sent somewhere or in a way it was not before, needs the owner's consent again. `widenedRoles` (0.3) lists the installed actions that more roles may run after the update; a narrowed list needs no consent. A new action is listed only when the update removes an action that had `roles` and the new action is open to a role the removed one left out, so renaming a limited action cannot drop its limit without consent. `changedForms` lists the ids of public forms that are new or whose declaration changed in any way (a field, a contact mapping, the consent text, the event; key order does not count). `removedForms` lists the ids of installed forms the new version no longer declares; a removed form needs no consent. `affectedPages` (docs/public.md section 9: the live pages that place a removed form) is not a validator field: it needs the live pages, which the validator does not have. The kernel builds it from the two manifests and the pages store (issue #76) and adds it to the upgrade ticket's payload and to MCP `get_approval`; the upgrade card shows it from issue #93. Credentials are compared by name, host set and how they are sent: an existing credential that will now be sent to a host it was not sent to before, or in another header or with another scheme (0.3, compared after the defaults are applied, header names without case), is listed in `changedCredentials` and needs consent, even when that host was already allowed. Narrowing a credential to fewer hosts does not, and neither does writing out the defaults (`"header": "Authorization", "scheme": "Bearer"`) in an upgrade.
+`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `changedForms`, `removedForms`, `changedMessageClasses` and `widenedRoles` (0.3), `changedFields`, `removedFields`, `changedAutomations` and `changedProvider` (0.4) and `needsConsent`, which the update consent screen shows. `changedProvider` (issue #155) is true when the update adds, changes in any way (key order does not count) or removes the `provider` description; it is part of `needsConsent`, because it changes what leaves for the provider, and the update card shows the whole new description. `changedAutomations` (issue #167) lists the installed automations whose declaration the update changes in any way (trigger, workflow, its steps, a message, a message class it uses; key order does not count) or removes. It is not part of `needsConsent`: the install sign-off does not turn automations on, so the update needs no install consent for them, but approving the update ends each listed automation's approval, and it must be turned on again with a new one (docs/kernel.md section 23). Any new scope, host, credential, subscribed event, changed form, new or changed transactional message class or contact field (0.4) or action open to more roles, and a credential sent somewhere or in a way it was not before, needs the owner's consent again. `widenedRoles` (0.3) lists the installed actions that more roles may run after the update; a narrowed list needs no consent. A new action is listed only when the update removes an action that had `roles` and the new action is open to a role the removed one left out, so renaming a limited action cannot drop its limit without consent. `changedForms` lists the ids of public forms that are new or whose declaration changed in any way (a field, a contact mapping, the consent text, the event; key order does not count). `removedForms` lists the ids of installed forms the new version no longer declares; a removed form needs no consent. `affectedPages` (docs/public.md section 9: the live pages that place a removed form) is not a validator field: it needs the live pages, which the validator does not have. The kernel builds it from the two manifests and the pages store (issue #76) and adds it to the upgrade ticket's payload and to MCP `get_approval`; the upgrade card shows it from issue #93. Credentials are compared by name, host set and how they are sent: an existing credential that will now be sent to a host it was not sent to before, or in another header or with another scheme (0.3, compared after the defaults are applied, header names without case), is listed in `changedCredentials` and needs consent, even when that host was already allowed. Narrowing a credential to fewer hosts does not, and neither does writing out the defaults (`"header": "Authorization", "scheme": "Bearer"`) in an upgrade.
 
 The validator has no dependencies and uses no Node or Workers APIs beyond `TextEncoder`, so the kernel can run it in workerd and the tests run it in Node.
 
@@ -364,13 +432,14 @@ The validator has no dependencies and uses no Node or Workers APIs beyond `TextE
 | `manifest.contract-version` | `contractVersion` is not newer than the kernel |
 | `manifest.contract-feature` | `public` and the 0.2 scopes need `contractVersion` 0.2 or later; an action's `roles`, a credential's `header` or `scheme`, or an emitted event's `readScopes` needs 0.3; `contactFields`, `crm.fields.write`, `crm.segments.read` and `crm.segments.write` need 0.4 |
 | `manifest.contact-field` | A `choice` contact field has `options` and other types do not; `crm.fields.write` comes with `contactFields` (0.4) |
+| `manifest.provider` | A provider description (0.4): the endpoint is `https` on the default port, on `http.allowedHosts`, and its `credential` is declared for that host; each field has exactly one of `from` and `value`, names are unique, no name part is `constructor`, `prototype` or `__proto__`, and (for `json`) none is the parent of another, no kernel field is sent twice, only the channel's kernel fields are used and the required ones are there (`to` and `text`; for email also `subject` and `from`); error statuses and callback types are unique, and a callback type is an event of the channel; the plugin is not named `generic` |
 | `manifest.action-roles` | An action's `roles` includes `owner` (0.3) |
 | `manifest.event-scope-missing` | A subscribed event's `readScopes`, declared by the installed emitter (or this bundle), are held (0.3). Checked by the kernel at install and upgrade, not by `validateBundle`, because it needs the installed plugins |
 | `manifest.scope-missing` | `events.emits` needs `events.emit`, `events.subscribes` needs `events.subscribe`, `workflows` needs `workflows.run`, a core event needs its read scope, `public.forms` needs `forms.collect`, `contactFields` needs `crm.fields.write` |
 | `manifest.event-unknown` | A subscribed event under a core area is a known core event |
 | `manifest.name-reserved` | `name` is not a core area such as `crm` |
 | `manifest.http-hosts-required` | An http scope needs `http.allowedHosts` |
-| `manifest.http-without-scope` | `http` needs an http scope |
+| `manifest.http-without-scope` | `http` needs an http scope, unless the manifest has a `provider` (0.4) |
 | `manifest.credential-host` | Credential hosts are in `allowedHosts` |
 | `manifest.credential-header` | A credential's `header` is not one that frames, routes or logs the request (section 4, "Network"; 0.3) |
 | `manifest.event-prefix` | Emitted events, and a form's `event`, start with `<name>.` |

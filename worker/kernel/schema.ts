@@ -677,6 +677,21 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #155 (providers.ts): the provider plugin an Owner picked per
+    // channel, and the SMS sender it sends as. No row: the kernel's default
+    // (Cloudflare Email Service for email when bound, nothing for SMS).
+    name: "0026_channel_providers",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS channel_providers (
+        channel TEXT PRIMARY KEY CHECK (channel IN ('email', 'sms')),
+        plugin TEXT NOT NULL,
+        sender TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
     // Issue #194 (automations.ts, docs/kernel.md section 23): an event can be
     // delivered twice, and each delivery starts its own run. `event_id` is the
     // triggering event of the run ('' for a run not started by an event, or

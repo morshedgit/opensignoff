@@ -735,7 +735,7 @@ export function confirmationMessage(o: { contactId: string; confirmText: string 
 
 async function sendConfirmation(env: KernelEnv, o: { consentId: string; contactId: string; to: string; plugin: string; origin: string; snapshot: FormSnapshot; now: number }): Promise<void> {
   try {
-    const ch = outboundChannel(env, "email");
+    const ch = await outboundChannel(env, "email");
     if (!ch) {
       console.log("form endpoint: no email channel is connected, so the double opt-in confirmation was not sent; the consent stays pending");
       return;

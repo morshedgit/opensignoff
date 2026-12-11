@@ -145,11 +145,11 @@ test("a subject with a line break is refused before the binding", async () => {
 
 test("outboundChannel: the binding is the switch; without it email has no channel, as before", async () => {
   const env = await setup();
-  assert.equal(outboundChannel(env, "email"), null, "no EMAIL binding: no email channel");
+  assert.equal(await outboundChannel(env, "email"), null, "no EMAIL binding: no email channel");
   assert.equal(noChannelReason("email"), "No email channel is connected yet, so nothing was sent.");
   const withBinding = { ...env, EMAIL: fakeBinding() };
-  assert.equal(outboundChannel(withBinding, "email")?.name, EMAIL_CHANNEL_NAME);
-  assert.equal(outboundChannel(withBinding, "sms"), null, "the binding is email only");
+  assert.equal((await outboundChannel(withBinding, "email"))?.name, EMAIL_CHANNEL_NAME);
+  assert.equal(await outboundChannel(withBinding, "sms"), null, "the binding is email only");
 });
 
 test("sender settings: a plain address is required; name and reply-to are optional and checked", async () => {
@@ -180,7 +180,7 @@ test("a marketing email carries the signed unsubscribe link and the one-click Li
 test("outboundChannel wraps the email channel in the suppression list: nothing reaches the binding for a suppressed address", async () => {
   const env = Object.assign(await setup(), { VAULT_KEY: TEST_SECRETS.VAULT_KEY });
   const b = fakeBinding();
-  const ch = outboundChannel({ ...env, EMAIL: b }, "email")!;
+  const ch = (await outboundChannel({ ...env, EMAIL: b }, "email"))!;
   await addSuppression(env, { channel: "email", address: "Gone@Example.com", reason: "hard_bounce", source: "generic" });
   await addSuppression(env, { channel: "email", address: "spam@example.com", reason: "complaint", source: "generic" });
   const r = await ch.send("gone@example.com", MESSAGE, TRANSACTIONAL);

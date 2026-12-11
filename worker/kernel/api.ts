@@ -38,6 +38,8 @@ import {
   type User,
 } from "./identity.ts";
 import { installedPlugins, keptPluginData } from "./registry.ts";
+import { deletePluginEventsSecret, pluginEventsStatus, setPluginEventsSecret } from "./provider-events.ts";
+import { channelSettings, ChannelSettingsError, setChannelChoice } from "./providers.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, ranOwnSend, recordedOwnConsent, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
@@ -794,22 +796,59 @@ const providerEndpoint = (env: Parameters<typeof publicOrigin>[0], p: string) =>
   const o = publicOrigin(env);
   return o ? `${o}${PROVIDER_PATH}${p}` : null;
 };
+// Issue #155: installed provider plugins that describe delivery callbacks.
+const callbackPlugins = async (env: Parameters<typeof installedPlugins>[0]) => (await installedPlugins(env)).filter((p) => p.manifest.provider?.events).map((p) => p.name);
+const UNKNOWN_PROVIDER = "No such provider: generic, or an installed provider plugin that describes delivery callbacks.";
+
 route("GET", "/settings/provider-events", OWNER, async (c) =>
-  c.json({ providers: (await providerStatus(c.env)).map((p) => ({ ...p, endpoint: providerEndpoint(c.env, p.provider) })) }),
+  c.json({ providers: [...(await providerStatus(c.env)), ...(await pluginEventsStatus(c.env, await callbackPlugins(c.env)))].map((p) => ({ ...p, endpoint: providerEndpoint(c.env, p.provider) })) }),
 );
 
 // Creates or replaces the secret. It is in this answer only; the vault
-// keeps it encrypted and no route shows it again.
+// keeps it encrypted and no route shows it again. For a provider plugin
+// (issue #155) the Owner may paste the secret the provider made instead
+// (`{ secret }`); the answer then does not repeat it.
 route("POST", "/settings/provider-events/:name/secret", OWNER, async (c) => {
   const p = c.req.param("name")!;
-  if (!isProvider(p)) return apiError(404, "provider.unknown", "No such provider. The only one is generic.");
-  return c.json({ provider: p, secret: await rotateProviderSecret(c.env, p, c.get("user").id), endpoint: providerEndpoint(c.env, p) });
+  if (isProvider(p)) return c.json({ provider: p, secret: await rotateProviderSecret(c.env, p, c.get("user").id), endpoint: providerEndpoint(c.env, p) });
+  if (!(await callbackPlugins(c.env)).includes(p)) return apiError(404, "provider.unknown", UNKNOWN_PROVIDER);
+  const body = (c.get("body") ?? {}) as Record<string, unknown>;
+  for (const k of Object.keys(body)) if (k !== "secret") return apiError(400, "input.invalid", `unknown field ${k}`);
+  try {
+    const made = await setPluginEventsSecret(c.env, p, body.secret, c.get("user").id);
+    return c.json({ provider: p, ...(made !== null ? { secret: made } : {}), endpoint: providerEndpoint(c.env, p) });
+  } catch (err) {
+    if (err instanceof VaultInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
 });
 
 route("DELETE", "/settings/provider-events/:name/secret", OWNER, async (c) => {
   const p = c.req.param("name")!;
-  if (!isProvider(p)) return apiError(404, "provider.unknown", "No such provider. The only one is generic.");
-  return c.json({ ok: await deleteProviderSecret(c.env, p) });
+  if (isProvider(p)) return c.json({ ok: await deleteProviderSecret(c.env, p) });
+  if (!(await callbackPlugins(c.env)).includes(p)) return apiError(404, "provider.unknown", UNKNOWN_PROVIDER);
+  return c.json({ ok: await deletePluginEventsSecret(c.env, p) });
+});
+
+// Issue #155: which provider carries each channel. Anyone may read it; an
+// Owner picks (`{ channel, plugin, sender? }`, plugin null for the kernel's
+// default). Only an installed provider plugin for that channel can be picked.
+// A provider's host and what it sends come from manifest.json, which only
+// an Owner reads (issue #61), so other roles get the names only.
+route("GET", "/settings/channels", ANY_ROLE, async (c) => {
+  const channels = await channelSettings(c.env, await installedPlugins(c.env));
+  if (c.get("user").role === "owner") return c.json({ channels });
+  return c.json({ channels: channels.map((ch) => ({ ...ch, providers: ch.providers.map((p) => ({ plugin: p.plugin, displayName: p.displayName })) })) });
+});
+
+route("POST", "/settings/channels", OWNER, async (c) => {
+  try {
+    await setChannelChoice(c.env, (c.get("body") ?? {}) as Record<string, unknown>, { userId: c.get("user").id });
+    return c.json({ channels: await channelSettings(c.env, await installedPlugins(c.env)) });
+  } catch (err) {
+    if (err instanceof ChannelSettingsError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
 });
 
 // The sign-in preview of a page waiting for sign-off: the stored document,

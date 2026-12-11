@@ -179,30 +179,50 @@ async function businessIdentity(env: Pick<KernelEnv, "DB">): Promise<{ name: str
   return db.prepare("SELECT name, address FROM business_identity WHERE id = 1").first<{ name: string; address: string }>();
 }
 
-// `binding` is env.EMAIL; outboundChannel() (notify.ts) calls this only when
-// it is there.
+// An email as the kernel sends it, whatever carries it: the Owner's sender,
+// the subject (the business fallback when the message has none), the
+// approved body with the kernel's footer, and for marketing the personal
+// unsubscribe link and its headers. The Cloudflare channel below and a
+// provider plugin's description (issue #155, providers.ts) both send exactly
+// this, so the footer the card shows (issue #190) is the one that goes out.
+export type PreparedEmail = {
+  sender: EmailSender;
+  subject: string;
+  text: string;
+  unsubscribe: UnsubscribeLink | null;
+};
+
+export async function prepareEmail(env: KernelEnv, message: ContactMessage, ref: OutboundRef): Promise<{ ok: true; email: PreparedEmail } | { ok: false; error: string; reason: string }> {
+  const sender = await getEmailSender(env);
+  if (!sender) return { ok: false, error: "no sender address is set; nothing was sent", reason: NO_SENDER_REASON };
+  const business = await businessIdentity(env);
+  if (!business) return { ok: false, error: "the business name and address are not set; nothing was sent", reason: NO_BUSINESS_REASON };
+  // Email needs a subject; a contact message may have none.
+  const subject = message.subject ?? fallbackSubject(business);
+  if (/[\r\n]/.test(subject)) return { ok: false, error: "the subject has a line break; nothing was sent", reason: SUBJECT_LINE_BREAK };
+  // The purpose the caller resolved (notify.ts messagePurpose; a double
+  // opt-in confirmation is not marketing).
+  const marketing = ref.purpose === "marketing";
+  const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message.contactId, channel: "email" }) : null;
+  const footer = emailFooter(business, marketing, unsubscribe?.url ?? null);
+  // Plain text only: the body is the approved text, never HTML.
+  return { ok: true, email: { sender, subject, text: `${message.body}\n\n${footer}\n`, unsubscribe } };
+}
+
+// `binding` is env.EMAIL; outboundChannel() (outbound.ts) calls this only
+// when it is there.
 export function cloudflareEmailChannel(env: KernelEnv, binding: EmailBinding): OutboundChannel {
   return {
     name: EMAIL_CHANNEL_NAME,
     async send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendOutcome> {
-      const sender = await getEmailSender(env);
-      if (!sender) return { ok: false, error: "no sender address is set; nothing was sent", reason: NO_SENDER_REASON };
-      const business = await businessIdentity(env);
-      if (!business) return { ok: false, error: "the business name and address are not set; nothing was sent", reason: NO_BUSINESS_REASON };
-      // Email needs a subject; a contact message may have none.
-      const subject = message.subject ?? fallbackSubject(business);
-      if (/[\r\n]/.test(subject)) return { ok: false, error: "the subject has a line break; nothing was sent", reason: SUBJECT_LINE_BREAK };
-      // The purpose the caller resolved (notify.ts messagePurpose; a double
-      // opt-in confirmation is not marketing).
-      const marketing = ref.purpose === "marketing";
-      const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message.contactId, channel: "email" }) : null;
-      const footer = emailFooter(business, marketing, unsubscribe?.url ?? null);
-      // Plain text only: the body is the approved text, never HTML.
+      const prepared = await prepareEmail(env, message, ref);
+      if (!prepared.ok) return prepared;
+      const { sender, subject, text, unsubscribe } = prepared.email;
       const builder: EmailMessageBuilder = {
         from: sender.fromName ? { email: sender.fromAddress, name: sender.fromName } : sender.fromAddress,
         to,
         subject,
-        text: `${message.body}\n\n${footer}\n`,
+        text,
         ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
         ...(unsubscribe ? { headers: unsubscribe.headers } : {}),
       };
