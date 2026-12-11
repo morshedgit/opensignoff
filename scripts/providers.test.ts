@@ -100,9 +100,11 @@ describe("a provider plugin for text messages", () => {
   });
 
   test("Settings list it; only an Owner picks it, for its own channel, with a valid sender", async () => {
-    const sms = (await channels(marketer)).find((c) => c.channel === "sms");
+    const sms = (await channels()).find((c) => c.channel === "sms");
     assert.equal(sms.choice, null);
     assert.deepEqual(sms.providers.map((p: any) => [p.plugin, p.host]), [[PROVIDER, "api.example.com"]]);
+    const seenByMarketer = (await channels(marketer)).find((c) => c.channel === "sms");
+    assert.deepEqual(seenByMarketer.providers, [{ plugin: PROVIDER, displayName: `Test ${PROVIDER}` }], "hosts are an Owner's business (issue #61)");
     assert.equal((await A.post("/settings/channels", { channel: "sms", plugin: PROVIDER }, marketer)).status, 403);
     assert.equal((await A.post("/settings/channels", { channel: "email", plugin: PROVIDER }, owner)).status, 400, "an SMS provider cannot carry email");
     assert.equal((await A.post("/settings/channels", { channel: "sms", plugin: SENDER }, owner)).status, 400, "not a provider");

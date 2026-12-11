@@ -745,7 +745,13 @@ route("DELETE", "/settings/provider-events/:name/secret", OWNER, async (c) => {
 // Issue #155: which provider carries each channel. Anyone may read it; an
 // Owner picks (`{ channel, plugin, sender? }`, plugin null for the kernel's
 // default). Only an installed provider plugin for that channel can be picked.
-route("GET", "/settings/channels", ANY_ROLE, async (c) => c.json({ channels: await channelSettings(c.env, await installedPlugins(c.env)) }));
+// A provider's host and what it sends come from manifest.json, which only
+// an Owner reads (issue #61), so other roles get the names only.
+route("GET", "/settings/channels", ANY_ROLE, async (c) => {
+  const channels = await channelSettings(c.env, await installedPlugins(c.env));
+  if (c.get("user").role === "owner") return c.json({ channels });
+  return c.json({ channels: channels.map((ch) => ({ ...ch, providers: ch.providers.map((p) => ({ plugin: p.plugin, displayName: p.displayName })) })) });
+});
 
 route("POST", "/settings/channels", OWNER, async (c) => {
   try {
