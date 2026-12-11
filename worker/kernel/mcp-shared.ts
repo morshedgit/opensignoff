@@ -38,7 +38,7 @@ export type McpTool = {
   name: string;
   description: string;
   access: readonly Role[];
-  effect: "read" | "preview" | "ticket" | "unpublish" | "plugin_action";
+  effect: "read" | "preview" | "ticket" | "unpublish" | "plugin_action" | "write";
   inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties: false };
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 };

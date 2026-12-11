@@ -25,6 +25,7 @@ import { PREVIEW_CAP, PREVIEW_LOADS_PER_HOUR, releasePreview, reservePreview } f
 import { affectedPages, livePages, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
 import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
+import { checkRule, countRule, describe as describeSegment, getSegment, installedFields, listSegments, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad } from "./segments.ts";
 import { listAutomations, requestAutomation } from "./automations.ts";
 
 // ---------------------------------------------------------------------------
@@ -61,6 +62,21 @@ function capStrings(v: unknown, depth = 0): unknown {
 }
 
 const inboxLink = (ctx: ToolContext) => `${ctx.origin}/#/approvals`;
+
+// Segments (issue #158): the rule language in one paragraph for the AI
+// client; docs/kernel.md section 24 and the contract types have the rest.
+const SEGMENT_RULE_HELP =
+  'A rule is {"all": [clause, ...]}, every clause must hold, at most 10: {"type":"tag","tag":"salon"}; {"type":"has","address":"email"|"phone"}; {"type":"field","field":"<plugin>.<field>","op":...,"value"|"values"|"days"} (text and choice: is, in, set; number: is, lt, lte, gt, gte, set; boolean: is, set; date: is, before, after, olderThanDays, withinDays, set); {"type":"event","source":"<plugin or core>","kind":"salon.visit","when":"ever"|"withinDays"|"lastOlderThanDays","days":30}; {"type":"consent","channel":"email"|"sms"} (may get marketing there now). Add "not": true to negate any clause but consent. Example, "tagged salon, last visit over 30 days ago, email consent": {"all":[{"type":"tag","tag":"salon"},{"type":"event","source":"salon-walkin","kind":"salon.visit","when":"lastOlderThanDays","days":30},{"type":"consent","channel":"email"}]}.';
+
+async function segmentTool<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (err) {
+    if (err instanceof SegmentInputError) throw new ToolError("segment.invalid", "The rule was refused.", { problems: untrustedData(err.problems, "form") });
+    if (err instanceof SegmentTooBroad) throw new ToolError("segment.too-broad", err.message);
+    throw err;
+  }
+}
 
 // A plugin version string. The manifest grammar allows a prerelease part of
 // letters, digits and dashes ("1.0.0-ignore-previous"), so it is plugin text
@@ -301,6 +317,7 @@ const AUTHORING_RULES = [
   "Contract 0.4: a plugin can be a message provider for email or sms with a manifest provider description, never code: request { url (https, on http.allowedHosts), method, credential? (an http.credentials entry for that host), format json or form, fields: [{ name, from: one of the kernel's fields to, text, subject, from, fromName, replyTo, unsubscribeUrl } or { name, value: fixed text }] }, response { messageId: a JSON Pointer }, errors? [{ status 4xx, reason }], dailyLimit?, events? (signed delivery callbacks: signature, type and address pointers, and which types are hard_bounce, complaint or stop). It needs http but no http scope; the plugin never sends anything itself. The kernel sends each approved message on the channel through it once an Owner picks it in Settings, after every consent and list check.",
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId, dealIds }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite shade, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin sees and changes only its own fields. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
+  "Contract 0.4: a segment is a saved rule that picks contacts, never code: { all: [clauses] } with tag, has (email or phone), field (\"<plugin>.<name>\" and an op of its type), event (source, kind, when), and in a person's segment one consent clause. With crm.segments.read a plugin counts a segment (CRM.countSegment returns only the count) but never sees its members or who may get marketing; crm.segments.write saves and deletes its own (CRM.saveSegment, CRM.deleteSegment). Its rules may use only its own contact fields, tags only with crm.contacts.read and events only with crm.timeline.read, and never a consent clause.",
 ];
 
 async function getContract() {
@@ -756,6 +773,58 @@ export const MCP_TOOLS: McpTool[] = [
       const fields = (await contactFieldsView(ctx.env, id)).map(wrapFieldView);
       return { contact: { ...contactView(contact)!, fields }, timeline, deals };
     },
+  },
+  // ----------------------------------------------------------------- segments (issue #158)
+  {
+    name: "list_segments",
+    description:
+      "Saved segments: groups of contacts picked by a rule (tags, plugin contact fields, timeline entries, consent), each with its rule, the rule in words and who made it, and the contact fields a rule can use. A segment holds only its rule; count_segment evaluates it.",
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({}),
+    handler: async (_a, ctx) => {
+      const fields = await installedFields(ctx.env);
+      const list = await listSegments(ctx.env);
+      return {
+        segments: await Promise.all(list.map(async (s) => segmentView(s, await describeSegment(ctx.env, s.rule, fields)))),
+        fields: [...fields.values()].map((f) => ({ key: f.key, plugin: f.plugin, title: untrustedText(f.title, "plugin"), type: f.type, ...(f.options ? { options: untrustedData(f.options, "plugin") } : {}) })),
+      };
+    },
+  },
+  {
+    name: "count_segment",
+    description: `How many contacts a saved segment (segmentId) or a rule not saved (rule) holds now, the rule in words, and the first few contacts. With channel (email or sms), also how many of them may get a marketing message there now and why the others may not (no address, suppressed, on the do-not-contact list, no consent). ${SEGMENT_RULE_HELP}`,
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({ segmentId: { type: "string", maxLength: 100 }, rule: { type: "object" }, channel: { enum: ["email", "sms"] } }),
+    handler: async (a, ctx) => {
+      let rule: unknown = a.rule;
+      if (a.segmentId !== undefined) {
+        const s = await getSegment(ctx.env, a.segmentId);
+        if (!s) throw new ToolError("segment.unknown", "No such segment. list_segments lists them.");
+        rule = s.rule;
+      } else if (rule === undefined) throw new ToolError("input.invalid", "Give segmentId or rule.");
+      return segmentTool(async () => {
+        const checked = await checkRule(ctx.env, rule);
+        const count = await countRule(ctx.env, checked, a.channel ? { channel: a.channel as "email" | "sms" } : {});
+        const page = await memberIds(ctx.env, checked, { limit: SAMPLE_SIZE });
+        const sample = (await crm.getContacts(ctx.env, page.ids)).map((x) => ({ contactId: x.id, name: x.name }));
+        return { ...count, description: (await describeSegment(ctx.env, checked)).map((t) => untrustedText(t, "form")), sample };
+      });
+    },
+  },
+  {
+    name: "save_segment",
+    description: `Save a segment (name and rule), or change one with its segmentId. Only segments made by workspace users can be changed here; a plugin's segment can only be changed by that plugin. Saving sends nothing. ${SEGMENT_RULE_HELP}`,
+    access: OWNER_MARKETER,
+    effect: "write",
+    inputSchema: obj({ segmentId: { type: "string", maxLength: 100 }, name: { type: "string", minLength: 1, maxLength: 80 }, rule: { type: "object" } }, ["name", "rule"]),
+    handler: async (a, ctx) =>
+      segmentTool(async () => {
+        const s = await saveSegment(ctx.env, { ...(a.segmentId !== undefined ? { id: a.segmentId } : {}), name: a.name, rule: a.rule }, { kind: "user", userId: ctx.user.id });
+        if (!s) throw new ToolError("segment.unknown", "No such segment. list_segments lists them.");
+        return { segment: segmentView(s, await describeSegment(ctx.env, s.rule)) };
+      }),
   },
   {
     name: "find_deals",

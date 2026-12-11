@@ -46,6 +46,7 @@ import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, 
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
+import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings } from "./consent.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
@@ -387,6 +388,93 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   const [history, deals] = await Promise.all([crm.getHistory(c.env, id, { limit: 100 }), crm.findDeals(c.env, { contactId: id, limit: 100 })]);
   const fields = (await contactFieldsView(c.env, id)).map(wrapFieldView);
   return c.json({ contact: { ...contact, fields }, history, deals });
+});
+
+// ---------------------------------------------------------------------------
+// Segments (issue #158, contract 0.4, docs/kernel.md section 24): saved
+// filters over contacts. Anyone signed in may list, count and page through
+// them (contacts are open to every role here); an Owner or a Marketer saves
+// and deletes them. Names and rules are text people and plugins wrote, so
+// they go out wrapped.
+// ---------------------------------------------------------------------------
+
+const SEGMENT_EDITORS: readonly Role[] = ["owner", "marketer"];
+
+function segmentError(err: unknown): Response {
+  if (err instanceof SegmentInputError) return apiError(400, "segment.invalid", err.problems.join(" "), err.problems.map((message) => ({ path: "rule", message })));
+  if (err instanceof SegmentTooBroad) return apiError(422, "segment.too-broad", err.message);
+  throw err;
+}
+
+const fieldView = (f: FieldInfo) => ({
+  key: f.key,
+  plugin: f.plugin,
+  displayName: { kind: "untrusted_text" as const, text: f.displayName, source: "plugin" as const },
+  title: { kind: "untrusted_text" as const, text: f.title, source: "plugin" as const },
+  type: f.type,
+  ...(f.options ? { options: f.options.map((o) => ({ kind: "untrusted_text" as const, text: o, source: "plugin" as const })) } : {}),
+});
+
+route("GET", "/segments", ANY_ROLE, async (c) => {
+  const fields = await installedFields(c.env);
+  const list = await listSegments(c.env);
+  const views = await Promise.all(list.map(async (s) => segmentView(s, await describeSegment(c.env, s.rule, fields))));
+  return c.json({ segments: views, fields: [...fields.values()].map(fieldView) });
+});
+
+route("POST", "/segments", SEGMENT_EDITORS, async (c) => {
+  const body = c.get("body");
+  try {
+    const s = await saveSegment(c.env, body, { kind: "user", userId: c.get("user").id });
+    if (!s) return apiError(404, "segment.unknown", "No such segment.");
+    return c.json({ segment: segmentView(s, await describeSegment(c.env, s.rule)) }, body.id === undefined ? 201 : 200);
+  } catch (err) {
+    return segmentError(err);
+  }
+});
+
+route("POST", "/segments/:id/delete", SEGMENT_EDITORS, async (c) =>
+  (await deleteSegment(c.env, c.req.param("id")!, { kind: "user" })) ? c.json({ ok: true }) : apiError(404, "segment.unknown", "No such segment."),
+);
+
+// Counts a saved segment ({ segmentId }) or a rule not saved yet ({ rule },
+// the builder's preview). With `channel`, also how many may get a marketing
+// message there now and why the others may not. `sample`: the first few
+// contacts in it.
+route("POST", "/segments/count", ANY_ROLE, async (c) => {
+  const body = c.get("body");
+  const channel = body.channel;
+  if (channel !== undefined && channel !== "email" && channel !== "sms") return apiError(400, "input.invalid", "channel must be email or sms.");
+  let rule: unknown = body.rule;
+  if (body.segmentId !== undefined) {
+    const s = await getSegment(c.env, body.segmentId);
+    if (!s) return apiError(404, "segment.unknown", "No such segment.");
+    rule = s.rule;
+  }
+  try {
+    const checked = await checkRule(c.env, rule);
+    const count = await countRule(c.env, checked, channel ? { channel } : {});
+    const page = await memberIds(c.env, checked, { limit: SAMPLE_SIZE });
+    const sample = (await crm.getContacts(c.env, page.ids)).map((x) => ({ id: x.id, name: x.name }));
+    return c.json({ ...count, description: await describeSegment(c.env, checked), sample });
+  } catch (err) {
+    return segmentError(err);
+  }
+});
+
+route("GET", "/segments/:id/members", ANY_ROLE, async (c) => {
+  const s = await getSegment(c.env, c.req.param("id")!);
+  if (!s) return apiError(404, "segment.unknown", "No such segment.");
+  const limitText = c.req.query("limit");
+  const limit = limitText === undefined ? 50 : Number(limitText);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) return apiError(400, "input.invalid", `limit must be a whole number from 1 to ${MAX_PAGE}.`);
+  const after = c.req.query("after");
+  try {
+    const page = await memberIds(c.env, s.rule, { limit, ...(after ? { after } : {}) });
+    return c.json({ contacts: await crm.getContacts(c.env, page.ids), next: page.next });
+  } catch (err) {
+    return segmentError(err);
+  }
 });
 
 // ---------------------------------------------------------------------------

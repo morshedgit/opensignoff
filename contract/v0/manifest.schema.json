@@ -48,6 +48,8 @@
           "crm.timeline.write",
           "crm.consent.write",
           "crm.fields.write",
+          "crm.segments.read",
+          "crm.segments.write",
           "crm.deals.read",
           "crm.deals.write",
           "events.emit",

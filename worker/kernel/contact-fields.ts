@@ -179,33 +179,6 @@ export async function templateFields(env: KernelEnv, manifest: Manifest, contact
   return Object.fromEntries(declaredFields(manifest).map((d) => [d.name, d.name in own ? fieldText(own[d.name]) : null]));
 }
 
-// For segments (#158): the ids of contacts whose field `key`
-// ("<plugin>.<field>") equals `value`, through the index on (plugin, field,
-// value). Only a field an installed plugin declares with a fitting value
-// matches. Newest change first, at most `limit`.
-export async function contactIdsWhereField(env: KernelEnv, key: string, value: ContactFieldValue, limit = 100): Promise<string[]> {
-  const dot = key.indexOf(".");
-  const plugin = key.slice(0, dot);
-  const field = key.slice(dot + 1);
-  const decl = dot > 0 ? declaredFields((await installedPlugins(env)).find((p) => p.name === plugin)?.manifest).find((d) => d.name === field) : undefined;
-  if (!decl || contactFieldProblem(decl, value) !== null) return [];
-  const db = await database(env);
-  const c = columns(decl, value);
-  const rows = (
-    await db
-      .prepare(`SELECT contact_id FROM contact_field_values WHERE plugin = ? AND field = ? AND type = ? AND ${c.num === null ? "text_value = ?" : "num_value = ?"} ORDER BY updated_at DESC LIMIT ?`)
-      .bind(plugin, field, decl.type, c.num ?? c.text, limit)
-      .all<{ contact_id: string }>()
-  ).results;
-  return rows.map((r) => r.contact_id);
-}
-
-// For segments (#158): the ids of contacts with `tag`, through contact_tags.
-export async function contactIdsWithTag(env: KernelEnv, tag: string, limit = 100): Promise<string[]> {
-  const db = await database(env);
-  return (await db.prepare("SELECT contact_id FROM contact_tags WHERE tag = ? ORDER BY contact_id LIMIT ?").bind(tag, limit).all<{ contact_id: string }>()).results.map((r) => r.contact_id);
-}
-
 // Before a first install, or a reinstall that does not restore kept data:
 // nothing of an earlier plugin under this name may stay. Throws when the
 // delete fails, and the supervisor then refuses the install.

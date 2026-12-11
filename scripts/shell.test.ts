@@ -21,6 +21,7 @@ import { diffLines, hunks } from "../src/shell/diff.ts";
 import { toDom } from "../src/shell/dom.ts";
 import { formInput, PluginView } from "../src/shell/plugin-view.ts";
 import { parseHash, Shell } from "../src/shell/routes.ts";
+import { HomeView } from "../src/shell/home-view.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
 import { findAll, h, previewFrame, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
@@ -1429,6 +1430,56 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     }
   });
 
+  // Issue #158.
+  test("the segments screen builds a rule clause by clause, counts it, saves it and counts it again; Staff only reads", async () => {
+    const { kernel, shell } = await pageSetup();
+    let view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(byId(view, "segments-empty")), /No segments yet/);
+    const add = async (v: Record<string, string | boolean>) => {
+      await byId(view, "form-segment-clause").on.submit!({ type: "tag", op: "is", when: "ever", channel: "email", ...v });
+      view = await shell.render(parseHash("#/segments"));
+    };
+    await add({ type: "tag", tag: "salon" });
+    await add({ type: "field", field: "salon-walkin.tier", op: "is", value: "platinum" });
+    assert.match(textContent(view), /"platinum" is not one of them/, "the same check as the kernel");
+    await add({ type: "field", field: "salon-walkin.tier", op: "in", value: "gold, silver" });
+    await add({ type: "event", source: "salon-walkin", kind: "salon.visit", when: "lastOlderThanDays", days: "30" });
+    await add({ type: "consent", channel: "email" });
+    assert.deepEqual(byTag(byId(view, "segment-draft"), "li").map((li) => textContent(li).replace(/Remove$/, "").trim()), [
+      'has the tag "salon"',
+      'Membership (Salon walk-ins) is one of "gold", "silver"',
+      'has a "salon.visit" entry from salon-walkin, the latest over 30 days ago',
+      "can be sent marketing email (consent, not unsubscribed, not suppressed, not on the do-not-contact list)",
+    ]);
+    await byId(view, "count-draft").on.click!();
+    view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(byId(view, "segment-draft-count")), /2 contacts in this segment now\..*2 of 3 matching contacts can get marketing email now; left out: 1 without consent\..*Example Client/s);
+    await byId(view, "form-segment-save").on.submit!({ name: "" });
+    view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(view), /Give the segment a name\./);
+    await byId(view, "form-segment-save").on.submit!({ name: "Lapsed members" });
+    assert.equal(kernel.segments.length, 1);
+    assert.equal(kernel.segments[0].rule.all.length, 4);
+    view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(view), /Saved Lapsed members\./);
+    await byId(view, "count-segment-seg-1").on.click!();
+    view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(byId(view, "segment-count-seg-1")), /2 contacts in this segment now/);
+
+    const s = await pageSetup(examplePagePayload(), "staff");
+    s.kernel.segments.push({ id: "seg-9", name: "Everyone tagged", rule: { all: [{ type: "tag", tag: "salon" }] }, plugin: "salon-walkin" });
+    const sv = await s.shell.render(parseHash("#/segments"));
+    assert.match(textContent(byId(sv, "segment-seg-9")), /Everyone tagged made by the plugin salon-walkin.*has the tag "salon"/s);
+    assert.equal(findAll(sv, (e) => e.attrs.id === "segment-builder" || e.attrs.id === "delete-segment-seg-9").length, 0);
+    assert.match(textContent(sv), /Only an Owner or a Marketer can make segments\./);
+
+    await byId(view, "delete-segment-seg-1").on.click!();
+    view = await shell.render(parseHash("#/segments"));
+    await byId(view, "delete-segment-now-seg-1").on.click!();
+    assert.equal(kernel.segments.length, 0);
+    assert.deepEqual(parseHash("#/segments"), { kind: "segments" });
+  });
+
   test("an approved message waiting for the daily sending limit says when it goes, and offers no decision", async () => {
     const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "N", email: null, phone: "5550100000" }, purpose: { kind: "marketing" }, consent: null };
     const client = { listApprovals: async () => [{ approvalId: "w1", state: "approved", scope: "notify.contact", plugin: { name: "p", displayName: "P", version: "1.0.0" }, createdAt: "2026-12-11T10:00:00Z", decidedAt: "2026-12-11T10:01:00Z", payload, deferredUntil: "2026-12-12T00:00:00.000Z" }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
@@ -1494,21 +1545,128 @@ describe("uninstall and kept data (issue #166)", () => {
     } as unknown as KernelClient;
     const shell = new Shell(client, () => {});
     const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
-    let view = await shell.render(parseHash("#/"));
+    let view = await shell.render(parseHash("#/plugins"));
     assert.ok(byId(view, "kept-old-plugin"), "the kept data is listed");
     const open = byId(view, "uninstall-salon-walkin");
     await open.on.click!();
-    view = await shell.render(parseHash("#/"));
+    view = await shell.render(parseHash("#/plugins"));
     const form = byId(view, "form-uninstall-salon-walkin");
     await form.on.submit!({ deleteData: true });
     assert.deepEqual(asked, [["salon-walkin", true]]);
-    view = await shell.render(parseHash("#/"));
+    view = await shell.render(parseHash("#/plugins"));
     assert.match(textContent(view), /waiting in the approval inbox/);
 
     const staffClient = { ...client, me: async () => ({ ...me, role: "staff" }), listKeptData: async () => assert.fail("staff must not ask for kept data") } as unknown as KernelClient;
-    const sv = await new Shell(staffClient, () => {}).render(parseHash("#/"));
+    const sv = await new Shell(staffClient, () => {}).render(parseHash("#/plugins"));
     assert.equal(byId(sv, "uninstall-salon-walkin"), undefined);
     assert.equal(byId(sv, "kept-old-plugin"), undefined);
+  });
+});
+
+// Issue #154: the sidebar and Home.
+describe("sidebar and Home (issue #154)", () => {
+  const stat = (home: boolean) => ({ type: "StatCard", id: "booked", label: "<i>Booked</i> today", source: "booked", field: "n", ...(home ? { home: true } : {}) });
+  const uiOf = (pages: unknown[]) => ({ contractVersion: "0.4", pages });
+  const pluginUis: Record<string, unknown> = {
+    "salon-walkin": uiOf([
+      { id: "offers", title: "<b>Offers</b>", group: "marketing", components: [stat(true)] },
+      { id: "desk", title: "Front desk", components: [stat(false)] },
+    ]),
+    // Not valid: shown nowhere, and it must not stop the others.
+    broken: { contractVersion: "0.4", pages: "no" },
+  };
+  const failed = { approvalId: "a2", state: "approved", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1" }, payload: { kind: "contact_message", message: { channel: "email" } }, failure: { reason: "The partner said no." } };
+  const clientFor = (role: string, over: Record<string, unknown> = {}) =>
+    ({
+      me: async () => ({ id: "u1", email: "o@example.test", name: "Pat", role, createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false }),
+      listPlugins: async () => [
+        { name: "salon-walkin", displayName: "<u>Salon</u>", version: "1.0.0" },
+        { name: "broken", displayName: "Broken", version: "1.0.0" },
+      ],
+      getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui: pluginUis[name] }),
+      runAction: async () => ({ n: 7 }),
+      listApprovals: async (f: { state?: string }) => (f.state === "pending" ? [{ approvalId: "a1" }] : f.state === "approved" ? [failed, { approvalId: "a3", state: "approved", plugin: failed.plugin, payload: failed.payload }] : []),
+      getSendingLimits: async () => ({ settings: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 }, sentToday: 3 }),
+      ...over,
+    }) as unknown as KernelClient;
+  const links = (n: VNode) => findAll(n, (e) => e.tag === "a").map((a) => a.attrs.href);
+
+  test("fixed sections by role; a group appears only when a plugin fills it, with the plugin text as text", async () => {
+    const owner = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/"));
+    const bar = byId(owner, "sidebar");
+    for (const href of ["#/", "#/approvals", "#/contacts", "#/pages", "#/plugins", "#/settings/business", "#/settings/sending", "#/team", "#/tokens"]) assert.ok(links(bar).includes(href), href);
+    assert.ok(byId(bar, "nav-group-marketing"), "the group a plugin filled");
+    for (const g of ["automations", "sales", "library", "analytics"]) assert.equal(findAll(bar, (e) => e.attrs.id === `nav-group-${g}`).length, 0, `${g} stays hidden`);
+    // The title and the plugin name are text, with a marker that they come from the plugin.
+    const entry = byId(bar, "nav-group-marketing");
+    assert.equal(textContent(byTag(entry, "a")[0]), "<b>Offers</b>");
+    assert.match(textContent(entry), /plugin: <u>Salon<\/u>/);
+    assert.equal(findAll(entry, (e) => e.tag === "b" || e.tag === "u").length, 0);
+    assert.equal(byTag(entry, "a")[0].attrs.href, "#/plugins/salon-walkin/offers");
+
+    const marketer = byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/")), "sidebar");
+    assert.ok(links(marketer).includes("#/settings/sending"));
+    for (const href of ["#/team", "#/tokens", "#/settings/business"]) assert.ok(!links(marketer).includes(href), href);
+    const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
+    assert.equal(findAll(staff, (e) => e.attrs.id === "nav-settings").length, 0, "no Settings group for Staff");
+    assert.ok(links(staff).includes("#/approvals") && links(staff).includes("#/contacts"));
+  });
+
+  test("the sidebar still shows the fixed sections when plugins cannot be read, and marks the open page", async () => {
+    const bar = byId(await new Shell(clientFor("owner", { listPlugins: async () => assert.fail("down") }), () => {}).render(parseHash("#/contacts")), "sidebar");
+    assert.ok(links(bar).includes("#/contacts"));
+    assert.equal(findAll(bar, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts");
+    assert.equal(findAll(bar, (e) => /^nav-group-/.test(e.attrs.id ?? "")).length, 0);
+  });
+
+  test("Home: kernel cards, then the plugin's card inside the plugin frame", async () => {
+    const home = await new Shell(clientFor("owner"), () => {}, FORMAT).render(parseHash("#/"));
+    assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision1Open the approval inbox");
+    assert.match(textContent(byId(home, "home-sends")), /Messages sent today3 of 1,000/);
+    assert.match(textContent(byId(home, "home-failures")), /Approved, but failed1.*The partner said no\./);
+    const card = byId(home, "home-card-salon-walkin-booked");
+    assert.match(textContent(card), /Written by the plugin: <u>Salon<\/u>, a card on Home/);
+    assert.match(textContent(card), /<i>Booked<\/i> today7/);
+    assert.equal(findAll(card, (e) => e.tag === "i").length, 0);
+    assert.equal(findAll(home, (e) => /^home-card-/.test(e.attrs.id ?? "")).length, 1, "only the card marked home, only from a valid ui.json");
+    // The installed plugins moved to #/plugins.
+    assert.equal(parseHash("#/plugins").kind, "plugins");
+  });
+
+  test("a card that fails shows its error and the other cards still show", async () => {
+    const home = await new Shell(clientFor("staff", { runAction: async () => assert.fail("no data"), getSendingLimits: async () => assert.fail("no limits") }), () => {}, FORMAT).render(parseHash("#/"));
+    assert.match(textContent(byId(home, "home-sends")), /Could not load the sending limits/);
+    assert.match(textContent(byId(home, "home-card-salon-walkin-booked")), /Could not load this card/);
+    assert.match(textContent(byId(home, "home-waiting")), /1/);
+  });
+
+  test("Segments for every role; the kernel's Automations only for Owner and Marketer; the plugin group is Workflows", async () => {
+    for (const [role, auto] of [["owner", true], ["marketer", true], ["staff", false]] as const) {
+      const bar = byId(await new Shell(clientFor(role), () => {}).render(parseHash("#/")), "sidebar");
+      assert.ok(links(bar).includes("#/segments"), `${role} sees Segments`);
+      assert.equal(links(bar).includes("#/automations"), auto, `${role} Automations`);
+    }
+    const ui = { contractVersion: "0.4", pages: [{ id: "flows", title: "Flows", group: "workflows", components: [stat(false)] }] };
+    const bar = byId(await new Shell(clientFor("owner", { getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui }) }), () => {}).render(parseHash("#/")), "sidebar");
+    assert.match(textContent(byId(bar, "nav-group-workflows")), /^Workflows/);
+    assert.equal(parseHash("#/automations").kind, "automations");
+    const index = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/automations"));
+    assert.ok(links(byId(index, "automations-index")).includes("#/automations/salon-walkin"));
+  });
+
+  test("a plugin card that does not answer in time shows the error box and the rest of Home still shows", async () => {
+    const view = new HomeView({ client: clientFor("owner", { runAction: () => new Promise(() => {}) }), cardTimeoutMs: 20 });
+    const me = { id: "u1", role: "owner" } as never;
+    const card = { plugin: "salon-walkin", pluginName: "Salon", def: { type: "StatCard", id: "booked", label: "Booked", source: "booked", field: "n", home: true } } as never;
+    const home = await view.render(me, [card]);
+    assert.match(textContent(byId(home, "home-card-salon-walkin-booked")), /Could not load this card.*did not answer/);
+    assert.match(textContent(byId(home, "home-waiting")), /1/);
+  });
+
+  test("the layout works at phone width: one column, then a sidebar column from 48rem", () => {
+    const css = readFileSync(join(root, "src/styles/shell.css"), "utf8");
+    assert.match(css, /\.layout \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    assert.match(css, /@media \(min-width: 48rem\) \{\s*\.layout \{ grid-template-columns: 13rem/);
   });
 });
 

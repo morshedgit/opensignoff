@@ -623,6 +623,24 @@ describe("ui.json", () => {
     ));
 });
 
+// Contract 0.4 (issue #154): a page in a sidebar group, a StatCard on Home.
+describe("ui.json sidebar groups and Home cards", () => {
+  test("a 0.4 bundle may group a page and put StatCards on Home", () => assert.deepEqual(validateBundle(mutate((p) => ((p.ui.pages[0].group = "marketing"), (p.ui.pages[0].components[0].home = true)))).errors, []));
+  test("an unknown group is refused", () => expectOnly(mutate((p) => (p.ui.pages[0].group = "billing")), "schema.enum", { path: "/pages/0/group" }));
+  test("a 0.3 bundle cannot use group", () => expectOnly(mutate((p) => ((p.ui.pages[0].group = "sales"), downgrade(p, "0.3"))), "manifest.contract-feature", { path: "/pages/0/group" }));
+  test("a 0.3 bundle cannot use home", () => expectOnly(mutate((p) => ((p.ui.pages[0].components[0].home = true), downgrade(p, "0.3"))), "manifest.contract-feature", { path: "/pages/0/components/0/home" }));
+  test("a plugin may put at most 4 cards on Home", () =>
+    expectOnly(
+      mutate((p) => {
+        const stat = p.ui.pages[0].components[0];
+        const more = [1, 2, 3, 4].map((n) => ({ ...stat, id: `extra${n}`, home: true }));
+        p.ui.pages[0].components.push(...more);
+        p.ui.pages[0].components[0].home = true;
+      }),
+      "ui.home-cards",
+    ));
+});
+
 describe("migrations", () => {
   const withMigration = (name: string, sql: string) => mutate((p) => (p.files[name] = sql));
   test("badly named file", () => expectOnly(withMigration("migrations/3_more.sql", "CREATE TABLE more (x);"), "migrations.name", { file: "migrations/3_more.sql" }));
@@ -1258,5 +1276,26 @@ describe("contract 0.4: contactFields", () => {
     assert.deepEqual([removedOnly.changedFields, removedOnly.removedFields, removedOnly.needsConsent], [[], ["tier"], false]);
     const reordered = up(FIELDS, [{ type: "text", title: "Nail shade", name: "nailShade" }, FIELDS[1]]);
     assert.deepEqual([reordered.changedFields, reordered.needsConsent], [[], false], "key order is no change");
+  });
+});
+
+// Contract 0.4: segments (issue #158).
+describe("contract 0.4: segment scopes", () => {
+  const withScope = (scope: string, version: string) =>
+    mutate((p) => {
+      p.manifest.contractVersion = p.ui.contractVersion = version;
+      p.manifest.scopes.push(scope);
+    });
+  for (const scope of ["crm.segments.read", "crm.segments.write"]) {
+    test(`${scope} needs 0.4`, () => {
+      assert.deepEqual(validateBundle(withScope(scope, "0.4")).errors, []);
+      const at = JSON.parse(withScope(scope, "0.4")["manifest.json"]).scopes.length - 1;
+      expectOnly(withScope(scope, "0.3"), "manifest.contract-feature", { path: `/scopes/${at}` });
+    });
+  }
+  test("crm.segments.write implies crm.segments.read; neither is gated", () => {
+    assert.deepEqual(effectiveScopes(["crm.segments.write"]), ["crm.segments.read", "crm.segments.write"]);
+    assert.deepEqual(bindingsFor(["crm.segments.write"]), { CRM: ["countSegment", "deleteSegment", "listSegments", "saveSegment"] });
+    for (const s of SCOPES.filter((x) => x.name.startsWith("crm.segments."))) assert.equal(s.requiresApproval, false);
   });
 });

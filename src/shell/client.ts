@@ -4,6 +4,7 @@
 import type { ApprovalItem, ApprovalState, ContactMessage, HttpSendRequest } from "../../contract/v0/types.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import type { TemplateVar } from "./template.ts";
+import type { SegmentRule } from "./segment-rule.ts";
 
 // A transactional class's title and description are the plugin's text.
 export type MessagePurpose = { readonly kind: "marketing" } | { readonly kind: "transactional"; readonly class: string; readonly title: string; readonly description: string };
@@ -232,6 +233,40 @@ export type ContactFieldInfo = {
 export type DoNotContactEntry = { readonly channel: "email" | "sms"; readonly listed: boolean; readonly addedAt: string | null };
 export type DoNotContactRemoval = { readonly id: string; readonly channel: "email" | "sms"; readonly listedAt: string; readonly removedBy: string; readonly removedByName: string | null; readonly removedAt: string };
 
+// Segments (issue #158, docs/kernel.md section 24). Name and rule were
+// written by people or plugins: shown as text.
+type Wrapped = { readonly kind: "untrusted_text"; readonly text: string; readonly source: string };
+export type SegmentFieldInfo = {
+  readonly key: string;
+  readonly plugin: string;
+  readonly displayName: Wrapped;
+  readonly title: Wrapped;
+  readonly type: "text" | "number" | "boolean" | "date" | "choice";
+  readonly options?: readonly Wrapped[];
+};
+export type SegmentInfo = {
+  readonly id: string;
+  readonly name: Wrapped;
+  readonly rule: { readonly kind: "untrusted_data"; readonly value: SegmentRule; readonly source: string };
+  readonly description: readonly Wrapped[];
+  readonly plugin: string | null;
+  readonly createdBy: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
+export type SegmentAudienceInfo = {
+  readonly channel: "email" | "sms";
+  readonly matched: number;
+  readonly sendable: number;
+  readonly excluded: { readonly noAddress: number; readonly suppressed: number; readonly doNotContact: number; readonly noConsent: { readonly none: number; readonly withdrawn: number; readonly pending: number; readonly expired: number } };
+};
+export type SegmentCountInfo = {
+  readonly count: number;
+  readonly audience: SegmentAudienceInfo | null;
+  readonly evaluatedAt: string;
+  readonly sample: readonly { readonly id: string; readonly name: Wrapped | null }[];
+};
+
 // A contact deletion on request (issue #163). No personal detail: who, when,
 // counts, and per plugin whether it confirmed.
 export type ContactDeletionStatus = "waiting" | "confirmed" | "failed" | "not_subscribed" | "kept_data";
@@ -374,6 +409,12 @@ export interface KernelClient {
   checkDoNotContact(address: string): Promise<readonly DoNotContactEntry[]>;
   removeDoNotContact(address: string): Promise<readonly DoNotContactEntry[]>;
   listDoNotContactRemovals(): Promise<readonly DoNotContactRemoval[]>;
+  // Segments (issue #158): anyone lists and counts them; an Owner or a
+  // Marketer saves and deletes them.
+  listSegments(): Promise<{ segments: readonly SegmentInfo[]; fields: readonly SegmentFieldInfo[] }>;
+  countSegment(input: { segmentId?: string; rule?: SegmentRule; channel?: "email" | "sms" }): Promise<SegmentCountInfo>;
+  saveSegment(input: { id?: string; name: string; rule: SegmentRule }): Promise<SegmentInfo>;
+  deleteSegment(id: string): Promise<void>;
   // Sending limits (issue #164): anyone reads them; an Owner sets them and
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
@@ -549,6 +590,18 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async setBusinessIdentity(input) {
       return (await call<{ identity: BusinessIdentity }>("POST", "/settings/business", { name: input.name, address: input.address })).identity;
+    },
+    async listSegments() {
+      return call<{ segments: SegmentInfo[]; fields: SegmentFieldInfo[] }>("GET", "/segments");
+    },
+    async countSegment(input) {
+      return call<SegmentCountInfo>("POST", "/segments/count", input);
+    },
+    async saveSegment(input) {
+      return (await call<{ segment: SegmentInfo }>("POST", "/segments", input)).segment;
+    },
+    async deleteSegment(id) {
+      await call("POST", `/segments/${seg(id)}/delete`, {});
     },
     async getSendingLimits() {
       return call<SendingLimits>("GET", "/settings/sending");
