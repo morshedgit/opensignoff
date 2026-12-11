@@ -623,6 +623,24 @@ describe("ui.json", () => {
     ));
 });
 
+// Contract 0.4 (issue #154): a page in a sidebar group, a StatCard on Home.
+describe("ui.json sidebar groups and Home cards", () => {
+  test("a 0.4 bundle may group a page and put StatCards on Home", () => assert.deepEqual(validateBundle(mutate((p) => ((p.ui.pages[0].group = "marketing"), (p.ui.pages[0].components[0].home = true)))).errors, []));
+  test("an unknown group is refused", () => expectOnly(mutate((p) => (p.ui.pages[0].group = "billing")), "schema.enum", { path: "/pages/0/group" }));
+  test("a 0.3 bundle cannot use group", () => expectOnly(mutate((p) => ((p.ui.pages[0].group = "sales"), downgrade(p, "0.3"))), "manifest.contract-feature", { path: "/pages/0/group" }));
+  test("a 0.3 bundle cannot use home", () => expectOnly(mutate((p) => ((p.ui.pages[0].components[0].home = true), downgrade(p, "0.3"))), "manifest.contract-feature", { path: "/pages/0/components/0/home" }));
+  test("a plugin may put at most 4 cards on Home", () =>
+    expectOnly(
+      mutate((p) => {
+        const stat = p.ui.pages[0].components[0];
+        const more = [1, 2, 3, 4].map((n) => ({ ...stat, id: `extra${n}`, home: true }));
+        p.ui.pages[0].components.push(...more);
+        p.ui.pages[0].components[0].home = true;
+      }),
+      "ui.home-cards",
+    ));
+});
+
 describe("migrations", () => {
   const withMigration = (name: string, sql: string) => mutate((p) => (p.files[name] = sql));
   test("badly named file", () => expectOnly(withMigration("migrations/3_more.sql", "CREATE TABLE more (x);"), "migrations.name", { file: "migrations/3_more.sql" }));

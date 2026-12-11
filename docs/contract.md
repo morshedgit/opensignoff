@@ -282,6 +282,8 @@ Full definition: `contract/v0/ui.schema.json`. A plugin ships no HTML, CSS or cl
 | `StatCard` | `source`: a query action returning one object; `field` | |
 | `ApprovalCard` | The approvals this plugin caused, filtered by `status` | Approvers decide in the shell's approval view, which shows the full request |
 
+Contract 0.4 (issue #154) adds two optional keys. A page may name a sidebar `group` (`marketing`, `automations`, `sales`, `library` or `analytics`): the page is listed under that heading in the shell's sidebar, and a group nobody fills is not shown. A `StatCard` may set `home: true` to appear also on the Home screen, in a frame that says the plugin wrote it; one plugin may have at most 4. Both need `contractVersion` 0.4 in both files. Labels are shown as text, never HTML.
+
 `ApprovalCard` needs a scope that creates approvals (`approvals.request`, `notify.contact`, `http.write` or `pages.publish`).
 
 Risk 4 (rich editors that do not fit a declarative UI) is still open. v0 does not add a trusted tier.
@@ -386,6 +388,7 @@ The validator has no dependencies and uses no Node or Workers APIs beyond `TextE
 | `ui.form-field-missing` | Required input properties have fields |
 | `ui.form-options` | `select` fields have options; other fields do not |
 | `ui.approval-scope` | `ApprovalCard` needs a scope that creates approvals |
+| `ui.home-cards` | At most 4 `StatCard`s with `home: true` per plugin (0.4) |
 | `migrations.name` | `migrations/NNNN_name.sql` |
 | `migrations.sequence` | `0001` upward with no gaps or repeats |
 | `migrations.empty` | At least one statement |

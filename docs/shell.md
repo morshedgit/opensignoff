@@ -27,7 +27,8 @@ Plugins are installed at run time, so their pages cannot be prerendered. The she
 
 | Route | Shows |
 |-------|-------|
-| `#/` | Installed plugins. Owners also get "Uninstall..." on each (asks for a `kernel.uninstall` sign-off, with a box to delete its data when approved) and the data of uninstalled plugins, with when it is deleted and "Delete now" behind a confirm step (issue #166, section 4 "Uninstall") |
+| `#/` | Home, a page of cards (issue #154, contract 0.4): approvals waiting, messages sent today against the daily limit, approved sends that failed, then the cards plugins declared (a `StatCard` with `home: true`), each in the dashed "Written by the plugin" frame. Each card loads on its own. |
+| `#/plugins` | Installed plugins. Owners also get "Uninstall..." on each (asks for a `kernel.uninstall` sign-off, with a box to delete its data when approved) and the data of uninstalled plugins, with when it is deleted and "Delete now" behind a confirm step (issue #166, section 4 "Uninstall") |
 | `#/plugins/<name>/<page>` | A page from the plugin's `ui.json` (the first page when `<page>` is empty) |
 | `#/approvals` | Approvals waiting for a decision |
 | `#/approvals/all` | Every approval the user may decide |
@@ -44,6 +45,8 @@ Plugins are installed at run time, so their pages cannot be prerendered. The she
 | `#/invite` | An invited user pastes the invite code and sets a password |
 
 Every route except the last three needs a session (section 3a).
+
+**Sidebar (issue #154).** A signed-in page has a sidebar (`src/shell/nav.ts`) in place of the old links in the header and session bar: Home, Approvals, Contacts, Pages and Plugins for everyone; a Settings group with Business, Sending limits, Team and MCP tokens, each shown to the roles that may open it as before; then the groups Marketing, Automations, Sales, Library and Analytics, each shown only when an installed plugin put a page in it (`group` on a page in `ui.json`, contract 0.4). A page's title and the plugin's name are plugin text: shown as text, the entry tagged `plugin: <name>`. The shell reads each plugin's `ui.json` for this (checked again with `checkUi`; an unreadable or invalid one adds nothing) and keeps the result 15 seconds, reading it again on Home and Plugins. At phone width the sidebar is a block of wrapped links above the page; from 48rem it is a column beside it.
 
 Hash routes need no server fallback, so the Worker does not need `not_found_handling`.
 

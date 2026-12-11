@@ -1,7 +1,8 @@
 // Hash routes of the admin shell. The shell is one static page; plugins are
 // installed at run time, so their pages cannot be prebuilt.
 //
-//   #/                          installed plugins (Owner: uninstall, kept data)
+//   #/                          Home: a page of cards (issue #154)
+//   #/plugins                   installed plugins (Owner: uninstall, kept data)
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/approvals                 approvals waiting for a decision
 //   #/approvals/all             every approval
@@ -29,12 +30,15 @@ import { ContactsView } from "./contacts-view.ts";
 import { PagesViews } from "./pages-view.ts";
 import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
+import { HomeView } from "./home-view.ts";
+import { EMPTY_NAV, loadNavData, sidebar, type NavData } from "./nav.ts";
 import { SendingView } from "./sending-view.ts";
 import { AutomationsView } from "./automations-view.ts";
 import { h, type VNode } from "./vdom.ts";
 
 export type Route =
   | { kind: "home" }
+  | { kind: "plugins" }
   | { kind: "plugin"; plugin: string; page?: string }
   | { kind: "approvals"; filter: "pending" | "all" | "requested" }
   | { kind: "team" }
@@ -49,7 +53,7 @@ export type Route =
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["team", "tokens", "pages", "contacts", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["plugins", "team", "tokens", "pages", "contacts", "sign-in", "setup", "invite"] as const;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -77,6 +81,29 @@ export function parseHash(hash: string): Route {
   return { kind: "not-found", hash };
 }
 
+const NAV_MAX_AGE_MS = 15_000;
+
+// The hash that opens a route, to mark its sidebar link.
+function hashOf(route: Route): string {
+  switch (route.kind) {
+    case "home":
+      return "#/";
+    case "approvals":
+      return "#/approvals";
+    case "business":
+      return "#/settings/business";
+    case "sending":
+      return "#/settings/sending";
+    case "plugin":
+      return route.page ? `#/plugins/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}` : "";
+    case "automations":
+    case "not-found":
+      return "";
+    default:
+      return `#/${route.kind}`;
+  }
+}
+
 export type ShellOptions = {
   // Opens a route (sets location.hash in the browser). Without it the shell
   // only re-renders.
@@ -99,7 +126,9 @@ export class Shell {
   #contacts: ContactsView;
   #sending: SendingView;
   #automations: AutomationsView;
-  #home: PluginsHome;
+  #plugins: PluginsHome;
+  #home: HomeView;
+  #nav: { at: number; data: NavData } | null = null;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
   #userId: string | null = null;
@@ -113,7 +142,8 @@ export class Shell {
     this.#contacts = new ContactsView({ client, onChange: rerender, format });
     this.#sending = new SendingView({ client, onChange: rerender, format });
     this.#automations = new AutomationsView({ client, onChange: rerender, format });
-    this.#home = new PluginsHome({ client, onChange: rerender, format });
+    this.#plugins = new PluginsHome({ client, onChange: rerender, format });
+    this.#home = new HomeView({ client, format });
     this.#account = new AccountViews({
       client,
       onChange: rerender,
@@ -142,7 +172,9 @@ export class Shell {
     this.#contacts = new ContactsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#automations = new AutomationsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
-    this.#home = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#plugins = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#home = new HomeView({ client: this.#client, format: this.#format });
+    this.#nav = null;
     this.#account.reset();
   }
 
@@ -152,7 +184,7 @@ export class Shell {
     this.#contacts.leave(route.kind);
     this.#sending.leave(route.kind);
     this.#automations.leave(route.kind);
-    this.#home.leave(route.kind);
+    this.#plugins.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
       // list. Any failure to ask (not signed in, network) shows the form.
@@ -181,10 +213,16 @@ export class Shell {
       return h("section", {}, h("h1", {}, "opensignoff"), errorBox("Could not reach the kernel API.", [errorMessage(err)]));
     }
     this.#forget(me.id);
-    return h("div", {}, this.#account.sessionBar(me), await this.#page(route, me));
+    // The sidebar's plugin groups are read again on Home and Plugins, and
+    // otherwise at most every 15 seconds, so a form's re-render does not ask
+    // every plugin for its pages again.
+    if (!this.#nav || route.kind === "home" || route.kind === "plugins" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
+    const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
+    const page = await this.#page(route, me, nav);
+    return h("div", { class: "layout" }, sidebar(me, nav, hashOf(route)), h("div", { class: "content" }, this.#account.sessionBar(me), page));
   }
 
-  async #page(route: Exclude<Route, { kind: "sign-in" | "setup" | "invite" }>, me: WorkspaceUser): Promise<VNode> {
+  async #page(route: Exclude<Route, { kind: "sign-in" | "setup" | "invite" }>, me: WorkspaceUser, nav: NavData): Promise<VNode> {
     switch (route.kind) {
       case "team":
         return this.#account.team(me);
@@ -201,14 +239,16 @@ export class Shell {
       case "automations":
         return this.#automations.render(me, route.plugin);
       case "home":
-        return this.#home.render(me);
+        return this.#home.render(me, nav.cards);
+      case "plugins":
+        return this.#plugins.render(me);
       case "plugin":
         return this.#plugin(route.plugin, route.page);
       case "approvals":
         this.#inbox ??= new ApprovalInbox({ client: this.#client, onChange: this.#rerender, format: this.#format });
         return this.#inbox.render(route.filter);
       case "not-found":
-        return h("section", {}, h("h1", {}, "Page not found"), h("p", {}, h("a", { href: "#/" }, "Back to the plugin list")));
+        return h("section", {}, h("h1", {}, "Page not found"), h("p", {}, h("a", { href: "#/" }, "Back to Home")));
     }
   }
 

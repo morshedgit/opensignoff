@@ -40,7 +40,7 @@ export class PluginsHome {
 
   // Messages and open forms do not survive leaving the screen.
   leave(route: string): void {
-    if (route === "home") return;
+    if (route === "plugins") return;
     this.#uninstalling = null;
     this.#confirmDelete = null;
     this.#status = undefined;

@@ -19,6 +19,7 @@
         "properties": {
           "id": { "$ref": "#/$defs/id" },
           "title": { "$ref": "#/$defs/label" },
+          "group": { "description": "Contract 0.4 (issue #154): the sidebar group this page appears under. A group with no page is not shown.", "enum": ["marketing", "automations", "sales", "library", "analytics"] },
           "components": {
             "type": "array",
             "minItems": 1,
@@ -160,7 +161,8 @@
         "label": { "$ref": "#/$defs/label" },
         "source": { "description": "Query action that returns one object.", "$ref": "#/$defs/actionRef" },
         "field": { "$ref": "#/$defs/fieldRef" },
-        "format": { "$ref": "#/$defs/format" }
+        "format": { "$ref": "#/$defs/format" },
+        "home": { "description": "Contract 0.4 (issue #154): also show this card on the Home screen, marked as written by the plugin. At most 4 per plugin.", "type": "boolean" }
       }
     },
     "ApprovalCard": {
