@@ -220,7 +220,7 @@ describe("install: validated in the kernel, then waits for approval", () => {
   test("the salon-walkin example installs and runs inside the kernel's Durable Object wrapper", async () => {
     await install(exampleBundle());
     const s = await state("salon-walkin");
-    assert.equal(s.installed.version, "1.2.0");
+    assert.equal(s.installed.version, "1.3.0");
     assert.ok(s.facetTables.includes("visits"), JSON.stringify(s));
     const r = await act("salon-walkin", "checkIn", { name: "Client A", phone: "+15550001111", service: "gel", shade: "coral" });
     assert.equal(r.visitId, 1);

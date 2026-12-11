@@ -75,7 +75,9 @@ readOnly.CRM.setContactFields("c1", { nailShade: "coral" });
 // Contract 0.4: segments need crm.segments.read, saving them crm.segments.write.
 declare const counter: PluginEnv<"crm.segments.read">;
 declare const segmenter: PluginEnv<"crm.segments.write">;
-counter.CRM.countSegment({ all: [{ type: "tag", tag: "salon" }, { type: "consent", channel: "email" }] }, { channel: "email" });
+counter.CRM.countSegment({ all: [{ type: "tag", tag: "salon" }] });
+// @ts-expect-error a plugin cannot ask who may get marketing
+counter.CRM.countSegment("segment-id", { channel: "email" });
 counter.CRM.countSegment("segment-id");
 segmenter.CRM.saveSegment({ name: "Lapsed", rule: { all: [{ type: "event", source: "salon-walkin", kind: "salon.visit", when: "lastOlderThanDays", days: 30 }] } });
 segmenter.CRM.listSegments();

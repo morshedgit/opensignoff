@@ -252,10 +252,13 @@ export interface CrmFieldsWrite {
 //            plugin): ever, withinDays (one in the last N days), or
 //            lastOlderThanDays (at least one, none in the last N days)
 //   consent  the contact may get marketing on the channel now: consent,
-//            and not suppressed or on the do-not-contact list
+//            and not suppressed or on the do-not-contact list (people's
+//            segments only)
 // `not: true` negates a clause (not consent). At most 10 clauses.
 // A plugin's rule may use only its own contact fields, tags and addresses
-// only with crm.contacts.read, and event clauses only with crm.timeline.read.
+// only with crm.contacts.read, and event clauses only with crm.timeline.read,
+// and never a consent clause: a count must not tell a plugin who may get
+// marketing.
 export type SegmentClause =
   | { readonly type: "tag"; readonly tag: string; readonly not?: true }
   | { readonly type: "has"; readonly address: "email" | "phone"; readonly not?: true }
@@ -283,32 +286,19 @@ export interface Segment {
   readonly createdAt: Timestamp;
   readonly updatedAt: Timestamp;
 }
-export interface SegmentAudience {
-  readonly channel: "email" | "sms";
-  readonly matched: number;
-  readonly sendable: number;
-  readonly excluded: {
-    readonly noAddress: number;
-    readonly suppressed: number;
-    readonly doNotContact: number;
-    readonly noConsent: { readonly none: number; readonly withdrawn: number; readonly pending: number; readonly expired: number };
-  };
-}
 export interface SegmentCount {
-  // Contacts in the segment, every clause (consent too) applied.
+  // Contacts in the segment now. Never who may get marketing: that is for
+  // the people who approve a send.
   readonly count: number;
-  // With a channel (asked for, or the rule's consent clause): of the
-  // contacts matching the other clauses, how many may get a marketing
-  // message there now, and why the others may not.
-  readonly audience: SegmentAudience | null;
   readonly evaluatedAt: Timestamp;
 }
 export interface CrmSegmentsRead {
-  // The segments whose rules this plugin may evaluate.
+  // The segments whose rules this plugin may evaluate (none with a consent
+  // clause).
   listSegments(): Promise<Segment[]>;
   // A saved segment by id, or a rule not saved. Refused (an error) when the
   // rule uses what this plugin may not read, or matches too many contacts.
-  countSegment(segment: string | SegmentRule, options?: { readonly channel?: "email" | "sms" }): Promise<SegmentCount>;
+  countSegment(segment: string | SegmentRule): Promise<SegmentCount>;
 }
 export interface CrmSegmentsWrite {
   // Creates a segment, or with `id` changes one this plugin saved. A rule
@@ -395,6 +385,30 @@ export interface ContactMessage {
   // consent for its channel, when it is queued and again when it is sent.
   // A name the installed manifest does not declare is refused.
   readonly messageClass?: string;
+  // Contract 0.4 (issue #167): the name of one of the manifest's
+  // automations. The message is sent at once, without a ticket of its own,
+  // only when all of these hold: an Owner or a Marketer turned the
+  // automation on and that approval still stands (not paused, stopped, past
+  // its end date, or changed by an update since); this call is a call step
+  // of the automation's workflow, in a run its trigger started; the channel,
+  // subject, body and messageClass are exactly one of its declared messages
+  // for this step; and its daily cap is not reached. Otherwise it gets its
+  // own ticket, as without this field. Consent, the suppression list and the
+  // daily sending limit are checked either way.
+  readonly automation?: string;
+}
+
+// Contract 0.4 (issue #167): what NOTIFY.contact returns for a message its
+// automation covered. `approvalId` is the sign-off that turned the
+// automation on. `status` "sent": the channel took it; "not_sent": it was
+// covered but did not go out, and `reason` (kernel text) says why (no
+// channel connected, consent withdrawn since, the channel refused it, or
+// this run step already sent it). Nothing retries it.
+export interface AutomatedSend {
+  readonly status: "sent" | "not_sent";
+  readonly approvalId: string;
+  readonly automation: string;
+  readonly reason?: string;
 }
 
 // Contract 0.4 (issue #159): a message written from a template. The plugin
@@ -423,6 +437,12 @@ export interface TemplateMessage {
   // At most 20, keys a letter then letters, digits or _ (at most 40).
   readonly values?: Readonly<Record<string, string>>;
   readonly messageClass?: string;
+  // Contract 0.4 (issue #167), as on ContactMessage. A template message is
+  // covered only when its template is byte for byte the one the automation
+  // declares and it carries no values: the blanks the kernel fills (the
+  // contact's name, the business) are the only ones an automation sends
+  // without a ticket each.
+  readonly automation?: string;
 }
 
 export interface NotifyTeam {
@@ -430,7 +450,9 @@ export interface NotifyTeam {
 }
 export interface NotifyContact {
   // Gated: queued for approval, sent by the kernel after sign-off.
-  // A TemplateMessage needs contract 0.4.
+  // A TemplateMessage needs contract 0.4. A message that names an automation
+  // may be sent under its approval instead (0.4, issue #167).
+  contact(message: (ContactMessage | TemplateMessage) & { readonly automation: string }): Promise<ApprovalTicket | AutomatedSend>;
   contact(message: ContactMessage | TemplateMessage): Promise<ApprovalTicket>;
 }
 

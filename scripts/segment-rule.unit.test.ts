@@ -65,13 +65,17 @@ describe("field clauses against the declaration", () => {
 
 describe("a plugin's rule stays within its scopes", () => {
   const rule = ok({ all: [{ type: "tag", tag: "a" }, { type: "field", field: "other.f", op: "set" }, { type: "field", field: "mine.f", op: "set" }, { type: "event", source: "mine", kind: "k", when: "ever" }, { type: "consent", channel: "email" }] });
-  test("own fields only; tags with crm.contacts.read (a write scope counts); events with crm.timeline.read", () => {
+  test("own fields only; tags with crm.contacts.read (a write scope counts); events with crm.timeline.read; never consent", () => {
     assert.deepEqual(pluginRuleProblems({ name: "mine", scopes: ["crm.segments.read"] }, rule), [
       "clause 1: a tag clause needs the scope crm.contacts.read",
       "clause 2: a plugin's segment may use only its own contact fields (mine.<field>)",
       "clause 4: an event clause needs the scope crm.timeline.read",
+      "clause 5: a plugin's segment cannot use a consent clause; a send checks consent itself",
     ]);
-    assert.deepEqual(pluginRuleProblems({ name: "mine", scopes: ["crm.contacts.write", "crm.timeline.read"] }, rule), ["clause 2: a plugin's segment may use only its own contact fields (mine.<field>)"]);
+    assert.deepEqual(pluginRuleProblems({ name: "mine", scopes: ["crm.contacts.write", "crm.timeline.read"] }, rule), [
+      "clause 2: a plugin's segment may use only its own contact fields (mine.<field>)",
+      "clause 5: a plugin's segment cannot use a consent clause; a send checks consent itself",
+    ]);
   });
 });
 

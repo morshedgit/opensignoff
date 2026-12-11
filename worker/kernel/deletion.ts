@@ -116,6 +116,9 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     ...sweep("plugin_log", ["message", "data"]),
     ...sweep("notifications", ["title", "body"]),
     ...sweep("workflow_runs", ["outcome"]),
+    // Issue #167: the automation send record keeps its place in the daily
+    // cap, but no longer names the contact (the row id keeps it unique).
+    db.prepare("UPDATE automation_sends SET contact_id = ? || ' ' || id WHERE contact_id = ?").bind(DELETED_MARKER, contact.id),
     db.prepare("INSERT INTO contact_deletions (id, deleted_by, deleted_at, event_id, counts) VALUES (?, ?, ?, NULL, ?)").bind(id, by.userId, now, JSON.stringify({ timelineEntries, deals: dealIds.length, consentRecords, approvalsWithdrawn: 0, sendsEnded: 0, approvalsCleaned: 0 })),
     ...expected.map((e) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?)").bind(id, e.plugin, e.status, now)),
   ]);

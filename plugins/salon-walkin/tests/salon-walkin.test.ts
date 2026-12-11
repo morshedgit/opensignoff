@@ -143,7 +143,10 @@ describe("salon-walkin: installed through the loader", () => {
       const a = (await t.approvals()).find((x) => x.approvalId === approvalId);
       assert.equal(a.state, "pending");
       assert.equal(a.scope, "notify.contact");
-      const { purpose, consent, ...rest } = a.payload;
+      const { purpose, consent, automation, ...rest } = a.payload;
+      // Issue #167: run by a person, not by the follow-up workflow, so the
+      // automation it names never covers it.
+      assert.equal(automation.name, "followUp");
       assert.deepEqual(rest, {
         kind: "contact_message",
         message: { contactId: r.contactId, channel: "sms", body, ...(action === "sendAftercare" ? { messageClass: "aftercare" } : {}) },

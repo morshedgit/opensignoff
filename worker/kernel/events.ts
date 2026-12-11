@@ -85,7 +85,7 @@ export async function pluginLog(env: KernelEnv, plugin: string, kind: string, me
 // `kinds` can ask for them alone.
 // A plugin that did not confirm a contact deletion (issue #163) is one too:
 // data it keeps about the deleted contact may remain.
-export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed"] as const;
+export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "automation.failed"] as const;
 // Working assumptions (issue #25): a visit writes about 6 routine lines, so
 // 30 days of them is enough to answer "what happened to this run"; the
 // attention lines are rare and each explains a problem, so they stay a year.

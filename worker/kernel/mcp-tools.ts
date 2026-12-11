@@ -26,6 +26,7 @@ import { affectedPages, livePages, PUBLISH_SCOPE, unpublishPage } from "./pages.
 import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
 import { checkRule, countRule, describe as describeSegment, getSegment, installedFields, listSegments, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad } from "./segments.ts";
+import { listAutomations, requestAutomation } from "./automations.ts";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -63,7 +64,7 @@ function capStrings(v: unknown, depth = 0): unknown {
 const inboxLink = (ctx: ToolContext) => `${ctx.origin}/#/approvals`;
 
 // Segments (issue #158): the rule language in one paragraph for the AI
-// client; docs/kernel.md section 23 and the contract types have the rest.
+// client; docs/kernel.md section 24 and the contract types have the rest.
 const SEGMENT_RULE_HELP =
   'A rule is {"all": [clause, ...]}, every clause must hold, at most 10: {"type":"tag","tag":"salon"}; {"type":"has","address":"email"|"phone"}; {"type":"field","field":"<plugin>.<field>","op":...,"value"|"values"|"days"} (text and choice: is, in, set; number: is, lt, lte, gt, gte, set; boolean: is, set; date: is, before, after, olderThanDays, withinDays, set); {"type":"event","source":"<plugin or core>","kind":"salon.visit","when":"ever"|"withinDays"|"lastOlderThanDays","days":30}; {"type":"consent","channel":"email"|"sms"} (may get marketing there now). Add "not": true to negate any clause but consent. Example, "tagged salon, last visit over 30 days ago, email consent": {"all":[{"type":"tag","tag":"salon"},{"type":"event","source":"salon-walkin","kind":"salon.visit","when":"lastOlderThanDays","days":30},{"type":"consent","channel":"email"}]}.';
 
@@ -298,9 +299,10 @@ const AUTHORING_RULES = [
   "A sign-off can be approved and still fail when the kernel performs it (for example a send that times out). In approvalDecided and APPROVALS.get, check result.value.ok, not only the state, before recording that something was sent.",
   "Workflows in the manifest are lists of { sleep: \"24 hours\" } and { call: \"<command action>\" } steps, started with ctx.env.WORKFLOWS.start. A workflow never pauses for an approval; a call that sends gets its own ticket.",
   'Contract 0.4: NOTIFY.contact also takes a message written from a template: { contactId, channel, template: { subject?, body }, values?: { key: "text" }, messageClass? } instead of subject and body. The plugin keeps its own templates; the kernel has no template store. Placeholders are logic-less, {{ name }} or {{ name | default }}, with contact.name, contact.firstName, business.name, business.address and values.<key>; no sections, conditions or raw output. The kernel renders the template once, when the ticket is created: the approver sees the rendered message, the template and every value, and exactly that text is sent, with the kernel\'s footer. A value is inserted as plain text (HTML stays visible as text), is one line of at most 500 characters, and may never form or touch a link or an address: put links in the template text with a space between them and any placeholder. A value that fails these rules uses the placeholder\'s default; a missing or unusable value without a default, or any other refused template, throws and queues nothing. Needs "contractVersion": "0.4".',
+  "Contract 0.4: a follow-up that sends the same texts again and again (an aftercare text, a reminder) can be declared as an automation in manifest automations: the workflow, its trigger ({ action } that starts the run, { event } or { cron }), and every message exactly as sent ({ action: the call step, channel, subject for email and body, or template: { subject?, body }, and messageClass }). A covered text or template is byte for byte the declared one; a template may use only the blanks the kernel fills (contact.name, contact.firstName, business.name, business.address), never values or contact.fields (the validator refuses them), and a message that fills any blank from values or contact fields always gets its own ticket. A covered message goes only to the contact the starting event names, when it names one; otherwise to one contact per run step and message. In that step, call NOTIFY.contact with automation: \"<name>\". Once an Owner or a Marketer turns it on (with a daily cap and an end date), such a message is sent at once and returns { status: \"sent\" | \"not_sent\", approvalId, automation, reason? }; otherwise, or when the text, step, trigger, recipient or cap does not match, or the run began with other workflow steps than the approved ones (before an update), it returns an ordinary pending ticket. Any change to the automation in an update needs a new approval.",
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId, dealIds }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite shade, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin sees and changes only its own fields. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
-  "Contract 0.4: a segment is a saved rule that picks contacts, never code: { all: [clauses] } with tag, has (email or phone), field (\"<plugin>.<name>\" and an op of its type), event (source, kind, when) and one consent clause. With crm.segments.read a plugin counts a segment (CRM.countSegment, which also says how many can get marketing) but never sees its members; crm.segments.write saves and deletes its own (CRM.saveSegment, CRM.deleteSegment). Its rules may use only its own contact fields, tags only with crm.contacts.read and events only with crm.timeline.read.",
+  "Contract 0.4: a segment is a saved rule that picks contacts, never code: { all: [clauses] } with tag, has (email or phone), field (\"<plugin>.<name>\" and an op of its type), event (source, kind, when), and in a person's segment one consent clause. With crm.segments.read a plugin counts a segment (CRM.countSegment returns only the count) but never sees its members or who may get marketing; crm.segments.write saves and deletes its own (CRM.saveSegment, CRM.deleteSegment). Its rules may use only its own contact fields, tags only with crm.contacts.read and events only with crm.timeline.read, and never a consent clause.",
 ];
 
 async function getContract() {
@@ -591,6 +593,43 @@ export const MCP_TOOLS: McpTool[] = [
     effect: "ticket",
     inputSchema: obj({ plugin: pluginNameSchema, bundle: bundleSchema }, ["plugin", "bundle"]),
     handler: async (a, ctx) => requestOutcome(await requestUpgrade(ctx.env, pluginName(a.plugin), a.bundle), ctx),
+  },
+  // Issue #167 (contract 0.4): automations approved as a whole.
+  {
+    name: "list_automations",
+    description:
+      "The automations an installed plugin declares: the workflow, what starts it, every exact message text, and whether an approval turned it on (its daily cap, end date, state and messages sent today). Texts are the plugin's.",
+    access: OWNER_MARKETER,
+    effect: "read",
+    inputSchema: obj({ plugin: pluginNameSchema }, ["plugin"]),
+    handler: async (a, ctx) => {
+      const list = await listAutomations(ctx.env, pluginName(a.plugin));
+      if (!list) throw new ToolError("plugin.unknown", "This plugin is not installed.");
+      return { automations: untrustedData(list, "plugin") };
+    },
+  },
+  {
+    name: "request_automation",
+    description:
+      'Ask for a plugin\'s automation to be turned on, with a daily cap (most messages it sends in a UTC day) and an end date (for example "2027-03-31", at most 365 days ahead). It only puts a ticket in the approval inbox; an Owner or a Marketer other than you must approve it. Once approved, its messages are sent without a sign-off each, still checked for consent. You cannot approve your own request.',
+    access: OWNER_MARKETER,
+    effect: "ticket",
+    inputSchema: obj(
+      {
+        plugin: pluginNameSchema,
+        automation: { type: "string", minLength: 1, maxLength: 48 },
+        dailyCap: { type: "integer", minimum: 1, maximum: 100000 },
+        endsAt: { type: "string", minLength: 10, maxLength: 40 },
+      },
+      ["plugin", "automation", "dailyCap", "endsAt"],
+    ),
+    handler: async (a, ctx) => {
+      // Requested over MCP: the requester rule (issue #27), nobody approves
+      // a sign-off they asked for, Owners included.
+      const r = await requestAutomation(ctx.env, pluginName(a.plugin), a.automation as string, { dailyCap: a.dailyCap, endsAt: a.endsAt }, { userId: ctx.user.id, via: "mcp" });
+      if (!r.ok) throw new ToolError(r.status === 404 ? "automation.unknown" : r.status === 400 ? "input.invalid" : "automation.waiting", r.error);
+      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was turned on. An Owner or a Marketer other than you must approve this ticket in the opensignoff approval inbox." };
+    },
   },
   {
     name: "rollback_plugin",

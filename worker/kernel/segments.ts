@@ -1,5 +1,5 @@
 // Segments: saved filters over contacts (issue #158, contract 0.4;
-// docs/kernel.md section 23). The rule language and its words are
+// docs/kernel.md section 24). The rule language and its words are
 // src/shell/segment-rule.ts (pure, shared with the shell); this module stores
 // rules and evaluates them.
 //
@@ -391,7 +391,7 @@ export async function memberIds(env: KernelEnv, input: unknown, o: { after?: str
 // and every contact a marketing message on `channel` may go to now, in id
 // order, with what was left out and why; `digest` is a SHA-256 over the
 // rule, the channel and the ids, so a ticket can carry the frozen list and
-// prove it is unchanged. Recommended use (docs/kernel.md section 23):
+// prove it is unchanged. Recommended use (docs/kernel.md section 24):
 // resolve once when the ticket is made, store the ids with the ticket, show
 // the count, the exclusions and a sample, and at send time check each
 // frozen recipient again (the list can only shrink; nobody the approver did

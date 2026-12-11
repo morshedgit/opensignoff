@@ -1,5 +1,5 @@
 // The segment rule language (issue #158, contract 0.4; docs/kernel.md
-// section 23). A segment is a saved declarative filter over contacts, never
+// section 24). A segment is a saved declarative filter over contacts, never
 // code. The kernel evaluates it (worker/kernel/segments.ts) with
 // parameterized SQL only; this module is pure and shared, like template.ts:
 // the kernel reads and checks rules with it, and the shell runs the same
@@ -265,8 +265,9 @@ export function describeRule(rule: SegmentRule, title: (key: string) => string |
 // A plugin's rule may read no more than its scopes do (issue #158): only its
 // own contact fields (it cannot see other plugins' fields, docs/contract.md
 // section 3); tags and addresses only with crm.contacts.read; timeline
-// entries only with crm.timeline.read. Consent needs no scope: a send to the
-// segment checks it anyway, and a count says nothing about one person.
+// entries only with crm.timeline.read. No consent clause: with a clause that
+// picks one contact (its own field set to a unique value) a count would tell
+// the plugin that person's consent, suppression or do-not-contact state.
 export function pluginRuleProblems(manifest: { name: string; scopes: readonly string[] }, rule: SegmentRule): string[] {
   const has = new Set(effectiveScopes(manifest.scopes));
   const out: string[] = [];
@@ -275,6 +276,7 @@ export function pluginRuleProblems(manifest: { name: string; scopes: readonly st
     if (c.type === "field" && !c.field.startsWith(`${manifest.name}.`)) out.push(`${at}: a plugin's segment may use only its own contact fields (${manifest.name}.<field>)`);
     if ((c.type === "tag" || c.type === "has") && !has.has("crm.contacts.read")) out.push(`${at}: a ${c.type} clause needs the scope crm.contacts.read`);
     if (c.type === "event" && !has.has("crm.timeline.read")) out.push(`${at}: an event clause needs the scope crm.timeline.read`);
+    if (c.type === "consent") out.push(`${at}: a plugin's segment cannot use a consent clause; a send checks consent itself`);
   });
   return out;
 }

@@ -62,7 +62,11 @@ export type StoredTemplate = { subject?: string; body: string; vars: TemplateVar
 // message has none. The send is refused if Settings, Business changed since,
 // so what was approved is what goes out.
 export type StoredFooter = { business: { name: string; address: string } | null; text: string; fallbackSubject: string | null };
-export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; template?: StoredTemplate; footer?: StoredFooter };
+//
+// `automation` (contract 0.4, issue #167): the message named an automation
+// whose approval did not cover it; `reason` is the kernel's text saying why
+// it needs its own sign-off. `message` never carries the automation name.
+export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; template?: StoredTemplate; footer?: StoredFooter; automation?: { name: string; reason: string } };
 
 // The exact footer an email will carry, from the business as it is now.
 export function footerFor(business: { name: string; address: string } | null, marketing: boolean, subject: string | undefined): StoredFooter {
@@ -122,7 +126,10 @@ export function messagePurpose(manifest: Pick<Manifest, "transactionalMessages">
 export async function prepareContactMessage(env: KernelEnv, input: ContactMessage | TemplateMessage, manifest: (Pick<Manifest, "transactionalMessages"> & Partial<Pick<Manifest, "name" | "contactFields">>) | null): Promise<StoredContactMessage> {
   if (typeof input !== "object" || input === null) throw new NotifyInputError("message must be an object");
   const raw = input as unknown as Record<string, unknown>;
-  for (const k of Object.keys(raw)) if (!["contactId", "channel", "subject", "body", "messageClass", "template", "values"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
+  for (const k of Object.keys(raw)) if (!["contactId", "channel", "subject", "body", "messageClass", "template", "values", "automation"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
+  // Contract 0.4 (issue #167): the stub decides what the name means
+  // (automations.ts); it is never part of the stored message.
+  if (raw.automation !== undefined && (typeof raw.automation !== "string" || !/^[a-z][a-zA-Z0-9]{0,47}$/.test(raw.automation))) throw new NotifyInputError("automation must be the name of one of the plugin's automations");
   const channel = raw.channel as "email" | "sms";
   if (typeof raw.contactId !== "string" || !["email", "sms"].includes(channel)) throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body (or a template)");
   const tpl = templateOf(raw);
@@ -173,7 +180,9 @@ export const BUSINESS_CHANGED_REASON = "The business name or address in Settings
 // Performs an approved notify.contact ticket. `manifest` is the plugin's
 // manifest now: a transactional class it no longer declares makes the
 // message marketing again, so it needs consent.
-export async function deliverContactMessage(env: KernelEnv, plugin: string, approvalId: string, stored: StoredContactMessage, manifest: Pick<Manifest, "transactionalMessages"> | null) {
+// `opts.automation` (issue #167): sent under that automation's approval
+// (`approvalId` is the sign-off that turned it on), said so on the timeline.
+export async function deliverContactMessage(env: KernelEnv, plugin: string, approvalId: string, stored: StoredContactMessage, manifest: Pick<Manifest, "transactionalMessages"> | null, opts: { automation?: string } = {}) {
   const { message, recipient } = stored;
   const contact = await crm.getContact(env, recipient.contactId);
   if (!contact) throw new Error("the contact no longer exists; nothing was sent");
@@ -228,8 +237,8 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   }
   await crm.appendHistory(env, "core", recipient.contactId, {
     kind: "message.sent",
-    summary: `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,
-    data: { channel: ch.name, plugin, approvalId, providerRef: sent.providerRef },
+    summary: opts.automation ? `Sent via ${ch.name} to ${to} by automation ${opts.automation} of plugin ${plugin}, approved in ${approvalId}` : `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,
+    data: { channel: ch.name, plugin, approvalId, providerRef: sent.providerRef, ...(opts.automation ? { automation: opts.automation } : {}) },
   });
   return { ok: true, channel: ch.name, providerRef: sent.providerRef };
 }

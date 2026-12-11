@@ -1,4 +1,4 @@
-// The Segments screen (issue #158, docs/kernel.md section 23). A segment is
+// The Segments screen (issue #158, docs/kernel.md section 24). A segment is
 // a saved rule that picks contacts; the kernel evaluates it. Everyone signed
 // in sees the segments, the rule in words and a count; an Owner or a
 // Marketer builds, saves and deletes them (the kernel enforces both).

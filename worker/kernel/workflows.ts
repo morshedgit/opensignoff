@@ -18,7 +18,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type Workflo
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
-import { approvalQueue, CORE_REQUESTER, endExpiredDeferred, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
+import { approvalQueue, AUTOMATION_SCOPE, CORE_REQUESTER, endExpiredDeferred, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
 import { CONTACT_DELETED_EVENT, recordConfirmations } from "./deletion.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, pluginText, noticeWithheld, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
@@ -27,6 +27,7 @@ import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, testSleepMs } from "./time.ts";
+import type { RunTrigger } from "./automations.ts";
 
 export { isWaitTimeout };
 
@@ -71,8 +72,15 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
         // The requester is named the way the inbox card names them (issue
         // #31): by email, or the user id if the user is gone, with hidden
         // characters shown. Plain text; nothing the user typed as a name.
-        title: a.plugin === CORE_REQUESTER ? await adHocTitle(this.env, a.requestedBy?.userId) : `Sign-off requested by plugin ${a.plugin}`,
-        body: `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
+        // A workspace user asked to turn an automation on (issue #167); its
+        // name is a manifest identifier the validator checked.
+        title:
+          a.plugin === CORE_REQUESTER
+            ? await adHocTitle(this.env, a.requestedBy?.userId)
+            : a.scope === AUTOMATION_SCOPE
+              ? `Sign-off requested: turn on automation ${(a.request as { automation?: string }).automation} of plugin ${a.plugin}`
+              : `Sign-off requested by plugin ${a.plugin}`,
+        body: a.scope === AUTOMATION_SCOPE ? "Its messages would then be sent without a sign-off each. Open the approval inbox to see every text, the trigger, the daily cap and the end date." : `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
         link: "#/approvals",
       });
     });
@@ -118,7 +126,10 @@ export type Step = { sleep: string } | { call: string };
 // `startedBy` is the workspace user whose action started the run (issue
 // #165): its call steps' gated sends record them as run_by. Absent for runs
 // an event handler or a cron started, and for runs started before this.
-export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown>; cause?: Cause | null; startedBy?: string | null };
+// `trigger` (issue #167): what started the run, recorded by the kernel when
+// it started (an action, an event handler or a cron). Absent for runs
+// started before it; such runs send nothing under an automation.
+export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown>; cause?: Cause | null; startedBy?: string | null; trigger?: RunTrigger | null };
 type Phase = "running" | "sleeping" | "done";
 
 async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unknown): Promise<void> {
@@ -196,7 +207,7 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParam
       const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string }> => {
         await setPhase(this.env, id, "running");
         try {
-          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause, startedBy);
+          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause, startedBy, { instanceId: id, workflow, step: i, action: s.call, trigger: event.payload.trigger ?? null, steps });
           return res.ok ? {} : { failed: res.error };
         } catch (err) {
           return { failed: errorMessage(err) };
@@ -223,7 +234,7 @@ export class WorkflowInputError extends Error {}
 
 // WORKFLOWS.start. `key` makes it idempotent: the instance id is derived from
 // plugin, workflow and key, and a second start returns the same run.
-export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null, startedBy: string | null = null): Promise<{ instanceId: string }> {
+export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null, startedBy: string | null = null, trigger: RunTrigger | null = null): Promise<{ instanceId: string }> {
   const wf = declared.find((w) => w.name === name);
   if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new WorkflowInputError("input must be an object");
@@ -240,7 +251,7 @@ export async function startRun(env: KernelEnv, plugin: string, declared: { name:
     .run();
   if (ins.meta.changes === 0) return { instanceId };
   try {
-    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown>, cause, ...(startedBy ? { startedBy } : {}) } });
+    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown>, cause, ...(startedBy ? { startedBy } : {}), ...(trigger ? { trigger } : {}) } });
   } catch (err) {
     if (/already_exists|already exists/i.test(errorMessage(err))) return { instanceId };
     await db.prepare("DELETE FROM workflow_runs WHERE instance_id = ?").bind(instanceId).run();

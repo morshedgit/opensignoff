@@ -1,5 +1,5 @@
 // Issue #158 (contract 0.4): segments, saved filters over contacts
-// (docs/kernel.md section 23, docs/contract.md section 4).
+// (docs/kernel.md section 24, docs/contract.md section 4).
 // Done when: "tag = salon AND last visit over 30 days ago AND email consent"
 // returns the right contacts on test data, with its count in the API (the
 // shell's screen, scripts/shell.test.ts) and over MCP.
@@ -319,10 +319,18 @@ describe("a plugin's segments", () => {
     const own = await stubOk(q, "saveSegment", { name: "Silver", rule: { all: [{ type: "field", field: `${q}.tier`, op: "is", value: "silver" }] } });
     assert.equal(own.plugin, q);
     assert.deepEqual(own.name, { kind: "untrusted_text", text: "Silver", source: "plugin" });
-    assert.equal((await stubOk(q, "countSegment", own.id)).count, 1);
-    const email = await stubOk(q, "countSegment", own.id, { channel: "email" });
-    assert.equal(email.audience.excluded.noConsent.none, 1);
+    const counted = await stubOk(q, "countSegment", own.id);
+    assert.deepEqual(Object.keys(counted).sort(), ["count", "evaluatedAt"], "never an audience");
+    assert.equal(counted.count, 1);
+    // No consent oracle: a plugin cannot ask who may get marketing, by a
+    // channel or by a consent clause, about the one contact its field picks.
+    for (const channel of ["email", "sms"]) {
+      const r = await stub(q, "countSegment", own.id, { channel });
+      assert.equal(r.ok, false);
+      assert.match(r.error!, /takes no options: a plugin cannot ask who may get marketing/);
+    }
     for (const [rule, re] of [
+      [{ all: [{ type: "field", field: `${q}.tier`, op: "is", value: "silver" }, { type: "consent", channel: "email" }] }, /cannot use a consent clause/],
       [{ all: [{ type: "tag", tag }] }, /needs the scope crm\.contacts\.read/],
       [{ all: [{ type: "field", field: `${p}.tier`, op: "set" }] }, /only its own contact fields/],
       [{ all: [{ type: "event", source: p, kind: "salon.visit", when: "ever" }] }, /needs the scope crm\.timeline\.read/],
@@ -343,6 +351,11 @@ describe("a plugin's segments", () => {
     assert.match((await stub(q, "countSegment", user.body.segment.id)).error!, /may read/);
     // p may read it.
     assert.equal((await stubOk(p, "countSegment", user.body.segment.id)).count, 1);
+    // A person's segment with a consent clause is hidden from every plugin.
+    const withConsent = await A.post("/segments", { name: "Tagged, email", rule: { all: [{ type: "tag", tag }, { type: "consent", channel: "email" }] } }, owner);
+    assert.equal(withConsent.status, 201);
+    assert.ok(!(await stubOk(p, "listSegments")).some((s: { id: string }) => s.id === withConsent.body.segment.id));
+    assert.match((await stub(p, "countSegment", withConsent.body.segment.id)).error!, /may read/);
     // A user cannot change the plugin's segment, but can delete it; the plugin cannot touch the user's.
     const change = await A.post("/segments", { id: own.id, name: "Mine now", rule: { all: [{ type: "tag", tag }] } }, owner);
     assert.equal(change.status, 400);
@@ -383,9 +396,11 @@ describe("a preview never counts real contacts", () => {
       const call = async (method: string, ...args: unknown[]) =>
         (await tool("preview_call_action", { previewId: pv.body.previewId, action: "call", input: { o: { binding: "CRM", method, args } } })).body.result.value as { ok: boolean; value?: any; error?: string };
       const rule = { all: [{ type: "field", field: `${p}.tier`, op: "is", value: "gold" }] };
-      const c = await call("countSegment", rule, { channel: "email" });
+      const c = await call("countSegment", rule);
       assert.equal(c.ok, true, JSON.stringify(c));
-      assert.deepEqual([c.value.count, c.value.preview, c.value.audience.sendable], [0, true, 0]);
+      assert.deepEqual([c.value.count, c.value.preview, c.value.audience], [0, true, undefined]);
+      assert.match((await call("countSegment", rule, { channel: "email" })).error!, /takes no options/);
+      assert.match((await call("countSegment", { all: [...rule.all, { type: "consent", channel: "email" }] })).error!, /cannot use a consent clause/);
       const s = await call("saveSegment", { name: "Gold", rule });
       assert.equal(s.ok, true, JSON.stringify(s));
       assert.match(s.value.id, /^preview-/);

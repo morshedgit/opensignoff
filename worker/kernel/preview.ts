@@ -223,11 +223,10 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return [];
       case "CRM.countSegment": {
         if (typeof args[0] === "string") throw new Error(`no segment ${args[0]} that this plugin may read (a preview keeps no segments)`);
+        const o = args[1];
+        if (o !== undefined && o !== null && (typeof o !== "object" || Object.keys(o).length > 0)) throw new Error("countSegment takes no options: a plugin cannot ask who may get marketing");
         previewRule(args[0]);
-        const o = (args[1] ?? {}) as { channel?: unknown };
-        const channel = o.channel === "email" || o.channel === "sms" ? o.channel : null;
-        const zero = { noAddress: 0, suppressed: 0, doNotContact: 0, noConsent: { none: 0, withdrawn: 0, pending: 0, expired: 0 } };
-        return { count: 0, audience: channel ? { channel, matched: 0, sendable: 0, excluded: zero } : null, evaluatedAt: now, preview: true };
+        return { count: 0, evaluatedAt: now, preview: true };
       }
       case "CRM.saveSegment": {
         const input = obj(args[0], "input");
@@ -369,7 +368,7 @@ export class PreviewCrmStub extends PreviewStub {
     return this.op("CRM", "listSegments", []);
   }
   countSegment(segment: unknown, options?: unknown) {
-    return this.op("CRM", "countSegment", [segment, options ?? {}]);
+    return this.op("CRM", "countSegment", options === undefined ? [segment] : [segment, options]);
   }
   saveSegment(input: unknown) {
     return this.op("CRM", "saveSegment", [input]);

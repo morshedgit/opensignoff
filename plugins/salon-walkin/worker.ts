@@ -9,8 +9,15 @@
 // hours, prepare the aftercare text, sleep 17 more days, prepare the refill
 // reminder. The run never waits for a sign-off (owner decision 2026-12-02,
 // "Count from the visit"), so the reminder is prepared 18 days after the
-// visit whatever happened to the aftercare text. Each text is its own
-// notify.contact ticket and is sent only if the Owner approves it.
+// visit whatever happened to the aftercare text.
+//
+// Automation (contract 0.4, issue #167): the manifest declares the
+// follow-up as automation "followUp" (trigger checkIn, workflow aftercare,
+// both exact texts). Until an Owner or a Marketer turns it on, each text is
+// its own notify.contact ticket, sent only if it is approved. Once it is on,
+// the kernel sends each text from the workflow's steps at once, under that
+// one approval, still checking consent and the limits. A text sent any other
+// way (sendAftercare run from the shell) still gets its own ticket.
 //
 // Consent (contract 0.3): a visit is a purchase, so checkIn records implied
 // consent to text messages (crm.consent.write); the kernel sets how long it
@@ -36,18 +43,20 @@ const MESSAGES = {
   refill: "It has been a little over two weeks since your visit. Reply to book your refill.",
 };
 
-// Asks for sign-off on one text and notes it on the contact's timeline. The
-// kernel adds its own "Sent via ..." entry only if the text is approved and
-// actually sent.
+// Sends one text under the follow-up automation, or asks for sign-off on
+// it, and notes which on the contact's timeline. The kernel adds its own
+// "Sent via ..." entry only if the text is actually sent.
 async function prepare(ctx: Ctx, contactId: string, which: keyof typeof MESSAGES, label: string) {
   // Only aftercare is a declared transactional class; the reminder is marketing.
-  const ticket = await ctx.env.NOTIFY.contact({ contactId, channel: "sms", body: MESSAGES[which], ...(which === "aftercare" ? { messageClass: "aftercare" } : {}) });
-  await ctx.env.CRM.appendHistory(contactId, {
-    kind: `salon.${which}_prepared`,
-    summary: `${label} prepared; it waits for approval ${ticket.approvalId} before it is sent`,
-    data: { approvalId: ticket.approvalId },
-  });
-  return { approvalId: ticket.approvalId };
+  const r = await ctx.env.NOTIFY.contact({ contactId, channel: "sms", body: MESSAGES[which], automation: "followUp", ...(which === "aftercare" ? { messageClass: "aftercare" } : {}) });
+  const summary =
+    r.status === "pending_approval"
+      ? `${label} prepared; it waits for approval ${r.approvalId} before it is sent`
+      : r.status === "sent"
+        ? `${label} sent by the follow-up automation (approval ${r.approvalId})`
+        : `${label} not sent by the follow-up automation: ${r.reason ?? "no reason given"}`;
+  await ctx.env.CRM.appendHistory(contactId, { kind: `salon.${which}_${r.status === "pending_approval" ? "prepared" : r.status}`, summary, data: { approvalId: r.approvalId } });
+  return { approvalId: r.approvalId, status: r.status };
 }
 
 export default {

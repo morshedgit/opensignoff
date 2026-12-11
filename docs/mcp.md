@@ -58,13 +58,15 @@ No tool approves, rejects, decides or publishes. `scripts/mcp.test.ts` checks th
 | `request_upgrade` | owner | ticket | `requestUpgrade` |
 | `rollback_plugin` | owner | ticket | `requestUpgrade` with the earlier version's files (section 5) |
 | `request_uninstall` | owner | ticket | `requestUninstall` (issue #166): a `kernel.uninstall` ticket, with `deleteData` to delete the database when it is approved instead of keeping it for 30 days. It only creates the ticket; docs/loader.md "Uninstall path" |
+| `list_automations` | owner, marketer | read | `listAutomations` (issue #167): a plugin's declared automations and their approvals, as `untrusted_data` (source `plugin`) |
+| `request_automation` | owner, marketer | ticket | `requestAutomation` (issue #167): asks to turn on an automation with `dailyCap` and `endsAt`; a `kernel.automation` ticket with the caller as requester, so someone else approves it. docs/kernel.md section 23 |
 | `list_plugins` | any | read | `installedPlugins` |
 | `get_plugin` | any (full bundle: owner) | read | `PluginSupervisor.installed`, `versions` |
 | `get_plugin_log` | owner | read | `readPluginLog` |
 | `list_plugin_actions` | any | read | the registry's manifests; each action's `roles` (contract 0.3), `null` when every role may run it |
 | `call_plugin_action` | any | plugin_action | `PluginSupervisor.callAction`; `action.forbidden` when the action's `roles` leave out the user's role (issue #22) |
 | `find_contacts`, `get_contact`, `find_deals` | any | read | `crm.findContacts`, `getContact`, `getHistory`, `findDeals`; `get_contact` adds `contact.fields`, the values installed plugins keep on the contact (contract 0.4, docs/kernel.md section 22), with title, display name and value wrapped |
-| `list_segments`, `count_segment` | any | read | `listSegments`, `countRule`, `memberIds` (contract 0.4, issue #158, docs/kernel.md section 23): the saved segments with their rule (`untrusted_data`), the rule in words and the fields a rule can use; a count of a saved segment or a rule not saved, with `channel` the audience (who may get marketing there now and why the others may not) and a sample of five contacts. `segment.invalid` lists the rule's problems; `segment.too-broad` when it matches more than the kernel counts |
+| `list_segments`, `count_segment` | any | read | `listSegments`, `countRule`, `memberIds` (contract 0.4, issue #158, docs/kernel.md section 24): the saved segments with their rule (`untrusted_data`), the rule in words and the fields a rule can use; a count of a saved segment or a rule not saved, with `channel` the audience (who may get marketing there now and why the others may not) and a sample of five contacts. `segment.invalid` lists the rule's problems; `segment.too-broad` when it matches more than the kernel counts |
 | `save_segment` | owner, marketer | write | `saveSegment` as the token's user, like `POST /api/segments`: creates a segment or changes one a workspace user made (a plugin's segment only its plugin can change). It sends nothing |
 | `list_approvals` | any | read | `readableApprovals`: what the user may decide plus what they asked for or their plugin action queued (issue #52) |
 | `get_approval` | any | read | `ApprovalQueue.get` with `mayRead` (`mayDecide`, `requestedBy` or `runBy`) |

@@ -419,6 +419,8 @@ export function headline(a: ShellApproval): string {
       return `Install ${who} version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}${isObj(p.keptData) ? (p.keptData.choice === "restore" ? ", restoring its kept data" : p.keptData.choice === "clean" ? ", deleting its kept data" : "") : ""}`;
     case "plugin_uninstall":
       return `Uninstall ${who} version ${reveal(String(p.fromVersion), { newlines: false })}${p.deleteData === true ? " and delete its data" : ""}`;
+    case "automation":
+      return `Turn on automation ${reveal(String(p.automation), { newlines: false })} of ${who}`;
     case "plugin_upgrade":
       if (isObj(p.rollback)) {
         return `Roll back ${who}: restore the code of version ${reveal(String(p.rollback.restoredVersion), { newlines: false })} as version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })} (installed now: ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })})`;
@@ -521,6 +523,8 @@ export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): 
       if (p.sameVersion !== true) return [`The installed version changed after this uninstall was asked for (installed now: ${reveal(String(p.installedVersion ?? "none"), { newlines: false })}). Reject it and ask again.`];
       return [];
     }
+    case "automation":
+      return automationProblems(p);
     case "page_publish": {
       const shape = pageShapeProblems(p as unknown as Record<string, unknown>);
       return shape.length ? shape : opts.approvePageWithHiddenCharacters === undefined ? pageApproveProblems(p) : pageApproveProblems(p, opts.approvePageWithHiddenCharacters);
@@ -631,6 +635,8 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       return isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next)) : bundleView(null, p.next);
     case "plugin_uninstall":
       return uninstallView(p);
+    case "automation":
+      return automationView(p);
     case "plugin_upgrade":
       return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, isAffectedPages(p.affectedPages) ? p.affectedPages : []);
     default:
@@ -665,6 +671,124 @@ function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>
           : `Its database is kept for ${Number(p.keepDays)} days, then deleted. Until then an Owner can delete it sooner on the Plugins screen, and a reinstall of the same plugin can restore it.`,
       ),
     ),
+  );
+}
+
+// Issue #167: turning on an automation. Approve only when every part is
+// there in a known shape and the plugin installed now still declares exactly
+// this automation.
+function automationProblems(p: Record<string, unknown>): string[] {
+  const t = p.trigger;
+  const trigger = isObj(t) && Object.keys(t).length === 1 && (isStr(t.action) || isStr(t.event) || isStr(t.cron));
+  const steps = Array.isArray(p.steps) && p.steps.every((s) => isObj(s) && (isStr(s.sleep) || isStr(s.call)));
+  const messages =
+    Array.isArray(p.messages) &&
+    p.messages.length > 0 &&
+    p.messages.every((m) => isObj(m) && isStr(m.action) && (m.channel === "sms" || m.channel === "email") &&
+        // A body, or a template (issue #159), never both.
+        (isStr(m.body) ? m.template === undefined : isObj(m.template) && isStr(m.template.body) && optStr(m.template.subject) && m.subject === undefined) &&
+        optStr(m.subject) &&
+        optStr(m.messageClass),
+    );
+  const classes = Array.isArray(p.messageClasses) && p.messageClasses.every((c) => isObj(c) && isStr(c.name) && isStr(c.title) && isStr(c.description));
+  if (!isStr(p.automation) || !isStr(p.title) || !isStr(p.description) || !isStr(p.workflow) || !trigger || !steps || !messages || !classes) return ["The automation is incomplete: it needs its trigger, steps and every message."];
+  if (typeof p.dailyCap !== "number" || !Number.isInteger(p.dailyCap) || p.dailyCap < 1 || !isStr(p.endsAt) || !Number.isFinite(Date.parse(p.endsAt))) return ["The daily cap or the end date is missing."];
+  if (p.sameAsInstalled !== true) return ["The plugin was updated after this was asked for, and this automation is not the one installed now. Reject it and ask again."];
+  return [];
+}
+
+const triggerText = (t: Record<string, unknown>): Child[] =>
+  isStr(t.action)
+    ? ["someone runs the plugin's action ", h("code", {}, reveal(t.action, { newlines: false }))]
+    : isStr(t.event)
+      ? ["the plugin's handler of the event ", h("code", {}, reveal(t.event, { newlines: false })), " runs"]
+      : ["the plugin's scheduled job ", h("code", {}, reveal(String(t.cron), { newlines: false })), " runs"];
+
+function automationView(p: Extract<ApprovalPayload, { kind: "automation" }>): VNode {
+  const one = (s: unknown) => reveal(String(s), { newlines: false });
+  const classes = new Map((Array.isArray(p.messageClasses) ? p.messageClasses : []).map((c) => [c.name, c]));
+  const messages = Array.isArray(p.messages) ? p.messages : [];
+  const messageView = (m: (typeof messages)[number]) => {
+    const cls = m.messageClass !== undefined ? classes.get(m.messageClass) : undefined;
+    return h(
+      "li",
+      { class: "automation-message" },
+      h(
+        "dl",
+        { class: "meta" },
+        h("dt", {}, "Channel"),
+        h("dd", {}, m.channel === "sms" ? "Text message (SMS)" : "Email"),
+        h("dt", {}, "Purpose"),
+        h(
+          "dd",
+          {},
+          cls
+            ? ["Transactional, a message class you approved when you installed the plugin: ", byPlugin("the class title and description", h("strong", {}, one(cls.title)), " ", reveal(String(cls.description)))]
+            : "Marketing. Sent only to contacts who consented to it on this channel; opensignoff checks that before every send.",
+        ),
+      ),
+      isObj(m.template)
+        ? [
+            byPlugin(
+              "the template",
+              m.template.subject !== undefined ? h("p", {}, h("strong", {}, "Subject template: "), reveal(String(m.template.subject))) : null,
+              pre(String(m.template.body)),
+            ),
+            h(
+              "p",
+              { class: "muted" },
+              "Written from this template. opensignoff fills its blanks for each contact: the contact's name or first name from your contacts, and your business name and address from Settings. Each such value is one line, at most 500 characters, and never part of a link. The plugin fills nothing in it; a message where it does asks for its own sign-off.",
+            ),
+          ]
+        : byPlugin("the message", m.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(m.subject))) : null, pre(String(m.body))),
+    );
+  };
+  let step = 0;
+  const steps = (Array.isArray(p.steps) ? p.steps : []).map((s) => {
+    step++;
+    if ("sleep" in s) return h("li", {}, `Step ${step}: wait ${one(s.sleep)}.`);
+    const sent = messages.filter((m) => m.action === s.call);
+    return h(
+      "li",
+      {},
+      `Step ${step}: run the action `,
+      h("code", {}, one(s.call)),
+      sent.length ? [`, which sends ${sent.length === 1 ? "this message" : `one of these ${sent.length} messages`}:`, h("ul", {}, sent.map(messageView))] : ", which sends no message under this automation.",
+    );
+  });
+  const r = isObj(p.replaces) ? p.replaces : null;
+  return h(
+    "div",
+    { class: "payload" },
+    h(
+      "p",
+      {},
+      "If you approve, this automation is turned on. From then on each message below is sent to the contact the run is for without a sign-off of its own, exactly as written here. opensignoff still checks consent, the suppression list and your daily sending limit before every send. A message with any other text, or sent any other way, still asks for its own sign-off. Any change to the automation in a plugin update ends this approval.",
+    ),
+    byPlugin("the automation's title and description", h("h3", { class: "plugin-title" }, one(p.title)), h("p", {}, reveal(String(p.description)))),
+    h(
+      "dl",
+      { class: "meta" },
+      h("dt", {}, "Starts"),
+      h("dd", {}, "When ", isObj(p.trigger) ? triggerText(p.trigger) : "(unknown)", " and it starts the workflow ", h("code", {}, one(p.workflow)), " for a contact."),
+      h("dt", {}, "Who receives it"),
+      h(
+        "dd",
+        { id: "automation-recipient" },
+        isObj(p.trigger) && "event" in p.trigger
+          ? "Only the contact who triggered it: the contact the event is about, when it names one. A message to anyone else asks for its own sign-off."
+          : "Each message goes to one contact per run: the contact the run is for, the first one a step sends it to. A message to any other contact asks for its own sign-off.",
+      ),
+      h("dt", {}, "Daily cap"),
+      h("dd", { id: "automation-cap" }, `At most ${Number(p.dailyCap).toLocaleString("en-US")} messages a day (UTC). Messages over it ask for their own sign-off.`),
+      h("dt", {}, "Ends"),
+      h("dd", { id: "automation-ends" }, `${one(p.endsAt)} (UTC). After that its messages ask for their own sign-off again.`),
+      h("dt", {}, "Plugin version"),
+      h("dd", {}, one(p.pluginVersion)),
+    ),
+    h("h4", {}, "Steps"),
+    h("ol", { class: "automation-steps" }, steps),
+    r ? h("p", { class: "notice" }, `It replaces the approval ${one(r.approvalId)} of this automation (now ${one(r.state)}: at most ${Number(r.dailyCap)} messages a day until ${one(r.endsAt)}), which stops.`) : null,
   );
 }
 
@@ -798,6 +922,10 @@ function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message
       p.message.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(p.message.subject))) : null,
       isStr(p.message.body) ? pre(p.message.body) : h("p", { class: "notice error" }, "The message has no body."),
     ),
+    // Issue #167: why the automation it named did not cover it (kernel text).
+    isObj(p.automation)
+      ? h("p", { class: "notice", id: "automation-not-covered" }, `The plugin sent this from its automation ${reveal(String(p.automation.name), { newlines: false })}, but that approval does not cover it, so it needs its own sign-off: ${reveal(String(p.automation.reason))}`)
+      : null,
     p.message.channel === "email" ? footerView(p) : null,
     isObj(p.template) ? templateView(p.template) : null,
   );

@@ -100,7 +100,7 @@ export async function getContacts(env: KernelEnv, ids: readonly string[]): Promi
   return ids.flatMap((id) => (byId.has(id) ? [toContact(byId.get(id)!)] : []));
 }
 
-const likeEscape =(s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 export async function findContacts(env: KernelEnv, query: ContactQuery | undefined): Promise<Contact[]> {
   const q = (query ?? {}) as Record<string, unknown>;
