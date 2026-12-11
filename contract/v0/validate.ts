@@ -93,8 +93,10 @@ export const FORBIDDEN_CREDENTIAL_HEADERS: readonly string[] = [
   "x-http-method", "x-http-method-override", "x-method-override",
   "content-type", "content-encoding", "user-agent", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
   "x-test-original-host",
+  "x-real-ip", "true-client-ip", "client-ip", "x-original-url", "x-rewrite-url",
+  "accept", "range", "if-match", "if-none-match", "if-modified-since",
 ];
-export const FORBIDDEN_CREDENTIAL_HEADER_PREFIXES: readonly string[] = ["proxy-", "sec-", "cf-"];
+export const FORBIDDEN_CREDENTIAL_HEADER_PREFIXES: readonly string[] = ["proxy-", "sec-", "cf-", "content-", "x-forwarded-"];
 export const credentialHeaderForbidden = (header: string): boolean => {
   const h = header.toLowerCase();
   return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
@@ -105,7 +107,7 @@ export type Manifest = {
   version: string;
   scopes: string[];
   http?: { allowedHosts: string[]; credentials?: Credential[] };
-  events?: { emits?: { type: string; payloadSchema?: Record<string, unknown> }[]; subscribes?: string[] };
+  events?: { emits?: { type: string; payloadSchema?: Record<string, unknown>; readScopes?: string[] }[]; subscribes?: string[] };
   crons?: { name: string; schedule: string }[];
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
@@ -357,6 +359,33 @@ function checkManifest(m: Manifest, add: Add): void {
     if (minorOf(m.contractVersion) < 3) add("manifest.contract-feature", F, `/actions/${i}/roles`, 'roles is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
     if (!a.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i}/roles`, 'roles must include "owner": an Owner may run every action');
   });
+
+  // Contract 0.3: the read scopes an emitted event's payload needs (issue #12).
+  (m.events?.emits ?? []).forEach((e, i) => {
+    if (e.readScopes !== undefined && minorOf(m.contractVersion) < 3)
+      add("manifest.contract-feature", F, `/events/emits/${i}/readScopes`, 'readScopes is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
+  });
+}
+
+// The read scopes a subscriber needs to receive `type` (issue #12): a core
+// event's read scope, or what the emitting plugin declares in readScopes. An
+// event whose emitter declares nothing needs none; that is every event of a
+// 0.1 or 0.2 emitter. `emitters` are the installed manifests, plus the one
+// being installed when it subscribes to its own events.
+export function eventReadScopes(type: string, emitters: readonly Manifest[]): string[] {
+  const core = CORE_EVENTS.find((e) => e.type === type);
+  if (core) return [core.requires];
+  const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
+  return emitter?.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
+}
+
+// The subscribed events whose read scopes `subscriber` does not hold, with
+// the scopes it lacks.
+export function missingEventScopes(subscriber: Manifest, emitters: readonly Manifest[]): { type: string; missing: string[] }[] {
+  const held = effectiveScopes(subscriber.scopes);
+  return (subscriber.events?.subscribes ?? [])
+    .map((type) => ({ type, missing: eventReadScopes(type, emitters).filter((s) => !held.includes(s)) }))
+    .filter((x) => x.missing.length > 0);
 }
 
 // Whether a person with this role may run this action (issue #22). Absent

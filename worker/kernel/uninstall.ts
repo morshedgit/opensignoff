@@ -7,6 +7,7 @@
 // supervisor's alarm deletes it then), or deleted at once when the ticket
 // says so. A later install of the same name chooses to restore that database
 // or to start clean (install.ts, keptData).
+import type { Bundle } from "../../contract/v0/validate.ts";
 import { approvalQueue, signalTicket, type Approval } from "./approvals.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
@@ -80,16 +81,42 @@ export async function uninstallPayload(env: KernelEnv, a: Approval): Promise<Rec
 
 // The kept-data part of an install payload (issue #166): present only when
 // there is kept data or the ticket chose what to do with it.
-export async function keptDataView(env: KernelEnv, plugin: string, choice: KeptChoice | undefined): Promise<Record<string, unknown>> {
-  const kept = await plugins(env, plugin).keptData();
+// It names the uninstalled plugin (its display name and author, the plugin's
+// own text) and says whether the new bundle's worker.ts is the code that
+// was uninstalled, so the approver can tell a reinstall from a different
+// plugin under the same name taking the data over.
+export async function keptDataView(env: KernelEnv, plugin: string, choice: KeptChoice | undefined, next: Bundle): Promise<Record<string, unknown>> {
+  const sup = plugins(env, plugin);
+  const kept = await sup.keptData();
   if (!kept && !choice) return {};
-  return {
-    keptData: {
-      choice: choice ?? null,
-      exists: kept !== null,
-      ...(kept ? { version: kept.version, uninstalledAt: kept.uninstalledAt, deleteAfter: kept.deleteAfter } : {}),
-    },
-  };
+  let about: Record<string, unknown> = {};
+  if (kept) {
+    const old = await sup.versionBundle(kept.hash);
+    let m: { displayName?: unknown; author?: { name?: unknown } } = {};
+    try {
+      m = JSON.parse(old?.["manifest.json"] ?? "{}");
+    } catch {}
+    about = {
+      version: kept.version,
+      uninstalledAt: kept.uninstalledAt,
+      deleteAfter: kept.deleteAfter,
+      displayName: typeof m.displayName === "string" ? m.displayName : plugin,
+      author: typeof m.author?.name === "string" ? m.author.name : null,
+      sameCode: old !== null && old["worker.ts"] === next["worker.ts"],
+    };
+  }
+  return { keptData: { choice: choice ?? null, exists: kept !== null, ...about } };
+}
+
+// Issue #166: withdraws every pending ticket an earlier install of `name`
+// left behind (other install requests stay). Only while the name is not
+// installed: a live plugin's tickets are its own.
+export async function withdrawLeftovers(env: KernelEnv, name: string): Promise<string[]> {
+  if (await plugins(env, name).installed()) return [];
+  const reason = `The plugin ${name} was uninstalled before this request was decided, so it was withdrawn and nothing was performed.`;
+  const ids = await approvalQueue(env).withdrawPending(name, reason, "kernel.install");
+  for (const id of ids) await signalTicket(env, id);
+  return ids;
 }
 
 // The performer of an approved kernel.uninstall ticket. The supervisor goes

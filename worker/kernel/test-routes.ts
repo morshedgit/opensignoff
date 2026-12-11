@@ -33,6 +33,7 @@ app.post("/plugins/install", async (c) => {
 // Issue #166: the supervisor's kept-data record, and its retention alarm run
 // now as if the time were up.
 app.get("/plugins/:name/kept-data", async (c) => c.json({ kept: await plugins(c.env, c.req.param("name")).keptData() }));
+app.get("/plugins/:name/versions", async (c) => c.json({ versions: await plugins(c.env, c.req.param("name")).versions() }));
 app.post("/plugins/:name/kept-data/expire", async (c) => {
   await plugins(c.env, c.req.param("name")).expireKeptDataForTest();
   return c.json({ ok: true });
@@ -161,6 +162,21 @@ for (const decision of ["approve", "reject"] as const) {
 // show the outcome).
 app.get("/workflow-runs/:plugin/:id", async (c) => c.json(await runStatus(c.env, c.req.param("plugin"), c.req.param("id"))));
 
+// Marks a run done in the kernel's table without terminating its instance,
+// as an uninstall whose terminate failed leaves it (issue #166), so a test
+// can check that the run stops when it wakes.
+app.post("/workflow-row/:id/mark-done", async (c) => {
+  const db = await database(c.env);
+  await db.prepare("UPDATE workflow_runs SET phase = 'done', updated_at = ? WHERE instance_id = ?").bind(new Date().toISOString(), c.req.param("id")).run();
+  return c.json({ ok: true });
+});
+
+// The kernel's own row for a run (phase and outcome).
+app.get("/workflow-row/:id", async (c) => {
+  const db = await database(c.env);
+  return c.json({ row: await db.prepare("SELECT phase, outcome FROM workflow_runs WHERE instance_id = ?").bind(c.req.param("id")).first() });
+});
+
 // Calls the queue's expiry directly, as the ticket's Workflow does when its
 // wait times out, to test the guard on its own.
 app.post("/approvals/:id/expire", async (c) => c.json(await approvalQueue(c.env).expire(c.req.param("id"))));
@@ -170,6 +186,14 @@ app.post("/fake-core/channel-fails", async (c) => {
   const { on } = await c.req.json<{ on: boolean }>();
   await fakeCore(c.env).setChannelFails(on === true);
   return c.json({ ok: true });
+});
+
+// A pending sign-off of a plugin that is not installed, as an uninstall
+// whose withdraw step failed leaves it (issue #166).
+app.post("/approvals/leftover", async (c) => {
+  const { plugin } = await c.req.json<{ plugin: string }>();
+  const ticket = await approvalQueue(c.env).create({ plugin, scope: "approvals.request", title: "Leftover", request: { title: "Leftover", items: [{ kind: "text", label: "a", text: "b" }] } });
+  return c.json({ ticket });
 });
 
 // A ticket whose expiry is already past and whose Workflow has not run its

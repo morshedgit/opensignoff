@@ -673,7 +673,21 @@ function keptDataView(k: Record<string, unknown>): VNode {
       : k.choice === "clean"
         ? `This plugin was uninstalled before. If you approve, the database of that install${ver}${when} is deleted and the plugin starts with an empty one. This cannot be undone.`
         : `This plugin was uninstalled before, and the database of that install${ver}${when} is kept. This request does not say whether to restore it or delete it.`;
-  return h("p", { class: `notice${k.choice === "clean" && k.exists ? " error" : ""}` }, text);
+  const main = h("p", { class: `notice${k.choice === "clean" && k.exists ? " error" : ""}` }, text);
+  if (!k.exists || k.exists === undefined) return main;
+  // The plugin that was uninstalled, in its own words (plugin text), and
+  // whether this bundle runs the same code over that data.
+  const who = isStr(k.displayName) ? reveal(k.displayName, { newlines: false }) : "";
+  const by = isStr(k.author) ? ` by ${reveal(k.author, { newlines: false })}` : "";
+  return h(
+    "div",
+    {},
+    main,
+    h("p", { class: "id" }, `The uninstalled plugin called itself "${who}"${by}.`),
+    k.sameCode === true
+      ? h("p", { class: "id" }, "This bundle has the same code (worker.ts) as the uninstalled plugin.")
+      : h("p", { class: `notice${k.choice === "restore" ? " error" : ""}` }, "This bundle's code (worker.ts) is different from the uninstalled plugin's. Different code would read and change that data."),
+  );
 }
 
 function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode {

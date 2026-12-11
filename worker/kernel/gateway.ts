@@ -138,6 +138,18 @@ export function gatewayTimeoutMs(env: { SPIKE_ROUTES?: string; TEST_GATEWAY_TIME
   return GATEWAY_TIMEOUT_MS;
 }
 
+// Puts the secret in its header. A secret with CR or LF, or any value the
+// runtime refuses, fails with fixed text: the runtime's own error can echo the
+// value, so it is never passed on (issue #174).
+export function setCredentialHeader(headers: Headers, credential: string, header: string, scheme: string | undefined, secret: string): void {
+  if (/[\r\n]/.test(secret)) throw new Error(`credential ${credential} holds a line break and cannot be sent in a header`);
+  try {
+    headers.set(header, scheme ? `${scheme} ${secret}` : secret);
+  } catch {
+    throw new Error(`credential ${credential} cannot be sent in the ${header} header`);
+  }
+}
+
 // Sends a request. It is prepared (checked and normalized) first; when
 // `expected` is given (a stored http.write request), the prepared request must
 // equal it, so what is sent is exactly what was approved.
@@ -152,7 +164,7 @@ export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpCon
     // The credential's header and scheme (contract 0.3, issue #14); by
     // default `Authorization: Bearer <secret>` (owner decision 2026-12-02).
     const { header, scheme } = credentialWire(cred);
-    headers.set(header, scheme ? `${scheme} ${secret}` : secret);
+    setCredentialHeader(headers, prepared.credential, header, scheme, secret);
   }
   const url = new URL(prepared.url);
   let target = prepared.url;

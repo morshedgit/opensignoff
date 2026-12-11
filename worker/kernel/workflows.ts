@@ -117,7 +117,9 @@ type Phase = "running" | "sleeping" | "done";
 async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unknown): Promise<void> {
   const db = await database(env);
   await db
-    .prepare("UPDATE workflow_runs SET phase = ?, outcome = COALESCE(?, outcome), updated_at = ? WHERE instance_id = ?")
+    // A run the kernel ended (an uninstall, issue #166) stays done: a step
+    // still in flight cannot write "running" or "sleeping" over it.
+    .prepare(`UPDATE workflow_runs SET phase = ?, outcome = COALESCE(?, outcome), updated_at = ? WHERE instance_id = ?${phase === "done" ? "" : " AND phase != 'done'"}`)
     .bind(phase, outcome === undefined ? null : JSON.stringify(outcome), new Date().toISOString(), id)
     .run();
 }

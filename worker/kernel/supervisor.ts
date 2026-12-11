@@ -451,6 +451,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         hash,
         now,
       );
+      // A reinstall over kept data starts a new version history: rollback
+      // never reaches the uninstalled plugin's code (manager decision,
+      // issue #166). Clean already removed it; restore removes it here.
+      if (kept) this.ctx.storage.sql.exec("DELETE FROM _os_versions");
       pending.forEach((f, i) => this.ctx.storage.sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", f, hashes[i], now));
       this.ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at, code_migrations) VALUES (?, ?, ?, ?, ?)",

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, type Session } from "./kit.ts";
+import { api, bundle, PROBE_ACTIONS, probeWorker, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -29,12 +29,29 @@ after(async () => {
 let counter = 0;
 const uniqueName = () => `un-${process.pid % 1000}-${++counter}`;
 
+// The probe worker plus `slow`: waits input.o.ms, then calls a stub, so a test
+// can approve an uninstall while the call runs.
+const slowWorker = (version: string) =>
+  probeWorker(version).replace(
+    "  actions: {",
+    `  actions: {
+    async slow(input: any, ctx: any) {
+      await new Promise((r) => setTimeout(r, input.o.ms));
+      const o = input.o;
+      try { return { ok: true, value: await ctx.env[o.binding][o.method](...(o.args ?? [])) }; }
+      catch (err: any) { return { ok: false, error: String(err?.message ?? err) }; }
+    },`,
+  );
+
 // A probe plugin that can ask for sign-offs, start a sleeping workflow and
-// publish pages.
-function uninstallBundle(name: string, o: { version?: string; migrations?: string[] } = {}): Bundle {
-  const files = bundle({ name, version: o.version, contractVersion: "0.2", scopes: ["approvals.request", "workflows.run", "pages.publish"], migrations: o.migrations });
+// publish pages. "later" sleeps a week; "soon" sleeps 3 seconds.
+function uninstallBundle(name: string, o: { version?: string; migrations?: string[]; code?: string } = {}): Bundle {
+  const files = bundle({ name, version: o.version, contractVersion: "0.2", scopes: ["approvals.request", "workflows.run", "pages.publish"], migrations: o.migrations, actions: [...PROBE_ACTIONS, "slow"], worker: slowWorker(o.code ?? "v1") });
   const m = JSON.parse(files["manifest.json"]);
-  m.workflows = [{ name: "later", description: "Waits a week, then runs.", steps: [{ sleep: "1 week" }, { call: "version" }] }];
+  m.workflows = [
+    { name: "later", description: "Waits a week, then runs.", steps: [{ sleep: "1 week" }, { call: "version" }] },
+    { name: "soon", description: "Waits 3 seconds, then runs.", steps: [{ sleep: "3 seconds" }, { call: "version" }] },
+  ];
   files["manifest.json"] = JSON.stringify(m);
   return files;
 }
@@ -169,9 +186,13 @@ describe("the kept database and a reinstall", () => {
     const b = uninstallBundle(name);
     await install(b);
     await sql(name, "INSERT INTO notes (body) VALUES ('kept row')");
+    // Two versions in its history before the uninstall.
+    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: uninstallBundle(name, { version: "1.1.0" }) });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    await approveOk(up.body.ticket.approvalId);
     await uninstall(name);
     const k1 = await kept(name);
-    assert.equal(k1.version, "1.0.0");
+    assert.equal(k1.version, "1.1.0");
     assert.ok((await A.get("/kept-data", owner)).body.kept.some((e: { name: string }) => e.name === name));
     assert.equal((await A.get("/kept-data", marketer)).status, 403);
 
@@ -187,9 +208,22 @@ describe("the kept database and a reinstall", () => {
     const res = await requestInstall(b, "restore");
     assert.equal(res.status, 202, JSON.stringify(res.body));
     const card = (await A.get(`/approvals/${res.body.ticket.approvalId}`, owner)).body.approval;
-    assert.deepEqual({ choice: card.payload.keptData.choice, exists: card.payload.keptData.exists }, { choice: "restore", exists: true });
+    const kd = card.payload.keptData;
+    assert.deepEqual(
+      { choice: kd.choice, exists: kd.exists, displayName: kd.displayName, author: kd.author, sameCode: kd.sameCode },
+      { choice: "restore", exists: true, displayName: `Test ${name}`, author: "morshedgit", sameCode: true },
+    );
+    // Different code over the same data is flagged on its card.
+    const other = await requestInstall(uninstallBundle(name, { code: "v2" }), "restore");
+    assert.equal(other.status, 202, JSON.stringify(other.body));
+    assert.equal((await A.get(`/approvals/${other.body.ticket.approvalId}`, owner)).body.approval.payload.keptData.sameCode, false);
+    assert.equal((await k.post(`/test/approvals/${other.body.ticket.approvalId}/reject`, { userId: "owner-1" })).status, 200);
     await approveOk(res.body.ticket.approvalId);
     assert.deepEqual((await sql(name, "SELECT body FROM notes")).value, [{ body: "kept row" }]);
+    // A restore starts a new version history: rollback cannot reach the
+    // uninstalled plugin's code.
+    const versions = (await k.get(`/test/plugins/${name}/versions`)).body.versions as { current: boolean }[];
+    assert.equal(versions.length, 1, JSON.stringify(versions));
     // Once decided, the card keeps the choice and does not claim the data is gone.
     const decided = (await A.get(`/approvals/${res.body.ticket.approvalId}`, owner)).body.approval;
     assert.deepEqual(decided.payload.keptData, { choice: "restore" });
@@ -233,5 +267,73 @@ describe("the kept database and a reinstall", () => {
     assert.equal((await A.post(`/kept-data/${asked}/delete`, {}, owner)).status, 200);
     assert.equal(await kept(asked), null);
     assert.equal((await A.post(`/kept-data/${asked}/delete`, {}, owner)).status, 404);
+  });
+});
+
+type LogLine = { kind: string; message: string; data?: { instanceId?: string } };
+const logOf = async (name: string) => (await A.get(`/plugins/${name}/log`, owner)).body.log as LogLine[];
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("nothing of the plugin outlives an approved uninstall", () => {
+  test("a call still running when the uninstall is approved cannot ask for a sign-off or start a run", async () => {
+    const name = uniqueName();
+    await install(uninstallBundle(name));
+    const ask = { binding: "APPROVALS", method: "request", args: [{ title: "Late", items: [{ kind: "text", label: "a", text: "b" }] }] };
+    const start = { binding: "WORKFLOWS", method: "start", args: ["later", {}] };
+    const began = Date.now();
+    const calls = [act(name, "slow", { o: { ...ask, ms: 3000 } }), act(name, "slow", { o: { ...start, ms: 3000 } })];
+    await pause(500);
+    await uninstall(name);
+    for (const res of await Promise.all(calls)) {
+      // The call either ended with the plugin (local workerd aborts it with
+      // the facet: "plugin uninstalled"), or its stub refused.
+      if (res.status === 200) assert.equal(res.body.result.ok, false, JSON.stringify(res.body));
+      else assert.match(JSON.stringify(res.body), /plugin uninstalled/);
+    }
+    // Past the moment the plugin's code makes its stub calls, whether or not
+    // the kernel still waited for it.
+    await pause(Math.max(0, began + 4500 - Date.now()));
+    const left = (await k.get(`/test/approvals?plugin=${name}`)).body.approvals as { state: string }[];
+    assert.deepEqual(left.filter((a) => a.state === "pending"), [], JSON.stringify(left));
+    assert.ok(!(await logOf(name)).some((l) => l.kind === "workflow.started"), "no run was started");  });
+
+  test("a run the kernel marked done without terminating it stops when it wakes", async () => {
+    const name = uniqueName();
+    await install(uninstallBundle(name));
+    const run = await stub(name, "WORKFLOWS", "start", ["soon", {}]);
+    const id = run.instanceId as string;
+    const row = async () => (await k.get(`/test/workflow-row/${id}`)).body.row as { phase: string; outcome: string | null };
+    for (let i = 0; i < 40 && (await row()).phase !== "sleeping"; i++) await pause(100);
+    assert.equal((await row()).phase, "sleeping");
+    await k.post(`/test/workflow-row/${id}/mark-done`, {});
+    let stopped: LogLine | undefined;
+    for (let i = 0; i < 100 && !stopped; i++) {
+      stopped = (await logOf(name)).find((l) => l.kind === "workflow.stopped" && l.data?.instanceId === id);
+      if (!stopped) await pause(200);
+    }
+    assert.ok(stopped, "the run logged that it stopped");
+    assert.match(stopped.message, /the kernel already ended this run/);
+    assert.ok(!(await logOf(name)).some((l) => l.kind === "workflow.ran" && l.data?.instanceId === id), "its action never ran");
+    assert.equal((await row()).phase, "done");
+  });
+
+  test("a sign-off left pending by an uninstalled plugin is withdrawn by a reinstall, when asked and when approved", async () => {
+    const name = uniqueName();
+    const b = uninstallBundle(name);
+    await install(b);
+    await uninstall(name);
+    const first = (await k.post("/test/approvals/leftover", { plugin: name })).body.ticket;
+    const req = await requestInstall(b, "restore");
+    assert.equal(req.status, 202, JSON.stringify(req.body));
+    const t1 = await ticket(first.approvalId);
+    assert.equal(t1.state, "withdrawn");
+    assert.match(t1.withdrawnReason, /was uninstalled/);
+    // The install request itself stays pending; a leftover made after it is
+    // withdrawn when it is approved.
+    assert.equal((await ticket(req.body.ticket.approvalId)).state, "pending");
+    const second = (await k.post("/test/approvals/leftover", { plugin: name })).body.ticket;
+    await approveOk(req.body.ticket.approvalId);
+    assert.equal((await ticket(second.approvalId)).state, "withdrawn");
+    assert.equal((await k.post(`/test/approvals/${second.approvalId}/approve`, { userId: "owner-1" })).status, 409);
   });
 });

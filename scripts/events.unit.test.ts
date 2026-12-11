@@ -25,6 +25,19 @@ test("subscribersOf: only plugins that subscribe, hold events.subscribe and, for
   assert.deepEqual(await subscribersOf(env, "em.ping", ["reader"]), ["noread"], "no echo: a plugin on the chain is left out");
 });
 
+// Issue #12: a 0.3 emitter's readScopes hold every subscriber, 0.1 ones
+// included, at delivery; events that declare none reach every subscriber.
+test("subscribersOf: a plugin event declaring readScopes skips subscribers without them", async () => {
+  const env = { DB: fakeD1() } as any;
+  const now = new Date().toISOString();
+  const emitter = { contractVersion: "0.3", name: "em", displayName: "em", version: "1.0.0", scopes: ["events.emit"], actions: [], events: { emits: [{ type: "em.ping", description: "x", readScopes: ["crm.contacts.read"] }, { type: "em.open", description: "y" }] } };
+  await register(env, emitter as any, now);
+  await register(env, manifest("old", ["events.subscribe"], ["em.ping", "em.open"]), now);
+  await register(env, manifest("reader", ["events.subscribe", "crm.contacts.read"], ["em.ping", "em.open"]), now);
+  assert.deepEqual(await subscribersOf(env, "em.ping"), ["reader"], "a 0.1 subscriber without the scope is skipped");
+  assert.deepEqual(await subscribersOf(env, "em.open"), ["old", "reader"], "an event without readScopes reaches both");
+});
+
 // Issue #23: two rate budgets per plugin. Core events of CRM writes outside
 // any chain (depth 0, an import) have their own, larger budget; the plugin's
 // own emits and its writes inside a chain keep EMIT_LIMIT_PER_MINUTE.

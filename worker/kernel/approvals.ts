@@ -23,7 +23,7 @@ import { deliverContactMessage, notifyUsers, type StoredContactMessage } from ".
 import { affectedPages, pagePayload, publishFromTicket, PUBLISH_SCOPE, type PreparedPage } from "./pages.ts";
 import { database } from "./schema.ts";
 import { DAY_MS } from "./time.ts";
-import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, type KeptChoice } from "./uninstall.ts";
+import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
 // Who or what created a ticket: a gated scope ("notify.contact",
 // "http.write"), "approvals.request", or a kernel action ("kernel.install",
@@ -286,10 +286,12 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // sends and sign-offs and the kernel's tickets for it alike. One guarded
   // UPDATE: a ticket decided first keeps its decision, and a withdrawn ticket
   // can never be decided (decide() needs 'pending'). Returns the ids.
-  withdrawPending(plugin: string, reason: string): string[] {
+  // `exceptScope` leaves that scope's tickets pending (a reinstall keeps
+  // other install requests of the name).
+  withdrawPending(plugin: string, reason: string, exceptScope: string | null = null): string[] {
     const now = new Date().toISOString();
     return this.ctx.storage.sql
-      .exec<{ id: string }>("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE plugin = ? AND state = 'pending' RETURNING id", now, reason, plugin)
+      .exec<{ id: string }>("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE plugin = ? AND state = 'pending' AND scope IS NOT ? RETURNING id", now, reason, plugin, exceptScope)
       .toArray()
       .map((r) => r.id);
   }
@@ -456,7 +458,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       return {
         kind: "plugin_install",
         next: req.bundle,
-        ...(a.state === "pending" ? await keptDataView(env, a.plugin, req.keptData as KeptChoice | undefined) : req.keptData ? { keptData: { choice: req.keptData } } : {}),
+        ...(a.state === "pending" ? await keptDataView(env, a.plugin, req.keptData as KeptChoice | undefined, req.bundle as Bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {}),
       };
     case UNINSTALL_SCOPE:
       return uninstallPayload(env, a);
@@ -541,6 +543,9 @@ class PerformFailure extends Error {}
 const PERFORMERS: Record<string, Performer> = {
   "kernel.install": async (env, a) => {
     const { bundle, keptData } = a.request as { bundle: Bundle; keptData?: KeptChoice };
+    // Issue #166: nothing left pending by an earlier install of this name
+    // may be performed under this one.
+    await withdrawLeftovers(env, a.plugin);
     return plugins(env, a.plugin).install(bundle, { mode: "install", consent: true, ...(keptData ? { keptData } : {}) });
   },
   "kernel.upgrade": async (env, a) => {

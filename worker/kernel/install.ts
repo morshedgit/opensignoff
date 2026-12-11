@@ -4,10 +4,11 @@
 // Every caller (the test routes now, the MCP server and git sync later) goes
 // through these two functions.
 import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
-import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
-import { isKeptChoice, type KeptChoice } from "./uninstall.ts";
+import { installedPlugins } from "./registry.ts";
+import { isKeptChoice, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
 export type ConsentReport = Omit<UpgradeReport, "ok" | "errors" | "manifest">;
 
@@ -38,7 +39,35 @@ async function consentItems(env: KernelEnv, manifest: Manifest): Promise<Approva
   for (const type of manifest.events?.subscribes ?? []) {
     items.push({ kind: "text", label: `Receives event: ${type}`, text: await eventDescription(env, type) });
   }
+  // Contract 0.3 (issue #12): installed plugins that subscribe to an event
+  // this plugin declares readScopes for, but lack them, stop receiving it.
+  // A rollback is not refused for this (requestUpgrade), so its card names
+  // the events the restored code will not receive.
+  const others = (await installedPlugins(env)).filter((p) => p.name !== manifest.name).map((p) => p.manifest);
+  for (const { type, missing } of missingEventScopes(manifest, [manifest, ...others])) {
+    items.push({ kind: "text", label: `Withheld event: ${type}`, text: `This plugin subscribes to this event but lacks ${missing.join(", ")}, so it will not receive it.` });
+  }
+  for (const sub of others) {
+    for (const { type, missing } of missingEventScopes(sub, [manifest])) {
+      items.push({ kind: "text", label: `Withheld event: ${type}`, text: `Plugin ${sub.name} subscribes to this event but lacks ${missing.join(", ")}, so it will not receive it.` });
+    }
+  }
   return items;
+}
+
+// Contract 0.3 (issue #12): a plugin may not subscribe to an event whose
+// installed emitter declares readScopes it does not hold. Delivery
+// (events.ts subscribersOf) withholds such events anyway; this refuses early
+// with a reason. Decided by the scopes held, not by contractVersion, so a 0.1
+// or 0.2 subscriber is held to it too.
+async function eventScopeErrors(env: KernelEnv, manifest: Manifest): Promise<BundleError[]> {
+  const emitters = [manifest, ...(await installedPlugins(env)).filter((p) => p.name !== manifest.name).map((p) => p.manifest)];
+  return missingEventScopes(manifest, emitters).map(({ type, missing }) => ({
+    code: "manifest.event-scope-missing",
+    file: "manifest.json",
+    path: `/events/subscribes/${(manifest.events?.subscribes ?? []).indexOf(type)}`,
+    message: `the event ${type} carries data that needs ${missing.join(", ")}; add ${missing.length > 1 ? "those scopes" : "that scope"} or stop subscribing`,
+  }));
 }
 
 async function eventDescription(env: KernelEnv, type: string): Promise<string> {
@@ -78,6 +107,12 @@ export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { ke
   } else if (opts.keptData === "restore") {
     return { ok: false, status: 409, error: `no database of an uninstalled ${manifest.name} is kept, so there is nothing to restore` };
   }
+  const scopeErrors = await eventScopeErrors(env, manifest);
+  if (scopeErrors.length > 0) return { ok: false, status: 422, error: "bundle is not valid", errors: scopeErrors };
+  // Issue #166: a pending ticket left by an earlier install of this name (the
+  // uninstall's withdraw step is best effort) must never be performed under
+  // the new install. Withdrawn here, and again when the install is approved.
+  await withdrawLeftovers(env, manifest.name);
   const ticket = await approvalQueue(env).create({
     plugin: manifest.name,
     scope: "kernel.install",
@@ -103,6 +138,10 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
   const full = validateUpgrade(current.bundle, bundle);
   if (!full.ok || !full.manifest) return { ok: false, status: 422, error: "upgrade is not valid", errors: full.errors };
   const { ok: _ok, errors: _errors, manifest, ...report } = full;
+  if (!rollback) {
+    const scopeErrors = await eventScopeErrors(env, manifest);
+    if (scopeErrors.length > 0) return { ok: false, status: 422, error: "upgrade is not valid", errors: scopeErrors };
+  }
   const ticket = await approvalQueue(env).create({
     plugin: current.name,
     scope: "kernel.upgrade",

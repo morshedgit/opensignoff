@@ -14,6 +14,7 @@ import {
   credentialWire,
   cronProblem,
   effectiveScopes,
+  missingEventScopes,
   pagePathProblem,
   SCOPES,
   validateBundle,
@@ -788,6 +789,14 @@ describe("contract 0.3: credential header and scheme", () => {
     }
   });
 
+  test("refused: each prefix and name added in issue #174, in any case", () => {
+    const names = ["X-Real-IP", "True-Client-IP", "Client-IP", "X-Original-URL", "X-Rewrite-URL", "Accept", "Range", "If-Match", "If-None-Match", "If-Modified-Since"];
+    const prefixed = ["Content-Language", "content-disposition", "X-Forwarded-Port", "x-forwarded-server", "Proxy-Foo", "Sec-Foo", "CF-Foo"];
+    for (const header of [...names, ...prefixed]) {
+      expectOnly(withCred({ header }), "manifest.credential-header", { path: "/http/credentials/0/header" });
+    }
+  });
+
   test("refused: a header name or scheme that is not an HTTP token", () => {
     for (const header of ["X Api", "X-Api:", "", "X\nY", "x".repeat(65)]) expectOnly(withCred({ header }), "schema.pattern", { path: "/http/credentials/0/header" });
     for (const scheme of ["Bearer x", "<b>", "a\r\n", "Bas\u0000ic"]) expectOnly(withCred({ scheme }), "schema.pattern", { path: "/http/credentials/0/scheme" });
@@ -976,5 +985,24 @@ describe("contract 0.3: per-action roles", () => {
     const r = upgrade(["owner", "marketer"], ["owner"]);
     assert.deepEqual(r.widenedRoles, []);
     assert.equal(r.needsConsent, false);
+  });
+});
+
+// Contract 0.3: read scopes on emitted events (issue #12).
+describe("contract 0.3: readScopes on emitted events", () => {
+  const withReadScopes = (readScopes: unknown, version = "0.3") =>
+    mutate((p) => ((p.manifest.contractVersion = version), (p.ui.contractVersion = version), (p.manifest.events.emits[0].readScopes = readScopes)));
+
+  test("a 0.3 emitter may declare them", () => assert.deepEqual(validateBundle(withReadScopes(["crm.contacts.read"])).errors, []));
+  test("a 0.1 or 0.2 bundle cannot", () => expectOnly(withReadScopes(["crm.contacts.read"], "0.2"), "manifest.contract-feature", { path: "/events/emits/0/readScopes" }));
+  test("only the CRM read scopes", () => expectOnly(withReadScopes(["crm.contacts.write"]), "schema.enum", { path: "/events/emits/0/readScopes/0" }));
+
+  test("missingEventScopes: what a subscriber of any version lacks; a write scope counts for its read", () => {
+    const emitter = { contractVersion: "0.3", name: "em", version: "1.0.0", scopes: [], actions: [], events: { emits: [{ type: "em.ping", readScopes: ["crm.contacts.read"] }, { type: "em.open" }] } };
+    const sub = (scopes: string[]) => ({ contractVersion: "0.1", name: "sub", version: "1.0.0", scopes: ["events.subscribe", ...scopes], actions: [], events: { subscribes: ["em.ping", "em.open"] } });
+    assert.deepEqual(missingEventScopes(sub([]), [emitter]), [{ type: "em.ping", missing: ["crm.contacts.read"] }]);
+    assert.deepEqual(missingEventScopes(sub(["crm.contacts.read"]), [emitter]), []);
+    assert.deepEqual(missingEventScopes(sub(["crm.contacts.write"]), [emitter]), []);
+    assert.deepEqual(missingEventScopes(sub([]), []), [], "an emitter that is not installed declares nothing");
   });
 });
