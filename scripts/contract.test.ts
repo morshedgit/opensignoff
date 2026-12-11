@@ -1143,6 +1143,10 @@ describe("contract 0.4: automations", () => {
     test("may use the kernel's blanks", () =>
       assert.deepEqual(validateBundle(withTemplate({ body: "Hi {{ contact.firstName | there }}, book your refill at {{ business.name }}." })).errors, []));
     test("may not use values", () => expectOnly(withTemplate({ body: "Hi, {{ values.offer }}" }), "manifest.automation-message", { path: "/automations/0/messages/2/template/body" }));
+    test("may not use contact fields, nor anything but the four blanks", () => {
+      for (const body of ["Your shade: {{ contact.fields.nailShade | coral }}", "Hi {{contact.email}}", "Hi {{ contact.name }}, open {{ unclosed"])
+        expectOnly(withTemplate({ body }), "manifest.automation-message", { path: "/automations/0/messages/2/template/body" });
+    });
     test("a text message template has no subject", () => expectOnly(withTemplate({ subject: "Refill", body: "Hi" }), "manifest.automation-message", { path: "/automations/0/messages/2/template/subject" }));
     test("a body and a template together", () => {
       const { errors } = validateBundle(withTemplate({ body: "Hi" }, { body: "Hi" }));
@@ -1191,6 +1195,7 @@ describe("contract 0.4: contactFields", () => {
   const withFields = (fields: unknown, o: { version?: string; scope?: boolean } = {}) =>
     mutate((p) => {
       p.manifest.contractVersion = p.ui.contractVersion = o.version ?? "0.4";
+      if (o.version === "0.3") delete p.manifest.automations;
       if (o.scope !== false) p.manifest.scopes.push("crm.fields.write");
       if (fields !== undefined) p.manifest.contactFields = fields;
     });
@@ -1236,7 +1241,7 @@ describe("contract 0.4: contactFields", () => {
       withFields(from),
       mutate((p) => {
         p.manifest.contractVersion = p.ui.contractVersion = "0.4";
-        p.manifest.version = "1.3.0";
+        p.manifest.version = "1.4.0";
         p.manifest.scopes.push("crm.fields.write");
         p.manifest.contactFields = to;
       }),

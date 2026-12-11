@@ -4,7 +4,7 @@
 // the trigger check, and the bounds of a cap and an end date.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { AutomationInputError, checkCap, checkEndsAt, matchMessage, triggerMatches } from "../worker/kernel/automation-rules.ts";
+import { AutomationInputError, checkCap, checkEndsAt, eventEntry, kernelBlanksOnly, matchMessage, recipientProblem, stepsMatch, triggerMatches } from "../worker/kernel/automation-rules.ts";
 import type { AutomationMessage } from "../contract/v0/validate.ts";
 
 const declared: AutomationMessage[] = [
@@ -15,7 +15,7 @@ const declared: AutomationMessage[] = [
 const plain = (m: Record<string, unknown>) => ({ message: { contactId: "c1", ...m } as never });
 const fromTemplate = (subject: string | undefined, body: string, sources: string[]) => ({
   message: { contactId: "c1", channel: "email", subject: "Hi Ana", body: "Hello Ana, from Example Salon." } as never,
-  template: { ...(subject !== undefined ? { subject } : {}), body, vars: sources.map((source, i) => ({ tag: `t${i}`, name: `n${i}`, value: "v", source })) as never },
+  template: { ...(subject !== undefined ? { subject } : {}), body, vars: sources.map((source, i) => ({ tag: `t${i}`, name: source === "plugin" ? `values.v${i}` : source === "business" ? "business.name" : "contact.firstName", value: "v", source })) as never },
 });
 
 describe("matchMessage", () => {
@@ -39,6 +39,40 @@ describe("matchMessage", () => {
     assert.equal(matchMessage(declared, "sendHello", fromTemplate(undefined, t.body, ["contact"])), -1);
     assert.equal(matchMessage(declared, "sendHello", plain({ channel: "email", subject: "Hi Ana", body: "Hello Ana, from Example Salon." })), -1, "the rendered text sent as plain text is not the template");
     assert.equal(matchMessage(declared, "sendNote", fromTemplate("Thanks", "Thank you for visiting.", [])), -1, "a declared plain text sent as a template is not covered");
+  });
+});
+
+describe("only the kernel's blanks (PR #193 review)", () => {
+  const withVars = (names: string[]) => ({ template: { body: "x", vars: names.map((name) => ({ tag: name, name, value: "v", source: "contact" })) as never } });
+  test("contact.fields is text the plugin writes, though its source is the contact", () => {
+    assert.equal(kernelBlanksOnly(withVars(["contact.name", "contact.firstName", "business.name", "business.address"])), true);
+    assert.equal(kernelBlanksOnly(withVars(["contact.firstName", "contact.fields.nailShade"])), false);
+    assert.equal(kernelBlanksOnly(withVars(["values.offer"])), false);
+    assert.equal(kernelBlanksOnly({}), true, "a plain message");
+    const t = declared[2].template!;
+    const m = { ...fromTemplate(t.subject, t.body, []), template: { subject: t.subject, body: t.body, vars: withVars(["contact.fields.tier"]).template.vars } };
+    assert.equal(matchMessage(declared, "sendHello", m), -1);
+  });
+});
+
+describe("the run's steps and recipient (PR #193 review)", () => {
+  const steps = [{ sleep: "24 hours" }, { call: "sendAftercare" }];
+  test("the run's own steps must equal the approved ones", () => {
+    assert.equal(stepsMatch({ steps }, { steps: [{ sleep: "24 hours" }, { call: "sendAftercare" }] }), true);
+    assert.equal(stepsMatch({ steps }, { steps: [{ sleep: "23 hours" }, { call: "sendAftercare" }] }), false, "other timing");
+    assert.equal(stepsMatch({ steps }, {}), false, "a run that recorded no steps");
+  });
+  test("an event that names a contact binds the recipient; one that names none does not", () => {
+    const form = eventEntry({ type: "salon.form", payload: { contactId: "c1", formId: "f" } });
+    assert.deepEqual(form, { kind: "event", name: "salon.form", contactId: "c1" });
+    assert.equal(recipientProblem({ trigger: form }, "c1"), null);
+    assert.match(recipientProblem({ trigger: form }, "c2")!, /other than the one the event/);
+    assert.equal(eventEntry({ type: "a.b", payload: { kind: "untrusted_data", value: { contactId: "c3" } } }).contactId, "c3");
+    const none = eventEntry({ type: "a.b", payload: { visitId: 4 } });
+    assert.deepEqual(none, { kind: "event", name: "a.b" });
+    assert.equal(recipientProblem({ trigger: none }, "c9"), null, "then sendUnderAutomation holds one contact per run step");
+    assert.equal(recipientProblem({ trigger: { kind: "action", name: "checkIn" } }, "c9"), null);
+    assert.equal(triggerMatches({ event: "salon.form" }, form), true, "the contact does not change the trigger match");
   });
 });
 

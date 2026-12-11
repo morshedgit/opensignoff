@@ -35,6 +35,8 @@ const PLUGIN = "salon-walkin";
 let t: PluginTestKernel;
 let marketer: Session;
 let marketer2: Session;
+// The bundle installed last, for the tests that update it again.
+let latest: Record<string, string>;
 
 before(async () => {
   t = await pluginTestKernel(PLUGIN, { timeScale: SCALE });
@@ -282,6 +284,7 @@ describe("automations: approve a follow-up once, then its texts go out without a
     const up = await t.k.post(`/test/plugins/${PLUGIN}/upgrade`, { bundle: next });
     assert.equal(up.status, 202, JSON.stringify(up.body));
     assert.equal((await t.decide(up.body.ticket.approvalId, "approve")).status, 200);
+    latest = next;
     const r = await ask({ dailyCap: 10, endsAt: inDays(30) });
     assert.equal(r.status, 202, JSON.stringify(r.body));
     const id = r.body.ticket.approvalId;
@@ -297,5 +300,49 @@ describe("automations: approve a follow-up once, then its texts go out without a
     assert.equal(refill.approvalId, id);
     assert.equal(refill.message.body, "Hi Sample, it has been about two weeks since your visit. Reply to book your refill.");
     assert.deepEqual(await messagesFor(v.contactId), [], "no ticket for either text");
+  });
+
+  // Manager decision on PR #193: the run's trigger (an action) names no
+  // contact, so each declared message covers one contact per run step.
+  test("a covered message goes to one contact per run step; the same text to another contact in that step gets its own ticket", async () => {
+    const other = await checkIn("Sample Other", "+15550200021");
+    await t.until("the automated aftercare of Other", async () => ((await sentFor(other.contactId)).length ? true : null));
+    const next = { ...latest };
+    next["manifest.json"] = next["manifest.json"].replace('"version": "1.3.2"', '"version": "1.3.3"');
+    const to = JSON.stringify(other.contactId);
+    next["worker.ts"] = next["worker.ts"].replace("    sendAftercare(input", "    async sendAftercare(input").replace(
+      'return prepare(ctx, input.contactId, "aftercare", "Aftercare text");',
+      `const r = await prepare(ctx, input.contactId, "aftercare", "Aftercare text");\n      if (input.contactId !== ${to}) await prepare(ctx, ${to}, "aftercare", "Aftercare text");\n      return r;`,
+    );
+    assert.notEqual(next["worker.ts"], latest["worker.ts"], "the worker sends to a second contact");
+    assert.notEqual(next["manifest.json"], latest["manifest.json"]);
+    const up = await t.k.post(`/test/plugins/${PLUGIN}/upgrade`, { bundle: next });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    assert.deepEqual(up.body.report.changedAutomations, [], "the automation itself is unchanged");
+    assert.equal((await t.decide(up.body.ticket.approvalId, "approve")).status, 200);
+    latest = next;
+    const v = await checkIn("Sample Eleven", "+15550200022");
+    await t.until("the automated aftercare of Eleven", async () => ((await sentFor(v.contactId)).length ? true : null));
+    assert.match((await ticketFor(other.contactId, AFTERCARE)).payload.automation.reason, /one contact per run/);
+    assert.equal((await sentFor(other.contactId)).filter((s) => s.message.body === AFTERCARE).length, 1, "Other got only the aftercare of its own run");
+  });
+
+  test("a run started before an update keeps its old steps and timing, so an approval of the new ones does not cover it", async () => {
+    const v = await checkIn("Sample Twelve", "+15550200023");
+    const next = { ...latest };
+    const m = JSON.parse(next["manifest.json"]);
+    m.version = "1.3.4";
+    m.workflows[0].steps[2] = { sleep: "16 days" };
+    next["manifest.json"] = JSON.stringify(m, null, 2);
+    const up = await t.k.post(`/test/plugins/${PLUGIN}/upgrade`, { bundle: next });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    assert.deepEqual(up.body.report.changedAutomations, ["followUp"]);
+    assert.equal((await t.decide(up.body.ticket.approvalId, "approve")).status, 200);
+    latest = next;
+    const r = await ask({ dailyCap: 10, endsAt: inDays(30) });
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    assert.equal((await t.decide(r.body.ticket.approvalId, "approve", { as: marketer2 })).status, 200);
+    const refill = await t.until("the refill ticket of Twelve", async () => (await messagesFor(v.contactId)).find((a) => String(a.payload.message.body).includes("two weeks since your visit")), 20_000);
+    assert.match(refill.payload.automation.reason, /other steps or timing/);
   });
 });

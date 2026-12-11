@@ -771,6 +771,14 @@ function automationView(p: Extract<ApprovalPayload, { kind: "automation" }>): VN
       { class: "meta" },
       h("dt", {}, "Starts"),
       h("dd", {}, "When ", isObj(p.trigger) ? triggerText(p.trigger) : "(unknown)", " and it starts the workflow ", h("code", {}, one(p.workflow)), " for a contact."),
+      h("dt", {}, "Who receives it"),
+      h(
+        "dd",
+        { id: "automation-recipient" },
+        isObj(p.trigger) && "event" in p.trigger
+          ? "Only the contact who triggered it: the contact the event is about, when it names one. A message to anyone else asks for its own sign-off."
+          : "Each message goes to one contact per run: the contact the run is for, the first one a step sends it to. A message to any other contact asks for its own sign-off.",
+      ),
       h("dt", {}, "Daily cap"),
       h("dd", { id: "automation-cap" }, `At most ${Number(p.dailyCap).toLocaleString("en-US")} messages a day (UTC). Messages over it ask for their own sign-off.`),
       h("dt", {}, "Ends"),

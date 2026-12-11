@@ -15,7 +15,7 @@ import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
-import type { RunStep, RunTrigger } from "./automations.ts";
+import { eventEntry, type RunStep, type RunTrigger } from "./automation-rules.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
@@ -564,7 +564,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (stored.chain.includes(m.name)) return { delivered: false };
     // Scopes again at delivery (issue #177): an upgrade since the find step.
     if (!(await mayReceiveNow(this.env, m, event.type))) return { delivered: false };
-    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name), null, null, { kind: "event", name: event.type })));
+    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name), null, null, eventEntry(event))));
     return { delivered: true };
   }
 

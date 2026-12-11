@@ -207,7 +207,7 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParam
       const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string }> => {
         await setPhase(this.env, id, "running");
         try {
-          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause, startedBy, { instanceId: id, workflow, step: i, action: s.call, trigger: event.payload.trigger ?? null });
+          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause, startedBy, { instanceId: id, workflow, step: i, action: s.call, trigger: event.payload.trigger ?? null, steps });
           return res.ok ? {} : { failed: res.error };
         } catch (err) {
           return { failed: errorMessage(err) };

@@ -496,6 +496,30 @@ function checkManifest(m: Manifest, add: Add): void {
   }
 }
 
+// Contract 0.4 (issue #167): the only template blanks an automation sends
+// without a ticket each. The kernel fills them from its own records; the
+// plugin writes none of them (values and contact.fields are the plugin's
+// text per person, so they always get their own ticket).
+export const AUTOMATION_BLANKS = ["contact.name", "contact.firstName", "business.name", "business.address"];
+
+// The placeholder names in a template's text ("{{ name | default }}"), as
+// written; anything that is not a plain name comes back as written, so it
+// is refused too. The renderer (src/shell/template.ts) is the full check.
+export function templatePlaceholders(text: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  for (;;) {
+    const open = text.indexOf("{{", i);
+    if (open < 0) return out;
+    const close = text.indexOf("}}", open + 2);
+    if (close < 0) return [...out, text.slice(open, open + 60)];
+    const inner = text.slice(open + 2, close);
+    const bar = inner.indexOf("|");
+    out.push((bar < 0 ? inner : inner.slice(0, bar)).trim());
+    i = close + 2;
+  }
+}
+
 // Contract 0.4 (issue #167): an automation names a declared workflow, a
 // trigger that can start it, and texts its own call steps send.
 function checkAutomations(m: Manifest, add: Add): void {
@@ -528,7 +552,9 @@ function checkAutomations(m: Manifest, add: Add): void {
         if (msg.subject !== undefined) add("manifest.automation-message", F, `${mat}/subject`, "a message with a template puts its subject in template.subject");
         if (msg.channel === "sms" && msg.template.subject !== undefined) add("manifest.automation-message", F, `${mat}/template/subject`, "a text message (sms) has no subject");
         for (const k of ["subject", "body"] as const) {
-          if (/\{\{\s*values\./.test(msg.template[k] ?? "")) add("manifest.automation-message", F, `${mat}/template/${k}`, "an automation's template may use only contact.name, contact.firstName, business.name and business.address, never values: text the plugin writes per person needs its own sign-off");
+          const bad = templatePlaceholders(msg.template[k] ?? "").find((n) => !AUTOMATION_BLANKS.includes(n));
+          if (bad !== undefined)
+            add("manifest.automation-message", F, `${mat}/template/${k}`, `"${bad.slice(0, 60)}": an automation's template may use only ${AUTOMATION_BLANKS.join(", ")}, never values or contact.fields: text the plugin writes per person needs its own sign-off`);
         }
       }
       if (msg.messageClass !== undefined && !classes.has(msg.messageClass)) add("manifest.automation-message", F, `${mat}/messageClass`, `"${msg.messageClass}" is not one of transactionalMessages`);

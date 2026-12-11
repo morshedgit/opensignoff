@@ -37,8 +37,8 @@ import { deliverContactMessage, notifyUsers, type StoredContactMessage } from ".
 import { database } from "./schema.ts";
 import { SendDeferred, utcDay } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
-import { AutomationInputError, checkCap, checkEndsAt, matchMessage, triggerMatches, type RunStep } from "./automation-rules.ts";
-export { AutomationInputError, checkEndsAt, matchMessage, MAX_AUTOMATION_DAYS, MAX_DAILY_CAP, triggerMatches, type RunStep, type RunTrigger } from "./automation-rules.ts";
+import { AutomationInputError, checkCap, checkEndsAt, kernelBlanksOnly, matchMessage, recipientProblem, stepsMatch, triggerMatches, type RunStep } from "./automation-rules.ts";
+export { AutomationInputError, checkEndsAt, eventEntry, matchMessage, MAX_AUTOMATION_DAYS, MAX_DAILY_CAP, triggerMatches, type RunStep, type RunTrigger } from "./automation-rules.ts";
 
 export type AutomationState = "active" | "paused" | "stopped" | "ended";
 type Row = {
@@ -292,9 +292,12 @@ export async function coverage(env: KernelEnv, plugin: string, manifest: Manifes
   if (!d) return no(`The plugin declares no automation ${name}.`);
   if (!run || run.workflow !== d.automation.workflow) return no(`It was not sent from a step of workflow ${d.automation.workflow}, the workflow of automation ${name}.`);
   if (!triggerMatches(d.automation.trigger, run.trigger)) return no(`The run sending it was not started the way automation ${name} says it starts.`);
-  if (stored.template?.vars.some((v) => v.source === "plugin")) return no(`It fills a blank of its template with the plugin's own text (values), which automation ${name} never sends without a sign-off of its own.`);
+  if (!stepsMatch(d, run)) return no(`The run sending it was started with other steps or timing than automation ${name} was approved with (it began before an update, or before this version).`);
+  if (!kernelBlanksOnly(stored)) return no(`It fills a blank of its template with text the plugin writes (values or contact fields), which automation ${name} never sends without a sign-off of its own.`);
   const messageIndex = matchMessage(d.automation.messages, run.action, stored);
   if (messageIndex < 0) return no(`Its text, template, subject, channel or class is not exactly one of the messages approved for this step of automation ${name}.`);
+  const other = recipientProblem(run, stored.recipient.contactId);
+  if (other) return no(`${other}, so automation ${name} does not cover it.`);
   const row = await activeRow(env, plugin, name);
   if (!row) return no(`Automation ${name} is not turned on.`);
   if (row.definition !== automationDefinitionJson(d)) return no(`Automation ${name} changed in an update since it was approved, so its approval no longer covers it.`);
@@ -314,8 +317,9 @@ export async function sendUnderAutomation(env: KernelEnv, plugin: string, stored
   const id = crypto.randomUUID();
   const contactId = stored.recipient.contactId;
   const out = (status: AutomatedSend["status"], reason?: string): AutomatedSend => ({ status, approvalId: row.id, automation: row.name, ...(reason ? { reason } : {}) });
-  // One place in the cap, and at most one try per run step, message and
-  // contact: a single statement, so two sends cannot both take the last place.
+  // One place in the cap, and one contact per run step and message (manager
+  // decision on PR #193: a covered message goes to one person per run): a
+  // single statement, so two sends cannot both take the last place.
   const claim = await db
     .prepare(
       `INSERT OR IGNORE INTO automation_sends (id, automation_id, day, run_id, step, message, contact_id, counted, status, at)
@@ -324,8 +328,15 @@ export async function sendUnderAutomation(env: KernelEnv, plugin: string, stored
     .bind(id, row.id, day, run.instanceId, run.step, messageIndex, contactId, new Date(now).toISOString(), row.id, day, row.daily_cap)
     .run();
   if (claim.meta.changes === 0) {
-    const dup = await db.prepare("SELECT 1 FROM automation_sends WHERE automation_id = ? AND run_id = ? AND step = ? AND message = ? AND contact_id = ?").bind(row.id, run.instanceId, run.step, messageIndex, contactId).first();
-    if (dup) return out("not_sent", "This step of the run already sent this message to this contact, so it was not sent again.");
+    const was = await db
+      .prepare("SELECT contact_id, status FROM automation_sends WHERE automation_id = ? AND run_id = ? AND step = ? AND message = ?")
+      .bind(row.id, run.instanceId, run.step, messageIndex)
+      .first<{ contact_id: string; status: string }>();
+    if (was && was.contact_id !== contactId) return { ticket: `Automation ${row.name} covers this message for one contact per run, and this step already used it for another contact, so this one needs its own sign-off.` };
+    // The same contact: a step that ran again. One that was sent (or tried)
+    // is not sent twice; one that became a ticket becomes a ticket again.
+    if (was && was.status !== "ticketed") return out("not_sent", "This step of the run already sent this message to this contact, so it was not sent again.");
+    if (was) return { ticket: `This message already needed its own sign-off when this step first ran, so it needs one again.` };
     return { ticket: `Automation ${row.name} reached its daily cap of ${row.daily_cap} messages (UTC day), so this message needs its own sign-off.` };
   }
   const settle = (status: "sent" | "not_sent" | "ticketed", counted: 0 | 1) => db.prepare("UPDATE automation_sends SET status = ?, counted = ? WHERE id = ?").bind(status, counted, id).run();

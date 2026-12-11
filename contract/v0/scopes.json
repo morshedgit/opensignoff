@@ -149,7 +149,7 @@
       "effect": "send",
       "requiresApproval": true,
       "title": "Message your contacts (with your approval)",
-      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it in your approval queue: the message itself, or an automation that covers exactly that text."
+      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it: either the message itself, or an automation that covers that exact text. In an approved automation, only the contact's name and the business's name and address are filled in for each person."
     },
     {
       "name": "http.read",

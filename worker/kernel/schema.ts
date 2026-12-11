@@ -597,7 +597,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     //   end date the approver saw, and its state. At most one row per plugin
     //   and automation is active or paused; a new approval stops the old one.
     // - automation_sends: one row per message a covered call step tried to
-    //   send, so a run step sends each message to a contact at most once and
+    //   send, so a run step sends each message to one contact at most once and
     //   the daily cap is counted (`counted` = 1 while the row holds a place
     //   for its UTC day).
     name: "0023_automations",
@@ -629,7 +629,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         counted INTEGER NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'not_sent', 'ticketed')),
         at TEXT NOT NULL,
-        UNIQUE (automation_id, run_id, step, message, contact_id)
+        UNIQUE (automation_id, run_id, step, message)
       )`,
       `CREATE INDEX IF NOT EXISTS automation_sends_day ON automation_sends (automation_id, day, counted)`,
     ],
