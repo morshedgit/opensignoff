@@ -924,7 +924,7 @@ describe("contract 0.3: per-action roles", () => {
   const withRoles = (roles: unknown, version = v03) => mutate((p) => (version(p), (p.manifest.actions[0].roles = roles)));
 
   test("a 0.3 bundle may limit an action to some roles", () => assert.deepEqual(validateBundle(withRoles(["owner", "marketer"])).errors, []));
-  test("a 0.1 or 0.2 bundle cannot", () => expectOnly(withRoles(["owner"], () => {}), "manifest.contract-feature", { path: "/actions/0/roles" }));
+  test("a 0.1 or 0.2 bundle cannot", () => expectOnly(withRoles(["owner"], (p) => downgrade(p, "0.2")), "manifest.contract-feature", { path: "/actions/0/roles" }));
   test("the list must include owner", () => expectOnly(withRoles(["marketer", "staff"]), "manifest.action-roles", { path: "/actions/0/roles" }));
   test("only the three roles", () => expectOnly(withRoles(["owner", "admin"]), "schema.enum", { path: "/actions/0/roles/1" }));
 
@@ -933,7 +933,7 @@ describe("contract 0.3: per-action roles", () => {
       withRoles(from),
       mutate((p) => {
         v03(p);
-        p.manifest.version = "1.2.0";
+        p.manifest.version = "1.3.0";
         if (to === undefined) delete p.manifest.actions[0].roles;
         else p.manifest.actions[0].roles = to;
       }),
@@ -952,7 +952,7 @@ describe("contract 0.3: per-action roles", () => {
       withRoles(["owner"]),
       mutate((p) => {
         v03(p);
-        p.manifest.version = "1.2.0";
+        p.manifest.version = "1.3.0";
         const a = p.manifest.actions[0];
         const old = a.name;
         a.name = "renamedAction";
