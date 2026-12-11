@@ -936,6 +936,14 @@ describe("test routes are off unless the test harness enables them", () => {
       ["GET", "/test/api-routes"],
       ["POST", "/test/identity/expire"],
       ["POST", "/test/previews/00000000-0000-0000-0000-000000000000/expire"],
+      ["GET", "/test/plugins/x/kept-data"],
+      ["POST", "/test/plugins/x/kept-data/expire"],
+      ["GET", "/test/plugins/x/versions"],
+      ["POST", "/test/approvals/leftover"],
+      ["POST", "/test/plugins/x/calls/open"],
+      ["GET", "/test/plugins/x/calls/y"],
+      ["GET", "/test/workflow-row/x"],
+      ["POST", "/test/workflow-row/x/mark-done"],
     ] as const) {
       const res = method === "GET" ? await plain.get(path) : await plain.post(path, { bundle: {} });
       assert.equal(res.status, 404, `${method} ${path}: ${JSON.stringify(res.body)}`);

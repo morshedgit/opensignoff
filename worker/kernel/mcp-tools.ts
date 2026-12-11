@@ -23,6 +23,7 @@ import { isPreviewId, PREVIEW_TTL_MS, previewSupervisor } from "./preview.ts";
 import { PREVIEW_CAP, PREVIEW_LOADS_PER_HOUR, releasePreview, reservePreview } from "./preview-cap.ts";
 import { affectedPages, livePages, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
 import { installedPlugins, registryEntry } from "./registry.ts";
+import { requestUninstall } from "./uninstall.ts";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -159,6 +160,8 @@ function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"])
       request = {
         files: Object.keys(bundle).sort().map((path) => ({ path, bytes: new TextEncoder().encode(bundle[path]).length })),
         ...(typeof req.fromVersion === "string" ? { fromVersion: ver(req.fromVersion) } : {}),
+        // Issue #166: what a reinstall does with the kept database.
+        ...(req.keptData === "restore" || req.keptData === "clean" ? { keptData: req.keptData } : {}),
         ...(req.report !== undefined ? { report: untrustedData(req.report && typeof req.report === "object" ? reportFor(req.report, viewer.role) : req.report, "plugin") } : {}),
         // The public forms the Owner consents to (issue #84): all of them on
         // an install, the new or changed ones on an upgrade. Owner only, like
@@ -190,6 +193,8 @@ function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"])
     ...(a.comment ? { comment: a.comment } : {}),
     ...(a.result ? { result: untrustedData(a.result.value, a.result.source) } : {}),
     ...(failureOfResult(a.result) ? { failure: failureOfResult(a.result) } : {}),
+    // Kernel text: why the kernel withdrew the ticket (issue #166).
+    ...(a.withdrawnReason ? { withdrawnReason: a.withdrawnReason } : {}),
     ...(detail ? { request } : {}),
   };
 }
@@ -520,11 +525,25 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "request_install",
-    description: "Ask for a new plugin to be installed. The bundle is validated and put in the approval inbox with its consent screen. It is never installed by this call. Returns the approval id and a link to the inbox.",
+    description:
+      'Ask for a new plugin to be installed. The bundle is validated and put in the approval inbox with its consent screen. It is never installed by this call. Returns the approval id and a link to the inbox. If a plugin of the same name was uninstalled and its database is still kept, keptData is required: "restore" takes that data over (every migration applied to it must be in the bundle unchanged), "clean" deletes it and starts with an empty database. Ask the user which they want.',
     access: OWNER,
     effect: "ticket",
-    inputSchema: obj({ bundle: bundleSchema }, ["bundle"]),
-    handler: async (a, ctx) => requestOutcome(await requestInstall(ctx.env, a.bundle), ctx),
+    inputSchema: obj({ bundle: bundleSchema, keptData: { enum: ["restore", "clean"] } }, ["bundle"]),
+    handler: async (a, ctx) => requestOutcome(await requestInstall(ctx.env, a.bundle, { keptData: a.keptData }), ctx),
+  },
+  {
+    name: "request_uninstall",
+    description:
+      "Ask for an installed plugin to be uninstalled. It only puts an uninstall ticket in the approval inbox; an Owner must approve it there. Once approved, the plugin's actions, event handlers, crons and workflows stop, its waiting sign-offs are withdrawn, its public pages are taken down and its keys are removed; its log stays. Its database is kept for 30 days (a later request_install of the same name may restore it) unless deleteData is true, which deletes it when the ticket is approved.",
+    access: OWNER,
+    effect: "ticket",
+    inputSchema: obj({ plugin: pluginNameSchema, deleteData: { type: "boolean" } }, ["plugin"]),
+    handler: async (a, ctx) => {
+      const r = await requestUninstall(ctx.env, pluginName(a.plugin), { deleteData: a.deleteData });
+      if (!r.ok) throw new ToolError(r.status === 404 ? "plugin.unknown" : r.status === 400 ? "input.invalid" : "plugin.conflict", r.error);
+      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was uninstalled or changed. An Owner must approve this ticket in the opensignoff approval inbox." };
+    },
   },
   {
     name: "request_upgrade",
@@ -714,7 +733,7 @@ export const MCP_TOOLS: McpTool[] = [
       "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for (youAskedForIt: they can never approve those), and the sends their plugin actions queued (youRanIt: a Staff member can only read these, an Owner may still decide them). An approved ticket with `failure` did not go through. This tool cannot decide anything.",
     access: ANY,
     effect: "read",
-    inputSchema: obj({ state: { enum: ["pending", "approved", "rejected", "changes_requested", "expired", "all"] }, plugin: { type: "string", maxLength: 40 } }),
+    inputSchema: obj({ state: { enum: ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn", "all"] }, plugin: { type: "string", maxLength: 40 } }),
     handler: async (a, ctx) => {
       const state = (a.state as string | undefined) ?? "pending";
       const rows = await readableApprovals(ctx.env, ctx.user, { ...(state !== "all" ? { state: state as Approval["state"] } : {}), ...(a.plugin ? { plugin: a.plugin as string } : {}) });

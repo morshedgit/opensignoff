@@ -471,6 +471,19 @@ describe("refusals", () => {
     assert.deepEqual(await counters(`fh:${name}/`), [], "refused before the counters: no counter row at all");
   });
 
+  test("after an uninstall, a post to the old form with a token from before is refused and stores nothing (#166)", async () => {
+    const { name, path } = await setup();
+    const t = await aged(path);
+    const res = await A.post(`/plugins/${name}/uninstall`, {}, owner);
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    const done = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(done.body.approval.result?.value?.ok, true, JSON.stringify(done.body));
+    const email = `gone-${name}@example.com`;
+    assertRefused(await formPost(name, { _os_t: t, name: "After Uninstall", email }), "form.unknown");
+    assert.equal(await contactByEmail(email), undefined);
+    assert.deepEqual(await counters(`fh:${name}/`), [], "refused before the counters");
+  });
+
   test("a form changed between the publish request and its approval fails the approval", async () => {
     const name = uniqueName();
     const form = formOf("signup");

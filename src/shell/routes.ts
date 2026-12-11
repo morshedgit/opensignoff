@@ -1,7 +1,7 @@
 // Hash routes of the admin shell. The shell is one static page; plugins are
 // installed at run time, so their pages cannot be prebuilt.
 //
-//   #/                          installed plugins
+//   #/                          installed plugins (Owner: uninstall, kept data)
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/approvals                 approvals waiting for a decision
 //   #/approvals/all             every approval
@@ -23,7 +23,8 @@ import { ApprovalInbox } from "./approvals.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { PagesViews } from "./pages-view.ts";
-import { PluginView, pageHref } from "./plugin-view.ts";
+import { PluginView } from "./plugin-view.ts";
+import { PluginsHome } from "./plugins-home.ts";
 import { h, type VNode } from "./vdom.ts";
 
 export type Route =
@@ -84,6 +85,7 @@ export class Shell {
   readonly #navigate: (hash: string) => void;
   readonly #account: AccountViews;
   #pages: PagesViews;
+  #home: PluginsHome;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
   #userId: string | null = null;
@@ -94,6 +96,7 @@ export class Shell {
     this.#format = format;
     this.#navigate = opts.navigate ?? (() => rerender());
     this.#pages = new PagesViews({ client, onChange: rerender, format });
+    this.#home = new PluginsHome({ client, onChange: rerender, format });
     this.#account = new AccountViews({
       client,
       onChange: rerender,
@@ -119,12 +122,14 @@ export class Shell {
     this.#view = null;
     this.#inbox = null;
     this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#home = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#account.reset();
   }
 
   async render(route: Route): Promise<VNode> {
     this.#account.leave(route.kind);
     this.#pages.leave(route.kind);
+    this.#home.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
       // list. Any failure to ask (not signed in, network) shows the form.
@@ -167,7 +172,7 @@ export class Shell {
       case "business":
         return this.#pages.business(me);
       case "home":
-        return this.#home(me);
+        return this.#home.render(me);
       case "plugin":
         return this.#plugin(route.plugin, route.page);
       case "approvals":
@@ -193,26 +198,5 @@ export class Shell {
     } catch (err) {
       return h("section", {}, h("h1", {}, plugin), errorBox("Could not load this plugin.", [errorMessage(err)]));
     }
-  }
-
-  async #home(me: WorkspaceUser): Promise<VNode> {
-    let plugins;
-    try {
-      plugins = await this.#client.listPlugins();
-    } catch (err) {
-      return h("section", {}, h("h1", {}, "Plugins"), errorBox("Could not reach the kernel API.", [errorMessage(err)]));
-    }
-    return h(
-      "section",
-      {},
-      h("h1", {}, "Plugins"),
-      plugins.length
-        ? h("ul", { class: "plugin-list" }, plugins.map((p) => h("li", { class: "card" }, h("a", { href: pageHref(p.name, "") }, p.displayName), " ", h("small", { class: "muted" }, `${p.name} ${p.version}`))))
-        : h("p", { class: "muted" }, "No plugins are installed."),
-      h("p", {}, h("a", { href: "#/approvals" }, "Open the approval inbox")),
-      me.role === "owner"
-        ? h("p", { class: "muted" }, "Owner: invite people on the ", h("a", { href: "#/team" }, "Team"), " page, and connect your AI client with a token from ", h("a", { href: "#/tokens" }, "MCP tokens"), ".")
-        : null,
-    );
   }
 }
