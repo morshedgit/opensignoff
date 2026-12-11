@@ -291,3 +291,80 @@ test("a pick whose plugin is gone, or no longer serves the channel, is no channe
   assert.equal(sms.ok && sms.channel.name, "plugin:example-sms");
   assert.equal(sms.ok && sms.channel.dailyLimit, 500, "the provider's own daily limit reaches the send limits");
 });
+
+// Issue #200: the one-click unsubscribe pair, named by the description and
+// filled by the kernel.
+const emailWithUnsub = (unsubscribe: unknown, format: "json" | "form" = "json") => {
+  const p = clone(docExample().provider) as any;
+  p.channel = "email";
+  p.request.format = format;
+  p.request.fields = [{ name: "to", from: "to" }, { name: "from", from: "from" }, { name: "subject", from: "subject" }, { name: "text", from: "text" }];
+  if (unsubscribe !== undefined) p.request.unsubscribe = unsubscribe;
+  delete p.events;
+  return p;
+};
+const MAIL = { contactId: "c1", channel: "email" as const, body: "Your refill is due." };
+
+test("validator: the unsubscribe pair names two targets and never a header that could carry a key", () => {
+  const ok = (u: unknown, format: "json" | "form" = "json") => assert.deepEqual(codes(providerBundle({ provider: emailWithUnsub(u, format) })), []);
+  const refused = (u: unknown, why: string, format: "json" | "form" = "json") => assert.ok(codes(providerBundle({ provider: emailWithUnsub(u, format) })).some((c) => c === "manifest.provider" || c.startsWith("schema.")), why);
+  ok({ in: "headers", listUnsubscribe: "List-Unsubscribe", listUnsubscribePost: "List-Unsubscribe-Post" });
+  ok({ in: "fields", listUnsubscribe: "headers.List-Unsubscribe", listUnsubscribePost: "headers.List-Unsubscribe-Post" });
+  ok({ in: "fields", listUnsubscribe: "unsub", listUnsubscribePost: "unsub_post" }, "form");
+  for (const bad of ["Authorization", "proxy-authorization", "Cookie", "Host", "Content-Type", "X-Forwarded-For", "x-api-key"]) {
+    refused({ in: "headers", listUnsubscribe: bad, listUnsubscribePost: "List-Unsubscribe-Post" }, `${bad} as the first header`);
+    refused({ in: "headers", listUnsubscribe: "List-Unsubscribe", listUnsubscribePost: bad.toUpperCase() }, `${bad} as the second header`);
+  }
+  refused({ in: "headers", listUnsubscribe: "X-Same", listUnsubscribePost: "x-same" }, "the same name twice");
+  refused({ in: "headers", listUnsubscribe: "bad name", listUnsubscribePost: "X-B" }, "not a token");
+  refused({ in: "headers", listUnsubscribe: "X-A", listUnsubscribePost: "X-B", extra: 1 }, "no free-form extras");
+  refused({ in: "fields", listUnsubscribe: "to", listUnsubscribePost: "x" }, "a body field name already used");
+  refused({ in: "fields", listUnsubscribe: "a.__proto__", listUnsubscribePost: "x" }, "a forbidden name part");
+  refused({ in: "fields", listUnsubscribe: "subject.x", listUnsubscribePost: "y" }, "nests inside a body field in json");
+  // An SMS provider has no unsubscribe pair.
+  const sms = clone(docExample().provider) as any;
+  sms.request.unsubscribe = { in: "headers", listUnsubscribe: "List-Unsubscribe", listUnsubscribePost: "List-Unsubscribe-Post" };
+  assert.ok(codes(providerBundle({ provider: sms })).includes("manifest.provider"));
+});
+
+test("an email provider with declared headers sends both, filled by the kernel, for marketing over https only", async () => {
+  const decl = { in: "headers", listUnsubscribe: "X-Unsub", listUnsubscribePost: "X-Unsub-Post" };
+  const e = Object.assign(await env(), { PUBLIC_ORIGIN: "https://example.com" });
+  await setEmailSender(e, { fromAddress: "hello@example.com", fromName: "Nail Studio" }, { userId: "u1" });
+  const seen = fakeFetch(() => Response.json({ message: { id: "e1" } }));
+  const ch = providerChannel(e, "example-sms", manifest(emailWithUnsub(decl)), { sender: null });
+  assert.deepEqual(await ch.send("jane@example.com", MAIL, MARKETING), { ok: true, providerRef: "e1" });
+  const url = JSON.parse(seen[0].body).text.match(/https:\/\/example\.com\/_os\/u\/\S+/)[0];
+  assert.equal(seen[0].headers["x-unsub"], `<${url}>`);
+  assert.equal(seen[0].headers["x-unsub-post"], "List-Unsubscribe=One-Click");
+  assert.equal(seen[0].headers["x-api-key"], "sk_example_secret", "the key still goes in its own header");
+  // Transactional: no link, no headers.
+  await ch.send("jane@example.com", MAIL, REF);
+  assert.equal(seen[1].headers["x-unsub"], undefined);
+  assert.equal(seen[1].headers["x-unsub-post"], undefined);
+  // An origin that is not https: the link has no headers, so none are sent.
+  const plain = Object.assign(await env(), { PUBLIC_ORIGIN: "http://localhost:8787" });
+  await setEmailSender(plain, { fromAddress: "hello@example.com", fromName: "Nail Studio" }, { userId: "u1" });
+  await providerChannel(plain, "example-sms", manifest(emailWithUnsub(decl)), { sender: null }).send("jane@example.com", MAIL, MARKETING);
+  assert.equal(seen[2].headers["x-unsub"], undefined);
+  // No declaration: no extra headers.
+  await providerChannel(e, "example-sms", manifest(emailWithUnsub(undefined)), { sender: null }).send("jane@example.com", MAIL, MARKETING);
+  assert.equal(seen[3].headers["x-unsub"], undefined);
+});
+
+test("an email provider with declared body fields gets the pair as fields, in json and form", async () => {
+  const e = Object.assign(await env(), { PUBLIC_ORIGIN: "https://example.com" });
+  await setEmailSender(e, { fromAddress: "hello@example.com", fromName: "Nail Studio" }, { userId: "u1" });
+  const seen = fakeFetch(() => Response.json({ message: { id: "e1" } }));
+  await providerChannel(e, "example-sms", manifest(emailWithUnsub({ in: "fields", listUnsubscribe: "headers.List-Unsubscribe", listUnsubscribePost: "headers.List-Unsubscribe-Post" })), { sender: null }).send("jane@example.com", MAIL, MARKETING);
+  const json = JSON.parse(seen[0].body);
+  assert.match(json.headers["List-Unsubscribe"], /^<https:\/\/example\.com\/_os\/u\/v1\.email\.c1\.[^>]+>$/);
+  assert.equal(json.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+  const form = emailWithUnsub({ in: "fields", listUnsubscribe: "unsub", listUnsubscribePost: "unsub_post" }, "form");
+  await providerChannel(e, "example-sms", manifest(form), { sender: null }).send("jane@example.com", MAIL, MARKETING);
+  const sent = new URLSearchParams(seen[1].body);
+  assert.match(sent.get("unsub")!, /^<https:\/\//);
+  assert.equal(sent.get("unsub_post"), "List-Unsubscribe=One-Click");
+  await providerChannel(e, "example-sms", manifest(form), { sender: null }).send("jane@example.com", MAIL, REF);
+  assert.equal(new URLSearchParams(seen[2].body).get("unsub"), null, "transactional: left out");
+});
