@@ -117,7 +117,13 @@ export type RunOutput = { outcome: "complete" } | { outcome: "stopped"; step: nu
 // Before each step: the run may go on only while the installed plugin still
 // holds workflows.run and still declares this workflow. An upgrade the owner
 // approved that removes either stops old runs.
-async function stillAllowed(env: KernelEnv, plugin: string, workflow: string): Promise<string | null> {
+// Also stops a run the kernel already marked done (an uninstall, issue #166,
+// whose terminate did not reach the instance): a reinstall of the same name
+// must not wake an old run.
+async function stillAllowed(env: KernelEnv, plugin: string, workflow: string, instanceId: string): Promise<string | null> {
+  const db = await database(env);
+  const run = await db.prepare("SELECT phase FROM workflow_runs WHERE instance_id = ?").bind(instanceId).first<{ phase: Phase }>();
+  if (run?.phase === "done") return "the kernel already ended this run";
   const m = await plugins(env, plugin).manifest();
   if (!m) return `plugin ${plugin} is not installed`;
   if (!effectiveScopes(m.scopes).includes("workflows.run")) return `plugin ${plugin} no longer holds workflows.run`;
@@ -152,7 +158,7 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParam
     await log("log start", "workflow.started", `Workflow ${workflow} started with ${n} steps.`);
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i];
-      const blocked = await step.do(`check ${i}`, async () => stillAllowed(this.env, plugin, workflow));
+      const blocked = await step.do(`check ${i}`, async () => stillAllowed(this.env, plugin, workflow, id));
       if (blocked !== null) {
         const out = { outcome: "stopped" as const, step: i, reason: blocked };
         await step.do(`phase ${i} stopped`, async () => setPhase(this.env, id, "done", out));
@@ -259,6 +265,27 @@ export async function cancelRun(env: KernelEnv, plugin: string, instanceId: unkn
   await (await env.PLUGIN_WORKFLOWS.get(row.instance_id)).terminate();
   await setPhase(env, row.instance_id, "done", { outcome: "cancelled" });
   await runLog(env, plugin, "workflow.cancelled", `Workflow ${row.workflow} was cancelled by the plugin.`, { instanceId: row.instance_id, workflow: row.workflow });
+}
+
+// Issue #166: ends every run of an uninstalled plugin that has not ended.
+// Each instance is terminated (a sleeping run never wakes, even after a
+// reinstall of the same name) and marked done, with a line in the log. If a
+// terminate fails, the run still stops at its next step: the plugin is not
+// installed, and the step check also refuses a run marked done. Returns how
+// many runs were ended.
+export async function stopRunsOf(env: KernelEnv, plugin: string, reason: string): Promise<number> {
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT * FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).all<RunRow>()).results;
+  for (const row of rows) {
+    try {
+      await (await env.PLUGIN_WORKFLOWS.get(row.instance_id)).terminate();
+    } catch (err) {
+      console.error(`could not terminate workflow run ${row.instance_id} of ${plugin}: ${errorMessage(err)}`);
+    }
+    await setPhase(env, row.instance_id, "done", { outcome: "stopped", reason });
+    await runLog(env, plugin, "workflow.stopped", `Workflow ${row.workflow} was stopped, because ${reason}.`, { instanceId: row.instance_id, workflow: row.workflow });
+  }
+  return rows.length;
 }
 
 // ---------------------------------------------------------------------------

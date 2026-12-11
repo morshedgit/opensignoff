@@ -25,9 +25,17 @@ const app = new Hono<{ Bindings: KernelEnv }>();
 const refuse = (r: { status: 400 | 404 | 409 | 422; error: string; errors?: unknown[] }) => Response.json({ error: r.error, ...(r.errors ? { errors: r.errors } : {}) }, { status: r.status });
 
 app.post("/plugins/install", async (c) => {
-  const { bundle } = await c.req.json<{ bundle: unknown }>();
-  const r = await requestInstall(c.env, bundle);
+  const { bundle, keptData } = await c.req.json<{ bundle: unknown; keptData?: unknown }>();
+  const r = await requestInstall(c.env, bundle, { keptData });
   return r.ok ? c.json({ ticket: r.ticket }, 202) : refuse(r);
+});
+
+// Issue #166: the supervisor's kept-data record, and its retention alarm run
+// now as if the time were up.
+app.get("/plugins/:name/kept-data", async (c) => c.json({ kept: await plugins(c.env, c.req.param("name")).keptData() }));
+app.post("/plugins/:name/kept-data/expire", async (c) => {
+  await plugins(c.env, c.req.param("name")).expireKeptDataForTest();
+  return c.json({ ok: true });
 });
 
 app.post("/plugins/:name/upgrade", async (c) => {

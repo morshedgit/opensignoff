@@ -1152,6 +1152,62 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
   });
 });
 
+describe("uninstall and kept data (issue #166)", () => {
+  const uninstall = { kind: "plugin_uninstall", fromVersion: "1.0.0", deleteData: false, keepDays: 30, installedVersion: "1.0.0", sameVersion: true, livePages: ["/offers"], pendingTickets: 2, runningWorkflows: 1, credentials: ["API_KEY"] } as const;
+
+  test("the uninstall card lists what stops and offers Approve; a changed version or missing facts withdraw it", () => {
+    assert.deepEqual(payloadProblems(uninstall), []);
+    const text = textContent(payloadView(uninstall));
+    assert.match(text, /2 sign-offs/);
+    assert.match(text, /1 run\b/);
+    assert.match(text, /\/offers/);
+    assert.match(text, /API_KEY/);
+    assert.match(text, /kept for 30 days/);
+    assert.match(textContent(payloadView({ ...uninstall, deleteData: true })), /deleted at once/);
+    assert.ok(payloadProblems({ ...uninstall, sameVersion: false, installedVersion: "1.1.0" }).some((p) => /version changed/.test(p)));
+    assert.ok(payloadProblems({ kind: "plugin_uninstall", fromVersion: "1.0.0", deleteData: false, keepDays: 30 }).length > 0);
+  });
+
+  test("a reinstall over kept data offers Approve only with a choice, and not to restore data that is gone", () => {
+    const next = readExampleBundle("salon-walkin");
+    const base = { version: "1.0.0", uninstalledAt: "2026-12-01T00:00:00Z", deleteAfter: "2026-12-31T00:00:00Z" };
+    assert.deepEqual(payloadProblems({ kind: "plugin_install", next, keptData: { choice: "restore", exists: true, ...base } }), []);
+    assert.deepEqual(payloadProblems({ kind: "plugin_install", next, keptData: { choice: "clean", exists: true, ...base } }), []);
+    assert.ok(payloadProblems({ kind: "plugin_install", next, keptData: { choice: null, exists: true, ...base } }).some((p) => /restore it or delete it/.test(p)));
+    assert.ok(payloadProblems({ kind: "plugin_install", next, keptData: { choice: "restore", exists: false } }).some((p) => /has been deleted/.test(p)));
+    assert.match(textContent(payloadView({ kind: "plugin_install", next, keptData: { choice: "clean", exists: true, ...base } })), /is deleted and the plugin starts with an empty one/);
+  });
+
+  test("the Plugins screen: an Owner asks to uninstall and sees kept data; others see neither", async () => {
+    const asked: [string, boolean][] = [];
+    const client = {
+      me: async () => FAKE_OWNER,
+      listPlugins: async () => [{ name: "salon-walkin", displayName: "Salon walk-ins", version: "1.0.0" }],
+      listKeptData: async () => [{ name: "old-plugin", displayName: "Old", version: "2.0.0", uninstalledAt: "2026-12-01T00:00:00Z", deleteAfter: "2026-12-31T00:00:00Z", uninstalledBy: "u1" }],
+      requestUninstall: async (plugin: string, deleteData: boolean) => (asked.push([plugin, deleteData]), { approvalId: "t1" }),
+      deleteKeptData: async () => {},
+      kernelContract: () => null,
+    } as unknown as KernelClient;
+    const shell = new Shell(client, () => {});
+    const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
+    let view = await shell.render(parseHash("#/"));
+    assert.ok(byId(view, "kept-old-plugin"), "the kept data is listed");
+    const open = byId(view, "uninstall-salon-walkin");
+    await open.on.click!();
+    view = await shell.render(parseHash("#/"));
+    const form = byId(view, "form-uninstall-salon-walkin");
+    await form.on.submit!({ deleteData: true });
+    assert.deepEqual(asked, [["salon-walkin", true]]);
+    view = await shell.render(parseHash("#/"));
+    assert.match(textContent(view), /waiting in the approval inbox/);
+
+    const staffClient = { ...client, me: async () => ({ ...FAKE_OWNER, role: "staff" }), listKeptData: async () => assert.fail("staff must not ask for kept data") } as unknown as KernelClient;
+    const sv = await new Shell(staffClient, () => {}).render(parseHash("#/"));
+    assert.equal(byId(sv, "uninstall-salon-walkin"), undefined);
+    assert.equal(byId(sv, "kept-old-plugin"), undefined);
+  });
+});
+
 describe("formatting", () => {
   test("date-only values keep their day in every time zone", () => {
     assert.equal(formatValue("2026-12-02", "date", { locale: "en-US", timeZone: "America/Vancouver" }), "Dec 2, 2026");

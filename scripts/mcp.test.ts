@@ -176,7 +176,7 @@ describe("auth: the MCP endpoint needs a workspace user's token", () => {
 // Roles and the "no tool decides" rule
 // ---------------------------------------------------------------------------
 
-const OWNER_ONLY = ["request_install", "request_upgrade", "rollback_plugin", "get_plugin_log"];
+const OWNER_ONLY = ["request_install", "request_upgrade", "rollback_plugin", "request_uninstall", "get_plugin_log"];
 const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval"];
 
 describe("roles: tools act as the token's user", () => {

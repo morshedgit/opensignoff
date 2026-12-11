@@ -7,6 +7,7 @@ import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
 import { CORE_EVENTS, effectiveScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
+import { isKeptChoice, type KeptChoice } from "./uninstall.ts";
 
 export type ConsentReport = Omit<UpgradeReport, "ok" | "errors" | "manifest">;
 
@@ -50,18 +51,38 @@ async function eventDescription(env: KernelEnv, type: string): Promise<string> {
   return `From plugin ${emitter}: ${emitted.description ?? ""}`;
 }
 
-export async function requestInstall(env: KernelEnv, bundle: unknown): Promise<RequestResult> {
+// `keptData` (issue #166): when an uninstalled plugin of the same name left
+// its database, the install must say whether to restore it or start clean.
+// Restore is checked here (every applied migration unchanged in the bundle)
+// and again when the ticket is approved.
+export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { keptData?: unknown } = {}): Promise<RequestResult> {
   if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
+  if (opts.keptData !== undefined && !isKeptChoice(opts.keptData)) return { ok: false, status: 400, error: 'keptData must be "restore" or "clean"' };
   // The contract validator, running in the kernel Worker.
   const report = validateBundle(bundle);
   if (!report.ok || !report.manifest) return { ok: false, status: 422, error: "bundle is not valid", errors: report.errors };
   const manifest = report.manifest as Manifest & { displayName?: string };
-  if (await plugins(env, manifest.name).installed()) return { ok: false, status: 409, error: `plugin ${manifest.name} is already installed; send an upgrade` };
+  const sup = plugins(env, manifest.name);
+  if (await sup.installed()) return { ok: false, status: 409, error: `plugin ${manifest.name} is already installed; send an upgrade` };
+  const kept = await sup.keptData();
+  let keptData: KeptChoice | undefined;
+  if (kept) {
+    if (opts.keptData === undefined) {
+      return { ok: false, status: 409, error: `plugin ${manifest.name} ${kept.version} was uninstalled and its database is kept until ${kept.deleteAfter}; ask again with keptData "restore" to take that data over or "clean" to delete it and start with an empty database` };
+    }
+    keptData = opts.keptData as KeptChoice;
+    if (keptData === "restore") {
+      const problems = await sup.restoreProblems(bundle);
+      if (problems.length) return { ok: false, status: 409, error: `the kept database cannot be restored with this bundle: ${problems.join("; ")}. Ask again with keptData "clean", or send a bundle that keeps those migrations` };
+    }
+  } else if (opts.keptData === "restore") {
+    return { ok: false, status: 409, error: `no database of an uninstalled ${manifest.name} is kept, so there is nothing to restore` };
+  }
   const ticket = await approvalQueue(env).create({
     plugin: manifest.name,
     scope: "kernel.install",
-    title: `Install ${manifest.displayName ?? manifest.name} ${manifest.version}`,
-    request: { bundle, items: await consentItems(env, manifest) },
+    title: `Install ${manifest.displayName ?? manifest.name} ${manifest.version}${keptData === "restore" ? " with its kept data" : keptData === "clean" ? ", deleting its kept data" : ""}`,
+    request: { bundle, items: await consentItems(env, manifest), ...(keptData ? { keptData } : {}) },
   });
   return { ok: true, ticket };
 }

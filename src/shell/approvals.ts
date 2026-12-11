@@ -212,7 +212,7 @@ export class ApprovalInbox {
         : [h("dt", {}, "Plugin"), h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`)],
       requester && !direct ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(requester))] : runner ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(runner))] : null,
       h("dt", {}, "Permission used"),
-      h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing or updating a plugin)"),
+      h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing, updating or uninstalling a plugin)"),
       h("dt", {}, "Requested"),
       h("dd", {}, h("time", { datetime: a.createdAt }, fmt(a.createdAt))),
       a.decidedAt ? [h("dt", {}, "Decided"), h("dd", {}, h("time", { datetime: a.decidedAt }, fmt(a.decidedAt)), a.decidedBy ? ` by ${a.decidedBy.userId}` : "")] : null,
@@ -223,6 +223,7 @@ export class ApprovalInbox {
       { class: "card approval", id: `approval-${a.approvalId}` },
       h("header", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
       failure ? failureBox(failure) : null,
+      a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
       meta,
       direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
@@ -403,7 +404,9 @@ export function headline(a: ShellApproval): string {
       }
       return `Sign-off requested by ${who}`;
     case "plugin_install":
-      return `Install ${who} version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}`;
+      return `Install ${who} version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}${isObj(p.keptData) ? (p.keptData.choice === "restore" ? ", restoring its kept data" : p.keptData.choice === "clean" ? ", deleting its kept data" : "") : ""}`;
+    case "plugin_uninstall":
+      return `Uninstall ${who} version ${reveal(String(p.fromVersion), { newlines: false })}${p.deleteData === true ? " and delete its data" : ""}`;
     case "plugin_upgrade":
       if (isObj(p.rollback)) {
         return `Roll back ${who}: restore the code of version ${reveal(String(p.rollback.restoredVersion), { newlines: false })} as version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })} (installed now: ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })})`;
@@ -491,7 +494,16 @@ export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): 
       if (p.kind === "plugin_upgrade" && p.affectedPages !== undefined && !isAffectedPages(p.affectedPages)) out.push("The list of live pages this update affects is not in a known shape.");
       const hidden = hiddenLines(p.next);
       if (hidden.length) out.push(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters (marked with ! in the diff).`);
+      if (p.kind === "plugin_install" && p.keptData !== undefined) out.push(...keptDataProblems(p.keptData));
       return out;
+    }
+    case "plugin_uninstall": {
+      if (!isStr(p.fromVersion) || typeof p.deleteData !== "boolean" || typeof p.keepDays !== "number") return ["The uninstall request is incomplete."];
+      if (!Array.isArray(p.livePages) || !p.livePages.every(isStr) || typeof p.pendingTickets !== "number" || typeof p.runningWorkflows !== "number" || !Array.isArray(p.credentials) || !p.credentials.every(isStr)) {
+        return ["What the uninstall would stop is not known."];
+      }
+      if (p.sameVersion !== true) return [`The installed version changed after this uninstall was asked for (installed now: ${reveal(String(p.installedVersion ?? "none"), { newlines: false })}). Reject it and ask again.`];
+      return [];
     }
     case "page_publish": {
       const shape = pageShapeProblems(p as unknown as Record<string, unknown>);
@@ -502,6 +514,16 @@ export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): 
     default:
       return [`Unknown kind of request: ${reveal(String((p as { kind?: unknown }).kind), { newlines: false })}.`];
   }
+}
+
+// Issue #166: Approve only when the reinstall says what happens to the kept
+// database and, for a restore, that database is still there.
+function keptDataProblems(k: unknown): string[] {
+  if (!isObj(k) || typeof k.exists !== "boolean" || !(k.choice === null || k.choice === "restore" || k.choice === "clean")) return ["What happens to the kept data of the earlier install is not known."];
+  if (k.exists && (!isStr(k.version) || !isStr(k.deleteAfter))) return ["What happens to the kept data of the earlier install is not known."];
+  if (k.choice === null) return ["The data of an earlier install of this plugin is kept, and this request does not say whether to restore it or delete it. Reject it and ask again with that choice."];
+  if (k.choice === "restore" && !k.exists) return ["This install would restore kept data, but that data has been deleted. Reject it and ask again for a clean install."];
+  return [];
 }
 
 function isAffectedPages(v: unknown): v is AffectedPage[] {
@@ -590,12 +612,60 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
         byAuthor(author, "the title, labels and contents below", h("h3", { class: "plugin-title" }, reveal(String(p.title))), (Array.isArray(p.items) ? p.items : []).map(itemView)),
       );
     case "plugin_install":
-      return bundleView(null, p.next);
+      return isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next)) : bundleView(null, p.next);
+    case "plugin_uninstall":
+      return uninstallView(p);
     case "plugin_upgrade":
       return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, isAffectedPages(p.affectedPages) ? p.affectedPages : []);
     default:
       return errorBox("Unknown approval type. It cannot be shown.", [reveal(String((p as { kind?: unknown })?.kind))]);
   }
+}
+
+// Issue #166: what approving an uninstall does, from kernel facts. The
+// counts are read when the card is shown; once decided, only the request.
+function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>): VNode {
+  const n = (count: unknown, one: string, many: string) => (typeof count === "number" ? `${count} ${count === 1 ? one : many}` : `the ${many}`);
+  const pages = Array.isArray(p.livePages) ? p.livePages : [];
+  const keys = Array.isArray(p.credentials) ? p.credentials : [];
+  return h(
+    "div",
+    { class: "payload" },
+    h("p", {}, "If you approve, opensignoff uninstalls this plugin:"),
+    h(
+      "ul",
+      {},
+      h("li", {}, "Its actions, event handlers, scheduled jobs and workflows stop, and it disappears from the plugin list."),
+      h("li", {}, `Its waiting sign-offs are withdrawn: ${n(p.pendingTickets, "sign-off", "sign-offs")}. Nothing they ask for is performed.`),
+      h("li", {}, `Its running workflows are stopped: ${n(p.runningWorkflows, "run", "runs")}.`),
+      h("li", {}, pages.length ? ["Its public pages are taken down: ", pages.map((path, i) => [i ? ", " : "", h("code", {}, reveal(String(path), { newlines: false }))])] : "It has no public pages live."),
+      h("li", {}, keys.length ? ["Its connected keys are removed: ", keys.map((k, i) => [i ? ", " : "", h("code", {}, reveal(String(k), { newlines: false }))]), ". A reinstall asks for them again."] : "It has no connected keys."),
+      h("li", {}, "Its log stays."),
+      h(
+        "li",
+        { class: p.deleteData === true ? "flag" : null },
+        p.deleteData === true
+          ? "Its database is deleted at once. This cannot be undone."
+          : `Its database is kept for ${Number(p.keepDays)} days, then deleted. Until then an Owner can delete it sooner on the Plugins screen, and a reinstall of the same plugin can restore it.`,
+      ),
+    ),
+  );
+}
+
+// Issue #166: a reinstall over kept data says what happens to it.
+function keptDataView(k: Record<string, unknown>): VNode {
+  const when = isStr(k.deleteAfter) ? ` (kept until ${k.deleteAfter})` : "";
+  const ver = isStr(k.version) ? ` version ${reveal(k.version, { newlines: false })}` : "";
+  const text = !k.exists
+    ? k.choice === "restore"
+      ? "This install would restore the data of an earlier install, but that data has been deleted."
+      : "This install starts with an empty database."
+    : k.choice === "restore"
+      ? `This plugin was uninstalled before. If you approve, it takes over the database of that install${ver}${when}, with every record in it.`
+      : k.choice === "clean"
+        ? `This plugin was uninstalled before. If you approve, the database of that install${ver}${when} is deleted and the plugin starts with an empty one. This cannot be undone.`
+        : `This plugin was uninstalled before, and the database of that install${ver}${when} is kept. This request does not say whether to restore it or delete it.`;
+  return h("p", { class: `notice${k.choice === "clean" && k.exists ? " error" : ""}` }, text);
 }
 
 function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode {
