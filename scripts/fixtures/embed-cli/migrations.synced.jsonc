@@ -40,5 +40,8 @@
     }
   ],
   "vars": { "OS_APP_HOST": "app.example.com", "OS_PUBLIC_ORIGIN": "https://example.com" },
-  "routes": [{ "pattern": "app.example.com", "custom_domain": true }]
+  "routes": [
+    { "pattern": "example.com", "custom_domain": true },
+    { "pattern": "app.example.com", "custom_domain": true }
+  ]
 }

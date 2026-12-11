@@ -18,10 +18,10 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type Workflo
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
-import { approvalQueue, CORE_REQUESTER, isKernelScope, toStatus, type TicketParams } from "./approvals.ts";
+import { approvalQueue, CORE_REQUESTER, isKernelScope, MARKETER_SCOPES, ranOwnSend, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, pluginText, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
-import { getUser, listUsers } from "./identity.ts";
+import { getUser, listUsers, type Role } from "./identity.ts";
 import { notifyUsers } from "./notify.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
@@ -54,7 +54,14 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
     await step.do("notify approvers", ONCE, async () => {
       const a = await queue.get(approvalId);
       if (!a || a.state !== "pending") return 0;
-      const to = a.approver ? [a.approver.userId] : (await listUsers(this.env, { roles: ["owner"] })).filter((u) => u.active).map((u) => u.id);
+      // Owners, and for a send a Marketer may decide (issue #165) the active
+      // Marketers too, except one who ran the action and so cannot approve it.
+      const roles: Role[] = MARKETER_SCOPES.includes(a.scope) ? ["owner", "marketer"] : ["owner"];
+      const to = a.approver
+        ? [a.approver.userId]
+        : (await listUsers(this.env, { roles }))
+            .filter((u) => u.active && !ranOwnSend(u, a))
+            .map((u) => u.id);
       // Kernel-written text only: the plugin name (validated) and the scope.
       // The plugin's own title is shown in the inbox, labelled as the
       // plugin's.
@@ -101,7 +108,10 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
 export type Step = { sleep: string } | { call: string };
 // `cause` is set when an event handler started the run: every call step then
 // carries the handler's causation chain (events.ts).
-export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown>; cause?: Cause | null };
+// `startedBy` is the workspace user whose action started the run (issue
+// #165): its call steps' gated sends record them as run_by. Absent for runs
+// an event handler or a cron started, and for runs started before this.
+export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown>; cause?: Cause | null; startedBy?: string | null };
 type Phase = "running" | "sleeping" | "done";
 
 async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unknown): Promise<void> {
@@ -150,6 +160,7 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParam
   async run(event: WorkflowEvent<PluginRunParams>, step: WorkflowStep): Promise<RunOutput> {
     const { plugin, workflow, steps, input } = event.payload;
     const cause = event.payload.cause ?? null;
+    const startedBy = event.payload.startedBy ?? null;
     const id = event.instanceId;
     const n = steps.length;
     const where = (i: number) => `Workflow ${workflow}, step ${i + 1} of ${n}`;
@@ -176,7 +187,7 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParam
       const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string }> => {
         await setPhase(this.env, id, "running");
         try {
-          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause);
+          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause, startedBy);
           return res.ok ? {} : { failed: res.error };
         } catch (err) {
           return { failed: errorMessage(err) };
@@ -203,7 +214,7 @@ export class WorkflowInputError extends Error {}
 
 // WORKFLOWS.start. `key` makes it idempotent: the instance id is derived from
 // plugin, workflow and key, and a second start returns the same run.
-export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null): Promise<{ instanceId: string }> {
+export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null, startedBy: string | null = null): Promise<{ instanceId: string }> {
   const wf = declared.find((w) => w.name === name);
   if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new WorkflowInputError("input must be an object");
@@ -220,7 +231,7 @@ export async function startRun(env: KernelEnv, plugin: string, declared: { name:
     .run();
   if (ins.meta.changes === 0) return { instanceId };
   try {
-    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown>, cause } });
+    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown>, cause, ...(startedBy ? { startedBy } : {}) } });
   } catch (err) {
     if (/already_exists|already exists/i.test(errorMessage(err))) return { instanceId };
     await db.prepare("DELETE FROM workflow_runs WHERE instance_id = ?").bind(instanceId).run();

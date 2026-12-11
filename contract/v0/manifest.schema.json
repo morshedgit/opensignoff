@@ -86,7 +86,17 @@
             "properties": {
               "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
               "description": { "type": "string", "minLength": 1, "maxLength": 200 },
-              "hosts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/host" } }
+              "hosts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/host" } },
+              "header": {
+                "description": "Contract 0.3: the request header the gateway puts the secret in. Omitted: Authorization. Headers that frame, route or log the request (Host, Cookie, Content-Length and the like) are refused.",
+                "type": "string",
+                "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$"
+              },
+              "scheme": {
+                "description": "Contract 0.3: the word sent before the secret, such as Bearer, Basic or Token, or \"\" for the secret alone. Omitted: Bearer in the Authorization header, nothing in any other header. The secret is sent as connected (for Basic, connect the base64 of user:password).",
+                "type": "string",
+                "pattern": "^([!#$%&'*+.^_`|~0-9A-Za-z-]{1,32})?$"
+              }
             }
           }
         }
@@ -151,6 +161,14 @@
           "title": { "type": "string", "minLength": 1, "maxLength": 60 },
           "description": { "type": "string", "minLength": 1, "maxLength": 500 },
           "destructive": { "description": "Hint for MCP clients that the action removes or overwrites data.", "type": "boolean" },
+          "roles": {
+            "description": "Contract 0.3: the workspace roles whose people may run this action, from the shell or an AI client. Must include owner. Omitted: every role.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": { "enum": ["owner", "marketer", "staff"] }
+          },
           "inputSchema": { "description": "JSON Schema for the input, root type object, same keyword subset as this file.", "type": "object" }
         }
       }

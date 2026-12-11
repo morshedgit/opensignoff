@@ -10,6 +10,8 @@ import { readPluginBundle } from "./plugin-bundle.ts";
 import { unsupportedKeywords, validateSchema } from "../contract/v0/jsonschema.ts";
 import {
   bindingsFor,
+  credentialPlaceholder,
+  credentialWire,
   cronProblem,
   effectiveScopes,
   pagePathProblem,
@@ -167,7 +169,7 @@ describe("manifest.json schema", () => {
 });
 
 describe("manifest.json cross-field rules", () => {
-  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.3"), (p.ui.contractVersion = "0.3"))), "manifest.contract-version", { path: "/contractVersion" }));
+  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.4"), (p.ui.contractVersion = "0.4"))), "manifest.contract-version", { path: "/contractVersion" }));
   test("the kernel accepts contract 0.2 and still accepts 0.1", () => {
     assert.equal(JSON.parse(example()["manifest.json"]).contractVersion, "0.1", "salon-walkin stays a 0.1 bundle");
     assert.deepEqual(validateBundle(example()).errors, []);
@@ -754,6 +756,61 @@ describe("upgrades", () => {
   test("version decreased", () => expectUpgrade(mutate((p) => (p.manifest.version = "1.1.0-beta.1")), "upgrade.version-not-greater"));
 });
 
+// Contract 0.3: a credential's header and scheme (issue #14).
+describe("contract 0.3: credential header and scheme", () => {
+  const withCred = (extra: Record<string, unknown>, version = "0.3", manifestVersion?: string) =>
+    mutate((p) => {
+      p.manifest.contractVersion = p.ui.contractVersion = version;
+      if (manifestVersion) p.manifest.version = manifestVersion;
+      p.manifest.scopes.push("http.read");
+      p.manifest.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "key", description: "API key", hosts: ["api.example.com"], ...extra }] };
+    });
+
+  test("allowed: a custom header, another scheme or none; defaults stay Authorization: Bearer", () => {
+    for (const extra of [{ header: "X-Api-Key" }, { scheme: "Basic" }, { header: "authorization", scheme: "" }, { header: "X-Auth", scheme: "Token" }, {}]) {
+      assert.deepEqual(validateBundle(withCred(extra)).errors, [], JSON.stringify(extra));
+    }
+    assert.deepEqual(credentialWire({}), { header: "authorization", scheme: "Bearer" });
+    assert.deepEqual(credentialWire({ header: "X-Api-Key" }), { header: "x-api-key", scheme: "" });
+    assert.deepEqual(credentialWire({ scheme: "Basic" }), { header: "authorization", scheme: "Basic" });
+    assert.equal(credentialPlaceholder({ name: "key" }), "Bearer <credential key>");
+    assert.equal(credentialPlaceholder({ name: "key", header: "X-Api-Key" }), "<credential key>");
+  });
+
+  test("refused: header or scheme in a 0.2 bundle", () => {
+    expectOnly(withCred({ header: "X-Api-Key" }, "0.2"), "manifest.contract-feature", { path: "/http/credentials/0/header" });
+    expectOnly(withCred({ scheme: "Basic" }, "0.2"), "manifest.contract-feature", { path: "/http/credentials/0/scheme" });
+  });
+
+  test("refused: headers that frame, route or log the request, in any case", () => {
+    for (const header of ["Host", "COOKIE", "content-length", "Transfer-Encoding", "Connection", "Proxy-Authorization", "proxy-anything", "Sec-Fetch-Site", "CF-Connecting-IP", "Content-Type", "X-Forwarded-For", "x-test-original-host"]) {
+      expectOnly(withCred({ header }), "manifest.credential-header", { path: "/http/credentials/0/header" });
+    }
+  });
+
+  test("refused: a header name or scheme that is not an HTTP token", () => {
+    for (const header of ["X Api", "X-Api:", "", "X\nY", "x".repeat(65)]) expectOnly(withCred({ header }), "schema.pattern", { path: "/http/credentials/0/header" });
+    for (const scheme of ["Bearer x", "<b>", "a\r\n", "Bas\u0000ic"]) expectOnly(withCred({ scheme }), "schema.pattern", { path: "/http/credentials/0/scheme" });
+  });
+
+  test("an upgrade that changes a credential's header or scheme needs consent; writing out the defaults does not", () => {
+    const installed = withCred({});
+    for (const extra of [{ header: "X-Api-Key" }, { scheme: "Basic" }, { scheme: "" }]) {
+      const r = validateUpgrade(installed, withCred(extra, "0.3", "1.2.0"));
+      assert.deepEqual(r.errors, [], JSON.stringify(extra));
+      assert.deepEqual(r.changedCredentials, ["key"], JSON.stringify(extra));
+      assert.equal(r.needsConsent, true);
+    }
+    const back = validateUpgrade(withCred({ header: "X-Api-Key" }), withCred({}, "0.3", "1.2.0"));
+    assert.deepEqual(back.changedCredentials, ["key"], "moving the key back to Authorization is a change too");
+    for (const extra of [{ header: "Authorization", scheme: "Bearer" }, { header: "AUTHORIZATION" }]) {
+      const same = validateUpgrade(installed, withCred(extra, "0.3", "1.2.0"));
+      assert.deepEqual(same.changedCredentials, [], JSON.stringify(extra));
+      assert.equal(same.needsConsent, false);
+    }
+  });
+});
+
 describe("contract files stay consistent", () => {
   const manifestSchema = JSON.parse(read("contract/v0/manifest.schema.json"));
   const uiSchema = JSON.parse(read("contract/v0/ui.schema.json"));
@@ -864,5 +921,60 @@ describe("contract files stay consistent", () => {
     assert.match(cronProblem("0 9 * JAN *")!, /month/);
     assert.match(cronProblem("5-1 * * * *")!, /backwards/);
     assert.match(cronProblem("*/0 * * * *")!, /step/);
+  });
+});
+
+// Contract 0.3: per-action roles (issue #22).
+describe("contract 0.3: per-action roles", () => {
+  const v03 = (p: Parts) => ((p.manifest.contractVersion = "0.3"), (p.ui.contractVersion = "0.3"));
+  const withRoles = (roles: unknown, version = v03) => mutate((p) => (version(p), (p.manifest.actions[0].roles = roles)));
+
+  test("a 0.3 bundle may limit an action to some roles", () => assert.deepEqual(validateBundle(withRoles(["owner", "marketer"])).errors, []));
+  test("a 0.1 or 0.2 bundle cannot", () => expectOnly(withRoles(["owner"], () => {}), "manifest.contract-feature", { path: "/actions/0/roles" }));
+  test("the list must include owner", () => expectOnly(withRoles(["marketer", "staff"]), "manifest.action-roles", { path: "/actions/0/roles" }));
+  test("only the three roles", () => expectOnly(withRoles(["owner", "admin"]), "schema.enum", { path: "/actions/0/roles/1" }));
+
+  const upgrade = (from: unknown, to: unknown) =>
+    validateUpgrade(
+      withRoles(from),
+      mutate((p) => {
+        v03(p);
+        p.manifest.version = "1.2.0";
+        if (to === undefined) delete p.manifest.actions[0].roles;
+        else p.manifest.actions[0].roles = to;
+      }),
+    );
+  test("an upgrade that lets more roles run an action needs consent", () => {
+    const name = JSON.parse(example()["manifest.json"]).actions[0].name;
+    for (const to of [["owner", "staff"], undefined]) {
+      const r = upgrade(["owner"], to);
+      assert.deepEqual(r.errors, []);
+      assert.deepEqual(r.widenedRoles, [name], JSON.stringify(to));
+      assert.equal(r.needsConsent, true);
+    }
+  });
+  test("renaming an action that had roles to one with wider roles needs consent", () => {
+    const r = validateUpgrade(
+      withRoles(["owner"]),
+      mutate((p) => {
+        v03(p);
+        p.manifest.version = "1.2.0";
+        const a = p.manifest.actions[0];
+        const old = a.name;
+        a.name = "renamedAction";
+        delete a.roles;
+        p.files["worker.ts"] = p.files["worker.ts"].replace(`${old}(`, "renamedAction(");
+        for (const page of p.ui.pages) for (const c of page.components) for (const k of ["action", "source", "move"]) if (c[k] === old) c[k] = "renamedAction";
+        for (const w of p.manifest.workflows ?? []) for (const s of w.steps) if (s.call === old) s.call = "renamedAction";
+      }),
+    );
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.widenedRoles, ["renamedAction"]);
+    assert.equal(r.needsConsent, true);
+  });
+  test("narrowing the roles needs no consent", () => {
+    const r = upgrade(["owner", "marketer"], ["owner"]);
+    assert.deepEqual(r.widenedRoles, []);
+    assert.equal(r.needsConsent, false);
   });
 });

@@ -14,7 +14,7 @@
 // cookie is also SameSite=Strict. The shell sends no CSRF token, so the
 // kernel does not require one.
 import { Hono, type Context } from "hono";
-import type { Bundle } from "../../contract/v0/validate.ts";
+import { credentialPlaceholder, credentialWire, type Bundle } from "../../contract/v0/validate.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import * as crm from "./crm.ts";
 import { plugins, type KernelEnv } from "./env.ts";
@@ -39,7 +39,7 @@ import {
 import { installedPlugins, keptPluginData } from "./registry.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
-import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
+import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, ranOwnSend, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
@@ -241,6 +241,7 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   if (r.ok) return c.json({ result: r.result ?? null });
   if (r.status === 409) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   if (r.status === 404) return apiError(404, "action.unknown", r.error);
+  if (r.status === 403) return apiError(403, "action.forbidden", "Your role may not run this action. Ask an Owner.");
   if (r.status === 400) {
     const issues = ((r.errors ?? []) as { path: string; message: string }[]).map((e) => ({ path: e.path, message: e.message }));
     return apiError(400, "input.invalid", r.error, issues);
@@ -264,10 +265,11 @@ route("GET", "/plugins/:name/log", OWNER, async (c) => {
 // secret goes in and never comes back out of the API.
 // ---------------------------------------------------------------------------
 
-async function declaredCredentials(c: C, name: string): Promise<{ name: string; description: string; hosts: string[] }[] | null> {
+type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string };
+async function declaredCredentials(c: C, name: string): Promise<DeclaredCredential[] | null> {
   const inst = await installedBundle(c, name);
   if (!inst) return null;
-  const manifest = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { http?: { credentials?: { name: string; description: string; hosts: string[] }[] } };
+  const manifest = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { http?: { credentials?: DeclaredCredential[] } };
   return manifest.http?.credentials ?? [];
 }
 
@@ -281,6 +283,8 @@ route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
       name: d.name,
       description: d.description,
       hosts: d.hosts,
+      // How the gateway sends the key (issue #14), with a placeholder for it.
+      sentAs: `${credentialWire(d).header}: ${credentialPlaceholder(d)}`,
       connected: connected.has(d.name),
       ...(connected.has(d.name) ? { updatedAt: connected.get(d.name)!.updatedAt, updatedBy: connected.get(d.name)!.updatedBy } : {}),
     })),
@@ -430,6 +434,9 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
   // Issue #27: whoever asked for a sign-off cannot approve it themselves,
   // even as an Owner. They may still reject it (withdraw the request).
   if (decision === "approved" && requestedBy(user, a)) return apiError(403, "approval.own_request", "You asked for this sign-off, so someone else must approve it.");
+  // Issue #165: a Marketer cannot approve a send their own action queued; an
+  // Owner can. They may still reject it.
+  if (decision === "approved" && ranOwnSend(user, a)) return apiError(403, "approval.own_send", "You ran the action that asked for this send, so an Owner or another Marketer must approve it.");
   if (body.shownDigest !== undefined && body.shownDigest !== (await toShell(c.env, a)).digest) {
     return apiError(409, "approval.changed", "This approval changed after it was shown. Reload and review it again.");
   }

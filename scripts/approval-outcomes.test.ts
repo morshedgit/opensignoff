@@ -10,6 +10,9 @@
 //    it, and an Owner can still approve a send their own action queued.
 // 3. The vault refuses a key with a control or hidden character, without
 //    echoing it.
+// 4. Marketers decide sends to contacts, but not a send they ran themselves,
+//    and nothing else an Owner decides (issue #165).
+// 5. Per-action roles (contract 0.3, issue #22) on the shell route and MCP.
 //
 // Local runtime only. FakeCore is off, so no SMS or email channel is
 // connected: the production case, where every approved contact message fails.
@@ -28,12 +31,15 @@ let owner: Session;
 let owner2: Session;
 let staff: Session;
 let staff2: Session;
+let marketer: Session;
+let marketer2: Session;
 let target: Server;
 const clients: Client[] = [];
 
 const tag = process.pid % 1000;
 const SMS = `outcome-sms-${tag}`;
 const SEND = `outcome-send-${tag}`;
+const ROLES = `outcome-roles-${tag}`;
 const NO_CHANNEL = "No text message (SMS) channel is connected yet, so nothing was sent.";
 const titleFor = (plugin: string) => `An approved action of plugin ${plugin} did not go through`;
 
@@ -47,6 +53,9 @@ before(async () => {
   owner2 = await A.addUser(owner, "owner", "owner2@example.test");
   staff = await A.addUser(owner, "staff", "staff@example.test");
   staff2 = await A.addUser(owner, "staff", "staff2@example.test");
+  marketer = await A.addUser(owner, "marketer", "marketer@example.test");
+  marketer2 = await A.addUser(owner, "marketer", "marketer2@example.test");
+  await install(bundle({ name: ROLES, contractVersion: "0.3", roles: { version: ["owner"], context: ["owner", "marketer"] } }));
   await install(bundle({ name: SMS, scopes: ["crm.contacts.write", "notify.contact"] }));
   await install(
     bundle({
@@ -259,5 +268,79 @@ describe("the vault refuses a key with a control or hidden character (issue #52)
     const creds = (await A.get(`/plugins/${SEND}/credentials`, owner)).body.credentials as any[];
     assert.equal(creds.find((c) => c.name === "partner-key").connected, false);
     assert.equal((await A.post(`/plugins/${SEND}/credentials/partner-key`, { secret: `${MARK}_clean-key.123` }, owner)).status, 200);
+  });
+});
+
+describe("Marketers approve sends to contacts, never their own (issue #165)", () => {
+  test("a Marketer sees and approves a send a Staff member's action queued", async () => {
+    const id = await queueSms(staff);
+    const r = await approveInShell(marketer, id);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.approval.state, "approved");
+    assert.deepEqual(r.body.approval.decidedBy, { userId: marketer.user.id });
+  });
+
+  test("a Marketer cannot approve a send their own action queued, in the API or the queue; they may reject it", async () => {
+    const id = await queueSms(marketer);
+    const card = (await list(marketer, "state=pending")).find((a) => a.approvalId === id);
+    assert.ok(card, "it is in their inbox");
+    const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, marketer);
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "approval.own_send");
+    const q = await k.post(`/test/approvals/${id}/approve`, { userId: marketer.user.id });
+    assert.equal(q.status, 409, "the queue refuses it for any caller");
+    assert.equal(q.body.approval.state, "pending");
+    const no = await A.post(`/approvals/${id}/decision`, { decision: "reject" }, marketer);
+    assert.equal(no.status, 200, JSON.stringify(no.body));
+    assert.equal(no.body.approval.state, "rejected");
+  });
+
+  test("another Marketer may approve it", async () => {
+    const id = await queueSms(marketer);
+    const r = await approveInShell(marketer2, id);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.approval.state, "approved");
+  });
+
+  test("a call to a partner (it may spend) and an install stay Owner only", async () => {
+    const send = (await runAs(owner, SEND, "HTTP", "send", [{ url: "https://api.partner.test/x", method: "POST", body: "{}", credential: "partner-key", purpose: "Tell the partner." }])).approvalId;
+    const inst = (await k.post("/test/plugins/install", { bundle: bundle({ name: `outcome-later-${tag}` }) })).body.ticket.approvalId;
+    const pending = await list(marketer, "state=pending");
+    for (const id of [send, inst]) {
+      assert.equal(pending.some((a) => a.approvalId === id), false, `${id} is listed for a Marketer`);
+      const r = await A.post(`/approvals/${id}/decision`, { decision: "reject" }, marketer);
+      assert.equal(r.status, 404, JSON.stringify(r.body));
+    }
+    assert.equal((await A.post(`/approvals/${send}/decision`, { decision: "reject" }, staff)).status, 404, "nor Staff");
+  });
+});
+
+describe("per-action roles (contract 0.3, issue #22)", () => {
+  const run = (s: Session, action: string) => A.post(`/plugins/${ROLES}/actions/${action}`, { input: {} }, s);
+
+  test("an Owner-only action is refused for Staff and a Marketer and runs for an Owner", async () => {
+    for (const s of [staff, marketer]) {
+      const r = await run(s, "version");
+      assert.equal(r.status, 403, `${s.user.role}: ${JSON.stringify(r.body)}`);
+      assert.equal(r.body.error.code, "action.forbidden");
+    }
+    assert.equal((await run(owner, "version")).status, 200);
+  });
+
+  test("an action for Owners and Marketers runs for a Marketer, not for Staff; one without roles runs for everyone", async () => {
+    assert.equal((await run(marketer, "context")).status, 200);
+    assert.equal((await run(staff, "context")).status, 403);
+    assert.equal((await run(staff, "envKeys")).status, 200);
+  });
+
+  test("over MCP the same rule holds, and list_plugin_actions shows the roles", async () => {
+    const tool = await mcpAs(staff);
+    const r = await tool("call_plugin_action", { plugin: ROLES, action: "version" });
+    assert.equal(r.isError, true);
+    assert.match(r.body, /action\.forbidden/);
+    assert.equal((await tool("call_plugin_action", { plugin: ROLES, action: "envKeys" })).isError, false);
+    const listed = await tool("list_plugin_actions", { plugin: ROLES });
+    const byName = Object.fromEntries(listed.body.plugins[0].actions.map((a: any) => [a.name, a.roles]));
+    assert.deepEqual([byName.version, byName.context, byName.envKeys], [["owner"], ["owner", "marketer"], null]);
   });
 });

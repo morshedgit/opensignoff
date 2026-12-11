@@ -42,13 +42,15 @@ export default {
 
 export type BundleOpts = {
   name: string;
-  // Default "0.1"; a bundle that uses a 0.2 scope or field must say "0.2".
-  contractVersion?: "0.1" | "0.2";
+  // Default "0.1"; a bundle that uses a 0.2 or 0.3 scope or field must say so.
+  contractVersion?: "0.1" | "0.2" | "0.3";
   version?: string;
   scopes?: string[];
   http?: unknown;
   worker?: string;
   actions?: string[];
+  // Contract 0.3: per-action roles, by action name.
+  roles?: Record<string, string[]>;
   migrations?: string[];
   events?: unknown;
 };
@@ -62,7 +64,7 @@ export function bundle(o: BundleOpts): Bundle {
     description: "Test plugin for the loader tests.",
     author: { name: "morshedgit" },
     scopes: o.scopes ?? [],
-    actions: (o.actions ?? PROBE_ACTIONS).map((name) => ({ name, kind: "command", description: `Probe ${name}.`, inputSchema: OPEN_INPUT })),
+    actions: (o.actions ?? PROBE_ACTIONS).map((name) => ({ name, kind: "command", description: `Probe ${name}.`, inputSchema: OPEN_INPUT, ...(o.roles?.[name] ? { roles: o.roles[name] } : {}) })),
   };
   if (o.http) manifest.http = o.http;
   if (o.events) manifest.events = o.events;

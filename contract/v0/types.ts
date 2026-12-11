@@ -18,8 +18,8 @@
 // Versions and JSON
 // ---------------------------------------------------------------------------
 
-// A kernel that implements 0.2 accepts bundles written for 0.1 or 0.2.
-export type ContractVersion = "0.1" | "0.2";
+// A kernel that implements 0.3 accepts bundles written for 0.1, 0.2 or 0.3.
+export type ContractVersion = "0.1" | "0.2" | "0.3";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -283,7 +283,9 @@ export interface NotifyContact {
 // ---------------------------------------------------------------------------
 // core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.
 // `credential` names an entry in manifest http.credentials; the gateway adds
-// the secret, the plugin never sees it.
+// the secret, the plugin never sees it. It goes in the credential's `header`
+// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)
+// and replaces any value the plugin set for that header.
 // ---------------------------------------------------------------------------
 
 export interface HttpGetRequest {

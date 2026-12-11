@@ -85,6 +85,32 @@ function withForms(forms: unknown[], version = "1.2.0") {
   return files;
 }
 
+// Contract 0.3 (issue #14): the card shows how each key is sent.
+function withCredential(extra: Record<string, unknown>, version: string) {
+  const files = { ...readExampleBundle("salon-walkin") };
+  const m = JSON.parse(files["manifest.json"]);
+  const ui = JSON.parse(files["ui.json"]);
+  m.contractVersion = ui.contractVersion = "0.3";
+  m.version = version;
+  m.scopes.push("http.read");
+  m.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "api-key", description: "Booking key.", hosts: ["api.example.com"], ...extra }] };
+  files["manifest.json"] = JSON.stringify(m, null, 2);
+  files["ui.json"] = JSON.stringify(ui, null, 2);
+  return files;
+}
+
+describe("credential header on the install and upgrade cards (issue #14)", () => {
+  test("the card shows the header with a placeholder, and a changed header is flagged", () => {
+    const installed = withCredential({}, "1.2.0");
+    assert.ok(textContent(bundleView(null, installed)).includes("authorization: Bearer <credential api-key>"));
+    const text = textContent(bundleView(installed, withCredential({ header: "X-Api-Key" }, "1.3.0")));
+    assert.ok(text.includes("x-api-key: <credential api-key>"), text);
+    assert.ok(text.includes("now sent in a new header or form (was authorization: Bearer <credential api-key>)"), text);
+    assert.ok(!text.includes("now sent to a new website"));
+    assert.ok(!text.includes("No new permissions."));
+  });
+});
+
 const CHECK_IN = { name: "Ana Example", phone: "5550101", email: "", service: "gel", shade: "Ruby red" };
 
 describe("forms on the install and upgrade cards (issue #84)", () => {
@@ -642,6 +668,14 @@ describe("approval inbox", () => {
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q3");
     assert.ok(byTag(card, "button").some((b) => b.attrs.value === "approve"), "Approve is offered");
     assert.match(textContent(card), /Action run by\s*Owner, owner@example\.test \(owner\), that is you/);
+  });
+
+  test("a Marketer is not offered Approve on a send their own action queued (issue #165)", async () => {
+    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" } };
+    const client = { listApprovals: async () => [{ approvalId: "q4", state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "m1", email: "marketer@example.test", name: "Marketer", role: "marketer", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q4");
+    assert.equal(byTag(card, "button").some((b) => b.attrs.value === "approve"), false, "Approve is not offered");
+    assert.match(textContent(card), /You ran the action that asked for this send, so an Owner or another Marketer must approve it/);
   });
 
   test("a sign-off a workspace user asked for names them in the heading; the requester is not offered Approve (issue #27)", async () => {

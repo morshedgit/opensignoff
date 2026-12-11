@@ -19,7 +19,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 
 // Contract versions this validator (and the kernel that embeds it) accepts.
 // Minor versions within v0 only add things, so 0.N accepts every 0.M, M <= N.
-export const CONTRACT_VERSION = "0.2";
+export const CONTRACT_VERSION = "0.3";
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 
@@ -55,13 +55,56 @@ export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
 
 // Minimal manifest shape for the cross-field rules; the JSON Schema is the
 // full definition.
-type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown> };
+// Contract 0.3: the roles whose people may run an action (issue #22).
+export type ActionRole = "owner" | "marketer" | "staff";
+type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown>; roles?: ActionRole[] };
+// Contract 0.3: `header` and `scheme` say how the gateway sends the secret
+// (issue #14). Both omitted: `Authorization: Bearer <secret>`, as in 0.1 and 0.2.
+type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
+
+// How the gateway sends a credential: the header (lower-cased) and the
+// scheme before the secret ("" for none). With no `header`, it is
+// Authorization; with no `scheme`, it is Bearer for Authorization and none
+// for any other header. The validator, the gateway, the consent screens and
+// the upgrade diff all use this, so the defaults live in one place.
+export function credentialWire(cred: { header?: string; scheme?: string }): { header: string; scheme: string } {
+  const header = (cred.header ?? "Authorization").toLowerCase();
+  return { header, scheme: cred.scheme ?? (header === "authorization" ? "Bearer" : "") };
+}
+
+// How a credential looks wherever it is shown or stored before sending:
+// `Bearer <credential NAME>`, or `<credential NAME>` with no scheme. The
+// gateway puts the secret in its place only when sending.
+export const credentialPlaceholder = (cred: { name: string; header?: string; scheme?: string }): string => {
+  const { scheme } = credentialWire(cred);
+  return `${scheme ? `${scheme} ` : ""}<credential ${cred.name}>`;
+};
+
+// Header names a credential may not use (issue #14), compared lower-cased:
+// the Fetch standard's forbidden request headers and prefixes (they frame or
+// route the request, or a runtime sets or drops them), plus headers that
+// would put a key where it breaks the body or is logged as an ordinary value,
+// and the gateway's test header. Plugins already cannot set Authorization,
+// Proxy-Authorization, Cookie or Host themselves.
+export const FORBIDDEN_CREDENTIAL_HEADERS: readonly string[] = [
+  "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
+  "connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive",
+  "origin", "referer", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via",
+  "x-http-method", "x-http-method-override", "x-method-override",
+  "content-type", "content-encoding", "user-agent", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
+  "x-test-original-host",
+];
+export const FORBIDDEN_CREDENTIAL_HEADER_PREFIXES: readonly string[] = ["proxy-", "sec-", "cf-"];
+export const credentialHeaderForbidden = (header: string): boolean => {
+  const h = header.toLowerCase();
+  return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
+};
 export type Manifest = {
   contractVersion: string;
   name: string;
   version: string;
   scopes: string[];
-  http?: { allowedHosts: string[]; credentials?: { name: string; hosts: string[] }[] };
+  http?: { allowedHosts: string[]; credentials?: Credential[] };
   events?: { emits?: { type: string; payloadSchema?: Record<string, unknown> }[]; subscribes?: string[] };
   crons?: { name: string; schedule: string }[];
   actions: Action[];
@@ -228,6 +271,11 @@ function checkManifest(m: Manifest, add: Add): void {
         add("manifest.credential-host", F, `/http/credentials/${i}/hosts/${j}`, `credential host ${host} is not in http.allowedHosts`);
       }
     }
+    // Contract 0.3 (issue #14): the schema checks that `header` is an HTTP
+    // token; headers that frame, route or log the request are refused here.
+    if (cred.header !== undefined && credentialHeaderForbidden(cred.header)) {
+      add("manifest.credential-header", F, `/http/credentials/${i}/header`, `a credential cannot be sent in the ${cred.header} header`);
+    }
   }
 
   // Events.
@@ -293,7 +341,27 @@ function checkManifest(m: Manifest, add: Add): void {
       if (SCOPES_SINCE_0_2.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
     });
   }
+  if (minorOf(m.contractVersion) < 3) {
+    (m.http?.credentials ?? []).forEach((cred, i) => {
+      for (const field of ["header", "scheme"] as const) {
+        if (cred[field] !== undefined) add("manifest.contract-feature", F, `/http/credentials/${i}/${field}`, `${field} is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json`);
+      }
+    });
+  }
+
+  // Contract 0.3: per-action roles (issue #22). An Owner can always run every
+  // action, so a list that leaves the Owner out is refused rather than
+  // silently widened.
+  m.actions.forEach((a, i) => {
+    if (a.roles === undefined) return;
+    if (minorOf(m.contractVersion) < 3) add("manifest.contract-feature", F, `/actions/${i}/roles`, 'roles is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
+    if (!a.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i}/roles`, 'roles must include "owner": an Owner may run every action');
+  });
 }
+
+// Whether a person with this role may run this action (issue #22). Absent
+// roles: everyone, as in contract 0.1 and 0.2.
+export const roleMayRun = (action: { roles?: readonly string[] }, role: string): boolean => action.roles === undefined || action.roles.includes(role);
 
 const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
@@ -640,7 +708,8 @@ export type UpgradeReport = BundleReport & {
   // Credential names the owner has not connected yet.
   addedCredentials: string[];
   // Existing credentials that will now be sent to a host they were not
-  // sent to before. The owner's stored key goes somewhere new.
+  // sent to before, or in another header or with another scheme (0.3). The
+  // owner's stored key goes somewhere new.
   changedCredentials: string[];
   // Event types the plugin newly receives.
   addedSubscriptions: string[];
@@ -651,6 +720,11 @@ export type UpgradeReport = BundleReport & {
   // Ids of installed public forms the new version no longer declares. Pages
   // that place them stop showing a working form; no consent is needed.
   removedForms: string[];
+  // Contract 0.3: names of actions that more roles may run than before (a
+  // role added, or the roles list removed). A new action is listed only when
+  // the update removes an action that had roles and the new one is open to a
+  // role the removed one left out (a rename must not drop a limit unseen).
+  widenedRoles: string[];
   needsConsent: boolean;
 };
 
@@ -678,18 +752,38 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldHosts = new Set(before?.http?.allowedHosts ?? []);
   const addedScopes = newScopes.filter((s) => !oldScopes.has(s));
   const addedHosts = (after?.http?.allowedHosts ?? []).filter((h) => !oldHosts.has(h));
-  // Credentials are compared by name and host set: the same name sent to a
-  // new host is a change the owner must see.
-  const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, new Set(c.hosts)]));
+  // Credentials are compared by name, host set and how they are sent: the
+  // same name sent to a new host, in another header or with another scheme
+  // is a change the owner must see. Writing out the defaults is no change.
+  const wire = (c: Credential) => JSON.stringify(credentialWire(c));
+  const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, { hosts: new Set(c.hosts), wire: wire(c) }]));
   const newCredentials = after?.http?.credentials ?? [];
   const addedCredentials = newCredentials.map((c) => c.name).filter((n) => !oldCredentials.has(n));
   const changedCredentials = newCredentials
-    .filter((c) => oldCredentials.has(c.name) && c.hosts.some((h) => !oldCredentials.get(c.name)!.has(h)))
+    .filter((c) => {
+      const old = oldCredentials.get(c.name);
+      return old !== undefined && (c.hosts.some((h) => !old.hosts.has(h)) || wire(c) !== old.wire);
+    })
     .map((c) => c.name);
   const oldSubscriptions = new Set(before?.events?.subscribes ?? []);
   const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
   const oldForms = new Map((before?.public?.forms ?? []).map((f) => [f.id, canonicalJson(f)]));
   const changedForms = (after?.public?.forms ?? []).filter((f) => oldForms.get(f.id) !== canonicalJson(f)).map((f) => f.id);
+  const ALL_ROLES: readonly ActionRole[] = ["owner", "marketer", "staff"];
+  const oldRoles = new Map((before?.actions ?? []).map((a) => [a.name, new Set<string>(a.roles ?? ALL_ROLES)]));
+  // An action the update removes that was limited to some roles: renaming it
+  // must not drop the limit unseen, so every new action open to a role the
+  // narrowest removed one left out counts as widened too.
+  const newNames = new Set((after?.actions ?? []).map((a) => a.name));
+  const removedLimits = (before?.actions ?? []).filter((a) => !newNames.has(a.name) && a.roles !== undefined).map((a) => new Set<string>(a.roles));
+  const wider = (roles: readonly string[], than: Set<string>) => roles.some((r) => !than.has(r));
+  const widenedRoles = (after?.actions ?? [])
+    .filter((a) => {
+      const roles = a.roles ?? ALL_ROLES;
+      const old = oldRoles.get(a.name);
+      return old ? wider(roles, old) : removedLimits.some((limit) => wider(roles, limit));
+    })
+    .map((a) => a.name);
   return {
     ok: errors.length === 0,
     errors,
@@ -703,7 +797,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
     changedForms,
     removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f) => f.id === id)),
-    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length > 0,
+    widenedRoles,
+    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + widenedRoles.length > 0,
   };
 }
 

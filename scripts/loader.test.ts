@@ -501,6 +501,46 @@ describe("HTTP stub: allowlisted hosts only, credentials injected by the kernel"
   });
 });
 
+// Contract 0.3 (issue #14): a credential sent in its own header.
+describe("HTTP stub: a credential's header and scheme", () => {
+  const name = uniqueName("hdr");
+  const http = {
+    allowedHosts: ["api.partner.test"],
+    credentials: [{ name: "api-key", description: "Key.", hosts: ["api.partner.test"], header: "X-Api-Key" }],
+  };
+
+  before(async () => {
+    await install(bundle({ name, contractVersion: "0.3", scopes: ["http.read", "http.write"], http }));
+    const res = await k.post(`/test/plugins/${name}/credentials`, { name: "api-key", secret: SECRET });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  });
+
+  test("HTTP.get sends the secret alone in X-Api-Key, with no Authorization, and the plugin's own value is replaced", async () => {
+    const path = freshPath();
+    const r = await callStub(name, "HTTP", "get", [{ url: `https://api.partner.test${path}`, headers: { "X-Api-Key": "plugin-set" }, credential: "api-key" }]);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const seen = hitsFor(path);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].headers["x-api-key"], SECRET);
+    assert.equal(seen[0].authorization, null);
+    assert.doesNotMatch(JSON.stringify(r), new RegExp(SECRET), "the plugin never sees the secret");
+  });
+
+  test("the http.write ticket shows the header with a placeholder, never the secret; the secret is added on approval", async () => {
+    const m = `n${++pathCounter}`;
+    const t = await callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${m}`, method: "POST", body: "x", credential: "api-key", purpose: "Book." }]);
+    assert.equal(t.ok, true, JSON.stringify(t));
+    const a = await approval(t.value.approvalId);
+    assert.deepEqual(a.request.headers, { "x-api-key": "<credential api-key>" });
+    assert.doesNotMatch(JSON.stringify(a), new RegExp(SECRET));
+    await approveOk(t.value.approvalId);
+    const seen = hitsFor(`/${m}`);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].headers["x-api-key"], SECRET);
+    assert.equal(seen[0].authorization, null);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Gated scopes
 // ---------------------------------------------------------------------------
