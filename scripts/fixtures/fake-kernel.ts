@@ -390,6 +390,9 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     if (request.method === "GET" && path === "/api/plugins") {
       return json(200, { plugins: [...plugins.values()].map(({ manifest: x }) => ({ name: x.name, displayName: x.displayName, version: x.version })) });
     }
+    // Issue #166: the fake keeps no data of uninstalled plugins and does not
+    // uninstall; the real kernel's routes are tested in scripts/uninstall.test.ts.
+    if (request.method === "GET" && path === "/api/kept-data") return json(200, { kept: [] });
     if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/ui$/))) {
       const p = plugins.get(decodeURIComponent(match[1]));
       if (!p) return error(404, "plugin.unknown", "No such plugin.");

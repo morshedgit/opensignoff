@@ -414,10 +414,25 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #166: the uninstalled plugins whose database is kept, a read
+    // copy of each supervisor's own record, for the shell's Plugins screen.
+    name: "0015_uninstall_kept_data",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS kept_plugin_data (
+        name TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        uninstalled_at TEXT NOT NULL,
+        delete_after TEXT NOT NULL,
+        uninstalled_by TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
     // Issue #156 (email-channel.ts): the sender of every email the kernel
     // sends through Cloudflare Email Service, an Owner setting. One row; no
     // row means no from address, and every email is refused until there is.
-    name: "0014_email_sender",
+    name: "0016_email_sender",
     statements: [
       `CREATE TABLE IF NOT EXISTS email_sender (
         id INTEGER PRIMARY KEY CHECK (id = 1),
