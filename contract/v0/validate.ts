@@ -223,8 +223,11 @@ const RESERVED_FIELD_PREFIXES = ["_os_", "utm_"];
 
 type Ui = {
   contractVersion: string;
-  pages: { id: string; components: Record<string, unknown>[] }[];
+  pages: { id: string; group?: string; components: Record<string, unknown>[] }[];
 };
+
+// Contract 0.4 (issue #154): the most Home cards one plugin may declare.
+export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 
 export type BundleReport = { ok: boolean; errors: BundleError[]; manifest?: Manifest };
 
@@ -752,11 +755,20 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
     return a;
   };
 
+  // Contract 0.4 (issue #154): sidebar groups and Home cards.
+  const since04 = minorOf(m.contractVersion) >= 4;
+  const why04 = (what: string) => `${what} is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json`;
+  let homeCards = 0;
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
+    if (page.group !== undefined && !since04) add("manifest.contract-feature", F, `/pages/${p}/group`, why04("group"));
     page.components.forEach((c, i) => {
       const at = `/pages/${p}/components/${i}`;
       claim(c.id as string, `${at}/id`);
+      if (c.type === "StatCard" && c.home !== undefined) {
+        if (!since04) add("manifest.contract-feature", F, `${at}/home`, why04("home"));
+        else if (c.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
+      }
       switch (c.type) {
         case "Form": {
           const action = ref(c.action, "command", `${at}/action`);

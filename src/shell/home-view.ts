@@ -1,0 +1,109 @@
+// Home (#/): a page of cards (issue #154). Three come from the kernel and say
+// so by their wording: approvals waiting, messages sent today against the
+// daily limit, and approved sends that failed. Then the cards installed
+// plugins declared (a StatCard with `home: true`, contract 0.4), each inside
+// the dashed "Written by the plugin" frame, so a plugin's label cannot pass
+// as the kernel's.
+//
+// Each card loads on its own: one that fails shows its error and the others
+// still show.
+import { failureView, byPlugin, headline } from "./approvals.ts";
+import type { KernelClient, ShellApproval, WorkspaceUser } from "./client.ts";
+import { errorBox, errorMessage } from "./common.ts";
+import { formatValue, type FormatOptions } from "./format.ts";
+import type { HomeCardDef } from "./nav.ts";
+import { h, type VNode } from "./vdom.ts";
+import { reveal } from "./visible.ts";
+
+// `cardTimeoutMs` is for tests.
+export type HomeViewOptions = { client: KernelClient; format?: FormatOptions; cardTimeoutMs?: number };
+
+const CARD_TIMEOUT_MS = 5000;
+
+const FAILURES_SHOWN = 5;
+
+export class HomeView {
+  readonly #o: HomeViewOptions;
+
+  constructor(o: HomeViewOptions) {
+    this.#o = o;
+  }
+
+  async render(_me: WorkspaceUser, cards: readonly HomeCardDef[]): Promise<VNode> {
+    const [waiting, sends, failures, plugin] = await Promise.all([this.#waiting(), this.#sends(), this.#failures(), Promise.all(cards.map((c) => this.#pluginCard(c)))]);
+    return h("section", { class: "home" }, h("h1", {}, "Home"), h("div", { class: "card-grid" }, waiting, sends, failures, plugin));
+  }
+
+  async #waiting(): Promise<VNode> {
+    try {
+      const pending = await this.#o.client.listApprovals({ state: "pending" });
+      return h(
+        "div",
+        { class: "card stat", id: "home-waiting" },
+        h("small", { class: "muted" }, "Waiting for a decision"),
+        h("p", { class: "stat-value" }, String(pending.length)),
+        h("a", { href: "#/approvals" }, pending.length ? "Open the approval inbox" : "Nothing waits"),
+      );
+    } catch (err) {
+      return h("div", { class: "card", id: "home-waiting" }, errorBox("Could not load the approvals.", [errorMessage(err)]));
+    }
+  }
+
+  async #sends(): Promise<VNode> {
+    try {
+      const limits = await this.#o.client.getSendingLimits();
+      const daily = limits.settings.dailyMessages;
+      return h(
+        "div",
+        { class: "card stat", id: "home-sends" },
+        h("small", { class: "muted" }, "Messages sent today"),
+        h("p", { class: "stat-value" }, `${formatValue(limits.sentToday, "number", this.#o.format)} of ${formatValue(daily, "number", this.#o.format)}`),
+        h("a", { href: "#/settings/sending" }, "Sending limits"),
+      );
+    } catch (err) {
+      return h("div", { class: "card", id: "home-sends" }, errorBox("Could not load the sending limits.", [errorMessage(err)]));
+    }
+  }
+
+  async #failures(): Promise<VNode> {
+    try {
+      const approved = await this.#o.client.listApprovals({ state: "approved" });
+      const failed = approved.filter((a: ShellApproval) => failureView(a) !== null);
+      return h(
+        "div",
+        { class: "card", id: "home-failures" },
+        h("small", { class: "muted" }, "Approved, but failed"),
+        h("p", { class: "stat-value" }, String(failed.length)),
+        failed.length
+          ? h(
+              "ul",
+              { class: "approval-list" },
+              failed.slice(0, FAILURES_SHOWN).map((a) => h("li", {}, headline(a), " ", h("small", { class: "muted" }, reveal(failureView(a)!.reason, { newlines: false })))),
+            )
+          : h("p", { class: "muted" }, "No approved send has failed."),
+        h("a", { href: "#/approvals/all" }, "All approvals"),
+      );
+    } catch (err) {
+      return h("div", { class: "card", id: "home-failures" }, errorBox("Could not load the failures.", [errorMessage(err)]));
+    }
+  }
+
+  async #pluginCard(c: HomeCardDef): Promise<VNode> {
+    const id = `home-card-${c.plugin}-${c.def.id}`;
+    const what = `${reveal(c.pluginName, { newlines: false })}, a card on Home`;
+    try {
+      // One slow plugin must not hold Home back: give up on its card after
+      // the limit and show the same error box as any other failure.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = this.#o.cardTimeoutMs ?? CARD_TIMEOUT_MS;
+      const late = new Promise<never>((_, no) => {
+        timer = setTimeout(() => no(new Error(`The plugin did not answer within ${limit / 1000} seconds.`)), limit);
+      });
+      const result = await Promise.race([this.#o.client.runAction(c.plugin, c.def.source, {}), late]).finally(() => clearTimeout(timer));
+      const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
+      return h("div", { id }, byPlugin(what, h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false }))));
+    } catch (err) {
+      return h("div", { id }, byPlugin(what, h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), errorBox("Could not load this card.", [errorMessage(err)])));
+    }
+  }
+}
