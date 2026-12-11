@@ -862,11 +862,11 @@ export type UpgradeReport = BundleReport & {
   loosenedEvents: string[];
   // Contract 0.4 (issue #168): names of contact fields that are new or whose
   // declaration changed in any way (title, description, type, options). Each
-  // needs consent again. A changed field keeps only the stored values that
-  // fit its new type and options; the kernel deletes the rest.
+  // needs consent again. Stored values that do not fit the new type or
+  // options are kept but not read (a rollback brings them back).
   changedFields: string[];
   // Names of installed contact fields the new version no longer declares.
-  // Their values are deleted; no consent is needed.
+  // Their values are kept but not read; no consent is needed.
   removedFields: string[];
   needsConsent: boolean;
 };

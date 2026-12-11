@@ -540,6 +540,20 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #183: phone numbers in full international form. One row: the
+    // Owner's default country calling code ("1", "44"), NULL when none is set.
+    // Stored rows are not rewritten (phone.ts).
+    name: "0020_phone_settings",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS phone_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        default_country_code TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
     // Issue #168 (contract 0.4, contact-fields.ts, docs/kernel.md section 22).
     // - contact_field_values: the values of the contact fields plugins
     //   declare (manifest contactFields), one row per contact, plugin and
@@ -547,7 +561,8 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     //   text, choice and date (YYYY-MM-DD) values are in text_value; number
     //   and boolean (0 or 1) in num_value. `type` is the declared type when
     //   the value was written: a value whose type no longer matches the
-    //   installed declaration is never read, and the upgrade deletes it.
+    //   installed declaration is never read; it is kept (a rollback may
+    //   bring it back) and deleted only with the plugin's data or the contact.
     // - contact_tags: one row per contact and tag, a copy of contacts.tags
     //   kept in step by crm.ts, so a segment can find contacts by tag through
     //   an index instead of reading every contact's JSON.

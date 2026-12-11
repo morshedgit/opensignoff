@@ -249,7 +249,7 @@ describe("an approved message waiting for the daily sending limit (issue #164)",
 
   test("ends with the kernel's reason, is never sent, and no failure notice goes out", async () => {
     await install(bundle({ name: waiter, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write"] }));
-    const c = await stubOk(waiter, "CRM", "upsertContact", { phone: "5550164777", name: "Waiting Client" });
+    const c = await stubOk(waiter, "CRM", "upsertContact", { phone: "+15550164777", name: "Waiting Client" });
     const id = c.contact.id as string;
     assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
     const already = (await A.get("/settings/sending", owner)).body.sentToday as number;

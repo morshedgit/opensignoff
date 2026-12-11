@@ -1216,8 +1216,9 @@ function fieldsOf(m: Manifest | undefined): FieldDecl[] {
 const FIELD_TYPE_WORDS: Record<string, string> = { text: "text", number: "a number", boolean: "yes or no", date: "a date", choice: "one of" };
 
 // Contract 0.4 (issue #168): the details the plugin keeps on contacts. A new
-// or changed one needs consent; a changed type or a removed option deletes
-// the values that no longer fit, and a removed field deletes its values.
+// or changed one needs consent. Values that no longer fit a changed type or
+// options, and a removed field's values, are kept but no longer used (a
+// rollback brings them back); they go with the plugin's data.
 // Titles, descriptions and options are plugin text.
 function contactFieldSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
   const shown = fieldsOf(m).filter((x) => c.changedFields.includes(x.name));
@@ -1250,7 +1251,7 @@ function contactFieldSections(c: BundleChanges, m: Manifest | undefined, upgrade
                 x.description !== undefined ? [". ", reveal(String(x.description))] : null,
               ),
               old === undefined && upgrade ? h("span", { class: "badge state-pending" }, " new") : null,
-              retyped ? h("span", { class: "badge state-rejected" }, " values that no longer fit are deleted") : null,
+              retyped ? h("span", { class: "badge state-rejected" }, " values that no longer fit are kept but no longer used") : null,
             );
           }),
         ),
@@ -1263,7 +1264,7 @@ function contactFieldSections(c: BundleChanges, m: Manifest | undefined, upgrade
         "section",
         { class: "consent contact-fields" },
         h("h3", {}, "Contact details this update removes"),
-        h("p", { class: "muted" }, "Their values are deleted from every contact."),
+        h("p", { class: "muted" }, "Their values are kept but no longer shown or used. They are deleted with the plugin's data, or come back if a later version declares the detail again."),
         h("ul", {}, c.removedFields.map((n) => h("li", {}, h("code", {}, one(n)), " ", byPlugin("the detail's title", one(before.find((b) => b.name === n)?.title))))),
       ),
     );

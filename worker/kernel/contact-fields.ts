@@ -12,11 +12,14 @@
 // - A value is read only while its plugin is installed, declares the field
 //   with the same type, and the value still fits the declaration. So a
 //   retyped field or a failed cleanup never shows a stale value.
-// - An install, upgrade or rollback deletes the values that no longer fit:
-//   fields the manifest no longer declares, a changed type, a choice no
-//   longer among the options (syncContactFields). A fresh install, or a
-//   reinstall that starts clean, first deletes every value left under the
-//   name.
+// - An upgrade or rollback deletes nothing: values that no longer fit (a
+//   field the manifest no longer declares, a changed type, a choice no
+//   longer among the options) are kept and not read, so rolling back to the
+//   version that declared them brings them back. Writing the field again
+//   replaces the stale value.
+// - A fresh install, or a reinstall that starts clean, first deletes every
+//   value left under the name (clearLeftoverFields); if that fails the
+//   install fails, so a new plugin never reads an old one's values.
 // - Uninstalling keeps the values with the plugin's kept database (issue
 //   #166), unseen while it is uninstalled; they are deleted with that
 //   database (uninstall with deleteData, the Owner's delete, the alarm, a
@@ -203,25 +206,10 @@ export async function contactIdsWithTag(env: KernelEnv, tag: string, limit = 100
   return (await db.prepare("SELECT contact_id FROM contact_tags WHERE tag = ? ORDER BY contact_id LIMIT ?").bind(tag, limit).all<{ contact_id: string }>()).results.map((r) => r.contact_id);
 }
 
-// After an install, upgrade or rollback: deletes the values of `manifest`'s
-// plugin that its declaration no longer allows. `fresh`: nothing of an
-// earlier install under this name may stay (a first install, or a reinstall
-// that did not restore kept data). Returns how many values were deleted.
-export async function syncContactFields(env: KernelEnv, manifest: Manifest, fresh: boolean): Promise<number> {
-  if (fresh) return deleteFieldValuesOf(env, manifest.name);
-  const db = await database(env);
-  const decls = declaredFields(manifest);
-  const marks = (n: number) => Array(n).fill("?").join(", ");
-  const stmts = [
-    // Fields the manifest no longer declares.
-    db.prepare(`DELETE FROM contact_field_values WHERE plugin = ?${decls.length ? ` AND field NOT IN (${marks(decls.length)})` : ""}`).bind(manifest.name, ...decls.map((d) => d.name)),
-    // A changed type.
-    ...decls.map((d) => db.prepare("DELETE FROM contact_field_values WHERE plugin = ? AND field = ? AND type != ?").bind(manifest.name, d.name, d.type)),
-    // A choice no longer among the options (at most 50 of them).
-    ...decls.filter((d) => d.type === "choice").map((d) => db.prepare(`DELETE FROM contact_field_values WHERE plugin = ? AND field = ? AND text_value NOT IN (${marks(d.options!.length)})`).bind(manifest.name, d.name, ...d.options!)),
-  ];
-  return (await db.batch(stmts)).reduce((n, r) => n + (r.meta.changes ?? 0), 0);
-}
+// Before a first install, or a reinstall that does not restore kept data:
+// nothing of an earlier plugin under this name may stay. Throws when the
+// delete fails, and the supervisor then refuses the install.
+export const clearLeftoverFields = (env: KernelEnv, plugin: string): Promise<number> => deleteFieldValuesOf(env, plugin);
 
 // Every value a plugin name holds: its data was deleted (issue #166).
 export async function deleteFieldValuesOf(env: KernelEnv, plugin: string): Promise<number> {

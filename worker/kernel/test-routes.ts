@@ -205,6 +205,17 @@ app.post("/contact-fields/where", async (c) => {
   const { key, value } = await c.req.json<{ key: string; value: string | number | boolean }>();
   return c.json({ ids: await contactIdsWhereField(c.env, key, value) });
 });
+// Makes every delete of a plugin's field values fail (a D1 trigger), or
+// stops doing so, to test what happens when that delete fails.
+app.post("/contact-fields/block-delete", async (c) => {
+  const { plugin, block } = await c.req.json<{ plugin: string; block: boolean }>();
+  if (!/^[a-z0-9-]{1,64}$/.test(plugin)) return c.json({ error: "plugin" }, 400);
+  const db = await database(c.env);
+  const name = `test_block_${plugin.replace(/-/g, "_")}`;
+  await db.prepare(`DROP TRIGGER IF EXISTS ${name}`).run();
+  if (block) await db.prepare(`CREATE TRIGGER ${name} BEFORE DELETE ON contact_field_values WHEN OLD.plugin = '${plugin}' BEGIN SELECT RAISE(ABORT, 'delete blocked by a test'); END`).run();
+  return c.json({ ok: true });
+});
 app.get("/contact-tags", async (c) => c.json({ ids: await contactIdsWithTag(c.env, c.req.query("tag") ?? "") }));
 
 // A plugin workflow run with its outcome (the plugin's WORKFLOWS.get does not

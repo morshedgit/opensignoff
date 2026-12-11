@@ -10,6 +10,7 @@ import { database } from "./schema.ts";
 import type { KernelEnv } from "./env.ts";
 import { emitCoreEvent, type Cause } from "./events.ts";
 import { normalizeEmail } from "./identity.ts";
+import { defaultCountryCode, normalizePhone, phoneForms } from "./phone.ts";
 
 export class CrmInputError extends Error {}
 const bad = (message: string): never => {
@@ -20,12 +21,18 @@ const MAX_FUTURE_MS = 24 * 3600_000;
 
 const LIMITS = { name: 200, notes: 5000, tag: 40, tags: 20, summary: 1000, title: 200, data: 16_384 };
 
-// Phone numbers are stored as digits with an optional leading "+", so
-// "(555) 000-1111" and "555 000 1111" are the same contact.
-export function normalizePhone(phone: unknown): string | null {
-  if (typeof phone !== "string") return null;
-  const p = phone.trim().replace(/[\s().-]/g, "");
-  return /^\+?[0-9]{7,15}$/.test(p) ? p : null;
+// Phone numbers are stored in full international form (phone.ts, issue #183),
+// so "(555) 000-1111" and "555 000 1111" are the same contact. Re-exported:
+// the pure rule lives in phone.ts.
+export { normalizePhone };
+const PHONE_BAD = "phone must be 7 to 15 digits, optionally starting with + or 00";
+
+// A contact whose stored phone is the number in any form it may be stored in
+// (phone.ts phoneForms); the full form wins when two rows hold one number.
+async function contactByPhone(db: D1Database, phone: unknown, cc: string | null): Promise<ContactRow | null> {
+  const forms = phoneForms(phone, cc);
+  if (forms.length === 0) return null;
+  return db.prepare(`SELECT * FROM contacts WHERE phone IN (${forms.map(() => "?").join(", ")}) ORDER BY (phone = ?) DESC, created_at LIMIT 1`).bind(...forms, forms[0]).first<ContactRow>();
 }
 
 function optText(v: unknown, field: string, max: number): string | undefined {
@@ -96,9 +103,9 @@ export async function findContacts(env: KernelEnv, query: ContactQuery | undefin
     where.push("email = ?"), args.push(e);
   }
   if (q.phone !== undefined) {
-    const p = normalizePhone(q.phone);
-    if (!p) return [];
-    where.push("phone = ?"), args.push(p);
+    const forms = phoneForms(q.phone, await defaultCountryCode(env));
+    if (forms.length === 0) return [];
+    where.push(`phone IN (${forms.map(() => "?").join(", ")})`), args.push(...forms);
   }
   if (q.text !== undefined) {
     const t = optText(q.text, "text", 200)!;
@@ -129,7 +136,8 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   if (!isPlainObject(input)) return bad("input must be an object");
   for (const k of Object.keys(input)) if (!["email", "phone", "name", "notes", "tags"].includes(k)) bad(`unknown field ${k}`);
   const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
-  const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone) ?? bad("phone must be 7 to 15 digits, optionally starting with +"));
+  const cc = await defaultCountryCode(env);
+  const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone, cc) ?? bad(PHONE_BAD));
   if (email === undefined && phone === undefined) bad("a contact needs an email or a phone");
   const name = optText(input.name, "name", LIMITS.name);
   const notes = optText(input.notes, "notes", LIMITS.notes);
@@ -137,7 +145,7 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
 
   const db = await database(env);
   const byEmail = email ? await db.prepare("SELECT * FROM contacts WHERE email = ?").bind(email).first<ContactRow>() : null;
-  const byPhone = phone ? await db.prepare("SELECT * FROM contacts WHERE phone = ?").bind(phone).first<ContactRow>() : null;
+  const byPhone = phone ? await contactByPhone(db, input.phone, cc) : null;
   const existing = byEmail ?? byPhone;
   if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
   const now = new Date().toISOString();
@@ -190,13 +198,14 @@ export async function publicFormContact(env: KernelEnv, plugin: string, input: P
 
 async function publicFormContactOnce(env: KernelEnv, plugin: string, input: PublicContactInput): Promise<PublicContactResult> {
   const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
-  const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone) ?? bad("phone must be 7 to 15 digits, optionally starting with +"));
+  const cc = await defaultCountryCode(env);
+  const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone, cc) ?? bad(PHONE_BAD));
   if (email === undefined && phone === undefined) bad("a contact needs an email or a phone");
   const name = input.name === undefined || input.name.trim() === "" ? undefined : optText(input.name, "name", LIMITS.name);
   const tags = checkTags([...input.tags]) ?? [];
   const db = await database(env);
   const byEmail = email ? await db.prepare("SELECT * FROM contacts WHERE email = ?").bind(email).first<ContactRow>() : null;
-  const byPhone = phone ? await db.prepare("SELECT * FROM contacts WHERE phone = ?").bind(phone).first<ContactRow>() : null;
+  const byPhone = phone ? await contactByPhone(db, input.phone, cc) : null;
   const existing = byEmail ?? byPhone;
   const now = new Date().toISOString();
   if (!existing) {
@@ -212,7 +221,7 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
   if (email !== undefined && email !== existing.email) {
     differences.push({ field: "email", submitted: email, stored: existing.email, note: existing.email ? `submitted email ${email}, stored email ${existing.email}` : `submitted email ${email}, not added to the contact` });
   }
-  if (phone !== undefined && phone !== existing.phone) {
+  if (phone !== undefined && !(existing.phone !== null && phoneForms(input.phone, cc).includes(existing.phone))) {
     const other = byPhone && byPhone.id !== existing.id ? " (it belongs to another contact)" : "";
     differences.push({ field: "phone", submitted: phone, stored: existing.phone, note: existing.phone ? `submitted phone ${phone}${other}, stored phone ${existing.phone}` : `submitted phone ${phone}${other}, not added to the contact` });
   }

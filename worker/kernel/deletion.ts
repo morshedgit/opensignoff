@@ -24,6 +24,7 @@
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { approvalQueue, DEFERRED_CONTACT_DELETED_REASON, deferredFailure, signalTicket } from "./approvals.ts";
 import { listStatements } from "./do-not-contact.ts";
+import { defaultCountryCode, phoneForms } from "./phone.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { emitEvent, pluginLog, subscribersOf } from "./events.ts";
 import { installedPlugins, keptPluginData } from "./registry.ts";
@@ -87,7 +88,10 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
 
   // The text the contact can still be found by elsewhere. The name is not
   // swept: a short name would match unrelated text (docs/kernel.md section 20).
-  const needles = [contact.id, contact.email, contact.phone].filter((n): n is string => n !== null && n !== "");
+  // The phone in every form it may have been written in (issue #183).
+  const phoneNeedles = contact.phone === null ? [] : [contact.phone, ...phoneForms(contact.phone, await defaultCountryCode(env))];
+  // Longest first: the short form of a number is inside its long forms.
+  const needles = [...new Set([contact.id, contact.email, ...phoneNeedles].filter((n): n is string => n !== null && n !== ""))].sort((a, b) => b.length - a.length);
   const sweep = (table: string, cols: string[]) =>
     needles.map((n) =>
       db

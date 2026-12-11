@@ -222,7 +222,7 @@ describe("install: validated in the kernel, then waits for approval", () => {
     const s = await state("salon-walkin");
     assert.equal(s.installed.version, "1.2.0");
     assert.ok(s.facetTables.includes("visits"), JSON.stringify(s));
-    const r = await act("salon-walkin", "checkIn", { name: "Client A", phone: "5550001111", service: "gel", shade: "coral" });
+    const r = await act("salon-walkin", "checkIn", { name: "Client A", phone: "+15550001111", service: "gel", shade: "coral" });
     assert.equal(r.visitId, 1);
     // The contact is in the real business graph (D1), not in FakeCore.
     assert.match(r.contactId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -243,7 +243,7 @@ describe("install: validated in the kernel, then waits for approval", () => {
   });
 
   test("negative: action input is validated against inputSchema before the handler runs", async () => {
-    const res = await k.post("/test/plugins/salon-walkin/actions/checkIn", { input: { name: "Client B", phone: "5550002222", service: "laser", shade: "red" } });
+    const res = await k.post("/test/plugins/salon-walkin/actions/checkIn", { input: { name: "Client B", phone: "+15550002222", service: "laser", shade: "red" } });
     assert.equal(res.status, 400, JSON.stringify(res.body));
     assert.equal(res.body.errors[0].keyword, "enum");
     const extra = await k.post("/test/plugins/salon-walkin/actions/visitStats", { input: { injected: true } });
@@ -323,7 +323,7 @@ describe("only the stubs the granted scopes allow", () => {
   test("negative: an ungranted stub is absent from env, and nothing reaches the core", async () => {
     const name = uniqueName();
     await install(bundle({ name, scopes: ["notify.team"] }));
-    const r = await callStub(name, "CRM", "upsertContact", [{ phone: "5550003333" }]);
+    const r = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550003333" }]);
     assert.deepEqual(r, { ok: false, error: "CRM is not bound" });
     assert.deepEqual(await fakeLog(name), []);
   });
@@ -331,7 +331,7 @@ describe("only the stubs the granted scopes allow", () => {
   test("a granted stub works, including methods of implied scopes", async () => {
     const name = uniqueName();
     await install(bundle({ name, scopes: ["crm.contacts.write"] }));
-    const up = await callStub(name, "CRM", "upsertContact", [{ phone: "5550004444" }]);
+    const up = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550004444" }]);
     assert.equal(up.ok, true, JSON.stringify(up));
     const get = await callStub(name, "CRM", "getContact", [up.value.contact.id]);
     assert.equal(get.ok, true, JSON.stringify(get));
@@ -340,7 +340,7 @@ describe("only the stubs the granted scopes allow", () => {
   test("negative: a granted stub rejects methods outside the granted scopes", async () => {
     const name = uniqueName();
     await install(bundle({ name, scopes: ["crm.contacts.read", "notify.team"] }));
-    const up = await callStub(name, "CRM", "upsertContact", [{ phone: "5550005555" }]);
+    const up = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550005555" }]);
     assert.equal(up.ok, false);
     assert.match(up.error, /not granted/);
     const deal = await callStub(name, "CRM", "upsertDeal", [{ contactId: "x", title: "t", stage: "new" }]);
@@ -587,7 +587,7 @@ const GATED: Record<string, Gated> = {
 // agreed to marketing text messages (issue #157), so a message to them is a
 // marketing message that may be queued.
 async function contactFor(name: string): Promise<string> {
-  const r = await callStub(name, "CRM", "upsertContact", [{ phone: "5550007777", name: "Gate Contact" }]);
+  const r = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550007777", name: "Gate Contact" }]);
   assert.equal(r.ok, true, JSON.stringify(r));
   await consentTo(r.value.contact.id);
   return r.value.contact.id;
@@ -888,12 +888,12 @@ describe("FakeCore is off unless the test harness turns it on", () => {
       assert.equal(res.status, 200, JSON.stringify(res.body));
       return res.body.result;
     };
-    const up = await call("CRM", "upsertContact", [{ phone: "5550009999", name: "Real" }]);
+    const up = await call("CRM", "upsertContact", [{ phone: "+15550009999", name: "Real" }]);
     assert.equal(up.ok, true, JSON.stringify(up));
     assert.equal(up.value.created, true);
     await consentTo(up.value.contact.id, real);
     const got = await call("CRM", "getContact", [up.value.contact.id]);
-    assert.equal(got.value.phone, "5550009999");
+    assert.equal(got.value.phone, "+15550009999");
     const team = await call("NOTIFY", "team", [{ title: "t", body: "b" }]);
     assert.equal(team.ok, true, JSON.stringify(team));
     const msg = await call("NOTIFY", "contact", [{ contactId: up.value.contact.id, channel: "sms", body: "hello" }]);

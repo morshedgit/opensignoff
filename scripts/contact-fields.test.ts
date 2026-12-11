@@ -265,14 +265,14 @@ describe("a preview keeps field values in its own store with the same checks", (
   });
 });
 
-describe("an upgrade, a rollback and an uninstall keep only the values that fit", () => {
-  test("a changed type and a removed option delete the values that no longer fit; a removed field deletes its values", async () => {
+describe("an upgrade and a rollback delete nothing; values that no longer fit are kept unread", () => {
+  test("a changed type, a removed option and a removed field hide the values; a rollback brings them back", async () => {
     const p = uniqueName();
     await install(fieldsBundle(p));
     const id = await newContact(p, `up.${p}@example.com`);
     const id2 = await newContact(p, `up2.${p}@example.com`);
     await stubOk(p, "setContactFields", id, { nailShade: "coral", visits: 3, tier: "gold", lastVisit: "2026-12-01" });
-    await stubOk(p, "setContactFields", id2, { tier: "silver" });
+    await stubOk(p, "setContactFields", id2, { tier: "silver", visits: 1 });
     const next = FIELDS.filter((f) => f.name !== "lastVisit").map((f) =>
       f.name === "visits" ? { ...f, type: "text" } : f.name === "tier" ? { ...f, options: ["silver", "bronze"] } : f.name === "nailShade" ? { ...f, title: "Shade" } : f,
     );
@@ -282,13 +282,60 @@ describe("an upgrade, a rollback and an uninstall keep only the values that fit"
     assert.equal(report.needsConsent, true);
     assert.deepEqual(await stubOk(p, "getContactFields", id), { nailShade: "coral" });
     assert.deepEqual(await stubOk(p, "getContactFields", id2), { tier: "silver" });
-    assert.deepEqual(
-      (await rows(p)).map((r) => `${r.contact_id === id ? "id" : "id2"} ${r.field}`).sort(),
-      ["id nailShade", "id2 tier"],
-      "the rows themselves are gone, not only hidden",
-    );
+    assert.deepEqual(await where(`${p}.tier`, "gold"), [], "a stale option is not found");
+    assert.equal((await rows(p)).length, 6, "every row is kept, only unread");
+    // Writing a field again replaces its stale value.
+    await stubOk(p, "setContactFields", id2, { visits: "once" });
+    assert.deepEqual(await stubOk(p, "getContactFields", id2), { tier: "silver", visits: "once" });
+
+    // Roll back to 1.0.0 (MCP rollback_plugin, approved like any upgrade).
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "rollback" }, owner);
+    const client = new Client({ name: "opensignoff-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    try {
+      const r = (await client.callTool({ name: "rollback_plugin", arguments: { plugin: p, version: "1.0.0" } })) as { isError?: boolean; content: { text: string }[] };
+      assert.notEqual(r.isError, true, r.content[0]?.text);
+      await approveOk(JSON.parse(r.content.map((c) => c.text).join("")).approvalId);
+    } finally {
+      await client.close();
+    }
+    assert.deepEqual(await stubOk(p, "getContactFields", id), { nailShade: "coral", visits: 3, tier: "gold", lastVisit: "2026-12-01" }, "the rollback brings them back");
+    assert.deepEqual(await stubOk(p, "getContactFields", id2), { tier: "silver" }, "the value written as text does not fit the number field");
+    assert.deepEqual(await where(`${p}.tier`, "gold"), [id]);
+
+    // Forward again: hidden again, still not deleted.
+    await upgrade(p, fieldsBundle(p, { version: "1.2.0", fields: next }));
+    assert.deepEqual(await stubOk(p, "getContactFields", id), { nailShade: "coral" });
+    assert.equal((await rows(p)).length, 6);
   });
 
+  test("a fresh install fails when the values an earlier plugin of the name left cannot be deleted", async () => {
+    const p = uniqueName();
+    await install(fieldsBundle(p));
+    const id = await newContact(p, `left.${p}@example.com`);
+    await stubOk(p, "setContactFields", id, { nailShade: "coral" });
+    // The delete with its data fails: the values are left behind, unread.
+    assert.equal((await k.post("/test/contact-fields/block-delete", { plugin: p, block: true })).status, 200);
+    try {
+      await uninstall(p, true);
+      assert.equal((await rows(p)).length, 1, "left behind");
+      const res = await k.post("/test/plugins/install", { bundle: fieldsBundle(p) });
+      assert.equal(res.status, 202, JSON.stringify(res.body));
+      const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
+      const result = ok.body.approval.result?.value;
+      assert.equal(result?.ok, false, JSON.stringify(ok.body));
+      assert.match(JSON.stringify(result), /could not delete the contact field values an earlier/);
+      assert.equal((await k.get(`/test/plugins/${p}/state`)).body.installed, null, "nothing was installed");
+    } finally {
+      await k.post("/test/contact-fields/block-delete", { plugin: p, block: false });
+    }
+    await install(fieldsBundle(p));
+    assert.equal((await rows(p)).length, 0);
+    assert.deepEqual(await stubOk(p, "getContactFields", id), {});
+  });
+});
+
+describe("an uninstall keeps the values with the plugin's data", () => {
   test("uninstall keeps the values unseen; a restore brings them back, a clean reinstall deletes them", async () => {
     const p = uniqueName();
     await install(fieldsBundle(p));

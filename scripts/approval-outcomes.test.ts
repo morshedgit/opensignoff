@@ -92,7 +92,7 @@ async function runAs(s: Session, plugin: string, binding: string, method: string
 let contactId: string;
 async function queueSms(s: Session): Promise<string> {
   if (!contactId) {
-    contactId = (await runAs(owner, SMS, "CRM", "upsertContact", [{ phone: "5550001234", name: "Walk-in" }])).contact.id;
+    contactId = (await runAs(owner, SMS, "CRM", "upsertContact", [{ phone: "+15550001234", name: "Walk-in" }])).contact.id;
     // A marketing text needs consent (issue #157).
     assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
   }

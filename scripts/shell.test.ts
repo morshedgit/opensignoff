@@ -384,7 +384,7 @@ describe("approval inbox", () => {
   });
 
   // Issue #168 (contract 0.4).
-  test("the install screen lists the contact fields; an update that changes one needs consent and says what is deleted", () => {
+  test("the install screen lists the contact fields; an update that changes one needs consent and says what is kept unused", () => {
     const withFields = (b: Record<string, string>, fields: unknown, version?: string) => {
       const m = JSON.parse(b["manifest.json"]);
       m.contractVersion = "0.4";
@@ -410,8 +410,8 @@ describe("approval inbox", () => {
     const changed = withFields(exampleUpgrade(base), [{ ...fields[1], options: ["silver", "bronze"] }]);
     const view = textContent(bundleView(installed, changed));
     assert.match(view, /Contact details this update adds or changes \(you consent to these again\)/);
-    assert.match(view, /values that no longer fit are deleted/);
-    assert.match(view, /Contact details this update removes.*Their values are deleted from every contact\..*nailShade/s);
+    assert.match(view, /values that no longer fit are kept but no longer used/);
+    assert.match(view, /Contact details this update removes.*Their values are kept but no longer shown or used\..*nailShade/s);
   });
 
   test("a contact message card shows its purpose and consent; a marketing message without valid consent, or an unknown purpose, offers no Approve", () => {

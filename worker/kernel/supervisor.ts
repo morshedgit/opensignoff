@@ -13,7 +13,7 @@ import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
-import { declaredFields, deleteFieldValuesOf, syncContactFields } from "./contact-fields.ts";
+import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -432,6 +432,18 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       const problems = await this.restoreProblems(bundle);
       if (problems.length) return { ok: false, status: 409, error: `the kept database cannot be restored with this bundle: ${problems.join("; ")}` };
     }
+    // Contact field values (issue #168): a first install, or a reinstall that
+    // does not restore kept data, starts with none. Values an earlier plugin
+    // of this name left (a failed delete) go first; if they cannot, nothing
+    // changes and the install fails, so the new plugin never reads them. A
+    // preview keeps its own values and never touches these.
+    if (!current && opts.keptData !== "restore" && !this.#preview()) {
+      try {
+        await clearLeftoverFields(this.env, manifest.name);
+      } catch (err) {
+        return { ok: false, status: 409, error: `could not delete the contact field values an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
+      }
+    }
     if (kept && opts.keptData === "clean") {
       this.ctx.facets.delete(FACET);
       this.ctx.storage.sql.exec("DELETE FROM _os_migrations");
@@ -502,15 +514,6 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       await register(this.env, manifest, now);
     } catch (err) {
       console.error(`plugin registry update failed for ${manifest.name}: ${errorMessage(err)}`);
-    }
-    // Contact field values (issue #168): an install that is not an upgrade
-    // and did not restore kept data starts with none; otherwise the values
-    // the new declaration no longer allows are deleted. If this fails, reads
-    // still skip them (contact-fields.ts).
-    try {
-      await syncContactFields(this.env, manifest, !current && opts.keptData !== "restore");
-    } catch (err) {
-      console.error(`contact field cleanup failed for ${manifest.name}: ${errorMessage(err)}`);
     }
     return { ok: true, name: manifest.name, version: manifest.version, hash, appliedMigrations: pending };
   }
