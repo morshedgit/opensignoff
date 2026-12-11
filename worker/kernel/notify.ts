@@ -19,6 +19,7 @@ import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
 import { noChannelReason, outboundChannel } from "./outbound.ts";
+import { activeSuppression, suppressedText } from "./suppression.ts";
 
 export { NotifyInputError, notifyTeam, notifyUsers, listNotifications, markRead, type Notification } from "./team.ts";
 import { NotifyInputError } from "./team.ts";
@@ -67,6 +68,10 @@ export async function prepareContactMessage(env: KernelEnv, message: ContactMess
   if (!contact) throw new NotifyInputError(`contact ${message.contactId} does not exist`);
   if (message.channel === "email" && !contact.email) throw new NotifyInputError("this contact has no email address");
   if (message.channel === "sms" && !contact.phone) throw new NotifyInputError("this contact has no phone number");
+  // Issue #162: the suppression list, before consent (a hard bounce stops a
+  // transactional message too).
+  const suppressed = await activeSuppression(env, message.channel, (message.channel === "email" ? contact.email : contact.phone)!, purpose.kind);
+  if (suppressed) throw new NotifyInputError(`${suppressedText(suppressed, message.channel)} Nothing was queued.`);
   let consent: ConsentShown = null;
   if (purpose.kind === "marketing") {
     const c = await consentFor(env, contact.id, message.channel);
@@ -103,12 +108,14 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
     const c = await consentFor(env, contact.id, message.channel);
     if (!c.valid) return { ok: false, error: `no consent for marketing ${message.channel} (${c.status}); nothing was sent`, reason: `${noConsentText(c, message.channel)} Nothing was sent.` };
   }
+  const suppressed = await activeSuppression(env, message.channel, to, purpose.kind);
+  if (suppressed) return { ok: false, error: `the address is on the suppression list (${suppressed}); nothing was sent`, reason: `${suppressedText(suppressed, message.channel)} Nothing was sent.` };
   const ch = outboundChannel(env, message.channel);
   // `reason` is the kernel's own words, shown as the failure reason in the
   // inbox, over MCP and in the failure notice (issue #52). A provider's
   // error (below) is upstream text and never becomes the reason.
   if (!ch) return { ok: false, error: `no ${message.channel} channel is configured; nothing was sent`, reason: noChannelReason(message.channel) };
-  const sent = await ch.send(to, message, { approvalId, plugin });
+  const sent = await ch.send(to, message, { approvalId, plugin, purpose: purpose.kind });
   if (!sent.ok) return { ok: false, error: sent.error };
   await crm.appendHistory(env, "core", recipient.contactId, {
     kind: "message.sent",

@@ -51,6 +51,10 @@ const PATHS = [
   "/_os/f/",
   "/_os/c/v1.token",
   "/_os/c/",
+  "/_os/u/v1.email.x.y",
+  "/_os/u/",
+  "/_os/p/generic",
+  "/_os/p/",
   "/_os/x",
   "/_OS/app/index.html",
   "/%5Fos/app/index.html",
@@ -144,7 +148,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
     return "404";
   }
   if (reserved) {
-    if (kind === "public" && (raw.startsWith("/_os/a/") || raw.startsWith("/_os/f/") || raw.startsWith("/_os/c/"))) return "public";
+    if (kind === "public" && ["/_os/a/", "/_os/f/", "/_os/c/", "/_os/u/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
     return "404";
   }
   return "site";

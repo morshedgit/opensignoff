@@ -506,7 +506,8 @@ export interface FormEnv extends Pick<KernelEnv, "DB" | "VAULT_KEY" | "SPIKE_ROU
 let lastNoIpLog = 0;
 let warnedNoGate = false;
 
-async function readCapped(request: Request): Promise<Uint8Array | null> {
+// The body, or null once it passes `max` bytes (the read stops there).
+export async function readCapped(request: Request, max = BODY_MAX_BYTES): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -515,7 +516,7 @@ async function readCapped(request: Request): Promise<Uint8Array | null> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > BODY_MAX_BYTES) {
+    if (size > max) {
       await reader.cancel().catch(() => {});
       return null;
     }
@@ -741,7 +742,9 @@ async function sendConfirmation(env: KernelEnv, o: { consentId: string; contactI
     if (!(await claimConfirmSend(env, o.consentId, o.contactId, o.now))) return;
     const link = `${o.origin}${CONFIRM_PATH}${await signConfirm(env, o.consentId, o.now)}`;
     const message = confirmationMessage({ contactId: o.contactId, confirmText: o.snapshot.declaration.consent?.confirmText, identityLine: o.snapshot.identityLine, link });
-    const sent = await ch.send(o.to, message, { approvalId: null, plugin: o.plugin });
+    // A sign-up confirmation counts as transactional for the suppression
+    // list (issue #162): only a hard bounce stops it.
+    const sent = await ch.send(o.to, message, { approvalId: null, plugin: o.plugin, purpose: "transactional" });
     if (!sent.ok) console.error(`form endpoint: the confirmation email was refused by ${ch.name}; the consent stays pending`);
   } catch (err) {
     // The submission is saved; only the confirmation is lost.

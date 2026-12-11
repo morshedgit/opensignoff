@@ -9,6 +9,8 @@
 // - GET/HEAD /_os/a/<id>    an image a live page uses, or 404
 // - POST /_os/f/<plugin>/<formId>   a form submission (forms.ts, issue #78)
 // - GET/POST /_os/c/<token>  the double opt-in confirmation (forms.ts, issue #157)
+// - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts, issue #162)
+// - POST /_os/p/<provider>   signed provider events (suppression.ts, issue #162)
 // - anything else           404, plain text
 //
 // Requests are classified on the raw URL path, before any database query: a
@@ -23,6 +25,8 @@ import { handleConfirm, handleFormPost, serveForms, type FormEnv } from "./forms
 import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
 import { acceptedOrigin, ASSET_PATH } from "./page-sanitizer.ts";
 import { database, schemaRefusal } from "./schema.ts";
+import { handleProviderEvents } from "./suppression.ts";
+import { handleUnsubscribe } from "./unsubscribe.ts";
 
 export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string };
 
@@ -34,6 +38,9 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "POST", path: "/_os/f/:plugin/:formId", serves: "a submission of a form placed on a live page" },
   { method: "GET", path: "/_os/c/:token", serves: "the double opt-in confirmation page (changes nothing)" },
   { method: "POST", path: "/_os/c/:token", serves: "a double opt-in confirmation" },
+  { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)" },
+  { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target" },
+  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email or SMS provider (bounces, complaints, STOP replies)" },
   { method: "GET", path: "/*", serves: "the live page at exactly this path" },
 ];
 
@@ -162,6 +169,27 @@ const confirm = (c: { req: { url: string; raw: Request }; env: KernelEnv }) => {
 };
 publicApp.get("/_os/c/:token", (c) => confirm(c));
 publicApp.post("/_os/c/:token", (c) => confirm(c));
+
+// Issue #162: the unsubscribe link. GET shows an Unsubscribe button and
+// changes nothing; POST withdraws. A forged token gets the same pages.
+const UNSUBSCRIBE_TARGET = /^\/_os\/u\/([A-Za-z0-9._-]{1,200})$/;
+const unsubscribe = (c: { req: { url: string; raw: Request }; env: KernelEnv }) => {
+  const m = UNSUBSCRIBE_TARGET.exec(new URL(c.req.url).pathname);
+  if (!m) return notFound();
+  const origin = publicOrigin(c.env);
+  if (!origin) return notFound();
+  return handleUnsubscribe(c.req.raw, c.env, m[1], origin);
+};
+publicApp.get("/_os/u/:token", (c) => unsubscribe(c));
+publicApp.post("/_os/u/:token", (c) => unsubscribe(c));
+
+// Issue #162: provider events, signed with the Owner's per-install secret.
+const PROVIDER_TARGET = /^\/_os\/p\/([a-z][a-z0-9-]{0,39})$/;
+publicApp.post("/_os/p/:provider", async (c) => {
+  const m = PROVIDER_TARGET.exec(new URL(c.req.url).pathname);
+  if (!m) return notFound();
+  return handleProviderEvents(c.req.raw, c.env, m[1]);
+});
 
 publicApp.get("/*", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);
