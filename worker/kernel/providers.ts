@@ -23,7 +23,7 @@
 //   `channel_providers`). There is no fallback: one provider per channel
 //   (owner on #155: no automatic fallback after a timeout).
 import type { ContactMessage } from "../../contract/v0/types.ts";
-import { type Manifest, type ProviderDecl, type ProviderReason, type ProviderSource } from "../../contract/v0/validate.ts";
+import { PROVIDER_FORBIDDEN_SEGMENTS as FORBIDDEN_SEGMENTS, type Manifest, type ProviderDecl, type ProviderReason, type ProviderSource } from "../../contract/v0/validate.ts";
 import { prepareEmail } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
 import { gatewayFetch, gatewayTimeoutMs, prepareRequest } from "./gateway.ts";
@@ -38,6 +38,16 @@ export type ProviderChannel = "email" | "sms";
 // in the per-channel daily counter. Namespaced, so no plugin name can pass
 // for the kernel's own `cloudflare-email` or a test channel.
 export const providerChannelName = (plugin: string) => `plugin:${plugin}`;
+
+// Manager decision on PR #198 (owner to decide the opt-out wording).
+export const MARKETING_SMS_REASON = "Marketing text messages are not sent yet: they need an opt-out line, which is not built. Nothing was sent.";
+
+// True when text messages are carried by a provider plugin the Owner
+// picked; a marketing text message is then refused when its ticket would be
+// made (notify.ts), as the channel refuses it.
+export async function smsByProvider(env: Pick<KernelEnv, "DB">): Promise<boolean> {
+  return (await channelChoice(env, "sms")) !== null;
+}
 
 const what = (channel: ProviderChannel) => (channel === "sms" ? "text message" : "email");
 const NOT_SENT = "Nothing was sent.";
@@ -58,11 +68,21 @@ export function providerBody(p: ProviderDecl, fields: ProviderFields): { content
     if (v !== undefined) pairs.push([f.name, v]);
   }
   if (p.request.format === "form") return { contentType: "application/x-www-form-urlencoded", body: new URLSearchParams(pairs).toString() };
-  const out: Record<string, unknown> = {};
-  for (const [name, v] of pairs) {
+  // Objects with no prototype, and a level is entered only when it is this
+  // body's own, so a field name such as `constructor.prototype.x` can never
+  // reach Object.prototype (the validator refuses those segments too).
+  const out: Record<string, unknown> = Object.create(null);
+  fields: for (const [name, v] of pairs) {
     const parts = name.split(".");
+    if (parts.some((part) => FORBIDDEN_SEGMENTS.includes(part))) continue;
     let at = out;
-    for (const part of parts.slice(0, -1)) at = (at[part] ??= {}) as Record<string, unknown>;
+    for (const part of parts.slice(0, -1)) {
+      if (!Object.hasOwn(at, part)) at[part] = Object.create(null);
+      const next = at[part];
+      // A value already there (the validator refuses this clash): skip.
+      if (typeof next !== "object" || next === null) continue fields;
+      at = next as Record<string, unknown>;
+    }
     at[parts[parts.length - 1]] = v;
   }
   return { contentType: "application/json", body: JSON.stringify(out) };
@@ -178,6 +198,10 @@ export function providerChannel(env: KernelEnv, plugin: string, manifest: Manife
           ...(e.unsubscribe ? { unsubscribeUrl: e.unsubscribe.url } : {}),
         });
       } else {
+        // Manager decision on PR #198, until the owner decides the opt-out
+        // wording: no marketing text message goes out through a provider,
+        // because it would carry no opt-out line. Transactional ones do.
+        if (ref.purpose === "marketing") return { ok: false, error: "marketing text messages are not sent yet (no opt-out line); nothing was sent", reason: MARKETING_SMS_REASON };
         // A text message is sent exactly as approved: the card shows the
         // body, and nothing is added to it here.
         fields.text = message.body;

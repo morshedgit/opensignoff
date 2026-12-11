@@ -98,6 +98,25 @@ test("providerBody: kernel fields and fixed values only, nested by dots in json,
   assert.equal(form.body, "to=%2B15550100123&from=%2B15550100100&body=Hi+%26+bye&options.kind=sms");
 });
 
+test("field names cannot reach Object.prototype: the validator refuses them, and the body builder skips them", () => {
+  const p = docExample().provider;
+  for (const name of ["constructor.prototype.polluted", "__proto__.polluted", "a.prototype"]) {
+    const bad = { ...p, request: { ...p.request, fields: [...p.request.fields, { name, value: "yes" }] } };
+    const r = validateBundle(providerBundle({ provider: bad }));
+    // `__proto__` already fails the schema's name pattern (a letter first);
+    // the kernel check refuses the others by name.
+    const code = name.startsWith("__") ? "schema.pattern" : "manifest.provider";
+    assert.ok(r.errors.some((x: any) => x.code === code && x.path.startsWith("/provider/request/fields/")), `${name}: ${JSON.stringify(r.errors)}`);
+    const body = providerBody(bad, { to: "+15550100123", from: "+15550100100", text: "Hi" });
+    assert.equal(({} as any).polluted, undefined, name);
+    assert.equal((Object.prototype as any).polluted, undefined, name);
+    assert.equal(body.body, JSON.stringify({ to: "+15550100123", from: "+15550100100", body: "Hi", options: { kind: "sms" } }), name);
+  }
+  // A value field and a parent of the same name: the later one never descends into a string.
+  const clash = { ...p, request: { ...p.request, fields: [...p.request.fields, { name: "to.x", value: "y" }] } };
+  assert.equal(providerBody(clash, { to: "+15550100123", text: "Hi" }).body, JSON.stringify({ to: "+15550100123", body: "Hi", options: { kind: "sms" } }));
+});
+
 test("providerMessageId: plain ids only, at the pointer", () => {
   assert.equal(providerMessageId("/message/id", '{"message":{"id":"msg_01-AB.c"}}'), "msg_01-AB.c");
   assert.equal(providerMessageId("/message/id", '{"message":{"id":42}}'), "42");
@@ -154,7 +173,8 @@ async function env(o: { key?: boolean } = {}) {
 }
 const manifest = (provider?: ProviderDecl): Manifest => ({ ...validateBundle(providerBundle(provider ? { provider } : {})).manifest!, ...(provider ? { provider } : {}) });
 const SMS = { contactId: "c1", channel: "sms" as const, body: "Your refill is due." };
-const REF = { approvalId: "a1", plugin: "salon", purpose: "marketing" as const };
+const REF = { approvalId: "a1", plugin: "salon", purpose: "transactional" as const };
+const MARKETING = { ...REF, purpose: "marketing" as const };
 const UPSTREAM = "UPSTREAM-TEXT-NEVER-SHOWN <b>";
 
 test("an SMS: the endpoint, the key in its header, the exact body, the id", async () => {
@@ -182,6 +202,17 @@ test("refusals before the request: no key connected, no sender for a description
   const noSender = await providerChannel(await env(), "example-sms", manifest(), { sender: null }).send("+15550100123", SMS, REF);
   assert.match((noSender as any).reason, /^No sender number or name is set for the provider example-sms yet\./);
   assert.equal(seen.length, 0);
+});
+
+test("a marketing text message is refused before the request (no opt-out line yet); a transactional one goes", async () => {
+  const seen = fakeFetch(() => Response.json({ message: { id: "msg_2" } }));
+  const ch = providerChannel(await env(), "example-sms", manifest(), { sender: "+15550100100" });
+  const refused = await ch.send("+15550100123", SMS, MARKETING);
+  assert.equal(refused.ok, false);
+  assert.equal((refused as any).reason, "Marketing text messages are not sent yet: they need an opt-out line, which is not built. Nothing was sent.");
+  assert.equal(seen.length, 0);
+  assert.deepEqual(await ch.send("+15550100123", SMS, REF), { ok: true, providerRef: "msg_2" });
+  assert.equal(seen.length, 1);
 });
 
 test("failures after the request carry no provider text", async () => {
@@ -231,7 +262,7 @@ test("an email provider sends the same email as the kernel's own channel: sender
   ];
   delete p.events;
   const seen = fakeFetch(() => Response.json({ message: { id: "e1" } }));
-  const r = await providerChannel(e, "example-sms", manifest(p), { sender: null }).send("jane@example.com", { contactId: "c1", channel: "email", body: "Your refill is due." }, REF);
+  const r = await providerChannel(e, "example-sms", manifest(p), { sender: null }).send("jane@example.com", { contactId: "c1", channel: "email", body: "Your refill is due." }, MARKETING);
   assert.deepEqual(r, { ok: true, providerRef: "e1" });
   const sent = new URLSearchParams(seen[0].body);
   assert.equal(sent.get("from"), "hello@example.com");

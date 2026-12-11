@@ -148,6 +148,9 @@ export type ProviderDecl = {
 // The kernel's own provider events path (issue #162); no provider plugin may
 // take it.
 export const KERNEL_PROVIDER_NAMES: readonly string[] = ["generic"];
+// Field name parts a body may not use: in a JSON object they would reach the
+// object's prototype (PR #198 review).
+export const PROVIDER_FORBIDDEN_SEGMENTS: readonly string[] = ["constructor", "prototype", "__proto__"];
 // Which kernel fields a channel has: an SMS has no subject, sender name,
 // reply-to or unsubscribe link field.
 export const PROVIDER_SOURCES: Record<"email" | "sms", readonly ProviderSource[]> = {
@@ -575,6 +578,7 @@ function checkProvider(m: Manifest, add: Add): void {
     if ((f.from === undefined) === (f.value === undefined)) bad(`/request/fields/${i}`, `field ${f.name} needs exactly one of from (a kernel field) or value (a fixed text)`);
     if (f.from !== undefined && !allowed.includes(f.from)) bad(`/request/fields/${i}/from`, `${f.from} is not a field of the ${p.channel} channel; it has ${allowed.join(", ")}`);
     if (f.value !== undefined && /[\u0000-\u001f\u007f]/.test(f.value)) bad(`/request/fields/${i}/value`, "a fixed value has no control characters");
+    if (f.name.split(".").some((part) => PROVIDER_FORBIDDEN_SEGMENTS.includes(part))) bad(`/request/fields/${i}/name`, `field ${f.name} uses a name part (${PROVIDER_FORBIDDEN_SEGMENTS.join(", ")}) that a JSON body cannot hold safely`);
     if (names.has(f.name)) bad(`/request/fields/${i}/name`, `field ${f.name} is declared twice`);
     names.add(f.name);
     if (f.from !== undefined) {

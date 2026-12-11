@@ -21,6 +21,7 @@ import { emailFooter, fallbackSubject, FOOTER_LINK_STANDIN } from "./email-chann
 import type { KernelEnv } from "./env.ts";
 import { NOT_INTERNATIONAL, resolveChannel, type OutboundChannel } from "./outbound.ts";
 import { takeSendSlot } from "./send-limits.ts";
+import { MARKETING_SMS_REASON, smsByProvider } from "./providers.ts";
 import { defaultCountryCode } from "./phone.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 import { database } from "./schema.ts";
@@ -150,6 +151,12 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
   // transactional message too).
   const suppressed = await activeSuppression(env, channel, (channel === "email" ? contact.email : contact.phone)!, purpose.kind);
   if (suppressed) throw new NotifyInputError(`${suppressedText(suppressed, channel)} Nothing was queued.`);
+  // Manager decision on PR #198: while a provider plugin carries text
+  // messages, a marketing one is refused before any ticket, because it would
+  // go out with no opt-out line (providers.ts refuses it at send too).
+  if (channel === "sms" && purpose.kind === "marketing" && (await smsByProvider(env))) {
+    throw new NotifyInputError(MARKETING_SMS_REASON.replace(" Nothing was sent.", " Nothing was queued."));
+  }
   let consent: ConsentShown = null;
   if (purpose.kind === "marketing") {
     const c = await consentFor(env, contact.id, channel);

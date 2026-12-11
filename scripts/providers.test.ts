@@ -48,7 +48,7 @@ before(async () => {
   A = api(k);
   owner = await A.setup();
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
-  const res = await k.post("/test/plugins/install", { bundle: bundle({ name: SENDER, scopes: ["crm.contacts.write", "notify.contact"] }) });
+  const res = await k.post("/test/plugins/install", { bundle: bundle({ name: SENDER, contractVersion: "0.3", scopes: ["crm.contacts.write", "notify.contact"], transactionalMessages: [{ name: "reminder", title: "Appointment reminder", description: "The time of a booked appointment." }] }) });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   assert.equal((await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id })).body.approval.result?.value?.ok, true);
   contactId = (await run("CRM", "upsertContact", [{ phone: TO, name: "Jane" }])).contact.id;
@@ -68,13 +68,19 @@ async function run(binding: string, method: string, args: unknown[]) {
   return r.body.result.value;
 }
 
-async function sendAndApprove(body = "Your refill is due.") {
-  const id = (await run("NOTIFY", "contact", [{ contactId, channel: "sms", body }])).approvalId;
+// Transactional unless said otherwise: a marketing text message is refused
+// while a provider carries SMS (manager decision on PR #198).
+async function ask(body: string, marketing = false): Promise<string> {
+  return (await run("NOTIFY", "contact", [{ contactId, channel: "sms", body, ...(marketing ? {} : { messageClass: "reminder" }) }])).approvalId;
+}
+async function approve(id: string) {
   const card = ((await A.get("/approvals?state=pending", owner)).body.approvals as any[]).find((a) => a.approvalId === id);
   const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.approval;
 }
+const sendAndApprove = async (body = "Your appointment is at 10:00 tomorrow.") => approve(await ask(body));
+let waitingMarketing: string;
 const sentEntries = async () => ((await A.get(`/contacts/${contactId}`, owner)).body.history as any[]).filter((h) => h.kind === "message.sent");
 const channels = async (s: Session = owner) => (await A.get("/settings/channels", s)).body.channels as any[];
 
@@ -97,6 +103,8 @@ describe("a provider plugin for text messages", () => {
     const a = await sendAndApprove();
     assert.equal(a.failure.reason, "No text message (SMS) channel is connected yet, so nothing was sent.");
     assert.equal(seen.length, 0);
+    // A marketing text asked for before any provider is picked; approved later.
+    waitingMarketing = await ask("20% off this week.", true);
   });
 
   test("Settings list it; only an Owner picks it, for its own channel, with a valid sender", async () => {
@@ -127,11 +135,21 @@ describe("a provider plugin for text messages", () => {
     assert.equal(s.headers["x-api-key"], KEY);
     assert.equal(s.headers.authorization, undefined);
     assert.equal(s.headers["content-type"], "application/json");
-    assert.deepEqual(JSON.parse(s.body), { to: TO, from: "+15550100100", body: "Your refill is due.", options: { kind: "sms" } });
+    assert.deepEqual(JSON.parse(s.body), { to: TO, from: "+15550100100", body: "Your appointment is at 10:00 tomorrow.", options: { kind: "sms" } });
     const entries = await sentEntries();
     assert.equal(entries.length, 1);
     assert.match(entries[0].summary.text, new RegExp(`^Sent via plugin:${PROVIDER} to \\+15550100123, approved in `));
     assert.equal(entries[0].data.value?.providerRef ?? entries[0].data.providerRef, "msg_1");
+  });
+
+  test("marketing text messages are refused while a provider carries SMS: no ticket now, and a waiting one is not sent", async () => {
+    const r = await A.post(`/plugins/${SENDER}/actions/call`, { input: { o: { binding: "NOTIFY", method: "contact", args: [{ contactId, channel: "sms", body: "20% off this week." }] } } }, owner);
+    assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
+    assert.match(JSON.stringify(r.body.result), /Marketing text messages are not sent yet: they need an opt-out line, which is not built\. Nothing was queued\./);
+    const before = seen.length;
+    const a = await approve(waitingMarketing);
+    assert.equal(a.failure.reason, "Marketing text messages are not sent yet: they need an opt-out line, which is not built. Nothing was sent.");
+    assert.equal(seen.length, before, "nothing reached the provider");
   });
 
   test("a refusal is in kernel words, by the description's mapping; no provider text anywhere", async () => {
@@ -180,9 +198,10 @@ describe("a provider plugin for text messages", () => {
     assert.equal(list[0].reason, "stop");
     assert.equal(list[0].source, PROVIDER);
     assert.ok(!JSON.stringify(list).includes(UPSTREAM));
-    // A STOP withdraws marketing consent; the next marketing text is refused before any ticket.
-    const r = await A.post(`/plugins/${SENDER}/actions/call`, { input: { o: { binding: "NOTIFY", method: "contact", args: [{ contactId, channel: "sms", body: "Offer" }] } } }, owner);
-    assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
+    // A STOP withdraws the contact's consent to marketing text messages.
+    const consent = (await A.get(`/contacts/${contactId}/consent`, owner)).body.consent.marketing.sms;
+    assert.equal(consent.valid, false, JSON.stringify(consent));
+    assert.equal(consent.status, "withdrawn");
   });
 
   test("uninstalling it clears the pick and its callback secret", async () => {
