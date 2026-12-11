@@ -110,12 +110,12 @@ export default {
 };`;
 }
 
-function formsBundle(name: string, forms: Form[], o: { version?: string; event?: string } = {}): Bundle {
+function formsBundle(name: string, forms: Form[], o: { version?: string; event?: string; contractVersion?: "0.2" | "0.3" } = {}): Bundle {
   const ev = o.event;
   const b = bundle({
     name,
     version: o.version ?? "1.0.0",
-    contractVersion: "0.2",
+    contractVersion: o.contractVersion ?? "0.2",
     scopes: ["pages.publish", "forms.collect", ...(ev ? ["events.emit", "events.subscribe", "workflows.run"] : [])],
     actions: ["call", "sql", "mark"],
     worker: worker(ev),
@@ -333,6 +333,78 @@ describe("a submission", () => {
     const other = `${name}-other@example.com`;
     assert.equal((await formPost(name, { _os_t: t, email: other, phone: phone2 })).status, 200);
     assert.equal(await contactByEmail(other), undefined, "the email was not attached to the phone's contact");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Double opt-in (issue #157)
+// ---------------------------------------------------------------------------
+
+describe("double opt-in", () => {
+  const emailConsent = async (contactId: string) => (await A.get(`/contacts/${contactId}/consent`, owner)).body.consent.marketing.email;
+  const confirmations = async (name: string) => ((await k.get(`/test/fake-core/log?plugin=${name}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => e.args[0]);
+
+  test("on by default: the consent is pending, a confirmation is sent through the outbound channel, GET shows a button and changes nothing, POST confirms once", async () => {
+    const { name, path } = await setup({ consent: true });
+    const t = await aged(path);
+    const email = `${name}@example.com`;
+    assert.equal((await formPost(name, { _os_t: t, email, _os_consent: "yes" })).status, 200);
+    const c = (await contactByEmail(email))!;
+    assert.equal((await emailConsent(c.id)).status, "pending");
+    // A second sign-up the same day sends no second email.
+    assert.equal((await formPost(name, { _os_t: t, email, _os_consent: "yes" })).status, 200);
+    const sent = await confirmations(name);
+    assert.equal(sent.length, 1, JSON.stringify(sent));
+    assert.equal(sent[0].to, email);
+    assert.equal(sent[0].approvalId, null, "the kernel's own message; no ticket");
+    assert.equal(sent[0].message.subject, "Please confirm your sign-up");
+    assert.ok(sent[0].message.body.startsWith("Please confirm that you want to get marketing email from us."));
+    assert.ok(sent[0].message.body.includes("Example Salon, 1 Main St, Example City."));
+    const link = /https?:\/\/\S+\/_os\/c\/(\S+)/.exec(sent[0].message.body);
+    assert.ok(link && link[0].startsWith(`${ORIGIN}/_os/c/`), sent[0].message.body);
+    const tokenPath = `/_os/c/${link![1]}`;
+
+    const shown = await pub(tokenPath);
+    assert.equal(shown.status, 200);
+    assert.match(shown.text, /<button type="submit">Confirm<\/button>/);
+    assert.match(shown.headers["content-security-policy"], /sandbox allow-forms/);
+    assert.equal((await emailConsent(c.id)).status, "pending", "opening the link confirms nothing (mail scanners open links)");
+
+    assertRefused(await pub(tokenPath, { method: "POST", headers: { origin: "https://evil.example.com" } }), "form.origin");
+    const bad = await pub(tokenPath.slice(0, -2) + (tokenPath.endsWith("AA") ? "BB" : "AA"), { method: "POST", headers: { origin: ORIGIN } });
+    assert.equal(bad.status, 404);
+    assert.equal((await emailConsent(c.id)).status, "pending");
+
+    const ok = await pub(tokenPath, { method: "POST", headers: { origin: ORIGIN } });
+    assert.equal(ok.status, 200, ok.text);
+    assert.match(ok.text, /Your sign-up is confirmed/);
+    const now = await emailConsent(c.id);
+    assert.equal(now.valid, true);
+    assert.equal(now.basis, "express");
+    assert.equal(now.how, "public form");
+    assert.ok(now.confirmedAt);
+    assert.equal((await pub(tokenPath, { method: "POST", headers: { origin: ORIGIN } })).status, 200);
+    const history = (await A.get(`/contacts/${c.id}`, owner)).body.history as { kind: string; source: string }[];
+    assert.deepEqual(history.filter((h) => h.kind === "consent.confirmed").map((h) => h.source), ["core"], "confirmed once, by the kernel");
+    assert.match((await pub(tokenPath)).text, /already confirmed/);
+  });
+
+  test("switched off for a form (contract 0.3): a ticked box is express consent at once, and nothing is sent", async () => {
+    const name = uniqueName();
+    const path = freshPath();
+    const form = formOf("signup", { consent: true });
+    (form.consent as Record<string, unknown>).doubleOptIn = false;
+    await install(formsBundle(name, [form], { contractVersion: "0.3" }));
+    await approve(await requestPublish(name, { path, title: "Join", html: `<h1>Join</h1><os-form ref="signup"></os-form>` }));
+    const t = await aged(path);
+    const email = `${name}@example.com`;
+    assert.equal((await formPost(name, { _os_t: t, email, _os_consent: "yes" })).status, 200);
+    const c = (await contactByEmail(email))!;
+    const consent = await emailConsent(c.id);
+    assert.equal(consent.valid, true);
+    assert.equal(consent.basis, "express");
+    assert.equal(consent.confirmedAt, null);
+    assert.deepEqual(await confirmations(name), []);
   });
 });
 

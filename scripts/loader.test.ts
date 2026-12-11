@@ -229,7 +229,7 @@ describe("install: validated in the kernel, then waits for approval", () => {
     const log = await fakeLog("salon-walkin");
     assert.deepEqual(
       log.map((e) => `${e.binding}.${e.method}`),
-      ["CRM.upsertContact", "CRM.appendHistory", "EVENTS.emit", "WORKFLOWS.start"],
+      ["CRM.upsertContact", "CRM.appendHistory", "CRM.recordImpliedConsent", "EVENTS.emit", "WORKFLOWS.start"],
     );
     const rows = await act("salon-walkin", "listVisits", {});
     assert.equal(rows.rows[0].shade, "coral");
@@ -306,7 +306,7 @@ describe("only the stubs the granted scopes allow", () => {
   test("every method of every scope in scopes.json is implemented by its kernel stub", async () => {
     const name = uniqueName();
     const all = SCOPES.map((sc) => sc.name);
-    await install(bundle({ name, contractVersion: "0.2", scopes: all, http: { allowedHosts: ["api.partner.test"] } }));
+    await install(bundle({ name, contractVersion: "0.3", scopes: all, http: { allowedHosts: ["api.partner.test"] } }));
     const env = await act(name, "envKeys");
     const bindings = [...new Set(SCOPES.map((sc) => sc.binding).filter((b): b is string => b !== null))].sort();
     assert.deepEqual(env, bindings);
@@ -543,11 +543,19 @@ const GATED: Record<string, Gated> = {
   },
 };
 
-// A contact the plugin itself creates (it needs crm.contacts.write).
+// A contact the plugin itself creates (it needs crm.contacts.write), who
+// agreed to marketing text messages (issue #157), so a message to them is a
+// marketing message that may be queued.
 async function contactFor(name: string): Promise<string> {
   const r = await callStub(name, "CRM", "upsertContact", [{ phone: "5550007777", name: "Gate Contact" }]);
   assert.equal(r.ok, true, JSON.stringify(r));
+  await consentTo(r.value.contact.id);
   return r.value.contact.id;
+}
+
+async function consentTo(contactId: string, kernel = k): Promise<void> {
+  const c = await kernel.post("/test/consent", { contactId, channel: "sms", basis: "express" });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
 }
 
 describe("every scope with requiresApproval returns a ticket and does nothing until approved", () => {
@@ -843,6 +851,7 @@ describe("FakeCore is off unless the test harness turns it on", () => {
     const up = await call("CRM", "upsertContact", [{ phone: "5550009999", name: "Real" }]);
     assert.equal(up.ok, true, JSON.stringify(up));
     assert.equal(up.value.created, true);
+    await consentTo(up.value.contact.id, real);
     const got = await call("CRM", "getContact", [up.value.contact.id]);
     assert.equal(got.value.phone, "5550009999");
     const team = await call("NOTIFY", "team", [{ title: "t", body: "b" }]);

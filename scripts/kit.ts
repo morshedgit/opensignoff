@@ -42,8 +42,8 @@ export default {
 
 export type BundleOpts = {
   name: string;
-  // Default "0.1"; a bundle that uses a 0.2 scope or field must say "0.2".
-  contractVersion?: "0.1" | "0.2";
+  // Default "0.1"; a bundle that uses a 0.2 or 0.3 scope or field must say so.
+  contractVersion?: "0.1" | "0.2" | "0.3";
   version?: string;
   scopes?: string[];
   http?: unknown;
@@ -51,6 +51,7 @@ export type BundleOpts = {
   actions?: string[];
   migrations?: string[];
   events?: unknown;
+  transactionalMessages?: { name: string; title: string; description: string }[];
 };
 
 export function bundle(o: BundleOpts): Bundle {
@@ -66,6 +67,7 @@ export function bundle(o: BundleOpts): Bundle {
   };
   if (o.http) manifest.http = o.http;
   if (o.events) manifest.events = o.events;
+  if (o.transactionalMessages) manifest.transactionalMessages = o.transactionalMessages;
   const files: Bundle = {
     "manifest.json": JSON.stringify(manifest, null, 2),
     "ui.json": JSON.stringify({ contractVersion: o.contractVersion ?? "0.1", pages: [] }),

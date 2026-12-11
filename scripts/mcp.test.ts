@@ -231,7 +231,7 @@ describe("builder: contract, validate, preview, request install", () => {
   test("get_contract returns scopes with consent text, schemas, types, rules and the salon-walkin example", async () => {
     const c = await connect(tokens.staff);
     const r = await ok(c, "get_contract");
-    assert.equal(r.contractVersion, "0.2");
+    assert.equal(r.contractVersion, "0.3");
     const scopes = JSON.parse(readFileSync(new URL("../contract/v0/scopes.json", import.meta.url), "utf8")).scopes as { name: string; consent: string }[];
     assert.deepEqual(r.scopes.map((s: { name: string; consent: string }) => [s.name, s.consent]), scopes.map((s) => [s.name, s.consent]));
     assert.ok(r.rules.some((x: string) => /npm/.test(x)) && r.rules.some((x: string) => /append-only/.test(x)) && r.rules.some((x: string) => /default-exports/.test(x)));
@@ -276,7 +276,7 @@ describe("builder: contract, validate, preview, request install", () => {
     const phone = "+15550001234";
     const r = await ok(c, "preview_call_action", { previewId: p.previewId, action: "checkIn", input: { name: "Preview Person", phone, service: "gel", shade: "red" } });
     const effects = r.effects.value.map((e: { binding: string; method: string }) => `${e.binding}.${e.method}`);
-    assert.deepEqual(effects, ["CRM.upsertContact", "CRM.appendHistory", "EVENTS.emit", "WORKFLOWS.start"]);
+    assert.deepEqual(effects, ["CRM.upsertContact", "CRM.appendHistory", "CRM.recordImpliedConsent", "EVENTS.emit", "WORKFLOWS.start"]);
     const contactId = r.result.value.contactId;
     const send = await ok(c, "preview_call_action", { previewId: p.previewId, action: "sendAftercare", input: { contactId } });
     assert.match(send.result.value.approvalId, /^preview-/);

@@ -340,6 +340,44 @@ describe("approval inbox", () => {
     assert.ok(buttons.includes("Approve and grant 1 new permission"), buttons.join(" | "));
   });
 
+  // Issues #157 and #161.
+  test("the install screen lists the transactional message classes; an update that changes one needs consent", () => {
+    const installed = readExampleBundle("salon-walkin");
+    const install = textContent(bundleView(null, installed));
+    assert.match(install, /Messages it may send without marketing consent \(transactional\)/);
+    assert.match(install, /aftercare.*Aftercare instructions: How to look after the nails just done/);
+    const same = exampleUpgrade(installed);
+    assert.doesNotMatch(textContent(bundleView(installed, same)), /Transactional messages this update adds or changes/);
+    const m = JSON.parse(same["manifest.json"]);
+    m.scopes = m.scopes.filter((s: string) => s !== "crm.timeline.read");
+    m.transactionalMessages[0].description = "Aftercare, and this week's offers.";
+    const changed = { ...same, "manifest.json": JSON.stringify(m, null, 2) };
+    const view = textContent(bundleView(installed, changed));
+    assert.match(view, /Transactional messages this update adds or changes \(you consent to these again\)/);
+    assert.ok(!view.includes("No new permissions."), "a changed class is a consent change");
+  });
+
+  test("a contact message card shows its purpose and consent; a marketing message without valid consent, or an unknown purpose, offers no Approve", () => {
+    const base = { kind: "contact_message", message: { contactId: "c", channel: "sms", body: "Offer" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } };
+    const implied = { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" };
+    const ok = { ...base, purpose: { kind: "marketing" }, consent: implied };
+    assert.equal(canApprove(ok), true);
+    assert.match(textContent(payloadView(ok as never)), /Implied consent: the contact bought from you on 2026-12-01 \(recorded by plugin salon-walkin\); it expires on 2028-12-01\./);
+    for (const bad of [
+      base,
+      { ...base, purpose: { kind: "marketing" }, consent: null },
+      { ...base, purpose: { kind: "marketing" }, consent: { valid: false, status: "withdrawn", at: "2026-12-02T00:00:00Z" } },
+      { ...base, purpose: { kind: "promo" }, consent: implied },
+      { ...base, purpose: { kind: "transactional", class: "receipt", title: "Receipt", description: "x" }, consent: null },
+      { ...base, message: { ...base.message, messageClass: "receipt" }, purpose: { kind: "marketing" }, consent: implied },
+    ]) {
+      assert.equal(canApprove(bad), false, JSON.stringify(bad));
+    }
+    const tx = { ...base, message: { ...base.message, messageClass: "receipt" }, purpose: { kind: "transactional", class: "receipt", title: "Receipt", description: "What was bought." }, consent: null };
+    assert.equal(canApprove(tx), true);
+    assert.match(textContent(payloadView(tx as never)), /ConsentNot needed for a transactional message\./);
+  });
+
   test("an install lists every permission once with its consent text; implied reads are folded", () => {
     const view = bundleView(null, readExampleBundle("salon-walkin"));
     const items = findAll(view, (e) => e.attrs.class === "scope").map(textContent);

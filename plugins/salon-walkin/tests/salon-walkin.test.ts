@@ -61,7 +61,11 @@ describe("salon-walkin: the bundle", () => {
   });
 
   test("asks only for the scopes it uses; sending a text needs the Owner's approval", () => {
-    assert.deepEqual([...report().scopes].sort(), ["crm.contacts.write", "crm.timeline.write", "events.emit", "notify.contact", "workflows.run"]);
+    assert.deepEqual([...report().scopes].sort(), ["crm.consent.write", "crm.contacts.write", "crm.timeline.write", "events.emit", "notify.contact", "workflows.run"]);
+  });
+
+  test("declares the aftercare text transactional; the refill reminder is marketing (issue #161)", () => {
+    assert.deepEqual(report().transactionalMessages?.map((c) => c.name), ["aftercare"]);
   });
 });
 
@@ -137,11 +141,23 @@ describe("salon-walkin: installed through the loader", () => {
       const a = (await t.approvals()).find((x) => x.approvalId === approvalId);
       assert.equal(a.state, "pending");
       assert.equal(a.scope, "notify.contact");
-      assert.deepEqual(a.payload, {
+      const { purpose, consent, ...rest } = a.payload;
+      assert.deepEqual(rest, {
         kind: "contact_message",
-        message: { contactId: r.contactId, channel: "sms", body },
+        message: { contactId: r.contactId, channel: "sms", body, ...(action === "sendAftercare" ? { messageClass: "aftercare" } : {}) },
         recipient: { contactId: r.contactId, name: `Sample ${action}`, email: null, phone: action === "sendAftercare" ? "5550100004" : "5550100005" },
       });
+      if (action === "sendAftercare") {
+        assert.equal(purpose.kind, "transactional");
+        assert.equal(purpose.class, "aftercare");
+        assert.equal(consent, null, "a transactional message relies on no consent");
+      } else {
+        // Marketing, on the implied consent the check-in recorded.
+        assert.deepEqual(purpose, { kind: "marketing" });
+        assert.equal(consent.basis, "implied");
+        assert.equal(consent.source, "salon-walkin");
+        assert.equal(consent.how, "purchase");
+      }
       assert.equal((await t.sent()).length, sentBefore, "nothing sent while it waits");
       // Staff cannot see or decide it: contact messages are Owner only.
       assert.ok(!(await t.approvals(t.staff)).some((x) => x.approvalId === approvalId));
