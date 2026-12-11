@@ -613,7 +613,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       // Issue #159: a message written from a template also carries the
       // template and every placeholder's value, as rendered when the ticket
       // was created; `message` is still exactly what is sent.
-      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.template ? { template: s.template } : {}) };
+      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.template ? { template: s.template } : {}), ...(s.footer ? { footer: s.footer } : {}) };
     }
     case "http.write":
       return { kind: "http_send", request: req };

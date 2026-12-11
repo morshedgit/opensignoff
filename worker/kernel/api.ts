@@ -54,6 +54,7 @@ import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } fr
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
+import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
 type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
@@ -630,6 +631,30 @@ route("POST", "/contacts/:id/delete", OWNER, async (c) => {
 });
 
 route("GET", "/contact-deletions", OWNER, async (c) => c.json({ deletions: await listDeletions(c.env) }));
+
+// The do-not-contact list (issue #189): Owner only, no MCP tool. The list
+// holds fingerprints, so the Owner types an address; the answers never list
+// addresses. A removal gives no consent and is recorded (who, when).
+const addressOf = (body: unknown) => (typeof body === "object" && body !== null ? (body as { address?: unknown }).address : undefined);
+route("POST", "/do-not-contact/check", OWNER, async (c) => {
+  try {
+    return c.json({ entries: await checkAddress(c.env, addressOf(c.get("body"))) });
+  } catch (err) {
+    if (err instanceof DncInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+route("POST", "/do-not-contact/remove", OWNER, async (c) => {
+  try {
+    const removed = await removeAddress(c.env, addressOf(c.get("body")), { userId: c.get("user").id });
+    if (removed.length === 0) return apiError(404, "do-not-contact.unknown", "That address is not on the do-not-contact list.");
+    return c.json({ removed });
+  } catch (err) {
+    if (err instanceof DncInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+route("GET", "/do-not-contact/removals", OWNER, async (c) => c.json({ removals: await listRemovals(c.env) }));
 // Issue #162: the suppression list (Owner only: it holds addresses) and the
 // secret that signs provider events.
 route("GET", "/suppressions", OWNER, async (c) => {
