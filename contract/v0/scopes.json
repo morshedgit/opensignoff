@@ -128,7 +128,7 @@
       "effect": "send",
       "requiresApproval": true,
       "title": "Message your contacts (with your approval)",
-      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until you approve it in your approval queue."
+      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it in your approval queue."
     },
     {
       "name": "http.read",

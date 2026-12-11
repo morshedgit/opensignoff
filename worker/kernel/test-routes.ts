@@ -22,7 +22,7 @@ import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
-const refuse = (r: { status: 400 | 404 | 409 | 422; error: string; errors?: unknown[] }) => Response.json({ error: r.error, ...(r.errors ? { errors: r.errors } : {}) }, { status: r.status });
+const refuse = (r: { status: 400 | 403 | 404 | 409 | 422; error: string; errors?: unknown[] }) => Response.json({ error: r.error, ...(r.errors ? { errors: r.errors } : {}) }, { status: r.status });
 
 app.post("/plugins/install", async (c) => {
   const { bundle } = await c.req.json<{ bundle: unknown }>();
