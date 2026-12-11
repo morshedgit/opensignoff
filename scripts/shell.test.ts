@@ -1180,8 +1180,9 @@ describe("uninstall and kept data (issue #166)", () => {
 
   test("the Plugins screen: an Owner asks to uninstall and sees kept data; others see neither", async () => {
     const asked: [string, boolean][] = [];
+    const me = { id: "u1", email: "owner@example.test", name: "Owner", role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false };
     const client = {
-      me: async () => FAKE_OWNER,
+      me: async () => me,
       listPlugins: async () => [{ name: "salon-walkin", displayName: "Salon walk-ins", version: "1.0.0" }],
       listKeptData: async () => [{ name: "old-plugin", displayName: "Old", version: "2.0.0", uninstalledAt: "2026-12-01T00:00:00Z", deleteAfter: "2026-12-31T00:00:00Z", uninstalledBy: "u1" }],
       requestUninstall: async (plugin: string, deleteData: boolean) => (asked.push([plugin, deleteData]), { approvalId: "t1" }),
@@ -1201,7 +1202,7 @@ describe("uninstall and kept data (issue #166)", () => {
     view = await shell.render(parseHash("#/"));
     assert.match(textContent(view), /waiting in the approval inbox/);
 
-    const staffClient = { ...client, me: async () => ({ ...FAKE_OWNER, role: "staff" }), listKeptData: async () => assert.fail("staff must not ask for kept data") } as unknown as KernelClient;
+    const staffClient = { ...client, me: async () => ({ ...me, role: "staff" }), listKeptData: async () => assert.fail("staff must not ask for kept data") } as unknown as KernelClient;
     const sv = await new Shell(staffClient, () => {}).render(parseHash("#/"));
     assert.equal(byId(sv, "uninstall-salon-walkin"), undefined);
     assert.equal(byId(sv, "kept-old-plugin"), undefined);
