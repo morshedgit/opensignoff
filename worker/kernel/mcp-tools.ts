@@ -116,6 +116,8 @@ function actionView(a: Manifest["actions"][number]) {
     name: x.name,
     kind: x.kind,
     destructive: x.destructive === true,
+    // Contract 0.3 (issue #22): who may run it; null means every role.
+    roles: x.roles ?? null,
     title: x.title === undefined ? null : untrustedText(x.title, "plugin"),
     description: untrustedText(x.description ?? "", "plugin"),
     inputSchema: untrustedData(x.inputSchema, "plugin"),
@@ -511,7 +513,7 @@ export const MCP_TOOLS: McpTool[] = [
       const before = await sup.previewEffects(0);
       const lastSeq = before.length ? before[before.length - 1].seq : 0;
       const r = await sup.callAction(a.action as string, a.input ?? {}, { origin: "mcp", actor: { userId: ctx.user.id, role: ctx.user.role } });
-      if (!r.ok) throw new ToolError(r.status === 400 ? "input.invalid" : r.status === 404 ? "action.unknown" : "preview.failed", "The action was refused.", { error: untrustedText(r.error, "plugin"), ...(r.errors ? { issues: untrustedData(r.errors, "plugin") } : {}) });
+      if (!r.ok) throw new ToolError(r.status === 400 ? "input.invalid" : r.status === 404 ? "action.unknown" : r.status === 403 ? "action.forbidden" : "preview.failed", "The action was refused.", { error: untrustedText(r.error, "plugin"), ...(r.errors ? { issues: untrustedData(r.errors, "plugin") } : {}) });
       return { result: untrustedData(r.result, "plugin"), effects: effectsView(await sup.previewEffects(lastSeq)) };
     },
   },
@@ -628,6 +630,7 @@ export const MCP_TOOLS: McpTool[] = [
       if (!r.ok) {
         if (r.status === 409) throw new ToolError("plugin.unknown", "This plugin is not installed.");
         if (r.status === 404) throw new ToolError("action.unknown", "The plugin has no action with this name.");
+        if (r.status === 403) throw new ToolError("action.forbidden", "Your role may not run this action. Ask an Owner.");
         throw new ToolError("input.invalid", "The input does not match the action's input schema.", { issues: untrustedData(r.errors ?? [], "plugin") });
       }
       return { result: untrustedData(r.result, "plugin") };

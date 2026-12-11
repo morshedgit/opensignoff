@@ -37,6 +37,7 @@
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { CORE_EVENTS, DEFAULT_CONFIRM_TEXT, SCOPES, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { AffectedPage, ApprovalPayload, BundleFiles, Decision, KernelClient, MessageConsent, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
+import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
 import { contractMismatch } from "./contract-check.ts";
@@ -438,6 +439,8 @@ export function approvalProblems(a: ShellApproval, opts: ProblemOptions = {}): s
     if (!isObj(r) || !isStr(r.userId) || typeof r.you !== "boolean") out.push("Who asked for this sign-off is not known.");
     else if (r.you) out.push("You asked for this sign-off, so someone else must approve it.");
   }
+  // Issue #165: a Marketer cannot approve a send their own action queued.
+  if (isObj(a.runBy) && a.runBy.you === true && a.runBy.role !== "owner") out.push("You ran the action that asked for this send, so an Owner or another Marketer must approve it.");
   out.push(...payloadProblems(a.payload, opts));
   // The preview frame shows /api/pages/preview/<this ticket>, and only that.
   if (isObj(a.payload) && a.payload.kind === "page_publish" && a.payload.preview !== previewPath(String(a.approvalId))) out.push("The page preview address is not the one for this approval.");
@@ -770,6 +773,8 @@ export type BundleChanges = {
   // Contract 0.3: transactional message classes, on an install every one,
   // on an upgrade the new or changed ones.
   changedMessageClasses: string[];
+  // Contract 0.3: actions more roles may run than before (upgrades only).
+  widenedRoles: string[];
   needsConsent: boolean;
 };
 
@@ -796,20 +801,21 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     changedForms: formsOf(manifest).map((f) => f.id),
     removedForms: [],
     changedMessageClasses: classesOf(manifest).map((c) => c.name),
+    widenedRoles: [],
     needsConsent: true,
   };
 }
 
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], needsConsent };
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], widenedRoles: r.widenedRoles ?? [], needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
 // subscriptions: everything the owner consents to again.
 function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
   const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.changedForms.length + c.changedMessageClasses.length;
+  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.changedForms.length + c.changedMessageClasses.length + c.widenedRoles.length;
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
@@ -865,7 +871,13 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       "section",
       { class: "consent" },
       h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
-      newLines.length ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m))) : c.changedForms.length || c.changedMessageClasses.length ? h("p", { class: "muted" }, `No new permission scopes, but ${c.changedForms.length && c.changedMessageClasses.length ? "forms and transactional messages" : c.changedForms.length ? "forms" : "transactional messages"} changed. They need your consent: see below.`) : h("p", { class: "muted" }, "No new permissions."),
+      newLines.length
+        ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m)))
+        : c.changedForms.length || c.changedMessageClasses.length
+          ? h("p", { class: "muted" }, `No new permission scopes, but ${c.changedForms.length && c.changedMessageClasses.length ? "forms and transactional messages" : c.changedForms.length ? "forms" : "transactional messages"} changed. They need your consent: see below.`)
+          : c.widenedRoles.length
+            ? h("p", { class: "muted" }, "No new permission scopes, but more roles may run some actions. They need your consent: see Who may run its actions below.")
+            : h("p", { class: "muted" }, "No new permissions."),
       c.removedScopes.length ? [h("h4", {}, "Permissions it gives up"), h("ul", {}, c.removedScopes.map((s) => h("li", {}, h("code", {}, s), " ", SCOPE_BY_NAME.get(s)?.title ?? "")))] : null,
       installed && m
         ? h(
@@ -916,6 +928,35 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
 
   sections.push(...formsSections(c, m, installed !== null, affectedPages));
   sections.push(...messageClassSections(c, m, installed !== null));
+
+  // Contract 0.3 (issue #22): who may run each action that limits it. An
+  // update that lets more roles run an action needs consent again.
+  const limited = (m?.actions ?? []).filter((a) => Array.isArray(a.roles));
+  if (limited.length || c.widenedRoles.length) {
+    sections.push(
+      h(
+        "section",
+        { class: "consent" },
+        h("h3", {}, "Who may run its actions"),
+        h("p", { class: "muted" }, "Every other action may be run by anyone in the workspace."),
+        h(
+          "ul",
+          {},
+          (m?.actions ?? [])
+            .filter((a) => Array.isArray(a.roles) || c.widenedRoles.includes(a.name))
+            .map((a) =>
+              h(
+                "li",
+                {},
+                h("code", {}, reveal(a.name, { newlines: false })),
+                `: ${Array.isArray(a.roles) ? a.roles.map((r) => ROLE_LABEL[r] ?? r).join(", ") : "everyone"}`,
+                c.widenedRoles.includes(a.name) ? h("span", { class: "badge state-rejected" }, " now open to more roles") : null,
+              ),
+            ),
+        ),
+      ),
+    );
+  }
 
   // Workflows: the real steps.
   if (m?.workflows?.length) {

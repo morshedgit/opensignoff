@@ -78,7 +78,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
 
     const card = byId(await ownerShell.render(parseHash("#/approvals")), `approval-${id}`);
     assert.match(textContent(card), /Install plugin salon-walkin version 1\.2\.0/);
-    assert.match(textContent(card), /Prepare emails or text messages to your contacts\. Nothing is sent until you approve it/);
+    assert.match(textContent(card), /Prepare emails or text messages to your contacts\. Nothing is sent until an Owner or a Marketer approves it/);
     assert.match(textContent(card), /use cuticle oil daily/, "the files are shown in full");
     // Issues #157, #161: the consent screen shows the implied-consent scope and
     // the transactional class the Owner approves.
@@ -157,6 +157,10 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     // The refill reminder is 17 more days (8.5 seconds here) away.
     for (const v of Object.values(visits)) assert.equal((await messagesFor(v.contactId)).length, 1, `only the aftercare ticket for ${v.name}`);
     assert.deepEqual(await t.sent(), [], "nothing is sent before a decision");
+    // Issue #165: a send a workflow step queued names, as run_by, the person
+    // whose check-in started the run, so a Marketer cannot approve their own.
+    const [a] = await messagesFor(visits.approved.contactId);
+    assert.deepEqual((await t.k.get(`/test/approvals/${a.approvalId}`)).body.runBy, { userId: t.staff.user.id });
   });
 
   test("approving the aftercare text in the shell's inbox sends it, only through the test channel, and records it as sent", async () => {

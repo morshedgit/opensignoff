@@ -49,6 +49,8 @@ export type BundleOpts = {
   http?: unknown;
   worker?: string;
   actions?: string[];
+  // Contract 0.3: per-action roles, by action name.
+  roles?: Record<string, string[]>;
   migrations?: string[];
   events?: unknown;
   transactionalMessages?: { name: string; title: string; description: string }[];
@@ -63,7 +65,7 @@ export function bundle(o: BundleOpts): Bundle {
     description: "Test plugin for the loader tests.",
     author: { name: "morshedgit" },
     scopes: o.scopes ?? [],
-    actions: (o.actions ?? PROBE_ACTIONS).map((name) => ({ name, kind: "command", description: `Probe ${name}.`, inputSchema: OPEN_INPUT })),
+    actions: (o.actions ?? PROBE_ACTIONS).map((name) => ({ name, kind: "command", description: `Probe ${name}.`, inputSchema: OPEN_INPUT, ...(o.roles?.[name] ? { roles: o.roles[name] } : {}) })),
   };
   if (o.http) manifest.http = o.http;
   if (o.events) manifest.events = o.events;

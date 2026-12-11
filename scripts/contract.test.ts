@@ -917,3 +917,58 @@ describe("contract files stay consistent", () => {
     assert.match(cronProblem("*/0 * * * *")!, /step/);
   });
 });
+
+// Contract 0.3: per-action roles (issue #22).
+describe("contract 0.3: per-action roles", () => {
+  const v03 = (p: Parts) => ((p.manifest.contractVersion = "0.3"), (p.ui.contractVersion = "0.3"));
+  const withRoles = (roles: unknown, version = v03) => mutate((p) => (version(p), (p.manifest.actions[0].roles = roles)));
+
+  test("a 0.3 bundle may limit an action to some roles", () => assert.deepEqual(validateBundle(withRoles(["owner", "marketer"])).errors, []));
+  test("a 0.1 or 0.2 bundle cannot", () => expectOnly(withRoles(["owner"], () => {}), "manifest.contract-feature", { path: "/actions/0/roles" }));
+  test("the list must include owner", () => expectOnly(withRoles(["marketer", "staff"]), "manifest.action-roles", { path: "/actions/0/roles" }));
+  test("only the three roles", () => expectOnly(withRoles(["owner", "admin"]), "schema.enum", { path: "/actions/0/roles/1" }));
+
+  const upgrade = (from: unknown, to: unknown) =>
+    validateUpgrade(
+      withRoles(from),
+      mutate((p) => {
+        v03(p);
+        p.manifest.version = "1.2.0";
+        if (to === undefined) delete p.manifest.actions[0].roles;
+        else p.manifest.actions[0].roles = to;
+      }),
+    );
+  test("an upgrade that lets more roles run an action needs consent", () => {
+    const name = JSON.parse(example()["manifest.json"]).actions[0].name;
+    for (const to of [["owner", "staff"], undefined]) {
+      const r = upgrade(["owner"], to);
+      assert.deepEqual(r.errors, []);
+      assert.deepEqual(r.widenedRoles, [name], JSON.stringify(to));
+      assert.equal(r.needsConsent, true);
+    }
+  });
+  test("renaming an action that had roles to one with wider roles needs consent", () => {
+    const r = validateUpgrade(
+      withRoles(["owner"]),
+      mutate((p) => {
+        v03(p);
+        p.manifest.version = "1.2.0";
+        const a = p.manifest.actions[0];
+        const old = a.name;
+        a.name = "renamedAction";
+        delete a.roles;
+        p.files["worker.ts"] = p.files["worker.ts"].replace(`${old}(`, "renamedAction(");
+        for (const page of p.ui.pages) for (const c of page.components) for (const k of ["action", "source", "move"]) if (c[k] === old) c[k] = "renamedAction";
+        for (const w of p.manifest.workflows ?? []) for (const s of w.steps) if (s.call === old) s.call = "renamedAction";
+      }),
+    );
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.widenedRoles, ["renamedAction"]);
+    assert.equal(r.needsConsent, true);
+  });
+  test("narrowing the roles needs no consent", () => {
+    const r = upgrade(["owner", "marketer"], ["owner"]);
+    assert.deepEqual(r.widenedRoles, []);
+    assert.equal(r.needsConsent, false);
+  });
+});

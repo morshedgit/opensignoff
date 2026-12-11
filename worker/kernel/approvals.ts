@@ -51,9 +51,10 @@ export type Approval = {
   requestedBy?: { userId: string };
   // The workspace user who ran the plugin action that queued this gated send
   // (notify.contact, http.write; issue #52). Written by the kernel from the
-  // call's actor. It lets them read the ticket and its outcome, never decide
-  // it, and unlike requestedBy it does not stop an Owner from approving a send
-  // their own action asked for. Absent for workflows, events and crons.
+  // call's actor. It lets them read the ticket and its outcome. Unlike
+  // requestedBy it does not stop an Owner from approving a send their own
+  // action asked for, but a Marketer cannot approve a send they ran
+  // (issue #165). Absent for workflows, events and crons.
   runBy?: { userId: string };
   decidedAt?: string;
   decidedBy?: { userId: string };
@@ -207,7 +208,9 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // `approver` keeps only tickets that name this user as approver.
   // `requester` keeps only tickets this user asked for (requested_by) or
   // whose send their action queued (run_by).
-  list(filter: { plugin?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; approver?: string; requester?: string; newestFirst?: boolean } = {}): Approval[] {
+  // `decider` keeps tickets that name this user as approver or have one of
+  // these scopes (a Marketer's sends, issue #165).
+  list(filter: { plugin?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; approver?: string; requester?: string; decider?: { userId: string; scopes: string[] }; newestFirst?: boolean } = {}): Approval[] {
     const where: string[] = [];
     const args: string[] = [];
     if (filter.plugin !== undefined) (where.push("plugin = ?"), args.push(filter.plugin));
@@ -215,6 +218,10 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     if (filter.state !== undefined) (where.push("state = ?"), args.push(filter.state));
     if (filter.approver !== undefined) (where.push("approver = ?"), args.push(filter.approver));
     if (filter.requester !== undefined) (where.push("(requested_by = ? OR run_by = ?)"), args.push(filter.requester, filter.requester));
+    if (filter.decider !== undefined) {
+      where.push(`(approver = ?${filter.decider.scopes.map(() => " OR scope = ?").join("")})`);
+      args.push(filter.decider.userId, ...filter.decider.scopes);
+    }
     const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
     const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
     const sql = `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ${limit}`;
@@ -225,12 +232,14 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // was no longer pending (decided or expired): the caller must then perform
   // nothing. A ticket past its expiry cannot be decided even if its Workflow
   // has not expired it yet. The user who asked for a sign-off cannot approve
-  // it (issue #27); the API route refuses that first with a clear error, and
-  // this guard holds for every other caller.
-  decide(id: string, decision: Decision, by: { userId: string }, comment?: string): { changed: boolean; approval: Approval | null } {
+  // it (issue #27), and nobody but an Owner can approve a send their own
+  // action queued (run_by, issue #165); the API route refuses both first with
+  // a clear error, and this guard holds for every other caller. `by.role` is
+  // the decider's role now, looked up by decideApproval.
+  decide(id: string, decision: Decision, by: { userId: string; role: string | null }, comment?: string): { changed: boolean; approval: Approval | null } {
     const now = new Date().toISOString();
     const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?) AND NOT (? = 'approved' AND requested_by IS NOT NULL AND requested_by = ?)",
+      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?) AND NOT (? = 'approved' AND requested_by IS NOT NULL AND requested_by = ?) AND NOT (? = 'approved' AND run_by IS NOT NULL AND run_by = ? AND ? <> 'owner')",
       decision,
       now,
       by.userId,
@@ -239,6 +248,9 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
       now,
       decision,
       by.userId,
+      decision,
+      by.userId,
+      by.role ?? "",
     );
     return { changed: rowsWritten > 0, approval: this.get(id) };
   }
@@ -279,14 +291,31 @@ export const approvalQueue = (env: KernelEnv) => env.APPROVAL_QUEUE.getByName("w
 //   the user who asked for it or whose plugin action queued it. Reading never
 //   grants a decision.
 
-// Owners decide every ticket. Any other user decides only approvals.request
-// tickets that name them as approver. The requester of a sign-off may still
-// not approve it (requestedBy below; ApprovalQueue.decide and the decision
-// route refuse).
+// Owners decide every ticket. Marketers also decide sends to contacts
+// (MARKETER_SCOPES, issue #165). Any other user decides only
+// approvals.request tickets that name them as approver. The requester of a
+// sign-off may still not approve it (requestedBy below), and a Marketer may
+// not approve a send they ran (ranOwnSend below); ApprovalQueue.decide and
+// the decision route refuse both. They may still reject it.
 export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean {
   if (user.role === "owner") return true;
+  if (user.role === "marketer" && MARKETER_SCOPES.includes(a.scope)) return true;
   return a.scope === "approvals.request" && a.approver?.userId === user.id;
 }
+
+// The ticket scopes a Marketer may decide (owner decision 2026-12-11, Q7,
+// issue #165: Owners and Marketers approve sends, campaigns and
+// automations; installs, upgrades and spending stay Owner only). Today that
+// is a message to a contact. http.write stays Owner only: a call to a
+// partner is the one path that can spend money, and the contract cannot
+// tell a spend from a send. pages.publish stays Owner only (a21). Campaign
+// and automation tickets (contract 0.4) join this list when they exist.
+export const MARKETER_SCOPES: readonly string[] = ["notify.contact"];
+
+// Whether this user ran the action that queued this send and is not an
+// Owner (issue #165): they may not approve it. An Owner may, so a
+// one-person business still works.
+export const ranOwnSend = (user: Pick<User, "id" | "role">, a: Approval): boolean => user.role !== "owner" && ranBy(user, a);
 
 // The plugin value of a sign-off a workspace user asked for directly (over
 // MCP, issue #7) rather than through a plugin. "core" is a reserved name
@@ -300,7 +329,8 @@ export const CORE_REQUESTER = "core";
 export const requestedBy = (user: Pick<User, "id">, a: Approval): boolean => a.requestedBy?.userId === user.id;
 
 // Whether this user ran the plugin action that queued this gated send
-// (issue #52). Read only; it neither grants nor blocks a decision.
+// (issue #52). It never grants a decision; for a Marketer it blocks
+// approving (ranOwnSend above, issue #165).
 export const ranBy = (user: Pick<User, "id">, a: Approval): boolean => a.runBy?.userId === user.id;
 
 // Whether this user may read this ticket (its request, decision and outcome).
@@ -312,8 +342,10 @@ const LIST_LIMIT = 200;
 // The tickets a user may decide, newest first: the shell inbox's Waiting and
 // All tabs (GET /api/approvals) and the plugin page's ApprovalCard.
 export async function decidableApprovals(env: KernelEnv, user: Pick<User, "id" | "role">, filter: ListFilter = {}): Promise<Approval[]> {
-  // Not an Owner: only tickets that name this user as approver.
-  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, ...(user.role !== "owner" ? { approver: user.id } : {}) });
+  // Not an Owner: only tickets that name this user as approver, and for a
+  // Marketer the sends they may decide.
+  const notOwner = user.role === "marketer" ? { decider: { userId: user.id, scopes: [...MARKETER_SCOPES] } } : { approver: user.id };
+  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, ...(user.role !== "owner" ? notOwner : {}) });
   return rows.filter((a) => mayDecide(user, a));
 }
 
@@ -603,7 +635,10 @@ export async function decideApproval(
   comment?: string,
 ): Promise<{ status: 200 | 404 | 409; approval: Approval | null }> {
   const queue = approvalQueue(env);
-  const { changed, approval } = await queue.decide(id, decision, by, comment);
+  // The queue's own-send guard needs the decider's role (issue #165): looked
+  // up here, never taken from the caller.
+  const role = (await getUser(env, by.userId))?.role ?? null;
+  const { changed, approval } = await queue.decide(id, decision, { userId: by.userId, role }, comment);
   if (!approval) return { status: 404, approval: null };
   if (!changed) return { status: 409, approval };
   if (decision !== "approved") {

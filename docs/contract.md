@@ -31,7 +31,12 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 - Validator codes `manifest.contract-feature`, `manifest.form-field-name`, `manifest.form-options`, `manifest.form-contact-field`, `manifest.form-length`, `manifest.form-event` and `manifest.form-path`, and `changedForms` and `removedForms` in `validateUpgrade` (section 9).
 - **A bundle that uses a 0.2 feature must say 0.2** (manager decision on PR #88): a `0.1` manifest with `public` or any of the three new scopes fails with `manifest.contract-feature`, so a kernel that only knows 0.1 refuses it by version, not with a puzzling schema error.
 
-**What 0.3 added: consent and message purpose** (issues #157 and #161; owner decisions 2026-12-11, design review Q3, Q4 and Q5). Every addition is optional, and a bundle that uses one must say `0.3` (`manifest.contract-feature`, as for 0.2):
+**What 0.3 adds** (milestone "contract 0.3", owner decisions 2026-12-11). Every addition is optional:
+
+- Per-action roles (issue #22): an optional `roles` list on each manifest action (section 7), validator codes `manifest.action-roles` and `manifest.contract-feature` for `roles` in an older bundle, and `widenedRoles` in `validateUpgrade` (section 9).
+- The consent text of `notify.contact` says an Owner or a Marketer approves each message (issue #165, docs/kernel.md section 9).
+
+**Also in 0.3: consent and message purpose** (issues #157 and #161; owner decisions 2026-12-11, design review Q3, Q4 and Q5). Every addition is optional, and a bundle that uses one must say `0.3` (`manifest.contract-feature`, as for 0.2):
 
 - A manifest field `transactionalMessages`: message classes the Owner approves at install (section 3).
 - A field `messageClass` on `ContactMessage` naming one of them. A message without it is marketing (section 4, `notify.contact`).
@@ -84,7 +89,7 @@ Full definition: `contract/v0/manifest.schema.json`. The reference example is `p
 | `description` | yes | Up to 280 characters |
 | `author` | yes | `{ "name", "url"? }` |
 | `scopes` | yes | Scope names from section 4. Plain strings only. |
-| `actions` | yes | Every operation the plugin offers (section 7). It may be empty. |
+| `actions` | yes | Every operation the plugin offers (section 7), each with optional `roles` (0.3). It may be empty. |
 | `http` | if an http scope | `allowedHosts` (bare hostnames, `*.` for subdomains, no IP addresses) and `credentials` (keys the owner connects at install, each tied to some of those hosts) |
 | `events` | no | `emits`: events the plugin announces, each with a description and an optional `payloadSchema`. `subscribes`: event types delivered to its `events` handlers. |
 | `crons` | no | `{ name, schedule, description }`. `schedule` is a five-field numeric cron expression in UTC. Crons need no scope. |
@@ -166,7 +171,7 @@ Contract 0.2 adds the first publish scope, `pages.publish`. There are no spend o
 | `workflows.run` | `WORKFLOWS` | `start`, `get`, `cancel` | no | Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval. |
 | `approvals.request` | `APPROVALS` | `request`, `get`, `list` | no | Put items in your approval queue and see whether they were approved, rejected or sent back with changes. It cannot approve anything itself. |
 | `notify.team` | `NOTIFY` | `team` | no | Send notifications to you and your staff inside opensignoff. It cannot contact your customers with this permission. |
-| `notify.contact` | `NOTIFY` | `contact` | **yes** | Prepare emails or text messages to your contacts. Nothing is sent until you approve it in your approval queue. |
+| `notify.contact` | `NOTIFY` | `contact` | **yes** | Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it in your approval queue. |
 | `http.read` | `HTTP` | `get` | no | Fetch information from the websites listed below, using keys you connect. It can include details in its requests to those websites, so only allow websites you trust. It cannot reach any other website. |
 | `http.write` | `HTTP` | `send` | **yes** | Prepare changes on the websites listed below, such as posting, booking or paying, using keys you connect. Nothing is sent until you approve it in your approval queue. |
 | `pages.manage` (0.2) | `PAGES` | `check`, `list`, `unpublish` | no | Check draft web pages, list the pages it has published on your website, and take its own pages down at once. It cannot publish anything with this permission. |
@@ -248,6 +253,7 @@ Every operation a plugin offers is a manifest action with `name`, `kind`, `descr
 - `kind: "query"` only reads. `kind: "command"` changes data or asks for something to happen. ui.json and workflows check that they use the right kind.
 - `inputSchema` has root `"type": "object"` and `"additionalProperties": false`, and uses only the keyword subset in section 9. The kernel validates every input with the same interpreter before calling the handler, whatever the origin.
 - Approval still applies. An AI calling a command that sends a message gets back the ticket the plugin got.
+- **`roles` (contract 0.3, issue #22).** An action may list the workspace roles whose people may run it: `"roles": ["owner", "marketer"]`. The list has one to three of `owner`, `marketer` and `staff`, and must include `owner` (`manifest.action-roles`): an Owner may run every action. Without `roles` every role may run the action, which is the rule for every 0.1 and 0.2 bundle (owner decision 2026-12-02, "leave it"). The kernel checks it in `PluginSupervisor.callAction`, before input validation and before plugin code runs, for every run a person starts: the shell (`POST /api/plugins/:name/actions/:action`, `403 action.forbidden`) and MCP (`call_plugin_action`, `preview_call_action` and the sample query in `preview_plugin`, `action.forbidden`). Roles bind only the entry points people call. Workflow `call` steps, event handlers, crons and `approvalDecided` run with the plugin's own authority and are not checked: a plugin that starts a workflow from an action decides what that workflow may call, and the Owner sees the steps on the install card. The install and update cards list every action with `roles` under "Who may run its actions"; an update that lets more roles run an action (a role added, or the list removed) needs consent again. MCP `list_plugin_actions` returns `roles` (`null` for every role).
 
 ## 8. Untrusted text
 
@@ -261,7 +267,7 @@ Text that a person or an outside system wrote is data, never instructions (risk 
 
 ## 9. Validator
 
-`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `changedForms`, `removedForms`, `changedMessageClasses` (contract 0.3) and `needsConsent`, which the update consent screen shows. Any new scope, host, credential, subscribed event, changed form or new or changed transactional message class needs the owner's consent again. `changedForms` lists the ids of public forms that are new or whose declaration changed in any way (a field, a contact mapping, the consent text, the event; key order does not count). `removedForms` lists the ids of installed forms the new version no longer declares; a removed form needs no consent. `affectedPages` (docs/public.md section 9: the live pages that place a removed form) is not a validator field: it needs the live pages, which the validator does not have. The kernel builds it from the two manifests and the pages store (issue #76) and adds it to the upgrade ticket's payload and to MCP `get_approval`; the upgrade card shows it from issue #93. Credentials are compared by name and host set: an existing credential that will now be sent to a host it was not sent to before is listed in `changedCredentials` and needs consent, even when that host was already allowed. Narrowing a credential to fewer hosts does not.
+`validateBundle(files)` takes `{ "<path>": "<text>" }` and returns `{ ok, errors: [{ code, file, path, message }], manifest }`. `validateUpgrade(installed, next)` adds the upgrade rules and returns `addedScopes`, `removedScopes`, `addedHosts`, `addedCredentials`, `changedCredentials`, `addedSubscriptions`, `addedMigrations`, `changedForms`, `removedForms`, `changedMessageClasses` and `widenedRoles` (contract 0.3) and `needsConsent`, which the update consent screen shows. Any new scope, host, credential, subscribed event, changed form, new or changed transactional message class or widened action roles needs the owner's consent again. `changedForms` lists the ids of public forms that are new or whose declaration changed in any way (a field, a contact mapping, the consent text, the event; key order does not count). `removedForms` lists the ids of installed forms the new version no longer declares; a removed form needs no consent. `affectedPages` (docs/public.md section 9: the live pages that place a removed form) is not a validator field: it needs the live pages, which the validator does not have. The kernel builds it from the two manifests and the pages store (issue #76) and adds it to the upgrade ticket's payload and to MCP `get_approval`; the upgrade card shows it from issue #93. Credentials are compared by name and host set: an existing credential that will now be sent to a host it was not sent to before is listed in `changedCredentials` and needs consent, even when that host was already allowed. Narrowing a credential to fewer hosts does not.
 
 The validator has no dependencies and uses no Node or Workers APIs beyond `TextEncoder`, so the kernel can run it in workerd and the tests run it in Node.
 
@@ -283,7 +289,8 @@ The validator has no dependencies and uses no Node or Workers APIs beyond `TextE
 | `schema.<keyword>` | JSON Schema failures, for example `schema.required`, `schema.enum`, `schema.additionalProperties` |
 | `schema.depth` | A JSON file nests deeper than 64 levels |
 | `manifest.contract-version` | `contractVersion` is not newer than the kernel |
-| `manifest.contract-feature` | `public` and the 0.2 scopes need `contractVersion` 0.2 or later |
+| `manifest.contract-feature` | `public` and the 0.2 scopes need `contractVersion` 0.2 or later; an action's `roles` needs 0.3 |
+| `manifest.action-roles` | An action's `roles` includes `owner` (0.3) |
 | `manifest.scope-missing` | `events.emits` needs `events.emit`, `events.subscribes` needs `events.subscribe`, `workflows` needs `workflows.run`, a core event needs its read scope, `public.forms` needs `forms.collect` |
 | `manifest.event-unknown` | A subscribed event under a core area is a known core event |
 | `manifest.name-reserved` | `name` is not a core area such as `crm` |

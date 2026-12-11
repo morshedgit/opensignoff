@@ -53,6 +53,12 @@ export type StubProps = {
   // The workspace user who ran the action this call belongs to (UI or MCP),
   // set by the supervisor. Null for workflows, events, crons and previews.
   actor?: string | null;
+  // Set on stubs handed to a workflow step: the workspace user whose action
+  // started the run (issue #165 review). It only fills run_by on a gated
+  // send, so a Marketer cannot approve a send their check-in queued days
+  // later. It is not the actor: the step is not a person's command, so it
+  // neither names a requester (issue #27) nor allows a take-down (#109).
+  startedBy?: string | null;
   // The one call (action, handler, cron, approvalDecided) these stubs were
   // minted for. The supervisor marks it ended when the call returns, and
   // `admit` refuses the stub from then on (issue #23), or once the call has
@@ -201,7 +207,9 @@ export class WorkflowsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async start(name: string, input: JsonObject, options?: { key?: string }) {
     await admit(this.env, this.ctx.props, "WORKFLOWS", "start");
     await spy(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input, options ?? null]);
-    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options, this.ctx.props.cause);
+    // The person whose action starts the run (or, for a run a step starts,
+    // the person who started that run) is kept with the run (issue #165).
+    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options, this.ctx.props.cause, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null);
   }
   // Only this plugin's own runs.
   async get(instanceId: string): Promise<WorkflowStatus | null> {
@@ -268,9 +276,10 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       scope: "notify.contact",
       title: `Send ${stored.purpose?.kind === "transactional" ? "transactional" : "marketing"} ${stored.message.channel} to contact ${stored.message.contactId}`,
       request: stored,
-      // Issue #52: the person who ran the action may follow the ticket, read
-      // only. It does not stop anyone from approving.
-      runBy: this.ctx.props.actor ?? null,
+      // Issue #52: the person who ran the action (or whose action started
+      // the workflow run, issue #165) may follow the ticket. It stops a
+      // Marketer, never an Owner, from approving it.
+      runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null,
     });
   }
 }
@@ -293,8 +302,8 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       scope: "http.write",
       title: `${prepared.method} ${prepared.url}`,
       request: { ...prepared, purpose: request.purpose },
-      // Issue #52: read only, as for notify.contact above.
-      runBy: this.ctx.props.actor ?? null,
+      // Issue #52: as for notify.contact above.
+      runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null,
     });
   }
 }

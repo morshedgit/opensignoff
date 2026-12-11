@@ -88,7 +88,8 @@ export function ourNames(required, instance, appHost) {
 }
 
 // Plans the edits. `mode` "add" puts in everything (after clash checks);
-// "sync" adds only what is missing. Returns { text, changes, problems,
+// "sync" adds only what is missing. With "add", `o.keepDomains` lists the
+// site's own hosts to write as custom domains before the admin host. Returns { text, changes, problems,
 // warnings, form, config } where `text` is the new file text.
 export function mergeConfig(text, required, o) {
   const nl = lineEnding(text);
@@ -194,9 +195,13 @@ export function mergeConfig(text, required, o) {
     const vars = [["OS_APP_HOST", o.appHost], ["OS_PUBLIC_ORIGIN", o.publicOrigin]];
     put(["vars"], vars, "object");
     named("vars", vars.map(([k, v]) => `${k} = ${v}`));
-    const route = { pattern: o.appHost, custom_domain: true };
+    // Issue #151: the site's own domains go in first (keepDomains), because
+    // once routes hold a custom domain, a deploy removes every custom domain
+    // of the Worker that is not in them.
+    const keep = (o.keepDomains ?? []).filter((h) => h !== o.appHost).map((h) => ({ pattern: h, custom_domain: true }));
     if (cfg.route !== undefined) problems.push(`The config uses "route"; add appends to "routes". Move the site's route into a "routes" list first.`);
-    put(["routes"], [route]);
+    put(["routes"], [...keep, { pattern: o.appHost, custom_domain: true }]);
+    if (keep.length) changes.push(`routes: ${keep.map((r) => r.pattern).join(", ")} (the site's custom domain${keep.length > 1 ? "s" : ""}, kept)`);
     changes.push(`routes: ${o.appHost} (custom domain)`);
   }
   const required2 = required.secrets.required;
