@@ -28,6 +28,8 @@ import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
 import { recordImplied } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
+import * as segments from "./segments.ts";
+import type { SegmentRule } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import type { Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
@@ -201,6 +203,69 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "CRM", "setContactFields");
     await spy(this.env, this.ctx.props, "CRM", "setContactFields", [contactId, values]);
     return setOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId, values, this.ctx.props.cause);
+  }
+  // Contract 0.4 (crm.segments.read and crm.segments.write, issue #158):
+  // a plugin sees and counts only segments whose rules use what it may read
+  // (segments.ts pluginRuleProblems), and changes only its own. Counts only:
+  // no contact list leaves through these methods.
+  async listSegments() {
+    await admit(this.env, this.ctx.props, "CRM", "listSegments");
+    await spy(this.env, this.ctx.props, "CRM", "listSegments", []);
+    const m = await installedManifest(this.env, this.ctx.props.plugin);
+    return (await segments.listSegments(this.env)).filter((s) => segments.pluginRuleProblems(m, s.rule).length === 0).map(pluginSegment);
+  }
+  async countSegment(segment: string | SegmentRule, options?: { channel?: "email" | "sms" }) {
+    await admit(this.env, this.ctx.props, "CRM", "countSegment");
+    await spy(this.env, this.ctx.props, "CRM", "countSegment", [segment, options ?? null]);
+    const m = await installedManifest(this.env, this.ctx.props.plugin);
+    const o = options ?? {};
+    if (typeof o !== "object" || (o.channel !== undefined && o.channel !== "email" && o.channel !== "sms")) throw new Error("options.channel must be email or sms");
+    let rule: unknown = segment;
+    if (typeof segment === "string") {
+      const s = await segments.getSegment(this.env, segment);
+      if (!s || segments.pluginRuleProblems(m, s.rule).length > 0) throw new Error(`no segment ${segment} that this plugin may read`);
+      rule = s.rule;
+    }
+    return segmentCall(async () => {
+      const checked = await segments.checkRule(this.env, rule);
+      const p = segments.pluginRuleProblems(m, checked);
+      if (p.length) throw new segments.SegmentInputError(p);
+      return segments.countRule(this.env, checked, o.channel ? { channel: o.channel } : {});
+    });
+  }
+  async saveSegment(input: { id?: string; name: string; rule: SegmentRule }) {
+    await admit(this.env, this.ctx.props, "CRM", "saveSegment");
+    await spy(this.env, this.ctx.props, "CRM", "saveSegment", [input]);
+    const m = await installedManifest(this.env, this.ctx.props.plugin);
+    const s = await segmentCall(() => segments.saveSegment(this.env, input, { kind: "plugin", manifest: m }));
+    if (!s) throw new Error(`no segment ${String((input as { id?: unknown }).id)} that this plugin saved`);
+    return pluginSegment(s);
+  }
+  async deleteSegment(id: string) {
+    await admit(this.env, this.ctx.props, "CRM", "deleteSegment");
+    await spy(this.env, this.ctx.props, "CRM", "deleteSegment", [id]);
+    return segments.deleteSegment(this.env, id, { kind: "plugin", plugin: this.ctx.props.plugin });
+  }
+}
+
+// A segment as a plugin sees it: the name is text a person or a plugin wrote.
+const pluginSegment = (s: segments.Segment) => ({
+  id: s.id,
+  name: { kind: "untrusted_text" as const, text: s.name, source: s.plugin ? ("plugin" as const) : ("form" as const) },
+  rule: s.rule,
+  plugin: s.plugin,
+  createdAt: s.createdAt,
+  updatedAt: s.updatedAt,
+});
+
+// Segment refusals reach the plugin as one error with every problem.
+async function segmentCall<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (err) {
+    if (err instanceof segments.SegmentInputError) throw new Error(`The segment was refused: ${err.problems.join(" ")}`);
+    if (err instanceof segments.SegmentTooBroad) throw new Error(err.message);
+    throw err;
   }
 }
 

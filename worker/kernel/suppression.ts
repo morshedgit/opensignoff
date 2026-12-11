@@ -75,15 +75,25 @@ export function suppressedText(reason: SuppressionReason, channel: Channel): str
     : "This person replied STOP, so no marketing text messages are sent to this number.";
 }
 
+// The addresses an entry for this address may be keyed under (normalized;
+// for a phone number, also as if its country code was typed twice,
+// phone.ts e164Candidates). Empty when it does not normalize: such an
+// address cannot be on the list. Shared with segments (issue #158), which
+// check many contacts at once with the same rule.
+export function suppressionAddresses(channel: Channel, address: string, cc: string | null): string[] {
+  const a = normalizeAddress(channel, address, cc);
+  if (!a) return [];
+  return channel === "sms" ? e164Candidates(address, cc) : [a];
+}
+
 // The entry that forbids this send, or null. `purpose`: a transactional
 // message (a declared class, or a sign-up confirmation) is stopped only by a
 // hard bounce; anything else counts as marketing. An address that does not
 // normalize cannot be on the list.
 export async function activeSuppression(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string, purpose: "marketing" | "transactional" = "marketing"): Promise<SuppressionReason | null> {
   const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-  const a = normalizeAddress(channel, address, cc);
-  if (!a) return null;
-  const addrs = channel === "sms" ? e164Candidates(address, cc) : [a];
+  const addrs = suppressionAddresses(channel, address, cc);
+  if (addrs.length === 0) return null;
   const fps = await Promise.all(addrs.map((x) => addressFingerprint(env, channel, x)));
   const db = await database(env);
   const rows = (await db.prepare(`SELECT reason FROM suppressions WHERE channel = ? AND fingerprint IN (${fps.map(() => "?").join(", ")}) AND removed_at IS NULL`).bind(channel, ...fps).all<{ reason: SuppressionReason }>()).results;

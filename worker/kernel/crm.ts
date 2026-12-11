@@ -90,7 +90,17 @@ export async function getContact(env: KernelEnv, id: unknown): Promise<Contact |
   return row ? toContact(row) : null;
 }
 
-const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+// Several contacts by id, in the order given (unknown ids are left out). For
+// a page of a segment's members (issue #158).
+export async function getContacts(env: KernelEnv, ids: readonly string[]): Promise<Contact[]> {
+  if (ids.length === 0) return [];
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT * FROM contacts WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<ContactRow>()).results;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.flatMap((id) => (byId.has(id) ? [toContact(byId.get(id)!)] : []));
+}
+
+const likeEscape =(s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 export async function findContacts(env: KernelEnv, query: ContactQuery | undefined): Promise<Contact[]> {
   const q = (query ?? {}) as Record<string, unknown>;

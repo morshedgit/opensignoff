@@ -72,6 +72,20 @@ keeper.CRM.setContactFields("c1", { nailShade: ["coral"] });
 // @ts-expect-error crm.contacts.read does not grant contact fields
 readOnly.CRM.setContactFields("c1", { nailShade: "coral" });
 
+// Contract 0.4: segments need crm.segments.read, saving them crm.segments.write.
+declare const counter: PluginEnv<"crm.segments.read">;
+declare const segmenter: PluginEnv<"crm.segments.write">;
+counter.CRM.countSegment({ all: [{ type: "tag", tag: "salon" }, { type: "consent", channel: "email" }] }, { channel: "email" });
+counter.CRM.countSegment("segment-id");
+segmenter.CRM.saveSegment({ name: "Lapsed", rule: { all: [{ type: "event", source: "salon-walkin", kind: "salon.visit", when: "lastOlderThanDays", days: 30 }] } });
+segmenter.CRM.listSegments();
+// @ts-expect-error a segment rule is declarative: no SQL
+segmenter.CRM.saveSegment({ name: "x", rule: { all: [{ type: "sql", where: "1" }] } });
+// @ts-expect-error crm.segments.read does not grant saving segments
+counter.CRM.saveSegment({ name: "x", rule: { all: [{ type: "tag", tag: "a" }] } });
+// @ts-expect-error crm.contacts.read does not grant segments
+readOnly.CRM.listSegments();
+
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs
 none.CRM;

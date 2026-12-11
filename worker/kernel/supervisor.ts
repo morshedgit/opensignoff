@@ -14,6 +14,7 @@ import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
+import { deletePluginSegments } from "./segments.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -165,6 +166,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     } catch (err) {
       console.error(`could not delete the contact field values of ${name}: ${errorMessage(err)}`);
     }
+    // Segments it saved (issue #158) go with its data.
+    try {
+      await deletePluginSegments(this.env, name);
+    } catch (err) {
+      console.error(`could not delete the segments of ${name}: ${errorMessage(err)}`);
+    }
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -206,7 +213,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!p || !row) throw new Error("not a preview");
     const state = this.callState(call);
     if (state !== "running") throw refusedCallError(state, { plugin: row.name }, binding, method);
-    return previewOp(this.ctx.storage.sql, row.name, binding, method, args, declaredFields(this.manifest()));
+    return previewOp(this.ctx.storage.sql, row.name, binding, method, args, declaredFields(this.manifest()), this.manifest()?.scopes ?? []);
   }
 
   previewEffects(afterSeq = 0): PreviewEffect[] {
@@ -436,12 +443,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // does not restore kept data, starts with none. Values an earlier plugin
     // of this name left (a failed delete) go first; if they cannot, nothing
     // changes and the install fails, so the new plugin never reads them. A
-    // preview keeps its own values and never touches these.
+    // preview keeps its own values and never touches these. The segments it
+    // saved (issue #158) go the same way.
     if (!current && opts.keptData !== "restore" && !this.#preview()) {
       try {
         await clearLeftoverFields(this.env, manifest.name);
+        await deletePluginSegments(this.env, manifest.name);
       } catch (err) {
-        return { ok: false, status: 409, error: `could not delete the contact field values an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
+        return { ok: false, status: 409, error: `could not delete the contact field values or segments an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
       }
     }
     if (kept && opts.keptData === "clean") {

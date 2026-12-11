@@ -589,6 +589,31 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `INSERT OR IGNORE INTO contact_tags (contact_id, tag) SELECT c.id, j.value FROM contacts c, json_each(c.tags) j WHERE j.type = 'text'`,
     ],
   },
+  {
+    // Issue #158 (contract 0.4, segments.ts, docs/kernel.md section 23).
+    // - segments: saved filters over contacts. `rule` is the checked rule as
+    //   JSON (src/shell/segment-rule.ts): tags, plugin field values, timeline
+    //   kinds and a consent channel, never an address or a name. `plugin` is
+    //   the plugin that made it, null for a workspace user. No membership is
+    //   stored: a segment is evaluated when it is read.
+    // - timeline_contact_kind: a segment's event clause looks for one kind of
+    //   entry from one source on each contact.
+    name: "0025_segments",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS segments (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        rule TEXT NOT NULL,
+        plugin TEXT,
+        created_by TEXT,
+        updated_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS segments_plugin ON segments (plugin)`,
+      `CREATE INDEX IF NOT EXISTS timeline_contact_kind ON timeline (contact_id, source, kind, at)`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

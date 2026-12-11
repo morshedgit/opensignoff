@@ -20,7 +20,8 @@ import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
 import { recordByUser } from "./consent.ts";
 import { addSuppression } from "./suppression.ts";
-import { contactFieldValues, contactIdsWhereField, contactIdsWithTag } from "./contact-fields.ts";
+import { contactFieldValues } from "./contact-fields.ts";
+import { memberIds, SegmentInputError } from "./segments.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -201,9 +202,11 @@ app.get("/contact-fields/rows", async (c) => {
   return c.json({ rows: (await db.prepare("SELECT * FROM contact_field_values WHERE plugin = ? ORDER BY contact_id, field").bind(c.req.query("plugin") ?? "").all()).results });
 });
 app.get("/contact-fields/values/:id", async (c) => c.json({ values: await contactFieldValues(c.env, c.req.param("id")) }));
+// The ids a one-clause segment ("<plugin>.<field>" is value) finds (issue
+// #158); a rule the installed fields refuse finds nothing.
 app.post("/contact-fields/where", async (c) => {
   const { key, value } = await c.req.json<{ key: string; value: string | number | boolean }>();
-  return c.json({ ids: await contactIdsWhereField(c.env, key, value) });
+  return c.json({ ids: await idsOf(c.env, { all: [{ type: "field", field: key, op: "is", value }] }) });
 });
 // Makes every delete of a plugin's field values fail (a D1 trigger), or
 // stops doing so, to test what happens when that delete fails.
@@ -216,7 +219,15 @@ app.post("/contact-fields/block-delete", async (c) => {
   if (block) await db.prepare(`CREATE TRIGGER ${name} BEFORE DELETE ON contact_field_values WHEN OLD.plugin = '${plugin}' BEGIN SELECT RAISE(ABORT, 'delete blocked by a test'); END`).run();
   return c.json({ ok: true });
 });
-app.get("/contact-tags", async (c) => c.json({ ids: await contactIdsWithTag(c.env, c.req.query("tag") ?? "") }));
+app.get("/contact-tags", async (c) => c.json({ ids: await idsOf(c.env, { all: [{ type: "tag", tag: c.req.query("tag") ?? "" }] }) }));
+async function idsOf(env: KernelEnv, rule: unknown): Promise<string[]> {
+  try {
+    return (await memberIds(env, rule, { limit: 100 })).ids;
+  } catch (err) {
+    if (err instanceof SegmentInputError) return [];
+    throw err;
+  }
+}
 
 // A plugin workflow run with its outcome (the plugin's WORKFLOWS.get does not
 // show the outcome).

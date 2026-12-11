@@ -324,7 +324,7 @@ describe("an upgrade and a rollback delete nothing; values that no longer fit ar
       const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
       const result = ok.body.approval.result?.value;
       assert.equal(result?.ok, false, JSON.stringify(ok.body));
-      assert.match(JSON.stringify(result), /could not delete the contact field values an earlier/);
+      assert.match(JSON.stringify(result), /could not delete the contact field values or segments an earlier/);
       assert.equal((await k.get(`/test/plugins/${p}/state`)).body.installed, null, "nothing was installed");
     } finally {
       await k.post("/test/contact-fields/block-delete", { plugin: p, block: false });

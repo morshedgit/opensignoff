@@ -491,7 +491,7 @@ export const roleMayRun = (action: { roles?: readonly string[] }, role: string):
 const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const SCOPES_SINCE_0_3 = ["crm.consent.write"];
 const EVENTS_SINCE_0_3 = ["crm.contact.deleted"];
-const SCOPES_SINCE_0_4: string[] = ["crm.fields.write"];
+const SCOPES_SINCE_0_4: string[] = ["crm.fields.write", "crm.segments.read", "crm.segments.write"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
 // The field type each contact field must use (manager decision on PR #88).
 const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };

@@ -36,14 +36,16 @@ import { addressFingerprint, normalizeAddress } from "./suppression.ts";
 // is still found in its full form, and the other way round. Empty when it does
 // not normalize.
 export async function fingerprints(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string): Promise<string[]> {
-  let forms: string[];
-  if (channel === "email") forms = [normalizeAddress("email", value)].filter((a): a is string => a !== null);
-  else {
-    const cc = await defaultCountryCode(env);
-    // Also the number as if its country code was typed twice (phone.ts e164Candidates).
-    forms = [...new Set([...phoneForms(value, cc), ...e164Candidates(value, cc).flatMap((c) => phoneForms(c, cc))])];
-  }
+  const forms = listForms(channel, value, channel === "sms" ? await defaultCountryCode(env) : null);
   return Promise.all(forms.map((a) => addressFingerprint(env, channel, a)));
+}
+
+// The address forms `fingerprints` keys, given the default country code.
+// Shared with segments (issue #158), which check many contacts at once.
+export function listForms(channel: Channel, value: string, cc: string | null): string[] {
+  if (channel === "email") return [normalizeAddress("email", value)].filter((a): a is string => a !== null);
+  // Also the number as if its country code was typed twice (phone.ts e164Candidates).
+  return [...new Set([...phoneForms(value, cc), ...e164Candidates(value, cc).flatMap((c) => phoneForms(c, cc))])];
 }
 
 // The statements that list an address, for the deletion's D1 batch.

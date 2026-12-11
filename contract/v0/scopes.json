@@ -72,6 +72,26 @@
       "consent": "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. It cannot see or change other contact details or other plugins' details."
     },
     {
+      "name": "crm.segments.read",
+      "binding": "CRM",
+      "methods": ["listSegments", "countSegment"],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "See your segments and how many contacts are in each",
+      "consent": "See your saved segments (groups of contacts picked by a rule, such as \"tagged salon, last visit over 30 days ago\") and count how many contacts are in each and how many of them can get your marketing messages. It sees only segments whose rules use details it may read, and it cannot list the contacts in them."
+    },
+    {
+      "name": "crm.segments.write",
+      "binding": "CRM",
+      "methods": ["saveSegment", "deleteSegment"],
+      "implies": ["crm.segments.read"],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Save segments of your contacts",
+      "consent": "Save segments of your contacts, each a rule that picks contacts, and change or delete the ones it saved. A segment holds only its rule, never a list of people. Its rules may use only this plugin's own details on contacts and what else it may read. Includes seeing your segments."
+    },
+    {
       "name": "crm.deals.read",
       "binding": "CRM",
       "methods": ["getDeal", "findDeals"],
