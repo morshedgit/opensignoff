@@ -354,6 +354,17 @@
                   "value": { "description": "A fixed text sent as is.", "type": "string", "minLength": 1, "maxLength": 200 }
                 }
               }
+            },
+            "unsubscribe": {
+              "description": "Email only. Where the provider takes the one-click unsubscribe pair. You name the two targets; the kernel fills the values: List-Unsubscribe as <the person's https unsubscribe link> and List-Unsubscribe-Post as List-Unsubscribe=One-Click. Sent for marketing email whose link is https, and left out otherwise. in headers: HTTP request headers named as the provider documents them (never a header that could carry a key or change how the request is sent). in fields: body fields.",
+              "type": "object",
+              "required": ["in", "listUnsubscribe", "listUnsubscribePost"],
+              "additionalProperties": false,
+              "properties": {
+                "in": { "enum": ["headers", "fields"] },
+                "listUnsubscribe": { "description": "The header or body field name that takes List-Unsubscribe.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(\\.[A-Za-z][A-Za-z0-9_-]{0,63}){0,3}$" },
+                "listUnsubscribePost": { "description": "The header or body field name that takes List-Unsubscribe-Post.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(\\.[A-Za-z][A-Za-z0-9_-]{0,63}){0,3}$" }
+              }
             }
           }
         },
