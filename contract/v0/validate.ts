@@ -93,8 +93,10 @@ export const FORBIDDEN_CREDENTIAL_HEADERS: readonly string[] = [
   "x-http-method", "x-http-method-override", "x-method-override",
   "content-type", "content-encoding", "user-agent", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
   "x-test-original-host",
+  "x-real-ip", "true-client-ip", "client-ip", "x-original-url", "x-rewrite-url",
+  "accept", "range", "if-match", "if-none-match", "if-modified-since",
 ];
-export const FORBIDDEN_CREDENTIAL_HEADER_PREFIXES: readonly string[] = ["proxy-", "sec-", "cf-"];
+export const FORBIDDEN_CREDENTIAL_HEADER_PREFIXES: readonly string[] = ["proxy-", "sec-", "cf-", "content-", "x-forwarded-"];
 export const credentialHeaderForbidden = (header: string): boolean => {
   const h = header.toLowerCase();
   return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));

@@ -789,6 +789,14 @@ describe("contract 0.3: credential header and scheme", () => {
     }
   });
 
+  test("refused: each prefix and name added in issue #174, in any case", () => {
+    const names = ["X-Real-IP", "True-Client-IP", "Client-IP", "X-Original-URL", "X-Rewrite-URL", "Accept", "Range", "If-Match", "If-None-Match", "If-Modified-Since"];
+    const prefixed = ["Content-Language", "content-disposition", "X-Forwarded-Port", "x-forwarded-server", "Proxy-Foo", "Sec-Foo", "CF-Foo"];
+    for (const header of [...names, ...prefixed]) {
+      expectOnly(withCred({ header }), "manifest.credential-header", { path: "/http/credentials/0/header" });
+    }
+  });
+
   test("refused: a header name or scheme that is not an HTTP token", () => {
     for (const header of ["X Api", "X-Api:", "", "X\nY", "x".repeat(65)]) expectOnly(withCred({ header }), "schema.pattern", { path: "/http/credentials/0/header" });
     for (const scheme of ["Bearer x", "<b>", "a\r\n", "Bas\u0000ic"]) expectOnly(withCred({ scheme }), "schema.pattern", { path: "/http/credentials/0/scheme" });

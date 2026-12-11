@@ -5,7 +5,7 @@
 // prepared request gives the same request back. From the PR #13 re-review.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prepareRequest, type GatewayRequest } from "../worker/kernel/gateway.ts";
+import { prepareRequest, setCredentialHeader, type GatewayRequest } from "../worker/kernel/gateway.ts";
 
 const http = {
   allowedHosts: ["api.partner.test", "*.cdn.partner.test"],
@@ -31,10 +31,28 @@ test("a credential with a custom header: placeholder in that header, no Authoriz
   assert.deepEqual(headers, { "x-api-key": "<credential api-key>" });
   const basic = { allowedHosts: ["api.partner.test"], credentials: [{ name: "b", description: "K.", hosts: ["api.partner.test"], scheme: "Basic" }] };
   assert.deepEqual(prepareRequest("p", basic, { url: "https://api.partner.test/k", method: "GET", credential: "b" }).headers, { authorization: "Basic <credential b>" });
-  for (const header of ["Host", "cookie", "Content-Length", "proxy-authorization"]) {
+  for (const header of ["Host", "cookie", "Content-Length", "proxy-authorization", "x-real-ip", "Accept", "Range", "If-Match", "content-language", "x-forwarded-port"]) {
     const bad = { allowedHosts: ["api.partner.test"], credentials: [{ name: "b", description: "K.", hosts: ["api.partner.test"], header }] };
     assert.throws(() => prepareRequest("p", bad, { url: "https://api.partner.test/k", method: "GET", credential: "b" }), /cannot be sent in the/, header);
   }
+});
+
+test("a secret with CR or LF fails without echoing the secret (issue #174)", () => {
+  for (const secret of ["sk-live-abc\r\nX-Evil: 1", "sk-live-abc\nmore", "sk-live-abc\rmore", "sk-live-abc\u0000more"]) {
+    for (const scheme of [undefined, "Bearer"]) {
+      let message = "";
+      try {
+        setCredentialHeader(new Headers(), "partner-key", "authorization", scheme, secret);
+      } catch (e) {
+        message = String((e as Error).message);
+      }
+      assert.notEqual(message, "", JSON.stringify(secret));
+      assert.ok(!message.includes("sk-live"), message);
+    }
+  }
+  const ok = new Headers();
+  setCredentialHeader(ok, "partner-key", "authorization", "Bearer", "sk-live-abc");
+  assert.equal(ok.get("authorization"), "Bearer sk-live-abc");
 });
 
 test("prepareRequest on an already prepared request returns the same request", () => {
