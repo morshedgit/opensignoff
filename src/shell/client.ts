@@ -181,8 +181,10 @@ export type ShellApprovalState = ApprovalState | "withdrawn";
 export type KeptDataInfo = { readonly name: string; readonly displayName: string; readonly version: string; readonly uninstalledAt: string; readonly deleteAfter: string; readonly uninstalledBy: string };
 
 // The kept-data part of an install sign-off (issue #166). `choice` is null
-// when the request was made before the plugin's data was kept.
-export type KeptDataLabel = { readonly choice: "restore" | "clean" | null; readonly exists: boolean; readonly version?: string; readonly uninstalledAt?: string; readonly deleteAfter?: string };
+// when the request was made before the plugin's data was kept. `exists` and
+// the rest are read live while the ticket waits; a decided ticket has only
+// `choice`.
+export type KeptDataLabel = { readonly choice: "restore" | "clean" | null; readonly exists?: boolean; readonly version?: string; readonly uninstalledAt?: string; readonly deleteAfter?: string };
 
 export type Decision = "approve" | "reject" | "request_changes";
 // `view`: "decide" (default) lists what the user may decide; "requested"

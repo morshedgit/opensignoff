@@ -190,6 +190,9 @@ describe("the kept database and a reinstall", () => {
     assert.deepEqual({ choice: card.payload.keptData.choice, exists: card.payload.keptData.exists }, { choice: "restore", exists: true });
     await approveOk(res.body.ticket.approvalId);
     assert.deepEqual((await sql(name, "SELECT body FROM notes")).value, [{ body: "kept row" }]);
+    // Once decided, the card keeps the choice and does not claim the data is gone.
+    const decided = (await A.get(`/approvals/${res.body.ticket.approvalId}`, owner)).body.approval;
+    assert.deepEqual(decided.payload.keptData, { choice: "restore" });
     assert.equal(await kept(name), null);
     assert.ok(!(await A.get("/kept-data", owner)).body.kept.some((e: { name: string }) => e.name === name));
 

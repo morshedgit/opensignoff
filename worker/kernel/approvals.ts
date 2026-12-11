@@ -452,7 +452,12 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       // Issue #166: a reinstall over a kept database says what happens to
       // it. The kept record is read now, so if it is deleted or changes while
       // the ticket waits, the payload (and its digest) changes too.
-      return { kind: "plugin_install", next: req.bundle, ...(await keptDataView(env, a.plugin, req.keptData as KeptChoice | undefined)) };
+      // A decided ticket shows only the stored choice.
+      return {
+        kind: "plugin_install",
+        next: req.bundle,
+        ...(a.state === "pending" ? await keptDataView(env, a.plugin, req.keptData as KeptChoice | undefined) : req.keptData ? { keptData: { choice: req.keptData } } : {}),
+      };
     case UNINSTALL_SCOPE:
       return uninstallPayload(env, a);
     case "kernel.upgrade": {

@@ -154,7 +154,8 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
         name,
         "plugin.uninstalled",
         `Plugin ${name} ${r.version} was uninstalled by workspace user ${by} (sign-off ${a.approvalId}). ${withdrawn.length} waiting sign-off${withdrawn.length === 1 ? " was" : "s were"} withdrawn, ${pages.length} public page${pages.length === 1 ? " was" : "s were"} taken down, ${runs} workflow run${runs === 1 ? " was" : "s were"} stopped and ${keys} key${keys === 1 ? " was" : "s were"} removed. ${data}`,
-        { approvalId: a.approvalId, version: r.version, withdrawn, pages, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r.dataKeptUntil },
+        // A step that failed is in the log too, so the Owner can find it.
+        { approvalId: a.approvalId, version: r.version, withdrawn, pages, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r.dataKeptUntil, ...(warnings.length ? { warnings: [...warnings] } : {}) },
       ),
     undefined,
   );

@@ -659,7 +659,12 @@ function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>
 function keptDataView(k: Record<string, unknown>): VNode {
   const when = isStr(k.deleteAfter) ? ` (kept until ${k.deleteAfter})` : "";
   const ver = isStr(k.version) ? ` version ${reveal(k.version, { newlines: false })}` : "";
-  const text = !k.exists
+  // A decided ticket carries only the choice it was made with.
+  const text = k.exists === undefined
+    ? k.choice === "restore"
+      ? "This install was asked to restore the kept data of an earlier install."
+      : "This install was asked to delete the kept data of an earlier install and start with an empty database."
+    : !k.exists
     ? k.choice === "restore"
       ? "This install would restore the data of an earlier install, but that data has been deleted."
       : "This install starts with an empty database."
