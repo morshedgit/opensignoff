@@ -714,7 +714,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "list_approvals",
     description:
-      "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for (youAskedForIt: they can never approve those), and the sends their plugin actions queued (youRanIt: a Staff member can only read these, an Owner may still decide them). An approved ticket with `failure` did not go through. This tool cannot decide anything.",
+      "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for (youAskedForIt: they can never approve those), and the sends their plugin actions queued (youRanIt: a Staff member can only read these, an Owner may still decide them). An approved ticket with `failure` did not go through. An approved ticket with `deferredUntil` has not been sent yet: it waits for the daily sending limit and goes out after that time (UTC). This tool cannot decide anything.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ state: { enum: ["pending", "approved", "rejected", "changes_requested", "expired", "all"] }, plugin: { type: "string", maxLength: 40 } }),

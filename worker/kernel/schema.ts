@@ -418,7 +418,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // (defaults in send-limits.ts when there is none); every change to them,
     // so raising a limit is always on record; and the per-UTC-day counters of
     // messages sent, with the once-a-day notice markers.
-    name: "0016_sending_limits",
+    name: "0018_sending_limits",
     statements: [
       `CREATE TABLE IF NOT EXISTS sending_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),

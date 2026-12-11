@@ -185,7 +185,7 @@ describe("messages per day", () => {
     const log = ((await A.get(`/plugins/${p}/log`, owner)).body.log as any[]).find((l) => l.kind === "approval.deferred");
     assert.match(log.message, new RegExp(`Sign-off ${second} was approved\\. The daily sending limit \\(\\d+ messages a day, UTC\\) was reached, so this approved message waits and goes out after ${midnight.replace(/\./g, "\\.")} \\(UTC\\)\\.`));
     assert.equal((await notices("Messages reached the daily sending limit")).length, 1);
-    // MCP and the decision route see the same.
+    // The decision route answers with the same view.
     assert.equal(waiting.deferredUntil, midnight);
 
     // Still the same day: when it comes due it waits again, to the next midnight.
