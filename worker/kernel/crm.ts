@@ -54,7 +54,13 @@ function checkLimit(v: unknown, dflt = 50): number {
   return v;
 }
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+// contact_tags mirrors contacts.tags (issue #168): the statements that make
+// one contact's rows match `tags`, for the same batch as the contact write.
+function tagStatements(db: D1Database, contactId: string, tags: readonly string[]): D1PreparedStatement[] {
+  return [db.prepare("DELETE FROM contact_tags WHERE contact_id = ?").bind(contactId), ...tags.map((t) => db.prepare("INSERT OR IGNORE INTO contact_tags (contact_id, tag) VALUES (?, ?)").bind(contactId, t))];
+}
+
+export const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 const wrap = (text: string | null, source: UntrustedSource) => (text === null ? null : { kind: "untrusted_text" as const, text, source });
 
@@ -137,10 +143,10 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   const now = new Date().toISOString();
   if (!existing) {
     const id = crypto.randomUUID();
-    await db
-      .prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now)
-      .run();
+    await db.batch([
+      db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now),
+      ...tagStatements(db, id, tags ?? []),
+    ]);
     await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, source, cause);
     return { contact: (await getContact(env, id))!, created: true };
   }
@@ -149,10 +155,10 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   const changed = next.name !== existing.name || next.email !== existing.email || next.phone !== existing.phone || next.notes !== existing.notes || next.tags !== existing.tags;
   // An upsert that changes nothing writes nothing and raises no event.
   if (!changed) return { contact: toContact(existing), created: false };
-  await db
-    .prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?")
-    .bind(next.name, next.email, next.phone, next.notes, next.tags, now, existing.id)
-    .run();
+  await db.batch([
+    db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next.name, next.email, next.phone, next.notes, next.tags, now, existing.id),
+    ...(next.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []),
+  ]);
   await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, source, cause);
   return { contact: (await getContact(env, existing.id))!, created: false };
 }
@@ -195,10 +201,10 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
   const now = new Date().toISOString();
   if (!existing) {
     const id = crypto.randomUUID();
-    await db
-      .prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)")
-      .bind(id, name ?? null, email ?? null, phone ?? null, JSON.stringify(tags), plugin, now, now)
-      .run();
+    await db.batch([
+      db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, JSON.stringify(tags), plugin, now, now),
+      ...tagStatements(db, id, tags),
+    ]);
     await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: plugin }, plugin, null);
     return { contactId: id, created: true, differences: [] };
   }
@@ -213,10 +219,14 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
   const storedName = existing.name !== null && existing.name.trim() !== "" ? existing.name : null;
   if (name !== undefined && storedName !== null && name !== storedName) differences.push({ field: "name", submitted: name, stored: storedName, note: `submitted name ${name}, stored name ${storedName}` });
   const nextName = storedName === null && name !== undefined ? name : existing.name;
-  const mergedTags = JSON.stringify([...new Set([...(JSON.parse(existing.tags) as string[]), ...tags])].slice(0, LIMITS.tags * 2));
+  const mergedList = [...new Set([...(JSON.parse(existing.tags) as string[]), ...tags])].slice(0, LIMITS.tags * 2);
+  const mergedTags = JSON.stringify(mergedList);
   if (nextName !== existing.name || mergedTags !== existing.tags) {
     // Only the name (when empty) and the tags; never email or phone.
-    await db.prepare("UPDATE contacts SET name = ?, tags = ?, updated_at = ? WHERE id = ?").bind(nextName, mergedTags, now, existing.id).run();
+    await db.batch([
+      db.prepare("UPDATE contacts SET name = ?, tags = ?, updated_at = ? WHERE id = ?").bind(nextName, mergedTags, now, existing.id),
+      ...(mergedTags !== existing.tags ? tagStatements(db, existing.id, mergedList) : []),
+    ]);
     await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: plugin }, plugin, null);
   }
   return { contactId: existing.id, created: false, differences };

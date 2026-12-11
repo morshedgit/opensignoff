@@ -21,6 +21,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
+import { contactFieldProblem, type ContactFieldDecl } from "../../contract/v0/validate.ts";
 import type { KernelEnv, Remote } from "./env.ts";
 import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
@@ -63,6 +64,7 @@ export function previewTables(sql: SqlStorage): void {
     CREATE TABLE IF NOT EXISTS _os_pv_contacts (id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT UNIQUE, notes TEXT, tags TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_deals (id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, title TEXT NOT NULL, stage TEXT NOT NULL, amount INTEGER, currency TEXT, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS _os_pv_fields (contact_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (contact_id, field));
     CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
   `);
 }
@@ -94,7 +96,8 @@ const previewTicket = () => ({ status: "pending_approval" as const, approvalId: 
 // One stub call in a preview. `plugin` is the previewed plugin's name. The
 // rules are a simplified copy of the real CRM's (crm.ts): enough to exercise
 // a plugin, not a second business graph.
-export function previewOp(sql: SqlStorage, plugin: string, binding: string, method: string, args: unknown[]): unknown {
+// `fields`: the previewed manifest's contactFields (contract 0.4).
+export function previewOp(sql: SqlStorage, plugin: string, binding: string, method: string, args: unknown[], fields: readonly ContactFieldDecl[] = []): unknown {
   const now = new Date().toISOString();
   const result = run();
   sql.exec("INSERT INTO _os_pv_effects (binding, method, args, result, at) VALUES (?, ?, ?, ?, ?)", binding, method, JSON.stringify(args ?? []), JSON.stringify(result ?? null), now);
@@ -183,6 +186,30 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
       // because a preview reads no real settings.
       case "CRM.recordImpliedConsent":
         return { consentId: `preview-${crypto.randomUUID()}`, expiresAt: now };
+      // Contract 0.4 (issue #168): the same field checks as the real CRM
+      // (contactFieldProblem), against the previewed manifest.
+      case "CRM.getContactFields": {
+        const id = String(args[0]);
+        if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length === 0) return null;
+        return previewFields(id);
+      }
+      case "CRM.setContactFields": {
+        const id = String(args[0]);
+        const values = obj(args[1], "values");
+        if (Object.keys(values).length === 0) throw new Error("values names no field");
+        for (const [name, v] of Object.entries(values)) {
+          const decl = fields.find((f) => f.name === name);
+          if (!decl) throw new Error(`${name} is not one of the contact fields this plugin declares (${fields.map((f) => f.name).join(", ") || "none"})`);
+          const problem = v === null ? null : contactFieldProblem(decl, v);
+          if (problem) throw new Error(problem);
+        }
+        if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length === 0) throw new Error(`contact ${id} does not exist`);
+        for (const [name, v] of Object.entries(values)) {
+          if (v === null) sql.exec("DELETE FROM _os_pv_fields WHERE contact_id = ? AND field = ?", id, name);
+          else sql.exec("INSERT OR REPLACE INTO _os_pv_fields (contact_id, field, value) VALUES (?, ?, ?)", id, name, JSON.stringify(v));
+        }
+        return previewFields(id);
+      }
       case "EVENTS.emit":
         return { eventId: `preview-${crypto.randomUUID()}` };
       case "WORKFLOWS.start":
@@ -216,6 +243,10 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
       default:
         throw new Error(`${key} is not available in a preview`);
     }
+  }
+
+  function previewFields(id: string): Record<string, unknown> {
+    return Object.fromEntries(sql.exec<{ field: string; value: string }>("SELECT field, value FROM _os_pv_fields WHERE contact_id = ? ORDER BY field", id).toArray().map((r) => [r.field, JSON.parse(r.value)]));
   }
 }
 
@@ -268,6 +299,12 @@ export class PreviewCrmStub extends PreviewStub {
   }
   recordImpliedConsent(input: unknown) {
     return this.op("CRM", "recordImpliedConsent", [input]);
+  }
+  getContactFields(contactId: string) {
+    return this.op("CRM", "getContactFields", [contactId]);
+  }
+  setContactFields(contactId: string, values: unknown) {
+    return this.op("CRM", "setContactFields", [contactId, values]);
   }
 }
 

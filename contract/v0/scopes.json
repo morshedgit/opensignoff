@@ -62,6 +62,16 @@
       "consent": "Record that a contact bought from you or asked you something, which lets you send them marketing messages by email or text message for a limited time that you set in your settings (implied consent). Each record names this plugin. It cannot record that someone asked for your messages, and it cannot undo an unsubscribe."
     },
     {
+      "name": "crm.fields.write",
+      "binding": "CRM",
+      "methods": ["getContactFields", "setContactFields"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Keep its own details on your contacts",
+      "consent": "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. It cannot see or change other contact details or other plugins' details."
+    },
+    {
       "name": "crm.deals.read",
       "binding": "CRM",
       "methods": ["getDeal", "findDeals"],

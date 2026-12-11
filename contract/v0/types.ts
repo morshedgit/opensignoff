@@ -223,6 +223,21 @@ export interface CrmConsentWrite {
   recordImpliedConsent(input: ImpliedConsentInput): Promise<{ readonly consentId: string; readonly expiresAt: Timestamp }>;
 }
 
+// Contract 0.4 (issue #168): the plugin's own contact fields, declared in
+// manifest.contactFields. Values by field name: text and choice and date
+// (YYYY-MM-DD) are strings, number a finite number, boolean true or false.
+// A plugin reads and writes only the fields it declares.
+export type ContactFieldValue = string | number | boolean;
+export interface CrmFieldsWrite {
+  // The plugin's own values on the contact (fields without a value are
+  // absent), or null when there is no such contact.
+  getContactFields(contactId: string): Promise<Readonly<Record<string, ContactFieldValue>> | null>;
+  // Sets each named field; null clears it. Fields not named keep their
+  // value. All or nothing: an undeclared field or a value that does not fit
+  // its type refuses the whole call. Returns the values after the write.
+  setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;
+}
+
 // ---------------------------------------------------------------------------
 // core.events
 // ---------------------------------------------------------------------------
@@ -451,6 +466,7 @@ export interface ScopeBindings {
   "crm.timeline.read": { CRM: CrmTimelineRead };
   "crm.timeline.write": { CRM: CrmTimelineWrite };
   "crm.consent.write": { CRM: CrmConsentWrite };
+  "crm.fields.write": { CRM: CrmFieldsWrite };
   "crm.deals.read": { CRM: CrmDealsRead };
   "crm.deals.write": { CRM: CrmDealsRead & CrmDealsWrite };
   "events.emit": { EVENTS: EventsEmit };

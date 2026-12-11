@@ -6,7 +6,8 @@
 //    do-not-contact list (do-not-contact.ts), so the address cannot be made
 //    marketable again by an import, a plugin or a form;
 // 2. in one D1 batch (one transaction) deletes the contact, its timeline, its
-//    consent records and its deals, and replaces its id, email and phone in
+//    consent records, its deals, its contact field values and tag rows
+//    (issue #168), and replaces its id, email and phone in
 //    every other kernel table that can hold them (other contacts' timeline
 //    entries, events, the plugin log, notifications, workflow outcomes) with
 //    a neutral marker; an event whose payload names the contact gets a
@@ -36,7 +37,7 @@ export const DELETED_MARKER = "[deleted contact]";
 // A plugin holding any of these could keep data about a contact, so it is
 // expected to confirm a deletion: every CRM scope, a contact message, and
 // events (another plugin's event can carry contact data).
-const CONTACT_SCOPES = ["crm.contacts.read", "crm.contacts.write", "crm.timeline.read", "crm.timeline.write", "crm.consent.write", "crm.deals.read", "crm.deals.write", "notify.contact", "events.subscribe"];
+const CONTACT_SCOPES = ["crm.contacts.read", "crm.contacts.write", "crm.timeline.read", "crm.timeline.write", "crm.consent.write", "crm.fields.write", "crm.deals.read", "crm.deals.write", "notify.contact", "events.subscribe"];
 
 export type DeletionPluginStatus = "waiting" | "confirmed" | "failed" | "not_subscribed" | "kept_data";
 export type DeletionCounts = { timelineEntries: number; deals: number; consentRecords: number; approvalsWithdrawn: number; sendsEnded: number; approvalsCleaned: number };
@@ -99,10 +100,14 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     db.prepare("DELETE FROM consents WHERE contact_id = ?").bind(contact.id),
     db.prepare("DELETE FROM contact_consents WHERE contact_id = ?").bind(contact.id),
     db.prepare("DELETE FROM deals WHERE contact_id = ?").bind(contact.id),
+    // Plugin-declared field values and the tag index (issue #168).
+    db.prepare("DELETE FROM contact_field_values WHERE contact_id = ?").bind(contact.id),
+    db.prepare("DELETE FROM contact_tags WHERE contact_id = ?").bind(contact.id),
     db.prepare("DELETE FROM contacts WHERE id = ?").bind(contact.id),
     // An event about the contact keeps only the marker.
     db.prepare("UPDATE events SET payload = ? WHERE instr(payload, ?) > 0").bind(JSON.stringify({ deletedContact: DELETED_MARKER }), contact.id),
     ...sweep("timeline", ["summary", "data"]),
+    ...sweep("contact_field_values", ["text_value"]),
     ...sweep("events", ["payload"]),
     ...sweep("plugin_log", ["message", "data"]),
     ...sweep("notifications", ["title", "body"]),

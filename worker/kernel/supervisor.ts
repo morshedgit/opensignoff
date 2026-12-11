@@ -13,6 +13,7 @@ import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
+import { declaredFields, deleteFieldValuesOf, syncContactFields } from "./contact-fields.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -154,7 +155,16 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   // Deletes the plugin's database (the facet), its migration record and its
   // kept versions: everything this supervisor holds.
-  async #purge(): Promise<void> {
+  // `name`: the plugin whose data this is. Its contact field values (issue
+  // #168) are kept and deleted with its database; a failure there leaves
+  // values no one reads (contact-fields.ts) and the next install of the name
+  // deletes them.
+  async #purge(name: string): Promise<void> {
+    try {
+      await deleteFieldValuesOf(this.env, name);
+    } catch (err) {
+      console.error(`could not delete the contact field values of ${name}: ${errorMessage(err)}`);
+    }
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -196,7 +206,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!p || !row) throw new Error("not a preview");
     const state = this.callState(call);
     if (state !== "running") throw refusedCallError(state, { plugin: row.name }, binding, method);
-    return previewOp(this.ctx.storage.sql, row.name, binding, method, args);
+    return previewOp(this.ctx.storage.sql, row.name, binding, method, args, declaredFields(this.manifest()));
   }
 
   previewEffects(afterSeq = 0): PreviewEffect[] {
@@ -216,7 +226,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       await this.ctx.storage.setAlarm(Date.parse(kept.deleteAfter));
       return;
     }
-    await this.#purge();
+    await this.#purge(kept.name);
     try {
       await forgetKeptData(this.env, kept.name);
       await pluginLog(this.env, kept.name, "plugin.data-deleted", `The kept database of plugin ${kept.name} ${kept.version} was deleted: it had been kept for ${KEEP_DATA_DAYS} days after the uninstall.`, { version: kept.version });
@@ -282,7 +292,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       this.#calls.clear();
       this.ctx.facets.abort(FACET, new Error("plugin uninstalled"));
       if (opts.deleteData) {
-        await this.#purge();
+        await this.#purge(row.name);
         result = { ok: true, name: row.name, version: row.version, dataKeptUntil: null };
         return;
       }
@@ -309,7 +319,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     let kept: KeptData | null = null;
     await this.ctx.blockConcurrencyWhile(async () => {
       kept = this.#row() ? null : this.#kept();
-      if (kept) await this.#purge();
+      if (kept) await this.#purge(kept.name);
     });
     return kept;
   }
@@ -492,6 +502,15 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       await register(this.env, manifest, now);
     } catch (err) {
       console.error(`plugin registry update failed for ${manifest.name}: ${errorMessage(err)}`);
+    }
+    // Contact field values (issue #168): an install that is not an upgrade
+    // and did not restore kept data starts with none; otherwise the values
+    // the new declaration no longer allows are deleted. If this fails, reads
+    // still skip them (contact-fields.ts).
+    try {
+      await syncContactFields(this.env, manifest, !current && opts.keptData !== "restore");
+    } catch (err) {
+      console.error(`contact field cleanup failed for ${manifest.name}: ${errorMessage(err)}`);
     }
     return { ok: true, name: manifest.name, version: manifest.version, hash, appliedMigrations: pending };
   }
