@@ -64,6 +64,11 @@ export type FakeKernel = {
   // Draft previews as GET /api/pages/previews returns them (Owner or Marketer).
   readonly draftPreviews: { id: string; plugin: string; path: string; createdBy: string | null; createdAt: string; expiresAt: string; preview: string }[];
   identity: { name: string; address: string; updatedAt: string; updatedBy: string } | null;
+  // Contacts as GET /api/contacts returns them, and the deletions an Owner
+  // made (issue #163). A deletion here lists one plugin that confirmed and
+  // one that does not handle the event.
+  readonly contacts: { id: string; name: { kind: "untrusted_text"; text: string; source: string } | null; email: string | null; phone: string | null; updatedAt: string }[];
+  readonly contactDeletions: { id: string; deletedBy: string; deletedAt: string; counts: Record<string, number>; plugins: { plugin: string; status: string; updatedAt: string }[] }[];
   // Sending limits (issue #164), as GET /api/settings/sending answers them.
   sending: { campaignRecipients: number; dailyMessages: number; pendingPerPlugin: number };
   sendingChanges: { at: string; by: string; byName: string | null; setting: string; from: number; to: number; raised: boolean }[];
@@ -325,6 +330,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const livePages: FakeKernel["livePages"] = [];
   const unpublished: string[] = [];
   const draftPreviews: FakeKernel["draftPreviews"] = [];
+  const listedContacts: FakeKernel["contacts"] = [];
+  const contactDeletions: FakeKernel["contactDeletions"] = [];
   const state = {
     identity: null as FakeKernel["identity"],
     sending: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
@@ -357,6 +364,33 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const [gone] = livePages.splice(i, 1);
       unpublished.push(gone.path);
       return json(200, { ok: true, path: gone.path, plugin: gone.plugin });
+    }
+    if (request.method === "GET" && path === "/api/contacts") {
+      const text = new URL(request.url).searchParams.get("text") ?? "";
+      return json(200, { contacts: listedContacts.filter((c) => text === "" || (c.name?.text ?? "").includes(text) || (c.email ?? "").includes(text)) as never });
+    }
+    const del = request.method === "POST" ? /^\/api\/contacts\/([^/]+)\/delete$/.exec(path) : null;
+    if (del) {
+      if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
+      const i = listedContacts.findIndex((c) => c.id === decodeURIComponent(del[1]));
+      if (i < 0) return error(404, "contact.unknown", "No such contact.");
+      listedContacts.splice(i, 1);
+      const d = {
+        id: `deletion-${contactDeletions.length + 1}`,
+        deletedBy: users[0].id,
+        deletedAt: iso(),
+        counts: { timelineEntries: 2, deals: 0, consentRecords: 1, approvalsWithdrawn: 1, sendsEnded: 0, approvalsCleaned: 1 },
+        plugins: [
+          { plugin: "salon-walkin", status: "not_subscribed", updatedAt: iso() },
+          { plugin: "keeper", status: "confirmed", updatedAt: iso() },
+        ],
+      };
+      contactDeletions.unshift(d);
+      return json(200, { deletion: d as never });
+    }
+    if (request.method === "GET" && path === "/api/contact-deletions") {
+      if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
+      return json(200, { deletions: contactDeletions as never });
     }
     if (request.method === "GET" && path === "/api/settings/business") return json(200, { identity: state.identity });
     if (request.method === "POST" && path === "/api/settings/business") {
@@ -405,7 +439,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await identity(request, path);
       if (r) return r;
     }
-    if (/^\/api\/(pages|settings)(\/|$)/.test(path)) {
+    if (/^\/api\/(pages|settings|contacts|contact-deletions)(\/|$)/.test(path)) {
       if (request.method === "POST" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
       const r = await pagesRoutes(request, path);
       if (r) return r;
@@ -491,6 +525,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     livePages,
     unpublished,
     draftPreviews,
+    contacts: listedContacts,
+    contactDeletions,
     get identity() {
       return state.identity;
     },

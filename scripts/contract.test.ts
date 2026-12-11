@@ -244,9 +244,24 @@ describe("manifest.json cross-field rules", () => {
     expectOnly(
       mutate((p) => {
         p.manifest.scopes.push("events.subscribe");
-        p.manifest.events.subscribes = ["crm.contact.deleted"];
+        p.manifest.events.subscribes = ["crm.contact.merged"];
       }),
       "manifest.event-unknown",
+      { path: "/events/subscribes/0" },
+    ));
+
+  // Issue #163: crm.contact.deleted is a 0.3 core event.
+  test("subscribing to crm.contact.deleted needs contract 0.3", () =>
+    expectOnly(
+      mutate((p) => {
+        p.manifest.contractVersion = "0.2";
+        p.ui.contractVersion = "0.2";
+        p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "crm.consent.write");
+        delete p.manifest.transactionalMessages;
+        p.manifest.scopes.push("events.subscribe");
+        p.manifest.events.subscribes = ["crm.contact.deleted"];
+      }),
+      "manifest.contract-feature",
       { path: "/events/subscribes/0" },
     ));
   test("subscribing to another plugin's event needs only events.subscribe", () => {

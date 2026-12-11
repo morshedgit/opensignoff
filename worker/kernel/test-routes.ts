@@ -19,6 +19,7 @@ import { livePage } from "./pages.ts";
 import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
 import { recordByUser } from "./consent.ts";
+import { addSuppression } from "./suppression.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -161,6 +162,36 @@ for (const decision of ["approve", "reject"] as const) {
     return c.json({ approval: r.approval }, r.status);
   });
 }
+
+// Issue #163: a suppression entry without a signed provider event, so the
+// deletion test can check the entry loses its plain address.
+app.post("/suppressions/add", async (c) => {
+  const { channel, address, reason } = await c.req.json<{ channel: "email" | "sms"; address: string; reason: "hard_bounce" | "complaint" | "stop" }>();
+  return c.json({ added: await addSuppression(c.env, { channel, address, reason, source: "test" }) });
+});
+
+// Issue #163: every place in the kernel's D1 tables and the approval queue
+// that still holds one of `needles` (a deleted contact's id, email, phone or
+// name). Walks sqlite_master, so a table added later is covered without
+// changing this route. Returns { table, column, n } per hit.
+app.post("/scan", async (c) => {
+  const { needles } = await c.req.json<{ needles: string[] }>();
+  const db = await database(c.env);
+  const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'").all<{ name: string }>()).results.map((r) => r.name);
+  const hits: { table: string; column: string; needle: string; n: number }[] = [];
+  for (const t of tables) {
+    const cols = (await db.prepare(`SELECT name FROM pragma_table_info(?)`).bind(t).all<{ name: string }>()).results.map((r) => r.name);
+    for (const col of cols) {
+      for (const needle of needles) {
+        const { n } = (await db.prepare(`SELECT COUNT(*) AS n FROM "${t}" WHERE instr(CAST("${col}" AS TEXT), ?) > 0`).bind(needle).first<{ n: number }>())!;
+        if (n > 0) hits.push({ table: t, column: col, needle, n });
+      }
+    }
+  }
+  const queue = JSON.stringify(await approvalQueue(c.env).list({ limit: 500 }));
+  for (const needle of needles) if (queue.includes(needle)) hits.push({ table: "approval queue", column: "*", needle, n: 1 });
+  return c.json({ tables, hits });
+});
 
 // A plugin workflow run with its outcome (the plugin's WORKFLOWS.get does not
 // show the outcome).

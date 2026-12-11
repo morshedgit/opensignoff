@@ -85,7 +85,8 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
       `CREATE INDEX IF NOT EXISTS deals_contact ON deals (contact_id, updated_at)`,
       // The one chronological activity timeline. Append only: the kernel has
-      // no code that updates or deletes a row.
+      // no code that updates or deletes a row, except the deletion of a
+      // contact on an Owner's request (issue #163, deletion.ts).
       `CREATE TABLE IF NOT EXISTS timeline (
         id TEXT PRIMARY KEY,
         contact_id TEXT NOT NULL REFERENCES contacts (id),
@@ -499,6 +500,43 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         UNIQUE (channel, fingerprint, reason)
       )`,
       `CREATE INDEX IF NOT EXISTS suppressions_active ON suppressions (removed_at, created_at)`,
+    ],
+  },
+  {
+    // Issue #163 (deletion.ts): contact deletion on request.
+    // - contact_deletions: one row per deletion, with no personal detail:
+    //   who deleted, when, the event that told the plugins, and counts.
+    // - contact_deletion_plugins: per deletion, each plugin that could hold
+    //   the contact's data and whether it confirmed (handled the
+    //   crm.contact.deleted event without an error).
+    // - do_not_contact: a keyed one-way fingerprint (HMAC-SHA-256 under a key
+    //   derived from VAULT_KEY) of each deleted email and phone. A contact
+    //   holding a listed address gets no marketing message, whatever consent
+    //   a later import or form records. Never the address itself.
+    // This is the one place the kernel deletes timeline rows (docs/kernel.md
+    // section 20); the timeline stays append only for every other caller.
+    name: "0019_contact_deletion",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS contact_deletions (
+        id TEXT PRIMARY KEY,
+        deleted_by TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        event_id TEXT,
+        counts TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS contact_deletions_at ON contact_deletions (deleted_at)`,
+      `CREATE TABLE IF NOT EXISTS contact_deletion_plugins (
+        deletion_id TEXT NOT NULL REFERENCES contact_deletions (id),
+        plugin TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('waiting', 'confirmed', 'failed', 'not_subscribed', 'kept_data')),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (deletion_id, plugin)
+      )`,
+      `CREATE TABLE IF NOT EXISTS do_not_contact (
+        fingerprint TEXT PRIMARY KEY,
+        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+        added_at TEXT NOT NULL
+      )`,
     ],
   },
 ];

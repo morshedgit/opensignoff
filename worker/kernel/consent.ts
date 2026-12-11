@@ -30,6 +30,7 @@
 // advice.
 import { appendHistory } from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
+import { listedAt } from "./do-not-contact.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
 import { database } from "./schema.ts";
 
@@ -163,6 +164,9 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
   if (i.basis === "express") {
     if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
     const now = await consentFor(env, id, channel);
+    // Nothing lifts the do-not-contact list in this version (issue #163), so
+    // recording consent that could never count is refused, for every role.
+    if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
     if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
       throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
     }
@@ -242,7 +246,7 @@ export type RecordedBy = { userId: string; name: string | null } | null;
 export type ConsentBasis =
   | { valid: true; basis: "express"; consentId: string; givenAt: string; source: string; how: string; confirmedAt: string | null; recordedBy: RecordedBy }
   | { valid: true; basis: "implied"; consentId: string; givenAt: string; source: string; how: string; expiresAt: string; recordedBy: RecordedBy }
-  | { valid: false; status: "none" | "withdrawn" | "pending" | "expired"; at: string | null };
+  | { valid: false; status: "none" | "withdrawn" | "pending" | "expired" | "do_not_contact"; at: string | null };
 
 // When an express consent counts from, against a withdrawal: a confirmed
 // sign-up from its confirmation (the person acting now), else when given.
@@ -267,8 +271,15 @@ export function decide(rows: readonly ConsentRow[], now: number): ConsentBasis {
   return { valid: false, status: "none", at: null };
 }
 
-export async function consentFor(env: Pick<KernelEnv, "DB">, contactId: string, channel: Channel, purpose: Purpose = "marketing", now = Date.now()): Promise<ConsentBasis> {
+// A contact whose address for the channel is on the do-not-contact list
+// (do-not-contact.ts, issue #163) has no valid consent there, whatever the
+// rows say: an address deleted on request cannot be made marketable again by
+// an import, a plugin or a form.
+export async function consentFor(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, contactId: string, channel: Channel, purpose: Purpose = "marketing", now = Date.now()): Promise<ConsentBasis> {
   const db = await database(env);
+  const contact = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null; phone: string | null }>();
+  const listed = contact ? await listedAt(env, channel, channel === "email" ? contact.email : contact.phone) : null;
+  if (listed !== null) return { valid: false, status: "do_not_contact", at: listed };
   const rows = (
     await db
       .prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = ? AND cc.channel = ?")
@@ -290,6 +301,8 @@ export function noConsentText(c: Exclude<ConsentBasis, { valid: true }>, channel
       return `This contact has not yet confirmed their sign-up for marketing ${ch}, so a marketing message cannot be sent to them.`;
     case "expired":
       return `This contact's implied consent to marketing ${ch} has expired, so a marketing message cannot be sent to them.`;
+    case "do_not_contact":
+      return `This contact's ${channel === "sms" ? "phone number" : "email address"} belonged to a contact deleted on request and is on the do-not-contact list, so a marketing message cannot be sent to it.`;
     default:
       return `This contact has not consented to marketing ${ch}, so a marketing message cannot be sent to them.`;
   }

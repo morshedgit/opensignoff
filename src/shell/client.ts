@@ -155,6 +155,28 @@ export type DraftPreviewInfo = {
 // an Owner sets them.
 export type BusinessIdentity = { readonly name: string; readonly address: string; readonly updatedAt: string; readonly updatedBy: string };
 
+// A contact as GET /api/contacts lists it. The name was written by a plugin
+// or a visitor, so it comes wrapped as untrusted text.
+export type ContactSummary = {
+  readonly id: string;
+  readonly name: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string } | null;
+  readonly email: string | null;
+  readonly phone: string | null;
+  readonly updatedAt: string;
+};
+
+// A contact deletion on request (issue #163). No personal detail: who, when,
+// counts, and per plugin whether it confirmed.
+export type ContactDeletionStatus = "waiting" | "confirmed" | "failed" | "not_subscribed" | "kept_data";
+export type ContactDeletionInfo = {
+  readonly id: string;
+  readonly deletedBy: string;
+  readonly deletedAt: string;
+  readonly counts: { readonly timelineEntries: number; readonly deals: number; readonly consentRecords: number; readonly approvalsWithdrawn: number; readonly sendsEnded?: number; readonly approvalsCleaned: number };
+  readonly plugins: readonly { readonly plugin: string; readonly status: ContactDeletionStatus; readonly updatedAt: string }[];
+  readonly warning?: string;
+};
+
 // GET /api/settings/sending (issue #164). `changes` (newest first) is sent
 // to Owners only.
 export type SendingSettingName = "campaignRecipients" | "dailyMessages" | "pendingPerPlugin";
@@ -210,7 +232,7 @@ export type KeptDataInfo = { readonly name: string; readonly displayName: string
 // when the request was made before the plugin's data was kept. `exists` and
 // the rest are read live while the ticket waits; a decided ticket has only
 // `choice`.
-export type KeptDataLabel = { readonly choice: "restore" | "clean" | null; readonly exists?: boolean; readonly version?: string; readonly uninstalledAt?: string; readonly deleteAfter?: string; readonly displayName?: string; readonly author?: string | null; readonly sameCode?: boolean };
+export type KeptDataLabel = { readonly choice: "restore" | "clean" | null; readonly exists?: boolean; readonly version?: string; readonly uninstalledAt?: string; readonly deleteAfter?: string; readonly displayName?: string; readonly author?: string | null; readonly sameCode?: boolean; readonly missedDeletions?: { readonly count: number; readonly dates: readonly string[] } };
 
 export type Decision = "approve" | "reject" | "request_changes";
 // `view`: "decide" (default) lists what the user may decide; "requested"
@@ -276,6 +298,11 @@ export interface KernelClient {
   unpublishPage(path: string): Promise<{ path: string; plugin: string }>;
   getBusinessIdentity(): Promise<BusinessIdentity | null>;
   setBusinessIdentity(input: { name: string; address: string }): Promise<BusinessIdentity>;
+  // Contacts (issue #163). Any role lists them; only an Owner deletes one on
+  // request, and only an Owner reads the deletions.
+  findContacts(text?: string): Promise<readonly ContactSummary[]>;
+  deleteContact(contactId: string): Promise<ContactDeletionInfo>;
+  listContactDeletions(): Promise<readonly ContactDeletionInfo[]>;
   // Sending limits (issue #164): anyone reads them; an Owner sets them and
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
@@ -421,6 +448,16 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async unpublishPage(path) {
       return call<{ path: string; plugin: string }>("POST", "/pages/unpublish", { path });
+    },
+    async findContacts(text) {
+      const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=100` : "?limit=100";
+      return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts${q}`)).contacts;
+    },
+    async deleteContact(contactId) {
+      return (await call<{ deletion: ContactDeletionInfo }>("POST", `/contacts/${seg(contactId)}/delete`, {})).deletion;
+    },
+    async listContactDeletions() {
+      return (await call<{ deletions: ContactDeletionInfo[] }>("GET", "/contact-deletions")).deletions;
     },
     async getBusinessIdentity() {
       return (await call<{ identity: BusinessIdentity | null }>("GET", "/settings/business")).identity;

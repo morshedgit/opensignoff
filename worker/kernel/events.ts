@@ -83,7 +83,9 @@ export async function pluginLog(env: KernelEnv, plugin: string, kind: string, me
 // Plugin log kinds the Owner needs to find later: a cut event chain and a
 // failed workflow. Pruning keeps them longer than the routine lines, and
 // `kinds` can ask for them alone.
-export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed"] as const;
+// A plugin that did not confirm a contact deletion (issue #163) is one too:
+// data it keeps about the deleted contact may remain.
+export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed"] as const;
 // Working assumptions (issue #25): a visit writes about 6 routine lines, so
 // 30 days of them is enough to answer "what happened to this run"; the
 // attention lines are rare and each explains a problem, so they stay a year.

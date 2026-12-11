@@ -41,6 +41,7 @@ import type { PublicForm, PublicFormField } from "../../contract/v0/types.ts";
 import { DEFAULT_CONFIRM_TEXT, effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { appendHistory, normalizePhone, publicFormContact } from "./crm.ts";
 import { claimConfirmSend, confirmConsent, CONFIRM_PATH, consentFor, formConsentStatement, pendingConsent, signConfirm, verifyConfirm } from "./consent.ts";
+import { listedAt } from "./do-not-contact.ts";
 import { outboundChannel } from "./outbound.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
 import { emitEvent } from "./events.ts";
@@ -737,6 +738,12 @@ async function sendConfirmation(env: KernelEnv, o: { consentId: string; contactI
     const ch = outboundChannel(env, "email");
     if (!ch) {
       console.log("form endpoint: no email channel is connected, so the double opt-in confirmation was not sent; the consent stays pending");
+      return;
+    }
+    // An address deleted on request (issue #163) gets no confirmation: its
+    // sign-up could never count, so asking would only message it again.
+    if ((await listedAt(env, "email", o.to)) !== null) {
+      console.log("form endpoint: the address is on the do-not-contact list, so no double opt-in confirmation was sent");
       return;
     }
     if (!(await claimConfirmSend(env, o.consentId, o.contactId, o.now))) return;
