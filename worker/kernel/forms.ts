@@ -38,8 +38,10 @@
 //      record, event; then the thank-you.
 // No plugin code runs on a public request.
 import type { PublicForm, PublicFormField } from "../../contract/v0/types.ts";
-import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
+import { DEFAULT_CONFIRM_TEXT, effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { appendHistory, normalizePhone, publicFormContact } from "./crm.ts";
+import { claimConfirmSend, confirmConsent, CONFIRM_PATH, consentFor, formConsentStatement, pendingConsent, signConfirm, verifyConfirm } from "./consent.ts";
+import { outboundChannel } from "./outbound.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
 import { emitEvent } from "./events.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";
@@ -253,7 +255,7 @@ const TOKEN_LABEL = "opensignoff-form-token-v1";
 const CLIENT_LABEL = "opensignoff-form-client-v1";
 const keyCache = new Map<string, Promise<CryptoKey>>();
 
-function derivedKey(env: Pick<KernelEnv, "VAULT_KEY">, label: string): Promise<CryptoKey> {
+export function derivedKey(env: Pick<KernelEnv, "VAULT_KEY">, label: string): Promise<CryptoKey> {
   const secret = env.VAULT_KEY?.trim();
   if (!secret) return Promise.reject(new Error("the vault key (VAULT_KEY) is not configured; form tokens cannot be signed"));
   const cacheKey = `${label}\n${secret}`;
@@ -269,8 +271,8 @@ function derivedKey(env: Pick<KernelEnv, "VAULT_KEY">, label: string): Promise<C
   return p;
 }
 
-const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function unb64url(s: string): Uint8Array | null {
+export const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export function unb64url(s: string): Uint8Array | null {
   try {
     return unb64(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));
   } catch {
@@ -672,10 +674,26 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
   const data = entryFor(who.differences.map((d) => d.note));
   await appendHistory(env as KernelEnv, plugin, who.contactId, { kind: "form.submitted", summary: `Form ${decl.title} sent from the page ${page.path}`.slice(0, 1000), data }, null, "form");
   if (consentShown !== null) {
-    await db
-      .prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(crypto.randomUUID(), who.contactId, decl.consent!.purpose, consentShown, await sha256Hex(consentShown), "given through a public form, not confirmed", plugin, formId, page.path, claims.versionId, new Date(t).toISOString())
-      .run();
+    // Issue #157: a form's consent covers email, so it is recorded only when
+    // the contact's email is the one typed (a contact matched by phone keeps
+    // its own email, crm.ts publicFormContact). With double opt-in (the
+    // default) it stays pending until the person confirms it.
+    const typed = contact.email !== undefined ? normalizeEmail(contact.email) : null;
+    const stored = typed === null ? null : ((await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first<{ email: string | null }>())?.email ?? null);
+    if (typed !== null && stored === typed) {
+      // A contact who withdrew is always asked to confirm: a ticked box on a
+      // form without double opt-in must not undo a withdrawal (PR #175).
+      const pending = decl.consent!.doubleOptIn !== false || (await withdrawn(env as KernelEnv, who.contactId));
+      const id = crypto.randomUUID();
+      const at = new Date(t).toISOString();
+      await db.batch([
+        db
+          .prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(id, who.contactId, decl.consent!.purpose, consentShown, await sha256Hex(consentShown), pending ? "given through a public form, not confirmed yet (double opt-in)" : "given through a public form, not confirmed", plugin, formId, page.path, claims.versionId, at),
+        formConsentStatement(db, { id, contactId: who.contactId, plugin, pending, at }),
+      ]);
+      if (pending) await sendConfirmation(env as KernelEnv, { consentId: id, contactId: who.contactId, to: typed, plugin, origin, snapshot, now: t });
+    }
   }
   if (decl.event) {
     try {
@@ -686,6 +704,83 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
     }
   }
   return thanks(page.thanks_live ? claims.thanks : "");
+}
+
+// ---------------------------------------------------------------------------
+// Double opt-in (issue #157; owner 2026-12-11 Q5)
+// ---------------------------------------------------------------------------
+
+// The confirmation email. No ticket: its wording was approved once, with the
+// form (the declaration's confirmText, or the kernel's line below, and the
+// identity line shown on the form). The kernel adds the link and the closing
+// lines. Sent at most once a day per contact (claimConfirmSend), and only
+// through an email OutboundChannel: none is connected yet (Cloudflare Email
+// is issue #156), so outside the test harness the consent stays pending and
+// nothing is sent.
+// DEFAULT_CONFIRM_TEXT (contract validate.ts) when the form declares none.
+export function confirmationMessage(o: { contactId: string; confirmText: string | undefined; identityLine: string | null; link: string }) {
+  const body = [
+    o.confirmText ?? DEFAULT_CONFIRM_TEXT,
+    "",
+    "To confirm, open this link and press Confirm:",
+    o.link,
+    "",
+    "If you did not ask for this, ignore this email. Nothing more is sent to you unless you confirm.",
+    ...(o.identityLine ? ["", o.identityLine] : []),
+  ].join("\n");
+  return { contactId: o.contactId, channel: "email" as const, subject: "Please confirm your sign-up", body };
+}
+
+async function sendConfirmation(env: KernelEnv, o: { consentId: string; contactId: string; to: string; plugin: string; origin: string; snapshot: FormSnapshot; now: number }): Promise<void> {
+  try {
+    const ch = outboundChannel(env, "email");
+    if (!ch) {
+      console.log("form endpoint: no email channel is connected, so the double opt-in confirmation was not sent; the consent stays pending");
+      return;
+    }
+    if (!(await claimConfirmSend(env, o.consentId, o.contactId, o.now))) return;
+    const link = `${o.origin}${CONFIRM_PATH}${await signConfirm(env, o.consentId, o.now)}`;
+    const message = confirmationMessage({ contactId: o.contactId, confirmText: o.snapshot.declaration.consent?.confirmText, identityLine: o.snapshot.identityLine, link });
+    const sent = await ch.send(o.to, message, { approvalId: null, plugin: o.plugin });
+    if (!sent.ok) console.error(`form endpoint: the confirmation email was refused by ${ch.name}; the consent stays pending`);
+  } catch (err) {
+    // The submission is saved; only the confirmation is lost.
+    console.error(`form endpoint: the confirmation email was not sent: ${errorMessage(err)}`);
+  }
+}
+
+// GET /_os/c/<token> shows a page with a Confirm button and changes nothing,
+// because mail scanners open links; POST /_os/c/<token> confirms, once.
+const CONFIRM_PAGE = (title: string, body: string) =>
+  `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${title}</title>\n</head>\n<body>\n<h1>${title}</h1>\n${body}\n</body>\n</html>\n`;
+
+export function confirmHeaders(origin: string): Record<string, string> {
+  return {
+    "content-type": "text/html; charset=utf-8",
+    "content-security-policy": `default-src 'none'; form-action ${origin}${CONFIRM_PATH}; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`,
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "cache-control": "no-store",
+  };
+}
+
+export async function handleConfirm(request: Request, env: FormEnv, token: string, origin: string, now = Date.now()): Promise<Response> {
+  const page = (status: number, title: string, body: string) => new Response(CONFIRM_PAGE(title, body), { status, headers: confirmHeaders(origin) });
+  const gone = () => page(404, "Link not valid", "<p>This confirmation link is not valid or has expired.</p>");
+  const consentId = await verifyConfirm(env, token, now);
+  if (!consentId) return gone();
+  const found = await pendingConsent(env, consentId);
+  if (!found) return gone();
+  if (request.method === "POST") {
+    const o = request.headers.get("origin");
+    if (o !== null && o !== "null" && o !== origin) return refuse("form.origin");
+    if (await confirmConsent(env, consentId, now)) {
+      await appendHistory(env as KernelEnv, "core", found.contactId, { kind: "consent.confirmed", summary: "Confirmed the sign-up for marketing email (double opt-in)", data: { consentId } });
+    }
+    return page(200, "Thank you", "<p>Your sign-up is confirmed.</p>");
+  }
+  if (found.state === "active") return page(200, "Already confirmed", "<p>Your sign-up is already confirmed.</p>");
+  return page(200, "Confirm your sign-up", `<form method="post" action="${escAttr(`${origin}${CONFIRM_PATH}${token}`)}"><button type="submit">Confirm</button></form>`);
 }
 
 // A post refused by the counters: say when to retry, tell the Owners once
@@ -734,4 +829,9 @@ async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], plugi
     }
   }
   return refuse("form.rate", "", { "retry-after": String(retry) });
+}
+
+async function withdrawn(env: KernelEnv, contactId: string): Promise<boolean> {
+  const c = await consentFor(env, contactId, "email");
+  return !c.valid && c.status === "withdrawn";
 }

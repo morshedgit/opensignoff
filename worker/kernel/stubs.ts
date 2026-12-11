@@ -19,13 +19,14 @@
 // Every stub is backed by the real kernel modules: crm.ts, events.ts,
 // workflows.ts, assets.ts, notify.ts, pages.ts. FakeCore (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, PENDING_LIMIT_ERROR, toStatus } from "./approvals.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { CALL_LIMIT_MS, callLimitMs } from "./call-limit.ts";
 import { database } from "./schema.ts";
 import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
+import { recordImplied } from "./consent.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { notifyTeam, prepareContactMessage } from "./notify.ts";
@@ -174,6 +175,13 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "CRM", "upsertDeal", [input]);
     return (await crm.upsertDeal(this.env, this.ctx.props.plugin, input, this.ctx.props.cause)).deal;
   }
+  // Contract 0.3 (crm.consent.write, issue #157): implied consent only,
+  // labelled with this plugin; the kernel sets the expiry (consent.ts).
+  async recordImpliedConsent(input: ImpliedConsentInput) {
+    await admit(this.env, this.ctx.props, "CRM", "recordImpliedConsent");
+    await spy(this.env, this.ctx.props, "CRM", "recordImpliedConsent", [input]);
+    return recordImplied(this.env, this.ctx.props.plugin, input);
+  }
 }
 
 export class EventsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
@@ -260,11 +268,13 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // the exact message and recipient, send nothing.
   async contact(message: ContactMessage): Promise<ApprovalTicket> {
     await admit(this.env, this.ctx.props, "NOTIFY", "contact");
-    const stored = await prepareContactMessage(this.env, message);
+    // The installed manifest: only a class the Owner approved at install
+    // makes a message transactional (issue #161).
+    const stored = await prepareContactMessage(this.env, message, await plugins(this.env, this.ctx.props.plugin).manifest());
     return approvalQueue(this.env).create({
       plugin: this.ctx.props.plugin,
       scope: "notify.contact",
-      title: `Send ${stored.message.channel} to contact ${stored.message.contactId}`,
+      title: `Send ${stored.purpose?.kind === "transactional" ? "transactional" : "marketing"} ${stored.message.channel} to contact ${stored.message.contactId}`,
       request: stored,
       // Issue #52: the person who ran the action (or whose action started
       // the workflow run, issue #165) may follow the ticket. It stops a

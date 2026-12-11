@@ -46,6 +46,7 @@
           "crm.contacts.write",
           "crm.timeline.read",
           "crm.timeline.write",
+          "crm.consent.write",
           "crm.deals.read",
           "crm.deals.write",
           "events.emit",
@@ -224,6 +225,22 @@
         }
       }
     },
+    "transactionalMessages": {
+      "description": "Contract 0.3. Message classes this plugin may send to a contact without marketing consent, such as an appointment reminder or a receipt. The Owner approves each one at install (shown on the consent screen); a new or changed class needs consent again. A NOTIFY.contact message names one with messageClass; a message without one is marketing and needs the contact's consent for its channel. Needs the scope notify.contact.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["name", "title", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "title": { "description": "Shown to the Owner at install and on every message's sign-off card, for example \"Appointment reminder\".", "type": "string", "minLength": 1, "maxLength": 80 },
+          "description": { "description": "What these messages say and why the contact expects them, without marketing.", "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    },
     "public": {
       "description": "Contract 0.2. What the plugin offers on the business's public website. Page HTML is runtime data passed to PAGES, not part of the bundle; only forms are declared here.",
       "type": "object",
@@ -277,13 +294,15 @@
         },
         "tags": { "description": "Added to the contact on every submission.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 40 } },
         "consent": {
-          "description": "An unticked checkbox with exactly this text; ticking it stores a consent record.",
+          "description": "An unticked checkbox with exactly this text; ticking it stores a consent record for email (contract 0.3: pending until confirmed, unless doubleOptIn is false).",
           "type": "object",
           "required": ["purpose", "text"],
           "additionalProperties": false,
           "properties": {
             "purpose": { "enum": ["marketing"] },
-            "text": { "type": "string", "minLength": 1, "maxLength": 500 }
+            "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+            "doubleOptIn": { "description": "Contract 0.3. Email consent from this form stays pending until the person confirms it from a confirmation email the kernel sends. Omitted: true.", "type": "boolean" },
+            "confirmText": { "description": "Contract 0.3. The opening of the confirmation email, approved with the form. The kernel adds the confirm link, the business identity and that nothing more is sent without confirming. Omitted: the kernel's own wording.", "type": "string", "minLength": 1, "maxLength": 500 }
           }
         },
         "event": { "description": "Emitted by the kernel on each submission. Starts with \"<name>.\" and is listed in events.emits.", "$ref": "#/$defs/eventType" },

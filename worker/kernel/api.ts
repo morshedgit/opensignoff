@@ -39,10 +39,11 @@ import {
 import { installedPlugins, keptPluginData } from "./registry.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
-import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, ranOwnSend, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
+import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, ranOwnSend, recordedOwnConsent, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
+import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings } from "./consent.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
@@ -437,6 +438,7 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
   // Issue #165: a Marketer cannot approve a send their own action queued; an
   // Owner can. They may still reject it.
   if (decision === "approved" && ranOwnSend(user, a)) return apiError(403, "approval.own_send", "You ran the action that asked for this send, so an Owner or another Marketer must approve it.");
+  if (decision === "approved" && recordedOwnConsent(user, a)) return apiError(403, "approval.own_consent", "You recorded the consent this marketing message relies on, so an Owner or another Marketer must approve it.");
   if (body.shownDigest !== undefined && body.shownDigest !== (await toShell(c.env, a)).digest) {
     return apiError(409, "approval.changed", "This approval changed after it was shown. Reload and review it again.");
   }
@@ -517,6 +519,41 @@ route("POST", "/settings/business", OWNER, async (c) => {
     return c.json({ identity: await setBusinessIdentity(c.env, c.get("body"), { userId: c.get("user").id }) });
   } catch (err) {
     if (err instanceof PageInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+// Consent (issue #157). The Owner's expiry periods for implied consent, and
+// per contact: the consent each channel relies on now, and the kernel-only
+// writes (express consent a person gave the team directly, or a withdrawal).
+route("GET", "/settings/consent", ANY_ROLE, async (c) => c.json({ settings: await consentSettings(c.env) }));
+
+route("POST", "/settings/consent", OWNER, async (c) => {
+  try {
+    return c.json({ settings: await setConsentSettings(c.env, c.get("body"), c.get("user").id) });
+  } catch (err) {
+    if (err instanceof ConsentInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+route("GET", "/contacts/:id/consent", ANY_ROLE, async (c) => {
+  const id = c.req.param("id")!;
+  if (!(await crm.getContact(c.env, id))) return apiError(404, "contact.unknown", "No such contact.");
+  const [email, sms] = await Promise.all([consentFor(c.env, id, "email"), consentFor(c.env, id, "sms")]);
+  return c.json({ consent: { marketing: { email, sms } } });
+});
+
+// Any role records a withdrawal (a person at the front desk hears "stop");
+// express consent needs an Owner or a Marketer, and after a withdrawal an
+// Owner (recordByUser, PR #175 review).
+route("POST", "/contacts/:id/consent", ANY_ROLE, async (c) => {
+  const id = c.req.param("id")!;
+  try {
+    return c.json(await recordByUser(c.env, id, c.get("body"), c.get("user")));
+  } catch (err) {
+    if (err instanceof ConsentRefused) return apiError(403, "consent.refused", err.message);
+    if (err instanceof ConsentInputError) return apiError(err.message.includes("does not exist") ? 404 : 400, err.message.includes("does not exist") ? "contact.unknown" : "input.invalid", err.message);
     throw err;
   }
 });

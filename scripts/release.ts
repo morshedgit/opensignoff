@@ -27,7 +27,8 @@
 //
 // Left out at build time, not by a runtime switch: worker/index.ts (the
 // standalone entry with the /spike routes, the spike classes and PublicSite),
-// the /test routes (kernel/test-routes.ts) and FakeCore (kernel/fake-core.ts,
+// the /test routes (kernel/test-routes.ts) and FakeCore (kernel/fake-core.ts
+// and kernel/fake-core-access.ts, both
 // replaced by a module whose switch is always off). The build fails when
 // anything imports one of them.
 import { execFileSync } from "node:child_process";
@@ -56,8 +57,9 @@ export const TEST_ONLY_CLASSES = ["PluginHost", "FakeCore", "ApprovalWorkflow"];
 
 // Modules that must never be bundled into the package.
 const FORBIDDEN_MODULES = ["worker/index.ts", "worker/kernel/test-routes.ts"];
-// FakeCore's module is replaced: notify.ts and stubs.ts import its switch.
-const FAKE_CORE_MODULE = "worker/kernel/fake-core.ts";
+// FakeCore's modules are replaced: outbound.ts and stubs.ts import its switch
+// (fake-core-access.ts holds it, so Node tests can load outbound.ts).
+const FAKE_CORE_MODULES = ["worker/kernel/fake-core.ts", "worker/kernel/fake-core-access.ts"];
 const FAKE_CORE_RELEASE = `// Release build (scripts/release.ts): FakeCore is test-only and not in the package.
 export const fakeCoreOn = (_env: unknown): boolean => false;
 export function fakeCore(_env: unknown): never {
@@ -110,7 +112,7 @@ export async function bundleWorker(entryPoints: Record<string, string>, outdir: 
   const { build } = await esbuild();
   const release = opts.release !== false;
   const forbidden = FORBIDDEN_MODULES.map((m) => resolve(ROOT, m));
-  const fakeCore = resolve(ROOT, FAKE_CORE_MODULE);
+  const fakeCore = FAKE_CORE_MODULES.map((m) => resolve(ROOT, m));
   return build({
     absWorkingDir: ROOT,
     entryPoints,
@@ -137,7 +139,7 @@ export async function bundleWorker(entryPoints: Record<string, string>, outdir: 
               b.onResolve({ filter: /\.ts$/ }, (a) => {
                 const p = resolve(a.resolveDir, a.path);
                 if (forbidden.includes(p)) return { errors: [{ text: `${toPosix(relative(ROOT, p))} must not be in the package (imported by ${toPosix(relative(ROOT, a.importer))})` }] };
-                if (p === fakeCore) return { path: "no-test-core.ts", namespace: "opensignoff-release" };
+                if (fakeCore.includes(p)) return { path: "no-test-core.ts", namespace: "opensignoff-release" };
                 return undefined;
               });
               b.onLoad({ filter: /.*/, namespace: "opensignoff-release" }, () => ({ contents: FAKE_CORE_RELEASE, loader: "ts" }));

@@ -70,7 +70,7 @@ Each item shows what will actually happen if it is approved (CLAUDE.md risk 3), 
 
 | Payload | The inbox shows |
 |---------|-----------------|
-| `contact_message` (`notify.contact`) | Channel, recipient name and phone or email, the subject, and the exact message body |
+| `contact_message` (`notify.contact`) | Channel, recipient name and phone or email, the subject, the exact message body, and (contract 0.3, issues #157 and #161) the purpose: marketing with the consent it relies on (express or implied, who recorded it, when, and an implied consent's expiry), or transactional with the class title and description the Owner approved at install |
 | `http_send` (`http.write`) | Method, URL, headers and body exactly as the gateway will send them; the name of the connected key the kernel adds; and the plugin's `purpose`, labelled as written by the plugin and shown next to the request, not in place of it |
 | `request` (`approvals.request`) | Each item: text in full, links (only http(s) URLs are clickable), before and after as a line diff, and assets as images (or a link for other file types) |
 | `plugin_install` | Every permission with its consent text, websites, keys, subscribed events, workflow steps, each declared public form (fields, contact fields filled, consent text, event), and every file in full |
@@ -97,7 +97,7 @@ For installs and updates the shell computes everything from the two bundles itse
 - the payload kind is unknown;
 - the signed-in user asked for this sign-off (`requestedBy.you`), or `requestedBy` is present but malformed;
 - `plugin_upgrade`: `rollback` is present but not complete (`restoredVersion`, `fromVersion`, a list of `newerMigrations`);
-- `contact_message`: the message has no body, contact or valid channel, the recipient is missing, or the contact has no phone number (SMS) or email address (email) on file;
+- `contact_message`: the message has no body, contact or valid channel, the recipient is missing, or the contact has no phone number (SMS) or email address (email) on file; the purpose is missing or unknown, a transactional class is incomplete or does not match the message's `messageClass`, or a marketing message has no valid consent;
 - `http_send`: the URL is not http(s), the method is not POST, PUT, PATCH or DELETE, the purpose is missing, or a header name or value contains a line break or hidden character;
 - `request`: the title or item list is missing, or any item has an unknown kind or misses a required field (`text` needs `text`; `link` needs `url`; `diff` needs `before` and `after`; `asset` needs `assetId`, `contentType` and a same-origin `url`). An asset whose `url` is not a same-origin path is not shown (the CSP allows images from the shell's own origin only) and cannot be approved;
 - `plugin_install` and `plugin_upgrade`: the bundle fails the validator, or any line of the new files contains a hidden character;
@@ -212,7 +212,7 @@ type ShellApproval = {
 };
 
 type ApprovalPayload =
-  | { kind: "contact_message"; message: ContactMessage; recipient: { contactId: string; name: string | null; email: string | null; phone: string | null } }
+  | { kind: "contact_message"; message: ContactMessage; recipient: { contactId: string; name: string | null; email: string | null; phone: string | null }; purpose: MessagePurpose; consent: MessageConsent | null }
   | { kind: "http_send"; request: HttpSendRequest }          // never the secret, only the credential name
   | { kind: "request"; title: string; items: ShellApprovalItem[] }
   | { kind: "plugin_install"; next: Bundle }

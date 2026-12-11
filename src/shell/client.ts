@@ -4,6 +4,14 @@
 import type { ApprovalItem, ApprovalState, ContactMessage, HttpSendRequest } from "../../contract/v0/types.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
+// A transactional class's title and description are the plugin's text.
+export type MessagePurpose = { readonly kind: "marketing" } | { readonly kind: "transactional"; readonly class: string; readonly title: string; readonly description: string };
+// recordedBy: the workspace user who recorded it, with their name (PR #175).
+export type ConsentRecorder = { readonly userId: string; readonly name: string | null } | null;
+export type MessageConsent =
+  | { readonly valid: true; readonly basis: "express"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly confirmedAt: string | null; readonly recordedBy?: ConsentRecorder }
+  | { readonly valid: true; readonly basis: "implied"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly expiresAt: string; readonly recordedBy?: ConsentRecorder };
+
 export type PluginSummary = {
   readonly name: string;
   readonly displayName: string;
@@ -30,6 +38,11 @@ export type ApprovalPayload =
       readonly kind: "contact_message";
       readonly message: ContactMessage;
       readonly recipient: { readonly contactId: string; readonly name: string | null; readonly email: string | null; readonly phone: string | null };
+      // Contract 0.3 (issues #157, #161): what the message is for, and the
+      // consent a marketing message relies on (null for a transactional one),
+      // both as the kernel found them when the ticket was created.
+      readonly purpose: MessagePurpose;
+      readonly consent: MessageConsent | null;
     }
   // http.write: the exact request the gateway will send. The secret is never
   // included; `credential` only names it.

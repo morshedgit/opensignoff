@@ -12,12 +12,20 @@
 // visit whatever happened to the aftercare text. Each text is its own
 // notify.contact ticket and is sent only if the Owner approves it.
 //
+// Consent (contract 0.3): a visit is a purchase, so checkIn records implied
+// consent to text messages (crm.consent.write); the kernel sets how long it
+// lasts from the Owner's settings. The aftercare text is a transactional
+// message class the Owner approves at install, so it needs no marketing
+// consent; the refill reminder is marketing and relies on that implied
+// consent. The kernel checks both when each ticket is made and again before
+// sending.
+//
 // Run log: every action writes a readable line on the contact's timeline
 // (crm.timeline.write); the kernel writes the workflow's steps to the plugin
 // log.
 import type { Plugin, PluginContext } from "@opensignoff/contract/v0";
 
-type Scopes = "crm.contacts.write" | "crm.timeline.write" | "events.emit" | "workflows.run" | "notify.contact";
+type Scopes = "crm.contacts.write" | "crm.timeline.write" | "events.emit" | "workflows.run" | "notify.contact" | "crm.consent.write";
 type Ctx = PluginContext<Scopes>;
 
 type CheckIn = { name: string; phone: string; email?: string; service: string; shade: string };
@@ -32,7 +40,8 @@ const MESSAGES = {
 // kernel adds its own "Sent via ..." entry only if the text is approved and
 // actually sent.
 async function prepare(ctx: Ctx, contactId: string, which: keyof typeof MESSAGES, label: string) {
-  const ticket = await ctx.env.NOTIFY.contact({ contactId, channel: "sms", body: MESSAGES[which] });
+  // Only aftercare is a declared transactional class; the reminder is marketing.
+  const ticket = await ctx.env.NOTIFY.contact({ contactId, channel: "sms", body: MESSAGES[which], ...(which === "aftercare" ? { messageClass: "aftercare" } : {}) });
   await ctx.env.CRM.appendHistory(contactId, {
     kind: `salon.${which}_prepared`,
     summary: `${label} prepared; it waits for approval ${ticket.approvalId} before it is sent`,
@@ -58,6 +67,7 @@ export default {
         )
         .one();
       await ctx.env.CRM.appendHistory(contact.id, { kind: "salon.visit", summary: `Walk-in: ${input.service}, shade ${input.shade}`, data: { visitId: visit.id }, at: visitedAt });
+      await ctx.env.CRM.recordImpliedConsent({ contactId: contact.id, channel: "sms", reason: "purchase", at: visitedAt });
       await ctx.env.EVENTS.emit("salon-walkin.checked_in", { contactId: contact.id, visitId: visit.id });
       const { instanceId } = await ctx.env.WORKFLOWS.start("aftercare", { contactId: contact.id }, { key: `visit-${visit.id}` });
       return { visitId: visit.id, contactId: contact.id, workflow: instanceId };

@@ -1,6 +1,6 @@
 {
   "$schema": "../../contract/v0/ui.schema.json",
-  "contractVersion": "0.1",
+  "contractVersion": "0.3",
   "pages": [
     {
       "id": "front-desk",

@@ -372,9 +372,51 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #157 (consent.ts): consent per purpose and channel. One row per
+    // consent given (express or implied) or withdrawn; `consents` keeps the
+    // exact text a public form showed, under the same id. `state` is
+    // "pending" for a form sign-up waiting for its confirmation (double
+    // opt-in). Implied rows carry the plugin that wrote them (`source`), the
+    // reason and the expiry the kernel set. The Owner's expiry periods are in
+    // `consent_settings` (defaults in consent.ts when there is no row).
+    // Every form consent recorded before this had no confirmation step; it is
+    // carried over as active express email consent, the channel those forms
+    // asked about.
+    name: "0013_contact_consents",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS contact_consents (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL REFERENCES contacts (id),
+        purpose TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+        basis TEXT NOT NULL CHECK (basis IN ('express', 'implied', 'withdrawn')),
+        state TEXT NOT NULL CHECK (state IN ('active', 'pending')),
+        reason TEXT,
+        source TEXT NOT NULL,
+        recorded_by TEXT,
+        given_at TEXT NOT NULL,
+        expires_at TEXT,
+        confirmed_at TEXT,
+        confirm_sent_at TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS contact_consents_key ON contact_consents (contact_id, purpose, channel)`,
+      `INSERT OR IGNORE INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, created_at)
+        SELECT k.id, k.contact_id, k.purpose, 'email', 'express', 'active', 'public form', k.plugin, k.given_at, k.given_at
+        FROM consents k JOIN contacts c ON c.id = k.contact_id WHERE c.email IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS consent_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        implied_purchase_days INTEGER NOT NULL,
+        implied_enquiry_days INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
     // Issue #166: the uninstalled plugins whose database is kept, a read
     // copy of each supervisor's own record, for the shell's Plugins screen.
-    name: "0013_uninstall_kept_data",
+    name: "0014_uninstall_kept_data",
     statements: [
       `CREATE TABLE IF NOT EXISTS kept_plugin_data (
         name TEXT PRIMARY KEY,

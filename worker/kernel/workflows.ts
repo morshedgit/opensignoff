@@ -18,7 +18,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type Workflo
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
-import { approvalQueue, CORE_REQUESTER, isKernelScope, MARKETER_SCOPES, ranOwnSend, toStatus, type TicketParams } from "./approvals.ts";
+import { approvalQueue, CORE_REQUESTER, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, pluginText, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { getUser, listUsers, type Role } from "./identity.ts";
@@ -60,7 +60,7 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
       const to = a.approver
         ? [a.approver.userId]
         : (await listUsers(this.env, { roles }))
-            .filter((u) => u.active && !ranOwnSend(u, a))
+            .filter((u) => u.active && !ranOwnSend(u, a) && !recordedOwnConsent(u, a))
             .map((u) => u.id);
       // Kernel-written text only: the plugin name (validated) and the scope.
       // The plugin's own title is shown in the inbox, labelled as the

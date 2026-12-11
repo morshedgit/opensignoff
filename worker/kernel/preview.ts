@@ -179,6 +179,10 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         sql.exec("INSERT OR REPLACE INTO _os_pv_deals VALUES (?, ?, ?, ?, ?, ?, ?)", id, input.contactId, String(input.title), String(input.stage), input.amount ?? null, input.currency ?? null, now);
         return deal(sql.exec<DealRow>("SELECT * FROM _os_pv_deals WHERE id = ?", id).one());
       }
+      // Contract 0.3: recorded with a made-up id; the expiry is not computed
+      // because a preview reads no real settings.
+      case "CRM.recordImpliedConsent":
+        return { consentId: `preview-${crypto.randomUUID()}`, expiresAt: now };
       case "EVENTS.emit":
         return { eventId: `preview-${crypto.randomUUID()}` };
       case "WORKFLOWS.start":
@@ -261,6 +265,9 @@ export class PreviewCrmStub extends PreviewStub {
   }
   upsertDeal(input: DealInput) {
     return this.op("CRM", "upsertDeal", [input]);
+  }
+  recordImpliedConsent(input: unknown) {
+    return this.op("CRM", "recordImpliedConsent", [input]);
   }
 }
 

@@ -77,9 +77,13 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     assert.equal(findAll(await staffShell.render(parseHash("#/approvals")), (e) => e.attrs.id === `approval-${id}`).length, 0);
 
     const card = byId(await ownerShell.render(parseHash("#/approvals")), `approval-${id}`);
-    assert.match(textContent(card), /Install plugin salon-walkin version 1\.1\.0/);
+    assert.match(textContent(card), /Install plugin salon-walkin version 1\.2\.0/);
     assert.match(textContent(card), /Prepare emails or text messages to your contacts\. Nothing is sent until an Owner or a Marketer approves it/);
     assert.match(textContent(card), /use cuticle oil daily/, "the files are shown in full");
+    // Issues #157, #161: the consent screen shows the implied-consent scope and
+    // the transactional class the Owner approves.
+    assert.match(textContent(card), /Record that a contact did business with you/);
+    assert.match(textContent(card), /Aftercare instructions/);
     await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
     const decided = (await t.approvals()).find((a) => a.approvalId === id);
     assert.equal(decided.state, "approved");
@@ -115,7 +119,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     const { contact, history: timeline } = await t.contact(found.body.contacts[0].id);
     assert.equal(contact.phone, "5550101001");
     assert.equal(contact.email, "a@example.test");
-    assert.deepEqual(timeline.map((h) => [h.source, h.kind, h.summary.text]), [["salon-walkin", "salon.visit", "Walk-in: gel, shade Coral <b>crush</b>"]]);
+    assert.deepEqual(timeline.filter((h) => h.kind !== "consent.implied").map((h) => [h.source, h.kind, h.summary.text]), [["salon-walkin", "salon.visit", "Walk-in: gel, shade Coral <b>crush</b>"]]);
 
     // One workflow run for the visit, keyed by it.
     const workflow = t.runId("aftercare", `visit-${stored[0].id}`);
@@ -144,8 +148,10 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
       assert.equal(a.state, "pending");
       assert.deepEqual(a.payload, {
         kind: "contact_message",
-        message: { contactId: v.contactId, channel: "sms", body: AFTERCARE },
+        message: { contactId: v.contactId, channel: "sms", body: AFTERCARE, messageClass: "aftercare" },
         recipient: { contactId: v.contactId, name: v.name, email: v.name.endsWith("A") ? "a@example.test" : null, phone: v.phone },
+        purpose: { kind: "transactional", class: "aftercare", title: "Aftercare instructions", description: "How to look after the nails just done, sent the day after a visit. No offers." },
+        consent: null,
       });
     }
     // The refill reminder is 17 more days (8.5 seconds here) away.
@@ -164,11 +170,13 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     assert.equal(textContent(byTag(card, "h2")[0]), "Text message to a contact, requested by plugin salon-walkin");
     assert.equal(textContent(byTag(card, "pre")[0]), AFTERCARE);
     assert.match(textContent(card), new RegExp(`${v.name}, ${v.phone}`));
+    assert.match(textContent(card), /PurposeTransactional, a message class you approved when you installed the plugin: Written by the plugin: the class title and descriptionAftercare instructions/);
+    assert.match(textContent(card), /ConsentNot needed for a transactional message\./);
     await byId(card, `decide-${a.approvalId}`).on.submit!({ decision: "approve", comment: "" });
 
     const sent = await t.sent();
     assert.equal(sent.length, 1);
-    assert.deepEqual(sent[0], { to: v.phone, channel: "sms", approvalId: a.approvalId, message: { contactId: v.contactId, channel: "sms", body: AFTERCARE } });
+    assert.deepEqual(sent[0], { to: v.phone, channel: "sms", approvalId: a.approvalId, message: { contactId: v.contactId, channel: "sms", body: AFTERCARE, messageClass: "aftercare" } });
     const raw = (await t.k.get(`/test/approvals/${a.approvalId}`)).body;
     assert.deepEqual(raw.result.value, { ok: true, channel: "test-sms", providerRef: raw.result.value.providerRef });
     const { history } = await t.contact(v.contactId);
@@ -200,6 +208,10 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
       assert.ok(refill, JSON.stringify(both));
       assert.equal(refill.state, "pending");
       assert.deepEqual(refill.payload.recipient, { contactId: v.contactId, name: v.name, email: v.name.endsWith("A") ? "a@example.test" : null, phone: v.phone });
+      // Marketing, on the implied SMS consent the check-in recorded (#157).
+      assert.deepEqual(refill.payload.purpose, { kind: "marketing" });
+      assert.equal(refill.payload.consent.basis, "implied");
+      assert.equal(refill.payload.consent.source, "salon-walkin");
     }
     // Counted from the visit: at this scale 24 hours is 1 second (the
     // shortest sleep) and 17 more days 8.5 seconds, so the refill ticket is
@@ -248,7 +260,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     const { history } = await t.contact(visits.rejected.contactId);
     assert.deepEqual(
       history.map((h) => h.kind).sort(),
-      ["salon.aftercare_prepared", "salon.refill_prepared", "salon.visit"],
+      ["consent.implied", "salon.aftercare_prepared", "salon.refill_prepared", "salon.visit"],
     );
     // The log is for the Owner.
     assert.equal((await t.A.get("/plugins/salon-walkin/log", t.staff)).status, 403);

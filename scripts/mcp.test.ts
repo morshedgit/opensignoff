@@ -276,7 +276,7 @@ describe("builder: contract, validate, preview, request install", () => {
     const phone = "+15550001234";
     const r = await ok(c, "preview_call_action", { previewId: p.previewId, action: "checkIn", input: { name: "Preview Person", phone, service: "gel", shade: "red" } });
     const effects = r.effects.value.map((e: { binding: string; method: string }) => `${e.binding}.${e.method}`);
-    assert.deepEqual(effects, ["CRM.upsertContact", "CRM.appendHistory", "EVENTS.emit", "WORKFLOWS.start"]);
+    assert.deepEqual(effects, ["CRM.upsertContact", "CRM.appendHistory", "CRM.recordImpliedConsent", "EVENTS.emit", "WORKFLOWS.start"]);
     const contactId = r.result.value.contactId;
     const send = await ok(c, "preview_call_action", { previewId: p.previewId, action: "sendAftercare", input: { contactId } });
     assert.match(send.result.value.approvalId, /^preview-/);
@@ -344,10 +344,15 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.ok(item, "the ticket is in the owner's inbox");
     assert.equal(item.payload.kind, "plugin_install");
     assert.deepEqual(approvalProblems(item as never), [], "the shell offers Approve");
+    // The transactional classes the Owner consents to, as plugin text (#161).
+    const classes = (await ok(c, "get_approval", { approvalId: r.approvalId })).approval.request.transactionalMessages;
+    assert.equal(classes.kind, "untrusted_data");
+    assert.equal(classes.source, "plugin");
+    assert.deepEqual(classes.value.map((x: { name: string }) => x.name), ["aftercare"]);
     assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed, null, "nothing installed yet");
     // A second request for the same plugin is a new ticket, still nothing installed.
     await approveAsPerson(owner, r.approvalId);
-    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed.version, "1.1.0");
+    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed.version, "1.2.0");
     // Real stubs: a check-in now writes the real CRM.
     const ck = await ok(c, "call_plugin_action", { plugin: "salon-walkin", action: "checkIn", input: { name: "Real Person", phone: "+15550009999", service: "gel", shade: "blue" } });
     assert.equal((await A.get(`/contacts/${ck.result.value.contactId}`, owner)).status, 200);

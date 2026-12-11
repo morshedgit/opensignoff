@@ -6,7 +6,7 @@
 // fake until their modules land: without FakeCore they refuse every call. It
 // sends nothing and stores no contact data.
 import { DurableObject } from "cloudflare:workers";
-import { testMode, type KernelEnv, type Remote } from "./env.ts";
+import type { KernelEnv } from "./env.ts";
 
 export type FakeLogEntry = { seq: number; plugin: string; binding: string; method: string; args: unknown[] };
 
@@ -46,12 +46,7 @@ export class FakeCore extends DurableObject<KernelEnv> {
   }
 }
 
-// Usable only when the test harness turns it on (SPIKE_ROUTES and FAKE_CORE
-// both "1"; neither is in wrangler.jsonc). In any other build the EVENTS,
-// WORKFLOWS and NOTIFY stubs refuse every call, and the CRM does not log here.
-export const fakeCoreOn = (env: KernelEnv) => testMode(env) && env.FAKE_CORE_ON === "1";
-
-export function fakeCore(env: KernelEnv): Remote<FakeCore> {
-  if (!fakeCoreOn(env)) throw new Error("this core module is not available yet");
-  return env.FAKE_CORE.getByName("core") as unknown as Remote<FakeCore>;
-}
+// fakeCoreOn and fakeCore live in fake-core-access.ts, which has no
+// runtime import of cloudflare:workers, so plain Node tests can load the
+// modules that use them (forms.ts through outbound.ts).
+export { fakeCore, fakeCoreOn } from "./fake-core-access.ts";
