@@ -16,8 +16,8 @@
 //   with the kernel's reason, and the Owners get one notice per plugin per
 //   UTC day.
 // - campaignRecipients: the most recipients one campaign may have.
-//   Campaigns do not exist yet (issue #160, contract 0.4): campaignRefusal
-//   is the check, and #160 calls it when a campaign is created.
+//   campaignRefusal is the check; campaigns.ts (issue #160, contract 0.4)
+//   calls it when a campaign is made, on its card and when it is approved.
 //
 // Day windows are UTC days, as for the public form caps (forms.ts, a24).
 import { errorMessage, type KernelEnv } from "./env.ts";
@@ -108,8 +108,9 @@ export async function setSendingSettings(env: Pick<KernelEnv, "DB">, input: unkn
 // Campaign recipients (for issue #160)
 // ---------------------------------------------------------------------------
 
-// Issue #160 (campaigns, contract 0.4) calls this when a campaign is created
-// and refuses the campaign, with this text, when it is not null.
+// Campaigns (issue #160, contract 0.4) call this when one is made and refuse
+// it, with this text, when it is not null; the card and the performer ask
+// again.
 export function campaignRefusal(settings: Pick<SendingSettings, "campaignRecipients">, recipients: number): string | null {
   if (!Number.isInteger(recipients) || recipients < 0) return "The number of recipients must be a whole number.";
   if (recipients <= settings.campaignRecipients) return null;

@@ -64,6 +64,8 @@ export type ApprovalPayload =
   // the daily cap and the end date. `sameAsInstalled` and `replaces` are set
   // only while the ticket waits.
   | AutomationPayload
+  // kernel.campaign (issue #160): one message to a frozen list of contacts.
+  | CampaignPayload
   // http.write: the exact request the gateway will send. The secret is never
   // included; `credential` only names it.
   | { readonly kind: "http_send"; readonly request: HttpSendRequest }
@@ -124,6 +126,53 @@ export type AutomationPayload = {
   readonly sameAsInstalled?: boolean;
   readonly replaces?: { readonly approvalId: string; readonly state: string; readonly dailyCap: number; readonly endsAt: string };
 };
+// Issue #160. `samples` are the message rendered for the first few frozen
+// recipients (from the name and address they were frozen with); the card
+// renders the template again from each sample's values and offers Approve
+// only when it matches. `recipientsDigest` is the kernel's hash of the
+// frozen list (ids, addresses, names), so the approval covers exactly it.
+export type CampaignExcluded = { readonly noAddress: number; readonly suppressed: number; readonly doNotContact: number; readonly noConsent: { readonly none: number; readonly withdrawn: number; readonly pending: number; readonly expired: number } };
+export type CampaignPayload = {
+  readonly kind: "campaign";
+  readonly campaignId: string;
+  readonly name: string;
+  readonly channel: "email" | "sms";
+  readonly purpose: { readonly kind: "marketing" };
+  readonly template: { readonly subject?: string; readonly body: string };
+  readonly segment: { readonly id: string; readonly name: string; readonly rule: SegmentRule; readonly description: readonly string[] };
+  readonly audience: { readonly recipients: number; readonly frozen: number; readonly removed: number; readonly matched: number; readonly excluded: CampaignExcluded; readonly templateRefused: number; readonly evaluatedAt: string };
+  readonly recipientsDigest: string;
+  readonly samples: readonly { readonly contactId: string; readonly name: string | null; readonly address: string; readonly message: { readonly subject?: string; readonly body: string } | null; readonly vars: readonly TemplateVar[] }[];
+  readonly business: { readonly name: string; readonly address: string } | null;
+  readonly footer?: { readonly business: { readonly name: string; readonly address: string } | null; readonly text: string; readonly fallbackSubject: string | null };
+  readonly openTracking: { readonly on: boolean; readonly active: boolean };
+  readonly limits: { readonly campaignRecipients: number; readonly refusal: string | null; readonly dailyMessages: number; readonly days: number };
+  readonly channelConnected: boolean;
+};
+// GET /api/campaigns and /api/campaigns/:id. Name and message were written
+// by a workspace user: shown as text.
+export type CampaignState = "pending" | "sending" | "done" | "stopped" | "rejected" | "expired" | "withdrawn" | "failed";
+export type CampaignRecipientStatus = "queued" | "sending" | "sent" | "skipped" | "failed" | "unknown" | "cancelled";
+export type CampaignInfo = {
+  readonly campaignId: string;
+  readonly approvalId: string | null;
+  readonly name: Wrapped;
+  readonly channel: "email" | "sms";
+  readonly message: { readonly subject?: Wrapped; readonly body: Wrapped };
+  readonly openTracking: { readonly on: boolean; readonly active: boolean };
+  readonly state: CampaignState;
+  readonly reason: string | null;
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly approvedBy: string | null;
+  readonly approvedAt: string | null;
+  readonly stoppedBy: string | null;
+  readonly finishedAt: string | null;
+  readonly waitingUntil: string | null;
+  readonly counts: Readonly<Record<CampaignRecipientStatus, number>> & { readonly total: number };
+};
+export type CampaignRecipientInfo = { readonly contactId: string; readonly name: Wrapped | null; readonly address: string; readonly status: CampaignRecipientStatus; readonly reason: string | null; readonly at: string | null };
+
 // GET /api/plugins/:name/automations.
 export type AutomationInfo = {
   readonly name: string;
@@ -426,6 +475,13 @@ export interface KernelClient {
   listAutomations(plugin: string): Promise<readonly AutomationInfo[]>;
   requestAutomation(plugin: string, automation: string, input: { dailyCap: number; endsAt: string }): Promise<{ approvalId: string }>;
   changeAutomation(approvalId: string, change: "pause" | "resume" | "stop"): Promise<{ state: string }>;
+  // Campaigns (issue #160): an Owner or a Marketer makes one (a ticket),
+  // follows its progress and stops it.
+  listCampaigns(): Promise<readonly CampaignInfo[]>;
+  createCampaign(input: { name: string; segmentId: string; channel: "email" | "sms"; subject?: string; body: string; openTracking?: boolean }): Promise<{ campaignId: string; recipients: number; ticket: { approvalId: string } }>;
+  getCampaign(campaignId: string): Promise<CampaignInfo>;
+  campaignRecipients(campaignId: string, after?: string): Promise<{ recipients: readonly CampaignRecipientInfo[]; next: string | null }>;
+  stopCampaign(campaignId: string): Promise<CampaignInfo>;
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
@@ -616,6 +672,21 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async changeAutomation(approvalId, change) {
       return call<{ state: string }>("POST", `/automations/${encodeURIComponent(approvalId)}/${change}`, {});
+    },
+    async listCampaigns() {
+      return (await call<{ campaigns: CampaignInfo[] }>("GET", "/campaigns")).campaigns;
+    },
+    async createCampaign(input) {
+      return call<{ campaignId: string; recipients: number; ticket: { approvalId: string } }>("POST", "/campaigns", input);
+    },
+    async getCampaign(campaignId) {
+      return (await call<{ campaign: CampaignInfo }>("GET", `/campaigns/${encodeURIComponent(campaignId)}`)).campaign;
+    },
+    async campaignRecipients(campaignId, after) {
+      return call<{ recipients: CampaignRecipientInfo[]; next: string | null }>("GET", `/campaigns/${encodeURIComponent(campaignId)}/recipients?limit=100${after ? `&after=${encodeURIComponent(after)}` : ""}`);
+    },
+    async stopCampaign(campaignId) {
+      return (await call<{ campaign: CampaignInfo }>("POST", `/campaigns/${encodeURIComponent(campaignId)}/stop`, {})).campaign;
     },
     async setSendingLimits(input) {
       return call<SendingLimits>("POST", "/settings/sending", input);

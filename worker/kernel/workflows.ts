@@ -18,7 +18,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type Workflo
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
-import { approvalQueue, AUTOMATION_SCOPE, CORE_REQUESTER, endExpiredDeferred, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
+import { approvalQueue, AUTOMATION_SCOPE, CAMPAIGN_SCOPE, CORE_REQUESTER, endExpiredDeferred, isKernelScope, MARKETER_SCOPES, ranOwnSend, recordedOwnConsent, toStatus, type TicketParams } from "./approvals.ts";
 import { CONTACT_DELETED_EVENT, recordConfirmations } from "./deletion.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, pluginText, noticeWithheld, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
@@ -28,6 +28,7 @@ import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, testSleepMs } from "./time.ts";
 import type { RunTrigger } from "./automations.ts";
+import { endCampaignTicket } from "./campaigns.ts";
 
 export { isWaitTimeout };
 
@@ -74,13 +75,21 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
         // characters shown. Plain text; nothing the user typed as a name.
         // A workspace user asked to turn an automation on (issue #167); its
         // name is a manifest identifier the validator checked.
+        // A campaign (issue #160): its size only; the name is the person's.
         title:
-          a.plugin === CORE_REQUESTER
+          a.scope === CAMPAIGN_SCOPE
+            ? `Sign-off requested: a campaign to ${Number((a.request as { audience?: { recipients?: unknown } }).audience?.recipients ?? 0).toLocaleString("en-US")} contacts`
+            : a.plugin === CORE_REQUESTER
             ? await adHocTitle(this.env, a.requestedBy?.userId)
             : a.scope === AUTOMATION_SCOPE
               ? `Sign-off requested: turn on automation ${(a.request as { automation?: string }).automation} of plugin ${a.plugin}`
               : `Sign-off requested by plugin ${a.plugin}`,
-        body: a.scope === AUTOMATION_SCOPE ? "Its messages would then be sent without a sign-off each. Open the approval inbox to see every text, the trigger, the daily cap and the end date." : `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
+        body:
+          a.scope === AUTOMATION_SCOPE
+            ? "Its messages would then be sent without a sign-off each. Open the approval inbox to see every text, the trigger, the daily cap and the end date."
+            : a.scope === CAMPAIGN_SCOPE
+              ? "One approval sends one message to every contact on its list. Open the approval inbox to see the message, the segment, the recipients and what was left out."
+              : `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
         link: "#/approvals",
       });
     });
@@ -102,6 +111,13 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
 
     // The queue's state decides what happens next, never the event payload.
     const state = await step.do("read outcome", async () => (await queue.get(approvalId))?.state ?? "missing");
+
+    // Issue #160: a campaign whose ticket ended without approval ends too,
+    // and its frozen list goes.
+    await step.do("end campaign", ONCE, async () => {
+      const a = await queue.get(approvalId);
+      return a ? endCampaignTicket(this.env, a) : false;
+    });
 
     await step.do("tell plugin", ONCE, async () => {
       const a = await queue.get(approvalId);

@@ -58,6 +58,7 @@ import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 import { changeAutomationState, listAutomations, requestAutomation } from "./automations.ts";
+import { CampaignInputError, campaignRecipients, createCampaign, getCampaign, listCampaigns, RECIPIENTS_PAGE, stopCampaign } from "./campaigns.ts";
 import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
@@ -646,6 +647,45 @@ route("POST", "/automations/:id/:change", OWNER_MARKETER, async (c) => {
   const r = await changeAutomationState(c.env, c.req.param("id")!, change, { userId: c.get("user").id });
   if (r.ok) return c.json({ state: r.state });
   return r.status === 404 ? apiError(404, "automation.unknown", r.error) : apiError(409, "automation.state", r.error);
+});
+
+// ---------------------------------------------------------------------------
+// Campaigns (issue #160, docs/kernel.md section 26): one message to a saved
+// segment with one sign-off. An Owner or a Marketer makes one (a
+// kernel.campaign ticket that an Owner, or another Marketer, approves),
+// follows it and stops it. Names, messages and recipients' names are text
+// people wrote, so they go out wrapped.
+// ---------------------------------------------------------------------------
+
+route("GET", "/campaigns", OWNER_MARKETER, async (c) => c.json({ campaigns: await listCampaigns(c.env) }));
+
+route("POST", "/campaigns", OWNER_MARKETER, async (c) => {
+  try {
+    return c.json(await createCampaign(c.env, c.get("body"), { userId: c.get("user").id, via: "shell" }), 202);
+  } catch (err) {
+    if (err instanceof CampaignInputError) return apiError(err.status, err.code, err.message);
+    throw err;
+  }
+});
+
+route("GET", "/campaigns/:id", OWNER_MARKETER, async (c) => {
+  const campaign = await getCampaign(c.env, c.req.param("id")!);
+  return campaign ? c.json({ campaign }) : apiError(404, "campaign.unknown", "No such campaign.");
+});
+
+route("GET", "/campaigns/:id/recipients", OWNER_MARKETER, async (c) => {
+  const limitText = c.req.query("limit");
+  const limit = limitText === undefined ? 50 : Number(limitText);
+  if (!Number.isInteger(limit) || limit < 1 || limit > RECIPIENTS_PAGE) return apiError(400, "input.invalid", `limit must be a whole number from 1 to ${RECIPIENTS_PAGE}.`);
+  const after = c.req.query("after");
+  const page = await campaignRecipients(c.env, c.req.param("id")!, { limit, ...(after ? { after } : {}) });
+  return page ? c.json(page) : apiError(404, "campaign.unknown", "No such campaign.");
+});
+
+route("POST", "/campaigns/:id/stop", OWNER_MARKETER, async (c) => {
+  const r = await stopCampaign(c.env, c.req.param("id")!, { userId: c.get("user").id });
+  if (r.ok) return c.json({ campaign: await getCampaign(c.env, c.req.param("id")!) });
+  return r.status === 404 ? apiError(404, "campaign.unknown", r.error) : apiError(409, "campaign.state", r.error);
 });
 
 route("GET", "/settings/business", ANY_ROLE, async (c) => c.json({ identity: await getBusinessIdentity(c.env) }));

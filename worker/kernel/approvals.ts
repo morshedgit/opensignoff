@@ -25,6 +25,7 @@ import { database } from "./schema.ts";
 import { deferredText, SendDeferred } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
 import { automationPayload, endChangedAutomations, performAutomation } from "./automations.ts";
+import { campaignPayload, performCampaign, type CampaignRequest } from "./campaigns.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
 // Who or what created a ticket: a gated scope ("notify.contact",
@@ -485,10 +486,11 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean
 // is a message to a contact. http.write stays Owner only: a call to a
 // partner is the one path that can spend money, and the contract cannot
 // tell a spend from a send. pages.publish stays Owner only (a21). Turning
-// on an automation (contract 0.4, issue #167) is a Marketer's too. Campaign
-// tickets (#160) join this list when they exist.
+// on an automation (contract 0.4, issue #167) is a Marketer's too, and so is
+// a campaign, one message to a segment (issue #160).
 export const AUTOMATION_SCOPE = "kernel.automation";
-export const MARKETER_SCOPES: readonly string[] = ["notify.contact", AUTOMATION_SCOPE];
+export const CAMPAIGN_SCOPE = "kernel.campaign";
+export const MARKETER_SCOPES: readonly string[] = ["notify.contact", AUTOMATION_SCOPE, CAMPAIGN_SCOPE];
 
 // Whether this user ran the action that queued this send and is not an
 // Owner (issue #165): they may not approve it. An Owner may, so a
@@ -500,8 +502,12 @@ export const ranOwnSend = (user: Pick<User, "id" | "role">, a: Approval): boolea
 // Marketer cannot both say a contact agreed and send them marketing. An Owner
 // may. They may still reject it. Kept out of mayDecide, which also decides
 // who may read the ticket.
+// A campaign (issue #160) relies on many consents: a Marketer who recorded
+// any of them may not approve it.
 export const recordedOwnConsent = (user: Pick<User, "id" | "role">, a: Approval): boolean => {
-  if (user.role === "owner" || a.scope !== "notify.contact") return false;
+  if (user.role === "owner") return false;
+  if (a.scope === CAMPAIGN_SCOPE) return ((a.request as Partial<CampaignRequest> | null)?.consentRecorders ?? []).includes(user.id);
+  if (a.scope !== "notify.contact") return false;
   const consent = (a.request as { consent?: { recordedBy?: { userId?: unknown } | null } | null } | null)?.consent;
   return consent?.recordedBy?.userId === user.id;
 };
@@ -622,6 +628,8 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     }
     case AUTOMATION_SCOPE:
       return automationPayload(env, a);
+    case CAMPAIGN_SCOPE:
+      return campaignPayload(env, a);
     case "http.write":
       return { kind: "http_send", request: req };
     case "approvals.request":
@@ -742,6 +750,8 @@ const PERFORMERS: Record<string, Performer> = {
   },
   // Issue #167: turns the automation on with the stored cap and end date.
   [AUTOMATION_SCOPE]: async (env, a) => performAutomation(env, a),
+  // Issue #160: starts the campaign; the cron sends to its frozen list.
+  [CAMPAIGN_SCOPE]: async (env, a) => performCampaign(env, a),
   // Sends through an outbound channel to the recipient stored in the ticket.
   // No real provider is connected yet (notify.ts).
   "notify.contact": async (env, a) => {

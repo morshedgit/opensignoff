@@ -253,7 +253,9 @@ const chunks = <T>(xs: readonly T[], n: number): T[][] => Array.from({ length: M
 // it now, else why not. Same functions as the send path (suppression.ts
 // suppressionAddresses and addressFingerprint, do-not-contact.ts listForms,
 // consent.ts decide), batched: a few statements per CHUNK contacts.
-export async function sendability(env: KernelEnv, ids: readonly string[], channel: Channel, now = Date.now()): Promise<Map<string, Exclusion | null>> {
+// `recorders` (issue #160), when given, gets for each sendable id the
+// workspace user who recorded the consent it relies on (null for none).
+export async function sendability(env: KernelEnv, ids: readonly string[], channel: Channel, now = Date.now(), recorders?: Map<string, string | null>): Promise<Map<string, Exclusion | null>> {
   const out = new Map<string, Exclusion | null>();
   if (ids.length === 0) return out;
   const db = await database(env);
@@ -304,6 +306,7 @@ export async function sendability(env: KernelEnv, ids: readonly string[], channe
       else {
         const d = decide(byContact.get(id) ?? [], now);
         out.set(id, d.valid ? null : d.status === "do_not_contact" ? "doNotContact" : d.status);
+        if (d.valid && recorders) recorders.set(id, d.recordedBy?.userId ?? null);
       }
     }
   }
@@ -396,15 +399,20 @@ export async function memberIds(env: KernelEnv, input: unknown, o: { after?: str
 // the count, the exclusions and a sample, and at send time check each
 // frozen recipient again (the list can only shrink; nobody the approver did
 // not see is added).
-export type ResolvedAudience = { rule: SegmentRule; description: string[]; channel: SegmentChannel; contactIds: string[]; matched: number; excluded: Excluded; evaluatedAt: string; digest: string };
+// `consentRecorders` (issue #160): the workspace users who recorded the
+// consent some recipient relies on, so a Marketer among them does not
+// approve the send (approvals.ts recordedOwnConsent).
+export type ResolvedAudience = { rule: SegmentRule; description: string[]; channel: SegmentChannel; contactIds: string[]; matched: number; excluded: Excluded; evaluatedAt: string; digest: string; consentRecorders: string[] };
 export async function resolveAudience(env: KernelEnv, input: unknown, channel: SegmentChannel, now = Date.now()): Promise<ResolvedAudience> {
   const fields = await installedFields(env);
   const rule = await checkRule(env, input, fields);
   audienceChannel(rule, channel);
   const ids = await candidates(env, rule, fields, now);
-  const { sendable, excluded } = tally(ids, await sendability(env, ids, channel, now));
+  const recorders = new Map<string, string | null>();
+  const { sendable, excluded } = tally(ids, await sendability(env, ids, channel, now, recorders));
   const digest = await sha256(JSON.stringify({ rule, channel, contactIds: sendable }));
-  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest };
+  const consentRecorders = [...new Set(sendable.map((id) => recorders.get(id)).filter((u): u is string => typeof u === "string"))].sort();
+  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest, consentRecorders };
 }
 
 // ---------------------------------------------------------------------------
