@@ -265,3 +265,34 @@ export default {
     assert.equal((await cutNotes(importer)).length, 0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #12 (contract 0.3): an emitted event's readScopes are required of
+// its subscribers at install, whatever their own contract version.
+// ---------------------------------------------------------------------------
+
+describe("a subscriber without an event's declared read scopes is refused at install", () => {
+  const em = uniqueName("emr");
+  const type = `${em}.visit`;
+  const subscriber = (name: string, scopes: string[]) => bundle({ name, scopes: ["events.subscribe", ...scopes], events: { subscribes: [type] } });
+
+  before(async () => {
+    await install(
+      bundle({ name: em, contractVersion: "0.3", scopes: ["events.emit"], events: { emits: [{ type, description: "A visit, with the contact's name.", readScopes: ["crm.contacts.read"] }] } }),
+    );
+  });
+
+  test("a 0.1 subscriber without crm.contacts.read gets 422 manifest.event-scope-missing", async () => {
+    const res = await k.post("/test/plugins/install", { bundle: subscriber(uniqueName("nosc"), []) });
+    assert.equal(res.status, 422, JSON.stringify(res.body));
+    assert.deepEqual(
+      res.body.errors.map((e: { code: string; path: string }) => [e.code, e.path]),
+      [["manifest.event-scope-missing", "/events/subscribes/0"]],
+    );
+  });
+
+  test("with the scope it goes to the approval inbox", async () => {
+    const res = await k.post("/test/plugins/install", { bundle: subscriber(uniqueName("sc"), ["crm.contacts.read"]) });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+  });
+});

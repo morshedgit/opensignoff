@@ -28,7 +28,7 @@
 // (supervisor.ts #calls), so a plugin cannot keep a stub from a call outside
 // any chain and use it later to escape the chain (issue #23).
 import type { PluginEvent } from "../../contract/v0/types.ts";
-import { CORE_EVENTS, effectiveScopes } from "../../contract/v0/validate.ts";
+import { effectiveScopes, eventReadScopes } from "../../contract/v0/validate.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
 import { notifyTeam } from "./team.ts";
 import { installedPlugins } from "./registry.ts";
@@ -256,17 +256,22 @@ export async function loadEvent(env: KernelEnv, eventId: string): Promise<Stored
 export const causeForHandler = (ev: Pick<StoredEvent, "rootId" | "depth" | "chain">, plugin: string): Cause => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin] });
 
 // Installed plugins that subscribe to `type` and still hold what it needs:
-// events.subscribe, and for a core event its read scope. Plugins in `chain`
-// (whose handlers already ran on this chain) are left out: no echo.
+// events.subscribe, and its read scopes (a core event's, or those its
+// emitting plugin declares in readScopes, issue #12). This is the guarantee;
+// the refusal at install (install.ts) only explains it early, and a plugin
+// installed before its emitter declared the scopes is held to it here.
+// Plugins in `chain` (whose handlers already ran on this chain) are left out:
+// no echo.
 export async function subscribersOf(env: KernelEnv, type: string, chain: readonly string[] = []): Promise<string[]> {
-  const core = CORE_EVENTS.find((e) => e.type === type);
-  return (await installedPlugins(env))
+  const installed = await installedPlugins(env);
+  const needs = eventReadScopes(type, installed.map((p) => p.manifest));
+  return installed
     .filter((p) => {
       if (chain.includes(p.name)) return false;
       const scopes = effectiveScopes(p.manifest.scopes);
       if (!scopes.includes("events.subscribe")) return false;
       if (!(p.manifest.events?.subscribes ?? []).includes(type)) return false;
-      return !core || scopes.includes(core.requires);
+      return needs.every((s) => scopes.includes(s));
     })
     .map((p) => p.name);
 }
