@@ -213,8 +213,8 @@ describe("tag = salon AND last visit over 30 days ago AND email consent", () => 
     } finally {
       await m.client.close();
     }
-    assert.equal((await A.call("DELETE", `/segments/${seg.id}`, { session: staff })).status, 403);
-    assert.equal((await A.call("DELETE", `/segments/${seg.id}`, { session: marketer })).status, 200);
+    assert.equal((await A.post(`/segments/${seg.id}/delete`, {}, staff)).status, 403);
+    assert.equal((await A.post(`/segments/${seg.id}/delete`, {}, marketer)).status, 200);
     assert.equal((await count({ segmentId: seg.id })).status, 404);
   });
 

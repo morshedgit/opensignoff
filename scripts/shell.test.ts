@@ -1358,6 +1358,56 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     }
   });
 
+  // Issue #158.
+  test("the segments screen builds a rule clause by clause, counts it, saves it and counts it again; Staff only reads", async () => {
+    const { kernel, shell } = await pageSetup();
+    let view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(byId(view, "segments-empty")), /No segments yet/);
+    const add = async (v: Record<string, string | boolean>) => {
+      await byId(view, "form-segment-clause").on.submit!({ type: "tag", op: "is", when: "ever", channel: "email", ...v });
+      view = await shell.render(parseHash("#/segments"));
+    };
+    await add({ type: "tag", tag: "salon" });
+    await add({ type: "field", field: "salon-walkin.tier", op: "is", value: "platinum" });
+    assert.match(textContent(view), /"platinum" is not one of them/, "the same check as the kernel");
+    await add({ type: "field", field: "salon-walkin.tier", op: "in", value: "gold, silver" });
+    await add({ type: "event", source: "salon-walkin", kind: "salon.visit", when: "lastOlderThanDays", days: "30" });
+    await add({ type: "consent", channel: "email" });
+    assert.deepEqual(byTag(byId(view, "segment-draft"), "li").map((li) => textContent(li).replace(/Remove$/, "").trim()), [
+      'has the tag "salon"',
+      'Membership (Salon walk-ins) is one of "gold", "silver"',
+      'has a "salon.visit" entry from salon-walkin, the latest over 30 days ago',
+      "can be sent marketing email (consent, not unsubscribed, not suppressed, not on the do-not-contact list)",
+    ]);
+    await byId(view, "count-draft").on.click!();
+    view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(byId(view, "segment-draft-count")), /2 contacts in this segment now\..*2 of 3 matching contacts can get marketing email now; left out: 1 without consent\..*Ada Example/s);
+    await byId(view, "form-segment-save").on.submit!({ name: "" });
+    view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(view), /Give the segment a name\./);
+    await byId(view, "form-segment-save").on.submit!({ name: "Lapsed members" });
+    assert.equal(kernel.segments.length, 1);
+    assert.equal(kernel.segments[0].rule.all.length, 4);
+    view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(view), /Saved Lapsed members\./);
+    await byId(view, "count-segment-seg-1").on.click!();
+    view = await shell.render(parseHash("#/segments"));
+    assert.match(textContent(byId(view, "segment-count-seg-1")), /2 contacts in this segment now/);
+
+    const s = await pageSetup(examplePagePayload(), "staff");
+    s.kernel.segments.push({ id: "seg-9", name: "Everyone tagged", rule: { all: [{ type: "tag", tag: "salon" }] }, plugin: "salon-walkin" });
+    const sv = await s.shell.render(parseHash("#/segments"));
+    assert.match(textContent(byId(sv, "segment-seg-9")), /Everyone tagged made by the plugin salon-walkin.*has the tag "salon"/s);
+    assert.equal(findAll(sv, (e) => e.attrs.id === "segment-builder" || e.attrs.id === "delete-segment-seg-9").length, 0);
+    assert.match(textContent(sv), /Only an Owner or a Marketer can make segments\./);
+
+    await byId(view, "delete-segment-seg-1").on.click!();
+    view = await shell.render(parseHash("#/segments"));
+    await byId(view, "delete-segment-now-seg-1").on.click!();
+    assert.equal(kernel.segments.length, 0);
+    assert.deepEqual(parseHash("#/segments"), { kind: "segments" });
+  });
+
   test("an approved message waiting for the daily sending limit says when it goes, and offers no decision", async () => {
     const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "N", email: null, phone: "5550100000" }, purpose: { kind: "marketing" }, consent: null };
     const client = { listApprovals: async () => [{ approvalId: "w1", state: "approved", scope: "notify.contact", plugin: { name: "p", displayName: "P", version: "1.0.0" }, createdAt: "2026-12-11T10:00:00Z", decidedAt: "2026-12-11T10:01:00Z", payload, deferredUntil: "2026-12-12T00:00:00.000Z" }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;

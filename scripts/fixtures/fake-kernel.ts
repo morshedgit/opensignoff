@@ -28,6 +28,7 @@ import { payloadDigest } from "../../src/shell/digest.ts";
 import { readTemplateMessage, renderTemplate, type MessageTemplate } from "../../src/shell/template.ts";
 import { PLUGINS_DIR, readPluginBundle } from "../plugin-bundle.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
+import { describeRule, readRule, ruleProblems, type SegmentRule } from "../../src/shell/segment-rule.ts";
 
 // The bundle reader skips the plugin's tests/ folder (docs/contract.md
 // section 13).
@@ -73,6 +74,11 @@ export type FakeKernel = {
   // Sending limits (issue #164), as GET /api/settings/sending answers them.
   sending: { campaignRecipients: number; dailyMessages: number; pendingPerPlugin: number };
   sendingChanges: { at: string; by: string; byName: string | null; setting: string; from: number; to: number; raised: boolean }[];
+  // Segments (issue #158) as GET /api/segments lists them. Rules are read
+  // with the kernel's own readRule and ruleProblems against one field,
+  // salon-walkin.tier (a choice of silver or gold). A count is 3 contacts;
+  // with a consent clause, 2 of 3 can get marketing and 1 has no consent.
+  readonly segments: { id: string; name: string; rule: SegmentRule; plugin: string | null }[];
   // Every request the fixture answered, as "GET /api/..." (for tests).
   readonly requests: string[];
 };
@@ -340,6 +346,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const draftPreviews: FakeKernel["draftPreviews"] = [];
   const listedContacts: FakeKernel["contacts"] = [];
   const contactDeletions: FakeKernel["contactDeletions"] = [];
+  const segments: FakeKernel["segments"] = [];
   const state = {
     identity: null as FakeKernel["identity"],
     sending: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
@@ -355,6 +362,49 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     const a = approvals.find((x) => x.approvalId === approvalId)!;
     if (a.payload.preview === undefined) a.payload = { ...payload, preview: `/api/pages/preview/${approvalId}` };
     return approvalId;
+  }
+
+  async function segmentRoutes(request: Request, path: string, role: string): Promise<Response> {
+    const wrap = (text: string, source = "form") => ({ kind: "untrusted_text", text, source });
+    const FIELD = { key: "salon-walkin.tier", plugin: "salon-walkin", displayName: wrap("Salon walk-ins", "plugin"), title: wrap("Membership", "plugin"), type: "choice", options: [wrap("silver", "plugin"), wrap("gold", "plugin")] };
+    const decl = (k: string) => (k === FIELD.key ? { type: "choice" as const, options: ["silver", "gold"] } : null);
+    const check = (rule: unknown): { rule: SegmentRule } | { problems: string[] } => {
+      const r = readRule(rule);
+      if (!r.rule) return { problems: r.problems };
+      const p = ruleProblems(r.rule, decl);
+      return p.length ? { problems: p } : { rule: r.rule };
+    };
+    const view = (x: FakeKernel["segments"][number]) => ({ id: x.id, name: wrap(x.name), rule: { kind: "untrusted_data", value: x.rule, source: "form" }, description: describeRule(x.rule).map((t) => wrap(t)), plugin: x.plugin, createdBy: x.plugin ? null : users[0].id, createdAt: iso(), updatedAt: iso() });
+    const editor = role === "owner" || role === "marketer";
+    const body = request.method === "POST" ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
+    if (request.method === "GET" && path === "/api/segments") return json(200, { segments: segments.map(view) as never, fields: [FIELD] as never });
+    if (request.method === "POST" && path === "/api/segments") {
+      if (!editor) return error(403, "auth.forbidden", "Owners and Marketers only.");
+      const c = check(body.rule);
+      if ("problems" in c) return error(400, "segment.invalid", c.problems.join(" "));
+      if (typeof body.name !== "string" || !body.name.trim()) return error(400, "segment.invalid", "name must be 1 to 80 characters");
+      const x = { id: `seg-${segments.length + 1}`, name: body.name.trim(), rule: c.rule, plugin: null };
+      segments.push(x);
+      return json(201, { segment: view(x) as never });
+    }
+    if (request.method === "POST" && path === "/api/segments/count") {
+      const saved = typeof body.segmentId === "string" ? segments.find((x) => x.id === body.segmentId) : undefined;
+      if (body.segmentId !== undefined && !saved) return error(404, "segment.unknown", "No such segment.");
+      const c = check(saved ? saved.rule : body.rule);
+      if ("problems" in c) return error(400, "segment.invalid", c.problems.join(" "));
+      const consent = c.rule.all.find((x) => x.type === "consent");
+      const audience = consent ? { channel: consent.channel, matched: 3, sendable: 2, excluded: { noAddress: 0, suppressed: 0, doNotContact: 0, noConsent: { none: 1, withdrawn: 0, pending: 0, expired: 0 } } } : null;
+      return json(200, { count: consent ? 2 : 3, audience, evaluatedAt: iso(), description: describeRule(c.rule).map((t) => wrap(t)), sample: [{ id: "c-1", name: wrap("Ada Example", "plugin") }] } as never);
+    }
+    const del = request.method === "POST" ? /^\/api\/segments\/([^/]+)\/delete$/.exec(path) : null;
+    if (del) {
+      if (!editor) return error(403, "auth.forbidden", "Owners and Marketers only.");
+      const i = segments.findIndex((x) => x.id === decodeURIComponent(del[1]));
+      if (i < 0) return error(404, "segment.unknown", "No such segment.");
+      segments.splice(i, 1);
+      return json(200, { ok: true });
+    }
+    return error(404, "route.unknown", "No such route.");
   }
 
   async function pagesRoutes(request: Request, path: string): Promise<Response | null> {
@@ -408,6 +458,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       state.identity = { name: body.name.trim(), address: body.address.trim(), updatedAt: iso(), updatedBy: users[0].id };
       return json(200, { identity: state.identity });
     }
+    if (path === "/api/segments" || path.startsWith("/api/segments/")) return segmentRoutes(request, path, role);
     if (request.method === "GET" && path === "/api/settings/sending") {
       return json(200, { settings: { ...state.sending, updatedAt: null, updatedBy: null }, sentToday: 12, ...(role === "owner" ? { changes: state.sendingChanges } : {}) });
     }
@@ -447,7 +498,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await identity(request, path);
       if (r) return r;
     }
-    if (/^\/api\/(pages|settings|contacts|contact-deletions)(\/|$)/.test(path)) {
+    if (/^\/api\/(pages|settings|contacts|contact-deletions|segments)(\/|$)/.test(path)) {
       if (request.method === "POST" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
       const r = await pagesRoutes(request, path);
       if (r) return r;
@@ -535,6 +586,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     draftPreviews,
     contacts: listedContacts,
     contactDeletions,
+    segments,
     get identity() {
       return state.identity;
     },

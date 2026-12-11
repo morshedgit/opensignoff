@@ -214,10 +214,10 @@ export function describeRule(rule: SegmentRule, title: (key: string) => string |
       case "consent":
         return `can be sent marketing ${c.channel === "sms" ? "text messages" : "email"} (consent, not unsubscribed, not suppressed, not on the do-not-contact list)`;
       case "event": {
-        const what = `a ${q(c.kind)} entry from ${c.source}`;
-        if (c.when === "ever") return no ? `has no ${what}` : `has ${what}`;
-        if (c.when === "withinDays") return no ? `has no ${what} in the last ${days(c.days!)}` : `has ${what} in the last ${days(c.days!)}`;
-        return no ? `does not have ${what} whose latest is over ${days(c.days!)} ago` : `has ${what}, the latest over ${days(c.days!)} ago`;
+        const what = `${q(c.kind)} entry from ${c.source}`;
+        if (c.when === "ever") return no ? `has no ${what}` : `has a ${what}`;
+        if (c.when === "withinDays") return no ? `has no ${what} in the last ${days(c.days!)}` : `has a ${what} in the last ${days(c.days!)}`;
+        return no ? `does not have a ${what} whose latest is over ${days(c.days!)} ago` : `has a ${what}, the latest over ${days(c.days!)} ago`;
       }
       case "field": {
         const f = title(c.field) ?? c.field;

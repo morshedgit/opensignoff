@@ -10,6 +10,7 @@
 //   #/tokens                    MCP tokens (Owner)
 //   #/pages                     live public pages, with Unpublish (issue #93)
 //   #/contacts                  contacts; Owner: delete on request (issue #163)
+//   #/segments                  segments; Owner and Marketer build them (issue #158)
 //   #/settings/business         business name and address (Owner sets it)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
 //   #/sign-in                   sign in
@@ -28,6 +29,7 @@ import { ContactsView } from "./contacts-view.ts";
 import { PagesViews } from "./pages-view.ts";
 import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
+import { SegmentsView } from "./segments-view.ts";
 import { SendingView } from "./sending-view.ts";
 import { h, type VNode } from "./vdom.ts";
 
@@ -39,6 +41,7 @@ export type Route =
   | { kind: "tokens" }
   | { kind: "pages" }
   | { kind: "contacts" }
+  | { kind: "segments" }
   | { kind: "business" }
   | { kind: "sending" }
   | { kind: "sign-in" }
@@ -46,7 +49,7 @@ export type Route =
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["team", "tokens", "pages", "contacts", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["team", "tokens", "pages", "contacts", "segments", "sign-in", "setup", "invite"] as const;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -94,6 +97,7 @@ export class Shell {
   #pages: PagesViews;
   #contacts: ContactsView;
   #sending: SendingView;
+  #segments: SegmentsView;
   #home: PluginsHome;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
@@ -107,6 +111,7 @@ export class Shell {
     this.#pages = new PagesViews({ client, onChange: rerender, format });
     this.#contacts = new ContactsView({ client, onChange: rerender, format });
     this.#sending = new SendingView({ client, onChange: rerender, format });
+    this.#segments = new SegmentsView({ client, onChange: rerender, format });
     this.#home = new PluginsHome({ client, onChange: rerender, format });
     this.#account = new AccountViews({
       client,
@@ -135,6 +140,7 @@ export class Shell {
     this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#contacts = new ContactsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#segments = new SegmentsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#home = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#account.reset();
   }
@@ -144,6 +150,7 @@ export class Shell {
     this.#pages.leave(route.kind);
     this.#contacts.leave(route.kind);
     this.#sending.leave(route.kind);
+    this.#segments.leave(route.kind);
     this.#home.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
@@ -190,6 +197,8 @@ export class Shell {
         return this.#pages.business(me);
       case "sending":
         return this.#sending.render(me);
+      case "segments":
+        return this.#segments.render(me);
       case "home":
         return this.#home.render(me);
       case "plugin":

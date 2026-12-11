@@ -429,7 +429,7 @@ route("POST", "/segments", SEGMENT_EDITORS, async (c) => {
   }
 });
 
-route("DELETE", "/segments/:id", SEGMENT_EDITORS, async (c) =>
+route("POST", "/segments/:id/delete", SEGMENT_EDITORS, async (c) =>
   (await deleteSegment(c.env, c.req.param("id")!, { kind: "user" })) ? c.json({ ok: true }) : apiError(404, "segment.unknown", "No such segment."),
 );
 
