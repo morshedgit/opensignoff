@@ -89,13 +89,16 @@ export async function setEmailSender(env: Pick<KernelEnv, "DB">, input: Record<s
 
 // Issue #162: the signed public unsubscribe link for this contact and
 // channel, with the one-click List-Unsubscribe and List-Unsubscribe-Post
-// headers (RFC 8058; Email Service allows both). Null when PUBLIC_ORIGIN is
+// headers (RFC 8058; both on Email Service's header allowlist, checked on
+// developers.cloudflare.com "Email headers", last updated 2026-11-11, on
+// 2026-12-11; List-Unsubscribe must be an https: URI). Null when PUBLIC_ORIGIN is
 // not an https: origin or VAULT_KEY is missing: then the footer asks the
 // reader to reply instead, and no header is sent.
 export async function unsubscribeLink(env: KernelEnv, to: { contactId: string; channel: "email" }): Promise<UnsubscribeLink | null> {
   try {
     return await unsubscribeFor(env, to);
-  } catch {
+  } catch (err) {
+    console.error(`email channel: the unsubscribe link could not be made, so this marketing email asks for a reply instead: ${err instanceof Error ? err.message : String(err)}`);
     return null;
   }
 }

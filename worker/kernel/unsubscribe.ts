@@ -54,8 +54,12 @@ export async function unsubscribeFor(env: Pick<KernelEnv, "VAULT_KEY" | "PUBLIC_
   const origin = publicOrigin(env);
   if (!origin || !env.VAULT_KEY?.trim()) return null;
   const url = `${origin}${UNSUBSCRIBE_PATH}${await signUnsubscribe(env, o.contactId, o.channel)}`;
+  // Email Service accepts List-Unsubscribe only with an https: URI, and the
+  // one-click header only next to one; a localhost http: origin gets the
+  // link without the headers.
+  const headers: Record<string, string> = url.startsWith("https:") ? { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : {};
   return o.channel === "email"
-    ? { url, headers: { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }, footer: `To stop these emails, unsubscribe here: ${url}` }
+    ? { url, headers, footer: `To stop these emails, unsubscribe here: ${url}` }
     : { url, headers: {}, footer: `To stop these messages: ${url}` };
 }
 

@@ -26,8 +26,9 @@
 // (who, when), and a later event for the same address and reason puts it
 // back.
 //
-// Provider events. POST /_os/p/<provider> on the public router. No email or
-// SMS provider is connected yet, so the one provider is `generic`: signed
+// Provider events. POST /_os/p/<provider> on the public router. The one
+// provider is `generic` (Cloudflare Email Service, #156, keeps its own
+// suppression list and sends the kernel no events): signed
 // JSON, documented in docs/kernel.md section 18, verified with a secret the
 // Owner creates (stored in the vault, AES-GCM, under the kernel's own name
 // `_kernel`, which no plugin can have). Everything in an event is untrusted:
@@ -104,14 +105,14 @@ export async function addSuppression(env: KernelEnv, o: { channel: Channel; addr
     .run();
   const changed = r.meta.changes > 0;
   const contact = await db.prepare(`SELECT id FROM contacts WHERE ${o.channel === "email" ? "email" : "phone"} = ?`).bind(address).first<{ id: string }>();
-  if (contact) {
-    if (changed) {
-      await appendHistory(env, "core", contact.id, {
-        kind: "suppression.added",
-        summary: `${o.channel === "email" ? "This email address" : "This phone number"} is on the suppression list: ${SUMMARY[o.reason]}`,
-        data: { channel: o.channel, reason: o.reason, source: o.source },
-      });
-    }
+  // Only for a new (or put back) entry: an event repeated while the entry
+  // stands does not withdraw again consent an Owner recorded since.
+  if (contact && changed) {
+    await appendHistory(env, "core", contact.id, {
+      kind: "suppression.added",
+      summary: `${o.channel === "email" ? "This email address" : "This phone number"} is on the suppression list: ${SUMMARY[o.reason]}`,
+      data: { channel: o.channel, reason: o.reason, source: o.source },
+    });
     if (o.reason === "complaint") await withdrawFor(env, contact.id, "email", "complaint");
     if (o.reason === "stop") await withdrawFor(env, contact.id, "sms", "stop");
   }
@@ -230,8 +231,9 @@ function eventOf(e: unknown): { channel: Channel; address: string; reason: Suppr
 
 // The order: provider and headers (no I/O), size with a hard cap, the
 // secret (one D1 read), the signature over the raw bytes, and only then the
-// JSON. Replaying a signed request within the window changes nothing:
-// every effect is idempotent.
+// JSON. There is no event id: a signed request replayed within the 5-minute
+// window repeats only what is not already in force (an entry the Owner
+// removed in that window comes back).
 export async function handleProviderEvents(request: Request, env: KernelEnv, provider: string, now = Date.now()): Promise<Response> {
   if (!isProvider(provider)) return refused();
   const ts = request.headers.get("x-opensignoff-timestamp") ?? "";

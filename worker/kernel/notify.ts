@@ -104,12 +104,16 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   // ticket waited. A ticket stored before contract 0.3 has no purpose and
   // counts as marketing.
   const purpose = messagePurpose(manifest, message.messageClass) ?? { kind: "marketing" as const };
+  // Issue #162: the suppression list first, as when the ticket was made,
+  // and before anything that counts a send (a daily send slot, a deferred
+  // send), so every path to the channel is checked. The channel checks it
+  // again on send (outbound.ts).
+  const suppressed = await activeSuppression(env, message.channel, to, purpose.kind);
+  if (suppressed) return { ok: false, error: `the address is on the suppression list (${suppressed}); nothing was sent`, reason: `${suppressedText(suppressed, message.channel)} Nothing was sent.` };
   if (purpose.kind === "marketing") {
     const c = await consentFor(env, contact.id, message.channel);
     if (!c.valid) return { ok: false, error: `no consent for marketing ${message.channel} (${c.status}); nothing was sent`, reason: `${noConsentText(c, message.channel)} Nothing was sent.` };
   }
-  const suppressed = await activeSuppression(env, message.channel, to, purpose.kind);
-  if (suppressed) return { ok: false, error: `the address is on the suppression list (${suppressed}); nothing was sent`, reason: `${suppressedText(suppressed, message.channel)} Nothing was sent.` };
   const ch = outboundChannel(env, message.channel);
   // `reason` is the kernel's own words, shown as the failure reason in the
   // inbox, over MCP and in the failure notice (issue #52). A provider's
