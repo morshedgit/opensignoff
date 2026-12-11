@@ -421,7 +421,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // be cleared (a contact deletion, #163) without losing the entry. A
     // removal by the Owner is recorded, not deleted; a new event for the same
     // address and reason puts it back.
-    name: "0015_suppressions",
+    name: "0017_suppressions",
     statements: [
       `CREATE TABLE IF NOT EXISTS suppressions (
         id TEXT PRIMARY KEY,
