@@ -89,7 +89,7 @@ Run in the site's repo: `npx github:morshedgit/opensignoff#<tag> add`. One comma
 1. **Checks the folder** (section 4.1), including that git shows no uncommitted changes, so the result is one clear diff.
 2. **Asks one thing: the admin subdomain** (issue #147, owner 2026-12-10: "on the user side, I just provide the subdomain"), such as `app` (`--subdomain app`; required, Q11: in a terminal it suggests `app`, and `--yes` without `--subdomain` is refused). It must be one DNS label (letters, digits and hyphens, no dots). The domain is read from the site (section 4.6): when the site names exactly one, that one; when it names several, `add` asks which (`--domain`); when it names none, `add` asks for it (`--domain example.com`) and never guesses. The admin address is `<subdomain>.<domain>`. The public origin is `https://<domain>` (the site's routed `www.` host when only that is routed); `--public-origin` overrides it and is refused when local. `--app-host` and `--instance` are refused with a plain message: the address and every account-wide name are one thing (section 4.3).
 3. **Checks the Cloudflare account** for the names derived from the admin address (section 4.6), before anything is written.
-4. **Shows every change and asks "Apply? (y/n)"**: the admin address, the public origin and the Cloudflare names once ("Cloudflare names (from app.example.com): app-example-com-db, app-example-com-approval-ticket, ..."), the `wrangler.jsonc` edits (4.3), `src/worker.ts` (4.4), `astro.config.mjs` (4.2), the `opensignoff/` folder, the `package.json` line and `.gitignore` (4.5). Nothing is written before the yes.
+4. **Shows every change and asks "Apply? (y/n)"**: the admin address, the public origin and the Cloudflare names once ("Cloudflare names (from app.example.com): app-example-com-db, app-example-com-approval-ticket, ..."), the `wrangler.jsonc` edits (4.3), the full `routes` list after the edit with the line "A deploy removes any custom domain not in this list." (4.6, issue #151), `src/worker.ts` (4.4), `astro.config.mjs` (4.2), the `opensignoff/` folder, the `package.json` line and `.gitignore` (4.5). Nothing is written before the yes.
 5. **Creates the database** (`wrangler d1 create <instance>-db`) with the person's own Wrangler login, after a yes; `--no-create-db` skips it, and so does reusing an earlier install's database (section 4.6).
 6. **Sets the two secrets** in the person's terminal (section 7), after a yes; `--no-secrets` skips it.
 7. **Prints what is left:** `npm install`, commit, push, then open the admin address and create the first Owner with the setup token.
@@ -102,7 +102,7 @@ As built (E6, `package/lib/cli.js`): `add` reads the site's installed `node_modu
 
 - No `astro.config.*`, or no `@astrojs/cloudflare` adapter in it, or an adapter version below the one the spike pinned.
 - No `wrangler.jsonc` or `wrangler.json`. A `wrangler.toml` is refused with the lines to add by hand (writing TOML safely is a later issue). A `cloudflare.config.ts` (Vite plugin v2) is refused (Q8).
-- `main` already points at a custom entry. `add` does not edit the site's own entry code; it prints the lines to add (section 4.4) and stops.
+- `main` already points at a custom entry. `add` does not edit the site's own entry code; it prints the complete entry of section 4.4 (the one it would write, `site()` and `export default { ... }` included; a test type-checks the printed text) to merge into the site's file, and stops. Once that file imports `opensignoff/worker` and has `export * from "opensignoff/worker/classes"`, `add` accepts it and keeps `main` as it is (issue #150). When the installed adapter is not 14.x, only the adapter refusal is shown: a custom `main` such as `./dist/_worker.js/index.js` is then most likely the older adapter's own build output, not site code.
 - `compatibility_date` older than the kernel's minimum (today `2026-11-25`). `add` does not raise it, because a newer date can change the site's own behaviour; it says which date is needed.
 - The site's config already has any binding name, Durable Object class name, Workflow name, secret name, var name or `migrations` tag that opensignoff needs (section 4.3). Nothing is renamed or overwritten, ever.
 - A `routes` entry or Custom Domain for the admin hostname that is already in use.
@@ -159,7 +159,10 @@ What is added, for the admin address `app.example.com` (instance `app-example-co
   ],
   "triggers": { "crons": ["* * * * *"] },          // appended to the site's crons
   "vars": { "OS_APP_HOST": "app.example.com", "OS_PUBLIC_ORIGIN": "https://example.com" },
-  "routes": [{ "pattern": "app.example.com", "custom_domain": true }],   // appended
+  "routes": [
+    { "pattern": "example.com", "custom_domain": true },   // the site's own, only when its routes held no custom domain (section 4.6)
+    { "pattern": "app.example.com", "custom_domain": true }  // appended
+  ],
   "secrets": { "required": ["OS_VAULT_KEY", "OS_SETUP_TOKEN"] }          // appended, only if the site already has it (section 7)
 }
 ```
@@ -237,6 +240,14 @@ Owner, 2026-12-10: "you have to make sure all resources on the account come from
 - **Nothing found:** `add` goes on.
 - **The derived database, or Workflows that belong to the site's own Worker:** an earlier install for this address exists, possibly a leftover. `add` says so and, in a terminal, asks "Reuse them?". Yes keeps them, data included, and skips `wrangler d1 create`; anything else (and always under `--yes` or without a terminal) stops with nothing written and prints the delete commands for exactly what was found (`npx wrangler d1 delete ...`, `npx wrangler workflows delete ...`), saying that deleting the database deletes its data. The default is always to stop: the case where it could default to reuse (the site's config already records the same names) is refused earlier as a name clash (section 4.1).
 - **A derived Workflow under another Worker:** refused, no reuse offered (the deploy would take it over or fail), with the delete commands, or another subdomain.
+
+**The site's own domains stay in `routes` (issue #151).** Why: `wrangler deploy` syncs a Worker's custom domains to the config (`replace_state`) whenever `routes` holds at least one `custom_domain` entry, and removes every custom domain not listed, one attached in the Cloudflare dashboard included. A site with no `routes` (its apex domain set in the dashboard) that got a list holding only the admin host lost its public domain on the next deploy; neither the build check nor `wrangler deploy --dry-run` showed it. Zone routes are synced the same way, but only when the config has one, so adding a custom domain leaves dashboard zone routes alone. So:
+
+- **The site's `routes` already hold a custom domain:** the deploy already syncs to them; they are kept and only the admin host is appended.
+- **Otherwise** (no `routes`, or zone routes only): the public origin's host goes in first as a custom domain, unless one of the site's routes already serves it (a zone route such as `example.com/*` is not doubled). When the account check ran and the login works, `add` also reads the custom domains the Worker (`name`) has now and keeps every one: Wrangler has no read-only command for them, so `add` takes the login's token (`wrangler auth token --json`, never printed) and asks the Cloudflare API (`GET /accounts/<id>/workers/domains?service=<name>`), read-only, on the config's `account_id`, `CLOUDFLARE_ACCOUNT_ID`, or the login's only account. When the public host is not among them, `add` says the deploy will make it a custom domain of this Worker. When it cannot read them (run by an agent, `--no-create-db`, no login, several accounts and no `account_id`, an API error), it still writes the public host and says so, asking for any other domain the site serves (a `www.` host, a second domain) to be added before deploying.
+- **A site with no `routes` and no `workers_dev` key** had its workers.dev address on by default; with `routes`, a deploy turns it off. `add` names `"workers_dev": true` to keep it and does not add it.
+
+The plan lists the full `routes` after the edit, the domains the next deploy keeps, with "A deploy removes any custom domain not in this list." The build check of section 9 is the second guard.
 
 `add` never adds a suffix to get around a clash: that would break the one name. Run by an agent (`CLAUDECODE`) or with `--no-create-db`, the lookup is skipped with a note; when a lookup fails (not logged in, no network) `add` prints a warning and goes on, and the deploy then connects to whatever holds those names. Rate-limit namespace ids cannot be listed, so they stay derived without a check: two instances share an id only when their #124 hashes land in the same block of 90,000, a small chance per pair, and a shared id only shares a form rate-limit counter, never data.
 
@@ -345,6 +356,7 @@ Changed or new:
 
 - Every binding, class, Workflow, cron and migration in `config/required.json` present with the right names, and each kernel class in the built entry is the kernel's own (the brand from section 4.4).
 - `OS_APP_HOST` a hostname with no scheme or path, with a matching `custom_domain` route; `OS_PUBLIC_ORIGIN` `https:` with no path; the two hosts different. `localhost` values refused outside local development.
+- `routes` keep the public host (issue #152): when the output config has `routes`, the build fails unless they serve the host of `OS_PUBLIC_ORIGIN` (or, without one, of Astro's `site`), as a `custom_domain` entry with that exact host or a route whose host part matches it (`*` a wildcard). The message names the missing host and the entry to add, `{ "pattern": "example.com", "custom_domain": true }`. A config with no `routes` passes: the deploy then leaves the dashboard's domains alone (section 4.6). Skipped under `astro dev` and `astro preview`. A preview build would not catch the outage, because previews have no custom domains.
 - `assets.run_worker_first` exactly `true`.
 - A warning (not a failure) for each rule in the client output's `_headers` whose pattern matches a `/_os/app/` path: it adds headers to the shell's answers (section 5.3).
 - No `.dev.vars` and no `localhost` host in the files the deploy uploads; the local hosts live only in `dist/server/.dev.vars` (section 4.5), which `wrangler deploy` does not upload.
@@ -352,7 +364,7 @@ Changed or new:
 
 As built (E7, `package/lib/checks.js`): `opensignoff/astro` copies the shell into the client output in `astro:build:done`, then reads the output config through `.wrangler/deploy/config.json` and fails the build on any problem; `npx opensignoff check` runs the same on the last build. The installed kernel's digest and the test-only names come from `config/required.json` (`contract_digest`, `test_only_names`); the shell in the client output must carry that digest in `_os/app/contract-digest.txt`. `check --deployed` is not built.
 
-Dropped for this mode: the refusals of `routes`, of a `name` other than `opensignoff`, of `env` sections and of `workers_dev`. Those protect this public repo from a committed domain; the site's repo is the owner's own, and the dispatcher already refuses admin on any other host. The secret check against the deployed Worker (`wrangler secret list`) needs a login, so it runs only in `npx opensignoff check --deployed`, not in a CI build.
+Dropped for this mode: the refusal of any `routes` (embedded mode checks what they hold instead, above), of a `name` other than `opensignoff`, of `env` sections and of `workers_dev`. Those protect this public repo from a committed domain; the site's repo is the owner's own, and the dispatcher already refuses admin on any other host. The secret check against the deployed Worker (`wrangler secret list`) needs a login, so it runs only in `npx opensignoff check --deployed`, not in a CI build.
 
 ## 10. What stays the same in standalone mode
 

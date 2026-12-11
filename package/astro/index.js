@@ -38,9 +38,19 @@ export function localModulePlugin(local) {
   };
 }
 
+// The host of Astro's `site` setting, or undefined.
+export function siteHostOf(site) {
+  try {
+    return site ? new URL(String(site)).hostname.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // Copies the shell into the client output and returns the problems and
-// warnings of the build checks for the site at `root`.
-export function afterBuild(root, clientDir, pkgDir = PACKAGE_DIR) {
+// warnings of the build checks for the site at `root`. `siteHost` is the host
+// of Astro's `site` setting, if any.
+export function afterBuild(root, clientDir, pkgDir = PACKAGE_DIR, siteHost) {
   cpSync(join(pkgDir, "shell"), join(clientDir, "_os", "app"), { recursive: true });
   const required = JSON.parse(readFileSync(join(pkgDir, "config", "required.json"), "utf8"));
   const built = readOutputConfig(root);
@@ -52,16 +62,18 @@ export function afterBuild(root, clientDir, pkgDir = PACKAGE_DIR) {
     if (typeof main === "string" && existsSync(join(root, main))) entrySource = readFileSync(join(root, main), "utf8");
     break;
   }
-  return checkOutput({ config: built.config, required, clientDir: built.clientDir ?? clientDir, entrySource });
+  return checkOutput({ config: built.config, required, clientDir: built.clientDir ?? clientDir, entrySource, siteHost });
 }
 
 export default function opensignoff() {
   let root;
+  let siteHost;
   return {
     name: "opensignoff",
     hooks: {
       "astro:config:setup": ({ command, config, updateConfig, injectRoute, logger }) => {
         root = fileURLToPath(config.root);
+        siteHost = siteHostOf(config.site);
         // One server route, so a site with output "static" (Astro's default)
         // still gets a Worker from the adapter, with the site's pages kept
         // prerendered. The dispatcher answers /_os/* before the site is asked;
@@ -104,7 +116,7 @@ export default function opensignoff() {
         updateConfig({ vite: { plugins } });
       },
       "astro:build:done": ({ dir, logger }) => {
-        const r = afterBuild(root, fileURLToPath(dir));
+        const r = afterBuild(root, fileURLToPath(dir), PACKAGE_DIR, siteHost);
         for (const w of r.warnings) logger.warn(w);
         if (r.problems.length) throw new Error(`opensignoff build checks failed:\n${r.problems.map((p) => `  - ${p}`).join("\n")}`);
         logger.info("shell copied to /_os/app/; build checks passed");

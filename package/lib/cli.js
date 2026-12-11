@@ -4,13 +4,13 @@
 // Wrangler:
 //   io = { cwd, env, isTTY, out(text), ask(question) -> Promise<string>,
 //          run(cmd, args, { input, capture }) -> { status, stdout, stderr },
-//          random(bytes) -> Buffer }
+//          random(bytes) -> Buffer, fetch(url, init) -> Promise<Response> }
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkOutput, readOutputConfig, recordedNameWarning, siteInstance } from "./checks.js";
+import { checkOutput, readOutputConfig, recordedNameWarning, routeCovers, siteInstance } from "./checks.js";
 import { appendEntries, applyInsertions, lineEnding, parseJsonc, parseTree } from "./jsonc.js";
-import { deleteCommands, existingNames, readAccount } from "./account.js";
+import { deleteCommands, existingNames, readAccount, readWorkerDomains } from "./account.js";
 import { accountNames, adapterDefaultMain, ENTRY, INSTANCE_PATTERN, instanceFromHost, mergeConfig } from "./merge.js";
 
 export const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
@@ -249,16 +249,31 @@ function gitProblem(io) {
   return null;
 }
 
+// Issue #150: what add prints when main is already the site's own entry: a
+// complete entry, the one add would write (section 4.4), to merge by hand.
+export function customMainProblem(main) {
+  return `main is already a custom entry (${main}). add does not edit the site's own entry code. Make ${main} a complete opensignoff entry like the one below (docs/embed.md section 4.4): the site's own request handling goes in site(), and a scheduled handler of its own is passed as opensignoff({ site, local, scheduled }). Then run add again; it keeps main as it is.\n${WORKER_ENTRY.trimEnd().split("\n").map((l) => (l ? `  ${l}` : "")).join("\n")}`;
+}
+
+// A custom main that is already an opensignoff entry: it imports
+// opensignoff/worker and re-exports opensignoff/worker/classes.
+function hasOpensignoffEntry(cwd, main) {
+  const p = typeof main === "string" ? join(cwd, main) : null;
+  if (!p || !existsSync(p)) return false;
+  const code = codeOnly(readFileSync(p, "utf8"));
+  return /\bfrom\s*["']opensignoff\/worker["']/.test(code) && /\bexport\s*\*\s*from\s*["']opensignoff\/worker\/classes["']/.test(code);
+}
+
 // Section 4.1: the refusals before anything is asked or written.
 export function preconditions(cwd, io) {
   const problems = [];
   const astro = findAstroConfig(cwd);
   if (!astro) problems.push("No astro.config.* here. add sets up opensignoff inside an Astro site; run it in the site's folder.");
   else if (!astro.text.includes("@astrojs/cloudflare")) problems.push(`${astro.name} does not use the @astrojs/cloudflare adapter. opensignoff runs inside the site's Cloudflare Worker, which the adapter builds.`);
-  if (astro) {
-    const p = adapterProblem(cwd);
-    if (p) problems.push(p);
-  }
+  // Issue #150: with another adapter major, a custom main is most likely that
+  // adapter's own build output, so only the adapter refusal is shown.
+  const adapter = astro ? adapterProblem(cwd) : null;
+  if (adapter) problems.push(adapter);
   const found = findConfig(cwd);
   if (found.problem) problems.push(found.problem);
   let cfg = null;
@@ -273,8 +288,9 @@ export function preconditions(cwd, io) {
   }
   if (cfg) {
     if (cfg.pages_build_output_dir !== undefined) problems.push(`${found.name} has pages_build_output_dir: this site deploys to Cloudflare Pages. opensignoff runs inside a Worker (Durable Objects, Workflows, a cron and run_worker_first), which Pages does not offer. Move the site to Workers first (Cloudflare's guide "Migrate from Pages to Workers"), or use opensignoff standalone and forward from the site.`);
-    if (!adapterDefaultMain(cfg.main)) problems.push(`main is already a custom entry (${cfg.main}). add does not edit the site's own entry code. Add these lines to it, then run add again with main pointing at it:\n${WORKER_ENTRY.split("\n").filter((l) => /^(import|export \*|const os|  fetch|  scheduled)/.test(l)).map((l) => `  ${l}`).join("\n")}`);
-    else if (existsSync(join(cwd, ENTRY))) problems.push(`${ENTRY} already exists. add writes the Worker entry there; move the site's file first.`);
+    if (!adapterDefaultMain(cfg.main)) {
+      if (!adapter && !hasOpensignoffEntry(cwd, cfg.main)) problems.push(customMainProblem(cfg.main));
+    } else if (existsSync(join(cwd, ENTRY))) problems.push(`${ENTRY} already exists. add writes the Worker entry there; move the site's file first.`);
   }
   if (existsSync(join(cwd, FOLDER))) problems.push(`${FOLDER}/ already exists. To update opensignoff, run sync instead of add.`);
   const pkgPath = join(cwd, "package.json");
@@ -335,7 +351,8 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   if (!problems.length && !INSTANCE_PATTERN.test(instance ?? "")) problems.push(`The admin address ${appHost} gives no usable name for the database and Workflows.`);
   if (problems.length) return fail(out, problems);
 
-  const merged = mergeConfig(pre.text, required, { mode: "add", instance, appHost, publicOrigin: publicOrigin.replace(/\/$/, ""), declareSecrets: flags["declare-secrets"] === true, devVarsKeys: devVarsKeys(io.cwd) });
+  const mergeOptions = { mode: "add", instance, appHost, publicOrigin: publicOrigin.replace(/\/$/, ""), declareSecrets: flags["declare-secrets"] === true, devVarsKeys: devVarsKeys(io.cwd) };
+  let merged = mergeConfig(pre.text, required, mergeOptions);
   if (merged.problems.length) return fail(out, merged.problems);
   const astroEdit = editAstroConfig(pre.astro.text);
 
@@ -344,12 +361,14 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   const agent = Boolean(io.env.CLAUDECODE);
   const cfNames = accountNames(required, instance);
   let reuseDatabase = false;
+  let loggedIn = false;
   if (flags["no-create-db"] || agent) {
     out(`Note: the Cloudflare account was not checked for ${cfNames.database} and the Workflows (${agent ? "run by an agent" : "--no-create-db"}). If an earlier install for ${appHost} left them, the deploy connects to them.\n`);
   } else {
     const account = readAccount(io);
     if (account.problem) out(`Warning: add ${account.problem} on the Cloudflare account (is Wrangler logged in? npx wrangler login), so it could not check that ${cfNames.database} and the Workflows are new. If an earlier install for ${appHost} left them, the deploy connects to them.\n`);
     else {
+      loggedIn = true;
       const f = existingNames(account, cfNames, cfg.name);
       const cmds = deleteCommands(f).map((c) => `  ${c}`).join("\n");
       if (f.others.length) {
@@ -364,11 +383,45 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
     }
   }
 
+  // The site's own domains (section 4.6, issue #151). Once routes hold a
+  // custom domain, a deploy removes every custom domain of the Worker that is
+  // not in them, one set in the dashboard included. So when the site's routes
+  // hold none yet, the admin host is not written alone: the public host goes
+  // in beside it (unless a route of the site already serves it), and so does
+  // every custom domain the Worker has now, read with the person's login.
+  const siteRoutes = Array.isArray(cfg.routes) ? cfg.routes : [];
+  const domainNotes = [];
+  if (!siteRoutes.some((r) => r && typeof r === "object" && r.custom_domain === true)) {
+    const keep = [];
+    if (originHost && !siteRoutes.some((r) => routeCovers(r, originHost))) keep.push(originHost);
+    let read = null;
+    let why = agent ? "run by an agent" : flags["no-create-db"] ? "--no-create-db" : "no Wrangler login";
+    if (loggedIn) {
+      const d = await readWorkerDomains(io, cfg.name, cfg.account_id);
+      if (d.problem) why = d.problem;
+      else read = d.hosts;
+    }
+    if (read) {
+      if (keep.includes(originHost) && !read.includes(originHost)) domainNotes.push(`${originHost} is not a custom domain of the Worker ${cfg.name} now: the deploy makes it one and points it at this Worker. If the public site is served from somewhere else, take it out of routes before deploying.`);
+      keep.push(...read);
+    } else domainNotes.push(`add could not read the custom domains the site's Worker has now (${why}). If the site serves any domain not listed above (a www. host, a second domain), add it to routes before deploying: a deploy removes any custom domain not in this list.`);
+    const keepDomains = [...new Set(keep)].filter((h) => h !== appHost);
+    if (keepDomains.length) {
+      merged = mergeConfig(pre.text, required, { ...mergeOptions, keepDomains });
+      if (merged.problems.length) return fail(out, merged.problems);
+    }
+    if (!siteRoutes.length && cfg.workers_dev === undefined) domainNotes.push(`the site had no routes, so its workers.dev address was on by default. With routes, a deploy turns it off; add "workers_dev": true to ${pre.configFile.name} to keep it.`);
+  }
+  const routesAfter = (parseJsonc(merged.text).routes ?? []).map((r) => (typeof r === "string" ? `${r} (route)` : `${r.pattern} (${r.custom_domain === true ? "custom domain" : "route"})`));
+
   // The preview (step 3).
   out(`opensignoff ${version} will make these changes in ${io.cwd}:\n`);
   out(`  Admin address: ${appHost}; public origin: ${publicOrigin.replace(/\/$/, "")}\n  Cloudflare names (from ${appHost}): ${cfNames.database}, ${cfNames.workflows.join(", ")}; rate-limit ids ${cfNames.ratelimits.join(", ")}\n`);
   out(`  ${pre.configFile.name}:\n${merged.changes.map((c) => `    + ${c}`).join("\n")}\n`);
+  out(`  routes after add, so the domains the next deploy keeps: ${routesAfter.join(", ")}. A deploy removes any custom domain not in this list.\n`);
+  for (const n of domainNotes) out(`  Note: ${n}\n`);
   if (adapterDefaultMain(cfg.main)) out(`  ${ENTRY}: new, the Worker entry (docs/embed.md section 4.4)\n`);
+  else out(`  main: kept (${cfg.main}, already an opensignoff entry)\n`);
   out(astroEdit.manual ? `  ${pre.astro.name}: not edited (add could not do it safely); add these two lines by hand:\n    ${ASTRO_LINES.join("\n    ")}\n` : `  ${pre.astro.name}: import opensignoff from "opensignoff/astro" and opensignoff() in integrations\n`);
   out(`  ${FOLDER}/: this package, ${version}\n  package.json: "opensignoff": "file:./${FOLDER}"\n  .gitignore: ${GITIGNORE.join(", ")}\n  opensignoff.local.json: the local hosts for astro dev and preview\n`);
   for (const w of [...merged.warnings, "The site's server code (endpoints, middleware, their dependencies) shares opensignoff's env: it can read OS_VAULT_KEY and query OS_DB. Use embedded mode only for site code you trust as much as opensignoff (docs/embed.md R1)."]) out(`Warning: ${w}\n`);
@@ -516,7 +569,12 @@ export function runCheck(flags, io) {
     const main = parseJsonc(readFileSync(found.path, "utf8")).main;
     if (typeof main === "string" && existsSync(join(io.cwd, main))) entrySource = readFileSync(join(io.cwd, main), "utf8");
   }
-  const r = checkOutput({ config: built.config, required, clientDir: built.clientDir, entrySource });
+  const astroSite = findAstroConfig(io.cwd) ? [...codeOnly(findAstroConfig(io.cwd).text).matchAll(/\bsite\s*:\s*(["'`])(https?:\/\/[^"'`\s]+)\1/g)] : [];
+  let siteHost;
+  try {
+    if (astroSite.length === 1) siteHost = new URL(astroSite[0][2]).hostname.toLowerCase();
+  } catch {}
+  const r = checkOutput({ config: built.config, required, clientDir: built.clientDir, entrySource, siteHost });
   for (const w of r.warnings) out(`Warning: ${w}\n`);
   if (r.problems.length) return fail(out, r.problems);
   out("opensignoff check: the build output passes.\n");
