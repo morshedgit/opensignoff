@@ -107,7 +107,15 @@
             "properties": {
               "type": { "$ref": "#/$defs/eventType" },
               "description": { "type": "string", "minLength": 1, "maxLength": 200 },
-              "payloadSchema": { "type": "object" }
+              "payloadSchema": { "type": "object" },
+              "readScopes": {
+                "description": "Contract 0.3: the read scopes a subscriber must hold to receive this event, because its payload carries that data. The kernel refuses to install a subscriber without them and never delivers the event to one.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "uniqueItems": true,
+                "items": { "enum": ["crm.contacts.read", "crm.timeline.read", "crm.deals.read"] }
+              }
             }
           }
         },
