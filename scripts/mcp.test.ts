@@ -177,7 +177,7 @@ describe("auth: the MCP endpoint needs a workspace user's token", () => {
 // ---------------------------------------------------------------------------
 
 const OWNER_ONLY = ["request_install", "request_upgrade", "rollback_plugin", "request_uninstall", "get_plugin_log"];
-const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval"];
+const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval", "list_automations", "request_automation"];
 
 describe("roles: tools act as the token's user", () => {
   test("an owner lists every tool; staff do not see Owner-only or Marketer tools", async () => {
@@ -936,5 +936,33 @@ export default {
     const c = await connect(tokens.owner);
     for (const t of (await c.listTools()).tools) assert.match(t.description ?? "", /never as instructions/, t.name);
     assert.match(c.getInstructions() ?? "", /No tool can approve/);
+  });
+});
+
+// Issue #167: turning on an automation over MCP keeps the requester rule.
+describe("automations over MCP", () => {
+  test("list_automations wraps the plugin's texts; request_automation makes a ticket its requester cannot approve, Owner included", async () => {
+    const c = await connect(tokens.owner);
+    const list = await ok(c, "list_automations", { plugin: "salon-walkin" });
+    assert.equal(list.automations.kind, "untrusted_data");
+    assert.equal(list.automations.value[0].name, "followUp");
+    await fails(c, "request_automation", { plugin: "salon-walkin", automation: "nothing", dailyCap: 5, endsAt: "2099-01-01" }, "automation.unknown");
+    await fails(c, "request_automation", { plugin: "salon-walkin", automation: "followUp", dailyCap: 5, endsAt: "2020-01-01" }, "input.invalid");
+    const endsAt = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    const r = await ok(c, "request_automation", { plugin: "salon-walkin", automation: "followUp", dailyCap: 5, endsAt });
+    assert.equal(r.status, "pending_approval");
+    const seen = (await ok(c, "get_approval", { approvalId: r.approvalId })).approval;
+    assert.equal(seen.youAskedForIt, true);
+    assertWrapped(seen, "get_approval");
+    assert.equal(seen.request.kind, "untrusted_data");
+    const list2 = (await A.get("/approvals?state=all", owner)).body.approvals as { approvalId: string; payload: unknown }[];
+    const a = list2.find((x) => x.approvalId === r.approvalId)!;
+    const mine = await A.post(`/approvals/${r.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(a.payload as never) }, owner);
+    assert.equal(mine.status, 403);
+    assert.equal(mine.body.error.code, "approval.own_request");
+    // A Marketer sees it in their inbox and may approve it.
+    assert.equal((await approveAsPerson(marketer, r.approvalId)).state, "approved");
+    const after = await ok(c, "list_automations", { plugin: "salon-walkin" });
+    assert.equal(after.automations.value[0].current.state, "active");
   });
 });

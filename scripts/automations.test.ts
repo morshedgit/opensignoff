@@ -135,6 +135,10 @@ describe("automations: approve a follow-up once, then its texts go out without a
     const own = await t.decide(first, "approve", { as: marketer });
     assert.equal(own.status, 403);
     assert.equal(own.body.error.code, "approval.own_send");
+    // The other Marketer finds it in their inbox, with the same card.
+    assert.ok((await t.approvals(marketer2)).some((a) => a.approvalId === first), "in the other Marketer's inbox");
+    const theirs = new Shell(t.shellClient(marketer2), () => {}, FORMAT);
+    assert.ok(textContent(byId(await theirs.render(parseHash("#/approvals")), `approval-${first}`)).includes(REFILL));
     const r = await t.decide(first, "approve", { as: marketer2 });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.approval.state, "approved");

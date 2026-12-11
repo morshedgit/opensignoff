@@ -109,7 +109,7 @@
       "effect": "write",
       "requiresApproval": false,
       "title": "Run its own scheduled follow-ups",
-      "consent": "Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval."
+      "consent": "Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval, unless an Owner or a Marketer turned on an automation that covers exactly that message."
     },
     {
       "name": "approvals.request",
@@ -139,7 +139,7 @@
       "effect": "send",
       "requiresApproval": true,
       "title": "Message your contacts (with your approval)",
-      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it in your approval queue."
+      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it in your approval queue: the message itself, or an automation that covers exactly that text."
     },
     {
       "name": "http.read",
