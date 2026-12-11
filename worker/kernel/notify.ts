@@ -18,7 +18,7 @@ import type { Manifest, MessageClass } from "../../contract/v0/validate.ts";
 import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
-import { fakeCore, fakeCoreOn } from "./fake-core.ts";
+import { noChannelReason, outboundChannel } from "./outbound.ts";
 
 export { NotifyInputError, notifyTeam, notifyUsers, listNotifications, markRead, type Notification } from "./team.ts";
 import { NotifyInputError } from "./team.ts";
@@ -83,31 +83,7 @@ export async function prepareContactMessage(env: KernelEnv, message: ContactMess
   return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent };
 }
 
-// The interface a real SMS or email provider will implement. `approvalId` is
-// null only for a double opt-in confirmation, which the kernel sends without
-// a ticket (its wording was approved with the form; consent.ts).
-export interface OutboundChannel {
-  readonly name: string;
-  send(to: string, message: ContactMessage, ref: { approvalId: string | null; plugin: string }): Promise<{ ok: true; providerRef: string } | { ok: false; error: string }>;
-}
-
-// Test-only channel: records the message in FakeCore and says it was sent.
-// Available only when the harness turns FakeCore on.
-const testChannel = (env: KernelEnv, channel: "email" | "sms"): OutboundChannel => ({
-  name: `test-${channel}`,
-  async send(to, message, ref) {
-    if (await fakeCore(env).channelFails()) return { ok: false, error: "the test channel refused the message" };
-    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel, approvalId: ref.approvalId, message }]);
-    return { ok: true, providerRef: `test-${seq}` };
-  },
-});
-
-export function outboundChannel(env: KernelEnv, channel: "email" | "sms"): OutboundChannel | null {
-  if (fakeCoreOn(env)) return testChannel(env, channel);
-  return null;
-}
-
-export const noChannelReason = (channel: "email" | "sms") => `No ${channel === "sms" ? "text message (SMS)" : "email"} channel is connected yet, so nothing was sent.`;
+export { noChannelReason, outboundChannel, type OutboundChannel } from "./outbound.ts";
 
 // Performs an approved notify.contact ticket. `manifest` is the plugin's
 // manifest now: a transactional class it no longer declares makes the

@@ -545,7 +545,7 @@ describe("plugins: the shell API (docs/shell.md section 4)", () => {
       const r = await A.get("/plugins", s);
       assert.equal(r.status, 200);
       const salon = r.body.plugins.find((p: { name: string }) => p.name === "salon-walkin");
-      assert.deepEqual(salon, { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" });
+      assert.deepEqual(salon, { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.2.0" });
     }
   });
 

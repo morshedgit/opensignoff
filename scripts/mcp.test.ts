@@ -347,7 +347,7 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed, null, "nothing installed yet");
     // A second request for the same plugin is a new ticket, still nothing installed.
     await approveAsPerson(owner, r.approvalId);
-    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed.version, "1.1.0");
+    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed.version, "1.2.0");
     // Real stubs: a check-in now writes the real CRM.
     const ck = await ok(c, "call_plugin_action", { plugin: "salon-walkin", action: "checkIn", input: { name: "Real Person", phone: "+15550009999", service: "gel", shade: "blue" } });
     assert.equal((await A.get(`/contacts/${ck.result.value.contactId}`, owner)).status, 200);

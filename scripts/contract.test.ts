@@ -51,6 +51,15 @@ function expectOnly(bundle: Bundle, code: string, where: { file?: string; path?:
   assert.ok(hit.message.length > 0);
 }
 
+// salon-walkin without its contract 0.3 parts (implied consent, the aftercare
+// class), as a bundle of an older minor version.
+function downgrade(p: Parts, version: "0.1" | "0.2"): void {
+  p.manifest.contractVersion = version;
+  p.ui.contractVersion = version;
+  p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "crm.consent.write");
+  delete p.manifest.transactionalMessages;
+}
+
 const worker = (p: Parts, code: string) => (p.files["worker.ts"] = `${code}\n${p.files["worker.ts"]}`);
 
 describe("valid bundle", () => {
@@ -64,7 +73,7 @@ describe("valid bundle", () => {
   test("it receives exactly the stubs its scopes grant", () => {
     const { scopes } = JSON.parse(example()["manifest.json"]);
     assert.deepEqual(bindingsFor(scopes), {
-      CRM: ["appendHistory", "findContacts", "getContact", "upsertContact"],
+      CRM: ["appendHistory", "findContacts", "getContact", "recordImpliedConsent", "upsertContact"],
       EVENTS: ["emit"],
       NOTIFY: ["contact"],
       WORKFLOWS: ["cancel", "get", "start"],
@@ -122,8 +131,8 @@ describe("manifest.json schema", () => {
     expectOnly(mutate((p) => (p.manifest.requiresApproval = false)), "schema.additionalProperties", { path: "/requiresApproval" }));
   test("a plugin cannot switch approval off: scope given as an object", () =>
     expectOnly(mutate((p) => (p.manifest.scopes[4] = { name: "notify.contact", requiresApproval: false })), "schema.type", { path: "/scopes/4" }));
-  test("unknown scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("crm.contacts.delete")), "schema.enum", { path: "/scopes/5" }));
-  test("duplicate scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("events.emit")), "schema.uniqueItems", { path: "/scopes/5" }));
+  test("unknown scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("crm.contacts.delete")), "schema.enum", { path: "/scopes/6" }));
+  test("duplicate scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("events.emit")), "schema.uniqueItems", { path: "/scopes/6" }));
   test("bad plugin name", () => {
     const files = mutate((p) => (p.manifest.name = "Salon_Walkin"));
     const { errors } = validateBundle(files);
@@ -167,11 +176,12 @@ describe("manifest.json schema", () => {
 });
 
 describe("manifest.json cross-field rules", () => {
-  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.3"), (p.ui.contractVersion = "0.3"))), "manifest.contract-version", { path: "/contractVersion" }));
-  test("the kernel accepts contract 0.2 and still accepts 0.1", () => {
-    assert.equal(JSON.parse(example()["manifest.json"]).contractVersion, "0.1", "salon-walkin stays a 0.1 bundle");
+  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.4"), (p.ui.contractVersion = "0.4"))), "manifest.contract-version", { path: "/contractVersion" }));
+  test("the kernel accepts contract 0.3 and still accepts 0.2 and 0.1", () => {
+    assert.equal(JSON.parse(example()["manifest.json"]).contractVersion, "0.3", "salon-walkin is a 0.3 bundle (issue #157)");
     assert.deepEqual(validateBundle(example()).errors, []);
-    assert.deepEqual(validateBundle(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2")))).errors, []);
+    assert.deepEqual(validateBundle(mutate((p) => downgrade(p, "0.2"))).errors, []);
+    assert.deepEqual(validateBundle(mutate((p) => downgrade(p, "0.1"))).errors, []);
   });
   test("emits events without events.emit", () =>
     expectOnly(mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "events.emit"))), "manifest.scope-missing", { path: "/events/emits" }));
@@ -288,12 +298,10 @@ const signupForm = () => ({
   thanksPath: "/holidays-thanks",
 });
 
-// salon-walkin as a 0.2 bundle with forms.collect, the form's event listed
+// salon-walkin (a 0.3 bundle) with forms.collect, the form's event listed
 // in events.emits, and the given forms.
 function withForms(forms: any[], change: (p: Parts) => void = () => {}): Bundle {
   return mutate((p) => {
-    p.manifest.contractVersion = "0.2";
-    p.ui.contractVersion = "0.2";
     p.manifest.scopes.push("forms.collect");
     p.manifest.events.emits.push({ type: "salon-walkin.signup_submitted", description: "A visitor sent the holiday sign-up form." });
     p.manifest.public = { forms };
@@ -448,10 +456,7 @@ describe("contract 0.2: public.forms", () => {
     assert.deepEqual(validateBundle(withForms([{ ...signupForm(), event: undefined, thanksPath: undefined }])).errors, []));
 
   test("a 0.1 bundle cannot declare public.forms", () =>
-    expectOnly(withForms([signupForm()], (p) => {
-      p.manifest.contractVersion = "0.1";
-      p.ui.contractVersion = "0.1";
-    }), "manifest.contract-feature", { path: "/public" }));
+    expectOnly(withForms([signupForm()], (p) => downgrade(p, "0.1")), "manifest.contract-feature", { path: "/public" }));
 
   const badPaths: [string, RegExp][] = [
     ["holidays-thanks", /starts with \//],
@@ -495,22 +500,67 @@ describe("contract 0.2: the pages and forms scopes", () => {
     assert.deepEqual(bindingsFor(["forms.collect"]), {});
   });
   test("the scopes validate in a 0.2 manifest", () =>
-    assert.deepEqual(validateBundle(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"), p.manifest.scopes.push("pages.publish", "pages.manage")))).errors, []));
+    assert.deepEqual(validateBundle(mutate((p) => (downgrade(p, "0.2"), p.manifest.scopes.push("pages.publish", "pages.manage")))).errors, []));
   for (const name of ["pages.manage", "pages.publish", "forms.collect"]) {
-    test(`a 0.1 bundle cannot hold ${name}`, () => expectOnly(mutate((p) => p.manifest.scopes.push(name)), "manifest.contract-feature", { path: "/scopes/5" }));
+    test(`a 0.1 bundle cannot hold ${name}`, () => expectOnly(mutate((p) => (downgrade(p, "0.1"), p.manifest.scopes.push(name))), "manifest.contract-feature", { path: "/scopes/5" }));
   }
   test("pages.publish makes ApprovalCard valid", () =>
     assert.deepEqual(
       validateBundle(
         mutate((p) => {
-          p.manifest.contractVersion = "0.2";
-          p.ui.contractVersion = "0.2";
+          downgrade(p, "0.2");
           p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "notify.contact");
           p.manifest.scopes.push("pages.publish");
         }),
       ).errors,
       [],
     ));
+});
+
+// Contract 0.3: consent and message purpose (issues #157, #161).
+describe("contract 0.3: consent and transactional message classes", () => {
+  test("crm.consent.write is not gated and grants only recordImpliedConsent", () => {
+    const s = SCOPES.find((x) => x.name === "crm.consent.write")!;
+    assert.equal(s.requiresApproval, false);
+    assert.deepEqual(bindingsFor(["crm.consent.write"]), { CRM: ["recordImpliedConsent"] });
+  });
+  test("transactionalMessages needs notify.contact", () =>
+    expectOnly(
+      mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "notify.contact").concat("approvals.request"))),
+      "manifest.scope-missing",
+      { path: "/transactionalMessages" },
+    ));
+  test("a class name twice", () =>
+    expectOnly(mutate((p) => p.manifest.transactionalMessages.push({ ...p.manifest.transactionalMessages[0] })), "manifest.duplicate-name", { path: "/transactionalMessages/1/name" }));
+  test("a class without a description", () => expectOnly(mutate((p) => delete p.manifest.transactionalMessages[0].description), "schema.required", { path: "/transactionalMessages/0" }));
+  test("a 0.2 bundle cannot use a 0.3 feature", () => {
+    expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"), delete p.manifest.transactionalMessages)), "manifest.contract-feature", { path: "/scopes/5" });
+    const receipt = { name: "receipt", title: "Receipt", description: "What was bought." };
+    expectOnly(mutate((p) => (downgrade(p, "0.2"), (p.manifest.transactionalMessages = [receipt]))), "manifest.contract-feature", { path: "/transactionalMessages" });
+    for (const k of ["doubleOptIn", "confirmText"]) {
+      const f: any = signupForm();
+      f.consent[k] = k === "doubleOptIn" ? false : "Confirm the holiday offers.";
+      expectOnly(withForms([f], (p) => downgrade(p, "0.2")), "manifest.contract-feature", { path: `/public/forms/0/consent/${k}` });
+    }
+  });
+  test("a form's double opt-in switch and confirmation wording validate in 0.3", () => {
+    const f: any = signupForm();
+    f.consent = { ...f.consent, doubleOptIn: false, confirmText: "Confirm the holiday offers." };
+    assert.deepEqual(validateBundle(withForms([f])).errors, []);
+  });
+  test("upgrades: a new or changed class needs consent; the same class does not", () => {
+    const next = (change: (p: Parts) => void) => mutate((p) => ((p.manifest.version = "1.3.0"), change(p)));
+    const added = validateUpgrade(example(), next((p) => p.manifest.transactionalMessages.push({ name: "receipt", title: "Receipt", description: "What was bought." })));
+    assert.deepEqual(added.errors, []);
+    assert.deepEqual(added.changedMessageClasses, ["receipt"]);
+    assert.equal(added.needsConsent, true);
+    const changed = validateUpgrade(example(), next((p) => (p.manifest.transactionalMessages[0].description = "Aftercare, and this week's offers.")));
+    assert.deepEqual(changed.changedMessageClasses, ["aftercare"]);
+    assert.equal(changed.needsConsent, true);
+    const same = validateUpgrade(example(), next(() => {}));
+    assert.deepEqual(same.changedMessageClasses, []);
+    assert.equal(same.needsConsent, false);
+  });
 });
 
 describe("ui.json", () => {
@@ -541,6 +591,7 @@ describe("ui.json", () => {
     expectOnly(
       mutate((p) => {
         p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "notify.contact");
+        delete p.manifest.transactionalMessages;
       }),
       "ui.approval-scope",
       { path: "/pages/1/components/1" },
@@ -606,7 +657,7 @@ describe("worker.ts imports", () => {
 describe("upgrades", () => {
   const next = (change: (p: Parts) => void) =>
     mutate((p) => {
-      p.manifest.version = "1.2.0";
+      p.manifest.version = "1.3.0";
       change(p);
     });
 
@@ -698,8 +749,8 @@ describe("upgrades", () => {
     assert.equal(narrowed.needsConsent, false);
   });
   // Contract 0.2: changedForms (docs/public.md section 9).
-  const formsNext = (forms: any[], change: (p: Parts) => void = () => {}) => withForms(forms, (p) => ((p.manifest.version = "1.2.0"), change(p)));
-  test("adding a public form to a 0.1 plugin lists it in changedForms and needs consent", () => {
+  const formsNext = (forms: any[], change: (p: Parts) => void = () => {}) => withForms(forms, (p) => ((p.manifest.version = "1.3.0"), change(p)));
+  test("adding a public form to a plugin without forms lists it in changedForms and needs consent", () => {
     const report = validateUpgrade(example(), formsNext([signupForm()]));
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.changedForms, ["signup"]);
@@ -736,7 +787,7 @@ describe("upgrades", () => {
   test("removing a form and forms.collect needs no consent", () => {
     const report = validateUpgrade(
       withForms([signupForm()]),
-      next((p) => ((p.manifest.contractVersion = "0.2"), (p.ui.contractVersion = "0.2"))),
+      next(() => {}),
     );
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.changedForms, []);

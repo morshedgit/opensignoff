@@ -46,6 +46,7 @@
           "crm.contacts.write",
           "crm.timeline.read",
           "crm.timeline.write",
+          "crm.consent.write",
           "crm.deals.read",
           "crm.deals.write",
           "events.emit",

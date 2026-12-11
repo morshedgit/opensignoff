@@ -41,7 +41,7 @@ import type { PublicForm, PublicFormField } from "../../contract/v0/types.ts";
 import { DEFAULT_CONFIRM_TEXT, effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { appendHistory, normalizePhone, publicFormContact } from "./crm.ts";
 import { claimConfirmSend, confirmConsent, CONFIRM_PATH, formConsentStatement, pendingConsent, signConfirm, verifyConfirm } from "./consent.ts";
-import { outboundChannel } from "./notify.ts";
+import { outboundChannel } from "./outbound.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
 import { emitEvent } from "./events.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";

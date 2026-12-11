@@ -72,8 +72,6 @@ function withForms(forms: unknown[], version = "1.2.0") {
   const files = { ...readExampleBundle("salon-walkin") };
   const m = JSON.parse(files["manifest.json"]);
   const ui = JSON.parse(files["ui.json"]);
-  m.contractVersion = "0.2";
-  ui.contractVersion = "0.2";
   m.version = version;
   if (forms.length) {
     m.scopes.push("forms.collect");
@@ -325,7 +323,7 @@ describe("approval inbox", () => {
     const installed = readExampleBundle("salon-walkin");
     const view = bundleView(installed, exampleUpgrade(installed));
     const text = textContent(view);
-    assert.match(text, /salon-walkin 1\.1\.0 to 1\.2\.0/);
+    assert.match(text, /salon-walkin 1\.2\.0 to 1\.3\.0/);
     assert.ok(text.includes(consentOf("crm.timeline.read")));
     assert.ok(!text.includes("does not pass"), text.slice(0, 400));
     assert.ok(!text.includes("hidden characters"), "the example has none");
@@ -420,7 +418,7 @@ describe("approval inbox", () => {
       ["rawasset", { kind: "request", title: "Fine", items: [{ kind: "asset", label: "Banner", assetId: "a" }] }],
       ["notext", { kind: "request", title: "Fine", items: [{ kind: "text", label: "Post" }] }],
       ["outside", { kind: "request", title: "Fine", items: [{ kind: "asset", label: "B", assetId: "b", url: "https://cdn.example.com/b.png", contentType: "image/png" }] }],
-      ["nobody", { kind: "contact_message", message: { contactId: "c", channel: "sms" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } }],
+      ["nobody", { kind: "contact_message", message: { contactId: "c", channel: "sms" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } }],
     ];
     const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
@@ -473,7 +471,7 @@ describe("approval inbox", () => {
     assert.deepEqual(hiddenChars("a" + J + "b" + family), ["<U+200D>"]);
 
     const base = { state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
-    const msg = (body: string) => ({ kind: "contact_message", message: { contactId: "c", channel: "sms", body }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } });
+    const msg = (body: string) => ({ kind: "contact_message", message: { contactId: "c", channel: "sms", body }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } });
     const cases: [string, unknown][] = [["joined", msg(`Hi ${family} ${fire}`)], ["letters", msg("a" + J + "b")]];
     const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
@@ -533,7 +531,7 @@ describe("approval inbox", () => {
     assert.deepEqual(hiddenChars(chain(12)), ["<U+200D>", "<U+200D>"]);
 
     const base = { state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
-    const msg = (body: string) => ({ kind: "contact_message", message: { contactId: "c", channel: "sms", body }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } });
+    const msg = (body: string) => ({ kind: "contact_message", message: { contactId: "c", channel: "sms", body }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } });
     const cases: [string, unknown][] = [
       ...real.map(([name, t], n): [string, unknown] => [`ok${n}`, msg(`Hi ${t} ${name}`)]),
       ["stray", msg("a" + V + "b")],
@@ -609,7 +607,7 @@ describe("approval inbox", () => {
   });
 
   test("the Requested by you tab lists what the user's actions asked for, read only, with the outcome (issue #52)", async () => {
-    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Your refill is due." }, recipient: { contactId: "c1", name: "Walk-in", email: null, phone: "5550001234" } };
+    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Your refill is due." }, recipient: { contactId: "c1", name: "Walk-in", email: null, phone: "5550001234" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } };
     const runBy = { userId: "staff-1", email: "staff@example.test", name: "Staff", role: "staff", you: true };
     const plugin = { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" };
     const waiting = { approvalId: "q1", state: "pending", scope: "notify.contact", plugin, createdAt: "2026-12-02T10:00:00Z", payload, runBy };
@@ -637,7 +635,7 @@ describe("approval inbox", () => {
   });
 
   test("a send whose action someone ran still offers Approve to the Owner who sees it (runBy is not requestedBy, issue #52)", async () => {
-    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" } };
+    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } };
     const client = { listApprovals: async () => [{ approvalId: "q3", state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "o1", email: "owner@example.test", name: "Owner", role: "owner", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q3");
     assert.ok(byTag(card, "button").some((b) => b.attrs.value === "approve"), "Approve is offered");
@@ -698,33 +696,33 @@ describe("approval inbox", () => {
     const installed = exampleUpgrade(readExampleBundle("salon-walkin"));
     const next = { ...readExampleBundle("salon-walkin"), "migrations/0003_visit_notes.sql": installed["migrations/0003_visit_notes.sql"] };
     const m = JSON.parse(next["manifest.json"]);
-    m.version = "1.2.1";
+    m.version = "1.3.1";
     next["manifest.json"] = JSON.stringify(m, null, 2);
-    const rollback = { restoredVersion: "1.1.0", fromVersion: "1.2.0", newerMigrations: ["migrations/0003_visit_notes.sql"] };
-    const base = { state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon", version: "1.2.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const rollback = { restoredVersion: "1.2.0", fromVersion: "1.3.0", newerMigrations: ["migrations/0003_visit_notes.sql"] };
+    const base = { state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon", version: "1.3.0" }, createdAt: "2026-12-02T10:00:00Z" };
     const client = {
       listApprovals: async () => [
         { ...base, approvalId: "rb", payload: { kind: "plugin_upgrade", installed, next, rollback } },
         { ...base, approvalId: "rb-none", payload: { kind: "plugin_upgrade", installed, next, rollback: { ...rollback, newerMigrations: [] } } },
-        { ...base, approvalId: "rb-bad", payload: { kind: "plugin_upgrade", installed, next, rollback: { restoredVersion: "1.1.0" } } },
+        { ...base, approvalId: "rb-bad", payload: { kind: "plugin_upgrade", installed, next, rollback: { restoredVersion: "1.2.0" } } },
         { ...base, approvalId: "up", payload: { kind: "plugin_upgrade", installed: readExampleBundle("salon-walkin"), next: installed } },
       ],
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
     const rb = byId(view, "approval-rb");
-    assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin salon-walkin: restore the code of version 1.1.0 as version 1.2.1 (installed now: 1.2.0)");
-    assert.match(textContent(rb), /This update is a rollback: it restores the code and screens of version 1\.1\.0\. The plugin's data is not rolled back\./);
-    assert.match(textContent(rb), /This migration was added after version 1\.1\.0 and stays applied[\s\S]*NOT NULL[\s\S]*migrations\/0003_visit_notes\.sql/);
+    assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin salon-walkin: restore the code of version 1.2.0 as version 1.3.1 (installed now: 1.3.0)");
+    assert.match(textContent(rb), /This update is a rollback: it restores the code and screens of version 1\.2\.0\. The plugin's data is not rolled back\./);
+    assert.match(textContent(rb), /This migration was added after version 1\.2\.0 and stays applied[\s\S]*NOT NULL[\s\S]*migrations\/0003_visit_notes\.sql/);
     assert.equal(approveButtons(rb).length, 1, "a warning, not a block");
     const none = byId(view, "approval-rb-none");
-    assert.match(textContent(none), /No migration was added after version 1\.1\.0/);
+    assert.match(textContent(none), /No migration was added after version 1\.2\.0/);
     assert.ok(!/stays? applied/.test(textContent(none)));
     const bad = byId(view, "approval-rb-bad");
     assert.equal(approveButtons(bad).length, 0);
     assert.match(textContent(bad), /The rollback details are incomplete/);
     const up = byId(view, "approval-up");
-    assert.match(textContent(byTag(up, "h2")[0]), /^Update plugin salon-walkin from version 1\.1\.0 to 1\.2\.0$/);
+    assert.match(textContent(byTag(up, "h2")[0]), /^Update plugin salon-walkin from version 1\.2\.0 to 1\.3\.0$/);
     assert.ok(!/rollback/i.test(textContent(up)), "a plain update is not labelled as a rollback");
   });
 
