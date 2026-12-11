@@ -43,7 +43,15 @@ export type ApprovalPayload =
       // both as the kernel found them when the ticket was created.
       readonly purpose: MessagePurpose;
       readonly consent: MessageConsent | null;
+      // Contract 0.4 (issue #167): the message named an automation whose
+      // approval did not cover it; `reason` is the kernel's text.
+      readonly automation?: { readonly name: string; readonly reason: string };
     }
+  // kernel.automation (issue #167): turning on an automation. Everything it
+  // covers is here: the trigger, the workflow's steps, every exact message,
+  // the daily cap and the end date. `sameAsInstalled` and `replaces` are set
+  // only while the ticket waits.
+  | AutomationPayload
   // http.write: the exact request the gateway will send. The secret is never
   // included; `credential` only names it.
   | { readonly kind: "http_send"; readonly request: HttpSendRequest }
@@ -83,6 +91,39 @@ export type ApprovalPayload =
   | { readonly kind: "page_publish_summary"; readonly url: string; readonly path: string; readonly title: string };
 
 export type AffectedPage = { readonly path: string; readonly forms: readonly string[] };
+
+// Issue #167. The texts, titles and descriptions are the plugin's.
+export type AutomationTriggerLabel = { readonly action: string } | { readonly event: string } | { readonly cron: string };
+export type AutomationMessageLabel = { readonly action: string; readonly channel: "email" | "sms"; readonly subject?: string; readonly body: string; readonly messageClass?: string };
+export type AutomationStep = { readonly sleep: string } | { readonly call: string };
+export type AutomationPayload = {
+  readonly kind: "automation";
+  readonly automation: string;
+  readonly title: string;
+  readonly description: string;
+  readonly workflow: string;
+  readonly trigger: AutomationTriggerLabel;
+  readonly steps: readonly AutomationStep[];
+  readonly messages: readonly AutomationMessageLabel[];
+  readonly messageClasses: readonly { readonly name: string; readonly title: string; readonly description: string }[];
+  readonly dailyCap: number;
+  readonly endsAt: string;
+  readonly pluginVersion: string;
+  readonly sameAsInstalled?: boolean;
+  readonly replaces?: { readonly approvalId: string; readonly state: string; readonly dailyCap: number; readonly endsAt: string };
+};
+// GET /api/plugins/:name/automations.
+export type AutomationInfo = {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly workflow: string;
+  readonly trigger: AutomationTriggerLabel;
+  readonly steps: readonly AutomationStep[];
+  readonly messages: readonly AutomationMessageLabel[];
+  readonly current: { readonly approvalId: string; readonly state: "active" | "paused" | "stopped" | "ended"; readonly dailyCap: number; readonly endsAt: string; readonly approvedBy: string; readonly approvedAt: string; readonly sentToday: number; readonly sameAsInstalled: boolean; readonly covers: boolean } | null;
+  readonly pendingApprovalId: string | null;
+};
 
 export type PageLink =
   | { readonly kind: "same-site"; readonly path: string }
@@ -307,6 +348,11 @@ export interface KernelClient {
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
   setSendingLimits(input: Partial<Record<SendingSettingName, number>>): Promise<SendingLimits>;
+  // Automations (issue #167): an Owner or a Marketer lists a plugin's,
+  // asks to turn one on (a ticket), and pauses, resumes or stops one.
+  listAutomations(plugin: string): Promise<readonly AutomationInfo[]>;
+  requestAutomation(plugin: string, automation: string, input: { dailyCap: number; endsAt: string }): Promise<{ approvalId: string }>;
+  changeAutomation(approvalId: string, change: "pause" | "resume" | "stop"): Promise<{ state: string }>;
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
@@ -467,6 +513,15 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async getSendingLimits() {
       return call<SendingLimits>("GET", "/settings/sending");
+    },
+    async listAutomations(plugin) {
+      return (await call<{ automations: AutomationInfo[] }>("GET", `/plugins/${encodeURIComponent(plugin)}/automations`)).automations;
+    },
+    async requestAutomation(plugin, automation, input) {
+      return (await call<{ ticket: { approvalId: string } }>("POST", `/plugins/${encodeURIComponent(plugin)}/automations/${encodeURIComponent(automation)}/request`, input)).ticket;
+    },
+    async changeAutomation(approvalId, change) {
+      return call<{ state: string }>("POST", `/automations/${encodeURIComponent(approvalId)}/${change}`, {});
     },
     async setSendingLimits(input) {
       return call<SendingLimits>("POST", "/settings/sending", input);

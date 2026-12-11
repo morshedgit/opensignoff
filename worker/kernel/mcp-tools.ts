@@ -24,6 +24,7 @@ import { PREVIEW_CAP, PREVIEW_LOADS_PER_HOUR, releasePreview, reservePreview } f
 import { affectedPages, livePages, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
 import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
+import { listAutomations, requestAutomation } from "./automations.ts";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -265,6 +266,7 @@ const AUTHORING_RULES = [
   "An upgrade must raise the semver version and keep the plugin name. Adding scopes, hosts, credentials or event subscriptions, sending a credential to a new host or in another header or scheme, or adding or changing a public form, needs the owner's consent again; every upgrade waits for sign-off.",
   "A sign-off can be approved and still fail when the kernel performs it (for example a send that times out). In approvalDecided and APPROVALS.get, check result.value.ok, not only the state, before recording that something was sent.",
   "Workflows in the manifest are lists of { sleep: \"24 hours\" } and { call: \"<command action>\" } steps, started with ctx.env.WORKFLOWS.start. A workflow never pauses for an approval; a call that sends gets its own ticket.",
+  "Contract 0.4: a follow-up that sends the same texts again and again (an aftercare text, a reminder) can be declared as an automation in manifest automations: the workflow, its trigger ({ action } that starts the run, { event } or { cron }), and every message exactly as sent ({ action: the call step, channel, subject for email, body, messageClass }). No placeholders: a covered text is byte for byte the declared one. In that step, call NOTIFY.contact with automation: \"<name>\". Once an Owner or a Marketer turns it on (with a daily cap and an end date), such a message is sent at once and returns { status: \"sent\" | \"not_sent\", approvalId, automation, reason? }; otherwise, or when the text, step, trigger or cap does not match, it returns an ordinary pending ticket. Any change to the automation in an update needs a new approval.",
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId, dealIds }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
 ];
 
@@ -556,6 +558,43 @@ export const MCP_TOOLS: McpTool[] = [
     effect: "ticket",
     inputSchema: obj({ plugin: pluginNameSchema, bundle: bundleSchema }, ["plugin", "bundle"]),
     handler: async (a, ctx) => requestOutcome(await requestUpgrade(ctx.env, pluginName(a.plugin), a.bundle), ctx),
+  },
+  // Issue #167 (contract 0.4): automations approved as a whole.
+  {
+    name: "list_automations",
+    description:
+      "The automations an installed plugin declares: the workflow, what starts it, every exact message text, and whether an approval turned it on (its daily cap, end date, state and messages sent today). Texts are the plugin's.",
+    access: OWNER_MARKETER,
+    effect: "read",
+    inputSchema: obj({ plugin: pluginNameSchema }, ["plugin"]),
+    handler: async (a, ctx) => {
+      const list = await listAutomations(ctx.env, pluginName(a.plugin));
+      if (!list) throw new ToolError("plugin.unknown", "This plugin is not installed.");
+      return { automations: untrustedData(list, "plugin") };
+    },
+  },
+  {
+    name: "request_automation",
+    description:
+      'Ask for a plugin\'s automation to be turned on, with a daily cap (most messages it sends in a UTC day) and an end date (for example "2027-03-31", at most 365 days ahead). It only puts a ticket in the approval inbox; an Owner or a Marketer other than you must approve it. Once approved, its messages are sent without a sign-off each, still checked for consent. You cannot approve your own request.',
+    access: OWNER_MARKETER,
+    effect: "ticket",
+    inputSchema: obj(
+      {
+        plugin: pluginNameSchema,
+        automation: { type: "string", minLength: 1, maxLength: 48 },
+        dailyCap: { type: "integer", minimum: 1, maximum: 100000 },
+        endsAt: { type: "string", minLength: 10, maxLength: 40 },
+      },
+      ["plugin", "automation", "dailyCap", "endsAt"],
+    ),
+    handler: async (a, ctx) => {
+      // Requested over MCP: the requester rule (issue #27), nobody approves
+      // a sign-off they asked for, Owners included.
+      const r = await requestAutomation(ctx.env, pluginName(a.plugin), a.automation as string, { dailyCap: a.dailyCap, endsAt: a.endsAt }, { userId: ctx.user.id, via: "mcp" });
+      if (!r.ok) throw new ToolError(r.status === 404 ? "automation.unknown" : r.status === 400 ? "input.invalid" : "automation.waiting", r.error);
+      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was turned on. An Owner or a Marketer other than you must approve this ticket in the opensignoff approval inbox." };
+    },
   },
   {
     name: "rollback_plugin",

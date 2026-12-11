@@ -12,6 +12,7 @@
 //   #/contacts                  contacts; Owner: delete on request (issue #163)
 //   #/settings/business         business name and address (Owner sets it)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
+//   #/automations/<name>        a plugin's automations (Owner, Marketer; #167)
 //   #/sign-in                   sign in
 //   #/setup                     create the first Owner with the setup token
 //   #/invite                    an invited user sets a password
@@ -29,6 +30,7 @@ import { PagesViews } from "./pages-view.ts";
 import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { SendingView } from "./sending-view.ts";
+import { AutomationsView } from "./automations-view.ts";
 import { h, type VNode } from "./vdom.ts";
 
 export type Route =
@@ -41,6 +43,7 @@ export type Route =
   | { kind: "contacts" }
   | { kind: "business" }
   | { kind: "sending" }
+  | { kind: "automations"; plugin: string }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
@@ -63,6 +66,7 @@ export function parseHash(hash: string): Route {
   if (parts.length === 1 && (SIMPLE as readonly string[]).includes(parts[0])) return { kind: parts[0] as (typeof SIMPLE)[number] };
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
+  if (parts[0] === "automations" && NAME.test(parts[1] ?? "") && parts.length === 2) return { kind: "automations", plugin: parts[1] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
@@ -94,6 +98,7 @@ export class Shell {
   #pages: PagesViews;
   #contacts: ContactsView;
   #sending: SendingView;
+  #automations: AutomationsView;
   #home: PluginsHome;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
@@ -107,6 +112,7 @@ export class Shell {
     this.#pages = new PagesViews({ client, onChange: rerender, format });
     this.#contacts = new ContactsView({ client, onChange: rerender, format });
     this.#sending = new SendingView({ client, onChange: rerender, format });
+    this.#automations = new AutomationsView({ client, onChange: rerender, format });
     this.#home = new PluginsHome({ client, onChange: rerender, format });
     this.#account = new AccountViews({
       client,
@@ -135,6 +141,7 @@ export class Shell {
     this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#contacts = new ContactsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#automations = new AutomationsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#home = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#account.reset();
   }
@@ -144,6 +151,7 @@ export class Shell {
     this.#pages.leave(route.kind);
     this.#contacts.leave(route.kind);
     this.#sending.leave(route.kind);
+    this.#automations.leave(route.kind);
     this.#home.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open the plugin
@@ -190,6 +198,8 @@ export class Shell {
         return this.#pages.business(me);
       case "sending":
         return this.#sending.render(me);
+      case "automations":
+        return this.#automations.render(me, route.plugin);
       case "home":
         return this.#home.render(me);
       case "plugin":
