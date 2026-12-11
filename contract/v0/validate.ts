@@ -399,6 +399,14 @@ function checkManifest(m: Manifest, add: Add): void {
     if (e.readScopes !== undefined && minorOf(m.contractVersion) < 3)
       add("manifest.contract-feature", F, `/events/emits/${i}/readScopes`, 'readScopes is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
   });
+
+  // The same for 0.4 (the marketing suite).
+  if (minorOf(m.contractVersion) < 4) {
+    const why = (what: string) => `${what} is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json`;
+    m.scopes.forEach((s, i) => {
+      if (SCOPES_SINCE_0_4.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
+    });
+  }
 }
 
 // The read scopes a subscriber needs to receive `type` (issue #12): a core
@@ -435,6 +443,7 @@ export const roleMayRun = (action: { roles?: readonly string[] }, role: string):
 const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const SCOPES_SINCE_0_3 = ["crm.consent.write"];
 const EVENTS_SINCE_0_3 = ["crm.contact.deleted"];
+const SCOPES_SINCE_0_4: string[] = [];
 const minorOf = (v: string) => Number(v.split(".")[1]);
 // The field type each contact field must use (manager decision on PR #88).
 const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };

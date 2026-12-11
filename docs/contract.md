@@ -87,7 +87,7 @@ Full definition: `contract/v0/manifest.schema.json`. The reference example is `p
 
 | Field | Required | Meaning |
 |-------|----------|---------|
-| `contractVersion` | yes | `"0.1"`, `"0.2"` or `"0.3"` |
+| `contractVersion` | yes | `"0.1"`, `"0.2"`, `"0.3"` or `"0.4"` |
 | `name` | yes | Plugin id: lowercase letters, digits and hyphens, 2 to 40 characters. Every event the plugin emits starts with `<name>.`. It cannot change in an upgrade. |
 | `displayName` | yes | Name shown in the shell |
 | `version` | yes | Semver without build metadata |
