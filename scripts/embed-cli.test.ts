@@ -849,6 +849,7 @@ describe("add keeps the site's own domains in routes (issue #151)", () => {
     assert.deepEqual(routesOf(dir), [cd("example.com"), cd("app.example.com")]);
     assert.match(t.text, /routes after add, so the domains the next deploy keeps: example\.com \(custom domain\), app\.example\.com \(custom domain\)\. A deploy removes any custom domain not in this list\./);
     assert.match(t.text, /Note: add could not read the custom domains the site's Worker has now \(no Wrangler login\)\. If the site serves any domain not listed above/);
+    assert.match(t.text, /Warning: The deploy points example\.com at this Worker\. In CI, without a terminal, Wrangler replaces any DNS record or other Worker serving it without asking\. If the public site is served from somewhere else, take it out of routes before deploying\./);
     assert.match(t.text, /"workers_dev": true/, "the workers.dev address the routes turn off is named");
     assert.ok(t.text.indexOf("routes after add") < t.text.indexOf("Done: the files above are written"), "in the plan, before anything is written");
   });
@@ -861,6 +862,7 @@ describe("add keeps the site's own domains in routes (issue #151)", () => {
     assert.deepEqual(t.fetches, []);
     assert.ok(!t.calls.some((c) => c.args.includes("auth")));
     assert.match(t.text, /could not read the custom domains the site's Worker has now \(run by an agent\)/);
+    assert.match(t.text, /Warning: The deploy points example\.com at this Worker\. In CI/);
     assert.match(t.text, /domains the next deploy keeps: example\.com \(custom domain\), app\.example\.com \(custom domain\)\. A deploy removes any custom domain not in this list/);
   });
 
@@ -877,6 +879,7 @@ describe("add keeps the site's own domains in routes (issue #151)", () => {
     assert.match(t.text, /\+ routes: example\.com, www\.example\.com \(the site's custom domains, kept\)/);
     assert.match(t.text, /domains the next deploy keeps: example\.com \(custom domain\), www\.example\.com \(custom domain\), app\.example\.com \(custom domain\)/);
     assert.doesNotMatch(t.text, /could not read/);
+    assert.doesNotMatch(t.text, /The deploy points/, "example.com is already this Worker's custom domain");
   });
 
   test("the config's account_id is used; a public host the Worker does not serve yet is named", async () => {
@@ -886,7 +889,7 @@ describe("add keeps the site's own domains in routes (issue #151)", () => {
     assert.ok(!t.calls.some((c) => c.args.includes("whoami")), "no account lookup when the config names one");
     assert.match(t.fetches[0].url, /accounts\/fedcba9876543210fedcba9876543210\/workers\/domains/);
     assert.deepEqual(routesOf(dir), [cd("example.com"), cd("app.example.com")]);
-    assert.match(t.text, /example\.com is not a custom domain of the Worker shop now: the deploy makes it one/);
+    assert.match(t.text, /Warning: The deploy points example\.com at this Worker \(it is not a custom domain of the Worker shop now\)\. In CI, without a terminal, Wrangler replaces any DNS record or other Worker serving it without asking\. If the public site is served from somewhere else, take it out of routes before deploying\./);
   });
 
   test("a login with several accounts and no account_id, or an API error: the public domain is kept and add says it could not read", async () => {
@@ -938,8 +941,8 @@ describe("build check: routes keep the public host (issue #152)", () => {
     assert.ok(afterBuild(b.dir, b.client, PKG).problems.some((x: string) => /leave out the public host example\.com/.test(x)));
   });
 
-  test("both hosts, a zone route that serves the public host, or no routes at all pass", () => {
-    for (const routes of [[{ pattern: "example.com", custom_domain: true }, { pattern: "app.example.com", custom_domain: true }], ["example.com/*", { pattern: "app.example.com", custom_domain: true }], [{ pattern: "*example.com/*", zone_name: "example.com" }], undefined, []]) {
+  test("both hosts, a zone route that serves the public host, zone routes only, or no routes at all pass", () => {
+    for (const routes of [[{ pattern: "example.com", custom_domain: true }, { pattern: "app.example.com", custom_domain: true }], ["example.com/*", { pattern: "app.example.com", custom_domain: true }], [{ pattern: "*example.com/*", zone_name: "example.com" }], ["shop.example.org/*"], undefined, []]) {
       const c = base();
       if (routes === undefined) delete c.routes;
       else c.routes = routes;

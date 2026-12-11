@@ -391,6 +391,7 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   // every custom domain the Worker has now, read with the person's login.
   const siteRoutes = Array.isArray(cfg.routes) ? cfg.routes : [];
   const domainNotes = [];
+  const domainWarnings = [];
   if (!siteRoutes.some((r) => r && typeof r === "object" && r.custom_domain === true)) {
     const keep = [];
     if (originHost && !siteRoutes.some((r) => routeCovers(r, originHost))) keep.push(originHost);
@@ -401,10 +402,13 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
       if (d.problem) why = d.problem;
       else read = d.hosts;
     }
-    if (read) {
-      if (keep.includes(originHost) && !read.includes(originHost)) domainNotes.push(`${originHost} is not a custom domain of the Worker ${cfg.name} now: the deploy makes it one and points it at this Worker. If the public site is served from somewhere else, take it out of routes before deploying.`);
-      keep.push(...read);
-    } else domainNotes.push(`add could not read the custom domains the site's Worker has now (${why}). If the site serves any domain not listed above (a www. host, a second domain), add it to routes before deploying: a deploy removes any custom domain not in this list.`);
+    // Without a terminal (CI), Wrangler's custom-domain publish overrides an
+    // existing DNS record or another Worker's domain without asking. So a
+    // public host written here that is not already this Worker's custom
+    // domain (or could not be checked) gets a warning.
+    if (keep.includes(originHost) && !read?.includes(originHost)) domainWarnings.push(`The deploy points ${originHost} at this Worker${read ? ` (it is not a custom domain of the Worker ${cfg.name} now)` : ""}. In CI, without a terminal, Wrangler replaces any DNS record or other Worker serving it without asking. If the public site is served from somewhere else, take it out of routes before deploying.`);
+    if (read) keep.push(...read);
+    else domainNotes.push(`add could not read the custom domains the site's Worker has now (${why}). If the site serves any domain not listed above (a www. host, a second domain), add it to routes before deploying: a deploy removes any custom domain not in this list.`);
     const keepDomains = [...new Set(keep)].filter((h) => h !== appHost);
     if (keepDomains.length) {
       merged = mergeConfig(pre.text, required, { ...mergeOptions, keepDomains });
@@ -419,6 +423,7 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   out(`  Admin address: ${appHost}; public origin: ${publicOrigin.replace(/\/$/, "")}\n  Cloudflare names (from ${appHost}): ${cfNames.database}, ${cfNames.workflows.join(", ")}; rate-limit ids ${cfNames.ratelimits.join(", ")}\n`);
   out(`  ${pre.configFile.name}:\n${merged.changes.map((c) => `    + ${c}`).join("\n")}\n`);
   out(`  routes after add, so the domains the next deploy keeps: ${routesAfter.join(", ")}. A deploy removes any custom domain not in this list.\n`);
+  for (const w of domainWarnings) out(`  Warning: ${w}\n`);
   for (const n of domainNotes) out(`  Note: ${n}\n`);
   if (adapterDefaultMain(cfg.main)) out(`  ${ENTRY}: new, the Worker entry (docs/embed.md section 4.4)\n`);
   else out(`  main: kept (${cfg.main}, already an opensignoff entry)\n`);

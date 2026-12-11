@@ -142,12 +142,13 @@ export function checkOutput(o) {
   // Issue #152: routes that leave out the public host. Once routes hold a
   // custom domain, a deploy removes every custom domain of the Worker that is
   // not in them, a dashboard-set one included, and the public site stops
-  // resolving. No routes at all leaves the dashboard's domains alone.
+  // resolving. Routes with no custom domain (none at all, or zone routes
+  // only) leave the dashboard's custom domains alone, so they pass.
   if (!o.local) {
     const routes = [...(Array.isArray(config.routes) ? config.routes : []), ...(config.route ? [config.route] : [])];
     const usable = (h) => typeof h === "string" && HOST.test(h) && h.includes(".") && !isLocal(h) && h !== "127.0.0.1";
     const want = usable(publicHost) ? publicHost : usable(o.siteHost) ? o.siteHost : null;
-    if (routes.length && want && !routes.some((r) => routeCovers(r, want))) {
+    if (routes.some((r) => r && typeof r === "object" && r.custom_domain === true) && want &&!routes.some((r) => routeCovers(r, want))) {
       problems.push(`routes leave out the public host ${want} (${usable(publicHost) ? "OS_PUBLIC_ORIGIN" : "Astro site"}). Once routes hold a custom domain, a deploy removes every custom domain of the Worker that is not in them, so the public site would stop resolving. Add this entry to "routes" in the Wrangler config: { "pattern": "${want}", "custom_domain": true }`);
     }
   }
