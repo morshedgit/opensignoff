@@ -416,7 +416,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
   {
     // Issue #166: the uninstalled plugins whose database is kept, a read
     // copy of each supervisor's own record, for the shell's Plugins screen.
-    name: "0014_uninstall_kept_data",
+    name: "0015_uninstall_kept_data",
     statements: [
       `CREATE TABLE IF NOT EXISTS kept_plugin_data (
         name TEXT PRIMARY KEY,
