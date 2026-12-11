@@ -17,7 +17,7 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 
 ## 1. Versioning
 
-- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.3`. The kernel accepts `0.1`, `0.2` and `0.3` bundles; a `0.1` or `0.2` bundle validates unchanged. salon-walkin is a `0.3` bundle from issue #157 (it records implied consent and declares its aftercare text as transactional); the contract tests build its `0.1` and `0.2` forms by removing those two parts.
+- Both `manifest.json` and `ui.json` carry `"contractVersion": "<major>.<minor>"`. This release is `0.4`. The kernel accepts `0.1`, `0.2`, `0.3` and `0.4` bundles; a `0.1`, `0.2` or `0.3` bundle validates unchanged. salon-walkin is a `0.3` bundle from issue #157 (it records implied consent and declares its aftercare text as transactional); the contract tests build its `0.1` and `0.2` forms by removing those two parts.
 - The major version is the directory: `contract/v0`, later `contract/v1`. A breaking change (a removed or renamed field, scope or method, or a stricter rule that rejects a bundle that used to pass) starts a new major directory. The kernel keeps loading the old major until every installed plugin has moved.
 - A minor version only adds things: new optional fields, new scopes, new components, new stub methods. A kernel that implements `0.N` accepts any `0.M` with `M <= N`, and rejects a newer minor with `manifest.contract-version` so that a plugin never relies on something the kernel does not have.
 - `ui.json` must name the same `contractVersion` as `manifest.json`.
@@ -31,7 +31,7 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 - Validator codes `manifest.contract-feature`, `manifest.form-field-name`, `manifest.form-options`, `manifest.form-contact-field`, `manifest.form-length`, `manifest.form-event` and `manifest.form-path`, and `changedForms` and `removedForms` in `validateUpgrade` (section 9).
 - **A bundle that uses a 0.2 feature must say 0.2** (manager decision on PR #88): a `0.1` manifest with `public` or any of the three new scopes fails with `manifest.contract-feature`, so a kernel that only knows 0.1 refuses it by version, not with a puzzling schema error.
 
-**What 0.3 adds** (milestone "contract 0.3", owner decisions 2026-12-11). Every addition is optional:
+**What 0.3 added** (milestone "contract 0.3", owner decisions 2026-12-11). Every addition is optional:
 
 - Per-action roles (issue #22): an optional `roles` list on each manifest action (section 7), validator codes `manifest.action-roles` and `manifest.contract-feature` for `roles` in an older bundle, and `widenedRoles` in `validateUpgrade` (section 9).
 - The consent text of `notify.contact` says an Owner or a Marketer approves each message (issue #165, docs/kernel.md section 9).
@@ -44,6 +44,10 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 - `changedMessageClasses` in `validateUpgrade` (issue #161): a new or changed class needs consent (section 9).
 - A core event `crm.contact.deleted` (issue #163, needs `crm.contacts.read` like the other contact events): an Owner deleted a contact on the person's request. Payload `{ contactId, deletionId, dealIds }`. A plugin that keeps anything about contacts subscribes to it and deletes what it keeps for that contact and those deals; handling it without an error is the plugin's confirmation, and every plugin that could hold contact data and did not confirm is listed to the Owner and gets an attention line in its log (docs/kernel.md section 20). Subscribing to it needs `0.3` (`manifest.contract-feature`). The MCP `get_contract` rules say so.
 - A bundle that uses any 0.3 addition must say `0.3` (`manifest.contract-feature`, as for 0.2).
+
+**What 0.4 adds** (milestone "contract 0.4", owner decisions 2026-12-11: the marketing suite). Every addition is optional:
+
+- A bundle that uses any 0.4 addition must say `0.4` (`manifest.contract-feature`, as for 0.2 and 0.3).
 
 ## 2. The bundle
 
