@@ -320,26 +320,66 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     return this.get(id);
   }
 
-  // The cron's claim on up to `limit` deferred sends that are due, oldest
-  // first. Selected and leased with no await in between, so two cron runs
-  // never both take one. A lease older than DEFERRED_LEASE_MS (a run that
-  // died) can be taken again; a send is then tried twice at worst, never lost.
-  claimDeferred(limit: number): Approval[] {
-    const now = Date.now();
-    const rows = this.ctx.storage.sql
+  // The cron's claim on the oldest deferred send that is due and still
+  // inside its life, taken right before it is sent. Selected and leased with
+  // no await in between, so two cron runs never both take it. A leased
+  // ticket is never claimed again: a run that stopped part-way may have sent
+  // it, so endStaleDeferred ends it instead, and a message is never sent
+  // twice. defer() clears the lease, which is safe: the daily limit refuses
+  // (SendDeferred) before the channel is called.
+  claimDeferred(): Approval | null {
+    const now = new Date().toISOString();
+    const row = this.ctx.storage.sql
       .exec<Row>(
-        "SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_until <= ? AND (deferred_lease IS NULL OR deferred_lease <= ?) ORDER BY deferred_until, decided_at, id LIMIT ?",
-        new Date(now).toISOString(),
-        new Date(now - DEFERRED_LEASE_MS).toISOString(),
-        limit,
+        "SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_until <= ? AND deferred_lease IS NULL AND (expires_at IS NULL OR expires_at > ?) ORDER BY deferred_until, decided_at, id LIMIT 1",
+        now,
+        now,
       )
+      .toArray()[0];
+    if (!row) return null;
+    this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", now, row.id);
+    return fromRow(row);
+  }
+
+  // Waiting sends whose run stopped before it finished (a lease older than
+  // DEFERRED_STALE_MS, with no result): each gets `result` as its outcome,
+  // once, and is never sent again.
+  endStaleDeferred(result: NonNullable<Approval["result"]>): Approval[] {
+    const cutoff = new Date(Date.now() - DEFERRED_STALE_MS).toISOString();
+    const rows = this.ctx.storage.sql
+      .exec<Row>("SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_lease IS NOT NULL AND deferred_lease <= ?", cutoff)
       .toArray();
-    for (const r of rows) this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", new Date(now).toISOString(), r.id);
-    return rows.map(fromRow);
+    for (const r of rows) {
+      this.ctx.storage.sql.exec("UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND result IS NULL", JSON.stringify(result), r.id);
+    }
+    return rows.map((r) => this.get(r.id)!);
+  }
+
+  // Called by the ticket's Workflow when its wait ends: a send still waiting
+  // for the daily limit, not leased, and past its life gets `result` and is
+  // never sent. True when it did.
+  endExpiredDeferred(id: string, result: NonNullable<Approval["result"]>): boolean {
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "UPDATE approvals SET result = ?, deferred_until = NULL WHERE id = ? AND state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_lease IS NULL AND expires_at <= ?",
+      JSON.stringify(result),
+      id,
+      new Date(Date.now() + 5000).toISOString(),
+    );
+    return rowsWritten > 0;
+  }
+
+  // Test routes only (issue #164): moves a ticket's expiry or lease into the
+  // past, as if time had gone by.
+  backdateForTest(id: string, what: { expired?: boolean; leaseMinutesAgo?: number }): Approval | null {
+    if (what.expired) this.ctx.storage.sql.exec("UPDATE approvals SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1000).toISOString(), id);
+    if (typeof what.leaseMinutesAgo === "number") this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", new Date(Date.now() - what.leaseMinutesAgo * 60_000).toISOString(), id);
+    return this.get(id);
   }
 }
 
-const DEFERRED_LEASE_MS = 10 * 60_000;
+// A lease this old belongs to a run that stopped: a cron run sends for at
+// most DEFERRED_RUN_MS, and each send is bounded by the gateway timeout.
+const DEFERRED_STALE_MS = 15 * 60_000;
 
 export const isKernelScope = (scope: string) => scope.startsWith("kernel.");
 
@@ -798,23 +838,52 @@ async function performApproved(env: KernelEnv, approval: Approval, by: { userId:
   return done;
 }
 
+// Kernel text for a waiting send that will never go (issue #164).
+export const DEFERRED_STOPPED_REASON = "The run sending this approved message stopped before it finished, so it may have been sent. It is not sent again; check before asking again.";
+export const DEFERRED_EXPIRED_REASON = "Its 30-day life ended while it waited for the daily sending limit. Nothing was sent.";
+const deferredFailure = (reason: string) => ({ kind: "untrusted_data" as const, value: { ok: false, error: reason, reason }, source: "plugin" as const });
+
+async function logDeferredEnd(env: KernelEnv, a: Approval, reason: string): Promise<void> {
+  try {
+    await pluginLog(env, a.plugin, "approval.failed", `Sign-off ${a.approvalId} was approved, but it did not go through: ${reason}`, { approvalId: a.approvalId, scope: a.scope });
+  } catch (err) {
+    console.error(`could not log the end of waiting approval ${a.approvalId}: ${errorMessage(err)}`);
+  }
+}
+
 // The cron (issue #164): approved sends whose waiting time is up, oldest
-// first, at most DEFERRED_PER_RUN a minute. Each goes through the same
-// performer, so its grant and the contact's consent are checked again now.
-// One still over the limit waits again until the next day, and so does the
-// rest of the batch: the day is full.
+// first, each claimed right before it is sent, at most DEFERRED_PER_RUN and
+// for at most DEFERRED_RUN_MS a run, so runs a minute apart never overlap.
+// Each goes through the same performer, so its grant and the contact's
+// consent are checked again now. One still over the limit waits again until
+// the next day, and the run stops: the day is full. First, a send whose run
+// stopped part-way is ended with a failure and never sent again, so a
+// message is sent at most once.
 export const DEFERRED_PER_RUN = 50;
-export async function sendDeferredApprovals(env: KernelEnv): Promise<{ sent: number; waiting: number }> {
+const DEFERRED_RUN_MS = 50_000;
+export async function sendDeferredApprovals(env: KernelEnv): Promise<{ sent: number; waiting: number; stopped: number }> {
   const queue = approvalQueue(env);
-  const due = await queue.claimDeferred(DEFERRED_PER_RUN);
+  const stale = await queue.endStaleDeferred(deferredFailure(DEFERRED_STOPPED_REASON));
+  for (const a of stale) {
+    await logDeferredEnd(env, a, DEFERRED_STOPPED_REASON);
+    await signalTicket(env, a.approvalId);
+  }
+  const start = Date.now();
   let sent = 0;
-  for (const [i, a] of due.entries()) {
+  for (let i = 0; i < DEFERRED_PER_RUN && Date.now() - start < DEFERRED_RUN_MS; i++) {
+    const a = await queue.claimDeferred();
+    if (!a) break;
     const after = await performApproved(env, a, a.decidedBy ?? { userId: "unknown" });
-    if (after?.deferredUntil) {
-      for (const rest of due.slice(i + 1)) await queue.defer(rest.approvalId, after.deferredUntil);
-      return { sent, waiting: due.length - i };
-    }
+    if (after?.deferredUntil) return { sent, waiting: 1, stopped: stale.length };
     sent++;
   }
-  return { sent, waiting: 0 };
+  return { sent, waiting: 0, stopped: stale.length };
+}
+
+// The ticket's Workflow, when its wait ends (issue #164): a send that was
+// still waiting for the daily limit is ended, never sent.
+export async function endExpiredDeferred(env: KernelEnv, a: Pick<Approval, "approvalId" | "plugin" | "scope">): Promise<boolean> {
+  const ended = await approvalQueue(env).endExpiredDeferred(a.approvalId, deferredFailure(DEFERRED_EXPIRED_REASON));
+  if (ended) await logDeferredEnd(env, a as Approval, DEFERRED_EXPIRED_REASON);
+  return ended;
 }

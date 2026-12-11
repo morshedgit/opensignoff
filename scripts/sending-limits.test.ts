@@ -242,4 +242,45 @@ describe("messages per day", () => {
     assert.match(done.result.value.reason, /Nothing was sent\./);
     assert.ok(!(await outbound(p)).some((e) => e.args[0].approvalId === late));
   });
+
+  test("at most once: a send whose run stopped is ended, never sent again; one past its life is ended by its Workflow, never sent", async () => {
+    const id = (await stubOk(p, "CRM", "upsertContact", [{ phone: "5550164003", name: "Once Client" }])).contact.id as string;
+    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
+    const send = async (body: string) => (await stubOk(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body }])).approvalId as string;
+    const already = (await A.get("/settings/sending", owner)).body.sentToday as number;
+    await setLimits({ dailyMessages: already });
+    const [leasedNow, stopped, expired] = [await send("Being sent now."), await send("Run stopped."), await send("Too late.")];
+    for (const t of [leasedNow, stopped, expired]) {
+      await approve(t);
+      assert.ok((await raw(t)).deferredUntil, "waiting");
+      await k.post(`/test/approvals/${t}/deferred-due`, {});
+    }
+    await k.post(`/test/approvals/${leasedNow}/backdate`, { leaseMinutesAgo: 5 });
+    await k.post(`/test/approvals/${stopped}/backdate`, { leaseMinutesAgo: 16 });
+    await k.post(`/test/approvals/${expired}/backdate`, { expired: true });
+    await setLimits({ dailyMessages: already + 10 });
+    await cron();
+    const ended = await until("the stopped send is ended", async () => {
+      const a = await raw(stopped);
+      return a.result ? a : null;
+    });
+    assert.deepEqual(ended.result.value, { ok: false, error: DEFERRED_STOPPED, reason: DEFERRED_STOPPED });
+    assert.equal((await shown(stopped)).failure.reason, DEFERRED_STOPPED);
+    await sleep(1500);
+    assert.equal((await raw(leasedNow)).result, undefined, "a lease that is not stale is left alone");
+    assert.equal((await raw(expired)).result, undefined, "past its life: not claimed");
+    const sentNow = (await outbound(p)).map((e) => e.args[0].approvalId);
+    for (const t of [leasedNow, stopped, expired]) assert.ok(!sentNow.includes(t), "none of them was sent");
+
+    const r = await k.post(`/test/approvals/${expired}/end-expired-deferred`, {});
+    assert.equal(r.body.ended, true);
+    assert.deepEqual((await raw(expired)).result.value, { ok: false, error: DEFERRED_EXPIRED, reason: DEFERRED_EXPIRED });
+    assert.equal((await k.post(`/test/approvals/${expired}/end-expired-deferred`, {})).body.ended, false, "once");
+    const log = ((await A.get(`/plugins/${p}/log?attention=1`, owner)).body.log as any[]).filter((l) => l.kind === "approval.failed").map((l) => l.message);
+    assert.ok(log.includes(`Sign-off ${stopped} was approved, but it did not go through: ${DEFERRED_STOPPED}`));
+    assert.ok(log.includes(`Sign-off ${expired} was approved, but it did not go through: ${DEFERRED_EXPIRED}`));
+  });
 });
+
+const DEFERRED_STOPPED = "The run sending this approved message stopped before it finished, so it may have been sent. It is not sent again; check before asking again.";
+const DEFERRED_EXPIRED = "Its 30-day life ended while it waited for the daily sending limit. Nothing was sent.";
