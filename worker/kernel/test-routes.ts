@@ -223,6 +223,20 @@ app.post("/approvals/:id/deferred-due", async (c) => {
   return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
 });
 
+// Issue #167: an automation approval's end date moves into the past, and
+// the kernel's rows for a plugin's automations, as stored.
+app.post("/automations/:id/expire", async (c) => {
+  const db = await database(c.env);
+  const r = await db.prepare("UPDATE automations SET ends_at = ? WHERE id = ?").bind(new Date(Date.now() - 1000).toISOString(), c.req.param("id")).run();
+  return c.json({ changed: r.meta.changes });
+});
+app.get("/automations/:plugin", async (c) => {
+  const db = await database(c.env);
+  const rows = (await db.prepare("SELECT id, name, state, daily_cap, ends_at, reason FROM automations WHERE plugin = ? ORDER BY approved_at").bind(c.req.param("plugin")).all()).results;
+  const sends = (await db.prepare("SELECT s.automation_id, s.step, s.message, s.status, s.counted FROM automation_sends s JOIN automations a ON a.id = s.automation_id WHERE a.plugin = ? ORDER BY s.at").bind(c.req.param("plugin")).all()).results;
+  return c.json({ rows, sends });
+});
+
 // Issue #164: moves a ticket's expiry or its send lease into the past, and
 // runs what the ticket's Workflow does when its wait ends for a waiting send.
 app.post("/approvals/:id/backdate", async (c) => {
