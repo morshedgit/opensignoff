@@ -161,6 +161,14 @@
           "title": { "type": "string", "minLength": 1, "maxLength": 60 },
           "description": { "type": "string", "minLength": 1, "maxLength": 500 },
           "destructive": { "description": "Hint for MCP clients that the action removes or overwrites data.", "type": "boolean" },
+          "roles": {
+            "description": "Contract 0.3: the workspace roles whose people may run this action, from the shell or an AI client. Must include owner. Omitted: every role.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": { "enum": ["owner", "marketer", "staff"] }
+          },
           "inputSchema": { "description": "JSON Schema for the input, root type object, same keyword subset as this file.", "type": "object" }
         }
       }

@@ -55,7 +55,9 @@ export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
 
 // Minimal manifest shape for the cross-field rules; the JSON Schema is the
 // full definition.
-type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown> };
+// Contract 0.3: the roles whose people may run an action (issue #22).
+export type ActionRole = "owner" | "marketer" | "staff";
+type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown>; roles?: ActionRole[] };
 // Contract 0.3: `header` and `scheme` say how the gateway sends the secret
 // (issue #14). Both omitted: `Authorization: Bearer <secret>`, as in 0.1 and 0.2.
 type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
@@ -346,7 +348,20 @@ function checkManifest(m: Manifest, add: Add): void {
       }
     });
   }
+
+  // Contract 0.3: per-action roles (issue #22). An Owner can always run every
+  // action, so a list that leaves the Owner out is refused rather than
+  // silently widened.
+  m.actions.forEach((a, i) => {
+    if (a.roles === undefined) return;
+    if (minorOf(m.contractVersion) < 3) add("manifest.contract-feature", F, `/actions/${i}/roles`, 'roles is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
+    if (!a.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i}/roles`, 'roles must include "owner": an Owner may run every action');
+  });
 }
+
+// Whether a person with this role may run this action (issue #22). Absent
+// roles: everyone, as in contract 0.1 and 0.2.
+export const roleMayRun = (action: { roles?: readonly string[] }, role: string): boolean => action.roles === undefined || action.roles.includes(role);
 
 const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
@@ -705,6 +720,11 @@ export type UpgradeReport = BundleReport & {
   // Ids of installed public forms the new version no longer declares. Pages
   // that place them stop showing a working form; no consent is needed.
   removedForms: string[];
+  // Contract 0.3: names of actions that more roles may run than before (a
+  // role added, or the roles list removed). A new action is listed only when
+  // the update removes an action that had roles and the new one is open to a
+  // role the removed one left out (a rename must not drop a limit unseen).
+  widenedRoles: string[];
   needsConsent: boolean;
 };
 
@@ -749,6 +769,21 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
   const oldForms = new Map((before?.public?.forms ?? []).map((f) => [f.id, canonicalJson(f)]));
   const changedForms = (after?.public?.forms ?? []).filter((f) => oldForms.get(f.id) !== canonicalJson(f)).map((f) => f.id);
+  const ALL_ROLES: readonly ActionRole[] = ["owner", "marketer", "staff"];
+  const oldRoles = new Map((before?.actions ?? []).map((a) => [a.name, new Set<string>(a.roles ?? ALL_ROLES)]));
+  // An action the update removes that was limited to some roles: renaming it
+  // must not drop the limit unseen, so every new action open to a role the
+  // narrowest removed one left out counts as widened too.
+  const newNames = new Set((after?.actions ?? []).map((a) => a.name));
+  const removedLimits = (before?.actions ?? []).filter((a) => !newNames.has(a.name) && a.roles !== undefined).map((a) => new Set<string>(a.roles));
+  const wider = (roles: readonly string[], than: Set<string>) => roles.some((r) => !than.has(r));
+  const widenedRoles = (after?.actions ?? [])
+    .filter((a) => {
+      const roles = a.roles ?? ALL_ROLES;
+      const old = oldRoles.get(a.name);
+      return old ? wider(roles, old) : removedLimits.some((limit) => wider(roles, limit));
+    })
+    .map((a) => a.name);
   return {
     ok: errors.length === 0,
     errors,
@@ -762,7 +797,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
     changedForms,
     removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f) => f.id === id)),
-    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length > 0,
+    widenedRoles,
+    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + widenedRoles.length > 0,
   };
 }
 

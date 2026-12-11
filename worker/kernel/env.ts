@@ -145,4 +145,4 @@ export const errorMessage = (err: unknown) => (err instanceof Error ? err.messag
 
 // Expected refusals are returned, not thrown, so their HTTP status survives
 // the RPC hop from a Durable Object.
-export type Refusal = { ok: false; status: 400 | 404 | 409 | 422; error: string; errors?: unknown[] };
+export type Refusal = { ok: false; status: 400 | 403 | 404 | 409 | 422; error: string; errors?: unknown[] };

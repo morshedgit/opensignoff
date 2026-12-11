@@ -670,6 +670,14 @@ describe("approval inbox", () => {
     assert.match(textContent(card), /Action run by\s*Owner, owner@example\.test \(owner\), that is you/);
   });
 
+  test("a Marketer is not offered Approve on a send their own action queued (issue #165)", async () => {
+    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" } };
+    const client = { listApprovals: async () => [{ approvalId: "q4", state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "m1", email: "marketer@example.test", name: "Marketer", role: "marketer", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q4");
+    assert.equal(byTag(card, "button").some((b) => b.attrs.value === "approve"), false, "Approve is not offered");
+    assert.match(textContent(card), /You ran the action that asked for this send, so an Owner or another Marketer must approve it/);
+  });
+
   test("a sign-off a workspace user asked for names them in the heading; the requester is not offered Approve (issue #27)", async () => {
     const payload = { kind: "request", title: "Holiday designs", items: [{ kind: "text", label: "Copy", text: "Sale" }] };
     const base = { state: "pending", scope: "approvals.request", plugin: { name: "core", displayName: "core", version: "" }, createdAt: "2026-12-02T10:00:00Z", payload };
