@@ -7,10 +7,12 @@
 // deletes expired sessions and old login attempts (identity.ts purgeExpired),
 // old plugin log lines (events.ts prunePluginLog) and ended form counter
 // windows (forms.ts purgeFormCounters, issue #78).
+import { sendDeferredApprovals } from "./approvals.ts";
 import type { KernelEnv } from "./env.ts";
 import { prunePluginLog } from "./events.ts";
 import { purgeFormCounters } from "./forms.ts";
 import { purgeExpired } from "./identity.ts";
+import { purgeSendCounters } from "./send-limits.ts";
 import { runCrons } from "./workflows.ts";
 
 export function runKernelCron(controller: ScheduledController, env: KernelEnv, ctx: ExecutionContext): void {
@@ -22,4 +24,8 @@ export function runKernelCron(controller: ScheduledController, env: KernelEnv, c
   ctx.waitUntil(purgeExpired(env).catch((err) => console.error(`purge failed: ${err}`)));
   ctx.waitUntil(prunePluginLog(env).catch((err) => console.error(`log prune failed: ${err}`)));
   ctx.waitUntil(purgeFormCounters(env).catch((err) => console.error(`form counter purge failed: ${err}`)));
+  // Issue #164: approved sends that waited for the daily sending limit, and
+  // the sending counters of days that have ended.
+  ctx.waitUntil(sendDeferredApprovals(env).catch((err) => console.error(`deferred sends failed: ${err}`)));
+  ctx.waitUntil(purgeSendCounters(env).catch((err) => console.error(`send counter purge failed: ${err}`)));
 }

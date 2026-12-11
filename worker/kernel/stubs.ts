@@ -35,6 +35,7 @@ import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
 import { getUser } from "./identity.ts";
 import { createDraftPreview, livePages, MAX_PENDING_PUBLISH, preparePage, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
+import { noticePendingCap, pendingCapText, SEND_SCOPES, sendingSettings } from "./send-limits.ts";
 
 export type StubProps = {
   plugin: string;
@@ -257,6 +258,21 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   }
 }
 
+// A gated send (notify.contact, http.write) goes into the queue only while
+// the plugin has fewer send requests waiting than the Owner's cap (issue
+// #164). Over it the call throws the kernel's reason, nothing is queued, and
+// the Owners get one notice per plugin per UTC day.
+async function queueSend(env: KernelEnv, ticket: { plugin: string; scope: string; title: string; request: unknown; runBy: string | null }): Promise<ApprovalTicket> {
+  const cap = (await sendingSettings(env)).pendingPerPlugin;
+  try {
+    return await approvalQueue(env).create({ ...ticket, maxPending: cap, pendingScopes: SEND_SCOPES });
+  } catch (err) {
+    if (!errorMessage(err).includes(PENDING_LIMIT_ERROR)) throw err;
+    await noticePendingCap(env, ticket.plugin, cap);
+    throw new Error(pendingCapText(ticket.plugin, cap));
+  }
+}
+
 export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // In-app notification to workspace users (default: Owners).
   async team(message: TeamMessage) {
@@ -271,7 +287,7 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     // The installed manifest: only a class the Owner approved at install
     // makes a message transactional (issue #161).
     const stored = await prepareContactMessage(this.env, message, await plugins(this.env, this.ctx.props.plugin).manifest());
-    return approvalQueue(this.env).create({
+    return queueSend(this.env, {
       plugin: this.ctx.props.plugin,
       scope: "notify.contact",
       title: `Send ${stored.purpose?.kind === "transactional" ? "transactional" : "marketing"} ${stored.message.channel} to contact ${stored.message.contactId}`,
@@ -297,7 +313,7 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     if (!["POST", "PUT", "PATCH", "DELETE"].includes(request?.method)) throw new Error("method must be POST, PUT, PATCH or DELETE");
     if (typeof request.purpose !== "string" || request.purpose === "") throw new Error("purpose is required");
     const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
-    return approvalQueue(this.env).create({
+    return queueSend(this.env, {
       plugin: this.ctx.props.plugin,
       scope: "http.write",
       title: `${prepared.method} ${prepared.url}`,

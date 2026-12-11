@@ -22,6 +22,7 @@ export { shellLookups } from "./approval-view.ts";
 import { deliverContactMessage, notifyUsers, type StoredContactMessage } from "./notify.ts";
 import { affectedPages, pagePayload, publishFromTicket, PUBLISH_SCOPE, type PreparedPage } from "./pages.ts";
 import { database } from "./schema.ts";
+import { deferredText, SendDeferred } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -67,6 +68,9 @@ export type Approval = {
   comment?: { kind: "untrusted_text"; text: string; source: "approver_comment" };
   // Set after an approved ticket was performed.
   result?: { kind: "untrusted_data"; value: unknown; source: "http" | "plugin" };
+  // An approved send over the daily sending limit (issue #164): not
+  // performed yet, it waits until this time and the cron sends it then.
+  deferredUntil?: string;
   // Kernel text: why the kernel withdrew this ticket (issue #166).
   withdrawnReason?: string;
 };
@@ -87,6 +91,8 @@ type Row = {
   decided_by: string | null;
   comment: string | null;
   result: string | null;
+  deferred_until: string | null;
+  deferred_lease: string | null;
   withdrawn_reason: string | null;
 };
 
@@ -117,6 +123,7 @@ const fromRow = (r: Row): Approval => ({
   ...(r.decided_by ? { decidedBy: { userId: r.decided_by } } : {}),
   ...(r.comment !== null ? { comment: { kind: "untrusted_text" as const, text: r.comment, source: "approver_comment" as const } } : {}),
   ...(r.result !== null ? { result: JSON.parse(r.result) } : {}),
+  ...(r.deferred_until && r.result === null ? { deferredUntil: r.deferred_until } : {}),
   ...(r.withdrawn_reason ? { withdrawnReason: r.withdrawn_reason } : {}),
 });
 
@@ -157,6 +164,10 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
     // Issue #52: who ran the plugin action that queued a gated send.
     if (!cols.has("run_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN run_by TEXT");
+    // Issue #164: an approved send waiting for the next day's sending limit,
+    // and the cron's claim on it while it sends.
+    if (!cols.has("deferred_until")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_until TEXT");
+    if (!cols.has("deferred_lease")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_lease TEXT");
     // Issue #166: why the kernel withdrew a ticket.
     if (!cols.has("withdrawn_reason")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN withdrawn_reason TEXT");
     this.backfillRequesters();
@@ -181,11 +192,13 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // the plugin). If the Workflow cannot start, the ticket is removed again:
   // a ticket that can never expire or be announced is not created.
   // `maxPending`: refuse (PENDING_LIMIT_ERROR) when this plugin already has
-  // that many pending tickets of this scope. Checked and inserted with no
+  // that many pending tickets of this scope, or of `pendingScopes` together
+  // when given (the send cap, issue #164). Checked and inserted with no
   // await in between, so two calls cannot both take the last place.
-  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; runBy?: string | null; expiresInMs?: number; maxPending?: number }): Promise<ApprovalTicket> {
+  async create(input: { plugin: string; scope: ApprovalScope; title: string; request: unknown; approver?: string | null; requestedBy?: string | null; runBy?: string | null; expiresInMs?: number; maxPending?: number; pendingScopes?: readonly string[] }): Promise<ApprovalTicket> {
     if (input.maxPending !== undefined) {
-      const { n } = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE plugin = ? AND scope = ? AND state = 'pending'", input.plugin, input.scope).one();
+      const scopes = input.pendingScopes?.length ? [...input.pendingScopes] : [input.scope];
+      const { n } = this.ctx.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM approvals WHERE plugin = ? AND scope IN (${scopes.map(() => "?").join(", ")}) AND state = 'pending'`, input.plugin, ...scopes).one();
       if (n >= input.maxPending) throw new Error(`${PENDING_LIMIT_ERROR}: ${n}`);
     }
     const id = crypto.randomUUID();
@@ -297,10 +310,76 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   }
 
   setResult(id: string, result: NonNullable<Approval["result"]>): Approval | null {
-    this.ctx.storage.sql.exec("UPDATE approvals SET result = ? WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
+    this.ctx.storage.sql.exec("UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
+    return this.get(id);
+  }
+
+  // Issue #164: an approved send over the daily limit waits until `until`.
+  defer(id: string, until: string): Approval | null {
+    this.ctx.storage.sql.exec("UPDATE approvals SET deferred_until = ?, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL", until, id);
+    return this.get(id);
+  }
+
+  // The cron's claim on the oldest deferred send that is due and still
+  // inside its life, taken right before it is sent. Selected and leased with
+  // no await in between, so two cron runs never both take it. A leased
+  // ticket is never claimed again: a run that stopped part-way may have sent
+  // it, so endStaleDeferred ends it instead, and a message is never sent
+  // twice. defer() clears the lease, which is safe: the daily limit refuses
+  // (SendDeferred) before the channel is called.
+  claimDeferred(): Approval | null {
+    const now = new Date().toISOString();
+    const row = this.ctx.storage.sql
+      .exec<Row>(
+        "SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_until <= ? AND deferred_lease IS NULL AND (expires_at IS NULL OR expires_at > ?) ORDER BY deferred_until, decided_at, id LIMIT 1",
+        now,
+        now,
+      )
+      .toArray()[0];
+    if (!row) return null;
+    this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", now, row.id);
+    return fromRow(row);
+  }
+
+  // Waiting sends whose run stopped before it finished (a lease older than
+  // DEFERRED_STALE_MS, with no result): each gets `result` as its outcome,
+  // once, and is never sent again.
+  endStaleDeferred(result: NonNullable<Approval["result"]>): Approval[] {
+    const cutoff = new Date(Date.now() - DEFERRED_STALE_MS).toISOString();
+    const rows = this.ctx.storage.sql
+      .exec<Row>("SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_lease IS NOT NULL AND deferred_lease <= ?", cutoff)
+      .toArray();
+    for (const r of rows) {
+      this.ctx.storage.sql.exec("UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND result IS NULL", JSON.stringify(result), r.id);
+    }
+    return rows.map((r) => this.get(r.id)!);
+  }
+
+  // Called by the ticket's Workflow when its wait ends: a send still waiting
+  // for the daily limit, not leased, and past its life gets `result` and is
+  // never sent. True when it did.
+  endExpiredDeferred(id: string, result: NonNullable<Approval["result"]>): boolean {
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "UPDATE approvals SET result = ?, deferred_until = NULL WHERE id = ? AND state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_lease IS NULL AND expires_at <= ?",
+      JSON.stringify(result),
+      id,
+      new Date(Date.now() + 5000).toISOString(),
+    );
+    return rowsWritten > 0;
+  }
+
+  // Test routes only (issue #164): moves a ticket's expiry or lease into the
+  // past, as if time had gone by.
+  backdateForTest(id: string, what: { expired?: boolean; leaseMinutesAgo?: number }): Approval | null {
+    if (what.expired) this.ctx.storage.sql.exec("UPDATE approvals SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1000).toISOString(), id);
+    if (typeof what.leaseMinutesAgo === "number") this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", new Date(Date.now() - what.leaseMinutesAgo * 60_000).toISOString(), id);
     return this.get(id);
   }
 }
+
+// A lease this old belongs to a run that stopped: a cron run sends for at
+// most DEFERRED_RUN_MS, and each send is bounded by the gateway timeout.
+const DEFERRED_STALE_MS = 15 * 60_000;
 
 export const isKernelScope = (scope: string) => scope.startsWith("kernel.");
 
@@ -431,6 +510,10 @@ export type ShellApproval = {
   // `reason` is kernel text; `detail` is the error text, capped and wrapped as
   // untrusted. The state stays "approved": the decision happened, the action did not.
   failure?: { reason: string; detail?: { kind: "untrusted_text"; text: string; source: "plugin" } };
+  // Set when the ticket was approved but the send waits for the daily
+  // sending limit (issue #164): when it goes out. Outside the payload, so
+  // the digest does not change.
+  deferredUntil?: string;
   // Kernel text, set when the kernel withdrew the ticket (issue #166).
   withdrawnReason?: string;
 };
@@ -529,6 +612,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     ...(runner ? { runBy: runner } : {}),
     payload,
     ...(failureOf(a) ? { failure: failureOf(a) } : {}),
+    ...(a.deferredUntil ? { deferredUntil: a.deferredUntil } : {}),
     ...(a.withdrawnReason ? { withdrawnReason: a.withdrawnReason } : {}),
   };
   return { approval, digest: await payloadDigest(payload) };
@@ -703,11 +787,32 @@ export async function decideApproval(
     await signalTicket(env, id);
     return { status: 200, approval };
   }
+  return { status: 200, approval: await performApproved(env, approval, by) };
+}
+
+// Performs an approved ticket and records what happened: the result, a
+// failure's log line and notice, and the signal to its Workflow. A send over
+// the daily sending limit (issue #164) is not performed: the ticket keeps no
+// result, waits with `deferredUntil`, gets a log line saying when it goes,
+// and its Workflow is told only once it has gone (sendDeferredApprovals), so
+// the plugin's approvalDecided sees the real outcome.
+async function performApproved(env: KernelEnv, approval: Approval, by: { userId: string }): Promise<Approval | null> {
+  const queue = approvalQueue(env);
+  const id = approval.approvalId;
   let value: unknown;
   try {
     const perform = PERFORMERS[approval.scope];
     value = perform ? await perform(env, approval) : { ok: false, error: `no performer for ${approval.scope}` };
   } catch (err) {
+    if (err instanceof SendDeferred) {
+      const waiting = await queue.defer(id, err.until);
+      try {
+        await pluginLog(env, approval.plugin, "approval.deferred", `Sign-off ${id} was approved. ${deferredText(err.until, err.limit)}`, { approvalId: id, scope: approval.scope, until: err.until });
+      } catch (logErr) {
+        console.error(`could not log the deferral of approval ${id}: ${errorMessage(logErr)}`);
+      }
+      return waiting;
+    }
     const msg = errorMessage(err);
     value = err instanceof PerformFailure ? { ok: false, error: msg, reason: msg } : { ok: false, error: msg.length > 300 ? `${msg.slice(0, 300)} [cut]` : msg };
   }
@@ -730,5 +835,55 @@ export async function decideApproval(
   const result = { kind: "untrusted_data" as const, value, source: approval.scope === "http.write" ? ("http" as const) : ("plugin" as const) };
   const done = await queue.setResult(id, result);
   await signalTicket(env, id);
-  return { status: 200, approval: done };
+  return done;
+}
+
+// Kernel text for a waiting send that will never go (issue #164).
+export const DEFERRED_STOPPED_REASON = "The run sending this approved message stopped before it finished, so it may have been sent. It is not sent again; check before asking again.";
+export const DEFERRED_EXPIRED_REASON = "Its 30-day life ended while it waited for the daily sending limit. Nothing was sent.";
+const deferredFailure = (reason: string) => ({ kind: "untrusted_data" as const, value: { ok: false, error: reason, reason }, source: "plugin" as const });
+
+async function logDeferredEnd(env: KernelEnv, a: Approval, reason: string): Promise<void> {
+  try {
+    await pluginLog(env, a.plugin, "approval.failed", `Sign-off ${a.approvalId} was approved, but it did not go through: ${reason}`, { approvalId: a.approvalId, scope: a.scope });
+  } catch (err) {
+    console.error(`could not log the end of waiting approval ${a.approvalId}: ${errorMessage(err)}`);
+  }
+}
+
+// The cron (issue #164): approved sends whose waiting time is up, oldest
+// first, each claimed right before it is sent, at most DEFERRED_PER_RUN and
+// for at most DEFERRED_RUN_MS a run, so runs a minute apart never overlap.
+// Each goes through the same performer, so its grant and the contact's
+// consent are checked again now. One still over the limit waits again until
+// the next day, and the run stops: the day is full. First, a send whose run
+// stopped part-way is ended with a failure and never sent again, so a
+// message is sent at most once.
+export const DEFERRED_PER_RUN = 50;
+const DEFERRED_RUN_MS = 50_000;
+export async function sendDeferredApprovals(env: KernelEnv): Promise<{ sent: number; waiting: number; stopped: number }> {
+  const queue = approvalQueue(env);
+  const stale = await queue.endStaleDeferred(deferredFailure(DEFERRED_STOPPED_REASON));
+  for (const a of stale) {
+    await logDeferredEnd(env, a, DEFERRED_STOPPED_REASON);
+    await signalTicket(env, a.approvalId);
+  }
+  const start = Date.now();
+  let sent = 0;
+  for (let i = 0; i < DEFERRED_PER_RUN && Date.now() - start < DEFERRED_RUN_MS; i++) {
+    const a = await queue.claimDeferred();
+    if (!a) break;
+    const after = await performApproved(env, a, a.decidedBy ?? { userId: "unknown" });
+    if (after?.deferredUntil) return { sent, waiting: 1, stopped: stale.length };
+    sent++;
+  }
+  return { sent, waiting: 0, stopped: stale.length };
+}
+
+// The ticket's Workflow, when its wait ends (issue #164): a send that was
+// still waiting for the daily limit is ended, never sent.
+export async function endExpiredDeferred(env: KernelEnv, a: Pick<Approval, "approvalId" | "plugin" | "scope">): Promise<boolean> {
+  const ended = await approvalQueue(env).endExpiredDeferred(a.approvalId, deferredFailure(DEFERRED_EXPIRED_REASON));
+  if (ended) await logDeferredEnd(env, a as Approval, DEFERRED_EXPIRED_REASON);
+  return ended;
 }

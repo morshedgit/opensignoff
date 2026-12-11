@@ -21,6 +21,9 @@ export type OutboundRef = { approvalId: string | null; plugin: string; purpose: 
 // a reason.
 export interface OutboundChannel {
   readonly name: string;
+  // The provider's own daily limit, when it has one lower than the Owner's
+  // (issue #164): messages over it wait for the next UTC day too.
+  readonly dailyLimit?: number;
   send(to: string, message: ContactMessage, ref: OutboundRef): Promise<{ ok: true; providerRef: string } | { ok: false; error: string; reason?: string }>;
 }
 
