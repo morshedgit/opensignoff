@@ -46,6 +46,7 @@ import { formatValue } from "./format.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
+import { renderFromVars, type TemplateVar } from "./template.ts";
 import { pageApproveProblems, pagePublishView, pageShapeProblems, previewPath } from "./page-signoff.ts";
 
 // "pending" and "all" list what the user may decide; "requested" lists what
@@ -479,6 +480,7 @@ export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): 
       if (!isObj(r) || !isStr(r.contactId) || !strOrNull(r.name) || !strOrNull(r.email) || !strOrNull(r.phone)) out.push("The recipient is missing.");
       else if (isObj(m) && (m.channel === "sms" ? !r.phone : !r.email)) out.push(`The contact has no ${m.channel === "sms" ? "phone number" : "email address"} on file.`);
       out.push(...purposeProblems(p.purpose as unknown, p.consent as unknown, isObj(m) ? m.messageClass : undefined));
+      if (p.template !== undefined) out.push(...templateProblems(p.template as unknown, m));
       return out;
     }
     case "http_send": {
@@ -682,7 +684,12 @@ function automationProblems(p: Record<string, unknown>): string[] {
   const messages =
     Array.isArray(p.messages) &&
     p.messages.length > 0 &&
-    p.messages.every((m) => isObj(m) && isStr(m.action) && (m.channel === "sms" || m.channel === "email") && isStr(m.body) && optStr(m.subject) && optStr(m.messageClass));
+    p.messages.every((m) => isObj(m) && isStr(m.action) && (m.channel === "sms" || m.channel === "email") &&
+        // A body, or a template (issue #159), never both.
+        (isStr(m.body) ? m.template === undefined : isObj(m.template) && isStr(m.template.body) && optStr(m.template.subject) && m.subject === undefined) &&
+        optStr(m.subject) &&
+        optStr(m.messageClass),
+    );
   const classes = Array.isArray(p.messageClasses) && p.messageClasses.every((c) => isObj(c) && isStr(c.name) && isStr(c.title) && isStr(c.description));
   if (!isStr(p.automation) || !isStr(p.title) || !isStr(p.description) || !isStr(p.workflow) || !trigger || !steps || !messages || !classes) return ["The automation is incomplete: it needs its trigger, steps and every message."];
   if (typeof p.dailyCap !== "number" || !Number.isInteger(p.dailyCap) || p.dailyCap < 1 || !isStr(p.endsAt) || !Number.isFinite(Date.parse(p.endsAt))) return ["The daily cap or the end date is missing."];
@@ -720,7 +727,20 @@ function automationView(p: Extract<ApprovalPayload, { kind: "automation" }>): VN
             : "Marketing. Sent only to contacts who consented to it on this channel; opensignoff checks that before every send.",
         ),
       ),
-      byPlugin("the message", m.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(m.subject))) : null, pre(String(m.body))),
+      isObj(m.template)
+        ? [
+            byPlugin(
+              "the template",
+              m.template.subject !== undefined ? h("p", {}, h("strong", {}, "Subject template: "), reveal(String(m.template.subject))) : null,
+              pre(String(m.template.body)),
+            ),
+            h(
+              "p",
+              { class: "muted" },
+              "Written from this template. opensignoff fills its blanks for each contact: the contact's name or first name from your contacts, and your business name and address from Settings. Each such value is one line, at most 500 characters, and never part of a link. The plugin fills nothing in it; a message where it does asks for its own sign-off.",
+            ),
+          ]
+        : byPlugin("the message", m.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(m.subject))) : null, pre(String(m.body))),
     );
   };
   let step = 0;
@@ -817,6 +837,19 @@ function missedDeletionsView(m: unknown, restoring: boolean): VNode | null {
 
 // Contract 0.3 (issues #157, #161): a marketing message carries the consent
 // it relies on; a transactional one names a class and carries none.
+// Issue #159: the card renders the template again from the placeholder
+// values the kernel stored, with the kernel's renderer, and offers Approve
+// only when that gives exactly the message that will be sent.
+const VAR_SOURCES = new Set(["contact", "business", "plugin", "default"]);
+function templateProblems(t: unknown, m: unknown): string[] {
+  if (!isObj(t) || !isStr(t.body) || !optStr(t.subject) || !Array.isArray(t.vars)) return ["The template this message was written from is incomplete."];
+  const vars = t.vars as unknown[];
+  if (!vars.every((v) => isObj(v) && isStr(v.tag) && isStr(v.name) && isStr(v.value) && VAR_SOURCES.has(v.source as string))) return ["The template's values are incomplete."];
+  const again = renderFromVars({ body: t.body, ...(t.subject !== undefined ? { subject: t.subject } : {}) }, vars as TemplateVar[]);
+  if (!again || !isObj(m) || again.body !== m.body || again.subject !== m.subject) return ["The message does not match its template and values, so it cannot be approved."];
+  return [];
+}
+
 function purposeProblems(purpose: unknown, consent: unknown, messageClass: unknown): string[] {
   if (!isObj(purpose) || (purpose.kind !== "marketing" && purpose.kind !== "transactional")) return ["What the message is for (marketing or transactional) is not known."];
   if (purpose.kind === "transactional") {
@@ -885,6 +918,45 @@ function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message
     isObj(p.automation)
       ? h("p", { class: "notice", id: "automation-not-covered" }, `The plugin sent this from its automation ${reveal(String(p.automation.name), { newlines: false })}, but that approval does not cover it, so it needs its own sign-off: ${reveal(String(p.automation.reason))}`)
       : null,
+    p.message.channel === "email" ? h("p", { class: "muted" }, "opensignoff adds your business name and address at the bottom, and for a marketing email an unsubscribe link. The plugin cannot change or remove them.") : null,
+    isObj(p.template) ? templateView(p.template) : null,
+  );
+}
+
+const VAR_FROM: Record<string, string> = {
+  contact: "the contact, from your contacts",
+  business: "Settings, Business",
+  plugin: "the plugin",
+  default: "the template's default (the value was missing)",
+};
+
+// Issue #159: the template the message was written from and each value put
+// into it. Every value is shown as text, never as markup or a link.
+function templateView(t: NonNullable<Extract<ApprovalPayload, { kind: "contact_message" }>["template"]>): VNode {
+  const vars = Array.isArray(t.vars) ? t.vars : [];
+  return h(
+    "details",
+    // Open: the approver sees the template and its values without a click (risk 3).
+    { class: "template", open: true },
+    h("summary", {}, `Written from a template with ${vars.length} placeholder${vars.length === 1 ? "" : "s"}`),
+    byPlugin(
+      "the template",
+      t.subject !== undefined ? h("p", {}, h("strong", {}, "Subject template: "), reveal(String(t.subject))) : null,
+      pre(String(t.body)),
+    ),
+    vars.length
+      ? h(
+          "table",
+          { class: "template-values" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Placeholder"), h("th", {}, "Value put in"), h("th", {}, "From"))),
+          h(
+            "tbody",
+            {},
+            vars.map((v) => h("tr", {}, h("td", {}, h("code", {}, `{{ ${reveal(String(v.tag), { newlines: false })} }}`)), h("td", {}, reveal(String(v.value), { newlines: false })), h("td", {}, VAR_FROM[v.source] ?? "(unknown)"))),
+          ),
+        )
+      : null,
+    h("p", { class: "muted" }, "The message above is this template with these values, rendered once when the plugin asked. That text is what is sent."),
   );
 }
 

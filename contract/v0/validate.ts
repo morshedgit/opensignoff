@@ -125,7 +125,7 @@ export type MessageClass = { name: string; title: string; description: string };
 // Contract 0.4 (issue #167). `trigger` names what starts the workflow's run;
 // `messages` are the exact texts its call steps send.
 export type AutomationTrigger = { action: string } | { event: string } | { cron: string };
-export type AutomationMessage = { action: string; channel: "email" | "sms"; subject?: string; body: string; messageClass?: string };
+export type AutomationMessage = { action: string; channel: "email" | "sms"; subject?: string; body?: string; template?: { subject?: string; body: string }; messageClass?: string };
 export type Automation = { name: string; title: string; description: string; workflow: string; trigger: AutomationTrigger; messages: AutomationMessage[] };
 
 // What an approval of an automation covers, built from a manifest: the
@@ -466,6 +466,16 @@ function checkAutomations(m: Manifest, add: Add): void {
       const mat = `${at}/messages/${j}`;
       if (wf && !calls.has(msg.action)) add("manifest.automation-message", F, `${mat}/action`, `"${msg.action}" is not a call step of workflow ${a.workflow}`);
       if (msg.channel === "sms" && msg.subject !== undefined) add("manifest.automation-message", F, `${mat}/subject`, "a text message (sms) has no subject");
+      // A template (issue #159) carries its own subject, and may use only the
+      // blanks the kernel fills: a value the plugin writes per person is not
+      // a fixed text, so it always gets its own ticket.
+      if (msg.template !== undefined) {
+        if (msg.subject !== undefined) add("manifest.automation-message", F, `${mat}/subject`, "a message with a template puts its subject in template.subject");
+        if (msg.channel === "sms" && msg.template.subject !== undefined) add("manifest.automation-message", F, `${mat}/template/subject`, "a text message (sms) has no subject");
+        for (const k of ["subject", "body"] as const) {
+          if (/\{\{\s*values\./.test(msg.template[k] ?? "")) add("manifest.automation-message", F, `${mat}/template/${k}`, "an automation's template may use only contact.name, contact.firstName, business.name and business.address, never values: text the plugin writes per person needs its own sign-off");
+        }
+      }
       if (msg.messageClass !== undefined && !classes.has(msg.messageClass)) add("manifest.automation-message", F, `${mat}/messageClass`, `"${msg.messageClass}" is not one of transactionalMessages`);
       const key = canonicalJson(msg);
       if (seen.has(key)) add("manifest.duplicate-name", F, mat, "this message is declared twice");

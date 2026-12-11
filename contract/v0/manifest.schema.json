@@ -264,19 +264,27 @@
             ]
           },
           "messages": {
-            "description": "Every message the automation sends, exactly as sent: the call step that sends it, the channel, the subject (email only) and the body, and the transactional class if it has one. No placeholders in this version: a text that differs in any character is not covered.",
+            "description": "Every message the automation sends, exactly as sent: the call step that sends it, the channel, either the subject (email only) and the body or a template, and the transactional class if it has one. A text or template that differs in any character is not covered. A template may use only the blanks the kernel fills (contact.name, contact.firstName, business.name, business.address), never values.",
             "type": "array",
             "minItems": 1,
             "maxItems": 16,
             "items": {
               "type": "object",
-              "required": ["action", "channel", "body"],
+              "required": ["action", "channel"],
+              "oneOf": [{ "required": ["body"] }, { "required": ["template"] }],
               "additionalProperties": false,
               "properties": {
                 "action": { "description": "The command action, a call step of the workflow, whose call sends this message.", "$ref": "#/$defs/identifier" },
                 "channel": { "enum": ["email", "sms"] },
                 "subject": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "body": { "type": "string", "minLength": 1, "maxLength": 10000 },
+                "template": {
+                  "description": "The template the step sends with NOTIFY.contact (contract 0.4, issue #159), byte for byte.",
+                  "type": "object",
+                  "required": ["body"],
+                  "additionalProperties": false,
+                  "properties": { "subject": { "type": "string", "minLength": 1, "maxLength": 200 }, "body": { "type": "string", "minLength": 1, "maxLength": 10000 } }
+                },
                 "messageClass": { "description": "One of transactionalMessages. Omitted: a marketing message, which needs the contact's consent.", "$ref": "#/$defs/identifier" }
               }
             }

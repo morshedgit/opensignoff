@@ -59,7 +59,7 @@ No tool approves, rejects, decides or publishes. `scripts/mcp.test.ts` checks th
 | `rollback_plugin` | owner | ticket | `requestUpgrade` with the earlier version's files (section 5) |
 | `request_uninstall` | owner | ticket | `requestUninstall` (issue #166): a `kernel.uninstall` ticket, with `deleteData` to delete the database when it is approved instead of keeping it for 30 days. It only creates the ticket; docs/loader.md "Uninstall path" |
 | `list_automations` | owner, marketer | read | `listAutomations` (issue #167): a plugin's declared automations and their approvals, as `untrusted_data` (source `plugin`) |
-| `request_automation` | owner, marketer | ticket | `requestAutomation` (issue #167): asks to turn on an automation with `dailyCap` and `endsAt`; a `kernel.automation` ticket with the caller as requester, so someone else approves it. docs/kernel.md section 21 |
+| `request_automation` | owner, marketer | ticket | `requestAutomation` (issue #167): asks to turn on an automation with `dailyCap` and `endsAt`; a `kernel.automation` ticket with the caller as requester, so someone else approves it. docs/kernel.md section 22 |
 | `list_plugins` | any | read | `installedPlugins` |
 | `get_plugin` | any (full bundle: owner) | read | `PluginSupervisor.installed`, `versions` |
 | `get_plugin_log` | owner | read | `readPluginLog` |

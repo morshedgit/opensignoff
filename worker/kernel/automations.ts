@@ -77,11 +77,20 @@ export const triggerMatches = (declared: AutomationTrigger, run: RunTrigger | nu
   return d[run.kind] === run.name;
 };
 
-// The seam for templates (#159): today a message is covered only when it is
-// byte for byte a declared one. A template with fixed blanks would replace
-// this comparison, and nothing else.
-export function matchMessage(declared: readonly AutomationMessage[], action: string, m: ContactMessage): number {
-  return declared.findIndex((d) => d.action === action && d.channel === m.channel && d.body === m.body && d.subject === m.subject && d.messageClass === m.messageClass);
+// Which declared message of this step the prepared message is, or -1. A
+// plain message must be byte for byte a declared body and subject; a message
+// written from a template (issue #159) must carry byte for byte a declared
+// template, and no blank may have been filled from the plugin's `values`
+// (text the plugin writes per person always gets its own ticket). The
+// kernel's blanks (the contact's name, the business) are filled when the
+// message is prepared, by the same renderer and checks as for a ticket.
+export function matchMessage(declared: readonly AutomationMessage[], action: string, s: Pick<StoredContactMessage, "message" | "template">): number {
+  const m = s.message;
+  return declared.findIndex((d) => {
+    if (d.action !== action || d.channel !== m.channel || d.messageClass !== m.messageClass) return false;
+    if (d.template === undefined) return s.template === undefined && d.body === m.body && d.subject === m.subject;
+    return s.template !== undefined && s.template.body === d.template.body && s.template.subject === d.template.subject && !s.template.vars.some((v) => v.source === "plugin");
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -323,15 +332,17 @@ export async function endChangedAutomations(env: KernelEnv, plugin: string): Pro
 // on its own ticket. Null when it is covered.
 export type Coverage = { covered: true; row: Row; messageIndex: number } | { covered: false; reason: string };
 
-export async function coverage(env: KernelEnv, plugin: string, manifest: Manifest | null, message: ContactMessage, run: RunStep | null): Promise<Coverage> {
-  const name = message.automation!;
+// `name` is the automation the plugin named; `stored` the prepared message
+// (rendered, if it came from a template).
+export async function coverage(env: KernelEnv, plugin: string, manifest: Manifest | null, name: string, stored: StoredContactMessage, run: RunStep | null): Promise<Coverage> {
   const no = (reason: string): Coverage => ({ covered: false, reason });
   const d = manifest ? automationDefinition(manifest, name) : null;
   if (!d) return no(`The plugin declares no automation ${name}.`);
   if (!run || run.workflow !== d.automation.workflow) return no(`It was not sent from a step of workflow ${d.automation.workflow}, the workflow of automation ${name}.`);
   if (!triggerMatches(d.automation.trigger, run.trigger)) return no(`The run sending it was not started the way automation ${name} says it starts.`);
-  const messageIndex = matchMessage(d.automation.messages, run.action, message);
-  if (messageIndex < 0) return no(`Its text, subject, channel or class is not exactly one of the messages approved for this step of automation ${name}.`);
+  if (stored.template?.vars.some((v) => v.source === "plugin")) return no(`It fills a blank of its template with the plugin's own text (values), which automation ${name} never sends without a sign-off of its own.`);
+  const messageIndex = matchMessage(d.automation.messages, run.action, stored);
+  if (messageIndex < 0) return no(`Its text, template, subject, channel or class is not exactly one of the messages approved for this step of automation ${name}.`);
   const row = await activeRow(env, plugin, name);
   if (!row) return no(`Automation ${name} is not turned on.`);
   if (row.definition !== automationDefinitionJson(d)) return no(`Automation ${name} changed in an update since it was approved, so its approval no longer covers it.`);

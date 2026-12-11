@@ -315,7 +315,8 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // nothing is ever performed from altered content.
   // - A contact message to it (request.recipient.contactId) has its recipient
   //   and its message replaced wholesale by the marker (types kept: strings
-  //   stay strings, the address fields become null).
+  //   stay strings, the address fields become null). The template it was
+  //   written from, with the placeholder values (issue #159), is removed.
   // - Then every ticket's title, request, comment and result has each of
   //   `needles` (the contact id, its email and phone, exactly as stored)
   //   replaced by the marker. None of them, nor the marker, holds a quote or
@@ -351,7 +352,7 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
       // The contact message itself.
       sql.exec(`UPDATE approvals SET request = json_set(request, '$.message.subject', ?) WHERE id = ? AND json_extract(request, '$.recipient.contactId') = ? AND json_type(request, '$.message.subject') = 'text'`, marker, id, contactId);
       sql.exec(
-        `UPDATE approvals SET request = json_set(request, '$.recipient', json_object('contactId', ?, 'name', NULL, 'email', NULL, 'phone', NULL), '$.message.contactId', ?, '$.message.body', ?)
+        `UPDATE approvals SET request = json_remove(json_set(request, '$.recipient', json_object('contactId', ?, 'name', NULL, 'email', NULL, 'phone', NULL), '$.message.contactId', ?, '$.message.body', ?), '$.template')
           WHERE id = ? AND json_extract(request, '$.recipient.contactId') = ?`,
         marker,
         marker,
@@ -612,9 +613,12 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       // the Owner approved at install) and the consent it relied on when the
       // ticket was created; stored, so the digest covers them. A ticket from
       // before contract 0.3 has neither and counts as marketing.
-      // Issue #167: a message that named an automation its approval did not
-      // cover says which one and why (kernel text).
-      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.automation ? { automation: s.automation } : {}) };
+      // Issue #159: a message written from a template also carries the
+      // template and every placeholder's value, as rendered when the ticket
+      // was created; `message` is still exactly what is sent. Issue #167: a
+      // message that named an automation its approval did not cover says
+      // which one and why (kernel text).
+      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.template ? { template: s.template } : {}), ...(s.automation ? { automation: s.automation } : {}) };
     }
     case AUTOMATION_SCOPE:
       return automationPayload(env, a);

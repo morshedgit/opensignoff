@@ -25,6 +25,7 @@ import { DatabaseSync } from "node:sqlite";
 import { validateSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { payloadDigest } from "../../src/shell/digest.ts";
+import { readTemplateMessage, renderTemplate, type MessageTemplate } from "../../src/shell/template.ts";
 import { PLUGINS_DIR, readPluginBundle } from "../plugin-bundle.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
@@ -157,8 +158,14 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         async team() {},
         // As the kernel: marketing unless a declared class is named, and a
         // marketing message only with consent for its channel.
-        async contact(message: { contactId: string; channel: "sms" | "email"; subject?: string; body: string; messageClass?: string }) {
-          const c = contacts.get(message.contactId);
+        async contact(input: { contactId: string; channel: "sms" | "email"; subject?: string; body?: string; messageClass?: string; template?: MessageTemplate; values?: Record<string, string> }) {
+          const c = contacts.get(input.contactId);
+          // Contract 0.4 (issue #159): rendered with the kernel's renderer,
+          // as the kernel does when it creates the ticket.
+          const tpl = readTemplateMessage(input as Record<string, unknown>);
+          const rendered = tpl ? renderTemplate(tpl.template, { contact: { name: c?.name ?? null }, business: null, values: tpl.values }) : null;
+          const { template: _t, values: _v, ...rest } = input;
+          const message = rendered ? { ...rest, body: rendered.body, ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}) } : rest;
           const cls = message.messageClass === undefined ? null : ((manifest as { transactionalMessages?: { name: string; title: string; description: string }[] }).transactionalMessages ?? []).find((x) => x.name === message.messageClass);
           if (message.messageClass !== undefined && !cls) throw new Error(`messageClass ${message.messageClass} is not declared`);
           const consent = cls ? null : consents.filter((x) => x.contactId === message.contactId && x.channel === message.channel).at(-1);
@@ -169,6 +176,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
             recipient: { contactId: message.contactId, name: c?.name ?? null, email: c?.email ?? null, phone: c?.phone ?? null },
             purpose: cls ? { kind: "transactional", class: cls.name, title: cls.title, description: cls.description } : { kind: "marketing" },
             consent: consent ? { valid: true, basis: "implied", consentId: consent.consentId, givenAt: consent.givenAt, source: manifest.name, how: consent.reason, expiresAt: consent.expiresAt } : null,
+            ...(rendered && tpl ? { template: { ...tpl.template, vars: rendered.vars } } : {}),
           });
           return { status: "pending_approval", approvalId };
         },

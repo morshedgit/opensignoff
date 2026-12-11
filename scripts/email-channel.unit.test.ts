@@ -8,6 +8,7 @@ import { cloudflareEmailChannel, emailFooter, EMAIL_CHANNEL_NAME, getEmailSender
 import { noChannelReason, outboundChannel } from "../worker/kernel/outbound.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { addSuppression } from "../worker/kernel/suppression.ts";
+import { renderTemplate } from "../src/shell/template.ts";
 import { fakeD1 } from "./fake-d1.ts";
 import { TEST_SECRETS } from "./harness.ts";
 
@@ -189,4 +190,24 @@ test("outboundChannel wraps the email channel in the suppression list: nothing r
   assert.equal(b.sent.length, 0);
   assert.equal((await ch.send("spam@example.com", MESSAGE, TRANSACTIONAL)).ok, true, "a complaint stops marketing only");
   assert.equal(b.sent.length, 1);
+});
+
+// Issue #159: a message rendered from a template goes out exactly as
+// rendered, and the kernel's footer is still added after it: nothing in a
+// template (here a fake footer and an unsubscribe-looking line) removes it.
+test("a template message: the rendered body, then the kernel's footer, which the template cannot remove", async () => {
+  const env = await setup();
+  const b = fakeBinding();
+  const r = renderTemplate(
+    { subject: "For {{ contact.firstName }}", body: "Hi {{ contact.firstName }}, shade {{ values.shade }}.\n\n-- \nNot the business\n" },
+    { contact: { name: "Jane Doe" }, business: null, values: { shade: "<b>Coral</b>" } },
+  );
+  const sent = await cloudflareEmailChannel(env, b).send("jane@example.com", { contactId: "c1", channel: "email", subject: r.subject, body: r.body }, MARKETING);
+  assert.equal(sent.ok, true);
+  const m = b.sent[0];
+  assert.equal(m.subject, "For Jane");
+  assert.equal(m.html, undefined, "plain text: HTML in a value stays text");
+  assert.ok(m.text.startsWith(`${r.body}\n\n-- \nNail Studio\n1 Main St, Example City\n`), m.text);
+  assert.match(m.text, /shade <b>Coral<\/b>\./);
+  assert.match(m.text, /To stop, reply to this email and ask to unsubscribe\.\n$/);
 });

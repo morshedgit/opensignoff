@@ -625,6 +625,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           ...(entry ? { entry } : {}),
           ...(run ? { run } : {}),
           call,
+          contractVersion: manifest.contractVersion,
           ...(p ? { preview: previewName(p.previewId) } : {}),
         },
       });

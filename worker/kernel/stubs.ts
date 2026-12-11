@@ -19,7 +19,7 @@
 // Every stub is backed by the real kernel modules: crm.ts, events.ts,
 // workflows.ts, assets.ts, notify.ts, pages.ts. FakeCore (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, AutomatedSend, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, AutomatedSend, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, TemplateMessage, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, PENDING_LIMIT_ERROR, toStatus } from "./approvals.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { CALL_LIMIT_MS, callLimitMs } from "./call-limit.ts";
@@ -31,6 +31,7 @@ import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { notifyTeam, prepareContactMessage } from "./notify.ts";
 import { coverage, sendUnderAutomation, type RunStep, type RunTrigger } from "./automations.ts";
+import { templateVersionProblem } from "../../src/shell/template.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
@@ -74,6 +75,9 @@ export type StubProps = {
   // `admit` refuses the stub from then on (issue #23), or once the call has
   // run past the call time limit (issue #46).
   call: string;
+  // The manifest's contractVersion: a template message needs 0.4 (issue
+  // #159). Missing counts as older than 0.4.
+  contractVersion?: string;
 };
 
 // Binding name to the kernel class that serves it.
@@ -292,8 +296,10 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   }
   // Gated (notify.contact requires approval): resolve the recipient, queue
   // the exact message and recipient, send nothing.
-  async contact(message: ContactMessage): Promise<ApprovalTicket | AutomatedSend> {
+  async contact(message: ContactMessage | TemplateMessage): Promise<ApprovalTicket | AutomatedSend> {
     await admit(this.env, this.ctx.props, "NOTIFY", "contact");
+    const older = templateVersionProblem(this.ctx.props.contractVersion, message);
+    if (older) throw new Error(older);
     // The installed manifest: only a class the Owner approved at install
     // makes a message transactional (issue #161).
     const manifest = await plugins(this.env, this.ctx.props.plugin).manifest();
@@ -304,7 +310,7 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     // under its approval when that covers it exactly; otherwise it gets its
     // own ticket, which says why.
     if (message.automation !== undefined) {
-      const cov = await coverage(this.env, this.ctx.props.plugin, manifest, message, this.ctx.props.run ?? null);
+      const cov = await coverage(this.env, this.ctx.props.plugin, manifest, message.automation, stored, this.ctx.props.run ?? null);
       let reason = cov.covered ? null : cov.reason;
       if (cov.covered) {
         const sent = await sendUnderAutomation(this.env, this.ctx.props.plugin, stored, cov, this.ctx.props.run!, manifest!);

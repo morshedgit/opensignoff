@@ -1,4 +1,4 @@
-// A plugin's automations (issue #167, docs/kernel.md section 21), for an
+// A plugin's automations (issue #167, docs/kernel.md section 22), for an
 // Owner or a Marketer: what each one does (trigger, steps, every exact
 // text), whether an approval turned it on (its daily cap, end date and
 // messages sent today), and the buttons to ask for it to be turned on, or to

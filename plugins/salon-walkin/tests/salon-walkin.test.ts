@@ -113,8 +113,8 @@ describe("salon-walkin: installed through the loader", () => {
   });
 
   test("a second visit by the same person updates the same contact and adds a visit", async () => {
-    const a = await t.act("checkIn", { name: "Sample Client Two", phone: "5550100002", service: "manicure", shade: "Nude" });
-    const b = await t.act("checkIn", { name: "Sample Client Two", phone: "555.010.0002", service: "pedicure", shade: "Ruby" });
+    const a = await t.act("checkIn", { name: "Sample Client Two", phone: "+15550100002", service: "manicure", shade: "Nude" });
+    const b = await t.act("checkIn", { name: "Sample Client Two", phone: "+1 555.010.0002", service: "pedicure", shade: "Ruby" });
     assert.equal(a.contactId, b.contactId);
     assert.notEqual(a.visitId, b.visitId);
     assert.notEqual(a.workflow, b.workflow, "each visit has its own follow-up");
@@ -124,7 +124,7 @@ describe("salon-walkin: installed through the loader", () => {
 
   test("visitStats counts today's walk-ins, and setVisitStatus moves a visit", async () => {
     const before = (await t.act("visitStats", {})).today;
-    const r = await t.act("checkIn", { name: "Sample Client Three", phone: "5550100003", service: "acrylic", shade: "Black" });
+    const r = await t.act("checkIn", { name: "Sample Client Three", phone: "+15550100003", service: "acrylic", shade: "Black" });
     assert.equal((await t.act("visitStats", {})).today, before + 1);
     assert.deepEqual(await t.act("setVisitStatus", { id: r.visitId, to: "in_chair" }), { updated: true });
     const { rows } = await t.act("listVisits", {});
@@ -137,7 +137,7 @@ describe("salon-walkin: installed through the loader", () => {
     ["sendRefillReminder", REFILL, "Refill reminder", "salon.refill_prepared"],
   ] as const) {
     test(`${action} prepares the exact text for the Owner's approval, sends nothing, and notes it on the timeline`, async () => {
-      const r = await t.act("checkIn", { name: `Sample ${action}`, phone: action === "sendAftercare" ? "5550100004" : "5550100005", service: "gel", shade: "Pink" });
+      const r = await t.act("checkIn", { name: `Sample ${action}`, phone: action === "sendAftercare" ? "+15550100004" : "+15550100005", service: "gel", shade: "Pink" });
       const sentBefore = (await t.sent()).length;
       const { approvalId } = await t.act(action, { contactId: r.contactId });
       const a = (await t.approvals()).find((x) => x.approvalId === approvalId);
@@ -150,7 +150,7 @@ describe("salon-walkin: installed through the loader", () => {
       assert.deepEqual(rest, {
         kind: "contact_message",
         message: { contactId: r.contactId, channel: "sms", body, ...(action === "sendAftercare" ? { messageClass: "aftercare" } : {}) },
-        recipient: { contactId: r.contactId, name: `Sample ${action}`, email: null, phone: action === "sendAftercare" ? "5550100004" : "5550100005" },
+        recipient: { contactId: r.contactId, name: `Sample ${action}`, email: null, phone: action === "sendAftercare" ? "+15550100004" : "+15550100005" },
       });
       if (action === "sendAftercare") {
         assert.equal(purpose.kind, "transactional");
@@ -174,7 +174,7 @@ describe("salon-walkin: installed through the loader", () => {
   // Issue #157: on day 18 the reminder step for a contact who unsubscribed
   // fails with the kernel's reason; nothing is queued or noted as prepared.
   test("negative: the refill reminder to a contact who withdrew consent is refused; no ticket, no prepared entry", async () => {
-    const r = await t.act("checkIn", { name: "Sample Withdrawn", phone: "5550100007", service: "gel", shade: "Red" });
+    const r = await t.act("checkIn", { name: "Sample Withdrawn", phone: "+15550100007", service: "gel", shade: "Red" });
     assert.equal((await t.A.post(`/contacts/${r.contactId}/consent`, { channel: "sms", basis: "withdrawn" }, t.owner)).status, 200);
     const before = (await t.approvals()).length;
     const res = await t.tryAct("sendRefillReminder", { contactId: r.contactId });
@@ -188,9 +188,9 @@ describe("salon-walkin: installed through the loader", () => {
 
   test("negative: input the manifest does not allow is refused before the plugin runs", async () => {
     for (const [action, input, path] of [
-      ["checkIn", { name: "X", phone: "5550100006", service: "laser", shade: "Red" }, "/service"],
-      ["checkIn", { name: "X", phone: "5550100006", service: "gel" }, ""],
-      ["checkIn", { name: "X", phone: "5550100006", service: "gel", shade: "Red", tip: 5 }, "/tip"],
+      ["checkIn", { name: "X", phone: "+15550100006", service: "laser", shade: "Red" }, "/service"],
+      ["checkIn", { name: "X", phone: "+15550100006", service: "gel" }, ""],
+      ["checkIn", { name: "X", phone: "+15550100006", service: "gel", shade: "Red", tip: 5 }, "/tip"],
       ["setVisitStatus", { id: 1, to: "gone" }, "/to"],
       ["sendAftercare", {}, ""],
     ] as const) {

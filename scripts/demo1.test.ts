@@ -94,7 +94,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
   test("Staff checks in a walk-in on the front desk page; the contact, its timeline and the shade are stored", async () => {
     const front = await staffShell.render(parseHash("#/plugins/salon-walkin/front-desk"));
     assert.equal(textContent(byId(front, "stat-today")), "Walk-ins today0");
-    await byId(front, "form-check-in").on.submit!({ name: "Sample Walk-in A", phone: "555 010 1001", email: "a@example.test", service: "gel", shade: "Coral <b>crush</b>" });
+    await byId(front, "form-check-in").on.submit!({ name: "Sample Walk-in A", phone: "+1 555 010 1001", email: "a@example.test", service: "gel", shade: "Coral <b>crush</b>" });
     const after = await staffShell.render(parseHash("#/plugins/salon-walkin/front-desk"));
     assert.match(textContent(byId(after, "form-check-in")), /Saved\./);
     assert.equal(textContent(byId(after, "stat-today")), "Walk-ins today1");
@@ -117,7 +117,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     const found = await t.A.get("/contacts?text=Sample Walk-in A", t.owner);
     assert.equal(found.body.contacts.length, 1);
     const { contact, history: timeline } = await t.contact(found.body.contacts[0].id);
-    assert.equal(contact.phone, "5550101001");
+    assert.equal(contact.phone, "+15550101001");
     assert.equal(contact.email, "a@example.test");
     assert.deepEqual(timeline.filter((h) => h.kind !== "consent.implied").map((h) => [h.source, h.kind, h.summary.text]), [["salon-walkin", "salon.visit", "Walk-in: gel, shade Coral <b>crush</b>"]]);
 
@@ -125,13 +125,13 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     const workflow = t.runId("aftercare", `visit-${stored[0].id}`);
     const run = await t.run(workflow);
     assert.equal(run.workflow, "aftercare");
-    visits.approved = { contactId: contact.id, phone: "5550101001", name: "Sample Walk-in A", workflow };
+    visits.approved = { contactId: contact.id, phone: "+15550101001", name: "Sample Walk-in A", workflow };
   });
 
   test("two more walk-ins check in (through the same API route the shell uses)", async () => {
     for (const [key, name, phone] of [
-      ["rejected", "Sample Walk-in B", "5550101002"],
-      ["undecided", "Sample Walk-in C", "5550101003"],
+      ["rejected", "Sample Walk-in B", "+15550101002"],
+      ["undecided", "Sample Walk-in C", "+15550101003"],
     ] as const) {
       const r = await t.act("checkIn", { name, phone, service: "manicure", shade: "Nude" });
       visits[key] = { contactId: r.contactId, phone, name, workflow: r.workflow };
@@ -171,7 +171,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     const card = byId(await ownerShell.render(parseHash("#/approvals")), `approval-${a.approvalId}`);
     assert.equal(textContent(byTag(card, "h2")[0]), "Text message to a contact, requested by plugin salon-walkin");
     assert.equal(textContent(byTag(card, "pre")[0]), AFTERCARE);
-    assert.match(textContent(card), new RegExp(`${v.name}, ${v.phone}`));
+    assert.match(textContent(card), new RegExp(`${v.name}, ${v.phone.replace("+", "\\+")}`));
     assert.match(textContent(card), /PurposeTransactional, a message class you approved when you installed the plugin: Written by the plugin: the class title and descriptionAftercare instructions/);
     assert.match(textContent(card), /ConsentNot needed for a transactional message\./);
     await byId(card, `decide-${a.approvalId}`).on.submit!({ decision: "approve", comment: "" });

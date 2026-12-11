@@ -408,6 +408,40 @@ describe("approval inbox", () => {
     assert.match(textContent(payloadView(tx as never)), /ConsentNot needed for a transactional message\./);
   });
 
+  test("a message written from a template (issue #159): the card shows the template and each value as text, and offers Approve only when they give the message", () => {
+    const template = { subject: "For {{ contact.firstName }}", body: "Hi {{ contact.firstName }}, shade {{ values.shade }}." };
+    const vars = [
+      { tag: "contact.firstName", name: "contact.firstName", value: "Ana", source: "contact" },
+      { tag: "values.shade", name: "values.shade", value: "<b>Coral</b>", source: "plugin" },
+    ];
+    const ok = {
+      kind: "contact_message",
+      message: { contactId: "c", channel: "email", subject: "For Ana", body: "Hi Ana, shade <b>Coral</b>." },
+      recipient: { contactId: "c", name: "Ana", email: "ana@example.com", phone: null },
+      purpose: { kind: "marketing" },
+      consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" },
+      template: { ...template, vars },
+    };
+    assert.deepEqual(payloadProblems(ok as never), []);
+    const view = payloadView(ok as never);
+    assert.equal(findAll(view, (e) => e.tag === "b").length, 0, "a value holding HTML is shown as text");
+    const text = textContent(view);
+    assert.ok(text.includes("Hi Ana, shade <b>Coral</b>."), text);
+    assert.match(text, /Written from a template with 2 placeholders/);
+    assert.match(text, /\{\{ values\.shade \}\}<b>Coral<\/b>the plugin/);
+    assert.match(text, /opensignoff adds your business name and address at the bottom/);
+    // The stored message and the template disagree: no Approve.
+    for (const bad of [
+      { ...ok, message: { ...ok.message, body: "Hi Ana, shade Teal." } },
+      { ...ok, message: { ...ok.message, subject: "Other" } },
+      { ...ok, template: { ...template, vars: vars.slice(1) } },
+      { ...ok, template: { ...template, vars: [{ ...vars[0], source: "somewhere" }, vars[1]] } },
+      { ...ok, template: { body: 1, vars } },
+    ]) {
+      assert.equal(canApprove(bad as never), false, JSON.stringify(bad));
+    }
+  });
+
   test("an install lists every permission once with its consent text; implied reads are folded", () => {
     const view = bundleView(null, readExampleBundle("salon-walkin"));
     const items = findAll(view, (e) => e.attrs.class === "scope").map(textContent);
