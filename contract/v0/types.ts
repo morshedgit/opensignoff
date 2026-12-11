@@ -315,6 +315,30 @@ export interface ContactMessage {
   // consent for its channel, when it is queued and again when it is sent.
   // A name the installed manifest does not declare is refused.
   readonly messageClass?: string;
+  // Contract 0.4 (issue #167): the name of one of the manifest's
+  // automations. The message is sent at once, without a ticket of its own,
+  // only when all of these hold: an Owner or a Marketer turned the
+  // automation on and that approval still stands (not paused, stopped, past
+  // its end date, or changed by an update since); this call is a call step
+  // of the automation's workflow, in a run its trigger started; the channel,
+  // subject, body and messageClass are exactly one of its declared messages
+  // for this step; and its daily cap is not reached. Otherwise it gets its
+  // own ticket, as without this field. Consent, the suppression list and the
+  // daily sending limit are checked either way.
+  readonly automation?: string;
+}
+
+// Contract 0.4 (issue #167): what NOTIFY.contact returns for a message its
+// automation covered. `approvalId` is the sign-off that turned the
+// automation on. `status` "sent": the channel took it; "not_sent": it was
+// covered but did not go out, and `reason` (kernel text) says why (no
+// channel connected, consent withdrawn since, the channel refused it, or
+// this run step already sent it). Nothing retries it.
+export interface AutomatedSend {
+  readonly status: "sent" | "not_sent";
+  readonly approvalId: string;
+  readonly automation: string;
+  readonly reason?: string;
 }
 
 // Contract 0.4 (issue #159): a message written from a template. The plugin
@@ -343,6 +367,12 @@ export interface TemplateMessage {
   // At most 20, keys a letter then letters, digits or _ (at most 40).
   readonly values?: Readonly<Record<string, string>>;
   readonly messageClass?: string;
+  // Contract 0.4 (issue #167), as on ContactMessage. A template message is
+  // covered only when its template is byte for byte the one the automation
+  // declares and it carries no values: the blanks the kernel fills (the
+  // contact's name, the business) are the only ones an automation sends
+  // without a ticket each.
+  readonly automation?: string;
 }
 
 export interface NotifyTeam {
@@ -350,7 +380,9 @@ export interface NotifyTeam {
 }
 export interface NotifyContact {
   // Gated: queued for approval, sent by the kernel after sign-off.
-  // A TemplateMessage needs contract 0.4.
+  // A TemplateMessage needs contract 0.4. A message that names an automation
+  // may be sent under its approval instead (0.4, issue #167).
+  contact(message: (ContactMessage | TemplateMessage) & { readonly automation: string }): Promise<ApprovalTicket | AutomatedSend>;
   contact(message: ContactMessage | TemplateMessage): Promise<ApprovalTicket>;
 }
 

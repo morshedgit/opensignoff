@@ -78,6 +78,8 @@ export class PluginsHome {
                 h("a", { href: pageHref(p.name, "") }, p.displayName),
                 " ",
                 h("small", { class: "muted" }, `${p.name} ${p.version}`),
+                // Issue #167: an Owner or a Marketer turns automations on there.
+                me.role !== "staff" ? [" ", h("a", { href: `#/automations/${encodeURIComponent(p.name)}`, class: "muted" }, "Automations")] : null,
                 owner ? this.#uninstallControl(p) : null,
               ),
             ),

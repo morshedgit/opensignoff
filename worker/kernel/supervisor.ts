@@ -15,6 +15,7 @@ import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
+import { eventEntry, type RunStep, type RunTrigger } from "./automation-rules.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
@@ -525,7 +526,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // action then gets stubs that carry the causation chain (events.ts).
   // `startedBy` (workflow steps only, issue #165): the user whose action
   // started the run; it fills run_by on gated sends and nothing else.
-  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null): Promise<{ ok: true; result: unknown } | Refusal> {
+  // `run` (workflow steps only, issue #167): the run and step this call is,
+  // and what started the run; a message naming an automation is covered only
+  // in such a call. Ignored for any other origin.
+  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, run: RunStep | null = null): Promise<{ ok: true; result: unknown } | Refusal> {
     const row = this.#row();
     if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
     const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
@@ -544,7 +548,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // the action asks for records that person as requester and they cannot
     // approve it themselves (issue #27). Kernel-known, never from the input.
     const actor = meta.actor?.userId ?? null;
-    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy)));
+    const step = meta.origin === "workflow" && run && run.action === action ? run : null;
+    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy, { kind: "action", name: action }, step)));
     return { ok: true, result };
   }
 
@@ -559,7 +564,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (stored.chain.includes(m.name)) return { delivered: false };
     // Scopes again at delivery (issue #177): an upgrade since the find step.
     if (!(await mayReceiveNow(this.env, m, event.type))) return { delivered: false };
-    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name))));
+    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name), null, null, eventEntry(event))));
     return { delivered: true };
   }
 
@@ -568,7 +573,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const m = this.manifest();
     if (!m) throw new Error("plugin is not installed");
     if (!(m.crons ?? []).some((c) => c.name === name)) throw new Error(`plugin ${m.name} has no cron ${name}`);
-    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
+    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, { kind: "cron", name })));
   }
 
   // Tells the plugin a ticket it caused was decided or expired. Returns
@@ -619,7 +624,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null): Record<string, unknown> {
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, entry: RunTrigger | null = null, run: RunStep | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -639,6 +644,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           cause,
           actor,
           ...(startedBy ? { startedBy } : {}),
+          ...(entry ? { entry } : {}),
+          ...(run ? { run } : {}),
           call,
           contractVersion: manifest.contractVersion,
           ...(p ? { preview: previewName(p.previewId) } : {}),

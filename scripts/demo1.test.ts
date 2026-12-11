@@ -77,7 +77,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     assert.equal(findAll(await staffShell.render(parseHash("#/approvals")), (e) => e.attrs.id === `approval-${id}`).length, 0);
 
     const card = byId(await ownerShell.render(parseHash("#/approvals")), `approval-${id}`);
-    assert.match(textContent(card), /Install plugin salon-walkin version 1\.2\.0/);
+    assert.match(textContent(card), /Install plugin salon-walkin version 1\.3\.0/);
     assert.match(textContent(card), /Prepare emails or text messages to your contacts\. Nothing is sent until an Owner or a Marketer approves it/);
     assert.match(textContent(card), /use cuticle oil daily/, "the files are shown in full");
     // Issues #157, #161: the consent screen shows the implied-consent scope and
@@ -152,6 +152,8 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
         recipient: { contactId: v.contactId, name: v.name, email: v.name.endsWith("A") ? "a@example.test" : null, phone: v.phone },
         purpose: { kind: "transactional", class: "aftercare", title: "Aftercare instructions", description: "How to look after the nails just done, sent the day after a visit. No offers." },
         consent: null,
+        // Issue #167: salon-walkin names its automation, which is not on here.
+        automation: { name: "followUp", reason: "Automation followUp is not turned on." },
       });
     }
     // The refill reminder is 17 more days (8.5 seconds here) away.

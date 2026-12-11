@@ -598,11 +598,11 @@ function seedApprovals(k: { plugins: Map<string, Installed>; queueApproval: (m: 
   });
 }
 
-// A made-up version 1.3.0 of the example: one more scope, a new migration and
+// A made-up version 1.4.0 of the example: one more scope, a new migration and
 // a changed message, so the update view has real differences to show.
 export function exampleUpgrade(installed: Bundle): Bundle {
   const manifest = JSON.parse(installed["manifest.json"]);
-  manifest.version = "1.3.0";
+  manifest.version = "1.4.0";
   manifest.scopes = [...manifest.scopes, "crm.timeline.read"];
   return {
     ...installed,
