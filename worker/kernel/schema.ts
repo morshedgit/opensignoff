@@ -429,6 +429,22 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #156 (email-channel.ts): the sender of every email the kernel
+    // sends through Cloudflare Email Service, an Owner setting. One row; no
+    // row means no from address, and every email is refused until there is.
+    name: "0016_email_sender",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS email_sender (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        from_address TEXT NOT NULL,
+        from_name TEXT,
+        reply_to TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
     // Issue #164 (send-limits.ts): the Owner's sending limits, one row
     // (defaults in send-limits.ts when there is none); every change to them,
     // so raising a limit is always on record; and the per-UTC-day counters of

@@ -65,6 +65,9 @@ Options for add:
   --no-create-db           do not run wrangler d1 create
   --no-secrets             do not set the two secrets; print the commands instead
   --declare-secrets        add secrets.required, with the site's own .dev.vars keys
+  --email                  add the Cloudflare Email Service binding (OS_EMAIL), the
+                           kernel's email channel. Needs Email Routing enabled and a
+                           verified address on the account first; also for sync
 
   --help, --version
 `;
@@ -72,7 +75,7 @@ Options for add:
 export function parseArgs(argv) {
   const o = { command: null, flags: {}, errors: [] };
   const valued = ["--subdomain", "--domain", "--public-origin", "--app-host", "--instance"];
-  const bool = ["--yes", "--no-create-db", "--no-secrets", "--declare-secrets", "--help", "-h", "--version", "-v"];
+  const bool = ["--yes", "--no-create-db", "--no-secrets", "--declare-secrets", "--email", "--help", "-h", "--version", "-v"];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (valued.includes(a)) {
@@ -351,7 +354,7 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   if (!problems.length && !INSTANCE_PATTERN.test(instance ?? "")) problems.push(`The admin address ${appHost} gives no usable name for the database and Workflows.`);
   if (problems.length) return fail(out, problems);
 
-  const mergeOptions = { mode: "add", instance, appHost, publicOrigin: publicOrigin.replace(/\/$/, ""), declareSecrets: flags["declare-secrets"] === true, devVarsKeys: devVarsKeys(io.cwd) };
+  const mergeOptions = { mode: "add", instance, appHost, publicOrigin: publicOrigin.replace(/\/$/, ""), declareSecrets: flags["declare-secrets"] === true, devVarsKeys: devVarsKeys(io.cwd), email: flags.email === true };
   let merged = mergeConfig(pre.text, required, mergeOptions);
   if (merged.problems.length) return fail(out, merged.problems);
   const astroEdit = editAstroConfig(pre.astro.text);
@@ -422,6 +425,7 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   out(`opensignoff ${version} will make these changes in ${io.cwd}:\n`);
   out(`  Admin address: ${appHost}; public origin: ${publicOrigin.replace(/\/$/, "")}\n  Cloudflare names (from ${appHost}): ${cfNames.database}, ${cfNames.workflows.join(", ")}; rate-limit ids ${cfNames.ratelimits.join(", ")}\n`);
   out(`  ${pre.configFile.name}:\n${merged.changes.map((c) => `    + ${c}`).join("\n")}\n`);
+  for (const n of merged.notes ?? []) out(`    ${n}\n`);
   out(`  routes after add, so the domains the next deploy keeps: ${routesAfter.join(", ")}. A deploy removes any custom domain not in this list.\n`);
   for (const w of domainWarnings) out(`  Warning: ${w}\n`);
   for (const n of domainNotes) out(`  Note: ${n}\n`);
@@ -542,7 +546,7 @@ export async function runSync(flags, io, pkgDir = PACKAGE_DIR) {
   }
   const instance = siteInstance(cfg, required);
   if (!instance) return fail(out, [`${found.name} has no ${required.d1_databases[0].binding} database named "<instance>-db", so sync cannot tell the instance. Was add run here?`]);
-  const merged = mergeConfig(text, required, { mode: "sync", instance });
+  const merged = mergeConfig(text, required, { mode: "sync", instance, email: flags.email === true });
   if (merged.problems.length) return fail(out, merged.problems);
   const installed = readJson(join(folder, "package.json")).version;
   out(`opensignoff sync: ${FOLDER}/ ${installed} -> ${version}\n`);
@@ -550,6 +554,7 @@ export async function runSync(flags, io, pkgDir = PACKAGE_DIR) {
   if (renamed) out(`Warning: ${renamed}
 `);
   out(merged.changes.length ? `  ${found.name}:\n${merged.changes.map((c) => `    + ${c}`).join("\n")}\n` : `  ${found.name}: nothing to add\n`);
+  for (const n of merged.notes ?? []) out(`    ${n}\n`);
   if (!(await confirm(io, flags, "Apply?"))) {
     out("Nothing was changed.\n");
     return 1;

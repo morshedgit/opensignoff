@@ -139,6 +139,10 @@ describe("add: the config edits, byte for byte", () => {
       assert.equal(out, fixture(`${name}.added.jsonc`));
       keepsEveryLine(input, out);
       assert.deepEqual(parseJsonc(out).main, "./src/worker.ts");
+      // Issue #156: without --email the binding is left out, and the plan says so.
+      assert.match(t.text, /send_email: not added \(needs Email Routing enabled and a verified address; rerun with --email\)/);
+      assert.doesNotMatch(t.text, /\+ send_email/);
+      assert.equal(parseJsonc(out).send_email, undefined);
     });
   }
 
@@ -326,6 +330,41 @@ describe("add: every refusal of section 4.1 changes nothing", () => {
     const t = io(dir);
     assert.equal(await runAdd(FLAGS, t, PKG), 0, t.text);
     assert.match(t.text, /Warning: The environments staging will lack opensignoff/);
+  });
+});
+
+// Issue #156: the email binding (Cloudflare Email Service) only with --email,
+// because Cloudflare needs Email Routing enabled and a verified address on
+// the account before a Worker can bind it.
+describe("the email binding: only with --email", () => {
+  test("add --email adds OS_EMAIL and shows it in the plan", async () => {
+    const dir = site({ config: fixture("exports.jsonc") });
+    const t = io(dir);
+    assert.equal(await runAdd({ ...FLAGS, email: true }, t, PKG), 0, t.text);
+    assert.match(t.text, /\+ send_email: OS_EMAIL \(Cloudflare Email Service\)/);
+    assert.doesNotMatch(t.text, /send_email: not added/);
+    assert.deepEqual(parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).send_email, [{ name: "OS_EMAIL" }]);
+  });
+
+  test("sync without --email leaves it out and says so; sync --email adds it, shown in the plan", async () => {
+    const dir = site({ config: fixture("exports.jsonc") });
+    assert.equal(await runAdd(FLAGS, io(dir), PKG), 0);
+    const before = readFileSync(join(dir, "wrangler.jsonc"), "utf8");
+    const t = io(dir);
+    assert.equal(await runSync({ yes: true }, t, PKG), 0, t.text);
+    assert.match(t.text, /send_email: not added \(needs Email Routing enabled and a verified address; rerun with --email\)/);
+    assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), before, "nothing else to add, so the config is untouched");
+    const t2 = io(dir);
+    assert.equal(await runSync({ yes: true, email: true }, t2, PKG), 0, t2.text);
+    assert.match(t2.text, /\+ send_email: OS_EMAIL \(Cloudflare Email Service\)/);
+    assert.deepEqual(parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).send_email, [{ name: "OS_EMAIL" }]);
+    const t3 = io(dir);
+    assert.equal(await runSync({ yes: true }, t3, PKG), 0, t3.text);
+    assert.doesNotMatch(t3.text, /send_email/, "once it is there, sync says nothing about it");
+  });
+
+  test("parseArgs takes --email", () => {
+    assert.equal(parseArgs(["sync", "--email"]).flags.email, true);
   });
 });
 
@@ -540,7 +579,8 @@ describe("pieces", () => {
 // it, through the redirect file) and the client output with the shell.
 function builtSite() {
   const dir = site({ config: fixture("empty.added.jsonc"), files: { "src/worker.ts": WORKER_ENTRY } });
-  const config = { ...parseJsonc(fixture("empty.added.jsonc")), main: "entry.mjs", assets: { directory: "../client", binding: "ASSETS", run_worker_first: true }, exports: { ...parseJsonc(fixture("empty.added.jsonc")).exports }, migrations: [] };
+  // A site that also took the email binding (add --email, issue #156).
+  const config = { ...parseJsonc(fixture("empty.added.jsonc")), send_email: [{ name: "OS_EMAIL" }], main: "entry.mjs", assets: { directory: "../client", binding: "ASSETS", run_worker_first: true }, exports: { ...parseJsonc(fixture("empty.added.jsonc")).exports }, migrations: [] };
   mkdirSync(join(dir, "dist/server"), { recursive: true });
   mkdirSync(join(dir, "dist/client"), { recursive: true });
   mkdirSync(join(dir, ".wrangler/deploy"), { recursive: true });
@@ -604,6 +644,16 @@ describe("build checks (section 9)", () => {
       assert.ok(r.problems.some((p: string) => re.test(p)), r.problems.join("\n"));
     });
   }
+
+  test("a build without the email binding passes with a warning: no email channel (issue #156)", () => {
+    const b = good();
+    const c = structuredClone(b.config);
+    delete c.send_email;
+    const r = check(b, c);
+    assert.deepEqual(r.problems, []);
+    assert.ok(r.warnings.some((w: string) => /send_email lacks OS_EMAIL/.test(w)), r.warnings.join("\n"));
+    assert.ok(!check(b, b.config).warnings.some((w: string) => /send_email/.test(w)));
+  });
 
   test("a shadowed kernel class in the Worker entry fails; export * alone passes", () => {
     const b = good();

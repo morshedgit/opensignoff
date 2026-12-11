@@ -741,7 +741,7 @@ async function sendConfirmation(env: KernelEnv, o: { consentId: string; contactI
     if (!(await claimConfirmSend(env, o.consentId, o.contactId, o.now))) return;
     const link = `${o.origin}${CONFIRM_PATH}${await signConfirm(env, o.consentId, o.now)}`;
     const message = confirmationMessage({ contactId: o.contactId, confirmText: o.snapshot.declaration.consent?.confirmText, identityLine: o.snapshot.identityLine, link });
-    const sent = await ch.send(o.to, message, { approvalId: null, plugin: o.plugin });
+    const sent = await ch.send(o.to, message, { approvalId: null, plugin: o.plugin, purpose: "transactional" });
     if (!sent.ok) console.error(`form endpoint: the confirmation email was refused by ${ch.name}; the consent stays pending`);
   } catch (err) {
     // The submission is saved; only the confirmation is lost.

@@ -199,6 +199,10 @@ export function requiredConfig(raw: Raw, classes: readonly string[], digest: str
     migrations,
     workflows: (raw.workflows as Raw[]).filter((w) => keep(w.binding)).map((w) => ({ name: `{instance}-${w.name}`, binding: os(w.binding), class_name: w.class_name })),
     ratelimits: (raw.ratelimits as Raw[]).flatMap((l, i) => (keep(l.name) ? [{ name: os(l.name), namespace_id: `{ratelimit+${i}}`, simple: l.simple }] : [])),
+    // Issue #156: Cloudflare Email Service, unrestricted. Commented out in
+    // wrangler.jsonc (it needs Email Routing on the account), so it is named
+    // here; add and sync write it only with --email.
+    send_email: [{ name: os("EMAIL") }],
     triggers: { crons: raw.triggers.crons },
     secrets: { required: (raw.secrets.required as string[]).map(os) },
     // The dispatcher's vars (worker/kernel/host-dispatch.ts EmbedVars).
