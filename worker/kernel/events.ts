@@ -303,7 +303,6 @@ export async function noticeWithheld(env: KernelEnv, type: string): Promise<void
       if (missing.length === 0) continue;
       const told = await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = 'event.withheld' AND instr(message, ?) > 0 LIMIT 1").bind(p.name, `event ${type} `).first();
       if (told) continue;
-      await pluginLog(env, p.name, "event.withheld", `The event ${type} is not delivered to plugin ${p.name}, which lacks ${missing.join(", ")}.`, { type, missing });
       fresh.push({ name: p.name, missing });
     }
     if (fresh.length === 0) return;
@@ -311,6 +310,10 @@ export async function noticeWithheld(env: KernelEnv, type: string): Promise<void
       title: `Some plugins no longer receive the event ${type}`,
       body: `The event ${type} carries contact details, so a plugin needs the scope it requires to receive it. Not receiving it now: ${fresh.map((f) => `${f.name} (lacks ${f.missing.join(", ")})`).join("; ")}. Upgrade the plugin with that scope, through a sign-off, to receive it again.`,
     });
+    // The log line is the record that they were told, so it is written only
+    // after the notice went out: a failed notice is tried again at the next
+    // delivery.
+    for (const f of fresh) await pluginLog(env, f.name, "event.withheld", `The event ${type} is not delivered to plugin ${f.name}, which lacks ${f.missing.join(", ")}.`, { type, missing: f.missing });
   } catch (err) {
     console.error(`could not record withheld event ${type}: ${errorMessage(err)}`);
   }

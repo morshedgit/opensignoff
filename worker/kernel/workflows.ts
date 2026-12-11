@@ -333,11 +333,8 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
       // A failing handler is retried twice, then given up on; other
       // subscribers still get the event.
       try {
-        await step.do(`deliver to ${name}`, { retries: { limit: 2, delay: 1000, backoff: "constant" } }, async () => {
-          await plugins(this.env, name).deliverEvent(ev);
-          return true;
-        });
-        delivered.push(name);
+        const r = await step.do(`deliver to ${name}`, { retries: { limit: 2, delay: 1000, backoff: "constant" } }, async () => (await plugins(this.env, name).deliverEvent(ev)).delivered);
+        if (r) delivered.push(name);
       } catch {
         failed.push(name);
       }
