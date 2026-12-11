@@ -19,7 +19,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 
 // Contract versions this validator (and the kernel that embeds it) accepts.
 // Minor versions within v0 only add things, so 0.N accepts every 0.M, M <= N.
-export const CONTRACT_VERSION = "0.2";
+export const CONTRACT_VERSION = "0.3";
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 
@@ -67,7 +67,12 @@ export type Manifest = {
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
   public?: { forms: PublicForm[] };
+  // Contract 0.3 (issue #161): message classes the Owner approves at install
+  // as transactional; any other contact message is marketing.
+  transactionalMessages?: MessageClass[];
 };
+
+export type MessageClass = { name: string; title: string; description: string };
 
 // Contract 0.2: a form the kernel renders on published pages (docs/public.md
 // sections 7 and 9).
@@ -86,10 +91,16 @@ export type PublicForm = {
   submitLabel: string;
   fields: PublicFormField[];
   tags?: string[];
-  consent?: { purpose: "marketing"; text: string };
+  // doubleOptIn and confirmText: contract 0.3 (issue #157).
+  consent?: { purpose: "marketing"; text: string; doubleOptIn?: boolean; confirmText?: string };
   event?: string;
   thanksPath?: string;
 };
+
+// Contract 0.3: the opening line of the double opt-in confirmation email
+// when a form declares no consent.confirmText (issue #157). Shown on the
+// install consent screen with the form.
+export const DEFAULT_CONFIRM_TEXT = "Please confirm that you want to get marketing email from us.";
 
 // A field without maxLength accepts this many characters.
 export const FORM_FIELD_DEFAULT_MAX_LENGTH = 200;
@@ -284,6 +295,12 @@ function checkManifest(m: Manifest, add: Add): void {
 
   if (m.public) checkForms(m, scopes, add);
 
+  // Contract 0.3: transactional message classes go with notify.contact.
+  if (m.transactionalMessages) {
+    needScope("notify.contact", "/transactionalMessages", "transactionalMessages");
+    unique(m.transactionalMessages, "/transactionalMessages", "name");
+  }
+
   // A bundle that uses a 0.2 feature says 0.2, so a 0.1 kernel refuses it by
   // version rather than with a schema error.
   if (minorOf(m.contractVersion) < 2) {
@@ -293,9 +310,23 @@ function checkManifest(m: Manifest, add: Add): void {
       if (SCOPES_SINCE_0_2.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
     });
   }
+  // The same for 0.3 (issues #157, #161).
+  if (minorOf(m.contractVersion) < 3) {
+    const why = (what: string) => `${what} is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json`;
+    if (m.transactionalMessages) add("manifest.contract-feature", F, "/transactionalMessages", why("transactionalMessages"));
+    m.scopes.forEach((s, i) => {
+      if (SCOPES_SINCE_0_3.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
+    });
+    (m.public?.forms ?? []).forEach((f, i) => {
+      for (const k of ["doubleOptIn", "confirmText"] as const) {
+        if (f.consent && f.consent[k] !== undefined) add("manifest.contract-feature", F, `/public/forms/${i}/consent/${k}`, why(`consent.${k}`));
+      }
+    });
+  }
 }
 
 const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
+const SCOPES_SINCE_0_3 = ["crm.consent.write"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
 // The field type each contact field must use (manager decision on PR #88).
 const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };
@@ -651,6 +682,9 @@ export type UpgradeReport = BundleReport & {
   // Ids of installed public forms the new version no longer declares. Pages
   // that place them stop showing a working form; no consent is needed.
   removedForms: string[];
+  // Contract 0.3: names of transactional message classes that are new or
+  // whose title or description changed. Each needs consent again.
+  changedMessageClasses: string[];
   needsConsent: boolean;
 };
 
@@ -690,6 +724,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
   const oldForms = new Map((before?.public?.forms ?? []).map((f) => [f.id, canonicalJson(f)]));
   const changedForms = (after?.public?.forms ?? []).filter((f) => oldForms.get(f.id) !== canonicalJson(f)).map((f) => f.id);
+  const oldClasses = new Map((before?.transactionalMessages ?? []).map((c) => [c.name, canonicalJson(c)]));
+  const changedMessageClasses = (after?.transactionalMessages ?? []).filter((c) => oldClasses.get(c.name) !== canonicalJson(c)).map((c) => c.name);
   return {
     ok: errors.length === 0,
     errors,
@@ -703,7 +739,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
     changedForms,
     removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f) => f.id === id)),
-    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length > 0,
+    changedMessageClasses,
+    needsConsent: addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length > 0,
   };
 }
 

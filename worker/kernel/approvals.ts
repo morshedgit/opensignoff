@@ -382,7 +382,11 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
   switch (a.scope) {
     case "notify.contact": {
       const s = req as unknown as StoredContactMessage;
-      return { kind: "contact_message", message: s.message, recipient: s.recipient };
+      // Issues #157, #161: the purpose (marketing, or a transactional class
+      // the Owner approved at install) and the consent it relied on when the
+      // ticket was created; stored, so the digest covers them. A ticket from
+      // before contract 0.3 has neither and counts as marketing.
+      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null };
     }
     case "http.write":
       return { kind: "http_send", request: req };
@@ -479,8 +483,8 @@ const PERFORMERS: Record<string, Performer> = {
   // Sends through an outbound channel to the recipient stored in the ticket.
   // No real provider is connected yet (notify.ts).
   "notify.contact": async (env, a) => {
-    await stillGranted(env, a);
-    return deliverContactMessage(env, a.plugin, a.approvalId, a.request as StoredContactMessage);
+    const manifest = await stillGranted(env, a);
+    return deliverContactMessage(env, a.plugin, a.approvalId, a.request as StoredContactMessage, manifest);
   },
   // Sends exactly the stored (already normalized) request, after checking it
   // against the plugin's current manifest: scope, host and credential.

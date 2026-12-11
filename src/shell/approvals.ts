@@ -35,8 +35,8 @@
 // signed-in user asked for and the sends their plugin actions queued, with
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
-import { CORE_EVENTS, SCOPES, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { AffectedPage, ApprovalPayload, BundleFiles, Decision, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
+import { CORE_EVENTS, DEFAULT_CONFIRM_TEXT, SCOPES, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import type { AffectedPage, ApprovalPayload, BundleFiles, Decision, KernelClient, MessageConsent, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
 import { contractMismatch } from "./contract-check.ts";
@@ -460,6 +460,7 @@ export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): 
       if (!isObj(m) || !isStr(m.body) || !isStr(m.contactId) || (m.channel !== "sms" && m.channel !== "email") || !optStr(m.subject)) out.push("The message is incomplete: it needs a contact, a channel and a body.");
       if (!isObj(r) || !isStr(r.contactId) || !strOrNull(r.name) || !strOrNull(r.email) || !strOrNull(r.phone)) out.push("The recipient is missing.");
       else if (isObj(m) && (m.channel === "sms" ? !r.phone : !r.email)) out.push(`The contact has no ${m.channel === "sms" ? "phone number" : "email address"} on file.`);
+      out.push(...purposeProblems(p.purpose as unknown, p.consent as unknown, isObj(m) ? m.messageClass : undefined));
       return out;
     }
     case "http_send": {
@@ -598,9 +599,52 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
   }
 }
 
+// Contract 0.3 (issues #157, #161): a marketing message carries the consent
+// it relies on; a transactional one names a class and carries none.
+function purposeProblems(purpose: unknown, consent: unknown, messageClass: unknown): string[] {
+  if (!isObj(purpose) || (purpose.kind !== "marketing" && purpose.kind !== "transactional")) return ["What the message is for (marketing or transactional) is not known."];
+  if (purpose.kind === "transactional") {
+    if (!isStr(purpose.class) || !isStr(purpose.title) || !isStr(purpose.description) || purpose.class !== messageClass) return ["The transactional message class is incomplete."];
+    return consent === null ? [] : ["A transactional message should not carry a consent record."];
+  }
+  if (messageClass !== undefined) return ["A marketing message cannot name a message class."];
+  if (!isObj(consent) || consent.valid !== true || (consent.basis !== "express" && consent.basis !== "implied") || !isStr(consent.givenAt) || !isStr(consent.source) || (consent.basis === "implied" && !isStr(consent.expiresAt))) {
+    return ["The consent this marketing message relies on is missing."];
+  }
+  return [];
+}
+
+// Kernel words for the consent a marketing message relies on. Dates are the
+// kernel's; `source` is a plugin name or "core".
+export function consentText(c: MessageConsent): string {
+  const day = (iso: string) => iso.slice(0, 10);
+  const src = c.source === "core" ? "recorded by opensignoff" : `recorded by plugin ${reveal(c.source, { newlines: false })}`;
+  if (c.basis === "express") {
+    const how = c.how === "public form" ? "ticked the consent box on a public form" : c.how === "recorded by a workspace user" ? "told your team they want these messages" : "gave consent";
+    return `Express consent: the contact ${how} on ${day(c.givenAt)}${c.confirmedAt ? ` and confirmed it by email on ${day(c.confirmedAt)}` : ""} (${src}).`;
+  }
+  const why = c.how === "purchase" ? "bought from you" : c.how === "enquiry" ? "asked you something" : "did business with you";
+  return `Implied consent: the contact ${why} on ${day(c.givenAt)} (${src}); it expires on ${day(c.expiresAt)}.`;
+}
+
 function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode {
   const r = p.recipient ?? { name: null, phone: null, email: null };
   const to = p.message.channel === "sms" ? r.phone : r.email;
+  const purpose = p.purpose;
+  const purposeRows =
+    purpose?.kind === "transactional"
+      ? [
+          h("dt", {}, "Purpose"),
+          h("dd", {}, "Transactional, a message class you approved when you installed the plugin: ", byPlugin("the class title and description", h("strong", {}, reveal(String(purpose.title), { newlines: false })), " ", reveal(String(purpose.description)))),
+          h("dt", {}, "Consent"),
+          h("dd", {}, "Not needed for a transactional message."),
+        ]
+      : [
+          h("dt", {}, "Purpose"),
+          h("dd", {}, "Marketing. It needs the contact's consent, and opensignoff checks it again just before sending."),
+          h("dt", {}, "Consent"),
+          h("dd", {}, p.consent && p.consent.valid ? consentText(p.consent) : "(missing)"),
+        ];
   return h(
     "div",
     { class: "payload" },
@@ -612,6 +656,7 @@ function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message
       h("dd", {}, p.message.channel === "sms" ? "Text message (SMS)" : "Email"),
       h("dt", {}, "To (from your contacts)"),
       h("dd", {}, `${r.name === null ? "(no name)" : reveal(r.name)}, ${to ? reveal(to) : "(no " + (p.message.channel === "sms" ? "phone number" : "email address") + " on file)"}`),
+      purposeRows,
     ),
     byPlugin(
       "the message",
@@ -722,6 +767,9 @@ export type BundleChanges = {
   // upgrade the ones that are new or changed. removedForms are ids only.
   changedForms: string[];
   removedForms: string[];
+  // Contract 0.3: transactional message classes, on an install every one,
+  // on an upgrade the new or changed ones.
+  changedMessageClasses: string[];
   needsConsent: boolean;
 };
 
@@ -747,20 +795,21 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     addedSubscriptions: manifest?.events?.subscribes ?? [],
     changedForms: formsOf(manifest).map((f) => f.id),
     removedForms: [],
+    changedMessageClasses: classesOf(manifest).map((c) => c.name),
     needsConsent: true,
   };
 }
 
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], needsConsent };
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
 // subscriptions: everything the owner consents to again.
 function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
   const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.changedForms.length;
+  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.changedForms.length + c.changedMessageClasses.length;
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
@@ -866,6 +915,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   }
 
   sections.push(...formsSections(c, m, installed !== null, affectedPages));
+  sections.push(...messageClassSections(c, m, installed !== null));
 
   // Workflows: the real steps.
   if (m?.workflows?.length) {
@@ -896,6 +946,30 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   );
 
   return h("div", { class: "payload bundle" }, sections);
+}
+
+type ClassDecl = { name: string; title?: unknown; description?: unknown };
+function classesOf(m: Manifest | undefined): ClassDecl[] {
+  const c = (m as { transactionalMessages?: unknown } | undefined)?.transactionalMessages;
+  return Array.isArray(c) ? c.filter((x): x is ClassDecl => isObj(x) && isStr(x.name)) : [];
+}
+
+// Contract 0.3 (issue #161): the message classes the plugin may send without
+// marketing consent. Approving the install approves them; a new or changed
+// one in an update needs consent again. Title and description are plugin text.
+function messageClassSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
+  const shown = classesOf(m).filter((x) => c.changedMessageClasses.includes(x.name));
+  if (!shown.length) return [];
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  return [
+    h(
+      "section",
+      { class: "consent message-classes" },
+      h("h3", {}, upgrade ? "Transactional messages this update adds or changes (you consent to these again)" : "Messages it may send without marketing consent (transactional)"),
+      h("p", { class: "muted" }, "A message the plugin labels with one of these classes is sent without checking the contact's marketing consent. Every message still waits for your approval, and its card shows the class. Any other message is marketing and needs the contact's consent."),
+      h("ul", {}, shown.map((x) => h("li", {}, h("code", {}, one(x.name)), " ", byPlugin("the class title and description", h("strong", {}, one(x.title)), ": ", reveal(String(x.description ?? "")))))),
+    ),
+  ];
 }
 
 export type FormDecl = { id: string; title?: unknown; submitLabel?: unknown; fields?: unknown; tags?: unknown; consent?: unknown; event?: unknown; thanksPath?: unknown };
@@ -986,6 +1060,18 @@ export function formView(f: FormDecl): VNode {
         h("dd", {}, maps.length ? maps.join("; ") : "none"),
         h("dt", {}, "Consent text"),
         h("dd", {}, consent ? h("pre", { class: "message" }, reveal(String(consent.text ?? ""))) : "none (no consent checkbox)"),
+        consent
+          ? [
+              h("dt", {}, "Email confirmation (double opt-in)"),
+              h(
+                "dd",
+                {},
+                consent.doubleOptIn === false
+                  ? "Off: a ticked box counts as consent at once."
+                  : ["On: consent counts only after the person confirms it from an email opensignoff sends, which begins: ", h("pre", { class: "message" }, reveal(isStr(consent.confirmText) ? consent.confirmText : DEFAULT_CONFIRM_TEXT))],
+              ),
+            ]
+          : null,
         h("dt", {}, "Event emitted"),
         h("dd", {}, isStr(f.event) ? h("code", {}, one(f.event)) : "none"),
         Array.isArray(f.tags) && f.tags.length ? [h("dt", {}, "Tags added"), h("dd", {}, f.tags.map(one).join(", "))] : null,

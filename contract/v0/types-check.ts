@@ -48,6 +48,21 @@ export const publishTicket: Promise<ApprovalTicket | PublishRefused> = publisher
 export const notOnlyTicket: Promise<ApprovalTicket> = publisher.PAGES.requestPublish(draft);
 publisher.PAGES.unpublish("/holidays");
 
+// Contract 0.3: implied consent needs crm.consent.write; there is no way to
+// write express consent or a withdrawal.
+declare const consenter: PluginEnv<"crm.consent.write">;
+consenter.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "purchase" });
+// @ts-expect-error a plugin cannot choose the expiry; the Owner's settings do
+consenter.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "purchase", expiresAt: "2030-01-01T00:00:00Z" });
+// @ts-expect-error a plugin cannot record express consent
+consenter.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "express" });
+// @ts-expect-error crm.contacts.write does not grant recording consent
+readOnly.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "purchase" });
+// A message names a declared class; it cannot set its purpose itself.
+gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", messageClass: "aftercare" });
+// @ts-expect-error there is no purpose field: undeclared messages are marketing
+gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", purpose: "transactional" });
+
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs
 none.CRM;
