@@ -84,9 +84,9 @@ export function bundle(o: BundleOpts): Bundle {
   return files;
 }
 
-// The salon-walkin plugin (plugins/salon-walkin), the contract's reference
-// bundle since issue #5.
-export const exampleBundle = (): Bundle => readPluginBundle("salon-walkin");
+// The neutral sample plugin (scripts/fixtures/event-checkin), the valid
+// bundle the loader and contract tests start from.
+export const exampleBundle = (): Bundle => readPluginBundle("event-checkin");
 
 // ---------------------------------------------------------------------------
 // Kernel API client: JSON, same-origin Origin header, session cookie.

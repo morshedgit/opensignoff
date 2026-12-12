@@ -20,7 +20,7 @@ import { freemem } from "node:os";
 const MAX = 3;
 const PER_FILE_MB = 800;
 const SPARE_MB = 1024;
-const FILES = ["scripts/**/*.test.ts", "plugins/*/tests/**/*.test.ts"];
+const FILES = ["scripts/**/*.test.ts"];
 
 // Throws on a bad TEST_CONCURRENCY; the caller prints it and exits 2.
 export function concurrency(freeMb: number, set: string | undefined = process.env.TEST_CONCURRENCY): number {

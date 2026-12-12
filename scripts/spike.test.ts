@@ -5,7 +5,7 @@ import { after, before, describe, test } from "node:test";
 import { pluginSource, startKernel, type Started } from "./harness.ts";
 
 let k: Started;
-const source = pluginSource("probe");
+const source = pluginSource("spike-probe");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const NOT_PERMITTED = /not permitted to access the internet/;
 

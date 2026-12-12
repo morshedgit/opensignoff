@@ -26,7 +26,7 @@ export const TEST_SECRETS = {
 };
 
 export function pluginSource(name: string): string {
-  return readFileSync(new URL(`../plugins/${name}/worker.ts`, import.meta.url), "utf8");
+  return readFileSync(new URL(`./fixtures/${name}/worker.ts`, import.meta.url), "utf8");
 }
 
 // `vars` adds plain-text bindings, for example TEST_HTTP_ORIGINS (see

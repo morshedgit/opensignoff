@@ -1,0 +1,48 @@
+{
+  "$schema": "../manifest.schema.json",
+  "contractVersion": "0.6",
+  "name": "newsletter-extras",
+  "displayName": "Newsletter extras",
+  "version": "1.0.0",
+  "description": "Keeps what each contact wants to hear about, and adds a preheader line to email templates.",
+  "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
+  "scopes": ["crm.fields.write", "store.write"],
+  "contactFields": [
+    {
+      "name": "interests",
+      "title": "Interests",
+      "type": "text",
+      "description": "What the person wants to hear about, for example the spring promo or the newsletter."
+    }
+  ],
+  "store": {
+    "fields": [
+      {
+        "kind": "template",
+        "name": "preheader",
+        "title": "Preheader",
+        "type": "text",
+        "max": 150,
+        "description": "The short line many mail apps show after the subject."
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "setInterests",
+      "kind": "command",
+      "title": "Set interests",
+      "description": "Record what a contact wants to hear about.",
+      "roles": ["owner", "marketer"],
+      "inputSchema": {
+        "type": "object",
+        "required": ["contactId", "interests"],
+        "additionalProperties": false,
+        "properties": {
+          "contactId": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "interests": { "type": "string", "minLength": 1, "maxLength": 500 }
+        }
+      }
+    }
+  ]
+}

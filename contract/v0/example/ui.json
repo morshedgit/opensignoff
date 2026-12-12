@@ -1,0 +1,23 @@
+{
+  "$schema": "../ui.schema.json",
+  "contractVersion": "0.6",
+  "pages": [
+    {
+      "id": "interests",
+      "title": "Interests",
+      "components": [
+        {
+          "type": "Form",
+          "id": "set-interests",
+          "title": "Set a contact's interests",
+          "action": "setInterests",
+          "submitLabel": "Save",
+          "fields": [
+            { "name": "contactId", "label": "Contact id", "input": "text", "required": true },
+            { "name": "interests", "label": "Interests", "input": "text", "required": true }
+          ]
+        }
+      ]
+    }
+  ]
+}

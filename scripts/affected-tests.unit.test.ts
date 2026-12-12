@@ -14,7 +14,6 @@ const sources = new Map<string, string>([
   ["scripts/three.test.ts", `const l = import("../lib/kernel/b.ts");`],
   ["scripts/reader.test.ts", `import "./harness.ts"; path.join(ROOT, "lib", "kernel", "env.ts")`],
   ["scripts/contract.test.ts", `import "../lib/kernel/b.ts";`],
-  ["scripts/plugin-tests.test.ts", `import "../lib/kernel/b.ts";`],
   ["scripts/nothing.test.ts", `console.log("no imports");`],
 ]);
 const tests = buildTests(sources, isTestFile);
@@ -28,7 +27,7 @@ describe("selection", () => {
     assert.equal(s.all, false);
     assert.deepEqual(names(s), [
       "scripts/contract.test.ts", "scripts/nothing.test.ts", "scripts/one.test.ts",
-      "scripts/plugin-tests.test.ts", "scripts/reader.test.ts", "scripts/three.test.ts", "scripts/two.test.ts",
+      "scripts/reader.test.ts", "scripts/three.test.ts", "scripts/two.test.ts",
     ]);
     assert.match(s.picks.get("scripts/one.test.ts")!, /imports/);
     const t = pick(m("lib/kernel/supervisor.ts"));
@@ -39,10 +38,10 @@ describe("selection", () => {
     assert.match(pick(m("lib/kernel/env.ts")).picks.get("scripts/reader.test.ts")!, /string/);
   });
   test("an unrelated file picks only the always-run list", () => {
-    assert.deepEqual(names(pick(m("lib/kernel/lonely.ts"))), ["scripts/contract.test.ts", "scripts/nothing.test.ts", "scripts/plugin-tests.test.ts"]);
+    assert.deepEqual(names(pick(m("lib/kernel/lonely.ts"))), ["scripts/contract.test.ts", "scripts/nothing.test.ts"]);
   });
   test("no changes picks only the always-run list", () => {
-    assert.deepEqual(names(pick()), ["scripts/contract.test.ts", "scripts/nothing.test.ts", "scripts/plugin-tests.test.ts"]);
+    assert.deepEqual(names(pick()), ["scripts/contract.test.ts", "scripts/nothing.test.ts"]);
   });
   test("a changed test file is picked", () => {
     assert.equal(pick(m("scripts/three.test.ts")).picks.get("scripts/three.test.ts"), "changed");
@@ -99,8 +98,8 @@ describe("the real repo", () => {
       need(f, [...integration, "scripts/call-limit.test.ts", "scripts/event-guard.test.ts", "scripts/approved-send.test.ts"]);
     }
   });
-  test("plugins/ files pick every harness-based test", () => {
-    for (const f of ["plugins/salon-walkin/worker.ts", "plugins/salon-walkin/ui.json", "plugins/salon-walkin/manifest.json", "plugins/salon-walkin/migrations/0001_init.sql", "plugins/probe/worker.ts"]) need(f, integration);
+  test("the sample plugins' files pick every harness-based test", () => {
+    for (const f of ["scripts/fixtures/event-checkin/worker.ts", "scripts/fixtures/event-checkin/ui.json", "scripts/fixtures/event-checkin/manifest.json", "scripts/fixtures/event-checkin/migrations/0001_init.sql", "scripts/fixtures/spike-probe/worker.ts"]) need(f, integration);
   });
   test("scripts/probes/ files pick plugin-limits", () => {
     need("scripts/probes/limits-probe/worker.ts", ["scripts/plugin-limits.test.ts", ...integration]);
