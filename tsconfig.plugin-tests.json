@@ -1,5 +1,5 @@
 {
-  // Type-checks each plugin's own tests (plugins/*/tests, docs/contract.md
+  // Type-checks the sample plugin's own tests (scripts/fixtures/*/tests, docs/contract.md
   // section 13) and the test kit they import. Node types, not Workers types:
   // the tests are Node scripts.
   "compilerOptions": {
@@ -15,5 +15,5 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["plugins/*/tests/**/*.ts"]
+  "include": ["scripts/fixtures/*/tests/**/*.ts"]
 }

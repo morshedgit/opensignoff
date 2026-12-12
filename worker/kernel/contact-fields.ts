@@ -170,15 +170,6 @@ export async function contactFieldValues(env: KernelEnv, contactId: string): Pro
   return Object.fromEntries((await contactFieldsView(env, contactId)).map((f) => [`${f.plugin}.${f.name}`, f.value]));
 }
 
-// For templates (#159): `{{ contact.fields.<name> }}` in a plugin's message
-// reads that plugin's own declared fields on the contact, as text: every
-// declared name, null where there is no value. A boolean is "yes" or "no".
-export const fieldText = (v: ContactFieldValue): string => (typeof v === "boolean" ? (v ? "yes" : "no") : String(v));
-export async function templateFields(env: KernelEnv, manifest: Manifest, contactId: string): Promise<Record<string, string | null>> {
-  const own = await ownValues(env, manifest, contactId);
-  return Object.fromEntries(declaredFields(manifest).map((d) => [d.name, d.name in own ? fieldText(own[d.name]) : null]));
-}
-
 // Before a first install, or a reinstall that does not restore kept data:
 // nothing of an earlier plugin under this name may stay. Throws when the
 // delete fails, and the supervisor then refuses the install.

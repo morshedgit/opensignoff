@@ -39,9 +39,9 @@ export function toDom(node: VNode, doc: DocLike): Node {
   return el;
 }
 
-// A page preview frame, checked again here: a same-origin preview path and
-// an empty `sandbox`, set before the source so the frame never loads without
-// it. Anything else becomes a text note, never a frame.
+// A frame, checked again here: a same-origin path from vdom.ts and an empty
+// `sandbox` (no scripts, no same origin), set before the source so the frame
+// never loads without it. Anything else becomes a text note, never a frame.
 function previewFrameDom(attrs: Readonly<Record<string, string>>, doc: DocLike): Node {
   const src = attrs.src ?? "";
   if (!isPreviewPath(src)) return doc.createTextNode("(preview not shown: not a page preview address)");

@@ -278,7 +278,7 @@ describe("a subscriber without an event's declared read scopes is refused at ins
 
   before(async () => {
     await install(
-      bundle({ name: em, contractVersion: "0.3", scopes: ["events.emit"], events: { emits: [{ type, description: "A visit, with the contact's name.", readScopes: ["crm.contacts.read"] }] } }),
+      bundle({ name: em, scopes: ["events.emit"], events: { emits: [{ type, description: "A visit, with the contact's name.", readScopes: ["crm.contacts.read"] }] } }),
     );
   });
 

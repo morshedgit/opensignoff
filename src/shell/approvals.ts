@@ -1,16 +1,16 @@
 // The approval inbox. Each item shows what will actually happen if it is
-// approved (CLAUDE.md risk 3, approval fatigue): the exact message and its
-// recipient, the exact HTTP request, the plugin's own items, or for an
-// install or update the full file diff and the permission changes. There is
-// no AI-written summary anywhere in this view.
+// approved (CLAUDE.md risk 3, approval fatigue): the exact email and who gets
+// it, the exact page, the exact HTTP request, the plugin's own items, or for
+// an install or update the full file diff and the permission changes. There
+// is no AI-written summary anywhere in this view.
 //
 // Kernel text and plugin text are kept apart. The card heading and the
 // metadata are written by the shell from facts the kernel holds (plugin id,
 // scope, kind, the requester's email, a rollback label). Every string the
-// plugin wrote (titles, labels, display name, message text, request, purpose)
-// sits inside a region labelled "Written by the plugin", so it cannot pass as
-// kernel text. A sign-off a workspace user asked for (issue #27) has no
-// plugin: its contents are labelled "Written by the requester" instead.
+// plugin wrote (titles, labels, display name, subject, text, request,
+// purpose) sits inside a region labelled "Written by the plugin", so it
+// cannot pass as kernel text. A sign-off a workspace user asked for (issue
+// #27) has no plugin: its contents are labelled "Written by the requester".
 //
 // Hidden characters (lone CR, U+2028, bidi controls, zero-width and other
 // control or format characters) are shown as <U+XXXX> markers everywhere.
@@ -23,20 +23,21 @@
 // Approve is offered only when `approvalProblems` finds nothing: every part
 // of the payload has a known shape and was shown in full.
 //
-// A page sign-off (issue #93) is listed as a summary: the list carries no
-// page. Its card loads the full ticket (GET /api/approvals/:id) when the
-// approver opens it and keeps it while the card stays open: it loads it
-// again when the card is reopened, when the listed ticket changes (state or
+// An email or a page (gate.send, gate.publish) is listed without its
+// document. Its card loads the full ticket (GET /api/approvals/:id) when the
+// approver opens it and keeps it while the card stays open: it loads it again
+// when the card is reopened, when the listed ticket changes (state or
 // decision) and after a decision on it fails. The digest sent with the
-// decision is the one of that full payload. The card itself is
-// in page-signoff.ts.
+// decision is the one of that full payload. The document itself is shown in
+// frames the kernel serves (GET /api/approvals/:id/content, styled and
+// without styles), with an empty `sandbox`: no script, no same origin.
 //
 // The "Requested by you" tab (issue #52) lists, read only, the sign-offs the
 // signed-in user asked for and the sends their plugin actions queued, with
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
-import { CORE_EVENTS, DEFAULT_CONFIRM_TEXT, SCOPES, credentialPlaceholder, credentialWire, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { AffectedPage, ApprovalPayload, BundleFiles, Decision, KernelClient, MessageConsent, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
+import { CORE_EVENTS, SCOPES, credentialPlaceholder, credentialWire, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import type { ApprovalPayload, BundleFiles, Decision, EmailRulePayload, EmailSendPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -44,10 +45,8 @@ import { contractMismatch } from "./contract-check.ts";
 import { payloadDigest } from "./digest.ts";
 import { formatValue } from "./format.ts";
 import type { FormatOptions } from "./format.ts";
-import { h, hOn, type Child, type FormValues, type VNode, isPreviewPath, previewFrame } from "./vdom.ts";
+import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
-import { renderFromVars, type TemplateVar } from "./template.ts";
-import { pageApproveProblems, pagePublishView, pageShapeProblems, previewPath } from "./page-signoff.ts";
 
 // "pending" and "all" list what the user may decide; "requested" lists what
 // they asked for, read only.
@@ -57,20 +56,20 @@ export type InboxOptions = {
   client: KernelClient;
   onChange: () => void;
   format?: FormatOptions;
-  // Owner ask a23 (page-signoff.ts): for tests of the other branch (false
-  // withdraws Approve). The shell leaves it out and
-  // APPROVE_PAGE_WITH_HIDDEN_CHARACTERS applies.
-  approvePageWithHiddenCharacters?: boolean;
 };
-
-// Options of the Approve rule.
-export type ProblemOptions = { approvePageWithHiddenCharacters?: boolean };
 
 const SCOPE_BY_NAME = new Map(SCOPES.map((s) => [s.name, s]));
 const DECISIONS = new Set<string>(["approve", "reject", "request_changes"]);
 const PLUGIN_NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const IMAGE = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
+// The gate tickets whose document the list leaves out.
+const GATE_KINDS = new Set(["email_send", "email_rule", "page_publish"]);
+
+// An email or a page listed without its document: the card loads it.
+function isGateSummary(p: unknown): boolean {
+  return isObj(p) && GATE_KINDS.has(p.kind as string) && !isStr(p.document);
+}
 
 export class ApprovalInbox {
   readonly #opts: InboxOptions;
@@ -86,10 +85,10 @@ export class ApprovalInbox {
   // Approvals just decided whose action then failed. Kept until dismissed, so
   // a card that left the Waiting tab does not read as success.
   readonly #failed = new Map<string, { title: string; failure: FailureView }>();
-  // Page sign-offs the approver opened (issue #93), and why loading one
-  // failed on the last render.
+  // Emails and pages the approver opened, and why loading one failed on the
+  // last render.
   readonly #open = new Set<string>();
-  // The full ticket of each open page card, as loaded.
+  // The full ticket of each open card, as loaded.
   readonly #full = new Map<string, ShellApproval>();
   #loadFailed = new Map<string, string>();
 
@@ -104,16 +103,16 @@ export class ApprovalInbox {
     } catch (err) {
       return h("section", { class: "inbox" }, h("h1", {}, "Approvals"), errorBox("Could not load the approval queue.", [errorMessage(err)]));
     }
-    // Opened page sign-offs, loaded in full; the others stay summaries.
+    // Opened emails and pages, loaded in full; the others stay as listed.
     const listed = new Set(approvals.map((a) => a?.approvalId));
     for (const id of this.#open) if (!listed.has(id)) this.#open.delete(id);
     for (const id of this.#full.keys()) if (!this.#open.has(id)) this.#full.delete(id);
     const loadFailed = new Map<string, string>();
     approvals = await Promise.all(
       approvals.map(async (a) => {
-        if (a?.payload?.kind !== "page_publish_summary" || !this.#open.has(a.approvalId)) return a;
-        // Up to about 1.3 MB per page: loaded once while the card stays open,
-        // again only when the listed ticket changed.
+        if (!isGateSummary(a?.payload) || !this.#open.has(a.approvalId)) return a;
+        // Loaded once while the card stays open, again only when the listed
+        // ticket changed.
         const kept = this.#full.get(a.approvalId);
         if (kept && kept.state === a.state && kept.decidedAt === a.decidedAt) return kept;
         this.#full.delete(a.approvalId);
@@ -135,8 +134,8 @@ export class ApprovalInbox {
     await Promise.all(
       approvals.map(async (a) => {
         if (typeof a?.approvalId !== "string") return;
-        // A summary was not shown in full: nothing to approve against.
-        if (a.payload?.kind === "page_publish_summary") return void this.#shown.delete(a.approvalId);
+        // Listed without its document: not shown in full, nothing to approve against.
+        if (isGateSummary(a.payload)) return void this.#shown.delete(a.approvalId);
         try {
           this.#shown.set(a.approvalId, await payloadDigest(a.payload));
         } catch {
@@ -194,17 +193,15 @@ export class ApprovalInbox {
 
   #card(a: ShellApproval, readOnly: boolean): VNode {
     const fmt = (s: string) => formatValue(s, "datetime", this.#opts.format);
-    const rule: ProblemOptions = { approvePageWithHiddenCharacters: this.#opts.approvePageWithHiddenCharacters };
-    const problems = this.#contract ? [...approvalProblems(a, rule), this.#contract] : approvalProblems(a, rule);
-    // Bundles and pages show their hidden characters in their own views.
-    const hidden = ownHiddenRule(a.payload) ? [] : allStrings(a.payload).flatMap((s) => hiddenChars(s));
-    const summary = a.payload?.kind === "page_publish_summary";
+    const problems = this.#contract ? [...approvalProblems(a), this.#contract] : approvalProblems(a);
+    // Bundles show their hidden characters in their own view.
+    const hidden = ownHiddenRule(a.payload) ? [] : plainStrings(a.payload).flatMap((s) => hiddenChars(s));
+    const summary = isGateSummary(a.payload);
+    const gate = isObj(a.payload) && GATE_KINDS.has(a.payload.kind);
     const requester = isObj(a.requestedBy) ? a.requestedBy : null;
     // Who ran the plugin action that queued a gated send (issue #52).
     const runner = isObj(a.runBy) && isStr(a.runBy.userId) ? a.runBy : null;
     const failure = failureView(a);
-    // Approved, but waiting for the daily sending limit (issue #164).
-    const waiting = !failure && a.state === "approved" && isStr(a.deferredUntil) ? a.deferredUntil : null;
     // Asked for directly by a workspace user (plugin "core", a reserved name),
     // not by a plugin action that a person ran.
     const direct = requester !== null && isCore(a);
@@ -225,56 +222,35 @@ export class ApprovalInbox {
     return h(
       "article",
       { class: "card approval", id: `approval-${a.approvalId}` },
-      h("header", {}, h("span", { class: `badge state-${failure ? "rejected" : waiting ? "pending" : a.state}` }, failure ? "Approved, but it failed" : waiting ? "Approved, waiting to send" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+      h("header", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
       failure ? failureBox(failure) : null,
-      waiting
-        ? h(
-            "div",
-            { class: "notice", role: "status", id: `waiting-${a.approvalId}` },
-            h("strong", {}, "This was approved, but it has not been sent yet."),
-            h("p", {}, "Today's sending limit was reached, so it waits and goes out after ", h("time", { datetime: waiting }, fmt(waiting)), ". Nothing is lost. An Owner can change the limit in ", h("a", { href: "#/settings/sending" }, "Sending limits"), "."),
-          )
-        : null,
       a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
       meta,
       direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
-      summary ? this.#pageSummary(a) : a.payload?.kind === "page_publish" ? this.#pageView(a) : payloadView(a.payload, direct ? "requester" : "plugin"),
+      gate ? this.#gateView(a, summary) : payloadView(a.payload, direct ? "requester" : "plugin"),
       readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
       a.state === "pending" && !readOnly && !summary && problems.length ? errorBox("Approve is not offered because:", problems) : null,
       a.state === "pending" && !readOnly && !summary ? this.#decisionForm(a, problems.length === 0) : null,
     );
   }
 
-  // A page sign-off in the list: what the ticket says, and a button that
-  // loads the page, its diff, links, forms and images (issue #93).
-  #pageSummary(a: ShellApproval): VNode {
-    const p = a.payload as Extract<ApprovalPayload, { kind: "page_publish_summary" }>;
+  // An email or a page: what the ticket says, the document in frames, and a
+  // button that loads the full ticket (or closes it again).
+  #gateView(a: ShellApproval, summary: boolean): VNode {
     const failed = this.#loadFailed.get(a.approvalId);
-    return h(
-      "div",
-      { class: "payload page-summary" },
-      h("dl", { class: "meta" }, h("dt", {}, "Public address"), h("dd", {}, h("code", {}, reveal(String(p.url), { newlines: false })))),
-      byPlugin("the page's title", h("p", {}, reveal(String(p.title)))),
-      failed ? errorBox("The page could not be loaded.", [failed]) : null,
-      hOn(
-        "button",
-        { type: "button", class: "primary", id: `open-${a.approvalId}` },
-        { click: () => this.open(a.approvalId) },
-        failed ? "Try again" : a.state === "pending" ? "Open the page to review it" : "Open the page",
-      ),
-      a.state === "pending" ? h("p", { class: "muted" }, "You decide after you have seen the page, its changes, links, forms and images.") : null,
-    );
-  }
-
-  #pageView(a: ShellApproval): VNode {
-    // A payload of the wrong shape is not drawn at all; its problems are.
-    const shape = pageShapeProblems(a.payload as unknown as Record<string, unknown>);
+    const p = a.payload as EmailSendPayload | EmailRulePayload | PagePublishPayload;
     return h(
       "div",
       {},
-      shape.length ? errorBox("This page sign-off cannot be shown in full.", shape) : pagePublishView(a.approvalId, a.payload as PagePublishPayload, this.#opts.format),
-      hOn("button", { type: "button", id: `close-${a.approvalId}` }, { click: () => this.close(a.approvalId) }, "Close the page"),
+      p.kind === "page_publish" ? pageView(a.approvalId, p, !summary) : emailView(a.approvalId, p, !summary),
+      failed ? errorBox("The full request could not be loaded.", [failed]) : null,
+      summary
+        ? [
+            hOn("button", { type: "button", class: "primary", id: `open-${a.approvalId}` }, { click: () => this.open(a.approvalId) }, failed ? "Try again" : a.state === "pending" ? `Open the ${p.kind === "page_publish" ? "page" : "email"} to review it` : `Open the ${p.kind === "page_publish" ? "page" : "email"}`),
+            a.state === "pending" ? h("p", { class: "muted" }, `You decide after you have seen the ${p.kind === "page_publish" ? "page" : "email, with and without its styles, and its text version"}.`) : null,
+          ]
+        : hOn("button", { type: "button", id: `close-${a.approvalId}` }, { click: () => this.close(a.approvalId) }, "Close it"),
     );
   }
 
@@ -399,38 +375,38 @@ function pre(s: string, cls = "message"): VNode {
   return h("pre", { class: cls }, reveal(s));
 }
 
+const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+const count = (n: unknown, word: string) => `${Number(n).toLocaleString("en-US")} ${word}${Number(n) === 1 ? "" : "s"}`;
+
 // The card heading, written by the shell from kernel facts only: the kind of
 // request, the plugin id and, for HTTP, the method and host it goes to.
 export function headline(a: ShellApproval): string {
   const p = a.payload;
-  const who = `plugin ${reveal(String(a.plugin?.name), { newlines: false })}`;
+  const who = `plugin ${one(a.plugin?.name)}`;
   switch (p?.kind) {
-    case "contact_message":
-      return `${p.message?.channel === "sms" ? "Text message" : "Email"} to a contact, requested by ${who}`;
+    case "email_send":
+      return `Email to ${count(p.recipients, "contact")}, requested by ${who}`;
+    case "email_rule":
+      return `Standing rule: an email on each event ${one(p.on)}, requested by ${who}`;
+    case "page_publish":
+      return `Publish the public page ${one(p.path)}, requested by ${who}`;
     case "http_send":
       return `${METHODS.has(p.request?.method) ? p.request.method : "HTTP"} request to ${hostOf(String(p.request?.url))}, requested by ${who}`;
     case "request":
       if (isObj(a.requestedBy) && isCore(a)) {
         const r = a.requestedBy;
-        return `Sign-off requested by workspace user ${r.email ? reveal(String(r.email), { newlines: false }) : reveal(String(r.userId), { newlines: false })}${r.you ? " (you)" : ""}`;
+        return `Sign-off requested by workspace user ${r.email ? one(r.email) : one(r.userId)}${r.you ? " (you)" : ""}`;
       }
       return `Sign-off requested by ${who}`;
     case "plugin_install":
-      return `Install ${who} version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}${isObj(p.keptData) ? (p.keptData.choice === "restore" ? ", restoring its kept data" : p.keptData.choice === "clean" ? ", deleting its kept data" : "") : ""}`;
+      return `Install ${who} version ${one(manifestOf(p.next)?.version ?? "?")}${isObj(p.keptData) ? (p.keptData.choice === "restore" ? ", restoring its kept data" : p.keptData.choice === "clean" ? ", deleting its kept data" : "") : ""}`;
     case "plugin_uninstall":
-      return `Uninstall ${who} version ${reveal(String(p.fromVersion), { newlines: false })}${p.deleteData === true ? " and delete its data" : ""}`;
-    case "automation":
-      return `Turn on automation ${reveal(String(p.automation), { newlines: false })} of ${who}`;
-    case "campaign":
-      return `${p.channel === "sms" ? "Text message" : "Email"} campaign to ${Number(p.audience?.recipients ?? 0).toLocaleString("en-US")} contacts`;
+      return `Uninstall ${who} version ${one(p.fromVersion)}${p.deleteData === true ? " and delete its data" : ""}`;
     case "plugin_upgrade":
       if (isObj(p.rollback)) {
-        return `Roll back ${who}: restore the code of version ${reveal(String(p.rollback.restoredVersion), { newlines: false })} as version ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })} (installed now: ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })})`;
+        return `Roll back ${who}: restore the code of version ${one(p.rollback.restoredVersion)} as version ${one(manifestOf(p.next)?.version ?? "?")} (installed now: ${one(manifestOf(p.installed)?.version ?? "?")})`;
       }
-      return `Update ${who} from version ${reveal(String(manifestOf(p.installed)?.version ?? "?"), { newlines: false })} to ${reveal(String(manifestOf(p.next)?.version ?? "?"), { newlines: false })}`;
-    case "page_publish":
-    case "page_publish_summary":
-      return `Publish the public page ${reveal(String(p.path), { newlines: false })}, requested by ${who}`;
+      return `Update ${who} from version ${one(manifestOf(p.installed)?.version ?? "?")} to ${one(manifestOf(p.next)?.version ?? "?")}`;
     default:
       return `Unknown request from ${who}`;
   }
@@ -444,10 +420,11 @@ const isStr = (v: unknown): v is string => typeof v === "string";
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const optStr = (v: unknown) => v === undefined || isStr(v);
 const strOrNull = (v: unknown) => v === null || isStr(v);
+const isCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
 
 // Why Approve cannot be offered. Empty means every part of the approval has
 // a known shape and is shown in full.
-export function approvalProblems(a: ShellApproval, opts: ProblemOptions = {}): string[] {
+export function approvalProblems(a: ShellApproval): string[] {
   const out: string[] = [];
   if (!isObj(a.plugin) || !isStr(a.plugin.name) || !PLUGIN_NAME.test(a.plugin.name) || !isStr(a.plugin.version) || !isStr(a.plugin.displayName)) {
     out.push("The plugin's id, version or name is missing or not valid.");
@@ -456,30 +433,40 @@ export function approvalProblems(a: ShellApproval, opts: ProblemOptions = {}): s
     const r = a.requestedBy as unknown;
     if (!isObj(r) || !isStr(r.userId) || typeof r.you !== "boolean") out.push("Who asked for this sign-off is not known.");
   }
-  out.push(...payloadProblems(a.payload, opts));
-  // The preview frame shows /api/pages/preview/<this ticket>, and only that.
-  if (isObj(a.payload) && a.payload.kind === "page_publish" && a.payload.preview !== previewPath(String(a.approvalId))) out.push("The page preview address is not the one for this approval.");
-  // Bundles report hidden characters per line in payloadProblems, pages
-  // in theirs (page-signoff.ts, owner ask a23).
+  out.push(...payloadProblems(a.payload));
+  // Bundles report hidden characters per line in payloadProblems.
   if (isObj(a.payload) && !ownHiddenRule(a.payload)) {
-    const hidden = allStrings(a.payload).flatMap((s) => hiddenChars(s));
+    const hidden = plainStrings(a.payload).flatMap((s) => hiddenChars(s));
     if (hidden.length) out.push(`The plugin's text contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}). They can hide text or reorder what is displayed.`);
   }
   return out;
 }
 
-export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): string[] {
+export function payloadProblems(p: ApprovalPayload): string[] {
   if (!isObj(p)) return ["The request is missing."];
   switch (p.kind) {
-    case "contact_message": {
-      const m = p.message as unknown;
-      const r = p.recipient as unknown;
+    case "email_send":
+    case "email_rule": {
+      if (!isStr(p.document)) return ["Open it to review it before deciding."];
+      const b = p.business as unknown;
       const out: string[] = [];
-      if (!isObj(m) || !isStr(m.body) || !isStr(m.contactId) || (m.channel !== "sms" && m.channel !== "email") || !optStr(m.subject)) out.push("The message is incomplete: it needs a contact, a channel and a body.");
-      if (!isObj(r) || !isStr(r.contactId) || !strOrNull(r.name) || !strOrNull(r.email) || !strOrNull(r.phone)) out.push("The recipient is missing.");
-      else if (isObj(m) && (m.channel === "sms" ? !r.phone : !r.email)) out.push(`The contact has no ${m.channel === "sms" ? "phone number" : "email address"} on file.`);
-      out.push(...purposeProblems(p.purpose as unknown, p.consent as unknown, isObj(m) ? m.messageClass : undefined));
-      if (p.template !== undefined) out.push(...templateProblems(p.template as unknown, m));
+      if (!isStr(p.subject) || !isStr(p.text) || (p.purpose !== "marketing" && p.purpose !== "transactional")) out.push("The email is incomplete: it needs its subject, purpose and text version.");
+      if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address the footer carries are missing.");
+      if (p.kind === "email_rule") {
+        if (!isStr(p.on)) out.push("The event the rule answers is missing.");
+      } else if (!isCount(p.recipients) || (p.recipients as number) < 1 || !isCount(p.leftOut) || !Array.isArray(p.sample) || !p.sample.every((s) => isObj(s) && isStr(s.contactId) && strOrNull(s.name) && isStr(s.email))) {
+        out.push("Who gets the email is not known.");
+      }
+      return out;
+    }
+    case "page_publish": {
+      if (!isStr(p.document)) return ["Open it to review it before deciding."];
+      const f = p.form as unknown;
+      const r = p.replaces as unknown;
+      const out: string[] = [];
+      if (!isStr(p.path) || !isStr(p.title)) out.push("The page's address or title is missing.");
+      if (!isObj(f) || !strOrNull(f.consentText) || !Array.isArray(f.tags) || !f.tags.every(isStr) || !strOrNull(f.thanksPath) || (f.keep !== undefined && (!Array.isArray(f.keep) || !f.keep.every((k) => isObj(k) && isStr(k.field) && (isStr(k.input) || isStr(k.param)))))) out.push("The page's form settings are not in a known shape.");
+      if (r !== null && (!isObj(r) || !isStr(r.approvalId) || !isStr(r.plugin))) out.push("Whether this replaces a live page is not known.");
       return out;
     }
     case "http_send": {
@@ -508,7 +495,6 @@ export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): 
       const out: string[] = [];
       if (p.kind === "plugin_upgrade" && p.rollback !== undefined && !isRollback(p.rollback)) out.push("The rollback details are incomplete.");
       if (!c.report.ok) out.push("The bundle does not pass the contract validator.");
-      if (p.kind === "plugin_upgrade" && p.affectedPages !== undefined && !isAffectedPages(p.affectedPages)) out.push("The list of live pages this update affects is not in a known shape.");
       const hidden = hiddenLines(p.next);
       if (hidden.length) out.push(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters (marked with ! in the diff).`);
       if (p.kind === "plugin_install" && p.keptData !== undefined) out.push(...keptDataProblems(p.keptData));
@@ -519,21 +505,11 @@ export function payloadProblems(p: ApprovalPayload, opts: ProblemOptions = {}): 
       if (!Array.isArray(p.livePages) || !p.livePages.every(isStr) || typeof p.pendingTickets !== "number" || typeof p.runningWorkflows !== "number" || !Array.isArray(p.credentials) || !p.credentials.every(isStr)) {
         return ["What the uninstall would stop is not known."];
       }
-      if (p.sameVersion !== true) return [`The installed version changed after this uninstall was asked for (installed now: ${reveal(String(p.installedVersion ?? "none"), { newlines: false })}). Reject it and ask again.`];
+      if (p.sameVersion !== true) return [`The installed version changed after this uninstall was asked for (installed now: ${one(p.installedVersion ?? "none")}). Reject it and ask again.`];
       return [];
     }
-    case "automation":
-      return automationProblems(p);
-    case "campaign":
-      return campaignProblems(p);
-    case "page_publish": {
-      const shape = pageShapeProblems(p as unknown as Record<string, unknown>);
-      return shape.length ? shape : opts.approvePageWithHiddenCharacters === undefined ? pageApproveProblems(p) : pageApproveProblems(p, opts.approvePageWithHiddenCharacters);
-    }
-    case "page_publish_summary":
-      return ["Open the page to review it before deciding."];
     default:
-      return [`Unknown kind of request: ${reveal(String((p as { kind?: unknown }).kind), { newlines: false })}.`];
+      return [`Unknown kind of request: ${one((p as { kind?: unknown }).kind)}.`];
   }
 }
 
@@ -545,10 +521,6 @@ function keptDataProblems(k: unknown): string[] {
   if (k.choice === null) return ["The data of an earlier install of this plugin is kept, and this request does not say whether to restore it or delete it. Reject it and ask again with that choice."];
   if (k.choice === "restore" && !k.exists) return ["This install would restore kept data, but that data has been deleted. Reject it and ask again for a clean install."];
   return [];
-}
-
-function isAffectedPages(v: unknown): v is AffectedPage[] {
-  return Array.isArray(v) && v.every((x) => isObj(x) && isStr(x.path) && Array.isArray(x.forms) && x.forms.every(isStr));
 }
 
 function itemProblems(item: unknown): string[] {
@@ -566,7 +538,7 @@ function itemProblems(item: unknown): string[] {
       if (!/^\/(?![/\\])/.test(item.url)) return ["the file is not served by opensignoff, so it cannot be shown."];
       return [];
     default:
-      return [`unknown kind of item: ${reveal(String(item.kind), { newlines: false })}.`];
+      return [`unknown kind of item: ${one(item.kind)}.`];
   }
 }
 
@@ -602,28 +574,24 @@ export function hiddenLines(files: BundleFiles): string[] {
 // Payloads whose views find and show hidden characters themselves.
 function ownHiddenRule(p: unknown): boolean {
   const kind = isObj(p) ? p.kind : undefined;
-  return kind === "plugin_install" || kind === "plugin_upgrade" || kind === "page_publish" || kind === "page_publish_summary";
+  return kind === "plugin_install" || kind === "plugin_upgrade";
 }
 
-// Every string inside a JSON value, keys included.
-function allStrings(v: unknown): string[] {
+// Every string inside a JSON value, keys included, except an email's or a
+// page's `document`: that is HTML shown as it renders, in a frame, and a
+// hidden character in it does not withhold Approve. Every other string (the
+// subject, the text version, the title, the path) is checked.
+function plainStrings(v: unknown): string[] {
   if (typeof v === "string") return [v];
-  if (Array.isArray(v)) return v.flatMap(allStrings);
-  if (isObj(v)) return Object.entries(v).flatMap(([k, x]) => [k, ...allStrings(x)]);
+  if (Array.isArray(v)) return v.flatMap(plainStrings);
+  if (isObj(v)) return Object.entries(v).flatMap(([k, x]) => (k === "document" && GATE_KINDS.has(v.kind as string) ? [] : [k, ...plainStrings(x)]));
   return [];
-}
-
-// Kept for callers that only need yes or no.
-export function canApprove(p: ApprovalPayload): boolean {
-  return payloadProblems(p).length === 0;
 }
 
 // ------------------------------------------------------------------ payloads
 
 export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" = "plugin"): VNode {
   switch (p?.kind) {
-    case "contact_message":
-      return contactMessageView(p);
     case "http_send":
       return httpSendView(p.request);
     case "request":
@@ -636,202 +604,136 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       return isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next)) : bundleView(null, p.next);
     case "plugin_uninstall":
       return uninstallView(p);
-    case "automation":
-      return automationView(p);
-    case "campaign":
-      return campaignView(p);
     case "plugin_upgrade":
-      return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, isAffectedPages(p.affectedPages) ? p.affectedPages : []);
+      return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined);
     default:
       return errorBox("Unknown approval type. It cannot be shown.", [reveal(String((p as { kind?: unknown })?.kind))]);
   }
 }
 
-// Issue #160: a campaign, one message to a frozen list. Approve only when
-// every part is there, the list is within the Owner's limit, and each sample
-// is exactly the template rendered from its values.
-function campaignProblems(p: Record<string, unknown>): string[] {
-  const t = p.template;
-  const a = p.audience;
-  const l = p.limits;
-  const seg = p.segment;
-  if (!isStr(p.campaignId) || !isStr(p.name) || (p.channel !== "email" && p.channel !== "sms") || !isObj(t) || !isStr(t.body) || !optStr(t.subject) || !isObj(seg) || !Array.isArray(seg.description)) {
-    return ["The campaign is incomplete: it needs its name, channel, message and segment."];
-  }
-  if (!isObj(a) || typeof a.recipients !== "number" || !isObj(a.excluded) || !isObj(l) || typeof l.days !== "number" || !isStr(p.recipientsDigest) || !Array.isArray(p.samples) || !isObj(p.openTracking)) {
-    return ["The campaign's recipients or limits are missing."];
-  }
-  const out: string[] = [];
-  if (a.recipients === 0) out.push("Nobody is left on this campaign's list.");
-  if (isStr(l.refusal)) out.push(l.refusal);
-  if (p.openTracking.on === true && p.channel !== "email") out.push("Open tracking is for email only.");
-  if (p.channel === "email" && (!isObj(p.footer) || !isStr(p.footer.text) || p.footer.text === "")) out.push("The footer every email carries is missing.");
-  if (p.channel === "sms" && (!isObj(p.footer) || !isStr(p.footer.text) || p.footer.text === "")) out.push("The opt-out line every marketing text message ends with is missing.");
-  // Issue #214: optional, but when it is there it must be readable, or the
-  // card would hide who recorded consent through an MCP client.
-  const mcp = p.consentThroughMcp;
-  if (mcp !== undefined && (!Array.isArray(mcp) || mcp.length === 0 || !mcp.every((r) => isObj(r) && isStr(r.userId) && strOrNull(r.name) && Number.isInteger(r.recipients) && (r.recipients as number) > 0))) {
-    out.push("Who recorded consent through an MCP client could not be read, so this cannot be approved.");
-  }
-  for (const s of p.samples as unknown[]) {
-    if (!isObj(s) || !isStr(s.address) || !strOrNull(s.name) || !isObj(s.message) || !Array.isArray(s.vars)) {
-      out.push("A sample message could not be written.");
-      break;
-    }
-    const again = renderFromVars({ body: t.body, ...(t.subject !== undefined ? { subject: t.subject } : {}) }, s.vars as TemplateVar[]);
-    if (!again || again.body !== s.message.body || again.subject !== s.message.subject) {
-      out.push("A sample message does not match the campaign's message and values, so it cannot be approved.");
-      break;
-    }
-  }
-  return out;
+// The document a gate ticket asks to send or publish, in a frame the kernel
+// serves under a CSP with `sandbox`; previewFrame sets an empty `sandbox` on
+// the frame too (no script, no same origin).
+function contentFrame(approvalId: string, bare: boolean, title: string, cls: string): VNode {
+  return previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/content${bare ? "/bare" : ""}`, title, cls);
 }
 
-const EXCLUDED: [string, string][] = [
-  ["noAddress", "no address for this channel"],
-  ["suppressed", "on the suppression list (a bounce, a spam report or a STOP reply)"],
-  ["doNotContact", "on the do-not-contact list"],
-];
-const NO_CONSENT: [string, string][] = [
-  ["none", "no consent recorded"],
-  ["withdrawn", "withdrew consent"],
-  ["pending", "signed up but did not confirm yet"],
-  ["expired", "implied consent expired"],
-];
-
-// The HTML version of a sample email, as sent with its footer, in a frame
-// with no script and no network but its own images (docs/store.md section
-// 6); the text version follows it on the card.
-function emailFrame(p: unknown, message: unknown, i: number): (VNode | null)[] | null {
-  const approvalId = (p as { approvalId?: unknown }).approvalId;
-  if (typeof approvalId !== "string" || typeof (message as { html?: unknown } | null)?.html !== "string") return null;
-  const src = `/api/approvals/${approvalId}/email/${i}`;
-  if (!isPreviewPath(src)) return null;
-  const by = (p as { textOnlyBy?: unknown }).textOnlyBy;
-  const note = typeof by === "string" ? h("p", { class: "notice", id: `text-only-${i}` }, `Email goes out through the provider ${by}, which sends the text version only; the HTML version below is not sent.`) : null;
-  // Text a style hides here still shows in a mail app that drops styles,
-  // so the email is shown a second time with every style removed.
-  const bare =
-    typeof (message as { bareHtml?: unknown }).bareHtml === "string"
-      ? [h("p", {}, h("strong", {}, "Without styles: how some mail apps show it:")), previewFrame(`${src}/bare`, `The HTML version of the email for recipient ${i + 1}, without styles`, "email-frame")]
-      : [];
-  return [note, h("p", {}, h("strong", {}, "HTML version:")), previewFrame(src, `The HTML version of the email for recipient ${i + 1}`, "email-frame"), ...bare, h("p", {}, h("strong", {}, "Text version:"))];
-}
-
-function campaignView(p: Extract<ApprovalPayload, { kind: "campaign" }>): VNode {
-  const n = (x: unknown) => Number(x ?? 0).toLocaleString("en-US");
-  const a = p.audience;
-  const ex = a.excluded;
-  const left = [
-    ...EXCLUDED.map(([k, label]) => [label, Number((ex as unknown as Record<string, number>)[k] ?? 0)] as const),
-    ...NO_CONSENT.map(([k, label]) => [label, Number((ex.noConsent as unknown as Record<string, number>)?.[k] ?? 0)] as const),
-    ["the message could not be written for them (for example no name and no default)", Number(a.templateRefused ?? 0)] as const,
-    ["deleted on request since the list was made", Number(a.removed ?? 0)] as const,
-  ].filter(([, x]) => x > 0);
-  const samples = Array.isArray(p.samples) ? p.samples : [];
-  // Issue #214: consent a workspace user recorded through an MCP client.
-  const mcp = Array.isArray(p.consentThroughMcp) ? p.consentThroughMcp.filter((r) => isObj(r)) : [];
-  const mcpTotal = mcp.reduce((sum, r) => sum + Number(r.recipients ?? 0), 0);
+// gate.send: one email to listed contacts, or a standing rule. Shown twice,
+// with its styles and without them (as a mail app that drops styles shows
+// it), then its text version once the full ticket is loaded.
+function emailView(approvalId: string, p: EmailSendPayload | EmailRulePayload, open: boolean): VNode {
+  const rule = p.kind === "email_rule";
+  const sample = !rule && Array.isArray(p.sample) ? p.sample.filter(isObj) : [];
+  const leftOut = !rule && isCount(p.leftOut) ? p.leftOut : 0;
   return h(
     "div",
-    { class: "payload", id: "campaign-card" },
-    h(
-      "p",
-      {},
-      `If you approve, opensignoff sends the message below to each of the ${n(a.recipients)} contacts on this list, one at a time, and to nobody else. Just before each send it checks again that the contact still has the same address, still consents and is not on the suppression or do-not-contact list; anyone who no longer qualifies is skipped. Each contact gets it at most once.`,
-    ),
+    { class: "payload email" },
+    rule
+      ? h(
+          "p",
+          { class: "notice", id: `rule-${approvalId}` },
+          "If you approve, this becomes a standing rule: each time the event ",
+          h("code", {}, one(p.on)),
+          " happens, opensignoff sends this exact email to the contact the event names, with no further sign-off.",
+        )
+      : h("p", {}, `If you approve, opensignoff sends this exact email to each of the ${count(p.recipients, "contact")} listed, one at a time, and to nobody else.`),
     h(
       "dl",
       { class: "meta" },
-      h("dt", {}, "Campaign"),
-      h("dd", {}, byAuthor("requester", "the campaign's name", reveal(String(p.name), { newlines: false }))),
-      h("dt", {}, "Channel"),
-      h("dd", {}, p.channel === "sms" ? "Text message (SMS)" : "Email", p.channelConnected ? "" : h("span", { class: "notice error" }, ` No ${p.channel === "sms" ? "text message" : "email"} channel is connected, so nothing would be sent.`)),
+      rule ? [h("dt", {}, "On the event"), h("dd", {}, h("code", {}, one(p.on)))] : null,
+      h("dt", {}, "Subject"),
+      h("dd", {}, byPlugin("the subject", one(p.subject))),
       h("dt", {}, "Purpose"),
-      h("dd", {}, "Marketing. Every recipient needs consent, checked again just before their message is sent."),
-      mcp.length ? h("dt", {}, "Consent recorded through an MCP client") : null,
-      mcp.length
-        ? h(
-            "dd",
-            { id: "campaign-consent-mcp" },
-            `When this list was frozen, the consent of ${n(mcpTotal)} of its contacts had been recorded through an MCP client, under the name of the workspace user it acted for. Nobody typed those records in the app, and opensignoff cannot check what the contacts said.`,
-            // A user's name is that user's own text: shown revealed, as text.
-            h("ul", {}, mcp.map((r) => h("li", {}, isStr(r.name) ? reveal(r.name, { newlines: false }) : "(a user who is no longer in the workspace)", `: ${n(r.recipients)} contact${Number(r.recipients) === 1 ? "" : "s"}`))),
-          )
-        : null,
-      h("dt", {}, "Who"),
-      h("dd", { id: "campaign-rule" }, "Segment ", reveal(String(p.segment.name), { newlines: false }), ": ", h("ul", {}, p.segment.description.map((d) => h("li", {}, reveal(String(d)))))),
-      h("dt", {}, "Recipients"),
       h(
         "dd",
-        { id: "campaign-count" },
-        `${n(a.recipients)} contacts, frozen on ${String(a.evaluatedAt).slice(0, 16).replace("T", " ")} (UTC). ${n(a.matched)} matched the segment's rule; nobody is added later, even if they match it then.`,
-        left.length ? h("ul", { id: "campaign-excluded" }, left.map(([label, x]) => h("li", {}, `${n(x)} left out: ${label}`))) : null,
+        {},
+        p.purpose === "marketing"
+          ? "Marketing. It goes only to contacts who agreed to marketing email; opensignoff checks that and the suppression list just before each send."
+          : p.purpose === "transactional"
+            ? "Transactional, as the plugin labels it: sent without checking marketing consent."
+            : "(unknown)",
       ),
-      h("dt", {}, "Limits"),
-      h(
-        "dd",
-        { id: "campaign-limits" },
-        `At most ${n(p.limits.campaignRecipients)} recipients per campaign (Settings, Sending): ${p.limits.refusal ? "this campaign is over it." : "within it."} With at most ${n(p.limits.dailyMessages)} messages a day, it goes out over ${p.limits.days === 1 ? "one day" : `about ${n(p.limits.days)} days`} (UTC), less if other messages are sent the same days.`,
-      ),
-      h("dt", {}, "Open tracking"),
-      h(
-        "dd",
-        { id: "campaign-tracking" },
-        p.openTracking.on
-          ? "On: asked for. opensignoff sends plain-text email, so no tracking pixel is added yet and opens are not counted. Links are never rewritten; put UTM tags in the message's own links."
-          : "Off. Links are never rewritten; put UTM tags in the message's own links.",
-      ),
+      rule
+        ? null
+        : [
+            h("dt", {}, "Recipients"),
+            h(
+              "dd",
+              { id: `recipients-${approvalId}` },
+              count(p.recipients, "contact"),
+              leftOut ? `. ${count(leftOut, "contact")} asked for have no email address and are left out.` : "",
+              sample.length
+                ? h("ul", {}, sample.map((s) => h("li", {}, s.name === null ? "(no name)" : one(s.name), ", ", one(s.email))))
+                : null,
+              sample.length && sample.length < Number(p.recipients) ? h("small", { class: "muted" }, `The first ${sample.length} shown.`) : null,
+            ),
+          ],
+      isObj(p.business) ? [h("dt", {}, "Footer"), h("dd", {}, `Your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, added by opensignoff. If they change before it is sent, it is not sent.`)] : null,
     ),
-    byAuthor(
-      "requester",
-      "the message as written",
-      p.template.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(p.template.subject))) : null,
-      pre(String(p.template.body)),
-    ),
-    p.channel === "email" && isObj(p.footer)
+    open
       ? h(
           "div",
-          { class: "footer-preview" },
-          h("p", {}, "opensignoff adds this footer below every message, with a link made for each person:"),
-          pre(String(p.footer.text)),
-          isStr(p.footer.fallbackSubject) ? h("p", {}, h("strong", {}, "No subject was written, so the subject will be: "), reveal(String(p.footer.fallbackSubject))) : null,
-          h("p", { class: "muted" }, "If your business name or address in Settings changes before the campaign finishes, the rest is not sent."),
+          { class: "frames" },
+          h("figure", { class: "frame-box" }, h("figcaption", {}, "As it is sent, with its styles"), contentFrame(approvalId, false, "The email as it is sent", "email-frame")),
+          h("figure", { class: "frame-box" }, h("figcaption", {}, "Without styles, as some mail apps show it"), contentFrame(approvalId, true, "The email without styles", "email-frame")),
         )
       : null,
-    // Issue #199: the opt-out line every text message of the campaign ends with.
-    p.channel === "sms" && isObj(p.footer) && isStr(p.footer.text)
-      ? h(
-          "div",
-          { class: "footer-preview", id: "campaign-sms-opt-out" },
-          h("p", {}, "opensignoff adds this line below every message, on a line of its own:"),
-          pre(String(p.footer.text)),
-          h("p", { class: "muted" }, "A STOP reply reaches opensignoff through your text message provider, and that number gets no more marketing text messages. If your business name in Settings changes before the campaign finishes, the rest is not sent."),
-        )
-      : null,
+    isStr(p.text) ? [h("p", {}, h("strong", {}, "Text version (mail apps that show no HTML get this):")), byPlugin("the text version", pre(p.text))] : null,
+  );
+}
+
+// gate.publish: the page exactly as it will be served, and what a form on it
+// records.
+function pageView(approvalId: string, p: PagePublishPayload, open: boolean): VNode {
+  const f = isObj(p.form) ? p.form : null;
+  const keep = f && Array.isArray(f.keep) ? f.keep.filter(isObj) : [];
+  const r = isObj(p.replaces) ? p.replaces : null;
+  return h(
+    "div",
+    { class: "payload page" },
+    h("p", {}, "If you approve, opensignoff publishes this exact page at the address below."),
     h(
-      "div",
-      { id: "campaign-samples" },
-      h("h4", {}, `The message as the first ${samples.length === 1 ? "recipient" : `${samples.length} recipients`} will get it`),
-      samples.map((s, i) =>
-        h(
-          "article",
-          { class: "card" },
-          h("p", {}, h("strong", {}, "To: "), s.name === null ? "(no name)" : reveal(s.name, { newlines: false }), ", ", reveal(String(s.address), { newlines: false })),
-          s.message?.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(s.message.subject))) : null,
-          emailFrame(p, s.message, i),
-          s.message ? pre(String(s.message.body)) : h("p", { class: "notice error" }, "The message could not be written for this contact."),
-        ),
+      "dl",
+      { class: "meta" },
+      h("dt", {}, "Address"),
+      h("dd", {}, h("code", {}, one(p.path))),
+      h("dt", {}, "Replaces"),
+      h("dd", { id: `replaces-${approvalId}` }, r ? ["The page live at this address now (from the plugin ", h("code", {}, one(r.plugin)), "). This page takes its place."] : "Nothing: no page is live at this address now."),
+      h("dt", {}, "Title"),
+      h("dd", {}, byPlugin("the page's title", one(p.title))),
+      h("dt", {}, "If it has a form"),
+      h(
+        "dd",
+        { id: `form-${approvalId}` },
+        "A visitor who sends it is added to your contacts, or a matching contact is found.",
+        f
+          ? h(
+              "dl",
+              { class: "meta" },
+              h("dt", {}, "Consent text"),
+              h("dd", {}, isStr(f.consentText) ? byPlugin("the consent statement next to the box", pre(f.consentText)) : "None: a post records no consent."),
+              h("dt", {}, "Tags added"),
+              h("dd", {}, Array.isArray(f.tags) && f.tags.length ? f.tags.map((t) => one(t)).join(", ") : "none"),
+              h("dt", {}, "After sending"),
+              h("dd", {}, isStr(f.thanksPath) ? ["The visitor goes to ", h("code", {}, one(f.thanksPath))] : "A short thank-you page."),
+              keep.length
+                ? [
+                    h("dt", {}, "Kept on the contact"),
+                    h("dd", {}, h("ul", {}, keep.map((k) => h("li", {}, isStr(k.input) ? ["the form input ", h("code", {}, one(k.input))] : ["the address's parameter ", h("code", {}, one(k.param))], " into ", h("code", {}, one(k.field)), k.keep === "first" ? ", keeping the first value" : ", keeping the latest value")))),
+                  ]
+                : null,
+            )
+          : null,
       ),
     ),
-    h("p", {}, h("a", { href: `#/campaigns/${encodeURIComponent(String(p.campaignId))}`, id: "campaign-recipients-link" }, `See all ${n(a.recipients)} recipients`), h("span", { class: "muted" }, ` (the list's fingerprint: ${String(p.recipientsDigest).slice(0, 12)})`)),
+    open ? h("figure", { class: "frame-box" }, h("figcaption", {}, "The page as it will be served. Scripts do not run here; a page with scripts can load other content when it runs on your site."), contentFrame(approvalId, false, "The page as it will be served", "page-frame")) : null,
   );
 }
 
 // Issue #166: what approving an uninstall does, from kernel facts. The
 // counts are read when the card is shown; once decided, only the request.
 function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>): VNode {
-  const n = (count: unknown, one: string, many: string) => (typeof count === "number" ? `${count} ${count === 1 ? one : many}` : `the ${many}`);
+  const n = (c: unknown, word: string, many: string) => (typeof c === "number" ? `${c} ${c === 1 ? word : many}` : `the ${many}`);
   const pages = Array.isArray(p.livePages) ? p.livePages : [];
   const keys = Array.isArray(p.credentials) ? p.credentials : [];
   return h(
@@ -844,8 +746,8 @@ function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>
       h("li", {}, "Its actions, event handlers, scheduled jobs and workflows stop, and it disappears from the plugin list."),
       h("li", {}, `Its waiting sign-offs are withdrawn: ${n(p.pendingTickets, "sign-off", "sign-offs")}. Nothing they ask for is performed.`),
       h("li", {}, `Its running workflows are stopped: ${n(p.runningWorkflows, "run", "runs")}.`),
-      h("li", {}, pages.length ? ["Its public pages are taken down: ", pages.map((path, i) => [i ? ", " : "", h("code", {}, reveal(String(path), { newlines: false }))])] : "It has no public pages live."),
-      h("li", {}, keys.length ? ["Its connected keys are removed: ", keys.map((k, i) => [i ? ", " : "", h("code", {}, reveal(String(k), { newlines: false }))]), ". A reinstall asks for them again."] : "It has no connected keys."),
+      h("li", {}, pages.length ? ["Its public pages are taken down: ", pages.map((path, i) => [i ? ", " : "", h("code", {}, one(path))])] : "It has no public pages live."),
+      h("li", {}, keys.length ? ["Its connected keys are removed: ", keys.map((k, i) => [i ? ", " : "", h("code", {}, one(k))]), ". A reinstall asks for them again."] : "It has no connected keys."),
       h("li", {}, "Its log stays."),
       h(
         "li",
@@ -858,132 +760,10 @@ function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>
   );
 }
 
-// Issue #167: turning on an automation. Approve only when every part is
-// there in a known shape and the plugin installed now still declares exactly
-// this automation.
-function automationProblems(p: Record<string, unknown>): string[] {
-  const t = p.trigger;
-  const trigger = isObj(t) && Object.keys(t).length === 1 && (isStr(t.action) || isStr(t.event) || isStr(t.cron));
-  const steps = Array.isArray(p.steps) && p.steps.every((s) => isObj(s) && (isStr(s.sleep) || isStr(s.call)));
-  const messages =
-    Array.isArray(p.messages) &&
-    p.messages.length > 0 &&
-    p.messages.every((m) => isObj(m) && isStr(m.action) && (m.channel === "sms" || m.channel === "email") &&
-        // A body, or a template (issue #159), never both.
-        (isStr(m.body) ? m.template === undefined : isObj(m.template) && isStr(m.template.body) && optStr(m.template.subject) && m.subject === undefined) &&
-        optStr(m.subject) &&
-        optStr(m.messageClass),
-    );
-  const classes = Array.isArray(p.messageClasses) && p.messageClasses.every((c) => isObj(c) && isStr(c.name) && isStr(c.title) && isStr(c.description));
-  if (!isStr(p.automation) || !isStr(p.title) || !isStr(p.description) || !isStr(p.workflow) || !trigger || !steps || !messages || !classes) return ["The automation is incomplete: it needs its trigger, steps and every message."];
-  if (typeof p.dailyCap !== "number" || !Number.isInteger(p.dailyCap) || p.dailyCap < 1 || !isStr(p.endsAt) || !Number.isFinite(Date.parse(p.endsAt))) return ["The daily cap or the end date is missing."];
-  if (p.sameAsInstalled !== true) return ["The plugin was updated after this was asked for, and this automation is not the one installed now. Reject it and ask again."];
-  return [];
-}
-
-const triggerText = (t: Record<string, unknown>): Child[] =>
-  isStr(t.action)
-    ? ["someone runs the plugin's action ", h("code", {}, reveal(t.action, { newlines: false }))]
-    : isStr(t.event)
-      ? ["the plugin's handler of the event ", h("code", {}, reveal(t.event, { newlines: false })), " runs"]
-      : ["the plugin's scheduled job ", h("code", {}, reveal(String(t.cron), { newlines: false })), " runs"];
-
-function automationView(p: Extract<ApprovalPayload, { kind: "automation" }>): VNode {
-  const one = (s: unknown) => reveal(String(s), { newlines: false });
-  const classes = new Map((Array.isArray(p.messageClasses) ? p.messageClasses : []).map((c) => [c.name, c]));
-  const messages = Array.isArray(p.messages) ? p.messages : [];
-  const messageView = (m: (typeof messages)[number]) => {
-    const cls = m.messageClass !== undefined ? classes.get(m.messageClass) : undefined;
-    return h(
-      "li",
-      { class: "automation-message" },
-      h(
-        "dl",
-        { class: "meta" },
-        h("dt", {}, "Channel"),
-        h("dd", {}, m.channel === "sms" ? "Text message (SMS)" : "Email"),
-        h("dt", {}, "Purpose"),
-        h(
-          "dd",
-          {},
-          cls
-            ? ["Transactional, a message class you approved when you installed the plugin: ", byPlugin("the class title and description", h("strong", {}, one(cls.title)), " ", reveal(String(cls.description)))]
-            : "Marketing. Sent only to contacts who consented to it on this channel; opensignoff checks that before every send.",
-        ),
-      ),
-      isObj(m.template)
-        ? [
-            byPlugin(
-              "the template",
-              m.template.subject !== undefined ? h("p", {}, h("strong", {}, "Subject template: "), reveal(String(m.template.subject))) : null,
-              pre(String(m.template.body)),
-            ),
-            h(
-              "p",
-              { class: "muted" },
-              "Written from this template. opensignoff fills its blanks for each contact: the contact's name or first name from your contacts, and your business name and address from Settings. Each such value is one line, at most 500 characters, and never part of a link. The plugin fills nothing in it; a message where it does asks for its own sign-off.",
-            ),
-          ]
-        : byPlugin("the message", m.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(m.subject))) : null, pre(String(m.body))),
-      // Issue #199: the line opensignoff adds to a marketing text message.
-      m.channel === "sms" && !cls
-        ? h("p", { class: "muted automation-sms-opt-out" }, "opensignoff adds a line of its own below this text message: your business name from Settings, then \"Reply STOP to opt out.\" It goes only through a text message provider that reports STOP replies.")
-        : null,
-    );
-  };
-  let step = 0;
-  const steps = (Array.isArray(p.steps) ? p.steps : []).map((s) => {
-    step++;
-    if ("sleep" in s) return h("li", {}, `Step ${step}: wait ${one(s.sleep)}.`);
-    const sent = messages.filter((m) => m.action === s.call);
-    return h(
-      "li",
-      {},
-      `Step ${step}: run the action `,
-      h("code", {}, one(s.call)),
-      sent.length ? [`, which sends ${sent.length === 1 ? "this message" : `one of these ${sent.length} messages`}:`, h("ul", {}, sent.map(messageView))] : ", which sends no message under this automation.",
-    );
-  });
-  const r = isObj(p.replaces) ? p.replaces : null;
-  return h(
-    "div",
-    { class: "payload" },
-    h(
-      "p",
-      {},
-      "If you approve, this automation is turned on. From then on each message below is sent to the contact the run is for without a sign-off of its own, exactly as written here. opensignoff still checks consent, the suppression list and your daily sending limit before every send. A message with any other text, or sent any other way, still asks for its own sign-off, and so does a marketing message to a contact whose consent counts only because it was recorded through an MCP client. Any change to the automation in a plugin update ends this approval.",
-    ),
-    byPlugin("the automation's title and description", h("h3", { class: "plugin-title" }, one(p.title)), h("p", {}, reveal(String(p.description)))),
-    h(
-      "dl",
-      { class: "meta" },
-      h("dt", {}, "Starts"),
-      h("dd", {}, "When ", isObj(p.trigger) ? triggerText(p.trigger) : "(unknown)", " and it starts the workflow ", h("code", {}, one(p.workflow)), " for a contact."),
-      h("dt", {}, "Who receives it"),
-      h(
-        "dd",
-        { id: "automation-recipient" },
-        isObj(p.trigger) && "event" in p.trigger
-          ? "Only the contact who triggered it: the contact the event is about, when it names one. A message to anyone else asks for its own sign-off."
-          : "Each message goes to one contact per run: the contact the run is for, the first one a step sends it to. A message to any other contact asks for its own sign-off.",
-      ),
-      h("dt", {}, "Daily cap"),
-      h("dd", { id: "automation-cap" }, `At most ${Number(p.dailyCap).toLocaleString("en-US")} messages a day (UTC). Messages over it ask for their own sign-off.`),
-      h("dt", {}, "Ends"),
-      h("dd", { id: "automation-ends" }, `${one(p.endsAt)} (UTC). After that its messages ask for their own sign-off again.`),
-      h("dt", {}, "Plugin version"),
-      h("dd", {}, one(p.pluginVersion)),
-    ),
-    h("h4", {}, "Steps"),
-    h("ol", { class: "automation-steps" }, steps),
-    r ? h("p", { class: "notice" }, `It replaces the approval ${one(r.approvalId)} of this automation (now ${one(r.state)}: at most ${Number(r.dailyCap)} messages a day until ${one(r.endsAt)}), which stops.`) : null,
-  );
-}
-
 // Issue #166: a reinstall over kept data says what happens to it.
 function keptDataView(k: Record<string, unknown>): VNode {
   const when = isStr(k.deleteAfter) ? ` (kept until ${k.deleteAfter})` : "";
-  const ver = isStr(k.version) ? ` version ${reveal(k.version, { newlines: false })}` : "";
+  const ver = isStr(k.version) ? ` version ${one(k.version)}` : "";
   // A decided ticket carries only the choice it was made with.
   const text = k.exists === undefined
     ? k.choice === "restore"
@@ -1002,8 +782,8 @@ function keptDataView(k: Record<string, unknown>): VNode {
   if (!k.exists || k.exists === undefined) return main;
   // The plugin that was uninstalled, in its own words (plugin text), and
   // whether this bundle runs the same code over that data.
-  const who = isStr(k.displayName) ? reveal(k.displayName, { newlines: false }) : "";
-  const by = isStr(k.author) ? ` by ${reveal(k.author, { newlines: false })}` : "";
+  const who = isStr(k.displayName) ? one(k.displayName) : "";
+  const by = isStr(k.author) ? ` by ${one(k.author)}` : "";
   return h(
     "div",
     {},
@@ -1028,171 +808,6 @@ function missedDeletionsView(m: unknown, restoring: boolean): VNode | null {
     { class: `notice${restoring ? " error" : ""}`, id: "missed-deletions" },
     h("p", {}, `While it was uninstalled, ${m.count === 1 ? "1 contact was" : `${m.count} contacts were`} deleted on request. The plugin was not told, so its kept data may still hold ${m.count === 1 ? "that contact" : "them"}${restoring ? "; restoring it brings that data back" : ""}.`),
     h("p", { class: "id" }, `Deleted on: ${shown}.`),
-  );
-}
-
-// Contract 0.3 (issues #157, #161): a marketing message carries the consent
-// it relies on; a transactional one names a class and carries none.
-// Issue #159: the card renders the template again from the placeholder
-// values the kernel stored, with the kernel's renderer, and offers Approve
-// only when that gives exactly the message that will be sent.
-const VAR_SOURCES = new Set(["contact", "business", "plugin", "default"]);
-function templateProblems(t: unknown, m: unknown): string[] {
-  if (!isObj(t) || !isStr(t.body) || !optStr(t.subject) || !Array.isArray(t.vars)) return ["The template this message was written from is incomplete."];
-  const vars = t.vars as unknown[];
-  if (!vars.every((v) => isObj(v) && isStr(v.tag) && isStr(v.name) && isStr(v.value) && VAR_SOURCES.has(v.source as string))) return ["The template's values are incomplete."];
-  const again = renderFromVars({ body: t.body, ...(t.subject !== undefined ? { subject: t.subject } : {}) }, vars as TemplateVar[]);
-  if (!again || !isObj(m) || again.body !== m.body || again.subject !== m.subject) return ["The message does not match its template and values, so it cannot be approved."];
-  return [];
-}
-
-function purposeProblems(purpose: unknown, consent: unknown, messageClass: unknown): string[] {
-  if (!isObj(purpose) || (purpose.kind !== "marketing" && purpose.kind !== "transactional")) return ["What the message is for (marketing or transactional) is not known."];
-  if (purpose.kind === "transactional") {
-    if (!isStr(purpose.class) || !isStr(purpose.title) || !isStr(purpose.description) || purpose.class !== messageClass) return ["The transactional message class is incomplete."];
-    return consent === null ? [] : ["A transactional message should not carry a consent record."];
-  }
-  if (messageClass !== undefined) return ["A marketing message cannot name a message class."];
-  if (!isObj(consent) || consent.valid !== true || (consent.basis !== "express" && consent.basis !== "implied") || !isStr(consent.givenAt) || !isStr(consent.source) || (consent.basis === "implied" && !isStr(consent.expiresAt))) {
-    return ["The consent this marketing message relies on is missing."];
-  }
-  return [];
-}
-
-// Kernel words for the consent a marketing message relies on. Dates are the
-// kernel's; `source` is a plugin name or "core".
-export function consentText(c: MessageConsent): string {
-  const day = (iso: string) => iso.slice(0, 10);
-  // A user name is that user's own text: shown revealed, never as markup.
-  const who = c.recordedBy ? (c.recordedBy.name ? reveal(c.recordedBy.name, { newlines: false }) : "a workspace user") : null;
-  // Issue #214: the kernel's mark for a record a workspace user made through
-  // an MCP client (worker/kernel/consent.ts BY_USER_MCP), said with the name.
-  const throughMcp = c.how === "recorded by a workspace user through an MCP client";
-  const src = who ? `recorded by ${who}${throughMcp ? " through an MCP client" : ""}` : c.source === "core" ? "recorded by opensignoff" : `recorded by plugin ${reveal(c.source, { newlines: false })}`;
-  if (c.basis === "express") {
-    const how = c.how === "public form" ? "ticked the consent box on a public form" : c.how === "recorded by a workspace user" || throughMcp ? "told your team they want these messages" : "gave consent";
-    return `Express consent: the contact ${how} on ${day(c.givenAt)}${c.confirmedAt ? ` and confirmed it by email on ${day(c.confirmedAt)}` : ""} (${src}).`;
-  }
-  const why = c.how === "purchase" ? "bought from you" : c.how === "enquiry" ? "asked you something" : "did business with you";
-  return `Implied consent: the contact ${why} on ${day(c.givenAt)} (${src}); it expires on ${day(c.expiresAt)}.`;
-}
-
-function contactMessageView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode {
-  const r = p.recipient ?? { name: null, phone: null, email: null };
-  const to = p.message.channel === "sms" ? r.phone : r.email;
-  const purpose = p.purpose;
-  const purposeRows =
-    purpose?.kind === "transactional"
-      ? [
-          h("dt", {}, "Purpose"),
-          h("dd", {}, "Transactional, a message class you approved when you installed the plugin: ", byPlugin("the class title and description", h("strong", {}, reveal(String(purpose.title), { newlines: false })), " ", reveal(String(purpose.description)))),
-          h("dt", {}, "Consent"),
-          h("dd", {}, "Not needed for a transactional message."),
-        ]
-      : [
-          h("dt", {}, "Purpose"),
-          h("dd", {}, "Marketing. It needs the contact's consent, and opensignoff checks it again just before sending."),
-          h("dt", {}, "Consent"),
-          h("dd", {}, p.consent && p.consent.valid ? consentText(p.consent) : "(missing)"),
-        ];
-  return h(
-    "div",
-    { class: "payload" },
-    h("p", {}, "If you approve, opensignoff sends this exact message:"),
-    h(
-      "dl",
-      { class: "meta" },
-      h("dt", {}, "Channel"),
-      h("dd", {}, p.message.channel === "sms" ? "Text message (SMS)" : "Email"),
-      h("dt", {}, "To (from your contacts)"),
-      h("dd", {}, `${r.name === null ? "(no name)" : reveal(r.name)}, ${to ? reveal(to) : "(no " + (p.message.channel === "sms" ? "phone number" : "email address") + " on file)"}`),
-      purposeRows,
-    ),
-    byPlugin(
-      "the message",
-      p.message.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(p.message.subject))) : null,
-      isStr(p.message.body) ? pre(p.message.body) : h("p", { class: "notice error" }, "The message has no body."),
-    ),
-    // Issue #167: why the automation it named did not cover it (kernel text).
-    isObj(p.automation)
-      ? h("p", { class: "notice", id: "automation-not-covered" }, `The plugin sent this from its automation ${reveal(String(p.automation.name), { newlines: false })}, but that approval does not cover it, so it needs its own sign-off: ${reveal(String(p.automation.reason))}`)
-      : null,
-    p.message.channel === "email" ? footerView(p) : smsLineView(p),
-    isObj(p.template) ? templateView(p.template) : null,
-  );
-}
-
-// Issue #190: the exact footer the email will carry, from your business
-// settings as they were when this was asked for. If they change before it is
-// sent, it is not sent.
-function footerView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode {
-  const f = p.footer;
-  const note = "The plugin cannot change or remove it. If your business name or address in Settings changes before this is sent, it is not sent.";
-  if (!isObj(f) || !isStr(f.text) || f.text === "") {
-    return h("p", { class: "muted" }, "opensignoff adds your business name and address at the bottom, and for a marketing email an unsubscribe link. The plugin cannot change or remove them.");
-  }
-  return h(
-    "div",
-    { class: "footer-preview" },
-    h("p", {}, "opensignoff adds this footer below the message:"),
-    pre(String(f.text)),
-    isStr(f.fallbackSubject) ? h("p", {}, h("strong", {}, "No subject was written, so the subject will be: "), reveal(String(f.fallbackSubject))) : null,
-    h("p", { class: "muted" }, note),
-  );
-}
-
-// Issue #199: the opt-out line a marketing text message ends with, from your
-// business name as it was when this was asked for. A transactional text
-// message has none.
-function smsLineView(p: Extract<ApprovalPayload, { kind: "contact_message" }>): VNode | null {
-  const f = p.footer;
-  if (isObj(f) && isStr(f.text) && f.text !== "") {
-    return h(
-      "div",
-      { class: "footer-preview", id: "sms-opt-out" },
-      h("p", {}, "opensignoff adds this line below the message, on a line of its own:"),
-      pre(String(f.text)),
-      h("p", { class: "muted" }, "The plugin cannot change or remove it. A STOP reply reaches opensignoff through your text message provider, and that number gets no more marketing text messages. If your business name in Settings changes before this is sent, it is not sent."),
-    );
-  }
-  if (isObj(p.purpose) && p.purpose.kind === "transactional") return null;
-  return h("p", { class: "notice error", id: "sms-opt-out" }, "This marketing text message has no opt-out line, so it will not be sent. Ask for it again.");
-}
-
-const VAR_FROM: Record<string, string> = {
-  contact: "the contact, from your contacts",
-  business: "Settings, Business",
-  plugin: "the plugin",
-  default: "the template's default (the value was missing or could not be used)",
-};
-
-// Issue #159: the template the message was written from and each value put
-// into it. Every value is shown as text, never as markup or a link.
-function templateView(t: NonNullable<Extract<ApprovalPayload, { kind: "contact_message" }>["template"]>): VNode {
-  const vars = Array.isArray(t.vars) ? t.vars : [];
-  return h(
-    "details",
-    // Open: the approver sees the template and its values without a click (risk 3).
-    { class: "template", open: true },
-    h("summary", {}, `Written from a template with ${vars.length} placeholder${vars.length === 1 ? "" : "s"}`),
-    byPlugin(
-      "the template",
-      t.subject !== undefined ? h("p", {}, h("strong", {}, "Subject template: "), reveal(String(t.subject))) : null,
-      pre(String(t.body)),
-    ),
-    vars.length
-      ? h(
-          "table",
-          { class: "template-values" },
-          h("thead", {}, h("tr", {}, h("th", {}, "Placeholder"), h("th", {}, "Value put in"), h("th", {}, "From"))),
-          h(
-            "tbody",
-            {},
-            vars.map((v) => h("tr", {}, h("td", {}, h("code", {}, `{{ ${reveal(String(v.tag), { newlines: false })} }}`)), h("td", {}, reveal(String(v.value), { newlines: false })), h("td", {}, VAR_FROM[v.source] ?? "(unknown)"))),
-          ),
-        )
-      : null,
-    h("p", { class: "muted" }, "The message above is this template with these values, rendered once when the plugin asked. That text is what is sent."),
   );
 }
 
@@ -1294,13 +909,6 @@ export type BundleChanges = {
   addedCredentials: string[];
   changedCredentials: string[];
   addedSubscriptions: string[];
-  // Public forms (contract 0.2): on an install every declared form, on an
-  // upgrade the ones that are new or changed. removedForms are ids only.
-  changedForms: string[];
-  removedForms: string[];
-  // Contract 0.3: transactional message classes, on an install every one,
-  // on an upgrade the new or changed ones.
-  changedMessageClasses: string[];
   // Contract 0.3: actions more roles may run than before (upgrades only).
   widenedRoles: string[];
   // Contract 0.3 (issue #177): emitted events whose read scopes the update
@@ -1310,9 +918,6 @@ export type BundleChanges = {
   // an upgrade the new or changed ones; removedFields are names only.
   changedFields: string[];
   removedFields: string[];
-  // Contract 0.4 (issue #155): the provider description is new (every
-  // install that has one), changed or removed.
-  changedProvider: boolean;
   needsConsent: boolean;
 };
 
@@ -1336,28 +941,24 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     addedCredentials: (manifest?.http?.credentials ?? []).map((c) => c.name),
     changedCredentials: [],
     addedSubscriptions: manifest?.events?.subscribes ?? [],
-    changedForms: formsOf(manifest).map((f) => f.id),
-    removedForms: [],
-    changedMessageClasses: classesOf(manifest).map((c) => c.name),
     widenedRoles: [],
     loosenedEvents: [],
     changedFields: fieldsOf(manifest).map((f) => f.name),
     removedFields: [],
-    changedProvider: !!(manifest as { provider?: unknown } | undefined)?.provider,
     needsConsent: true,
   };
 }
 
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, changedForms: r.changedForms ?? [], removedForms: r.removedForms ?? [], changedMessageClasses: r.changedMessageClasses ?? [], widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], changedProvider: r.changedProvider ?? false, needsConsent };
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
 // subscriptions: everything the owner consents to again.
 function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
   const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.changedForms.length + c.changedMessageClasses.length + c.widenedRoles.length + c.changedFields.length;
+  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.widenedRoles.length + c.changedFields.length;
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
@@ -1367,9 +968,7 @@ export function consentLines(scopes: readonly string[]): string[] {
   return scopes.filter((s) => !implied.has(s));
 }
 
-// `affectedPages`: the live pages that place a form this update removes
-// (from the kernel, issue #76).
-export function bundleView(installed: BundleFiles | null, next: BundleFiles, rollback?: RollbackLabel, affectedPages: readonly AffectedPage[] = []): VNode {
+export function bundleView(installed: BundleFiles | null, next: BundleFiles, rollback?: RollbackLabel): VNode {
   const c = bundleChanges(installed, next);
   const m = c.manifest;
   const sections: VNode[] = [];
@@ -1415,8 +1014,8 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
       newLines.length
         ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m)))
-        : c.changedForms.length || c.changedMessageClasses.length || c.changedFields.length || c.changedProvider
-          ? h("p", { class: "muted" }, `No new permission scopes, but ${changedKinds(c)} changed. They need your consent: see below.`)
+        : c.changedFields.length
+          ? h("p", { class: "muted" }, "No new permission scopes, but contact details changed. They need your consent: see below.")
           : c.widenedRoles.length
             ? h("p", { class: "muted" }, "No new permission scopes, but more roles may run some actions. They need your consent: see Who may run its actions below.")
             : c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length
@@ -1483,11 +1082,8 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
     );
   }
 
-  sections.push(...formsSections(c, m, installed !== null, affectedPages));
-  sections.push(...messageClassSections(c, m, installed !== null));
   sections.push(...contactFieldSections(c, m, installed !== null));
   sections.push(...storeSections(c, m, installed !== null));
-  sections.push(...providerSections(c, m, installed !== null));
 
   // Contract 0.3 (issue #22): who may run each action that limits it. An
   // update that lets more roles run an action needs consent again.
@@ -1561,91 +1157,6 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   );
 
   return h("div", { class: "payload bundle" }, sections);
-}
-
-// "forms", "forms and contact details", ...: what changed besides scopes.
-function changedKinds(c: BundleChanges): string {
-  const kinds = [c.changedForms.length ? "forms" : "", c.changedMessageClasses.length ? "transactional messages" : "", c.changedFields.length ? "contact details" : "", c.changedProvider ? "the provider description" : ""].filter(Boolean);
-  return kinds.length < 2 ? kinds.join("") : `${kinds.slice(0, -1).join(", ")} and ${kinds[kinds.length - 1]}`;
-}
-
-// Contract 0.4 (issue #155): a provider plugin's description, which the
-// kernel carries out once an Owner picks it for a channel. Everything here
-// but the kernel's own words is plugin text, shown as text.
-const PROVIDER_SOURCE_WORDS: Record<string, string> = {
-  to: "the recipient's address or number",
-  text: "the message text (for email, with opensignoff's footer)",
-  subject: "the subject",
-  from: "your sender (Settings)",
-  fromName: "your sender name (Settings)",
-  replyTo: "your reply-to address (Settings)",
-  unsubscribeUrl: "the person's unsubscribe link",
-};
-const PROVIDER_REASON_WORDS: Record<string, string> = {
-  invalid_recipient: "the address or number was refused",
-  rejected: "the message was refused",
-  auth: "the key was not accepted",
-  rate_limited: "a sending limit was reached",
-  account: "a problem with the account there",
-  unavailable: "the provider was unavailable (it may have been sent)",
-};
-function providerSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
-  if (!c.changedProvider) return [];
-  const p = (m as { provider?: unknown } | undefined)?.provider;
-  if (!isObj(p)) {
-    return [
-      h(
-        "section",
-        { class: "consent provider" },
-        h("h3", {}, "This update removes its provider description"),
-        h("p", { class: "muted" }, "If it was picked to carry email or text messages, nothing is sent on that channel until an Owner picks a provider again in Settings."),
-      ),
-    ];
-  }
-  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
-  const req = isObj(p.request) ? p.request : {};
-  const fields = Array.isArray(req.fields) ? req.fields.filter(isObj) : [];
-  const unsub = isObj(req.unsubscribe) ? req.unsubscribe : null;
-  const errors = Array.isArray(p.errors) ? p.errors.filter(isObj) : [];
-  const ev =isObj(p.events) ? p.events : null;
-  const types = ev && Array.isArray(ev.types) ? ev.types.filter(isObj) : [];
-  const channel = p.channel === "sms" ? "text messages" : "email";
-  return [
-    h(
-      "section",
-      { class: "consent provider" },
-      h("h3", {}, upgrade ? `Its provider description changes (you consent to it again): ${channel}` : `It can carry your ${channel}`),
-      h("p", { class: "muted" }, `Nothing is sent through it until an Owner picks it for ${channel} in Settings. Then every approved message on that channel goes to the endpoint below, after opensignoff checks consent, the suppression and do-not-contact lists and the daily limits. The plugin runs no code to send: opensignoff builds each request from this description.`),
-      h("p", {}, "Endpoint: ", h("code", {}, one(req.method), " ", one(req.url)), isStr(req.credential) ? [" with the key ", h("code", {}, one(req.credential))] : " with no key", "."),
-      h("h4", {}, "What leaves for it, field by field"),
-      h(
-        "ul",
-        {},
-        fields.map((f) => h("li", {}, h("code", {}, one(f.name)), ": ", isStr(f.from) ? (PROVIDER_SOURCE_WORDS[f.from] ?? one(f.from)) : byPlugin("a fixed value", h("code", {}, one(f.value))))),
-      ),
-      unsub
-        ? h(
-            "p",
-            {},
-            "For marketing email it also sends the one-click unsubscribe pair, filled in by opensignoff (the person's own https unsubscribe link and the fixed one-click text), as ",
-            unsub.in === "headers" ? "request headers " : "body fields ",
-            byPlugin("named", h("code", {}, one(unsub.listUnsubscribe))),
-            " and ",
-            byPlugin("named", h("code", {}, one(unsub.listUnsubscribePost))),
-            ".",
-          )
-        : null,
-      typeof p.dailyLimit === "number" ? h("p", {}, `At most ${p.dailyLimit} messages a day (UTC) through it; more wait for the next day.`) : null,
-      errors.length ? [h("h4", {}, "How its refusals are read"), h("ul", {}, errors.map((e) => h("li", {}, `${one(e.status)}: ${PROVIDER_REASON_WORDS[String(e.reason)] ?? one(e.reason)}`)))] : null,
-      ev
-        ? [
-            h("h4", {}, "Reports it may send back"),
-            h("p", { class: "muted" }, "Signed reports posted to opensignoff. Only the type and the address are read; these put the address on the suppression list:"),
-            h("ul", {}, types.map((t) => h("li", {}, h("code", {}, one(t.value)), `: ${t.event === "hard_bounce" ? "a hard bounce (nothing more is sent to it)" : t.event === "complaint" ? "a spam complaint (no more marketing email)" : "a STOP reply (no more marketing text messages)"}`))),
-          ]
-        : null,
-    ),
-  ];
 }
 
 // Contract 0.5 (docs/store.md section 5): what the plugin keeps in the
@@ -1733,138 +1244,6 @@ function contactFieldSections(c: BundleChanges, m: Manifest | undefined, upgrade
     );
   }
   return out;
-}
-
-type ClassDecl = { name: string; title?: unknown; description?: unknown };
-function classesOf(m: Manifest | undefined): ClassDecl[] {
-  const c = (m as { transactionalMessages?: unknown } | undefined)?.transactionalMessages;
-  return Array.isArray(c) ? c.filter((x): x is ClassDecl => isObj(x) && isStr(x.name)) : [];
-}
-
-// Contract 0.3 (issue #161): the message classes the plugin may send without
-// marketing consent. Approving the install approves them; a new or changed
-// one in an update needs consent again. Title and description are plugin text.
-function messageClassSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
-  const shown = classesOf(m).filter((x) => c.changedMessageClasses.includes(x.name));
-  if (!shown.length) return [];
-  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
-  return [
-    h(
-      "section",
-      { class: "consent message-classes" },
-      h("h3", {}, upgrade ? "Transactional messages this update adds or changes (you consent to these again)" : "Messages it may send without marketing consent (transactional)"),
-      h("p", { class: "muted" }, "A message the plugin labels with one of these classes is sent without checking the contact's marketing consent. Every message still waits for your approval, and its card shows the class. Any other message is marketing and needs the contact's consent."),
-      h("ul", {}, shown.map((x) => h("li", {}, h("code", {}, one(x.name)), " ", byPlugin("the class title and description", h("strong", {}, one(x.title)), ": ", reveal(String(x.description ?? "")))))),
-    ),
-  ];
-}
-
-export type FormDecl = { id: string; title?: unknown; submitLabel?: unknown; fields?: unknown; tags?: unknown; consent?: unknown; event?: unknown; thanksPath?: unknown };
-
-function formsOf(m: Manifest | undefined): FormDecl[] {
-  const f = (m as { public?: { forms?: unknown } } | undefined)?.public?.forms;
-  return Array.isArray(f) ? f.filter((x): x is FormDecl => isObj(x) && isStr(x.id)) : [];
-}
-
-// Public forms: what visitors are asked for, which contact fields it fills,
-// the consent text and the event. Everything but the ids is plugin text,
-// shown as text in the plugin region (never as HTML).
-function formsSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean, affectedPages: readonly AffectedPage[]): VNode[] {
-  const shown = formsOf(m).filter((f) => c.changedForms.includes(f.id));
-  const out: VNode[] = [];
-  if (shown.length) {
-    out.push(
-      h(
-        "section",
-        { class: "consent forms" },
-        h("h3", {}, upgrade ? "Forms this update adds or changes (you consent to these again)" : "Forms visitors can fill in on your public pages"),
-        h("p", { class: "muted" }, "Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval."),
-        shown.map(formView),
-      ),
-    );
-  }
-  if (c.removedForms.length) {
-    // The live pages that place them come from the kernel (affectedPages,
-    // docs/kernel.md section 14). Paths and form ids only, as text.
-    const one = (v: unknown) => reveal(String(v), { newlines: false });
-    out.push(
-      h(
-        "section",
-        { class: "consent forms" },
-        h("h3", {}, "Forms this update removes"),
-        h("p", { class: "muted" }, "Pages that place these forms will show \"This form is no longer available.\" and visitors can no longer submit them."),
-        h("ul", {}, c.removedForms.map((id) => h("li", {}, h("code", {}, one(id)), upgrade ? h("span", { class: "badge state-rejected" }, " removed") : null))),
-        affectedPages.length
-          ? h(
-              "div",
-              { class: "notice error", role: "alert", id: "affected-pages" },
-              h("strong", {}, `${affectedPages.length} live page${affectedPages.length === 1 ? " places" : "s place"} a form this update removes:`),
-              h("ul", {}, affectedPages.map((pg) => h("li", {}, h("code", {}, one(pg.path)), ` (form${pg.forms.length === 1 ? "" : "s"} ${pg.forms.map(one).join(", ")})`))),
-            )
-          : h("p", { class: "muted" }, "No live page places these forms."),
-      ),
-    );
-  }
-  return out;
-}
-
-export function formView(f: FormDecl): VNode {
-  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
-  const fields = Array.isArray(f.fields) ? f.fields.filter(isObj) : [];
-  const consent = isObj(f.consent) ? f.consent : null;
-  const maps = fields.filter((x) => isStr(x.contactField)).map((x) => `${one(x.label)} fills the contact's ${one(x.contactField)}`);
-  return h(
-    "article",
-    { class: "form-decl" },
-    h("h4", {}, h("code", {}, one(f.id))),
-    byPlugin(
-      "this form's title, labels, consent text and event",
-      h(
-        "dl",
-        { class: "meta" },
-        h("dt", {}, "Title"),
-        h("dd", {}, one(f.title)),
-        h("dt", {}, "Submit button"),
-        h("dd", {}, one(f.submitLabel)),
-        h("dt", {}, "Fields"),
-        h(
-          "dd",
-          {},
-          h(
-            "ul",
-            {},
-            fields.map((x) =>
-              h(
-                "li",
-                {},
-                one(x.label),
-                ` (${one(x.type)}${x.required === true ? ", required" : ""}${isStr(x.contactField) ? `, fills contact ${one(x.contactField)}` : ""}${Array.isArray(x.options) ? `, options: ${x.options.map(one).join(" / ")}` : ""})`,
-              ),
-            ),
-          ),
-        ),
-        h("dt", {}, "Contact fields filled"),
-        h("dd", {}, maps.length ? maps.join("; ") : "none"),
-        h("dt", {}, "Consent text"),
-        h("dd", {}, consent ? h("pre", { class: "message" }, reveal(String(consent.text ?? ""))) : "none (no consent checkbox)"),
-        consent
-          ? [
-              h("dt", {}, "Email confirmation (double opt-in)"),
-              h(
-                "dd",
-                {},
-                consent.doubleOptIn === false
-                  ? "Off: a ticked box counts as consent at once."
-                  : ["On: consent counts only after the person confirms it from an email opensignoff sends, which begins: ", h("pre", { class: "message" }, reveal(isStr(consent.confirmText) ? consent.confirmText : DEFAULT_CONFIRM_TEXT))],
-              ),
-            ]
-          : null,
-        h("dt", {}, "Event emitted"),
-        h("dd", {}, isStr(f.event) ? h("code", {}, one(f.event)) : "none"),
-        Array.isArray(f.tags) && f.tags.length ? [h("dt", {}, "Tags added"), h("dd", {}, f.tags.map(one).join(", "))] : null,
-      ),
-    ),
-  );
 }
 
 // A rollback, in kernel words (issue #27). Data is never rolled back, and

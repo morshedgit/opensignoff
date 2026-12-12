@@ -2,9 +2,7 @@
 //
 // It records stub calls so tests can see what a plugin asked the core to
 // do. The CRM is real (crm.ts, D1) and only logs its calls here when the
-// harness turns FakeCore on. EVENTS, WORKFLOWS and NOTIFY delivery are still
-// fake until their modules land: without FakeCore they refuse every call. It
-// sends nothing and stores no contact data.
+// harness turns FakeCore on. It sends nothing and stores no contact data.
 import { DurableObject } from "cloudflare:workers";
 import type { KernelEnv } from "./env.ts";
 

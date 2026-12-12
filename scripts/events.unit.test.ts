@@ -10,7 +10,7 @@ import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
 
 const manifest = (name: string, scopes: string[], subscribes: string[]) =>
-  ({ contractVersion: "0.1", name, displayName: name, version: "1.0.0", scopes, actions: [], events: { subscribes } }) as any;
+  ({ name, displayName: name, version: "1.0.0", scopes, actions: [], events: { subscribes } }) as any;
 
 test("subscribersOf: only plugins that subscribe, hold events.subscribe and, for a core event, its read scope", async () => {
   const env = { DB: fakeD1() } as any;
@@ -31,7 +31,7 @@ test("subscribersOf: only plugins that subscribe, hold events.subscribe and, for
 test("subscribersOf: a plugin event declaring readScopes skips subscribers without them", async () => {
   const env = { DB: fakeD1() } as any;
   const now = new Date().toISOString();
-  const emitter = { contractVersion: "0.3", name: "em", displayName: "em", version: "1.0.0", scopes: ["events.emit"], actions: [], events: { emits: [{ type: "em.ping", description: "x", readScopes: ["crm.contacts.read"] }, { type: "em.open", description: "y" }] } };
+  const emitter = { name: "em", displayName: "em", version: "1.0.0", scopes: ["events.emit"], actions: [], events: { emits: [{ type: "em.ping", description: "x", readScopes: ["crm.contacts.read"] }, { type: "em.open", description: "y" }] } };
   await register(env, emitter as any, now);
   await register(env, manifest("old", ["events.subscribe"], ["em.ping", "em.open"]), now);
   await register(env, manifest("reader", ["events.subscribe", "crm.contacts.read"], ["em.ping", "em.open"]), now);
@@ -68,38 +68,21 @@ test("emitEvent: core events of writes outside a chain have their own budget; em
   assert.equal(created.length, WRITE_EVENT_LIMIT_PER_MINUTE + 2 * EMIT_LIMIT_PER_MINUTE);
 });
 
-// Issue #177: the event of a public form carries what the visitor typed, so
-// it needs crm.contacts.read whatever its emitter declares; an installed
-// subscriber without it is held back, told about once, and rechecked at the
-// moment of delivery.
-const formEmitter = (readScopes?: string[]) =>
-  ({
-    contractVersion: "0.3",
-    name: "pg",
-    displayName: "pg",
-    version: "1.0.0",
-    scopes: ["events.emit", "forms.collect"],
-    actions: [],
-    events: { emits: [{ type: "pg.lead", description: "A lead.", ...(readScopes ? { readScopes } : {}) }] },
-    public: { forms: [{ id: "lead", event: "pg.lead" }] },
-  }) as any;
+// Issue #177: an event that needs crm.contacts.read is rechecked at the
+// moment of delivery, and an installed subscriber without it is told once.
+const formEmitter = (readScopes: string[] = ["crm.contacts.read"]) =>
+  ({ name: "pg", displayName: "pg", version: "1.0.0", scopes: ["events.emit"], actions: [], events: { emits: [{ type: "pg.lead", description: "A lead.", readScopes }] } }) as any;
 
-test("a public form's event needs crm.contacts.read: subscribersOf skips others, mayReceiveNow rechecks", async () => {
+test("mayReceiveNow rechecks the emitter's read scopes at delivery", async () => {
   const env = { DB: fakeD1() } as any;
   const now = new Date().toISOString();
   await register(env, formEmitter(), now);
-  await register(env, manifest("old", ["events.subscribe"], ["pg.lead"]), now);
-  await register(env, manifest("reader", ["events.subscribe", "crm.contacts.write"], ["pg.lead"]), now);
-  assert.deepEqual(await subscribersOf(env, "pg.lead"), ["reader"]);
   const old = manifest("old", ["events.subscribe"], ["pg.lead"]);
   assert.equal(await mayReceiveNow(env, old, "pg.lead"), false);
   assert.equal(await mayReceiveNow(env, manifest("reader", ["events.subscribe", "crm.contacts.write"], ["pg.lead"]), "pg.lead"), true);
   // An emitter upgrade between the find step and delivery decides at delivery.
-  const plain = { ...formEmitter(), public: { forms: [] } };
-  await register(env, plain, now);
-  assert.equal(await mayReceiveNow(env, old, "pg.lead"), true, "no form, nothing declared: open");
-  await register(env, { ...plain, events: { emits: [{ type: "pg.lead", description: "x", readScopes: ["crm.contacts.read"] }] } }, now);
-  assert.equal(await mayReceiveNow(env, old, "pg.lead"), false, "the emitter now declares it");
+  await register(env, formEmitter([]), now);
+  assert.equal(await mayReceiveNow(env, old, "pg.lead"), true, "nothing declared: open");
 });
 
 test("noticeWithheld: one Owner notice and one log line per affected plugin, once", async () => {

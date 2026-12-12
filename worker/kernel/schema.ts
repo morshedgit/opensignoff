@@ -813,6 +813,163 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Contract 0.6 (docs/contract.md, "What 0.6 removed"): the tables of the
+    // model the store replaced. Draft page previews (PAGES.check), segments
+    // kept outside the store (0030 copied them into things), and manifest
+    // automations with their sends. No data is kept.
+    name: "0032_drop_old_model",
+    statements: [
+      `DROP TABLE IF EXISTS page_previews`,
+      `DROP TABLE IF EXISTS segments`,
+      `DROP TABLE IF EXISTS automation_sends`,
+      `DROP TABLE IF EXISTS automations`,
+    ],
+  },
+  {
+    // The slim core (docs/kernel.md): every kind of thing comes from a
+    // plugin, and the gate's three verbs replace campaigns, the page and
+    // form things, provider plugins and deals. No data is kept. Email is the
+    // only channel: the consent, suppression and do-not-contact tables are
+    // made again for it, and the default phone country goes. Companies go
+    // too (nothing used them).
+    // - sends and send_recipients: one email to a frozen list (gate.send),
+    //   or one email a standing rule sent for one event (rule_id, event_id,
+    //   at most once per rule and event).
+    // - send_rules: standing rules (gate.send's rule), active once approved.
+    // - published_pages: the live page at each path (gate.publish), the
+    //   document exactly as approved.
+    // - public_assets: uploaded images an approved page or email links at
+    //   /_os/a/<id>; they stay public.
+    name: "0033_slim_core",
+    statements: [
+      `DROP TABLE IF EXISTS campaign_recipients`,
+      `DROP TABLE IF EXISTS campaigns`,
+      `DROP TABLE IF EXISTS email_assets`,
+      `DROP TABLE IF EXISTS channel_providers`,
+      `DROP TABLE IF EXISTS live_page_assets`,
+      `DROP TABLE IF EXISTS pages`,
+      `DROP TABLE IF EXISTS page_versions`,
+      `DROP TABLE IF EXISTS deals`,
+      `DROP TABLE IF EXISTS consent_settings`,
+      `DROP TABLE IF EXISTS phone_settings`,
+      `ALTER TABLE contacts DROP COLUMN company_id`,
+      `DROP TABLE IF EXISTS companies`,
+      `ALTER TABLE sending_settings RENAME COLUMN campaign_recipients TO send_recipients`,
+      // Email is the only channel, and consent is express or withdrawn.
+      `DROP TABLE IF EXISTS contact_consents`,
+      `CREATE TABLE contact_consents (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL REFERENCES contacts (id),
+        purpose TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        basis TEXT NOT NULL CHECK (basis IN ('express', 'withdrawn')),
+        reason TEXT,
+        source TEXT NOT NULL,
+        recorded_by TEXT,
+        given_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX contact_consents_key ON contact_consents (contact_id, purpose, channel)`,
+      `DROP TABLE IF EXISTS suppressions`,
+      `CREATE TABLE suppressions (
+        id TEXT PRIMARY KEY,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        fingerprint TEXT NOT NULL,
+        address TEXT,
+        reason TEXT NOT NULL CHECK (reason IN ('hard_bounce', 'complaint')),
+        source TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        removed_at TEXT,
+        removed_by TEXT,
+        UNIQUE (channel, fingerprint, reason)
+      )`,
+      `CREATE INDEX suppressions_active ON suppressions (removed_at, created_at)`,
+      `DROP TABLE IF EXISTS do_not_contact`,
+      `CREATE TABLE do_not_contact (
+        fingerprint TEXT PRIMARY KEY,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        added_at TEXT NOT NULL
+      )`,
+      `DROP TABLE IF EXISTS do_not_contact_removals`,
+      `CREATE TABLE do_not_contact_removals (
+        id TEXT PRIMARY KEY,
+        fingerprint TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        listed_at TEXT NOT NULL,
+        removed_by TEXT NOT NULL,
+        removed_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX do_not_contact_removals_at ON do_not_contact_removals (removed_at)`,
+      `DELETE FROM thing_links WHERE from_id IN (SELECT id FROM things WHERE instr(kind, '.') = 0)`,
+      `DELETE FROM things WHERE instr(kind, '.') = 0`,
+      `CREATE TABLE IF NOT EXISTS sends (
+        id TEXT PRIMARY KEY,
+        approval_id TEXT,
+        plugin TEXT NOT NULL,
+        rule_id TEXT,
+        event_id TEXT,
+        purpose TEXT NOT NULL CHECK (purpose IN ('marketing', 'transactional')),
+        subject TEXT NOT NULL,
+        html TEXT NOT NULL,
+        text TEXT NOT NULL,
+        business TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'done', 'stopped', 'rejected', 'expired', 'withdrawn', 'failed')),
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        approved_at TEXT,
+        finished_at TEXT,
+        waiting_until TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS sends_state ON sends (state, approved_at)`,
+      `CREATE INDEX IF NOT EXISTS sends_approval ON sends (approval_id)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS sends_rule_event ON sends (rule_id, event_id) WHERE rule_id IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS send_recipients (
+        send_id TEXT NOT NULL,
+        contact_id TEXT NOT NULL,
+        address TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'sent', 'skipped', 'failed', 'unknown', 'cancelled')),
+        reason TEXT,
+        lease TEXT,
+        provider_ref TEXT,
+        at TEXT,
+        PRIMARY KEY (send_id, contact_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS send_recipients_status ON send_recipients (send_id, status, contact_id)`,
+      `CREATE INDEX IF NOT EXISTS send_recipients_contact ON send_recipients (contact_id)`,
+      `CREATE TABLE IF NOT EXISTS send_rules (
+        id TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        on_event TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        html TEXT NOT NULL,
+        text TEXT NOT NULL,
+        business TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'replaced', 'rejected', 'expired', 'withdrawn', 'stopped')),
+        created_at TEXT NOT NULL,
+        approved_at TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS send_rules_on ON send_rules (plugin, on_event, state)`,
+      `CREATE TABLE IF NOT EXISTS published_pages (
+        path TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        title TEXT NOT NULL,
+        document TEXT NOT NULL,
+        form TEXT NOT NULL,
+        approval_id TEXT NOT NULL,
+        published_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS published_pages_plugin ON published_pages (plugin)`,
+      `CREATE TABLE IF NOT EXISTS public_assets (
+        asset_id TEXT PRIMARY KEY,
+        published_at TEXT NOT NULL
+      )`,
+      // An Owner's switch per MCP token: whether the approve tool may decide
+      // through it (mcp-approve.ts). Off unless an Owner turns it on.
+      `ALTER TABLE mcp_tokens ADD COLUMN may_approve INTEGER NOT NULL DEFAULT 0`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

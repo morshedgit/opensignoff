@@ -29,16 +29,19 @@ export const UNTRUSTED_NOTE =
 //                   publishes anything;
 //   "plugin_action" runs one installed plugin action exactly as the shell's
 //                   action route does (same checks, same stubs): anything it
-//                   sends, publishes or spends becomes a ticket in the stub.
+//                   sends, publishes or spends becomes a ticket in the stub;
+//   "decide"        decides one approval on the person's own answer, asked
+//                   through MCP elicitation (mcp-approve.ts).
 // ---------------------------------------------------------------------------
 
-export type ToolContext = { env: KernelEnv; user: User; origin: string };
+// mayApprove: the token's approve switch, set by an Owner (mcp-tokens.ts).
+export type ToolContext = { env: KernelEnv; user: User; origin: string; mayApprove: boolean };
 
 export type McpTool = {
   name: string;
   description: string;
   access: readonly Role[];
-  effect: "read" | "preview" | "ticket" | "unpublish" | "plugin_action" | "write";
+  effect: "read" | "preview" | "ticket" | "unpublish" | "plugin_action" | "write" | "decide";
   inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties: false };
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 };

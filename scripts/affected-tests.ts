@@ -19,7 +19,7 @@ export type Change = { path: string; status: "A" | "M" | "D" | "R" | "?" };
 export type TestInfo = { deps: Set<string>; text: string };
 export type Selection = { all: boolean; picks: Map<string, string> };
 
-export const ALWAYS_RUN = ["scripts/contract.test.ts", "scripts/plugin-tests.test.ts"];
+export const ALWAYS_RUN = ["scripts/contract.test.ts"];
 const RUN_ALL_FILES = new Set([
   "package.json", "package-lock.json", "wrangler.jsonc",
   "scripts/harness.ts", "scripts/kit.ts", "scripts/plugin-test-kit.ts", "scripts/run-tests.ts",
@@ -40,7 +40,7 @@ function mentions(text: string, path: string): boolean {
   if (text.includes(path)) return true;
   // path.join(ROOT, "worker", "kernel", "env.ts")
   if (text.includes(path.split("/").map((s) => JSON.stringify(s)).join(", "))) return true;
-  // a test that walks a directory such as "plugins/salon-walkin"
+  // a test that walks a directory such as "scripts/fixtures/event-checkin"
   const parts = path.split("/");
   for (let i = 2; i < parts.length; i++) {
     const dir = parts.slice(0, i).join("/");
@@ -55,7 +55,7 @@ function mentions(text: string, path: string): boolean {
 const KITS = ["scripts/harness.ts", "scripts/kit.ts", "scripts/plugin-test-kit.ts"];
 const SHELL_TEST = "scripts/shell.test.ts";
 function areaRule(path: string): { why: string; shell: boolean } | undefined {
-  if (path.startsWith("worker/") || path.startsWith("plugins/") || path.startsWith("scripts/probes/")) return { why: `${path} is run by the harness, not imported`, shell: false };
+  if (path.startsWith("worker/") || path.startsWith("scripts/fixtures/event-checkin/") || path.startsWith("scripts/fixtures/spike-probe/") || path.startsWith("scripts/probes/")) return { why: `${path} is run by the harness, not imported`, shell: false };
   if (path.startsWith("src/") || path === "scripts/build-shell.ts") return { why: `${path} is part of the shell build`, shell: true };
   return undefined;
 }
@@ -123,7 +123,7 @@ export function buildTests(sources: Map<string, string>, isTest: (p: string) => 
   return tests;
 }
 
-export const isTestFile = (p: string) => /^scripts\/.*\.test\.ts$/.test(p) || /^plugins\/[^/]+\/tests\/.*\.test\.ts$/.test(p);
+export const isTestFile = (p: string) => /^scripts\/.*\.test\.ts$/.test(p);
 
 function git(args: string[]): string {
   const r = spawnSync("git", args, { encoding: "utf8" });

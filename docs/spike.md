@@ -20,7 +20,7 @@ Tool versions: wrangler 4.170.0 (workerd 1.20261129.1), Node 26.13.1, `@cloudfla
 
 - `wrangler.jsonc`: `worker_loaders` (`LOADER`), SQLite DO `PluginHost` (`PLUGIN_HOST`), Workflow `ApprovalWorkflow` (`APPROVAL`). `workers_dev` and `preview_urls` are `false`, so a deploy publishes no public URL.
 - `worker/index.ts`: the kernel Worker (Hono). Exports `CoreApi` (the stub given to plugins), `DenyAllGateway` (network control), `PluginHost` (facet supervisor), `ApprovalWorkflow`. Routes under `/spike/*` exist only for the tests. They compile and run caller-supplied code, so a middleware returns 404 for them unless the var `SPIKE_ROUTES` is `"1"`. That var is not in `wrangler.jsonc`; only the test harness sets it. A test starts a second Worker without it and checks every `/spike` route is 404.
-- `plugins/probe/worker.ts`: a TypeScript plugin that reports what it can and cannot do. The test reads it from disk and posts the source to the kernel, which compiles and loads it. This mirrors the real path (source arrives over MCP or git, not in the kernel bundle).
+- `scripts/fixtures/spike-probe/worker.ts`: a TypeScript plugin that reports what it can and cannot do. The test reads it from disk and posts the source to the kernel, which compiles and loads it. This mirrors the real path (source arrives over MCP or git, not in the kernel bundle).
 - `scripts/harness.ts`: starts the Worker with `unstable_startWorker` from wrangler on a random port, `persist: false`. By default it passes the binding `SPIKE_ROUTES: { type: "plain_text", value: "1" }`; `startKernel({ spikeRoutes: false })` leaves it out.
 - `scripts/spike.test.ts`: `node --test` suite. `npm test` runs `tsc -p .` then the suite.
 

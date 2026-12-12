@@ -227,7 +227,7 @@ npx wrangler workflows instances send-event approval-workflow <id> --type sign-o
 npx wrangler workflows instances describe approval-workflow <id>          # complete, decided, approved
 ```
 
-Optional, through the real kernel: leave one pending approval (for example a salon-walkin aftercare text) for two days, then approve it in the inbox and check `GET /api/approvals?state=approved` shows it.
+Optional, through the real kernel: leave one pending approval (for example a `request_approval` sign-off) for two days, then approve it in the inbox and check `GET /api/approvals?state=approved` shows it.
 
 **PBKDF2 iteration limit.** Step 6 already shows that 100,000 iterations work (the Owner's password is hashed with them). To find the limit, deploy the probe Worker on its own, run it, and delete it:
 
@@ -240,7 +240,7 @@ npx wrangler delete -c scripts/probes/pbkdf2.jsonc
 
 Each line is `{ "iterations", "ok": true, "ms" }` or `{ "iterations", "ok": false, "error" }`. Record them in docs/kernel.md section 2 (the line "100,000 is the most the deployed Workers runtime is known to accept"). The probe has no bindings, no secrets and hashes a fixed input; it is public only while it exists.
 
-**Stub call latency (issue #23).** Every stub call now makes one extra round trip to the plugin's supervisor Durable Object, to check that its call is still running. Check in a salon-walkin visit a few times and time it (the shell's network tab, or `curl -w "%{time_total}"` on `POST /api/plugins/salon-walkin/actions/checkIn` with a session cookie and the `Origin` header). Record the time in docs/kernel.md section 12 ("Per-call stubs"). If a check-in that makes about 5 stub calls takes noticeably longer than a second, open an issue.
+**Stub call latency (issue #23).** Every stub call now makes one extra round trip to the plugin's supervisor Durable Object, to check that its call is still running. Run an action of an installed plugin a few times and time it (the shell's network tab, or `curl -w "%{time_total}"` on `POST /api/plugins/<name>/actions/<action>` with a session cookie and the `Origin` header). Record the time in docs/kernel.md section 12 ("Per-call stubs"). If an action that makes about 5 stub calls takes noticeably longer than a second, open an issue.
 
 **Call time limit (issues #46, #48).** The limit is 5 minutes on a deployed Worker, and the supervisor measures it with `Date.now()`. Nothing in a deploy can lower it, so the check runs the real value once. Install a throwaway plugin shaped like `lingerBundle` in `scripts/call-limit.test.ts` (an action that calls `CRM.findContacts` once, then again every 10 seconds, and returns how long it ran when a call is refused, or after 7 minutes), run the action, and read the result. Expected: the first call works, the refusal message says "has run longer than the call time limit of 5 minutes", and the time to the refusal is about 5 minutes (4.5 to 5.5). Afterwards, uninstall it with its data deleted, as for `limits-probe` in section 6 (docs/loader.md, "Uninstall path"). Record the time in docs/kernel.md section 12. If the refusal never comes, or comes far from 5 minutes, the supervisor clock on Cloudflare differs from the local one: open an issue. The gateway fetch also has a fixed 30-second timeout (`GATEWAY_TIMEOUT_MS`); it needs no separate check.
 

@@ -1,44 +1,26 @@
-// The sidebar and the data behind it (issue #154, contract 0.4).
+// The sidebar and the data behind it.
 //
-// The menu (issue #210) has Home and Approvals on top, then the business
-// areas (areas.ts) as sections that fold, one open at a time, then Plugins
-// and Settings, and the signed-in person at the foot. Kernel screens are
-// shown by role. A page an installed plugin put in a group with `group` in
-// its ui.json is listed inside the area of the same name (Marketing, Sales,
-// Analytics); the groups Workflows and Library are sections of their own that
-// exist only while a plugin fills them.
+// The menu has the kernel's sections, Home, Contacts and Approvals, then one
+// entry per kind of thing an installed plugin keeps in the store (GET
+// /api/kinds, each opening the store's list of it), then Plugins and
+// Settings, and the signed-in person at the foot.
 //
-// Everything a plugin supplies here (its name, a page title) is text, never
-// markup, and each entry says it comes from the plugin. A plugin's ui.json is
-// checked again by checkUi before a single label is used.
-import type { KernelClient, PluginSummary, WorkspaceUser } from "./client.ts";
+// Everything a plugin supplies here (a kind's title, its name) is text, never
+// markup, and each kind's entry says which plugin keeps it. A plugin's
+// ui.json is checked by checkUi before one of its Home cards is used.
+import type { KernelClient, KindInfo, PluginSummary, WorkspaceUser } from "./client.ts";
 import { h, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 import { checkUi, type StatCardDef } from "./ui.ts";
-import { pageHref } from "./plugin-view.ts";
-import { AREAS, areaOfHref, visibleItems } from "./areas.ts";
+import { storeHref } from "./store-view.ts";
 
-// The fixed list of groups, in the order the sidebar shows them. The ui.json
-// schema lists the same ids.
-export const NAV_GROUPS = [
-  { id: "marketing", label: "Marketing" },
-  // Not "Automations": that is a kernel section (issue #167), and a plugin's
-  // heading must never read like it.
-  { id: "workflows", label: "Workflows" },
-  { id: "sales", label: "Sales" },
-  { id: "library", label: "Library" },
-  { id: "analytics", label: "Analytics" },
-] as const;
-export type NavGroupId = (typeof NAV_GROUPS)[number]["id"];
-
-export type NavEntry = { readonly plugin: string; readonly pluginName: string; readonly page: string; readonly title: string };
 export type HomeCardDef = { readonly plugin: string; readonly pluginName: string; readonly def: StatCardDef };
 
 export type NavData = {
-  // null when the plugin list could not be read (the sidebar then shows only
-  // the fixed sections).
+  // null when the plugin list could not be read.
   readonly plugins: readonly PluginSummary[] | null;
-  readonly groups: ReadonlyMap<NavGroupId, readonly NavEntry[]>;
+  // The kinds plugins keep in the store; empty when none or unreadable.
+  readonly kinds: readonly KindInfo[];
   readonly cards: readonly HomeCardDef[];
   // The business name for the menu's header, null when none is set or it
   // could not be read.
@@ -49,75 +31,52 @@ export type NavData = {
 export const MAX_HOME_CARDS = 12;
 export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 
-const GROUP_IDS = new Set<string>(NAV_GROUPS.map((g) => g.id));
+export const EMPTY_NAV: NavData = { plugins: null, kinds: [], cards: [], business: null };
 
-export const EMPTY_NAV: NavData = { plugins: null, groups: new Map(), cards: [], business: null };
-
-async function businessName(client: KernelClient): Promise<string | null> {
+async function quietly<T>(p: Promise<T>, fallback: T): Promise<T> {
   try {
-    return (await client.getBusinessIdentity())?.name || null;
+    return await p;
   } catch {
-    return null;
+    return fallback;
   }
 }
 
-// Reads the installed plugins and each one's ui.json. A plugin whose ui.json
-// cannot be read or does not pass the check adds nothing; that never stops
-// the page.
+// Reads the installed plugins, each one's ui.json (for its Home cards) and
+// the store's kinds. A plugin whose ui.json cannot be read or does not pass
+// the check adds no card; that never stops the page.
 export async function loadNavData(client: KernelClient): Promise<NavData> {
-  const name = businessName(client);
+  const name = quietly(client.getBusinessIdentity().then((b) => b?.name || null), null);
+  const kinds = quietly(client.listKinds(), [] as readonly KindInfo[]);
   let plugins: PluginSummary[];
   try {
     plugins = await client.listPlugins();
   } catch {
-    return { ...EMPTY_NAV, business: await name };
+    return { ...EMPTY_NAV, kinds: await kinds, business: await name };
   }
-  const uis = await Promise.all(
-    plugins.map(async (p) => {
-      try {
-        return { p, ui: await client.getPluginUi(p.name) };
-      } catch {
-        return null;
-      }
-    }),
-  );
-  const groups = new Map<NavGroupId, NavEntry[]>();
+  const uis = await Promise.all(plugins.map((p) => quietly(client.getPluginUi(p.name).then((ui) => ({ p, ui })), null)));
   const cards: HomeCardDef[] = [];
   for (const entry of uis) {
     if (!entry) continue;
     const checked = checkUi(entry.ui.ui);
     if (!checked.ok) continue;
-    const raw = (entry.ui.ui as { pages: { id: string; group?: unknown }[] }).pages;
     let fromThisPlugin = 0;
-    checked.pages.forEach((page, i) => {
-      const group = raw[i]?.group;
-      if (typeof group === "string" && GROUP_IDS.has(group)) {
-        const list = groups.get(group as NavGroupId) ?? [];
-        list.push({ plugin: entry.p.name, pluginName: entry.p.displayName, page: page.id, title: page.title });
-        groups.set(group as NavGroupId, list);
-      }
+    for (const page of checked.pages) {
       for (const c of page.components) {
         if (!c.ok || c.def.type !== "StatCard" || c.def.home !== true) continue;
         if (fromThisPlugin >= MAX_HOME_CARDS_PER_PLUGIN || cards.length >= MAX_HOME_CARDS) continue;
         fromThisPlugin++;
         cards.push({ plugin: entry.p.name, pluginName: entry.p.displayName, def: c.def });
       }
-    });
+    }
   }
-  return { plugins, groups, cards, business: await name };
+  return { plugins, kinds: await kinds, cards, business: await name };
 }
 
 const one = (s: string) => reveal(s, { newlines: false });
 
-// Which menu section is open. One at a time, like the design. The browser
-// folds and unfolds a section in place (menu.ts) and writes the choice here,
-// so the next render draws the same section open. A fold never re-renders
-// the page: that would throw away what the person was typing.
-export const menuState: { open: string | null } = { open: "nav-area-marketing" };
-
 // What the frame adds around the menu: the business name for the header, how
-// many approvals wait (null when that could not be read), the name of the
-// open page for the phone's top bar, and the signed-in block for the foot.
+// many approvals wait (null when that could not be read), and the signed-in
+// block for the foot.
 export type MenuFrame = {
   readonly business: string | null;
   readonly waiting: number | null;
@@ -134,51 +93,24 @@ function count(n: number | null): VNode | null {
   return n ? h("span", { class: "count", title: "Waiting for a decision" }, String(n)) : null;
 }
 
-type ItemOptions = { icon?: string; count?: number | null; soon?: boolean; id?: string };
+const here = (href: string, current: string) => (href === current ? { "aria-current": "page" } : {});
 
-function item(href: string, label: string, current: string, o: ItemOptions = {}): VNode {
-  return h(
-    "li",
-    {},
-    h(
-      "a",
-      { class: "ni", href, id: o.id ?? null, ...(href === current ? { "aria-current": "page" } : {}) },
-      o.icon ? icon(o.icon) : null,
-      h("span", { class: "lab" }, label),
-      count(o.count ?? null),
-      o.soon ? h("span", { class: "soon" }, "soon") : null,
-    ),
-  );
+function item(href: string, label: string, current: string, iconName: string, n: number | null = null, id?: string): VNode {
+  return h("li", {}, h("a", { class: "ni", href, id: id ?? null, ...here(href, current) }, icon(iconName), h("span", { class: "lab" }, label), count(n)));
 }
 
-// A page a plugin put in the menu: its title and the plugin's name, both as
-// text, the name on a line of its own outside the link.
-function pluginItem(e: NavEntry, current: string): VNode {
-  const href = pageHref(e.plugin, e.page);
+// A kind a plugin keeps: its title and the plugin's name, both as text, the
+// name on a line of its own outside the link.
+function kindItem(k: KindInfo, current: string): VNode {
+  const href = storeHref(k.name);
   return h(
     "li",
     { class: "from-plugin" },
-    h("a", { class: "ni", href, title: `A page from the plugin ${one(e.pluginName)}`, ...(href === current ? { "aria-current": "page" } : {}) }, one(e.title)),
+    h("a", { class: "ni", href, title: `Kept by the plugin ${one(k.owner)}`, ...here(href, current) }, one(k.plural)),
     " ",
-    h("small", { class: "plugin-mark" }, `plugin: ${one(e.pluginName)}`),
+    h("small", { class: "plugin-mark" }, `plugin: ${one(k.owner)}`),
   );
 }
-
-// A section that folds: a button with aria-expanded and the list it controls.
-function section(id: string, label: string, iconName: string, open: boolean, ...lists: (VNode | null)[]): VNode {
-  return h(
-    "div",
-    { class: "grp", id },
-    h("button", { type: "button", class: "gh fold", "aria-expanded": open ? "true" : "false", "aria-controls": `${id}-items` }, icon(iconName), h("span", { class: "lab" }, label), icon("chev")),
-    h("div", { class: "sub", id: `${id}-items`, hidden: !open }, lists),
-  );
-}
-
-// The plugin groups that are not a business area keep a section of their own.
-const OWN_GROUPS: readonly { id: NavGroupId; icon: string }[] = [
-  { id: "workflows", icon: "flow" },
-  { id: "library", icon: "layers" },
-];
 
 // The first settings page this person may open, or null (Staff).
 export function settingsHref(me: WorkspaceUser): string | null {
@@ -195,64 +127,21 @@ export function settingsTabs(me: WorkspaceUser): readonly { href: string; label:
   return tabs;
 }
 
-// The section of the menu that holds `current`, or null.
-function sectionOf(data: NavData, current: string): string | null {
-  if (!current) return null;
-  const area = areaOfHref(current);
-  if (area) return `nav-area-${area.id}`;
-  for (const g of NAV_GROUPS) {
-    if (!data.groups.get(g.id)?.some((e) => pageHref(e.plugin, e.page) === current)) continue;
-    const inArea = AREAS.find((a) => a.group === g.id);
-    return inArea ? `nav-area-${inArea.id}` : `nav-group-${g.id}`;
-  }
-  return null;
-}
-
-// `current` is the hash of the open page, to mark its link and open its
-// section.
+// `current` is the hash of the open page, to mark its link.
 export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame: MenuFrame): VNode {
-  const here = sectionOf(data, current);
-  if (here) menuState.open = here;
-  const open = (id: string) => menuState.open === id;
   const settings = settingsHref(me);
   const onSettings = settingsTabs(me).some((t) => t.href === current);
   return h(
     "nav",
     { class: "side", id: "sidebar", "aria-label": "Main" },
     h("a", { class: "side-brand", href: "#/" }, frame.business ? [h("strong", {}, one(frame.business)), h("span", {}, "opensignoff")] : h("strong", {}, "opensignoff")),
-    h("ul", { class: "nav" }, item("#/", "Home", current, { icon: "home" }), item("#/approvals", "Approvals", current, { icon: "check", count: frame.waiting })),
+    h("ul", { class: "nav" }, item("#/", "Home", current, "home"), item("#/contacts", "Contacts", current, "case"), item("#/approvals", "Approvals", current, "check", frame.waiting)),
+    data.kinds.length ? h("div", { class: "nav" }, h("p", { class: "navlabel" }, "From your plugins"), h("ul", { class: "nav", id: "nav-kinds" }, data.kinds.map((k) => kindItem(k, current)))) : null,
     h(
-      "div",
+      "ul",
       { class: "nav" },
-      h("p", { class: "navlabel" }, "Business areas"),
-      AREAS.map((a) => {
-        const entries = (a.group && data.groups.get(a.group)) || [];
-        return section(
-          `nav-area-${a.id}`,
-          a.label,
-          a.icon,
-          open(`nav-area-${a.id}`),
-          h("ul", { class: "nav" }, visibleItems(a, me.role).map((i) => item(i.href, i.label, current, { soon: !!i.soon }))),
-          entries.length ? h("ul", { class: "nav", id: `nav-group-${a.group}` }, entries.map((e) => pluginItem(e, current))) : null,
-        );
-      }),
-      OWN_GROUPS.map((g) => {
-        const entries = data.groups.get(g.id);
-        if (!entries?.length) return null;
-        const label = NAV_GROUPS.find((x) => x.id === g.id)!.label;
-        return section(`nav-group-${g.id}`, label, g.icon, open(`nav-group-${g.id}`), h("ul", { class: "nav" }, entries.map((e) => pluginItem(e, current))));
-      }),
-    ),
-    h(
-      "div",
-      { class: "nav" },
-      h("p", { class: "navlabel" }, "Platform"),
-      h(
-        "ul",
-        { class: "nav" },
-        item("#/plugins", "Plugins", current, { icon: "puzzle" }),
-        settings ? h("li", {}, h("a", { class: "ni", id: "nav-settings", href: settings, ...(onSettings ? { "aria-current": "page" } : {}) }, icon("sliders"), h("span", { class: "lab" }, "Settings"))) : null,
-      ),
+      item("#/plugins", "Plugins", current, "puzzle"),
+      settings ? h("li", {}, h("a", { class: "ni", id: "nav-settings", href: settings, ...(onSettings ? { "aria-current": "page" } : {}) }, icon("sliders"), h("span", { class: "lab" }, "Settings"))) : null,
     ),
     frame.session,
   );

@@ -343,9 +343,9 @@ describe("a site that imports the package by name", () => {
       assert.equal(decided.status, 200, JSON.stringify(decided.body));
       const plugins = await send(`${APP}/api/plugins`, { headers: { cookie } });
       assert.equal(plugins.status, 200, JSON.stringify(plugins.body));
-      assert.deepEqual(plugins.body.plugins.map((p: { name: string }) => p.name), ["salon-walkin"]);
+      assert.deepEqual(plugins.body.plugins.map((p: { name: string }) => p.name), ["event-checkin"]);
       // The first action loads the plugin: compiled by the bundled esbuild wasm.
-      const ck = await send(`${APP}/api/plugins/salon-walkin/actions/checkIn`, { body: { input: { name: "Package Person", phone: "+15550001414", service: "gel", shade: "blue" } }, headers: { cookie } });
+      const ck = await send(`${APP}/api/plugins/event-checkin/actions/checkIn`, { body: { input: { name: "Package Person", phone: "+15550001414", session: "demo", interest: "blue" } }, headers: { cookie } });
       assert.equal(ck.status, 200, JSON.stringify(ck.body));
       assert.ok(ck.body.result.contactId, JSON.stringify(ck.body));
     } finally {

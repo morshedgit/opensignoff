@@ -18,17 +18,16 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type Workflo
 import type { WorkflowStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { reveal } from "../../src/shell/visible.ts";
-import { approvalQueue, AUTOMATION_SCOPE, CAMPAIGN_SCOPE, CORE_REQUESTER, endExpiredDeferred, isKernelScope, MARKETER_SCOPES, toStatus, type TicketParams } from "./approvals.ts";
+import { approvalQueue, CORE_REQUESTER, isKernelScope, MARKETER_SCOPES, toStatus, type TicketParams } from "./approvals.ts";
 import { CONTACT_DELETED_EVENT, recordConfirmations } from "./deletion.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { loadEvent, pluginLog, pluginText, noticeWithheld, recordEcho, subscribersOf, type Cause, type EventParams, type StoredEvent } from "./events.ts";
 import { getUser, listUsers, type Role } from "./identity.ts";
-import { notifyUsers } from "./notify.ts";
+import { notifyUsers } from "./team.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, testSleepMs } from "./time.ts";
-import type { RunTrigger } from "./automations.ts";
-import { endCampaignTicket } from "./campaigns.ts";
+import { endGateTicket, fireRules } from "./sends.ts";
 
 export { isWaitTimeout };
 
@@ -73,23 +72,8 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
         // The requester is named the way the inbox card names them (issue
         // #31): by email, or the user id if the user is gone, with hidden
         // characters shown. Plain text; nothing the user typed as a name.
-        // A workspace user asked to turn an automation on (issue #167); its
-        // name is a manifest identifier the validator checked.
-        // A campaign (issue #160): its size only; the name is the person's.
-        title:
-          a.scope === CAMPAIGN_SCOPE
-            ? `Sign-off requested: a campaign to ${Number((a.request as { audience?: { recipients?: unknown } }).audience?.recipients ?? 0).toLocaleString("en-US")} contacts`
-            : a.plugin === CORE_REQUESTER
-            ? await adHocTitle(this.env, a.requestedBy?.userId)
-            : a.scope === AUTOMATION_SCOPE
-              ? `Sign-off requested: turn on automation ${(a.request as { automation?: string }).automation} of plugin ${a.plugin}`
-              : `Sign-off requested by plugin ${a.plugin}`,
-        body:
-          a.scope === AUTOMATION_SCOPE
-            ? "Its messages would then be sent without a sign-off each. Open the approval inbox to see every text, the trigger, the daily cap and the end date."
-            : a.scope === CAMPAIGN_SCOPE
-              ? "One approval sends one message to every contact on its list. Open the approval inbox to see the message, the segment, the recipients and what was left out."
-              : `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
+        title: a.plugin === CORE_REQUESTER ? await adHocTitle(this.env, a.requestedBy?.userId) : `Sign-off requested by plugin ${a.plugin}`,
+        body: `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
         link: "#/approvals",
       });
     });
@@ -101,22 +85,16 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
     } catch (err) {
       if (!isWaitTimeout(err)) throw err;
       await step.do("expire", async () => (await queue.expire(approvalId)).changed);
-      // Issue #164: an approved send still waiting for the daily sending
-      // limit when its life ends is never sent; it gets a failure now.
-      await step.do("end waiting send", async () => {
-        const a = await queue.get(approvalId);
-        return a ? endExpiredDeferred(this.env, a) : false;
-      });
     }
 
     // The queue's state decides what happens next, never the event payload.
     const state = await step.do("read outcome", async () => (await queue.get(approvalId))?.state ?? "missing");
 
-    // Issue #160: a campaign whose ticket ended without approval ends too,
-    // and its frozen list goes.
-    await step.do("end campaign", ONCE, async () => {
+    // A send or a rule whose ticket ended without approval ends too.
+    await step.do("end send", ONCE, async () => {
       const a = await queue.get(approvalId);
-      return a ? endCampaignTicket(this.env, a) : false;
+      if (a) await endGateTicket(this.env, a);
+      return true;
     });
 
     await step.do("tell plugin", ONCE, async () => {
@@ -142,10 +120,7 @@ export type Step = { sleep: string } | { call: string };
 // `startedBy` is the workspace user whose action started the run (issue
 // #165): its call steps' gated sends record them as run_by. Absent for runs
 // an event handler or a cron started, and for runs started before this.
-// `trigger` (issue #167): what started the run, recorded by the kernel when
-// it started (an action, an event handler or a cron). Absent for runs
-// started before it; such runs send nothing under an automation.
-export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown>; cause?: Cause | null; startedBy?: string | null; trigger?: RunTrigger | null };
+export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown>; cause?: Cause | null; startedBy?: string | null };
 type Phase = "running" | "sleeping" | "done";
 
 async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unknown): Promise<void> {
@@ -223,7 +198,7 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParam
       const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string }> => {
         await setPhase(this.env, id, "running");
         try {
-          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause, startedBy, { instanceId: id, workflow, step: i, action: s.call, trigger: event.payload.trigger ?? null, steps });
+          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause, startedBy);
           return res.ok ? {} : { failed: res.error };
         } catch (err) {
           return { failed: errorMessage(err) };
@@ -250,7 +225,7 @@ export class WorkflowInputError extends Error {}
 
 // WORKFLOWS.start. `key` makes it idempotent: the instance id is derived from
 // plugin, workflow and key, and a second start returns the same run.
-export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null, startedBy: string | null = null, trigger: RunTrigger | null = null): Promise<{ instanceId: string }> {
+export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null, startedBy: string | null = null): Promise<{ instanceId: string }> {
   const wf = declared.find((w) => w.name === name);
   if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new WorkflowInputError("input must be an object");
@@ -267,7 +242,7 @@ export async function startRun(env: KernelEnv, plugin: string, declared: { name:
     .run();
   if (ins.meta.changes === 0) return { instanceId };
   try {
-    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown>, cause, ...(startedBy ? { startedBy } : {}), ...(trigger ? { trigger } : {}) } });
+    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown>, cause, ...(startedBy ? { startedBy } : {}) } });
   } catch (err) {
     if (/already_exists|already exists/i.test(errorMessage(err))) return { instanceId };
     await db.prepare("DELETE FROM workflow_runs WHERE instance_id = ?").bind(instanceId).run();
@@ -349,7 +324,8 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
     // and that is written to their log as a routine line, with no
     // notification (issue #23).
     const subs = await step.do("find subscribers", async () => {
-      const all = await subscribersOf(this.env, ev.event.type);
+      // form.sent goes only to the plugin whose page the form is on.
+      const all = (await subscribersOf(this.env, ev.event.type)).filter((n) => ev.event.type !== "form.sent" || n === ev.causedBy);
       await noticeWithheld(this.env, ev.event.type);
       const echo = all.filter((n) => ev.chain.includes(n));
       for (const n of echo) await recordEcho(this.env, n, { type: ev.event.type, eventId: ev.event.eventId, rootId: ev.rootId, chain: ev.chain });
@@ -371,6 +347,9 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
       } catch {
         failed.push(name);
       }
+      // The plugin's standing rules on this event (sends.ts): once per rule
+      // and event, so a replay of this step sends nothing twice.
+      if (delivered.includes(name)) await step.do(`rules of ${name}`, ONCE, async () => fireRules(this.env, name, { eventId: ev.event.eventId, type: ev.event.type, payload: ev.event.payload.value }));
     }
     if (ev.event.type === CONTACT_DELETED_EVENT) {
       const deletionId = (ev.event.payload.value as { deletionId?: unknown }).deletionId;

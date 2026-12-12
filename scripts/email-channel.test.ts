@@ -44,7 +44,7 @@ before(async () => {
   A = api(k);
   owner = await A.setup();
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
-  const res = await k.post("/test/plugins/install", { bundle: bundle({ name: PLUGIN, scopes: ["crm.contacts.write", "notify.contact"] }) });
+  const res = await k.post("/test/plugins/install", { bundle: bundle({ name: PLUGIN, scopes: ["crm.contacts.write", "gate.send"] }) });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
   assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
@@ -64,9 +64,11 @@ async function run(binding: string, method: string, args: unknown[]) {
   return r.body.result.value;
 }
 
+const EMAIL = () => ({ to: [contactId], purpose: "marketing", subject: "Your refill", html: "<p>Your refill is due.</p>", text: "Your refill is due." });
+
 async function sendAndApprove() {
-  const id = (await run("NOTIFY", "contact", [{ contactId, channel: "email", subject: "Your refill", body: "Your refill is due." }])).approvalId;
-  const card = ((await A.get("/approvals?state=pending", owner)).body.approvals as any[]).find((a) => a.approvalId === id);
+  const id = (await run("GATE", "send", [EMAIL()])).approvalId;
+  const card = (await A.get(`/approvals/${id}`, owner)).body.approval;
   const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.approval;
@@ -81,26 +83,26 @@ describe("the email channel on the local runtime", () => {
     // `carrier` (issue #214): what would carry an email now.
     assert.deepEqual(r.body, { sender: null, connected: true, carrier: "cloudflare-email" });
     assert.equal((await A.post("/settings/email", { fromAddress: "hello@example.com" }, marketer)).status, 403);
-    const bad = await A.post("/settings/email", { fromAddress: "Nail Studio <hello@example.com>" }, owner);
+    const bad = await A.post("/settings/email", { fromAddress: "Example Studio <hello@example.com>" }, owner);
     assert.equal(bad.status, 400);
   });
 
   // The gate refuses at the ask what the channel could not carry (docs/store.md section 4).
-  const ask = () => A.post(`/plugins/${PLUGIN}/actions/call`, { input: { o: { binding: "NOTIFY", method: "contact", args: [{ contactId, channel: "email", subject: "Your refill", body: "Your refill is due." }] } } }, owner);
+  const ask = () => A.post(`/plugins/${PLUGIN}/actions/call`, { input: { o: { binding: "GATE", method: "send", args: [EMAIL()] } } }, owner);
 
   test("without the business name and address the email is refused when it is asked for, because the footer carries them", async () => {
     const r = await ask();
     assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
-    assert.match(r.body.result.error, /business name and address, and they are not set\. Nothing was queued\./);
+    assert.match(r.body.result.error, /business name and address, and they are not set\..*Nothing was queued\./);
     assert.deepEqual(await sentEntries(), []);
   });
 
   test("without a from address it is refused too", async () => {
-    assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
+    assert.equal((await A.post("/settings/business", { name: "Example Studio", address: "1 Main St, Example City" }, owner)).status, 200);
     const r = await ask();
     assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
-    assert.match(r.body.result.error, /sent from your sender address, and it is not set\. Nothing was queued\./);
-    assert.equal((await A.post("/settings/email", { fromAddress: "hello@example.com", fromName: "Nail Studio" }, owner)).status, 200);
+    assert.match(r.body.result.error, /sent from your sender address, and it is not set\..*Nothing was queued\./);
+    assert.equal((await A.post("/settings/email", { fromAddress: "hello@example.com", fromName: "Example Studio" }, owner)).status, 200);
   });
 
   test("with both set, the approved email is sent and message.sent names the channel", async () => {
@@ -110,6 +112,7 @@ describe("the email channel on the local runtime", () => {
     const entries = await sentEntries();
     assert.equal(entries.length, 1);
     assert.equal(entries[0].source, "core", JSON.stringify(entries[0]));
-    assert.match(entries[0].summary.text,/^Sent via cloudflare-email to jane@example\.com, approved in /);
+    assert.match(entries[0].summary.text, /^Email "Your refill" sent to jane@example\.com, approved in /);
+    assert.equal(entries[0].data.value.channel, "cloudflare-email", JSON.stringify(entries[0]));
   });
 });

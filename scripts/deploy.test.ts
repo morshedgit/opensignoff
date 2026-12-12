@@ -370,8 +370,8 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
 
   test("two instances on one account get disjoint names, none of them the default's (#124)", async () => {
     const raw = await readWranglerConfig();
-    const a = deployConfig(raw, { newWorker: true, workersDev: true }, read({ instance: "salon-a" }).config);
-    const b = deployConfig(raw, { newWorker: true, workersDev: true }, read({ instance: "salon-b" }).config);
+    const a = deployConfig(raw, { newWorker: true, workersDev: true }, read({ instance: "studio-a" }).config);
+    const b = deployConfig(raw, { newWorker: true, workersDev: true }, read({ instance: "studio-b" }).config);
     const def = deployConfig(raw, { workersDev: true });
     const names = (c: Record<string, unknown>) => ({
       worker: [c.name as string],
@@ -380,10 +380,10 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       ratelimits: (c.ratelimits as { namespace_id: string }[]).map((l) => l.namespace_id),
     });
     assert.deepEqual(names(a), {
-      worker: ["salon-a"],
-      database: ["salon-a-db"],
-      workflows: ["salon-a-approval-workflow", "salon-a-approval-ticket", "salon-a-plugin-workflow", "salon-a-event-delivery"],
-      ratelimits: [String(instanceRateLimitBase("salon-a")), String(instanceRateLimitBase("salon-a") + 1)],
+      worker: ["studio-a"],
+      database: ["studio-a-db"],
+      workflows: ["studio-a-approval-workflow", "studio-a-approval-ticket", "studio-a-plugin-workflow", "studio-a-event-delivery"],
+      ratelimits: [String(instanceRateLimitBase("studio-a")), String(instanceRateLimitBase("studio-a") + 1)],
     });
     for (const key of ["worker", "database", "workflows", "ratelimits"] as const) {
       const all = [...names(a)[key], ...names(b)[key], ...names(def)[key]];
@@ -396,7 +396,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.deepEqual(configProblems(a, { workersDev: true }), []);
     assert.equal(raw.name, "opensignoff", "the parsed config is not changed");
     // The rate-limit block is stable, inside 100000 to 999999, and never the default's.
-    for (const i of ["a", "salon-a", "x".repeat(40), "example-signoff"]) {
+    for (const i of ["a", "studio-a", "x".repeat(40), "example-signoff"]) {
       const base = instanceRateLimitBase(i);
       assert.equal(base, instanceRateLimitBase(i));
       assert.ok(base >= 100000 && base + 9 <= 999999 && base % 10 === 0, String(base));
@@ -501,32 +501,32 @@ describe("instance names on the Cloudflare account (#124): the decision, from in
   const unrelated: AccountResources = { databases: [{ name: "opensignoff" }, { name: "something-else" }], workflows: [{ name: "approval-ticket", script_name: "opensignoff" }, { name: "nightly-report", script_name: "reports" }] };
 
   test("a new instance on an account with only other names passes", async () => {
-    assert.deepEqual(accountClashProblems(await configFor("salon-b"), unrelated), []);
-    assert.deepEqual(accountClashProblems(await configFor("salon-b"), { databases: [], workflows: [] }), []);
+    assert.deepEqual(accountClashProblems(await configFor("studio-b"), unrelated), []);
+    assert.deepEqual(accountClashProblems(await configFor("studio-b"), { databases: [], workflows: [] }), []);
   });
 
   test("a Workflow name of the instance owned by another Worker is refused", async () => {
-    const account = { ...unrelated, workflows: [...unrelated.workflows, { name: "salon-b-plugin-workflow", script_name: "another-app" }] };
-    const problems = accountClashProblems(await configFor("salon-b"), account);
+    const account = { ...unrelated, workflows: [...unrelated.workflows, { name: "studio-b-plugin-workflow", script_name: "another-app" }] };
+    const problems = accountClashProblems(await configFor("studio-b"), account);
     assert.equal(problems.length, 1);
-    assert.match(problems[0], /Workflow "salon-b-plugin-workflow" already belongs to the Worker "another-app".*another instance name/);
+    assert.match(problems[0], /Workflow "studio-b-plugin-workflow" already belongs to the Worker "another-app".*another instance name/);
   });
 
   test("the instance's database existing before its first deploy is refused, with the way out", async () => {
-    const account = { ...unrelated, databases: [...unrelated.databases, { name: "salon-b-db" }] };
-    const problems = accountClashProblems(await configFor("salon-b"), account);
+    const account = { ...unrelated, databases: [...unrelated.databases, { name: "studio-b-db" }] };
+    const problems = accountClashProblems(await configFor("studio-b"), account);
     assert.equal(problems.length, 1);
-    assert.match(problems[0], /D1 database named "salon-b-db" already exists.*never been deployed.*wrangler d1 delete salon-b-db/);
+    assert.match(problems[0], /D1 database named "studio-b-db" already exists.*never been deployed.*wrangler d1 delete studio-b-db/);
   });
 
   test("a redeploy of the same instance passes: its Workflows and database are its own", async () => {
-    const account = { databases: [...unrelated.databases, { name: "salon-b-db" }], workflows: [...unrelated.workflows, ...own("salon-b")] };
-    assert.deepEqual(accountClashProblems(await configFor("salon-b"), account), []);
+    const account = { databases: [...unrelated.databases, { name: "studio-b-db" }], workflows: [...unrelated.workflows, ...own("studio-b")] };
+    assert.deepEqual(accountClashProblems(await configFor("studio-b"), account), []);
   });
 
   test("another instance's resources never clash with this one's", async () => {
-    const account = { databases: [...unrelated.databases, { name: "salon-a-db" }], workflows: [...unrelated.workflows, ...own("salon-a")] };
-    assert.deepEqual(accountClashProblems(await configFor("salon-b"), account), []);
+    const account = { databases: [...unrelated.databases, { name: "studio-a-db" }], workflows: [...unrelated.workflows, ...own("studio-a")] };
+    assert.deepEqual(accountClashProblems(await configFor("studio-b"), account), []);
   });
 
   test("the default instance is not checked (the live deploy owns its names)", async () => {

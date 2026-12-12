@@ -3,19 +3,15 @@
 // the rules are the same wherever the person works:
 //
 // - the kernel's own contact write (crm.ts), under "core" like every other
-//   record the kernel makes for a workspace user: the same checks, and the
-//   phone kept in full international form;
+//   record the kernel makes for a workspace user: the same checks;
 // - a contact's "stop" is kept with the contact, not with the address. So
-//   one person changes the stored email or phone of a contact who asked to
-//   stop marketing on that channel: an Owner, on the contact's page in the
-//   app. For a Marketer, for Staff and for every MCP client, whatever its
-//   token, the write asks the guard (crm.ts saveContact and its guard).
-//   Another address refuses the whole save (crm.ts AddressKept) and nothing
-//   is written: the stop would be left behind, and "agreed" could then be
-//   recorded for the old address on a new contact. A number that is the
-//   stored one written another way leaves the stored number as it is while
-//   the rest is saved (`phoneKept`): the lookup matches loosely, so
-//   rewriting it could move the contact to another number just the same;
+//   one person changes the stored email of a contact who asked to stop
+//   marketing email: an Owner, on the contact's page in the app. For a
+//   Marketer, for Staff and for every MCP client, whatever its token, the
+//   write asks the guard (crm.ts saveContact and its guard). Another address
+//   refuses the whole save (crm.ts AddressKept) and nothing is written: the
+//   stop would be left behind, and "agreed" could then be recorded for the
+//   old address on a new contact;
 // - a save that changed something is noted on the contact's timeline with
 //   who did it, how it reached the kernel ("app" or "mcp") and what it
 //   changed: the fields whose stored value is different afterwards, and for
@@ -32,7 +28,7 @@
 //   one that is already there is never changed (crm.ts addContact).
 import type { ContactInput } from "../../contract/v0/types.ts";
 import { CORE_REQUESTER } from "./approvals.ts";
-import { stoppedOn, type Channel } from "./consent.ts";
+import { stoppedOn } from "./consent.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
 
@@ -40,8 +36,7 @@ import type { KernelEnv } from "./env.ts";
 // kernel.
 export type SavedBy = { userId: string; role: string; via: "app" | "mcp" };
 // What the save did (crm.ts ContactWrite): the contact as it is now, whether
-// it was made or changed, the fields that changed, the contact as it was,
-// and whether the stored phone number was left as it is for a stop.
+// it was made or changed, the fields that changed, the contact as it was.
 export type SavedContact = crm.ContactWrite;
 
 // The timeline entry's sentence names the fields that changed, never a value.
@@ -64,18 +59,15 @@ function addressChanges(saved: SavedContact): AddressChanges | null {
 }
 
 // `how.id`: the one contact to change (a contact's page in the app).
-// `how.stopping`: the channels the same call records a stop on (the MCP
-// tool). That stop is said for the number in the call, so a number that
-// found the contact in another form is left as it is stored for it too.
 // Throws crm.AddressKept when the save would give a contact who asked to
-// stop another address on that channel; each caller words the refusal for
-// its own reader, and says who can change it.
-export async function saveContactByUser(env: KernelEnv, input: ContactInput, by: SavedBy, how: { id?: string; stopping?: ReadonlySet<Channel> } = {}): Promise<SavedContact> {
+// stop another email address; each caller words the refusal for its own
+// reader, and says who can change it.
+export async function saveContactByUser(env: KernelEnv, input: ContactInput, by: SavedBy, how: { id?: string } = {}): Promise<SavedContact> {
   // An Owner, on the contact's page in the app, changes the address of a
   // contact who asked to stop: that write has no guard. The stop stays with
   // the contact, and the timeline entry below says which address it was.
   const ownersChange = by.via === "app" && by.role === "owner" && how.id !== undefined;
-  const keepsAddress: crm.AddressGuard | undefined = ownersChange ? undefined : async ({ contactId, channel, same }) => (same && how.stopping?.has(channel) === true) || (await stoppedOn(env, contactId, channel));
+  const keepsAddress: crm.AddressGuard | undefined = ownersChange ? undefined : ({ contactId, channel }) => stoppedOn(env, contactId, channel);
   const saved = how.id === undefined ? await crm.saveContact(env, CORE_REQUESTER, input, null, keepsAddress) : await crm.updateContact(env, CORE_REQUESTER, how.id, input, null, keepsAddress);
   await noteOnTimeline(env, saved, by);
   return saved;

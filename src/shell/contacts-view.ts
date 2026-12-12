@@ -17,7 +17,7 @@
 // another role is not shown them, and at their addresses reads who can.
 // Names are plugin or visitor text: shown as text, hidden characters as
 // markers.
-import { CONTACT_LIST_MAX, KernelApiError, type ContactDeletionInfo, type ContactDeletionStatus, type ContactFieldInfo, type ContactMarketing, type ContactSummary, type DoNotContactRemoval, type DoNotContactEntry, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { CONTACT_LIST_MAX, KernelApiError, type ContactDeletionInfo, type ContactDeletionStatus, type ContactFieldInfo, type ContactSummary, type DoNotContactRemoval, type DoNotContactEntry, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
@@ -119,21 +119,6 @@ export const contactHref = (id: string) => `#/contacts/${encodeURIComponent(id)}
 // it is the plugin's data, never markup.
 export function fieldValue(f: ContactFieldInfo): string {
   return f.type === "boolean" ? (f.value.value ? "yes" : "no") : reveal(String(f.value.value ?? ""), { newlines: false });
-}
-
-// One label per person for the list (issue #221), from the kernel's answer
-// (GET /api/contacts `marketing`, the send path's own checks): the channels
-// a marketing message can go to now; "Withdrawn" when none can and the
-// person asked to stop; "None recorded" otherwise. The words differ, so the
-// colour is never the only sign. What stands in the way, channel by channel,
-// is on the contact's own page.
-const CHANNEL_WORD: Record<string, string> = { email: "email", sms: "text" };
-export function marketingBadge(m: ContactMarketing): VNode {
-  if (m.channels.length > 0) {
-    const words = m.channels.map((c) => CHANNEL_WORD[c] ?? c).join(", ");
-    return h("span", { class: "badge tone-ok" }, words.charAt(0).toUpperCase() + words.slice(1));
-  }
-  return m.withdrawn ? h("span", { class: "badge tone-bad" }, "Withdrawn") : h("span", { class: "badge" }, "None recorded");
 }
 
 const STATUS_WORDS: Record<ContactDeletionStatus, string> = {
@@ -282,7 +267,7 @@ export class ContactsView {
             h(
               "table",
               { class: "table", id: "contacts-table" },
-              h("thead", {}, h("tr", {}, ["Name", "Email", "Phone", "Marketing consent", "Updated"].map((c) => h("th", { scope: "col" }, c)))),
+              h("thead", {}, h("tr", {}, ["Name", "Email", "Phone", "Updated"].map((c) => h("th", { scope: "col" }, c)))),
               h(
                 "tbody",
                 {},
@@ -295,7 +280,6 @@ export class ContactsView {
                     h("th", { scope: "row" }, h("a", { href: contactHref(c.id), id: `contact-open-${c.id}` }, c.name && c.name.text.trim() !== "" ? one(c.name.text) : "No name")),
                     h("td", {}, one(c.email)),
                     h("td", {}, one(c.phone)),
-                    h("td", {}, c.marketing ? marketingBadge(c.marketing) : null),
                     h("td", { class: "muted" }, timeNode(c.updatedAt, "date", this.#o.format)),
                   ),
                 ),
@@ -394,7 +378,7 @@ export class ContactsView {
               "tr",
               { id: `contact-deletion-${d.id}` },
               h("td", {}, timeNode(d.deletedAt, "datetime", this.#o.format)),
-              h("td", {}, `${d.counts.timelineEntries} history entries, ${d.counts.deals} deals, ${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`),
+              h("td", {}, `${d.counts.timelineEntries} history entries, ${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`),
               h(
                 "td",
                 {},
@@ -425,7 +409,6 @@ export class ContactsView {
     }
     const when = (iso: string | null) => timeNode(iso ?? "", "datetime", this.#o.format);
     const listed = this.#dncResult?.filter((e) => e.listed) ?? [];
-    const channelWord = (c: string) => (c === "sms" ? "phone number" : "email address");
     return [
       h(
         "div",
@@ -437,7 +420,7 @@ export class ContactsView {
           "form",
           { class: "form", id: "form-dnc-check" },
           { submit: (v) => this.checkDoNotContact(v) },
-          h("div", { class: "field" }, h("label", { for: "f-dnc-address" }, "Email address or phone number"), h("input", { id: "f-dnc-address", name: "address", value: this.#dncAddress, placeholder: "name@example.com", autocomplete: "off" })),
+          h("div", { class: "field" }, h("label", { for: "f-dnc-address" }, "Email address"), h("input", { id: "f-dnc-address", name: "address", value: this.#dncAddress, placeholder: "name@example.com", autocomplete: "off" })),
           h("button", { type: "submit" }, "Check"),
         ),
         this.#dncResult === null
@@ -445,7 +428,7 @@ export class ContactsView {
           : h(
               "div",
               { id: "dnc-result" },
-              this.#dncResult.map((e) => h("p", { class: e.listed ? "attention" : "muted" }, e.listed ? [`This ${channelWord(e.channel)} is on the do-not-contact list (since `, when(e.addedAt), ")."] : `This ${channelWord(e.channel)} is not on the list.`)),
+              this.#dncResult.map((e) => h("p", { class: e.listed ? "attention" : "muted" }, e.listed ? ["This email address is on the do-not-contact list (since ", when(e.addedAt), ")."] : "This email address is not on the list.")),
               listed.length === 0
                 ? null
                 : this.#dncConfirm
@@ -468,11 +451,11 @@ export class ContactsView {
           : h(
               "table",
               { class: "table", id: "dnc-removals-table" },
-              h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Removed"), h("th", { scope: "col" }, "By"), h("th", { scope: "col" }, "Kind"), h("th", { scope: "col" }, "Listed since"))),
+              h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Removed"), h("th", { scope: "col" }, "By"), h("th", { scope: "col" }, "Listed since"))),
               h(
                 "tbody",
                 {},
-                removals.map((r) => h("tr", { id: `dnc-removal-${r.id}` }, h("td", {}, when(r.removedAt)), h("td", {}, one(r.removedByName ?? r.removedBy)), h("td", {}, channelWord(r.channel)), h("td", {}, when(r.listedAt)))),
+                removals.map((r) => h("tr", { id: `dnc-removal-${r.id}` }, h("td", {}, when(r.removedAt)), h("td", {}, one(r.removedByName ?? r.removedBy)), h("td", {}, when(r.listedAt)))),
               ),
             ),
     ];

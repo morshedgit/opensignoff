@@ -15,7 +15,7 @@ import { after, before, describe, test } from "node:test";
 import { SCOPES, type Bundle } from "../contract/v0/validate.ts";
 import { testOrigin } from "../worker/kernel/gateway.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { bundle, exampleBundle, PROBE_ACTIONS, probeWorker } from "./kit.ts";
+import { api, bundle, exampleBundle, PROBE_ACTIONS, probeWorker, setBusiness } from "./kit.ts";
 
 let k: Started;
 let target: Server;
@@ -50,12 +50,19 @@ before(async () => {
   const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`;
   const mapped = ["api.partner.test", "a.cdn.partner.test", "cdn.partner.test", "evilcdn.partner.test", "evil.test"];
   k = await startKernel({ vars: { TEST_HTTP_ORIGINS: JSON.stringify(Object.fromEntries(mapped.map((h) => [h, origin]))), PUBLIC_ORIGIN: "https://example.com" } });
+  // Every email carries the business name and address.
+  await businessSet(k);
 });
 
 after(async () => {
   await k?.stop();
   await new Promise((r) => target?.close(r));
 });
+
+async function businessSet(kernel: Started) {
+  const A = api(kernel);
+  await setBusiness(A, await A.setup());
+}
 
 // ---------------------------------------------------------------------------
 // Bundles
@@ -217,36 +224,36 @@ describe("install: validated in the kernel, then waits for approval", () => {
     assert.deepEqual(s.migrations, []);
   });
 
-  test("the salon-walkin example installs and runs inside the kernel's Durable Object wrapper", async () => {
+  test("the event-checkin example installs and runs inside the kernel's Durable Object wrapper", async () => {
     await install(exampleBundle());
-    const s = await state("salon-walkin");
+    const s = await state("event-checkin");
     assert.equal(s.installed.version, "1.3.0");
     assert.ok(s.facetTables.includes("visits"), JSON.stringify(s));
-    const r = await act("salon-walkin", "checkIn", { name: "Client A", phone: "+15550001111", service: "gel", shade: "coral" });
+    const r = await act("event-checkin", "checkIn", { name: "Client A", phone: "+15550100111", email: "client.a@example.com", session: "demo", interest: "pricing" });
     assert.equal(r.visitId, 1);
     // The contact is in the real business graph (D1), not in FakeCore.
     assert.match(r.contactId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-    const log = await fakeLog("salon-walkin");
+    const log = await fakeLog("event-checkin");
     assert.deepEqual(
       log.map((e) => `${e.binding}.${e.method}`),
-      ["CRM.upsertContact", "CRM.appendHistory", "CRM.recordImpliedConsent", "EVENTS.emit", "WORKFLOWS.start"],
+      ["CRM.upsertContact", "CRM.appendHistory", "EVENTS.emit", "WORKFLOWS.start"],
     );
-    const rows = await act("salon-walkin", "listVisits", {});
-    assert.equal(rows.rows[0].shade, "coral");
+    const rows = await act("event-checkin", "listVisits", {});
+    assert.equal(rows.rows[0].interest, "pricing");
     assert.equal(rows.rows[0].status, "waiting", "0002 migration ran");
-    // The aftercare message is gated: a ticket, and no message in the outbox.
-    const t = await act("salon-walkin", "sendAftercare", { contactId: r.contactId });
+    // The thank-you email is gated: a ticket, and no message in the outbox.
+    const t = await act("event-checkin", "sendThanks", { contactId: r.contactId });
     const a = await approval(t.approvalId);
     assert.equal(a.state, "pending");
-    assert.equal(a.scope, "notify.contact");
-    assert.equal((await fakeLog("salon-walkin")).filter((e) => e.binding === "OUTBOUND").length, 0);
+    assert.equal(a.scope, "gate.send");
+    assert.equal((await fakeLog("event-checkin")).filter((e) => e.binding === "OUTBOUND").length, 0);
   });
 
   test("negative: action input is validated against inputSchema before the handler runs", async () => {
-    const res = await k.post("/test/plugins/salon-walkin/actions/checkIn", { input: { name: "Client B", phone: "+15550002222", service: "laser", shade: "red" } });
+    const res = await k.post("/test/plugins/event-checkin/actions/checkIn", { input: { name: "Client B", phone: "+15550100122", session: "party", interest: "x" } });
     assert.equal(res.status, 400, JSON.stringify(res.body));
     assert.equal(res.body.errors[0].keyword, "enum");
-    const extra = await k.post("/test/plugins/salon-walkin/actions/visitStats", { input: { injected: true } });
+    const extra = await k.post("/test/plugins/event-checkin/actions/visitStats", { input: { injected: true } });
     assert.equal(extra.status, 400, JSON.stringify(extra.body));
   });
 
@@ -267,14 +274,14 @@ describe("install ticket: what the approver is shown", () => {
       name,
       scopes: ["http.read", "events.subscribe", "crm.contacts.read"],
       http: { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "API key for the partner booking system.", hosts: ["api.partner.test"] }] },
-      events: { subscribes: ["crm.contact.created", "salon-walkin.checked_in"] },
+      events: { subscribes: ["crm.contact.created", "event-checkin.checked_in"] },
     });
     const a = await approval(await requestInstall(b));
     const items = Object.fromEntries(a.request.items.map((i: any) => [i.label, i.text]));
     assert.match(items["Key: partner-key"], /API key for the partner booking system\. Sent only to: api\.partner\.test/);
     assert.equal(items["Websites"], "api.partner.test");
     assert.match(items["Receives event: crm.contact.created"], /A contact was added\./);
-    assert.match(items["Receives event: salon-walkin.checked_in"], /salon-walkin: A walk-in client was checked in\./);
+    assert.match(items["Receives event: event-checkin.checked_in"], /event-checkin: A visitor was checked in\./);
     assert.ok(items["Permission: Read contacts"]);
   });
 });
@@ -286,27 +293,17 @@ describe("install ticket: what the approver is shown", () => {
 describe("only the stubs the granted scopes allow", () => {
   test("env holds exactly the bindings of the granted scopes", async () => {
     const a = uniqueName();
-    await install(bundle({ name: a, scopes: ["notify.team", "crm.contacts.read"] }));
-    assert.deepEqual(await act(a, "envKeys"), ["CRM", "NOTIFY"]);
+    await install(bundle({ name: a, scopes: ["gate.publish", "crm.contacts.read"] }));
+    assert.deepEqual(await act(a, "envKeys"), ["CRM", "GATE"]);
     const b = uniqueName();
     await install(bundle({ name: b }));
     assert.deepEqual(await act(b, "envKeys"), []);
   });
 
-  test("contract 0.2: a bundle with a public form installs, and forms.collect adds no stub", async () => {
-    const name = uniqueName();
-    const files = bundle({ name, contractVersion: "0.2", scopes: ["forms.collect", "crm.contacts.read"] });
-    const manifest = JSON.parse(files["manifest.json"]);
-    manifest.public = { forms: [{ id: "signup", title: "Sign up", submitLabel: "Send", fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }] }] };
-    files["manifest.json"] = JSON.stringify(manifest);
-    await install(files);
-    assert.deepEqual(await act(name, "envKeys"), ["CRM"]);
-  });
-
   test("every method of every scope in scopes.json is implemented by its kernel stub", async () => {
     const name = uniqueName();
     const all = SCOPES.map((sc) => sc.name);
-    await install(bundle({ name, contractVersion: "0.5", scopes: all, http: { allowedHosts: ["api.partner.test"] }, contactFields: [{ name: "x", title: "X", type: "text" }] }));
+    await install(bundle({ name, scopes: all, http: { allowedHosts: ["api.partner.test"] }, contactFields: [{ name: "x", title: "X", type: "text" }] }));
     const env = await act(name, "envKeys");
     const bindings = [...new Set(SCOPES.map((sc) => sc.binding).filter((b): b is string => b !== null))].sort();
     assert.deepEqual(env, bindings);
@@ -322,8 +319,8 @@ describe("only the stubs the granted scopes allow", () => {
 
   test("negative: an ungranted stub is absent from env, and nothing reaches the core", async () => {
     const name = uniqueName();
-    await install(bundle({ name, scopes: ["notify.team"] }));
-    const r = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550003333" }]);
+    await install(bundle({ name, scopes: ["gate.publish"] }));
+    const r = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550100133" }]);
     assert.deepEqual(r, { ok: false, error: "CRM is not bound" });
     assert.deepEqual(await fakeLog(name), []);
   });
@@ -331,7 +328,7 @@ describe("only the stubs the granted scopes allow", () => {
   test("a granted stub works, including methods of implied scopes", async () => {
     const name = uniqueName();
     await install(bundle({ name, scopes: ["crm.contacts.write"] }));
-    const up = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550004444" }]);
+    const up = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550100144" }]);
     assert.equal(up.ok, true, JSON.stringify(up));
     const get = await callStub(name, "CRM", "getContact", [up.value.contact.id]);
     assert.equal(get.ok, true, JSON.stringify(get));
@@ -339,13 +336,11 @@ describe("only the stubs the granted scopes allow", () => {
 
   test("negative: a granted stub rejects methods outside the granted scopes", async () => {
     const name = uniqueName();
-    await install(bundle({ name, scopes: ["crm.contacts.read", "notify.team"] }));
-    const up = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550005555" }]);
+    await install(bundle({ name, scopes: ["crm.contacts.read", "gate.publish"] }));
+    const up = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550100155" }]);
     assert.equal(up.ok, false);
     assert.match(up.error, /not granted/);
-    const deal = await callStub(name, "CRM", "upsertDeal", [{ contactId: "x", title: "t", stage: "new" }]);
-    assert.match(deal.error, /not granted/);
-    const msg = await callStub(name, "NOTIFY", "contact", [{ contactId: "x", channel: "sms", body: "hi" }]);
+    const msg = await callStub(name, "GATE", "send", [{ to: ["x"], subject: "hi", html: "<p>hi</p>", text: "hi", purpose: "transactional" }]);
     assert.equal(msg.ok, false);
     assert.match(msg.error, /not granted/);
     assert.deepEqual(await fakeLog(name), []);
@@ -510,7 +505,7 @@ describe("HTTP stub: a credential's header and scheme", () => {
   };
 
   before(async () => {
-    await install(bundle({ name, contractVersion: "0.3", scopes: ["http.read", "http.write"], http }));
+    await install(bundle({ name, scopes: ["http.read", "http.write"], http }));
     const res = await k.post(`/test/plugins/${name}/credentials`, { name: "api-key", secret: SECRET });
     assert.equal(res.status, 200, JSON.stringify(res.body));
   });
@@ -553,13 +548,11 @@ type Gated = {
 };
 
 const GATED: Record<string, Gated> = {
-  // Issue #4: the message goes to a real contact, and "performed" means the
-  // test outbound channel (FakeCore log, binding OUTBOUND) was asked to send.
-  "notify.contact": {
-    // Transactional: a marketing text message also needs a business name and
-    // a provider that reports STOP replies (issue #199; scripts/providers.test.ts).
-    bundle: (name) => bundle({ name, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write"], transactionalMessages: [REMINDER] }),
-    call: async (name, marker) => callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: marker, messageClass: "reminder" }]),
+  // "performed" means the test outbound channel (FakeCore log, binding
+  // OUTBOUND) was asked to send the email to a real contact.
+  "gate.send": {
+    bundle: (name) => bundle({ name, scopes: ["gate.send", "crm.contacts.write"] }),
+    call: async (name, marker) => callStub(name, "GATE", "send", [{ to: [await contactFor(name)], subject: marker, html: `<p>${marker}</p>`, text: marker, purpose: "transactional" }]),
     performed: async (name, marker) => (await fakeLog(name)).filter((e) => e.binding === "OUTBOUND" && JSON.stringify(e.args).includes(marker)).length,
   },
   "http.write": {
@@ -572,34 +565,22 @@ const GATED: Record<string, Gated> = {
     call: (name, marker) => callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${marker}`, method: "POST", body: marker, purpose: "Book a slot.", credential: "partner-key" }]),
     performed: async (_name, marker) => hitsFor(`/${marker}`).length,
   },
-  // Issue #76: "performed" means the page is live at its path, as the
-  // plugin's own PAGES.list sees it.
-  "pages.publish": {
-    bundle: (name) => bundle({ name, contractVersion: "0.2", scopes: ["pages.publish"] }),
-    call: (name, marker) => callStub(name, "PAGES", "requestPublish", [{ path: `/${marker}`, title: marker, html: `<p>${marker}</p>` }]),
-    performed: async (name, marker) => {
-      const r = await callStub(name, "PAGES", "list");
-      assert.equal(r.ok, true, JSON.stringify(r));
-      return (r.value as { path: string; title: string }[]).filter((p) => p.path === `/${marker}` && p.title === marker).length;
+  // Issue #76: "performed" means the page is served at its path.
+  "gate.publish": {
+    bundle: (name) => bundle({ name, scopes: ["gate.publish"] }),
+    call: (name, marker) => callStub(name, "GATE", "publish", [{ path: `/${marker}`, title: marker, html: `<p>${marker}</p>` }]),
+    performed: async (_name, marker) => {
+      const r = (await k.post("/test/public-loopback", { path: `/${marker}`, method: "GET", headers: {} })).body;
+      return r.status === 200 && atob(r.body).includes(marker) ? 1 : 0;
     },
   },
 };
 
-// A contact the plugin itself creates (it needs crm.contacts.write), who
-// agreed to marketing text messages (issue #157), so a message to them is a
-// marketing message that may be queued.
+// A contact the plugin itself creates (it needs crm.contacts.write).
 async function contactFor(name: string): Promise<string> {
-  const r = await callStub(name, "CRM", "upsertContact", [{ phone: "+15550007777", name: "Gate Contact" }]);
+  const r = await callStub(name, "CRM", "upsertContact", [{ email: "gate@example.com", name: "Gate Contact" }]);
   assert.equal(r.ok, true, JSON.stringify(r));
-  await consentTo(r.value.contact.id);
   return r.value.contact.id;
-}
-
-const REMINDER = { name: "reminder", title: "Appointment reminder", description: "The time of a booked appointment." };
-
-async function consentTo(contactId: string, kernel = k): Promise<void> {
-  const c = await kernel.post("/test/consent", { contactId, channel: "sms", basis: "express" });
-  assert.equal(c.status, 200, JSON.stringify(c.body));
 }
 
 describe("every scope with requiresApproval returns a ticket and does nothing until approved", () => {
@@ -696,21 +677,21 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
   test("negative: a queued send does nothing once an upgrade removed its scope", async () => {
     const name = uniqueName("gate");
     const http = { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Key.", hosts: ["api.partner.test"] }] };
-    await install(bundle({ name, contractVersion: "0.3", scopes: ["http.read", "http.write", "notify.contact", "crm.contacts.write"], http, transactionalMessages: [REMINDER] }));
+    await install(bundle({ name, scopes: ["http.read", "http.write", "gate.send", "crm.contacts.write"], http }));
     await k.post(`/test/plugins/${name}/credentials`, { name: "partner-key", secret: SECRET });
     const m = `d${++pathCounter}`;
     const send = await callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${m}`, method: "POST", purpose: "x", credential: "partner-key" }]);
-    const msg = await callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: m, messageClass: "reminder" }]);
-    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, contractVersion: "0.3", version: "1.0.1", scopes: ["http.read"], http }) });
+    const msg = await GATED["gate.send"].call(name, m);
+    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, version: "1.0.1", scopes: ["http.read"], http }) });
     await approveOk(up.body.ticket.approvalId);
-    for (const [id, scope] of [[send.value.approvalId, "http.write"], [msg.value.approvalId, "notify.contact"]]) {
+    for (const [id, scope] of [[send.value.approvalId, "http.write"], [msg.value.approvalId, "gate.send"]]) {
       const res = await approve(id);
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(res.body.approval.result.value.ok, false);
       assert.match(res.body.approval.result.value.error, new RegExp(`no longer holds ${scope}`));
     }
     assert.deepEqual(hitsFor(`/${m}`), []);
-    assert.equal(await GATED["notify.contact"].performed(name, m), 0);
+    assert.equal(await GATED["gate.send"].performed(name, m), 0);
   });
 
   test("negative: http.write refuses a non-allowlisted host before creating a ticket", async () => {
@@ -786,7 +767,7 @@ describe("upgrade", () => {
     await installV1(name);
     const first = await requestUpgrade(name, bundle({ name, version: "1.1.0", worker: probeWorker("v2"), migrations: V1_MIGRATIONS }));
     // Requested against 1.0.0; adds a scope, so its consent covers a diff from 1.0.0 only.
-    const second = await requestUpgrade(name, bundle({ name, version: "1.2.0", scopes: ["notify.team"], worker: probeWorker("v3"), migrations: V1_MIGRATIONS }));
+    const second = await requestUpgrade(name, bundle({ name, version: "1.2.0", scopes: ["approvals.request"], worker: probeWorker("v3"), migrations: V1_MIGRATIONS }));
     await approveOk(first.ticket.approvalId);
     const res = await approve(second.ticket.approvalId);
     assert.equal(res.body.approval.result.value.ok, false, JSON.stringify(res.body));
@@ -808,7 +789,7 @@ describe("upgrade", () => {
   test("negative: an upgrade that needs consent is refused without it, and the old code keeps running", async () => {
     const name = uniqueName();
     await installV1(name);
-    const v2 = bundle({ name, version: "1.1.0", scopes: ["notify.team"], worker: probeWorker("v2"), migrations: V1_MIGRATIONS });
+    const v2 = bundle({ name, version: "1.1.0", scopes: ["approvals.request"], worker: probeWorker("v2"), migrations: V1_MIGRATIONS });
     const direct = await k.post(`/test/plugins/${name}/swap`, { bundle: v2, consent: false });
     assert.equal(direct.status, 409, JSON.stringify(direct.body));
     assert.match(direct.body.error, /consent/);
@@ -817,19 +798,19 @@ describe("upgrade", () => {
     // Through the queue, the ticket shows what needs consent; approving it is the consent.
     const up = await requestUpgrade(name, v2);
     assert.equal(up.report.needsConsent, true);
-    assert.deepEqual(up.report.addedScopes, ["notify.team"]);
+    assert.deepEqual(up.report.addedScopes, ["approvals.request"]);
     const a = await approval(up.ticket.approvalId);
     assert.equal(a.scope, "kernel.upgrade");
-    assert.deepEqual(a.request.report.addedScopes, ["notify.team"]);
+    assert.deepEqual(a.request.report.addedScopes, ["approvals.request"]);
     await approveOk(up.ticket.approvalId);
     assert.equal(await act(name, "version"), "v2");
-    assert.deepEqual(await act(name, "envKeys"), ["NOTIFY"]);
+    assert.deepEqual(await act(name, "envKeys"), ["APPROVALS"]);
   });
 
   test("negative: dropping a scope removes its stub even when worker.ts is unchanged", async () => {
     const name = uniqueName();
-    await installV1(name, ["notify.team"]);
-    assert.deepEqual(await act(name, "envKeys"), ["NOTIFY"]);
+    await installV1(name, ["approvals.request"]);
+    assert.deepEqual(await act(name, "envKeys"), ["APPROVALS"]);
     const up = await requestUpgrade(name, bundle({ name, version: "1.0.1", migrations: V1_MIGRATIONS }));
     await approveOk(up.ticket.approvalId);
     assert.deepEqual(await act(name, "envKeys"), []);
@@ -880,11 +861,12 @@ describe("FakeCore is off unless the test harness turns it on", () => {
 
   // Changed in issue #4: every stub is backed by a real kernel module, so
   // nothing refuses without FakeCore. Without it there is also no test
-  // outbound channel, which is the production case: an approved contact
-  // message is recorded as not sent.
-  test("without FAKE_CORE_ON, the stubs use the real modules, and an approved contact message is not sent (no channel configured)", async () => {
+  // outbound channel, which is the production case: an approved email is
+  // not sent.
+  test("without FAKE_CORE_ON, the stubs use the real modules, and an approved email is not sent (no channel configured)", async () => {
+    await businessSet(real);
     const name = uniqueName();
-    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, contractVersion: "0.3", scopes: ["crm.contacts.write", "notify.team", "notify.contact"], transactionalMessages: [REMINDER] }) })).body.ticket;
+    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "gate.send"] }) })).body.ticket;
     const ok = await real.post(`/test/approvals/${ticket.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(ok.body.approval.result.value.ok, true, JSON.stringify(ok.body));
     const call = async (binding: string, method: string, args: unknown[]) => {
@@ -892,24 +874,17 @@ describe("FakeCore is off unless the test harness turns it on", () => {
       assert.equal(res.status, 200, JSON.stringify(res.body));
       return res.body.result;
     };
-    const up = await call("CRM", "upsertContact", [{ phone: "+15550009999", name: "Real" }]);
+    const up = await call("CRM", "upsertContact", [{ email: "real@example.com", name: "Real" }]);
     assert.equal(up.ok, true, JSON.stringify(up));
     assert.equal(up.value.created, true);
-    await consentTo(up.value.contact.id, real);
     const got = await call("CRM", "getContact", [up.value.contact.id]);
-    assert.equal(got.value.phone, "+15550009999");
-    const team = await call("NOTIFY", "team", [{ title: "t", body: "b" }]);
-    assert.equal(team.ok, true, JSON.stringify(team));
-    // A marketing text message is refused before any ticket: no provider
-    // that reports STOP replies is chosen (issue #199).
-    const marketing = await call("NOTIFY", "contact", [{ contactId: up.value.contact.id, channel: "sms", body: "hello" }]);
-    assert.equal(marketing.ok, false, JSON.stringify(marketing));
-    assert.match(JSON.stringify(marketing), /no provider that reports STOP replies is chosen for text messages/);
-    const msg = await call("NOTIFY", "contact", [{ contactId: up.value.contact.id, channel: "sms", body: "hello", messageClass: "reminder" }]);
+    assert.equal(got.value.email, "real@example.com");
+    const msg = await call("GATE", "send", [{ to: [up.value.contact.id], subject: "hello", html: "<p>hello</p>", text: "hello", purpose: "transactional" }]);
     assert.equal(msg.ok, true, JSON.stringify(msg));
     const sent = await real.post(`/test/approvals/${msg.value.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(sent.body.approval.state, "approved");
-    assert.deepEqual(sent.body.approval.result.value, { ok: false, error: "no sms channel is configured; nothing was sent", reason: "No text message (SMS) channel is connected yet, so nothing was sent." });
+    const status = await call("GATE", "sendStatus", [msg.value.approvalId]);
+    assert.equal(status.value.sent, 0, JSON.stringify(status));
     const log = await real.get("/test/fake-core/log");
     assert.equal(log.status, 500, "FakeCore itself is unreachable");
   });

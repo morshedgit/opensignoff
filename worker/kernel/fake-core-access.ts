@@ -4,8 +4,8 @@ import type { FakeCore } from "./fake-core.ts";
 import { testMode, type KernelEnv, type Remote } from "./env.ts";
 
 // Usable only when the test harness turns it on (SPIKE_ROUTES and FAKE_CORE
-// both "1"; neither is in wrangler.jsonc). In any other build the EVENTS,
-// WORKFLOWS and NOTIFY stubs refuse every call, and the CRM does not log here.
+// both "1"; neither is in wrangler.jsonc). In any other build the CRM does
+// not log here.
 export const fakeCoreOn = (env: KernelEnv) => testMode(env) && env.FAKE_CORE_ON === "1";
 
 export function fakeCore(env: KernelEnv): Remote<FakeCore> {

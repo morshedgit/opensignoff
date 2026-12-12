@@ -1,0 +1,182 @@
+{
+  "$schema": "../../../contract/v0/manifest.schema.json",
+  "contractVersion": "0.6",
+  "name": "event-checkin",
+  "displayName": "Event check-in",
+  "version": "1.3.0",
+  "description": "Check in visitors at an open day, keep what they came for, and follow up with a thank-you and a spring promo reminder.",
+  "author": {
+    "name": "morshedgit",
+    "url": "https://github.com/morshedgit"
+  },
+  "scopes": [
+    "crm.contacts.write",
+    "crm.timeline.write",
+    "events.emit",
+    "workflows.run",
+    "gate.send"
+  ],
+  "events": {
+    "emits": [
+      {
+        "type": "event-checkin.checked_in",
+        "description": "A visitor was checked in."
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "checkIn",
+      "kind": "command",
+      "title": "Check in a visitor",
+      "description": "Record a visitor: adds or updates the contact, stores the session and what they are interested in, and starts the follow-up.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "name",
+          "phone",
+          "session",
+          "interest"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "phone": {
+            "type": "string",
+            "minLength": 7,
+            "maxLength": 20
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "session": {
+            "enum": [
+              "workshop",
+              "demo",
+              "consultation",
+              "tour"
+            ]
+          },
+          "interest": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      }
+    },
+    {
+      "name": "listVisits",
+      "kind": "query",
+      "description": "List recent visits, newest first.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "visitStats",
+      "kind": "query",
+      "description": "Count today's visitors.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "setVisitStatus",
+      "kind": "command",
+      "description": "Move a visit to waiting, in session, or done.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "to"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "to": {
+            "enum": [
+              "waiting",
+              "in_session",
+              "done"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "sendThanks",
+      "kind": "command",
+      "description": "Ask to send the thank-you email to a visitor; it is sent after approval.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "contactId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "contactId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "sendReminder",
+      "kind": "command",
+      "description": "Ask to send the spring promo reminder email to a visitor; it is sent after approval.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "contactId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "contactId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "name": "followUp",
+      "description": "Thank-you after 24 hours, spring promo reminder on day 18.",
+      "steps": [
+        {
+          "sleep": "24 hours"
+        },
+        {
+          "call": "sendThanks"
+        },
+        {
+          "sleep": "17 days"
+        },
+        {
+          "call": "sendReminder"
+        }
+      ]
+    }
+  ]
+}

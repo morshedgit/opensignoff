@@ -48,7 +48,7 @@ export type Cause = { rootId: string; depth: number; chain: string[] };
 // work one event can cause. With the no-echo rule a loop between n plugins
 // stops after n hops anyway; this limit bounds chains through many plugins.
 export const MAX_HOPS = 5;
-// A walk-in salon or a small shop causes a few events a minute. 60 leaves
+// A small shop causes a few events a minute. 60 leaves
 // room for bursts of a plugin's own emits and its handlers' writes, and stops
 // a runaway plugin within a minute. Imports have their own budget (below).
 export const EMIT_LIMIT_PER_MINUTE = 60;
@@ -85,7 +85,7 @@ export async function pluginLog(env: KernelEnv, plugin: string, kind: string, me
 // `kinds` can ask for them alone.
 // A plugin that did not confirm a contact deletion (issue #163) is one too:
 // data it keeps about the deleted contact may remain.
-export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "automation.failed"] as const;
+export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed"] as const;
 // Working assumptions (issue #25): a visit writes about 6 routine lines, so
 // 30 days of them is enough to answer "what happened to this run"; the
 // attention lines are rare and each explains a problem, so they stay a year.
@@ -238,20 +238,23 @@ export async function emitCoreEvent(env: KernelEnv, type: string, payload: Recor
   }
 }
 
-export type StoredEvent = { event: PluginEvent; rootId: string; depth: number; chain: string[] };
+// `causedBy`: the plugin whose call caused the event; for form.sent, the
+// plugin whose page the form is on, the only plugin it goes to.
+export type StoredEvent = { event: PluginEvent; rootId: string; depth: number; chain: string[]; causedBy: string | null };
 
 export async function loadEvent(env: KernelEnv, eventId: string): Promise<StoredEvent | null> {
   const db = await database(env);
   const r = await db
     .prepare("SELECT * FROM events WHERE id = ? AND status = 'delivering'")
     .bind(eventId)
-    .first<{ id: string; type: string; source: string; payload: string; occurred_at: string; root_id: string; depth: number; chain: string }>();
+    .first<{ id: string; type: string; source: string; payload: string; occurred_at: string; root_id: string; depth: number; chain: string; caused_by: string | null }>();
   if (!r) return null;
   return {
     event: { eventId: r.id, type: r.type, source: r.source, occurredAt: r.occurred_at, payload: { kind: "untrusted_data", value: JSON.parse(r.payload), source: "event" } },
     rootId: r.root_id,
     depth: r.depth,
     chain: JSON.parse(r.chain) as string[],
+    causedBy: r.caused_by,
   };
 }
 

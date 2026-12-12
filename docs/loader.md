@@ -6,10 +6,10 @@ The kernel side of contract v0 (`docs/contract.md`): it takes a bundle, validate
 |------|------------|
 | `worker/kernel/supervisor.ts` | `PluginSupervisor`: one SQLite Durable Object per plugin, addressed by plugin name. Install, upgrade, migrations, action dispatch, stub minting, connected credentials. |
 | `worker/kernel/wrapper.ts` | The kernel-written module that wraps the plugin's plain-object default export in a Durable Object class (`PluginFacet`). |
-| `worker/kernel/stubs.ts` | The core stubs (`CrmStub`, `EventsStub`, `WorkflowsStub`, `ApprovalsStub`, `NotifyStub`, `HttpStub`). |
+| `worker/kernel/stubs.ts` | The core stubs (`CrmStub`, `EventsStub`, `WorkflowsStub`, `ApprovalsStub`, `GateStub`, `HttpStub`, `StoreStub`). |
 | `worker/kernel/gateway.ts` | The HTTP gateway behind the `HTTP` stub. |
 | `worker/kernel/approvals.ts` | `ApprovalQueue` (the minimal queue) and `decideApproval` (decide once, then perform). |
-| `worker/kernel/fake-core.ts` | **Fake, tests only.** Records CRM, events, workflow and notify calls. |
+| `worker/kernel/fake-core.ts` | **Fake, tests only.** Records CRM, events and workflow calls. |
 | `worker/kernel/install.ts` | `requestInstall` and `requestUpgrade`: validate, then create the ticket. |
 | `worker/kernel/test-routes.ts` | Test-only HTTP routes under `/test`, thin callers of the functions above. |
 | `worker/kernel/compile.ts` | `createWorker` from `@cloudflare/worker-bundler`, shared with the spike routes. |
@@ -26,7 +26,7 @@ The kernel side of contract v0 (`docs/contract.md`): it takes a bundle, validate
 5. **Check the handlers.** The wrapper also exports a `Describe` entrypoint. The supervisor calls it and refuses the install unless `worker.ts` default-exports an object whose `actions`, `events` and `crons` keys match the manifest exactly (contract section 12 left this to the loader).
 6. **Migrate.** The facet `app` is aborted and restarted on the new class. All pending migrations (files not yet recorded in the supervisor's `_os_migrations`) run in the facet in one `transactionSync`. Only after that succeeds does the supervisor record the install row and each migration's name and SHA-256 (CRLF normalized) in its own database. On failure the facet is aborted again, the data is as it was, and nothing is recorded.
 
-**The wrapper works.** A plain-object default export can be imported by a kernel-written module in the same Worker Loader `modules` map and wrapped in a `DurableObject` subclass that runs as a facet. The salon-walkin plugin (`plugins/salon-walkin`) installs and runs this way (`checkIn`, `listVisits`, `sendAftercare`).
+**The wrapper works.** A plain-object default export can be imported by a kernel-written module in the same Worker Loader `modules` map and wrapped in a `DurableObject` subclass that runs as a facet. The example plugin (`contract/v0/example`) and the larger sample in `scripts/fixtures/event-checkin` install and run this way.
 
 The wrapper runs inside the plugin's isolate, so it is not a guard. Every check that matters is in the kernel: the stubs minted for each call, the method and running-call check in each stub, input validation and action dispatch in the supervisor, and the gateway.
 
@@ -49,7 +49,7 @@ Code: `worker/kernel/uninstall.ts`, `PluginSupervisor.uninstall`, `ApprovalQueue
    6. Its connected keys are deleted from the vault. They are not kept with the data: a reinstall asks the Owner for them again, so a key never outlives the plugin it was given to.
    7. The kept-data list (D1 `kept_plugin_data`, a read copy of the supervisor) is updated, and a `plugin.uninstalled` line goes to the plugin log, which stays (it is pruned by age as before).
 4. **The database.** With `deleteData`, the supervisor deletes the facet (the plugin's SQLite) and all its own tables at once. Otherwise it keeps the facet, `_os_migrations` and `_os_versions`, records `_os_uninstalled` (version, hash, uninstall time, `delete_after`) and sets an alarm for `delete_after`: **30 days** (`KEEP_DATA_DAYS` in `registry.ts`, a working assumption, the same as an unanswered sign-off). The alarm checks again that nothing is installed and the time has passed before it deletes. An Owner can delete kept data sooner on the Plugins screen (`POST /api/kept-data/:name/delete`, Owner only, a confirm step, no sign-off: it publishes, sends, spends and installs nothing). `GET /api/kept-data` lists it.
-5. **Reinstall.** `requestInstall` of a name whose database is kept refuses unless the request says `keptData: "restore"` or `"clean"` (`request_install` over MCP has the same field). Restore is refused when any migration applied to the kept database is missing from the bundle or differs (SHA-256, CRLF normalized), checked at the request and again at approval. The install card shows the choice and the kept version and date, read live, so a restore whose data was deleted meanwhile cannot be approved; it also names the uninstalled plugin (its display name and author, from its kept bundle) and says whether the new `worker.ts` is the same code (`sameCode`), and warns when different code would take the data over. On approval, restore keeps the facet, deletes `_os_versions` (manager decision: the reinstall starts a new version history, so rollback can never reach the uninstalled plugin's code) and runs only the bundle's new migrations; clean first loads and shape-checks the new code, then deletes the facet, `_os_migrations` and `_os_versions` and runs every migration on an empty database. Either way `_os_uninstalled`, its alarm and the list entry go. The plugin's contact field values in D1 (contract 0.4, docs/kernel.md section 22) follow the database: kept, unread, while it is kept; deleted with it (`deleteData`, the Owner's delete, the alarm, a clean reinstall); back with a restore. Because step 3 is best effort, any ticket the earlier install left pending (other than install requests) is withdrawn again when the install is requested and again when it is approved, so an old send never runs under the new install.
+5. **Reinstall.** `requestInstall` of a name whose database is kept refuses unless the request says `keptData: "restore"` or `"clean"` (`request_install` over MCP has the same field). Restore is refused when any migration applied to the kept database is missing from the bundle or differs (SHA-256, CRLF normalized), checked at the request and again at approval. The install card shows the choice and the kept version and date, read live, so a restore whose data was deleted meanwhile cannot be approved; it also names the uninstalled plugin (its display name and author, from its kept bundle) and says whether the new `worker.ts` is the same code (`sameCode`), and warns when different code would take the data over. On approval, restore keeps the facet, deletes `_os_versions` (the reinstall starts a new version history, so rollback can never reach the uninstalled plugin's code) and runs only the bundle's new migrations; clean first loads and shape-checks the new code, then deletes the facet, `_os_migrations` and `_os_versions` and runs every migration on an empty database. Either way `_os_uninstalled`, its alarm and the list entry go. The plugin's contact field values in D1 (contract 0.4, docs/kernel.md section 22) follow the database: kept, unread, while it is kept; deleted with it (`deleteData`, the Owner's delete, the alarm, a clean reinstall); back with a restore. Because step 3 is best effort, any ticket the earlier install left pending (other than install requests) is withdrawn again when the install is requested and again when it is approved, so an old send never runs under the new install.
 
 The withdrawn state is kernel-internal: contract `ApprovalState` is unchanged, and `toStatus` shows a plugin a withdrawn ticket as `expired` (nobody decided it and nothing was performed), for example after a restore.
 
@@ -74,14 +74,14 @@ The loader id is a hash of the whole bundle, so a manifest-only change (for exam
 | Credentials go only to their own hosts and are added by the kernel | `gateway.ts` | "a credential is only sent to its own hosts", "the plugin cannot set its own Authorization header" |
 | Redirects are not followed | `redirect: "manual"` | "redirects are not followed to another host" |
 | https on the default port, no user info | `gateway.ts` | "only https on the default port" |
-| Every `requiresApproval` scope returns a ticket and performs nothing until approved | `stubs.ts` (`NOTIFY.contact`, `HTTP.send`), `approvals.ts` | the per-scope test, driven by `scopes.json` |
+| Every `requiresApproval` scope returns a ticket and performs nothing until approved | `stubs.ts` (`GATE.send`, `GATE.rule`, `GATE.publish`, `HTTP.send`, `APPROVALS.request`), `approvals.ts` | the per-scope test, driven by `scopes.json` |
 | A decision happens once; rejected performs nothing | `ApprovalQueue.decide`, `decideApproval` | "a decided ticket cannot be decided again" and the per-scope test |
 | Install and upgrade wait for approval | `install.ts` `requestInstall`, `requestUpgrade` | "install creates a pending ticket and does nothing until approved", "rejecting the install leaves nothing installed" |
 | An upgrade that needs consent is refused without it | `PluginSupervisor.install` | "an upgrade that needs consent is refused without it" |
 | An `http.write` ticket stores exactly the request that is sent | `HttpStub.send`, `gatewayFetch(..., expected)` | "the http.write ticket stores exactly the request that is sent", "http.send with a non-string header value is refused" |
 | A queued gated request does nothing once the plugin no longer holds its scope | `approvals.ts` `stillGranted` | "a queued send does nothing once an upgrade removed its scope" |
 | An upgrade approved against an older installed version is refused | `PluginSupervisor.install` (`fromHash`) | "an upgrade requested against an older version is refused once another upgrade was installed" |
-| FakeCore works only in the test harness | `fake-core.ts` `fakeCore()` | "without FAKE_CORE_ON, the stubs use the real modules, and an approved contact message is not sent (no channel configured)" (changed in issue #4, docs/kernel.md) |
+| FakeCore works only in the test harness | `fake-core.ts` `fakeCore()` | "without FAKE_CORE_ON, the stubs use the real modules, and an approved email is not sent (no channel configured)" |
 | `EVENTS.emit` only for types in `events.emits` | `EventsStub.emit` | "EVENTS.emit refuses an event type the manifest does not list" |
 | `APPROVALS.get` and `list` see only tickets the plugin's own calls created | `ApprovalsStub` | "approvals.request queues an item ..." |
 
@@ -91,7 +91,7 @@ Every guard in this table was broken on purpose once, and the named test failed.
 
 Every plugin Dynamic Worker is created with `limits: { cpuMs: 5000, subRequests: 500 }` (`PLUGIN_LIMITS` in `worker/kernel/plugin-limits.ts`), also passed to `getDurableObjectClass`. Per the Dynamic Workers "Custom resource limits" docs, the limits apply per invocation, `cpuMs` is CPU milliseconds (not wall time), `subRequests` counts outbound calls, and a Worker that reaches either throws an exception at once; where limits are given twice the lower applies. Plugins have no network, so every subrequest is a kernel stub call.
 
-These are working assumptions, not owner decisions: a handler is small glue, so 5 s of CPU is generous next to the 5 minute wall limit on stub use (`CALL_LIMIT_MS`, which mostly waits), and 500 stub calls covers a large import loop. Per-plugin overrides would come with a later minor version of the contract.
+These are working assumptions: a handler is small glue, so 5 s of CPU is generous next to the 5 minute wall limit on stub use (`CALL_LIMIT_MS`, which mostly waits), and 500 stub calls covers a large import loop. Per-plugin overrides would come with a later minor version of the contract.
 
 Local workerd does not enforce them: with `cpuMs: 200` a 600 ms busy loop completed, and with `subRequests: 20` a plugin made 120 stub calls. `scripts/plugin-limits.test.ts` therefore probes and skips those two checks with that reason; if a future workerd enforces, they start asserting that the call fails. Enforcement on Cloudflare is a post-deploy check (`docs/deploy.md` section 6).
 
@@ -122,7 +122,7 @@ decideApproval(env, id, "approved" | "rejected", { userId }, comment?): Promise<
 
 type Approval = {
   approvalId: string; plugin: string;
-  scope: string;           // "notify.contact", "http.write", "approvals.request", "kernel.install", "kernel.upgrade"
+  scope: string;           // "gate.send", "gate.publish", "http.write", "approvals.request", "kernel.install", "kernel.upgrade"
   title: string;
   request: unknown;        // the exact request: what is performed, and what the approver sees
   state: ApprovalState;    // contract types.ts; only "pending", "approved", "rejected" are used so far
@@ -140,14 +140,14 @@ Issue #4 extended this queue: Workflow waits, expiry, `changes_requested`, appro
 
 - Routes under `/test` (`test-routes.ts`) have no authentication. `index.ts` serves them only when `SPIKE_ROUTES` is `"1"`, the same gate as `/spike`. A test starts a second kernel without it and checks every `/test` route is `404`. `workers_dev` and `preview_urls` stay `false`.
 - `POST /test/plugins/<name>/swap` calls the supervisor directly, skipping the queue, to test the supervisor's own consent guard.
-- `FakeCore` is a call log for tests. Since issue #4 every stub is backed by a real kernel module (docs/kernel.md); with FakeCore on, the stubs also log their calls there, and it is the sink of the test outbound channel (binding `OUTBOUND`), so an approved `notify.contact` is recorded there and nothing is sent. It works only when both `SPIKE_ROUTES` and `FAKE_CORE_ON` are `"1"` (set by the harness, never in `wrangler.jsonc`).
+- `FakeCore` is a call log for tests. Since issue #4 every stub is backed by a real kernel module (docs/kernel.md); with FakeCore on, the stubs also log their calls there, and it is the sink of the test outbound channel (binding `OUTBOUND`), so an approved email is recorded there and nothing is sent. It works only when both `SPIKE_ROUTES` and `FAKE_CORE_ON` are `"1"` (set by the harness, never in `wrangler.jsonc`).
 - `TEST_HTTP_ORIGINS` (above).
 
-## Owner decisions (2026-12-02, PR #13)
+## Rules
 
 - Every code change waits for sign-off: install is `kernel.install`, and every upgrade is `kernel.upgrade`, even one that needs no new consent. Consent is an extra requirement checked by the supervisor.
-- Credentials are sent as `Authorization: Bearer <secret>` in v0.1. Contract 0.3 lets a credential name its header and scheme (issue #14); the default is unchanged.
-- All pending migrations of one install or upgrade run in one transaction (all or nothing). `docs/contract.md` section 2 now says so. The record is still per migration.
+- Credentials are sent as `Authorization: Bearer <secret>` by default. A credential may name another header and scheme.
+- All pending migrations of one install or upgrade run in one transaction (all or nothing). `docs/contract.md` section 2 says so. The record is still per migration.
 - The kernel's install and upgrade tickets stay hidden from `APPROVALS.get` and `list`.
 
 ## Working assumptions

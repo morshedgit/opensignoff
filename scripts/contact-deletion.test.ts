@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, setBusiness, bundle, PROBE_ACTIONS, probeWorker, type Session } from "./kit.ts";
+import { api, setBusiness, bundle, probeWorker, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -17,7 +17,7 @@ before(async () => {
   k = await startKernel();
   A = api(k);
   owner = await A.setup();
-  await setBusiness(A, owner); // a marketing text message needs it (issue #199)
+  await setBusiness(A, owner); // every email needs it
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
 });
 
@@ -36,14 +36,18 @@ async function until<T>(what: string, fn: () => Promise<T | null | undefined | f
   }
 }
 
-const SCOPES = ["crm.contacts.write", "crm.timeline.write", "crm.deals.write", "crm.consent.write", "notify.contact", "notify.team", "events.subscribe"];
+const SCOPES = ["crm.contacts.write", "crm.timeline.write", "gate.send", "events.subscribe"];
+
+// A marketing email to these contacts, waiting for sign-off.
+const email = (to: string[], text = "Ten percent off.") => ({ to, purpose: "marketing", subject: "Offer", html: `<p>${text}</p>`, text });
+const consent = async (id: string) => assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
 
 // The probe plugin plus a crm.contact.deleted handler: `ok` writes a note,
 // `throw` fails every time.
 function subscriber(name: string, handler: "ok" | "throw"): Bundle {
   const body = handler === "ok" ? `ctx.sql.exec("INSERT INTO notes (body) VALUES ('forgot ' || ?)", String(event.payload.value.deletionId));` : `throw new Error("cannot forget");`;
   const worker = probeWorker("v1").replace("  actions: {", `  events: {\n    "crm.contact.deleted"(event: any, ctx: any) { ${body} },\n  },\n  actions: {`);
-  return bundle({ name, contractVersion: "0.3", scopes: SCOPES, events: { subscribes: ["crm.contact.deleted"] }, worker });
+  return bundle({ name, scopes: SCOPES, events: { subscribes: ["crm.contact.deleted"] }, worker });
 }
 
 async function install(b: Bundle) {
@@ -81,18 +85,16 @@ describe("contact deletion on request", () => {
     await install(subscriber(keeper, "ok"));
     await install(subscriber(failer, "throw"));
     await install(bundle({ name: deaf, scopes: ["crm.contacts.read"] }));
-    const c = await stubOk(keeper, "CRM", "upsertContact", { email: EMAIL, phone: PHONE, name: NAME, notes: NOTES, tags: ["walk-in"] });
+    const c = await stubOk(keeper, "CRM", "upsertContact", { email: EMAIL, phone: PHONE, name: NAME, notes: NOTES, tags: ["visitor"] });
     contactId = c.contact.id;
-    await stubOk(keeper, "CRM", "appendHistory", contactId, { kind: "salon.visit", summary: `Visit by ${NAME}`, data: { email: EMAIL } });
-    await stubOk(keeper, "CRM", "upsertDeal", { contactId, title: `Gel set for ${NAME}`, stage: "won", amount: 4500, currency: "CAD" });
-    await stubOk(keeper, "CRM", "recordImpliedConsent", { contactId, channel: "sms", reason: "purchase" });
+    await stubOk(keeper, "CRM", "appendHistory", contactId, { kind: "studio.visit", summary: `Visit by ${NAME}`, data: { email: EMAIL } });
+    await consent(contactId);
     // Another contact whose history mentions this one's phone and email.
     const other = await stubOk(keeper, "CRM", "upsertContact", { email: "someone.else@example.com", name: "Someone Else" });
     otherId = other.contact.id;
     await stubOk(keeper, "CRM", "appendHistory", otherId, { kind: "note.referral", summary: `Referred by ${PHONE}`, data: { referrer: EMAIL, id: contactId } });
-    // A team notification that names the address, and a waiting text message.
-    await stubOk(keeper, "NOTIFY", "team", { title: "New walk-in", body: `Call back ${PHONE} or ${EMAIL}` });
-    const t = await stubOk(keeper, "NOTIFY", "contact", { contactId, channel: "sms", body: `Hi ${NAME}, your refill is due.` });
+    // A waiting email to the contact.
+    const t = await stubOk(keeper, "GATE", "send", email([contactId]));
     ticketId = t.approvalId;
     // A suppression entry for the address (issue #162): it stays, without the plain address.
     assert.equal((await k.post("/test/suppressions/add", { channel: "email", address: EMAIL, reason: "hard_bounce" })).body.added, true);
@@ -112,7 +114,7 @@ describe("contact deletion on request", () => {
     const d = r.body.deletion;
     deletionId = d.id;
     assert.equal(d.deletedBy, owner.user.id);
-    assert.deepEqual(d.counts, { timelineEntries: 3, deals: 1, consentRecords: 1, approvalsWithdrawn: 1, sendsEnded: 0, approvalsCleaned: 1 });
+    assert.deepEqual(d.counts, { timelineEntries: 3, consentRecords: 1, approvalsWithdrawn: 1, sendsEnded: 1, approvalsCleaned: 1 });
     const status = Object.fromEntries(d.plugins.map((p: { plugin: string; status: string }) => [p.plugin, p.status]));
     assert.equal(status[keeper], "waiting");
     assert.equal(status[failer], "waiting");
@@ -135,7 +137,7 @@ describe("contact deletion on request", () => {
 
   test("no kernel table holds the contact's data", async () => {
     const scan = (await k.post("/test/scan", { needles: [EMAIL, PHONE, NAME, NOTES] })).body;
-    for (const t of ["contacts", "timeline", "deals", "events", "plugin_log", "notifications", "do_not_contact"]) assert.ok(scan.tables.includes(t), `the scan covers ${t}`);
+    for (const t of ["contacts", "timeline", "events", "plugin_log", "notifications", "do_not_contact", "send_recipients"]) assert.ok(scan.tables.includes(t), `the scan covers ${t}`);
     assert.deepEqual(scan.hits, [], JSON.stringify(scan.hits));
     // The contact's random id stays only in the crm.contact.deleted event,
     // which plugins need to find their own rows.
@@ -175,26 +177,24 @@ describe("contact deletion on request", () => {
     assert.ok(ok.some((l: { kind: string }) => l.kind === "contact.deletion.confirmed"));
   });
 
-  test("the same address added again cannot be sent marketing", async () => {
+  test("the same address added again cannot be given consent or sent marketing", async () => {
     const again = await stubOk(keeper, "CRM", "upsertContact", { email: EMAIL.toUpperCase(), phone: "+1 555 010 7788", name: "Back Again" });
     const id = again.contact.id;
     assert.notEqual(id, contactId);
-    await stubOk(keeper, "CRM", "recordImpliedConsent", { contactId: id, channel: "sms", reason: "purchase" });
-    await stubOk(keeper, "CRM", "recordImpliedConsent", { contactId: id, channel: "email", reason: "purchase" });
-    const consent = (await A.get(`/contacts/${id}/consent`, owner)).body.consent.marketing;
-    assert.equal(consent.sms.status, "do_not_contact");
-    assert.equal(consent.email.status, "do_not_contact");
-    const sms = await stub(keeper, "NOTIFY", "contact", { contactId: id, channel: "sms", body: "Refill time!" });
-    assert.equal(sms.ok, false);
-    assert.match(sms.error!, /do-not-contact list/);
-    const email = await stub(keeper, "NOTIFY", "contact", { contactId: id, channel: "email", subject: "Offer", body: "Ten percent off." });
-    // The hard bounce recorded before the deletion stops this one first.
-    assert.equal(email.ok, false);
-    assert.match(email.error!, /bounced permanently/);
+    const c = (await A.get(`/contacts/${id}/consent`, owner)).body.consent.marketing;
+    assert.equal(c.email.status, "do_not_contact");
     // Not even an Owner can record consent that could never count.
     const rec = await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, owner);
     assert.equal(rec.status, 403);
     assert.equal(rec.body.error.code, "consent.refused");
+    // An approved marketing email skips the address.
+    const t = await stubOk(keeper, "GATE", "send", email([id]));
+    await k.post(`/test/approvals/${t.approvalId}/approve`, { userId: owner.user.id });
+    const s = await until("the send", async () => {
+      const r = await stubOk(keeper, "GATE", "sendStatus", t.approvalId);
+      return r.state === "done" ? r : null;
+    });
+    assert.deepEqual([s.sent, s.skipped], [0, 1]);
     // The list holds fingerprints, never the address.
     const scan = (await k.post("/test/scan", { needles: [EMAIL, "15550107788"] })).body.hits;
     assert.ok(scan.every((h: { table: string }) => h.table !== "do_not_contact"), JSON.stringify(scan));
@@ -202,9 +202,9 @@ describe("contact deletion on request", () => {
 
   test("a deletion does not touch other contacts' consent", async () => {
     const c = await stubOk(keeper, "CRM", "upsertContact", { email: "unrelated@example.com" });
-    await stubOk(keeper, "CRM", "recordImpliedConsent", { contactId: c.contact.id, channel: "email", reason: "enquiry" });
-    const consent = (await A.get(`/contacts/${c.contact.id}/consent`, owner)).body.consent.marketing;
-    assert.equal(consent.email.valid, true);
+    await consent(c.contact.id);
+    const now = (await A.get(`/contacts/${c.contact.id}/consent`, owner)).body.consent.marketing;
+    assert.equal(now.email.valid, true);
   });
 });
 
@@ -243,36 +243,29 @@ describe("an uninstalled plugin whose data is kept (issue #166)", () => {
   });
 });
 
-describe("an approved message waiting for the daily sending limit (issue #164)", () => {
+describe("an approved email waiting for the daily sending limit (issue #164)", () => {
   const waiter = `waiter-${process.pid % 1000}`;
-  const raw = async (id: string) => (await k.get(`/test/approvals/${id}`)).body;
   const setLimits = async (body: Record<string, unknown>) => assert.equal((await A.post("/settings/sending", body, owner)).status, 200);
 
-  test("ends with the kernel's reason, is never sent, and no failure notice goes out", async () => {
-    await install(bundle({ name: waiter, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write"] }));
-    const c = await stubOk(waiter, "CRM", "upsertContact", { phone: "+15550164777", name: "Waiting Client" });
+  test("leaves the send with the contact and is never sent", async () => {
+    await install(bundle({ name: waiter, scopes: ["gate.send", "crm.contacts.write"] }));
+    const c = await stubOk(waiter, "CRM", "upsertContact", { email: "waiting.client@example.com", name: "Waiting Client" });
     const id = c.contact.id as string;
-    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
+    await consent(id);
     const already = (await A.get("/settings/sending", owner)).body.sentToday as number;
     await setLimits({ dailyMessages: Math.max(1, already) });
     if (already === 0) {
-      // Use up the one place so the next approved message waits.
-      const first = await stubOk(waiter, "NOTIFY", "contact", { contactId: id, channel: "sms", body: "Takes the place." });
+      // Use up the one place so the next approved email waits.
+      const first = await stubOk(waiter, "GATE", "send", email([id], "Takes the place."));
       await k.post(`/test/approvals/${first.approvalId}/approve`, { userId: owner.user.id });
     }
-    const t = (await stubOk(waiter, "NOTIFY", "contact", { contactId: id, channel: "sms", body: "Waits for tomorrow." })).approvalId as string;
+    const t = (await stubOk(waiter, "GATE", "send", email([id], "Waits for tomorrow."))).approvalId as string;
     await k.post(`/test/approvals/${t}/approve`, { userId: owner.user.id });
-    assert.ok((await raw(t)).deferredUntil, "the message waits");
+    assert.equal((await stubOk(waiter, "GATE", "sendStatus", t)).state, "sending", "the email waits");
 
     const r = await A.post(`/contacts/${id}/delete`, {}, owner);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.deletion.counts.sendsEnded, 1);
-    const ended = await raw(t);
-    assert.equal(ended.state, "approved");
-    assert.equal(ended.deferredUntil, undefined);
-    const reason = "The contact was deleted on request before this message went out. Nothing was sent.";
-    assert.deepEqual(ended.result.value, { ok: false, error: reason, reason });
-    assert.ok(!JSON.stringify(ended).includes("Waits for tomorrow") && !JSON.stringify(ended).includes(id));
 
     // A new day's room and a cron run send nothing.
     await setLimits({ dailyMessages: 1000 });
@@ -280,10 +273,5 @@ describe("an approved message waiting for the daily sending limit (issue #164)",
     await sleep(1000);
     const sent = ((await k.get(`/test/fake-core/log?plugin=${waiter}`)).body.entries as any[]).filter((e) => e.binding === "OUTBOUND" && e.args?.[0]?.approvalId === t);
     assert.deepEqual(sent, []);
-    // No approval.failed line and no failure notice for it.
-    const log = (await A.get(`/plugins/${waiter}/log`, owner)).body.log as { kind: string; data?: { approvalId?: string } }[];
-    assert.ok(!log.some((l) => l.kind === "approval.failed" && l.data?.approvalId === t), JSON.stringify(log));
-    const notes = (await A.get("/notifications", owner)).body.notifications as { title: string }[];
-    assert.ok(!notes.some((n) => n.title === `An approved action of plugin ${waiter} did not go through`), JSON.stringify(notes));
   });
 });

@@ -5,7 +5,6 @@
 // { service: <that name>, entrypoint: "PublicSite" }, the way a real site
 // does. Every public request in this file goes through that binding.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -15,7 +14,7 @@ import { after, before, describe, test } from "node:test";
 import { unstable_startWorker } from "wrangler";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { ERROR_TEXT, NOT_FOUND_TEXT, publicTarget, servePublic } from "../worker/kernel/public-site.ts";
+import { ERROR_TEXT, NOT_FOUND_TEXT, pageHeaders, publicTarget, servePublic } from "../worker/kernel/public-site.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
 
@@ -106,7 +105,7 @@ const uniqueName = () => `pub-${process.pid % 1000}-${++counter}`;
 const freshPath = () => `/pub${process.pid % 1000}-${++counter}`;
 
 function pagesBundle(name: string): Bundle {
-  return bundle({ name, version: "1.0.0", contractVersion: "0.2", scopes: ["pages.publish"] });
+  return bundle({ name, version: "1.0.0", scopes: ["gate.publish"] });
 }
 
 async function install(b: Bundle) {
@@ -116,14 +115,10 @@ async function install(b: Bundle) {
   assert.equal(okr.body.approval.result?.value?.ok, true, JSON.stringify(okr.body));
 }
 
-async function pages(name: string, method: string, args: unknown[]): Promise<{ ok: boolean; value?: any; error?: string }> {
-  const res = await k.post(`/test/plugins/${name}/actions/call`, { input: { o: { binding: "PAGES", method, args } } });
-  assert.equal(res.status, 200, JSON.stringify(res.body));
-  return res.body.result;
-}
-
 async function publishTicket(name: string, page: Record<string, unknown>): Promise<string> {
-  const r = await pages(name, "requestPublish", [page]);
+  const res = await k.post(`/test/plugins/${name}/actions/call`, { input: { o: { binding: "GATE", method: "publish", args: [page] } } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const r = res.body.result;
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.value.status, "pending_approval", JSON.stringify(r.value));
   return r.value.approvalId;
@@ -167,9 +162,8 @@ async function publishFixture() {
   await publishLive(plugin, {
     path: pagePath,
     title: "Holidays",
-    description: "Offers",
-    html: `<h1>Holidays</h1><p>Book &amp; save</p><img src="asset:${pageImage}" alt="pic"><p><a href="https://evil.test/x">x</a></p>`,
-    css: `h1 { color: red } p { background: url(asset:${cssImage}) }`,
+    html: `<h1>Holidays</h1><p>Book &amp; save</p><img src="/_os/a/${pageImage}" alt="pic"><p><a href="https://evil.test/x">x</a></p>`,
+    css: `h1 { color: red } p { background: url(/_os/a/${cssImage}) }`,
   });
 }
 
@@ -178,10 +172,10 @@ async function publishFixture() {
 // ---------------------------------------------------------------------------
 
 describe("the route table", () => {
-  test("Hono registered exactly the declared routes, the form endpoint (#78) and the confirmation link (#157) among them", async () => {
+  test("Hono registered exactly the declared routes, the form posts among them", async () => {
     const r = (await k.get("/test/public-routes")).body as { routes: { method: string; path: string }[]; registered: { method: string; path: string }[] };
     const declared = r.routes.map((x) => `${x.method} ${x.path}`).sort();
-    assert.deepEqual(declared, ["GET /*", "GET /_os/a/:assetId", "GET /_os/c/:token", "GET /_os/u/:token", "POST /_os/c/:token", "POST /_os/f/:plugin/:formId", "POST /_os/p/:provider", "POST /_os/u/:token"]);
+    assert.deepEqual(declared, ["GET /*", "GET /_os/a/:assetId", "GET /_os/u/:token", "POST /_os/f/*", "POST /_os/p/:provider", "POST /_os/u/:token"]);
     assert.deepEqual(r.registered.map((x) => `${x.method} ${x.path}`).sort(), declared);
   });
 
@@ -266,8 +260,8 @@ describe("the binding reaches only the public router", () => {
     assertRouter404(mcp, "POST /mcp with a token");
   });
 
-  test("every method on every public path: only GET and HEAD of a live page or image answer; the form path is 404 until #78", async () => {
-    const targets = [pagePath, `/_os/a/${pageImage}`, "/_os/f/signup", "/_os/f/", "/nothing-here"];
+  test("every method on a page or image path: only GET and HEAD of a live page or image answer", async () => {
+    const targets = [pagePath, `/_os/a/${pageImage}`, "/nothing-here"];
     for (const path of targets) {
       for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
         const body = method === "OPTIONS" ? undefined : "a=b";
@@ -291,32 +285,13 @@ describe("the binding reaches only the public router", () => {
 // ---------------------------------------------------------------------------
 
 describe("a published page", () => {
-  test("serves the stored bytes with exactly the header set of section 8 (no COOP, nothing added or missing)", async () => {
+  test("serves the stored bytes with exactly the page header set", async () => {
     const page = await live(pagePath);
     const r = await pub(pagePath);
     assert.equal(r.status, 200);
     assert.equal(r.text, page.document, "the approved bytes, unchanged");
-    assert.deepEqual(r.headers, {
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": `default-src 'none'; img-src ${ORIGIN}/_os/a/; style-src ${page.styleHash}; form-action ${ORIGIN}/_os/f/; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`,
-      "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
-      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
-      "cache-control": "no-store",
-    });
-    assert.equal(r.headers["cross-origin-opener-policy"], undefined);
+    assert.deepEqual(r.headers, pageHeaders());
     assert.deepEqual(r.setCookies, []);
-    assert.match(page.styleHash, /^'sha256-[A-Za-z0-9+/]+=*'$/);
-    // The hash in the CSP is the hash of the one <style> actually served.
-    const style = /<style>([\s\S]*?)<\/style>/.exec(r.text)![1];
-    assert.equal(page.styleHash, `'sha256-${createHash("sha256").update(style, "utf8").digest("base64")}'`);
-  });
-
-  test("the CSP origin is PUBLIC_ORIGIN, not the request's Host", async () => {
-    const r = await pub(pagePath, { headers: { host: "evil.test", "x-forwarded-host": "evil.test" } });
-    assert.equal(r.status, 200);
-    assert.ok(!r.headers["content-security-policy"].includes("evil.test"));
-    assert.ok(r.headers["content-security-policy"].includes(`img-src ${ORIGIN}/_os/a/;`));
   });
 
   test("HEAD answers like GET with no body; a query string (UTM) does not change the page", async () => {
@@ -342,17 +317,14 @@ describe("a published page", () => {
     }
   });
 
-  test("an unpublished page is 404 on the next request, and so are its images", async () => {
+  test("an unpublished page is 404 on the next request", async () => {
     const name = uniqueName();
     await install(pagesBundle(name));
     const path = freshPath();
-    const img = await upload();
-    await publishLive(name, { path, title: "Gone soon", html: `<p>Soon gone</p><img src="asset:${img}" alt="x">` });
+    await publishLive(name, { path, title: "Gone soon", html: "<p>Soon gone</p>" });
     assert.equal((await pub(path)).status, 200);
-    assert.equal((await pub(`/_os/a/${img}`)).status, 200);
     await unpublish(path);
     assertRouter404(await pub(path), "the page right after unpublish");
-    assertRouter404(await pub(`/_os/a/${img}`), "its image right after unpublish");
   });
 
   test("a pending page is not served; a replaced version serves the new bytes", async () => {
@@ -448,7 +420,7 @@ describe("path spellings through the binding", () => {
 describe("images", () => {
   const imageHeaders = { "content-type": "image/png", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "cache-control": "public, max-age=300" };
 
-  test("an image in a live page's HTML, and one only in its CSS, serve their bytes with the section 5 headers", async () => {
+  test("an image in an approved page's HTML, and one only in its CSS, serve their bytes with the image headers", async () => {
     for (const [id, bytes] of [[pageImage, PNG], [cssImage, PNG2]] as const) {
       const r = await pub(`/_os/a/${id}`);
       assert.equal(r.status, 200, id);
@@ -461,13 +433,13 @@ describe("images", () => {
     }
   });
 
-  test("negative: an image no live page uses is 404: unused, only in a pending ticket, an SVG, an unknown id, another spelling", async () => {
+  test("negative: an image no approved page links is 404: unused, only in a pending ticket, an SVG, an unknown id, another spelling", async () => {
     const unused = await upload();
     assertRouter404(await pub(`/_os/a/${unused}`), "an uploaded image no page uses");
     const name = uniqueName();
     await install(pagesBundle(name));
     const pending = await upload();
-    await publishTicket(name, { path: freshPath(), title: "Pending", html: `<img src="asset:${pending}" alt="x">` });
+    await publishTicket(name, { path: freshPath(), title: "Pending", html: `<img src="/_os/a/${pending}" alt="x">` });
     assertRouter404(await pub(`/_os/a/${pending}`), "an image only in a pending ticket");
     const svg = await upload("image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"));
     assertRouter404(await pub(`/_os/a/${svg}`), "an SVG asset");
@@ -480,82 +452,6 @@ describe("images", () => {
     assertRouter404(await pub(`/api/assets/${unused}`), "the kernel's own asset route");
   });
 
-  test("an image shared by two pages stays public until neither page is live; a replaced version's image goes", async () => {
-    const name = uniqueName();
-    await install(pagesBundle(name));
-    const shared = await upload();
-    const p1 = freshPath();
-    const p2 = freshPath();
-    await publishLive(name, { path: p1, title: "One", html: `<img src="asset:${shared}" alt="x">` });
-    await publishLive(name, { path: p2, title: "Two", html: `<img src="asset:${shared}" alt="x">` });
-    await unpublish(p1);
-    assert.equal((await pub(`/_os/a/${shared}`)).status, 200, "still on the second page");
-    await unpublish(p2);
-    assertRouter404(await pub(`/_os/a/${shared}`), "on no live page");
-
-    const p3 = freshPath();
-    const old = await upload();
-    await publishLive(name, { path: p3, title: "Old", html: `<img src="asset:${old}" alt="x">` });
-    assert.equal((await pub(`/_os/a/${old}`)).status, 200);
-    await publishLive(name, { path: p3, title: "New", html: "<p>No image now</p>" });
-    assertRouter404(await pub(`/_os/a/${old}`), "an image only the replaced version used");
-  });
-
-  // Issue #97: the index the image lookup reads.
-  const liveAssets = async (path: string) => (await k.get(`/test/pages/live-assets?path=${encodeURIComponent(path)}`)).body.rows as { asset_id: string; path: string; sha256: string }[];
-  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-  const rowsOf = (path: string, ...pairs: [string, Buffer][]) => pairs.map(([id, b]) => ({ asset_id: id, path, sha256: sha(b) })).sort((x, y) => (x.asset_id < y.asset_id ? -1 : 1));
-
-  test("live_page_assets follows publish, replace and unpublish: one row per image of the version live at each path (#97)", async () => {
-    const name = uniqueName();
-    await install(pagesBundle(name));
-    const inHtml = await upload();
-    const inCss = await upload("image/png", PNG2);
-    const later = await upload();
-    const p1 = freshPath();
-    const p2 = freshPath();
-    assert.deepEqual(await liveAssets(p1), [], "nothing before the publish");
-
-    await publishLive(name, { path: p1, title: "One", html: `<img src="asset:${inHtml}" alt="x"><img src="asset:${inHtml}" alt="again">`, css: `p { background: url(asset:${inCss}) }` });
-    assert.deepEqual(await liveAssets(p1), rowsOf(p1, [inHtml, PNG], [inCss, PNG2]), "publish: the HTML and the CSS image, the repeated one once");
-
-    await publishLive(name, { path: p1, title: "One again", html: `<img src="asset:${later}" alt="x">` });
-    assert.deepEqual(await liveAssets(p1), rowsOf(p1, [later, PNG]), "replace: only the new version's image");
-    assertRouter404(await pub(`/_os/a/${inHtml}`), "an image only the replaced version used");
-
-    await publishLive(name, { path: p2, title: "Two", html: `<img src="asset:${later}" alt="x">` });
-    assert.deepEqual(await liveAssets(p2), rowsOf(p2, [later, PNG]), "a second page with the same image has its own row");
-
-    await unpublish(p1);
-    assert.deepEqual(await liveAssets(p1), [], "unpublish: the path's rows go");
-    assert.deepEqual(await liveAssets(p2), rowsOf(p2, [later, PNG]), "the other page's rows stay");
-    assert.equal((await pub(`/_os/a/${later}`)).status, 200);
-
-    await publishLive(name, { path: p2, title: "Two, no image", html: "<p>No image</p>" });
-    assert.deepEqual(await liveAssets(p2), [], "a replacement with no image leaves no rows");
-    assertRouter404(await pub(`/_os/a/${later}`), "on no live page");
-
-    // The whole table: every row is an image of the version live at its
-    // path, and every image of every live page has its row.
-    const all = (await k.get("/test/pages/live-assets")).body.rows as { asset_id: string; path: string; sha256: string }[];
-    for (const r of all) {
-      const page = await live(r.path);
-      assert.ok(page?.assets.some((a: { assetId: string; sha256: string }) => a.assetId === r.asset_id && a.sha256 === r.sha256), `row ${r.asset_id} at ${r.path} is on the live version`);
-    }
-    for (const path of new Set(all.map((r) => r.path))) {
-      for (const a of (await live(path)).assets) assert.ok(all.some((r) => r.path === path && r.asset_id === a.assetId), `image ${a.assetId} of ${path} has its row`);
-    }
-    assert.deepEqual(await liveAssets(pagePath), rowsOf(pagePath, [pageImage, PNG], [cssImage, PNG2]), "the fixture page's rows");
-  });
-
-  test("an image request is one indexed lookup: SQLite's plan on D1 searches all three tables by key, no SCAN (#97)", async () => {
-    const plan = (await k.get(`/test/pages/image-plan?assetId=${pageImage}`)).body.plan as { detail: string }[];
-    assert.equal(plan.length, 3, JSON.stringify(plan));
-    for (const step of plan) {
-      assert.doesNotMatch(step.detail, /\bSCAN\b/, JSON.stringify(plan));
-      assert.match(step.detail, /^SEARCH \w+ USING (COVERING )?(INDEX \w+|PRIMARY KEY) \((asset_id|path|id)=\?\)$/, JSON.stringify(plan));
-    }
-  });
 });
 
 // ---------------------------------------------------------------------------

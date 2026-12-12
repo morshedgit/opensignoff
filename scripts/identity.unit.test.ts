@@ -33,7 +33,7 @@ describe("schema upgrade to 0021", () => {
     const db = fakeD1();
     await migrate(db as any, KERNEL_MIGRATIONS.slice(0, KERNEL_MIGRATIONS.findIndex((m) => m.name.startsWith("0021"))));
     const add = db.raw.prepare("INSERT INTO contacts (id, email, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, 'x', 'a', 'a')");
-    add.run("c1", "one@example.com", JSON.stringify(["vip", "walk-in"]));
+    add.run("c1", "one@example.com", JSON.stringify(["vip", "visitor"]));
     add.run("c2", "two@example.com", "[]");
     add.run("c3", "three@example.com", JSON.stringify(["vip"]));
     await migrate(db as any);
@@ -41,7 +41,7 @@ describe("schema upgrade to 0021", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(rows)), [
       { contact_id: "c1", tag: "vip" },
       { contact_id: "c3", tag: "vip" },
-      { contact_id: "c1", tag: "walk-in" },
+      { contact_id: "c1", tag: "visitor" },
     ]);
   });
 });

@@ -1,4 +1,5 @@
-// The Plugins screen (the shell's home, #/): the installed plugins, and for
+// The Plugins screen (#/plugins): the installed plugins, each linking to its
+// pages, and for
 // an Owner the uninstall request and the kept data of uninstalled plugins
 // (issue #166, docs/loader.md "Uninstall path").
 //
@@ -7,7 +8,7 @@
 // keys it stops. The Owner chooses here whether the plugin's database is kept
 // for the kernel's retention time or deleted when the sign-off is approved.
 // Deleting kept data needs no sign-off (it publishes, sends, spends and
-// installs nothing), but asks for a confirm step first, like Unpublish.
+// installs nothing), but asks for a confirm step first.
 import type { KeptDataInfo, KernelClient, PluginSummary, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessage, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
@@ -78,8 +79,6 @@ export class PluginsHome {
                 h("a", { href: pageHref(p.name, "") }, p.displayName),
                 " ",
                 h("small", { class: "muted" }, `${p.name} ${p.version}`),
-                // Issue #167: an Owner or a Marketer turns automations on there.
-                me.role !== "staff" ? [" ", h("a", { href: `#/automations/${encodeURIComponent(p.name)}`, class: "muted" }, "Automations")] : null,
                 owner ? this.#uninstallControl(p) : null,
               ),
             ),

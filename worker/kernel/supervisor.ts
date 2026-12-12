@@ -14,9 +14,8 @@ import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
-import { deletePluginSegments } from "./segments.ts";
+import { deletePluginThings } from "./store.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
-import { eventEntry, type RunStep, type RunTrigger } from "./automation-rules.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
@@ -167,11 +166,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     } catch (err) {
       console.error(`could not delete the contact field values of ${name}: ${errorMessage(err)}`);
     }
-    // Segments it saved (issue #158) go with its data.
+    // The things of its kinds in the store go with its data.
     try {
-      await deletePluginSegments(this.env, name);
+      await deletePluginThings(this.env, name);
     } catch (err) {
-      console.error(`could not delete the segments of ${name}: ${errorMessage(err)}`);
+      console.error(`could not delete the things of ${name}: ${errorMessage(err)}`);
     }
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAlarm();
@@ -444,14 +443,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // does not restore kept data, starts with none. Values an earlier plugin
     // of this name left (a failed delete) go first; if they cannot, nothing
     // changes and the install fails, so the new plugin never reads them. A
-    // preview keeps its own values and never touches these. The segments it
-    // saved (issue #158) go the same way.
+    // preview keeps its own values and never touches these. Things of its
+    // kinds in the store go the same way.
     if (!current && opts.keptData !== "restore" && !this.#preview()) {
       try {
         await clearLeftoverFields(this.env, manifest.name);
-        await deletePluginSegments(this.env, manifest.name);
+        await deletePluginThings(this.env, manifest.name);
       } catch (err) {
-        return { ok: false, status: 409, error: `could not delete the contact field values or segments an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
+        return { ok: false, status: 409, error: `could not delete the contact field values or things an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
       }
     }
     if (kept && opts.keptData === "clean") {
@@ -535,10 +534,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // action then gets stubs that carry the causation chain (events.ts).
   // `startedBy` (workflow steps only, issue #165): the user whose action
   // started the run; it fills run_by on gated sends and nothing else.
-  // `run` (workflow steps only, issue #167): the run and step this call is,
-  // and what started the run; a message naming an automation is covered only
-  // in such a call. Ignored for any other origin.
-  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, run: RunStep | null = null): Promise<{ ok: true; result: unknown } | Refusal> {
+  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null): Promise<{ ok: true; result: unknown } | Refusal> {
     const row = this.#row();
     if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
     const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
@@ -557,8 +553,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // the action asks for records that person as requester (issue #27).
     // Kernel-known, never from the input. It does not decide who may approve.
     const actor = meta.actor?.userId ?? null;
-    const step = meta.origin === "workflow" && run && run.action === action ? run : null;
-    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy, { kind: "action", name: action }, step)));
+    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy)));
     return { ok: true, result };
   }
 
@@ -573,7 +568,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (stored.chain.includes(m.name)) return { delivered: false };
     // Scopes again at delivery (issue #177): an upgrade since the find step.
     if (!(await mayReceiveNow(this.env, m, event.type))) return { delivered: false };
-    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name), null, null, eventEntry(event))));
+    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name))));
     return { delivered: true };
   }
 
@@ -582,7 +577,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const m = this.manifest();
     if (!m) throw new Error("plugin is not installed");
     if (!(m.crons ?? []).some((c) => c.name === name)) throw new Error(`plugin ${m.name} has no cron ${name}`);
-    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, { kind: "cron", name })));
+    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
   }
 
   // Tells the plugin a ticket it caused was decided or expired. Returns
@@ -633,7 +628,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, entry: RunTrigger | null = null, run: RunStep | null = null): Record<string, unknown> {
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -653,10 +648,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           cause,
           actor,
           ...(startedBy ? { startedBy } : {}),
-          ...(entry ? { entry } : {}),
-          ...(run ? { run } : {}),
           call,
-          contractVersion: manifest.contractVersion,
           ...(p ? { preview: previewName(p.previewId) } : {}),
         },
       });

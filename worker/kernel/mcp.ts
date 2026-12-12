@@ -2,7 +2,9 @@
 // LLM key: the owner's own AI client (for example Claude) connects here,
 // writes plugins and runs work through these tools. Nothing goes live without
 // sign-off: every tool either only reads, works in a throwaway preview, or
-// creates an approval ticket. No tool approves, rejects or skips the queue.
+// creates an approval ticket. Only `approve` decides, only through a token
+// whose approve switch an Owner turned on, on the answer given in the client
+// (mcp-approve.ts; the kernel cannot prove a person gave it).
 //
 // Transport: `createMcpHandler` from @modelcontextprotocol/server, stateless,
 // one server instance per HTTP request. It serves the 2026-07-28 protocol and
@@ -23,13 +25,16 @@
 // documentation (read 2026-12-11) lists a strict `Origin` check among the
 // causes of a failed connection. Do not add CORS headers here: they are what
 // would make the check matter.
-import { createMcpHandler, Server } from "@modelcontextprotocol/server";
+import { createMcpHandler, isInputRequiredResult, Server, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
 import type { Role } from "./identity.ts";
 import { mcpTokenUser } from "./mcp-tokens.ts";
 import { ToolError, UNTRUSTED_NOTE, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
-import { MCP_TOOLS } from "./mcp-tools.ts";
+import { APPROVE_TOOL, approveCodec, approveTool, elicitationOf, type ApproveState } from "./mcp-approve.ts";
+import { MCP_TOOLS as TABLE } from "./mcp-tools.ts";
+
+const MCP_TOOLS: McpTool[] = [...TABLE, APPROVE_TOOL];
 import { schemaRefusal } from "./schema.ts";
 
 export const MCP_SERVER_INFO = { name: "opensignoff", version: "0.1.0" };
@@ -37,10 +42,8 @@ export const MCP_SERVER_INFO = { name: "opensignoff", version: "0.1.0" };
 export const SERVER_INSTRUCTIONS = [
   "opensignoff is a small-business platform that extends itself with plugins. You write plugins and run work through these tools; a person signs off on everything that installs, sends, publishes or spends.",
   "Start with get_contract before writing a plugin. Then validate_plugin, preview_plugin (a throwaway sandbox with no real data and no sends), and request_install, which only puts the plugin in the approval inbox.",
-  // Issue #214: the contact-to-campaign flow needs no plugin, and a client
-  // told only about plugins would start writing one.
-  "Contacts and campaigns need no plugin: save_contact adds or changes a contact, save_segment saves a group of contacts, and request_campaign asks to send one message to that group. Nothing is sent until a person approves it in the inbox.",
-  "No tool can approve or reject anything. Tell the user to open the inbox link that request tools return.",
+  "The core keeps contacts, approvals and a store whose kinds plugins declare. Everything else (templates, segments, campaigns, pages, forms) is a plugin you write: it asks the gate to send an email, publish a page or keep a standing rule, and a person signs off.",
+  "Only the approve tool decides, and only when an Owner turned on approving for this token. It asks your user in your client, but the kernel cannot tell who answers: anything holding a token with approving on can approve what its user's role may decide. Without the switch, or when your client cannot ask, your user decides in the inbox at the link request tools return.",
   UNTRUSTED_NOTE,
 ].join("\n\n");
 
@@ -54,7 +57,7 @@ export function toolsFor(role: Role): McpTool[] {
   return MCP_TOOLS.filter((t) => t.access.includes(role));
 }
 
-export async function callTool(name: string, args: unknown, ctx: ToolContext) {
+export async function callTool(name: string, args: unknown, ctx: ToolContext, sdk?: { ctx: ServerContext; caps: unknown; codec: RequestStateCodec<ApproveState> | null }) {
   const tool = MCP_TOOLS.find((t) => t.name === name);
   if (!tool) return toolResult({ error: { code: "tool.unknown", message: `No tool named ${JSON.stringify(name)}.` } }, true);
   if (!tool.access.includes(ctx.user.role)) return toolResult({ error: { code: "auth.forbidden", message: "Your role does not allow this tool." } }, true);
@@ -62,6 +65,11 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext) {
   const issues = validateSchema(tool.inputSchema as JsonSchema, input);
   if (issues.length > 0) return toolResult({ error: { code: "input.invalid", message: "The arguments do not match the tool's input schema.", issues: issues.map((e) => ({ path: e.path, message: e.message })) } }, true);
   try {
+    if (tool.effect === "decide") {
+      const out = sdk ? await approveTool(input as { approvalId: string }, ctx, await elicitationOf(sdk.ctx, sdk.caps, sdk.codec)) : await tool.handler(input as Record<string, unknown>, ctx);
+      // An elicitation goes to the client as the SDK built it.
+      return isInputRequiredResult(out) ? out : toolResult(out);
+    }
     return toolResult(await tool.handler(input as Record<string, unknown>, ctx));
   } catch (err) {
     if (err instanceof ToolError) return toolResult({ error: { code: err.code, message: err.message, ...(err.details !== undefined ? { details: err.details } : {}) } }, true);
@@ -72,20 +80,20 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext) {
   }
 }
 
-const descriptionOf = (t: McpTool) => `${t.description}${t.effect === "ticket" ? " It only creates an approval ticket: nothing happens until a person approves it in the opensignoff inbox." : ""} ${UNTRUSTED_NOTE}`;
+const descriptionOf = (t: McpTool) => `${t.description}${t.effect === "ticket" ? " It only creates an approval ticket: nothing happens until it is approved, in the opensignoff inbox or with the approve tool on a token an Owner allowed to approve." : ""} ${UNTRUSTED_NOTE}`;
 
-function buildServer(ctx: ToolContext): Server {
-  const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS });
+function buildServer(ctx: ToolContext, codec: RequestStateCodec<ApproveState> | null): Server {
+  const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS, ...(codec ? { requestState: { verify: codec.verify } } : {}) });
   server.setRequestHandler("tools/list", async () => ({
     tools: toolsFor(ctx.user.role).map((t) => ({
       name: t.name,
       description: descriptionOf(t),
       inputSchema: t.inputSchema as never,
       // A plugin command can change or remove the plugin's own data.
-      annotations: { readOnlyHint: t.effect === "read", destructiveHint: t.effect === "plugin_action" || t.effect === "unpublish", idempotentHint: t.effect === "read", openWorldHint: false },
+      annotations: { readOnlyHint: t.effect === "read", destructiveHint: t.effect === "plugin_action" || t.effect === "unpublish" || t.effect === "decide", idempotentHint: t.effect === "read", openWorldHint: false },
     })),
   }));
-  server.setRequestHandler("tools/call", async (req) => callTool(req.params.name, req.params.arguments, ctx));
+  server.setRequestHandler("tools/call", async (req, sctx) => callTool(req.params.name, req.params.arguments, ctx, { ctx: sctx, caps: server.getClientCapabilities(), codec }) as never);
   return server;
 }
 
@@ -113,8 +121,9 @@ export async function serveMcp(env: KernelEnv, request: Request): Promise<Respon
   const token = bearerToken(request.headers.get("authorization"));
   const found = token ? await mcpTokenUser(env, token) : null;
   if (!found) return refuse(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>).", { "www-authenticate": 'Bearer realm="opensignoff", error="invalid_token"' });
-  const ctx: ToolContext = { env, user: found.user, origin: url.origin };
-  const handler = createMcpHandler(() => buildServer(ctx), { onerror: (err) => console.error(`mcp: ${err.message}`) });
+  const ctx: ToolContext = { env, user: found.user, origin: url.origin, mayApprove: found.mayApprove };
+  const codec = await approveCodec(env, found.user.id);
+  const handler = createMcpHandler(() => buildServer(ctx, codec), { onerror: (err) => console.error(`mcp: ${err.message}`) });
   const res = await handler.fetch(request);
   const out = new Response(res.body, res);
   out.headers.set("cache-control", "no-store");

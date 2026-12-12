@@ -1,0 +1,72 @@
+{
+  "$schema": "../../../contract/v0/ui.schema.json",
+  "contractVersion": "0.6",
+  "pages": [
+    {
+      "id": "front-desk",
+      "title": "Front desk",
+      "components": [
+        { "type": "StatCard", "id": "today", "label": "Visitors today", "source": "visitStats", "field": "today", "format": "number" },
+        {
+          "type": "Form",
+          "id": "check-in",
+          "title": "Check in",
+          "action": "checkIn",
+          "submitLabel": "Check in",
+          "fields": [
+            { "name": "name", "label": "Name", "input": "text", "required": true },
+            { "name": "phone", "label": "Phone", "input": "phone", "required": true },
+            { "name": "email", "label": "Email", "input": "email" },
+            {
+              "name": "session",
+              "label": "Session",
+              "input": "select",
+              "required": true,
+              "options": [
+                { "value": "workshop", "label": "Workshop" },
+                { "value": "demo", "label": "Demo" },
+                { "value": "consultation", "label": "Consultation" },
+                { "value": "tour", "label": "Tour" }
+              ]
+            },
+            { "name": "interest", "label": "Interested in", "input": "text", "required": true }
+          ]
+        },
+        {
+          "type": "Kanban",
+          "id": "sessions",
+          "title": "Today",
+          "source": "listVisits",
+          "groupBy": "status",
+          "lanes": [
+            { "value": "waiting", "label": "Waiting" },
+            { "value": "in_session", "label": "In session" },
+            { "value": "done", "label": "Done" }
+          ],
+          "card": { "title": "name", "subtitle": "session" },
+          "move": "setVisitStatus"
+        }
+      ]
+    },
+    {
+      "id": "history",
+      "title": "History",
+      "components": [
+        {
+          "type": "DataTable",
+          "id": "visits",
+          "title": "Visits",
+          "source": "listVisits",
+          "pageSize": 25,
+          "columns": [
+            { "field": "visitedAt", "label": "When", "format": "datetime" },
+            { "field": "name", "label": "Visitor" },
+            { "field": "session", "label": "Session", "format": "badge" },
+            { "field": "interest", "label": "Interest" }
+          ]
+        },
+        { "type": "ApprovalCard", "id": "pending-messages", "title": "Messages waiting for approval", "status": "pending" }
+      ]
+    }
+  ]
+}

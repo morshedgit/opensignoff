@@ -477,15 +477,8 @@ describe("roles: every route declares who may call it", () => {
     }
   });
 
-  test("only setup, login, accepting an invite and the signed preview image links are public", () => {
-    // Issue #76: a sandboxed page preview may load its images without the
-    // session cookie, so each image link is signed for one preview and one
-    // asset and valid 15 minutes (scripts/pages.test.ts tests the refusals).
-    // Issue #234: the same for the images of a campaign card's email frame.
-    assert.deepEqual(
-      routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(),
-      ["GET /approvals/:id/email-images/:assetId", "GET /pages/preview/:ticketId/a/:assetId", "GET /pages/preview/p/:previewId/a/:assetId", "POST /invites/accept", "POST /login", "POST /setup"],
-    );
+  test("only setup, login and accepting an invite are public", () => {
+    assert.deepEqual(routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(), ["POST /invites/accept", "POST /login", "POST /setup"]);
   });
 
   test("negative: every other route answers 401 without a session", async () => {
@@ -516,14 +509,12 @@ describe("roles: every route declares who may call it", () => {
       "POST /do-not-contact/remove",
       "POST /kept-data/:name/delete",
       "POST /mcp/tokens",
+      "POST /mcp/tokens/:id/approve-switch",
       "POST /mcp/tokens/:id/revoke",
       "POST /plugins/:name/credentials/:credential",
       "POST /plugins/:name/uninstall",
       "POST /settings/business",
-      "POST /settings/channels",
-      "POST /settings/consent",
       "POST /settings/email",
-      "POST /settings/phone",
       "POST /settings/provider-events/:name/secret",
       "POST /settings/sending",
       "POST /users",
@@ -562,15 +553,15 @@ describe("plugins: the shell API (docs/shell.md section 4)", () => {
     for (const s of [owner, marketer, staff]) {
       const r = await A.get("/plugins", s);
       assert.equal(r.status, 200);
-      const salon = r.body.plugins.find((p: { name: string }) => p.name === "salon-walkin");
-      assert.deepEqual(salon, { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.3.0" });
+      const studio = r.body.plugins.find((p: { name: string }) => p.name === "event-checkin");
+      assert.deepEqual(studio, { name: "event-checkin", displayName: "Event check-in", version: "1.3.0" });
     }
   });
 
   test("GET /api/plugins/:name/ui returns the installed ui.json; unknown is 404 plugin.unknown", async () => {
-    const r = await A.get("/plugins/salon-walkin/ui", staff);
+    const r = await A.get("/plugins/event-checkin/ui", staff);
     assert.equal(r.status, 200);
-    assert.equal(r.body.displayName, "Salon walk-ins");
+    assert.equal(r.body.displayName, "Event check-in");
     assert.deepEqual(r.body.ui, JSON.parse(exampleBundle()["ui.json"]));
     for (const name of ["not-installed", "Bad_Name", "x"]) {
       const u = await A.get(`/plugins/${name}/ui`, staff);
@@ -586,32 +577,32 @@ describe("plugins: the shell API (docs/shell.md section 4)", () => {
   });
 
   test("negative: unknown action 404 action.unknown, bad input 400 input.invalid with issues, unknown plugin 404", async () => {
-    const unknown = await A.post("/plugins/salon-walkin/actions/deleteEverything", { input: {} }, staff);
+    const unknown = await A.post("/plugins/event-checkin/actions/deleteEverything", { input: {} }, staff);
     assert.equal(unknown.status, 404);
     assert.equal(unknown.body.error.code, "action.unknown");
-    const bad = await A.post("/plugins/salon-walkin/actions/checkIn", { input: { name: "A", phone: "5550001111", service: "laser", shade: "red" } }, staff);
+    const bad = await A.post("/plugins/event-checkin/actions/checkIn", { input: { name: "A", phone: "5550100111", session: "party", interest: "x" } }, staff);
     assert.equal(bad.status, 400);
     assert.equal(bad.body.error.code, "input.invalid");
-    assert.equal(bad.body.error.issues[0].path, "/service");
+    assert.equal(bad.body.error.issues[0].path, "/session");
     const none = await A.post("/plugins/not-installed/actions/x", { input: {} }, staff);
     assert.equal(none.status, 404);
     assert.equal(none.body.error.code, "plugin.unknown");
   });
 
   test("checkIn through the API writes the contact and its timeline to the business graph", async () => {
-    const r = await A.post("/plugins/salon-walkin/actions/checkIn", { input: { name: "Walk In <b>", phone: "(555) 010-2020", service: "gel", shade: "coral" } }, staff);
+    const r = await A.post("/plugins/event-checkin/actions/checkIn", { input: { name: "Visitor <b>", phone: "(555) 010-2020", session: "demo", interest: "pricing" } }, staff);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const c = await A.get(`/contacts/${r.body.result.contactId}`, marketer);
     assert.equal(c.status, 200, JSON.stringify(c.body));
     assert.equal(c.body.contact.phone, "5550102020");
-    assert.deepEqual(c.body.contact.name, { kind: "untrusted_text", text: "Walk In <b>", source: "plugin" });
-    assert.deepEqual(c.body.contact.tags, ["walk-in"]);
-    const visits = c.body.history.filter((h: { kind: string }) => h.kind !== "consent.implied");
+    assert.deepEqual(c.body.contact.name, { kind: "untrusted_text", text: "Visitor <b>", source: "plugin" });
+    assert.deepEqual(c.body.contact.tags, ["visitor"]);
+    const visits = c.body.history;
     assert.equal(visits.length, 1);
-    assert.equal(visits[0].source, "salon-walkin");
-    assert.equal(visits[0].kind, "salon.visit");
-    assert.equal(visits[0].summary.text, "Walk-in: gel, shade coral");
-    const found = await A.get("/contacts?text=Walk", staff);
+    assert.equal(visits[0].source, "event-checkin");
+    assert.equal(visits[0].kind, "visit");
+    assert.equal(visits[0].summary.text, "Visit: demo, interested in pricing");
+    const found = await A.get("/contacts?text=Visitor", staff);
     assert.ok(found.body.contacts.some((x: { id: string }) => x.id === r.body.result.contactId));
     assert.equal((await A.get("/contacts/does-not-exist", staff)).status, 404);
     assert.equal((await A.get("/contacts?limit=1000", staff)).status, 400);
@@ -709,7 +700,7 @@ describe("business graph: the CRM stub on D1", () => {
   const name = uniqueName("crm");
   const reader = uniqueName("crmread");
   before(async () => {
-    await install(bundle({ name, scopes: ["crm.contacts.write", "crm.timeline.write", "crm.timeline.read", "crm.deals.write"] }));
+    await install(bundle({ name, scopes: ["crm.contacts.write", "crm.timeline.write", "crm.timeline.read"] }));
     await install(bundle({ name: reader, scopes: ["crm.contacts.read"] }));
   });
 
@@ -761,7 +752,7 @@ describe("business graph: the CRM stub on D1", () => {
   });
 
   test("findContacts text search treats % and _ as text", async () => {
-    await stubOk(name, "CRM", "upsertContact", [{ email: "pct@example.test", name: "100% Nails" }]);
+    await stubOk(name, "CRM", "upsertContact", [{ email: "pct@example.test", name: "100% Offers" }]);
     const hit = await stubOk(reader, "CRM", "findContacts", [{ text: "100%" }]);
     assert.deepEqual(hit.map((c: { email: string }) => c.email), ["pct@example.test"]);
     const none = await stubOk(reader, "CRM", "findContacts", [{ text: "%" }]);
@@ -770,8 +761,8 @@ describe("business graph: the CRM stub on D1", () => {
 
   test("the timeline is append only, marked with the plugin's name, newest first", async () => {
     const { contact } = await stubOk(name, "CRM", "upsertContact", [{ email: "t@example.test" }]);
-    const e1 = await stubOk(name, "CRM", "appendHistory", [contact.id, { kind: "salon.visit", summary: "first", at: "2026-01-01T10:00:00Z" }]);
-    await stubOk(name, "CRM", "appendHistory", [contact.id, { kind: "salon.visit", summary: "second", data: { n: 2 }, at: "2026-01-02T10:00:00Z" }]);
+    const e1 = await stubOk(name, "CRM", "appendHistory", [contact.id, { kind: "studio.visit", summary: "first", at: "2026-01-01T10:00:00Z" }]);
+    await stubOk(name, "CRM", "appendHistory", [contact.id, { kind: "studio.visit", summary: "second", data: { n: 2 }, at: "2026-01-02T10:00:00Z" }]);
     assert.equal(e1.source, name);
     const h = await stubOk(name, "CRM", "getHistory", [contact.id]);
     assert.deepEqual(h.map((e: { summary: { text: string } }) => e.summary.text), ["second", "first"]);
@@ -785,22 +776,6 @@ describe("business graph: the CRM stub on D1", () => {
     await stubFails(name, "CRM", "appendHistory", [contact.id, { kind: "x", summary: "s", at: "9999-01-01T00:00:00Z" }], /more than one day in the future/);
     const soon = new Date(Date.now() + 3600_000).toISOString();
     assert.equal((await stubOk(name, "CRM", "appendHistory", [contact.id, { kind: "x", summary: "soon", at: soon }])).at, soon, "an hour ahead is allowed");
-  });
-
-  test("deals: create, update, find; invalid input is refused", async () => {
-    const { contact } = await stubOk(name, "CRM", "upsertContact", [{ email: "d@example.test" }]);
-    const d = await stubOk(name, "CRM", "upsertDeal", [{ contactId: contact.id, title: "Gel set", stage: "new", amount: 4500, currency: "CAD" }]);
-    assert.equal(d.amount, 4500);
-    assert.deepEqual(d.title, { kind: "untrusted_text", text: "Gel set", source: "plugin" });
-    const u = await stubOk(name, "CRM", "upsertDeal", [{ id: d.id, contactId: contact.id, title: "Gel set", stage: "won" }]);
-    assert.equal(u.stage, "won");
-    assert.equal(u.amount, 4500, "amount kept when not given");
-    assert.equal((await stubOk(name, "CRM", "getDeal", [d.id])).stage, "won");
-    assert.deepEqual((await stubOk(name, "CRM", "findDeals", [{ contactId: contact.id }])).map((x: { id: string }) => x.id), [d.id]);
-    await stubFails(name, "CRM", "upsertDeal", [{ id: "nope", contactId: contact.id, title: "t", stage: "new" }], /does not exist/);
-    await stubFails(name, "CRM", "upsertDeal", [{ contactId: "nope", title: "t", stage: "new" }], /does not exist/);
-    await stubFails(name, "CRM", "upsertDeal", [{ contactId: contact.id, title: "t", stage: "new", amount: 1.5 }], /minor units/);
-    await stubFails(name, "CRM", "upsertDeal", [{ contactId: contact.id, title: "t", stage: "new", currency: "cad" }], /ISO 4217/);
   });
 
   test("negative: a read-only plugin cannot write", async () => {

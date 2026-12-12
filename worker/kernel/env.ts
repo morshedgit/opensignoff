@@ -151,3 +151,17 @@ export const errorMessage = (err: unknown) => (err instanceof Error ? err.messag
 // Expected refusals are returned, not thrown, so their HTTP status survives
 // the RPC hop from a Durable Object.
 export type Refusal = { ok: false; status: 400 | 403 | 404 | 409 | 422; error: string; errors?: unknown[] };
+
+// The business site's own origin (PUBLIC_ORIGIN), https only (http for
+// localhost); null when unset or not usable.
+export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
+  const raw = env.PUBLIC_ORIGIN?.trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    const local = u.hostname === "localhost" || u.hostname.endsWith(".localhost");
+    return u.protocol === "https:" || (u.protocol === "http:" && local) ? u.origin : null;
+  } catch {
+    return null;
+  }
+}

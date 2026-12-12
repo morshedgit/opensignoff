@@ -2,26 +2,21 @@
 // installed at run time, so their pages cannot be prebuilt.
 //
 //   #/                          Home: a page of cards (issue #154)
-//   #/plugins                   installed plugins (Owner: uninstall, kept data)
-//   #/plugins/<name>/<page>     a plugin page from its ui.json
-//   #/approvals                 approvals waiting for a decision
-//   #/approvals/all             every approval
-//   #/approvals/requested       what you asked for, read only (issue #52)
-//   #/team                      workspace users and invites (Owner)
-//   #/tokens                    MCP tokens (Owner)
-//   #/pages                     live public pages, with Unpublish (issue #93)
 //   #/contacts                  contacts, the People tab: the list, add one (issues #218, #221)
 //   #/contacts/deletions        deletions on request (Owner, issues #163, #221)
 //   #/contacts/do-not-contact   the do-not-contact list (Owner, issues #189, #221)
 //   #/contacts/suppressions     the suppression list (Owner, issue #218)
 //   #/contacts/<id>             one contact: details, consent per channel; Owner: delete on request (issues #163, #218)
-//   #/segments                 segments; Owner and Marketer build them (issue #158)
-//   #/store[/<kind>[/<id>|/new]] the store: every kind, one list and one editor (docs/store.md)
-//   #/settings/business         business name and address (Owner sets it)
+//   #/approvals                 approvals waiting for a decision
+//   #/approvals/all             every approval
+//   #/approvals/requested       what you asked for, read only (issue #52)
+//   #/store/<kind>[/<id>|/new]  a kind a plugin keeps in the store: its list and editor (docs/store.md)
+//   #/plugins                   installed plugins (Owner: uninstall, kept data)
+//   #/plugins/<name>/<page>     a plugin page from its ui.json
+//   #/settings/business         business name and address, email sender (Owner sets them)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
-//   #/automations/<name>        a plugin's automations (Owner, Marketer; #167)
-//   #/campaigns                 campaigns: make one, follow, stop (Owner, Marketer; #160)
-//   #/campaigns/<id>            one campaign and its frozen recipients (#160)
+//   #/team                      workspace users and invites (Owner)
+//   #/tokens                    MCP tokens (Owner)
 //   #/sign-in                   sign in
 //   #/setup                     create the first Owner with the setup token
 //   #/invite                    an invited user sets a password
@@ -32,26 +27,20 @@
 import { KernelApiError, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { AccountViews } from "./account.ts";
 import { ApprovalInbox } from "./approvals.ts";
+import { BusinessView } from "./business-view.ts";
 import type { Copy } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { contactsTab, ContactsView, type After, type ContactsTab } from "./contacts-view.ts";
 import { ContactView } from "./contact-view.ts";
 import { SuppressionsView } from "./suppressions-view.ts";
-import { PagesViews } from "./pages-view.ts";
 import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
 import { EMPTY_NAV, loadNavData, settingsTabs, sidebar, topBar, type MenuFrame, type NavData } from "./nav.ts";
-import { AREAS, areaOfHref, soonScreen } from "./areas.ts";
-import { soonView } from "./soon-view.ts";
-import { pageHref } from "./plugin-view.ts";
 import { reveal } from "./visible.ts";
-import { SegmentsView } from "./segments-view.ts";
-import { StoreView } from "./store-view.ts";
+import { StoreView, storeHref } from "./store-view.ts";
 import { SendingView } from "./sending-view.ts";
-import { AutomationsView } from "./automations-view.ts";
-import { CampaignsView } from "./campaigns-view.ts";
 import { h, type VElement, type VNode } from "./vdom.ts";
 
 export type Route =
@@ -61,32 +50,24 @@ export type Route =
   | { kind: "approvals"; filter: "pending" | "all" | "requested" }
   | { kind: "team" }
   | { kind: "tokens" }
-  | { kind: "pages" }
   | { kind: "contacts"; tab: ContactsTab }
   | { kind: "contact"; id: string }
-  | { kind: "segments" }
-  | { kind: "store"; thingKind?: string; id?: string }
+  | { kind: "store"; thingKind: string; id?: string }
   | { kind: "business" }
   | { kind: "sending" }
-  | { kind: "automations"; plugin?: string }
-  | { kind: "campaigns" }
-  | { kind: "campaign"; id: string }
-  // A screen that does not exist yet (areas.ts, soon-view.ts).
-  | { kind: "soon"; area: string; id: string }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["plugins", "team", "tokens", "pages", "segments", "campaigns", "sign-in", "setup", "invite"] as const;
-const CAMPAIGN_ID = /^[0-9a-f-]{36}$/;
+const SIMPLE = ["plugins", "team", "tokens", "sign-in", "setup", "invite"] as const;
 // A contact's id as the kernel writes it into an unsubscribe link: letters,
 // digits and dashes.
 const CONTACT_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
-// A kind ("template", or a plugin's "<plugin>.<name>") and a thing's id.
-const STORE_KIND = /^[a-z][a-z0-9-]{0,39}(\.[a-z][a-zA-Z0-9]{0,39})?$/;
+// A plugin's kind, "<plugin>.<name>", and a thing's id.
+const STORE_KIND = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/;
 const STORE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
 
@@ -100,20 +81,15 @@ export function parseHash(hash: string): Route {
     return { kind: "not-found", hash };
   }
   if (parts.length === 1 && (SIMPLE as readonly string[]).includes(parts[0])) return { kind: parts[0] as (typeof SIMPLE)[number] };
-  if (parts[0] === "store" && parts.length === 1) return { kind: "store" };
   if (parts[0] === "store" && STORE_KIND.test(parts[1] ?? "") && parts.length === 2) return { kind: "store", thingKind: parts[1] };
   if (parts[0] === "store" && STORE_KIND.test(parts[1] ?? "") && STORE_ID.test(parts[2] ?? "") && parts.length === 3) return { kind: "store", thingKind: parts[1], id: parts[2] };
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
-  if (parts[0] === "automations" && parts.length === 1) return { kind: "automations" };
-  if (parts[0] === "automations" && NAME.test(parts[1] ?? "") && parts.length === 2) return { kind: "automations", plugin: parts[1] };
-  if (parts[0] === "campaigns" && CAMPAIGN_ID.test(parts[1] ?? "") && parts.length === 2) return { kind: "campaign", id: parts[1] };
   if (parts[0] === "contacts" && parts.length === 1) return { kind: "contacts", tab: "people" };
   // A tab's own address first: no contact has one of these words as its id.
   const tab = parts[0] === "contacts" && parts.length === 2 ? contactsTab(parts[1]) : null;
   if (tab) return { kind: "contacts", tab };
   if (parts[0] === "contacts" && CONTACT_ID.test(parts[1] ?? "") && parts.length === 2) return { kind: "contact", id: parts[1] };
-  if (parts.length === 2 && soonScreen(parts[0], parts[1])) return { kind: "soon", area: parts[0], id: parts[1] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
@@ -137,21 +113,16 @@ function hashOf(route: Route): string {
       return "#/settings/business";
     case "sending":
       return "#/settings/sending";
+    // A plugin's pages are marked under Plugins.
     case "plugin":
-      return route.page ? `#/plugins/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}` : "";
-    // A plugin's automations, one campaign, one contact and every tab of
-    // Contacts are marked under their list.
-    case "automations":
-      return "#/automations";
-    case "campaign":
-      return "#/campaigns";
+      return "#/plugins";
+    // One thing is marked under its kind's list.
     case "store":
-      return route.thingKind ? `#/store/${encodeURIComponent(route.thingKind)}` : "#/store";
+      return storeHref(route.thingKind);
+    // One contact and every tab of Contacts are marked under their list.
     case "contacts":
     case "contact":
       return "#/contacts";
-    case "soon":
-      return `#/${route.area}/${route.id}`;
     case "not-found":
       return "";
     default:
@@ -177,22 +148,13 @@ function labelOf(route: Route, nav: NavData): string {
     case "business":
     case "sending":
       return "Settings";
-    case "pages":
-      return "Pages";
     case "contacts":
     case "contact":
       return "Contacts";
-    case "segments":
-      return "Segments";
-    case "store":
-      return "Library";
-    case "automations":
-      return "Automations";
-    case "campaigns":
-    case "campaign":
-      return "Campaigns";
-    case "soon":
-      return soonScreen(route.area, route.id)?.item.label ?? "";
+    case "store": {
+      const k = nav.kinds.find((x) => x.name === route.thingKind);
+      return reveal(k?.plural ?? route.thingKind, { newlines: false });
+    }
     default:
       return "Page not found";
   }
@@ -237,16 +199,13 @@ export class Shell {
   readonly #replace?: (node: VNode) => void;
   readonly #after?: After;
   readonly #account: AccountViews;
-  #pages: PagesViews;
-  #contacts: ContactsView;
-  #contact: ContactView;
-  #sending: SendingView;
-  #segments: SegmentsView;
-  #store: StoreView;
-  #automations: AutomationsView;
-  #campaigns: CampaignsView;
-  #plugins: PluginsHome;
-  #home: HomeView;
+  #business!: BusinessView;
+  #contacts!: ContactsView;
+  #contact!: ContactView;
+  #sending!: SendingView;
+  #store!: StoreView;
+  #plugins!: PluginsHome;
+  #home!: HomeView;
   #nav: { at: number; data: NavData } | null = null;
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
@@ -262,16 +221,7 @@ export class Shell {
     const replace = opts.replace;
     this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
     this.#after = opts.after;
-    this.#pages = new PagesViews({ client, onChange: rerender, format });
-    this.#contacts = this.#contactsView();
-    this.#contact = new ContactView({ client, onChange: rerender, format });
-    this.#sending = new SendingView({ client, onChange: rerender, format });
-    this.#segments = new SegmentsView({ client, onChange: rerender, format });
-    this.#store = new StoreView({ client, onChange: rerender, navigate: (hash) => this.#navigate(hash) });
-    this.#automations = new AutomationsView({ client, onChange: rerender, format });
-    this.#campaigns = new CampaignsView({ client, onChange: rerender, format });
-    this.#plugins = new PluginsHome({ client, onChange: rerender, format });
-    this.#home = new HomeView({ client, format });
+    this.#views();
     this.#account = new AccountViews({
       client,
       onChange: rerender,
@@ -288,6 +238,18 @@ export class Shell {
         this.#navigate("#/sign-in");
       },
     });
+  }
+
+  // Every cached view, made fresh.
+  #views(): void {
+    const o = { client: this.#client, onChange: this.#rerender, format: this.#format };
+    this.#business = new BusinessView(o);
+    this.#contacts = this.#contactsView();
+    this.#contact = new ContactView(o);
+    this.#sending = new SendingView(o);
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash) });
+    this.#plugins = new PluginsHome(o);
+    this.#home = new HomeView({ client: this.#client, format: this.#format });
   }
 
   // The Contacts screen, with the part that draws its Suppression list tab.
@@ -308,16 +270,7 @@ export class Shell {
     this.#userId = userId;
     this.#view = null;
     this.#inbox = null;
-    this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
-    this.#contacts = this.#contactsView();
-    this.#contact = new ContactView({ client: this.#client, onChange: this.#rerender, format: this.#format });
-    this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
-    this.#segments = new SegmentsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
-    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash) });
-    this.#automations = new AutomationsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
-    this.#campaigns = new CampaignsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
-    this.#plugins = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
-    this.#home = new HomeView({ client: this.#client, format: this.#format });
+    this.#views();
     this.#nav = null;
     this.#account.reset();
   }
@@ -332,18 +285,15 @@ export class Shell {
 
   async #render(route: Route): Promise<VNode> {
     this.#account.leave(route.kind);
-    this.#pages.leave(route.kind);
+    this.#business.leave(route.kind);
     this.#contacts.leave(route.kind);
     this.#contact.leave(route.kind);
     this.#sending.leave(route.kind);
-    this.#segments.leave(route.kind);
     this.#store.leave(route.kind);
-    this.#automations.leave(route.kind);
-    this.#campaigns.leave(route.kind);
     this.#plugins.leave(route.kind);
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
-      // Someone already signed in has no use for these forms: open the plugin
-      // list. Any failure to ask (not signed in, network) shows the form.
+      // Someone already signed in has no use for these forms: open Home. Any
+      // failure to ask (not signed in, network) shows the form.
       let signedIn: WorkspaceUser | null = null;
       try {
         signedIn = await this.#client.me();
@@ -369,12 +319,12 @@ export class Shell {
       return h("section", {}, h("h1", {}, "opensignoff"), errorBox("Could not reach the kernel API.", [errorMessage(err)]));
     }
     this.#forget(me.id);
-    // The sidebar's plugin groups are read again on Home and Plugins, and
-    // otherwise at most every 15 seconds, so a form's re-render does not ask
-    // every plugin for its pages again.
+    // The menu's kinds and Home's cards are read again on Home and Plugins,
+    // and otherwise at most every 15 seconds, so a form's re-render does not
+    // ask every plugin for its pages again.
     if (!this.#nav || route.kind === "home" || route.kind === "plugins" || route.kind === "business" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
-    const [page, waiting] = await Promise.all([this.#page(route, me, nav), this.#waiting()]);
+    const [page, waiting] = await Promise.all([this.#page(route, me), this.#waiting()]);
     const current = hashOf(route);
     const frame: MenuFrame = { business: nav.business, waiting, session: this.#account.sessionBar(me) };
     // The settings pages share one menu entry, so they get tabs to each other.
@@ -382,15 +332,13 @@ export class Shell {
     const settings = tabs.some((t) => t.href === current)
       ? h("nav", { class: "tabs", id: "settings-tabs", "aria-label": "Settings" }, tabs.map((t) => h("a", { href: t.href, class: t.href === current ? "tab active" : "tab", "aria-current": t.href === current ? "page" : null }, t.label)))
       : null;
-    // The business area of the open page, above its heading.
-    const area = areaOfHref(current) ?? (route.kind === "plugin" ? this.#pluginArea(nav, current) : null);
     return h(
       "div",
       { class: "frame", id: "frame" },
       sidebar(me, nav, current, frame),
       // Shown by menu.ts while the phone's menu is open; a press closes it.
       h("button", { type: "button", class: "scrim", id: "menu-scrim", "aria-label": "Close the menu", hidden: true }),
-      h("div", { class: "col", id: "page" }, topBar(labelOf(route, nav), frame), h("div", { class: "content" }, settings ? h("p", { class: "crumb muted small" }, "Settings") : null, settings, area ? h("p", { class: "crumb muted small" }, area.label) : null, frameTables(page))),
+      h("div", { class: "col", id: "page" }, topBar(labelOf(route, nav), frame), h("div", { class: "content" }, settings ? h("p", { class: "crumb muted small" }, "Settings") : null, settings, frameTables(page))),
     );
   }
 
@@ -404,43 +352,24 @@ export class Shell {
     }
   }
 
-  #pluginArea(nav: NavData, current: string) {
-    for (const a of AREAS) if (a.group && nav.groups.get(a.group)?.some((e) => pageHref(e.plugin, e.page) === current)) return a;
-    return null;
-  }
-
-  async #page(route: Exclude<Route, { kind: "sign-in" | "setup" | "invite" }>, me: WorkspaceUser, nav: NavData): Promise<VNode> {
+  async #page(route: Exclude<Route, { kind: "sign-in" | "setup" | "invite" }>, me: WorkspaceUser): Promise<VNode> {
     switch (route.kind) {
       case "team":
         return this.#account.team(me);
       case "tokens":
         return this.#account.tokens(me);
-      case "pages":
-        return this.#pages.pages(me);
       case "contacts":
         return this.#contacts.render(me, route.tab);
       case "contact":
         return this.#contact.render(me, route.id);
       case "business":
-        return this.#pages.business(me);
+        return this.#business.business(me);
       case "sending":
         return this.#sending.render(me);
-      case "segments":
-        return this.#segments.render(me);
       case "store":
-        return route.thingKind ? (route.id ? this.#store.edit(me, route.thingKind, route.id) : this.#store.list(me, route.thingKind)) : this.#store.index();
-      case "automations":
-        return route.plugin ? this.#automations.render(me, route.plugin) : this.#automations.index(me, nav.plugins);
-      case "campaigns":
-        return this.#campaigns.render(me);
-      case "campaign":
-        return this.#campaigns.renderOne(me, route.id);
-      case "soon": {
-        const s = soonScreen(route.area, route.id);
-        return s ? soonView(s.area, s.item, me.role) : h("section", {}, h("h1", {}, "Page not found"));
-      }
+        return route.id ? this.#store.edit(me, route.thingKind, route.id) : this.#store.list(me, route.thingKind);
       case "home":
-        return this.#home.render(me, nav.cards);
+        return this.#home.render(me, (this.#nav?.data ?? EMPTY_NAV).cards);
       case "plugins":
         return this.#plugins.render(me);
       case "plugin":

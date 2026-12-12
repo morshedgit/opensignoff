@@ -5,12 +5,11 @@
 // this app has no /api, no /mcp, no shell files and no test routes, whatever
 // path the site forwards.
 //
-// - GET/HEAD <page path>   the live page at exactly that path, or 404
-// - GET/HEAD /_os/a/<id>    an image a live page uses, or 404
-// - POST /_os/f/<plugin>/<formId>   a form submission (forms.ts, issue #78)
-// - GET/POST /_os/c/<token>  the double opt-in confirmation (forms.ts, issue #157)
-// - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts, issue #162)
-// - POST /_os/p/<provider>   signed provider events (suppression.ts, issue #162)
+// - GET/HEAD <page path>   the published page at exactly that path, or 404
+// - GET/HEAD /_os/a/<id>    an uploaded image an approved page or email links
+// - POST /_os/f<page path>  a visitor's post on that page (forms.ts)
+// - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts)
+// - POST /_os/p/<provider>   signed provider events (suppression.ts)
 // - anything else           404, plain text
 //
 // Requests are classified on the raw URL path, before any database query: a
@@ -20,12 +19,10 @@
 // and no response sets a cookie.
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
-import { errorMessage, type KernelEnv } from "./env.ts";
-import { handleConfirm, handleFormPost, serveForms, type FormEnv } from "./forms.ts";
-import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
-import { acceptedOrigin, ASSET_PATH } from "./page-sanitizer.ts";
-import { database, schemaRefusal } from "./schema.ts";
-import { handlePluginProviderEvents } from "./provider-events.ts";
+import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
+import { publicAsset, PUBLIC_ASSET_PATH } from "./assets.ts";
+import { FORM_PATH, handleFormPost, livePage, withTokens, type FormEnv } from "./forms.ts";
+import { schemaRefusal } from "./schema.ts";
 import { handleProviderEvents, isProvider } from "./suppression.ts";
 import { handleUnsubscribe } from "./unsubscribe.ts";
 
@@ -35,19 +32,15 @@ export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string
 // status and headers, no body). A test compares this with what Hono
 // registered (scripts/public-site.test.ts).
 export const PUBLIC_ROUTES: PublicRoute[] = [
-  { method: "GET", path: "/_os/a/:assetId", serves: "an image used by a live page" },
-  { method: "POST", path: "/_os/f/:plugin/:formId", serves: "a submission of a form placed on a live page" },
-  { method: "GET", path: "/_os/c/:token", serves: "the double opt-in confirmation page (changes nothing)" },
-  { method: "POST", path: "/_os/c/:token", serves: "a double opt-in confirmation" },
+  { method: "GET", path: "/_os/a/:assetId", serves: "an uploaded image an approved page or email links" },
+  { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path" },
   { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)" },
   { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target" },
-  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email or SMS provider (bounces, complaints, STOP replies)" },
-  { method: "GET", path: "/*", serves: "the live page at exactly this path" },
+  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email provider (bounces and complaints)" },
+  { method: "GET", path: "/*", serves: "the published page at exactly this path" },
 ];
 
 const ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// The manifest's patterns for a plugin name and a form id.
-const FORM_TARGET = /^\/_os\/f\/([a-z][a-z0-9-]{0,38}[a-z0-9])\/([a-z][a-z0-9-]{0,39})$/;
 
 export type PublicTarget = { kind: "page"; path: string } | { kind: "asset"; assetId: string } | null;
 
@@ -55,8 +48,8 @@ export type PublicTarget = { kind: "page"; path: string } | { kind: "asset"; ass
 // a unit test with raw strings: by the time a request reaches the Worker the
 // URL parser has already resolved "." and ".." segments, as a browser does.
 export function publicTarget(pathname: string): PublicTarget {
-  if (pathname.startsWith(ASSET_PATH)) {
-    const id = pathname.slice(ASSET_PATH.length);
+  if (pathname.startsWith(PUBLIC_ASSET_PATH)) {
+    const id = pathname.slice(PUBLIC_ASSET_PATH.length);
     return ASSET_ID.test(id) ? { kind: "asset", assetId: id } : null;
   }
   // The kernel's reserved prefix. A page path cannot hold "_" anyway.
@@ -64,27 +57,19 @@ export function publicTarget(pathname: string): PublicTarget {
   return pagePathProblem(pathname) === null ? { kind: "page", path: pathname } : null;
 }
 
-// The public origin for the page CSP, from the deploy's PUBLIC_ORIGIN, never
-// from the request's Host. Null when it is unset or not https: (fail closed);
-// http: only on localhost (page-sanitizer.ts acceptedOrigin).
-export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
-  const raw = env.PUBLIC_ORIGIN?.trim();
-  if (!raw) return null;
-  try {
-    const u = new URL(raw);
-    return acceptedOrigin(u) ? u.origin : null;
-  } catch {
-    return null;
-  }
-}
+// The public origin, from the deploy's PUBLIC_ORIGIN, never from the
+// request's Host. Null when it is unset or not https: (fail closed); http:
+// only on localhost.
+export { publicOrigin };
 
-// docs/public.md section 8, exactly: no Cross-Origin-Opener-Policy (with the
-// CSP sandbox it would make every page fail to load at top level), nothing
-// added, nothing missing. scripts/public-site.test.ts pins this set.
-export function pageHeaders(origin: string, styleHash: string): Record<string, string> {
+// A published page is the plugin's own document, scripts included, served
+// on the business site only. The headers keep it there: it cannot be framed
+// by another site, sends no referrer, and asks for no camera, microphone,
+// place or payment.
+export function pageHeaders(): Record<string, string> {
   return {
     "content-type": "text/html; charset=utf-8",
-    "content-security-policy": `default-src 'none'; img-src ${origin}${ASSET_PATH}; style-src ${styleHash}; form-action ${origin}/_os/f/; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`,
+    "content-security-policy": "base-uri 'self'; frame-ancestors 'self'",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -92,7 +77,7 @@ export function pageHeaders(origin: string, styleHash: string): Record<string, s
   };
 }
 
-// docs/public.md section 5: an image on a public page.
+// An uploaded image on the business site.
 export function imageHeaders(contentType: string): Record<string, string> {
   return {
     "content-type": contentType,
@@ -107,72 +92,26 @@ export const NOT_FOUND_TEXT = "Not found.\n";
 export const ERROR_TEXT = "Something went wrong on our side. Please try again later.\n";
 export const notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, headers: PLAIN });
 
-const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
-
-// One query, searched by key (issue #97): live_page_assets by its primary
-// key, the page still live at that path by its primary key (so a row left
-// behind, for instance by an isolate still on older code during a deploy,
-// never serves an image of a page taken down), and the asset by its primary
-// key. A test pins the query plan (no SCAN).
-export const LIVE_IMAGE_SQL =
-  "SELECT a.content_type AS content_type, a.bytes AS bytes, l.sha256 AS sha256 FROM live_page_assets l JOIN pages p ON p.path = l.path JOIN assets a ON a.id = l.asset_id WHERE l.asset_id = ? LIMIT 1";
-
-// Issue #234: an image of an approved email campaign (email_assets, by its
-// primary key). Searched only when no live page uses the image.
-export const EMAIL_IMAGE_SQL = "SELECT a.content_type AS content_type, a.bytes AS bytes, e.sha256 AS sha256 FROM email_assets e JOIN assets a ON a.id = e.asset_id WHERE e.asset_id = ? LIMIT 1";
-
-// The image, if a live page uses it (in its HTML or its CSS: both are in the
-// version's assets list, so in live_page_assets) or an approved email
-// campaign does (email_assets), it is still a public raster
-// type, and its bytes are the ones the approver saw (the SHA-256 recorded at
-// publish or at the email's ask). One query, or two for an email image.
-async function liveImage(env: KernelEnv, assetId: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
-  const db = await database(env);
-  type Row = { content_type: string; bytes: ArrayBuffer | number[]; sha256: string };
-  const r = (await db.prepare(LIVE_IMAGE_SQL).bind(assetId).first<Row>()) ?? (await db.prepare(EMAIL_IMAGE_SQL).bind(assetId).first<Row>());
-  if (!r || !PUBLIC_IMAGE_TYPES.includes(r.content_type)) return null;
-  const bytes = r.bytes instanceof ArrayBuffer ? r.bytes : new Uint8Array(r.bytes).buffer;
-  if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== r.sha256) {
-    console.error(`public router: the bytes of asset ${assetId} differ from the SHA-256 recorded when its page was published or its email asked for; not served`);
-    return null;
-  }
-  return { contentType: r.content_type, bytes };
-}
-
 export const publicApp = new Hono<{ Bindings: KernelEnv }>();
 
 publicApp.get("/_os/a/:assetId", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);
   if (t?.kind !== "asset") return notFound();
-  const img = await liveImage(c.env, t.assetId);
+  const img = await publicAsset(c.env, t.assetId);
   return img ? new Response(img.bytes, { headers: imageHeaders(img.contentType) }) : notFound();
 });
 
-publicApp.post("/_os/f/:plugin/:formId", async (c) => {
-  // On the raw path, like every public route: exactly a plugin name and a
-  // form id, no other spelling.
-  const m = FORM_TARGET.exec(new URL(c.req.url).pathname);
-  if (!m) return notFound();
+publicApp.post("/_os/f/*", async (c) => {
+  // On the raw path, like every public route: exactly a page path after it.
+  const path = new URL(c.req.url).pathname.slice(FORM_PATH.length);
+  if (publicTarget(path)?.kind !== "page") return notFound();
   const origin = publicOrigin(c.env);
   if (!origin) {
     console.error("public router: PUBLIC_ORIGIN is not set to an https: origin, so no form is accepted");
     return notFound();
   }
-  return handleFormPost(c.req.raw, c.env as FormEnv, m[1], m[2], origin);
+  return handleFormPost(c.req.raw, c.env as FormEnv, path, origin);
 });
-
-// Issue #157: double opt-in. GET shows a Confirm button and changes nothing
-// (mail scanners open links); POST confirms.
-const CONFIRM_TARGET = /^\/_os\/c\/([A-Za-z0-9._-]{1,200})$/;
-const confirm = (c: { req: { url: string; raw: Request }; env: KernelEnv }) => {
-  const m = CONFIRM_TARGET.exec(new URL(c.req.url).pathname);
-  if (!m) return notFound();
-  const origin = publicOrigin(c.env);
-  if (!origin) return notFound();
-  return handleConfirm(c.req.raw, c.env as FormEnv, m[1], origin);
-};
-publicApp.get("/_os/c/:token", (c) => confirm(c));
-publicApp.post("/_os/c/:token", (c) => confirm(c));
 
 // Issue #162: the unsubscribe link. GET shows an Unsubscribe button and
 // changes nothing; POST withdraws. A forged token gets the same pages.
@@ -192,9 +131,7 @@ const PROVIDER_TARGET = /^\/_os\/p\/([a-z][a-z0-9-]{0,39})$/;
 publicApp.post("/_os/p/:provider", async (c) => {
   const m = PROVIDER_TARGET.exec(new URL(c.req.url).pathname);
   if (!m) return notFound();
-  // `generic` is the kernel's own format (issue #162); any other name is a
-  // provider plugin's described callbacks (issue #155).
-  return isProvider(m[1]) ? handleProviderEvents(c.req.raw, c.env, m[1]) : handlePluginProviderEvents(c.req.raw, c.env, m[1]);
+  return isProvider(m[1]) ? handleProviderEvents(c.req.raw, c.env, m[1]) : notFound();
 });
 
 publicApp.get("/*", async (c) => {
@@ -207,12 +144,10 @@ publicApp.get("/*", async (c) => {
   }
   const page = await livePage(c.env, t.path);
   if (!page) return notFound();
-  // The stored bytes, exactly as approved (the sign-off digest covers them),
-  // with only the per-request render token and UTM fields added inside the
-  // kernel's own form markup (forms.ts serveForms).
+  // The stored document, exactly as approved, with only the render token
+  // added to each form that posts to this page (forms.ts withTokens).
   const url = new URL(c.req.url);
-  const doc = await serveForms(c.env, { document: page.document, plugin: page.plugin, versionId: page.versionId, snapshots: page.formSnapshots, manifest: page.manifest, utm: url.searchParams });
-  return new Response(doc, { headers: pageHeaders(origin, page.styleHash) });
+  return new Response(await withTokens(c.env, page.path, page.document, { url: `${origin}${url.pathname}${url.search}`, referrer: c.req.header("referer") ?? null }), { headers: pageHeaders() });
 });
 
 publicApp.notFound(() => notFound());

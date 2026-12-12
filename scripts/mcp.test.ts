@@ -10,7 +10,7 @@ import { approvalProblems, headline } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { contractText, GENERATED } from "./gen-contract-text.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, exampleBundle, OPEN_INPUT, probeWorker, stashBundle, type Session } from "./kit.ts";
+import { api, bundle, exampleBundle, OPEN_INPUT, probeWorker, setBusiness, stashBundle, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -94,6 +94,7 @@ before(async () => {
   k = await startKernel();
   A = api(k);
   owner = await A.setup();
+  await setBusiness(A, owner);
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
   staff = await A.addUser(owner, "staff", "staff@example.test");
   tokens.owner = (await token(owner, owner.user.id)).token;
@@ -215,12 +216,12 @@ describe("auth: the MCP endpoint needs a workspace user's token", () => {
 // ---------------------------------------------------------------------------
 
 const OWNER_ONLY = ["request_install", "request_upgrade", "rollback_plugin", "request_uninstall", "get_plugin_log"];
-const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval", "list_automations", "request_automation"];
+const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval"];
 
 describe("roles: tools act as the token's user", () => {
   test("an owner lists every tool; staff do not see Owner-only or Marketer tools", async () => {
     const own = (await (await connect(tokens.owner)).listTools()).tools.map((t) => t.name);
-    for (const n of [...OWNER_ONLY, ...NOT_STAFF, "get_contract", "validate_plugin", "list_plugins", "get_plugin", "list_plugin_actions", "call_plugin_action", "find_contacts", "get_contact", "find_deals", "list_approvals", "get_approval"]) {
+    for (const n of [...OWNER_ONLY, ...NOT_STAFF, "get_contract", "validate_plugin", "list_plugins", "get_plugin", "list_plugin_actions", "call_plugin_action", "find_contacts", "get_contact", "search_contacts", "list_approvals", "approve", "get_approval"]) {
       assert.ok(own.includes(n), `owner should see ${n}`);
     }
     const st = (await (await connect(tokens.staff)).listTools()).tools.map((t) => t.name);
@@ -234,22 +235,23 @@ describe("roles: tools act as the token's user", () => {
     const c = await connect(tokens.staff);
     const before = (await allTickets()).length;
     await fails(c, "request_install", { bundle: exampleBundle() }, "auth.forbidden");
-    await fails(c, "get_plugin_log", { plugin: "salon-walkin" }, "auth.forbidden");
+    await fails(c, "get_plugin_log", { plugin: "event-checkin" }, "auth.forbidden");
     await fails(c, "preview_plugin", { bundle: exampleBundle() }, "auth.forbidden");
     await fails(c, "request_approval", { title: "x", items: [{ kind: "text", label: "a", text: "b" }], approver: { email: "owner@example.test" } }, "auth.forbidden");
     assert.equal((await allTickets()).length, before, "no ticket was created");
   });
 
-  test("negative: no tool can approve, reject or decide; tools are only read, preview, ticket, unpublish or plugin_action", async () => {
+  test("negative: only the approve tool decides; no tool installs, expires or grants", async () => {
     const c = await connect(tokens.owner);
     const tools = (await c.listTools()).tools;
-    for (const t of tools) assert.ok(!/approve|reject|decide|decision|install_now|grant/i.test(t.name), `suspicious tool name ${t.name}`);
-    await fails(c, "approve", { approvalId: "x" }, "tool.unknown");
-    // Source check: the MCP modules never call the deciding or installing
-    // kernel functions.
-    for (const f of ["worker/kernel/mcp.ts", "worker/kernel/mcp-tools.ts", "worker/kernel/mcp-shared.ts", "worker/kernel/preview.ts"]) {
+    for (const t of tools) if (t.name !== "approve") assert.ok(!/approve|reject|decide|decision|install_now|grant/i.test(t.name), `suspicious tool name ${t.name}`);
+    // Source check: only mcp-approve.ts calls decideApproval; no MCP module
+    // installs, expires or sets a result.
+    for (const f of ["worker/kernel/mcp.ts", "worker/kernel/mcp-tools.ts", "worker/kernel/mcp-shared.ts", "worker/kernel/mcp-approve.ts", "worker/kernel/preview.ts"]) {
       const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8").split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");
-      for (const banned of [/decideApproval\s*\(/, /\.decide\s*\(/, /\.expire\s*\(/, /\.install\s*\(/, /\.setResult\s*\(/]) assert.ok(!banned.test(src), `${f} calls ${banned}`);
+      const banned = [/\.decide\s*\(/, /\.expire\s*\(/, /\.install\s*\(/, /\.setResult\s*\(/];
+      if (!f.endsWith("mcp-approve.ts")) banned.push(/decideApproval\s*\(/);
+      for (const b of banned) assert.ok(!b.test(src), `${f} calls ${b}`);
     }
   });
 
@@ -266,10 +268,10 @@ describe("roles: tools act as the token's user", () => {
 // ---------------------------------------------------------------------------
 
 describe("builder: contract, validate, preview, request install", () => {
-  test("get_contract returns scopes with consent text, schemas, types, rules and the salon-walkin example", async () => {
+  test("get_contract returns scopes with consent text, schemas, types, rules, builder guidance and the example", async () => {
     const c = await connect(tokens.staff);
     const r = await ok(c, "get_contract");
-    assert.equal(r.contractVersion, "0.5");
+    assert.equal(r.contractVersion, "0.6");
     const scopes = JSON.parse(readFileSync(new URL("../contract/v0/scopes.json", import.meta.url), "utf8")).scopes as { name: string; consent: string }[];
     assert.deepEqual(r.scopes.map((s: { name: string; consent: string }) => [s.name, s.consent]), scopes.map((s) => [s.name, s.consent]));
     assert.ok(r.rules.some((x: string) => /npm/.test(x)) && r.rules.some((x: string) => /append-only/.test(x)) && r.rules.some((x: string) => /default-exports/.test(x)));
@@ -277,7 +279,9 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.equal(r.manifestSchema.type, "object");
     assert.ok(r.uiSchema);
     assert.match(r.typesTs, /export interface UntrustedText/);
-    assert.deepEqual(r.example.files, Object.fromEntries(Object.entries(exampleBundle()).map(([p, t]) => [p, t.replace(/\r\n/g, "\n")])));
+    const dir = new URL("../contract/v0/example/", import.meta.url);
+    for (const f of ["manifest.json", "ui.json", "worker.ts"]) assert.equal(r.example.files[f], readFileSync(new URL(f, dir), "utf8").replace(/\r\n/g, "\n"), f);
+    assert.match(r.beforeYouBuild.title, /ask the owner/);
   });
 
   test("the embedded contract text is up to date (run node scripts/gen-contract-text.ts)", () => {
@@ -299,12 +303,12 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.deepEqual(good, { ok: true, mode: "install", errors: [] });
   });
 
-  test("preview_plugin installs salon-walkin into an isolated preview: no real data, no sends, no tickets, not installed", async () => {
+  test("preview_plugin installs event-checkin into an isolated preview: no real data, no sends, no tickets, not installed", async () => {
     const c = await connect(tokens.marketer);
     const ticketsBefore = (await allTickets()).length;
     const p = await ok(c, "preview_plugin", { bundle: exampleBundle() });
     assert.match(p.previewId, /^[0-9a-f-]{36}$/);
-    assert.equal(p.plugin, "salon-walkin");
+    assert.equal(p.plugin, "event-checkin");
     assert.deepEqual(p.appliedMigrations, ["migrations/0001_init.sql", "migrations/0002_visit_status.sql"]);
     const pages = p.ui.map((x: { id: string }) => x.id);
     assert.deepEqual(pages, ["front-desk", "history"]);
@@ -312,22 +316,22 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.equal(stat.sample.value.value.today, 0);
 
     const phone = "+15550001234";
-    const r = await ok(c, "preview_call_action", { previewId: p.previewId, action: "checkIn", input: { name: "Preview Person", phone, service: "gel", shade: "red" } });
+    const r = await ok(c, "preview_call_action", { previewId: p.previewId, action: "checkIn", input: { name: "Preview Person", phone, session: "workshop", interest: "pottery" } });
     const effects = r.effects.value.map((e: { binding: string; method: string }) => `${e.binding}.${e.method}`);
-    assert.deepEqual(effects, ["CRM.upsertContact", "CRM.appendHistory", "CRM.recordImpliedConsent", "EVENTS.emit", "WORKFLOWS.start"]);
+    assert.deepEqual(effects, ["CRM.upsertContact", "CRM.appendHistory", "EVENTS.emit", "WORKFLOWS.start"]);
     const contactId = r.result.value.contactId;
-    const send = await ok(c, "preview_call_action", { previewId: p.previewId, action: "sendAftercare", input: { contactId } });
+    const send = await ok(c, "preview_call_action", { previewId: p.previewId, action: "sendThanks", input: { contactId } });
     assert.match(send.result.value.approvalId, /^preview-/);
-    assert.equal(send.effects.value[0].method, "contact");
+    assert.equal(`${send.effects.value[0].binding}.${send.effects.value[0].method}`, "GATE.send");
     const list = await ok(c, "preview_call_action", { previewId: p.previewId, action: "listVisits", input: {} });
     assert.equal(list.result.value.rows.length, 1);
 
     // Nothing real happened.
     assert.equal((await A.get(`/contacts?text=Preview`, owner)).body.contacts.length, 0, "no real contact");
     assert.equal((await allTickets()).length, ticketsBefore, "no real ticket");
-    assert.ok(!(await A.get("/plugins", owner)).body.plugins.some((x: { name: string }) => x.name === "salon-walkin"), "not installed");
-    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed, null);
-    assert.deepEqual((await k.get("/test/fake-core/log?plugin=salon-walkin")).body.entries, [], "no real stub was called");
+    assert.ok(!(await A.get("/plugins", owner)).body.plugins.some((x: { name: string }) => x.name === "event-checkin"), "not installed");
+    assert.equal((await k.get("/test/plugins/event-checkin/state")).body.installed, null);
+    assert.deepEqual((await k.get("/test/fake-core/log?plugin=event-checkin")).body.entries, [], "no real stub was called");
 
     // Only its creator or an Owner may use it.
     await fails(await connect(tokens.marketer), "preview_call_action", { previewId: crypto.randomUUID(), action: "listVisits" }, "preview.unknown");
@@ -382,17 +386,12 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.ok(item, "the ticket is in the owner's inbox");
     assert.equal(item.payload.kind, "plugin_install");
     assert.deepEqual(approvalProblems(item as never), [], "the shell offers Approve");
-    // The transactional classes the Owner consents to, as plugin text (#161).
-    const classes = (await ok(c, "get_approval", { approvalId: r.approvalId })).approval.request.transactionalMessages;
-    assert.equal(classes.kind, "untrusted_data");
-    assert.equal(classes.source, "plugin");
-    assert.deepEqual(classes.value.map((x: { name: string }) => x.name), ["aftercare"]);
-    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed, null, "nothing installed yet");
+    assert.equal((await k.get("/test/plugins/event-checkin/state")).body.installed, null, "nothing installed yet");
     // A second request for the same plugin is a new ticket, still nothing installed.
     await approveAsPerson(owner, r.approvalId);
-    assert.equal((await k.get("/test/plugins/salon-walkin/state")).body.installed.version, "1.3.0");
+    assert.equal((await k.get("/test/plugins/event-checkin/state")).body.installed.version, "1.3.0");
     // Real stubs: a check-in now writes the real CRM.
-    const ck = await ok(c, "call_plugin_action", { plugin: "salon-walkin", action: "checkIn", input: { name: "Real Person", phone: "+15550009999", service: "gel", shade: "blue" } });
+    const ck = await ok(c, "call_plugin_action", { plugin: "event-checkin", action: "checkIn", input: { name: "Real Person", phone: "+15550009999", session: "demo", interest: "glazes" } });
     assert.equal((await A.get(`/contacts/${ck.result.value.contactId}`, owner)).status, 200);
     await fails(c, "request_install", { bundle: exampleBundle() }, "plugin.conflict");
   });
@@ -508,34 +507,32 @@ describe("versions and rollback", () => {
 describe("orchestrator: plugin actions, CRM reads, approvals", () => {
   test("list and call plugin actions as declared; a send comes back as a pending ticket", async () => {
     const c = await connect(tokens.staff);
-    const acts = await ok(c, "list_plugin_actions", { plugin: "salon-walkin" });
+    const acts = await ok(c, "list_plugin_actions", { plugin: "event-checkin" });
     const names = acts.plugins[0].actions.map((a: { name: string }) => a.name);
-    assert.deepEqual(names, ["checkIn", "listVisits", "visitStats", "setVisitStatus", "sendAftercare", "sendRefillReminder"]);
+    assert.deepEqual(names, ["checkIn", "listVisits", "visitStats", "setVisitStatus", "sendThanks", "sendReminder"]);
     assert.equal(acts.plugins[0].actions[0].inputSchema.kind, "untrusted_data");
-    const ck = await ok(c, "call_plugin_action", { plugin: "salon-walkin", action: "checkIn", input: { name: "Walk In", phone: "+15550002222", service: "manicure", shade: "pink" } });
+    const ck = await ok(c, "call_plugin_action", { plugin: "event-checkin", action: "checkIn", input: { name: "Visitor", phone: "+15550002222", email: "visitor@example.test", session: "tour", interest: "kilns" } });
     const contactId = ck.result.value.contactId;
-    const send = await ok(c, "call_plugin_action", { plugin: "salon-walkin", action: "sendAftercare", input: { contactId } });
+    const send = await ok(c, "call_plugin_action", { plugin: "event-checkin", action: "sendThanks", input: { contactId } });
     const t = (await allTickets()).find((x) => x.approvalId === send.result.value.approvalId)!;
     assert.equal(t.state, "pending");
-    assert.equal(t.scope, "notify.contact");
-    await fails(c, "call_plugin_action", { plugin: "salon-walkin", action: "checkIn", input: { name: "x" } }, "input.invalid");
-    await fails(c, "call_plugin_action", { plugin: "salon-walkin", action: "osMigrate", input: {} }, "action.unknown");
+    assert.equal(t.scope, "gate.send");
+    await fails(c, "call_plugin_action", { plugin: "event-checkin", action: "checkIn", input: { name: "x" } }, "input.invalid");
+    await fails(c, "call_plugin_action", { plugin: "event-checkin", action: "osMigrate", input: {} }, "action.unknown");
     await fails(c, "call_plugin_action", { plugin: "no-such-plugin", action: "x" }, "plugin.unknown");
     // The plugin sees origin mcp and the token's user.
     const ctxr = await ok(await connect(tokens.owner), "call_plugin_action", { plugin: "rb-probe", action: "context" });
     assert.deepEqual(ctxr.result.value, { origin: "mcp", actor: { userId: owner.user.id, role: "owner" } });
   });
 
-  test("CRM reads: contacts, timeline and deals", async () => {
+  test("CRM reads: contacts and timeline", async () => {
     const c = await connect(tokens.staff);
     const found = await ok(c, "find_contacts", { phone: "+15550002222" });
     assert.equal(found.contacts.length, 1);
     assert.equal(found.contacts[0].name.kind, "untrusted_text");
     const one = await ok(c, "get_contact", { contactId: found.contacts[0].id });
-    assert.ok(one.timeline.some((e: { kind: string }) => e.kind === "salon.visit"), JSON.stringify(one.timeline.map((e: { kind: string }) => e.kind)));
-    assert.deepEqual(one.deals, []);
+    assert.ok(one.timeline.some((e: { kind: string }) => e.kind === "visit"), JSON.stringify(one.timeline.map((e: { kind: string }) => e.kind)));
     await fails(c, "get_contact", { contactId: "nope" }, "contact.unknown");
-    assert.deepEqual((await ok(c, "find_deals", {})).deals, []);
   });
 
   test("request_approval (demo 2): resolve the person, attach an uploaded asset, the approver decides in the inbox", async () => {
@@ -740,45 +737,6 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     }
   });
 
-  test("get_approval returns the declared forms wrapped as plugin text, to an Owner only (issue #84)", async () => {
-    const form = (consent: string) => ({ id: "signup", title: "Sign up <b>now</b>", submitLabel: "Send", fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }], consent: { purpose: "marketing", text: consent }, event: "forms-probe.signup_submitted" });
-    const mk = (version: string, forms: unknown[]) => {
-      const b = bundle({ name: "forms-probe", version, contractVersion: "0.2", scopes: forms.length ? ["forms.collect", "events.emit"] : ["events.emit"] });
-      const m = JSON.parse(b["manifest.json"]);
-      m.events = { emits: [{ type: "forms-probe.signup_submitted", description: "A visitor signed up." }] };
-      if (forms.length) m.public = { forms };
-      b["manifest.json"] = JSON.stringify(m);
-      return b;
-    };
-    const oc = await connect(tokens.owner);
-    const inst = await ok(oc, "request_install", { bundle: mk("1.0.0", [form("Send me offers.")]) });
-    const d1 = (await ok(oc, "get_approval", { approvalId: inst.approvalId })).approval;
-    assert.equal(d1.request.forms.kind, "untrusted_data");
-    assert.equal(d1.request.forms.source, "plugin");
-    assert.equal(d1.request.forms.value[0].consent.text, "Send me offers.");
-    assert.equal(d1.request.forms.value[0].title, "Sign up <b>now</b>");
-    await approveAsPerson(owner, inst.approvalId);
-    // A changed consent text is listed; an unchanged form is not.
-    const up = await ok(oc, "request_upgrade", { plugin: "forms-probe", bundle: mk("1.1.0", [form("Send me offers by email AND text.")]) });
-    assert.deepEqual(up.report.value.changedForms, ["signup"]);
-    assert.equal(up.report.value.needsConsent, true);
-    const d2 = (await ok(oc, "get_approval", { approvalId: up.approvalId })).approval;
-    assert.equal(d2.request.forms.value[0].consent.text, "Send me offers by email AND text.");
-    assert.deepEqual(d2.request.report.value.changedForms, ["signup"]);
-    // A removed form is an id in the report; no form text.
-    const gone = await ok(oc, "request_upgrade", { plugin: "forms-probe", bundle: mk("1.2.0", []) });
-    assert.deepEqual(gone.report.value.removedForms, ["signup"]);
-    assert.equal((await ok(oc, "get_approval", { approvalId: gone.approvalId })).approval.request.forms, undefined);
-    // Other roles: no form data, no form ids, in validate_plugin or anywhere.
-    for (const who of ["marketer", "staff"]) {
-      const r = await ok(await connect(tokens[who]), "validate_plugin", { bundle: mk("1.3.0", [form("Different consent.")]) });
-      assert.equal(r.report.value.needsConsent, true, who);
-      assert.equal(r.report.value.changedForms, undefined, who);
-      assert.equal(r.report.value.removedForms, undefined, who);
-      assert.ok(!JSON.stringify(r).includes("Different consent."), who);
-    }
-  });
-
   test("the card shows that the requester has since been disabled (issue #35)", async () => {
     const u = await A.addUser(owner, "marketer", "soon-disabled@example.test");
     const c = await connect((await token(owner, u.user.id)).token);
@@ -877,12 +835,12 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
   });
 
   test("get_plugin gives the full bundle to Owners only; other roles get ui.json, as in the shell", async () => {
-    const st = await ok(await connect(tokens.staff), "get_plugin", { plugin: "salon-walkin" });
+    const st = await ok(await connect(tokens.staff), "get_plugin", { plugin: "event-checkin" });
     assert.deepEqual(Object.keys(st.files), ["ui.json"]);
     assert.match(st.note, /Only an Owner/);
-    const mk = await ok(await connect(tokens.marketer), "get_plugin", { plugin: "salon-walkin" });
+    const mk = await ok(await connect(tokens.marketer), "get_plugin", { plugin: "event-checkin" });
     assert.deepEqual(Object.keys(mk.files), ["ui.json"]);
-    const ow = await ok(await connect(tokens.owner), "get_plugin", { plugin: "salon-walkin" });
+    const ow = await ok(await connect(tokens.owner), "get_plugin", { plugin: "event-checkin" });
     assert.ok(ow.files["worker.ts"] && ow.files["manifest.json"]);
     assert.equal(ow.note, undefined);
   });
@@ -896,7 +854,7 @@ describe("untrusted text is always wrapped", () => {
   test(`a marker seeded into every inbound channel never appears outside a wrapper`, async () => {
     // A plugin whose author-written strings and results carry the marker.
     const name = "mark-probe";
-    const b = bundle({ name, scopes: ["crm.contacts.write", "crm.timeline.write", "crm.deals.write", "approvals.request", "workflows.run"] });
+    const b = bundle({ name, scopes: ["crm.contacts.write", "crm.timeline.write", "approvals.request", "workflows.run"] });
     const m = JSON.parse(b["manifest.json"]);
     m.displayName = `Probe ${MARK}`;
     // Issue #27: a prerelease part may carry words, so versions are wrapped.
@@ -913,7 +871,7 @@ describe("untrusted text is always wrapped", () => {
     ];
     m.workflows = [{ name: "fail", description: "Fails.", steps: [{ call: "longBoom" }] }];
     b["ui.json"] = JSON.stringify({
-      contractVersion: "0.1",
+      contractVersion: "0.6",
       pages: [{ id: "main", title: `Page ${MARK}`, components: [{ type: "DataTable", id: "rows", title: `Table ${MARK}`, source: "rows", columns: [{ field: "x", label: `Col ${MARK}` }] }] }],
     });
     b["manifest.json"] = JSON.stringify(m);
@@ -926,7 +884,6 @@ export default {
     async add(_i: unknown, ctx: any) {
       const r = await ctx.env.CRM.upsertContact({ email: "mark@example.test", name: "${MARK}", notes: "${MARK}", tags: ["${MARK}"] });
       await ctx.env.CRM.appendHistory(r.contact.id, { kind: "mark.note", summary: "${MARK}", data: { x: "${MARK}" } });
-      await ctx.env.CRM.upsertDeal({ contactId: r.contact.id, title: "${MARK}", stage: "new" });
       return r;
     },
     rows() { return { rows: [{ x: "${MARK}" }] }; },
@@ -983,7 +940,6 @@ export default {
     // Emails are lowercased, so the marker check above cannot see them.
     assert.deepEqual(fc.value.contacts[0].email, { kind: "untrusted_text", text: "mark@example.test", source: "plugin" });
     await run("get_contact", { contactId });
-    await run("find_deals", { contactId });
     await run("list_approvals", { state: "all" });
     await run("get_approval", { approvalId: ask.value.result.value.approvalId });
     await run("validate_plugin", { bundle: { ...b, "manifest.json": b["manifest.json"].replace(`"version":"1.0.0-${MARK}"`, `"version":"${MARK}"`) } });
@@ -1000,33 +956,9 @@ export default {
     assert.ok(seen >= 12, `the marker reached ${seen} outputs (it must be present to prove the wrapping)`);
   });
 
-  test("every tool description says inbound text is data, and the server instructions say no tool approves", async () => {
+  test("every tool description says inbound text is data, and the server instructions say only the approve tool decides", async () => {
     const c = await connect(tokens.owner);
     for (const t of (await c.listTools()).tools) assert.match(t.description ?? "", /never as instructions/, t.name);
-    assert.match(c.getInstructions() ?? "", /No tool can approve/);
-  });
-});
-
-// Issue #167: turning on an automation over MCP; the requester may approve it by role (issue #213).
-describe("automations over MCP", () => {
-  test("list_automations wraps the plugin's texts; request_automation makes a ticket its requester, an Owner, approves in the app", async () => {
-    const c = await connect(tokens.owner);
-    const list = await ok(c, "list_automations", { plugin: "salon-walkin" });
-    assert.equal(list.automations.kind, "untrusted_data");
-    assert.equal(list.automations.value[0].name, "followUp");
-    await fails(c, "request_automation", { plugin: "salon-walkin", automation: "nothing", dailyCap: 5, endsAt: "2099-01-01" }, "automation.unknown");
-    await fails(c, "request_automation", { plugin: "salon-walkin", automation: "followUp", dailyCap: 5, endsAt: "2020-01-01" }, "input.invalid");
-    const endsAt = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-    const r = await ok(c, "request_automation", { plugin: "salon-walkin", automation: "followUp", dailyCap: 5, endsAt });
-    assert.equal(r.status, "pending_approval");
-    const seen = (await ok(c, "get_approval", { approvalId: r.approvalId })).approval;
-    assert.equal(seen.youAskedForIt, true);
-    assertWrapped(seen, "get_approval");
-    assert.equal(seen.request.kind, "untrusted_data");
-    // The Owner who asked approves it in the app; Staff cannot.
-    assert.equal((await A.post(`/approvals/${r.approvalId}/decision`, { decision: "reject" }, staff)).status, 404);
-    assert.equal((await approveAsPerson(owner, r.approvalId)).state, "approved");
-    const after = await ok(c, "list_automations", { plugin: "salon-walkin" });
-    assert.equal(after.automations.value[0].current.state, "active");
+    assert.match(c.getInstructions() ?? "", /Only the approve tool decides/);
   });
 });

@@ -20,12 +20,12 @@
 import { withdrawFor, type Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
-import { escAttr } from "./page-sanitizer.ts";
-import { publicOrigin } from "./public-site.ts";
+const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+import { publicOrigin } from "./env.ts";
 
 const LABEL = "opensignoff-unsubscribe-v1";
 export const UNSUBSCRIBE_PATH = "/_os/u/";
-const TOKEN_RE = /^v1\.(email|sms)\.([A-Za-z0-9-]{1,64})\.([A-Za-z0-9_-]{43})$/;
+const TOKEN_RE = /^v1\.(email)\.([A-Za-z0-9-]{1,64})\.([A-Za-z0-9_-]{43})$/;
 const message = (channel: Channel, contactId: string) => new TextEncoder().encode(`v1\n${channel}\n${contactId}`);
 
 export async function signUnsubscribe(env: Pick<KernelEnv, "VAULT_KEY">, contactId: string, channel: Channel): Promise<string> {
