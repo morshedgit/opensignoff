@@ -47,7 +47,7 @@ import {
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-DCV36K3T.js";
+} from "./shared-GAFNTMKW.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };

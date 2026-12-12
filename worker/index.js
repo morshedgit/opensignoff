@@ -169,7 +169,7 @@ import {
   withTokens,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-DCV36K3T.js";
+} from "./shared-GAFNTMKW.js";
 
 // node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2042,7 +2042,7 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "6281f7a850f80c0b8cf4ca797e184d94ee89fd03fd9eeff352d786e1009d1aad";
+var CONTRACT_DIGEST = "eddec34fbc7235f607dd4151df6ba17e2756bc336f91b7861ebe8308f49818de";
 var CONTRACT_HEADER = "x-opensignoff-contract";
 
 // worker/kernel/contact-save.ts
@@ -2377,7 +2377,8 @@ function sealedFrame(document) {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
       "content-security-policy": SEALED_FRAME_CSP,
-      "cache-control": "no-store"
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer"
     }
   });
 }
@@ -20421,7 +20422,8 @@ var AUTHORING_RULES = [
   `CRM.searchContacts({ tags?, fields?: [{ field: "<plugin>.<name>", is? | in? }] (only this plugin's own fields), event?: { kind, source?, withinDays?, absent? } (needs crm.timeline.read), limit? }) (crm.contacts.read) returns { ids, count, more }: up to 1000 ids by default and 10000 at most, the count up to 100000.`,
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite topic, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin sees and changes only its own fields. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
-  "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it."
+  "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
+  "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters, not Home, Contacts, Approvals, Plugins or Settings. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns."
 ];
 var BUILDER_GUIDANCE = {
   title: "Before you build a plugin that collects information, ask the owner",
@@ -20436,7 +20438,8 @@ var BUILDER_GUIDANCE = {
     "Which URL parameters to keep (utm_source, utm_campaign, click ids, your own) and into which contact fields: declare them in contactFields and map them in form.keep.",
     "First or latest for each: first keeps where a person first came from, latest where they came from most recently.",
     "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way."
-  ]
+  ],
+  inTheMenu: "Put marketing kinds under one section, e.g. Marketing, and give lists columns, a status and row actions."
 };
 async function getContract() {
   return {

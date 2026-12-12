@@ -6736,6 +6736,39 @@ var manifest_schema_default = {
                 type: "string",
                 pattern: "^[a-z][a-z0-9-]{0,39}$"
               },
+              menu: {
+                description: "Where the app lists this kind: under a top-level menu section with this label (the same label from several plugins is one section), sorted by order, then by plural. Without it the kind stays under its plugin.",
+                $ref: "#/$defs/menu"
+              },
+              list: {
+                description: `What the kind's list shows besides the name: columns (this kind's own field names), status (one of its fields; the list shows All and each value present as filter tabs), and actions (names of this plugin's own actions, each a button on every row, called with { "id": "<the thing's id>" } as the signed-in person).`,
+                type: "object",
+                additionalProperties: false,
+                minProperties: 1,
+                properties: {
+                  columns: {
+                    type: "array",
+                    maxItems: 8,
+                    uniqueItems: true,
+                    items: {
+                      $ref: "#/$defs/identifier"
+                    }
+                  },
+                  status: {
+                    $ref: "#/$defs/identifier"
+                  },
+                  actions: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 4,
+                    uniqueItems: true,
+                    items: {
+                      type: "string",
+                      pattern: "^[a-z][a-zA-Z0-9]{0,47}$"
+                    }
+                  }
+                }
+              },
               fields: {
                 type: "array",
                 minItems: 1,
@@ -6830,6 +6863,26 @@ var manifest_schema_default = {
       type: "string",
       maxLength: 253,
       pattern: "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+    },
+    menu: {
+      description: "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the kernel's own sections (Home, Contacts, Approvals, Plugins, Settings). The same label from several plugins is one section. order sorts the entries in a section, lower first; entries without one come after, then by name.",
+      type: "object",
+      required: [
+        "section"
+      ],
+      additionalProperties: false,
+      properties: {
+        section: {
+          type: "string",
+          minLength: 1,
+          maxLength: 40
+        },
+        order: {
+          type: "integer",
+          minimum: 0,
+          maximum: 1e3
+        }
+      }
     }
   }
 };
@@ -6871,6 +6924,10 @@ var ui_schema_default = {
           },
           title: {
             $ref: "#/$defs/label"
+          },
+          menu: {
+            description: "Where the app lists this page: under a top-level menu section with this label, as a store kind's menu. Without it the page stays under its plugin.",
+            $ref: "#/$defs/menu"
           },
           components: {
             type: "array",
@@ -7245,6 +7302,26 @@ var ui_schema_default = {
           type: "integer",
           minimum: 120,
           maximum: 1200
+        }
+      }
+    },
+    menu: {
+      description: "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the kernel's own sections (Home, Contacts, Approvals, Plugins, Settings). The same label from several plugins is one section. order sorts the entries in a section, lower first; entries without one come after, then by name.",
+      type: "object",
+      required: [
+        "section"
+      ],
+      additionalProperties: false,
+      properties: {
+        section: {
+          type: "string",
+          minLength: 1,
+          maxLength: 40
+        },
+        order: {
+          type: "integer",
+          minimum: 0,
+          maximum: 1e3
         }
       }
     }
@@ -7780,6 +7857,14 @@ var credentialHeaderForbidden = (header) => {
   const h = header.toLowerCase();
   return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
 };
+var KERNEL_SECTIONS = ["Home", "Contacts", "Approvals", "Plugins", "Settings"];
+var HIDDEN_IN_LABEL = /[\p{Cc}\p{Cf}\u2028\u2029\uFE00-\uFE0F]/u;
+function menuLabelProblem(label) {
+  if (HIDDEN_IN_LABEL.test(label)) return "the section label has a hidden or control character";
+  if (label.trim() !== label) return "the section label has spaces at its start or end";
+  if (KERNEL_SECTIONS.some((k2) => k2.toLowerCase() === label.toLowerCase())) return `"${label}" is one of the app's own sections (${KERNEL_SECTIONS.join(", ")})`;
+  return null;
+}
 var CONTACT_FIELD_TEXT_MAX = 500;
 var isCalendarDay = (v) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
@@ -7960,6 +8045,7 @@ function checkStore(m, add) {
   const s3 = m.store;
   const bad9 = (path, message2) => add("manifest.store", "manifest.json", `/store${path}`, message2);
   const own = new Set(s3.kinds.map((k2) => k2.name));
+  const actionNames = new Set(m.actions.map((a2) => a2.name));
   const kindNames = /* @__PURE__ */ new Set();
   s3.kinds.forEach((k2, i4) => {
     if (kindNames.has(k2.name)) bad9(`/kinds/${i4}/name`, `kind ${k2.name} is declared twice`);
@@ -7973,6 +8059,20 @@ function checkStore(m, add) {
       if (f3.type === "link" !== (f3.to !== void 0)) bad9(at, "to belongs to a link field, and a link field needs it");
       if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad9(`${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     });
+    if (k2.menu) {
+      const problem = menuLabelProblem(k2.menu.section);
+      if (problem) add("manifest.menu", "manifest.json", `/store/kinds/${i4}/menu/section`, problem);
+    }
+    const l2 = k2.list;
+    if (l2) {
+      (l2.columns ?? []).forEach((col, j) => {
+        if (!names.has(col)) bad9(`/kinds/${i4}/list/columns/${j}`, `${k2.name} has no field "${col}"`);
+      });
+      if (l2.status !== void 0 && !names.has(l2.status)) bad9(`/kinds/${i4}/list/status`, `${k2.name} has no field "${l2.status}"`);
+      (l2.actions ?? []).forEach((a2, j) => {
+        if (!actionNames.has(a2)) bad9(`/kinds/${i4}/list/actions/${j}`, `no action named "${a2}" in manifest.json`);
+      });
+    }
   });
 }
 function eventReadScopes(type, emitters) {
@@ -8057,6 +8157,10 @@ function checkUi(ui, m, add) {
   let homeCards = 0;
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
+    if (page.menu) {
+      const problem = menuLabelProblem(page.menu.section);
+      if (problem) add("ui.menu", F, `/pages/${p}/menu/section`, problem);
+    }
     page.components.forEach((c2, i4) => {
       const at = `/pages/${p}/components/${i4}`;
       claim(c2.id, `${at}/id`);
@@ -13642,8 +13746,27 @@ async function allKinds(env, plugins2) {
   const out = [];
   for (const p of plugins2 ?? await installedPlugins(env)) {
     if (!effectiveScopes(p.manifest.scopes).includes("store.write")) continue;
+    const actions = new Map(p.manifest.actions.map((a2) => [a2.name, a2]));
     for (const k2 of p.manifest.store?.kinds ?? []) {
-      out.push({ name: `${p.name}.${k2.name}`, title: k2.title, plural: k2.plural, owner: p.name, description: k2.description ?? "", ...k2.preview ? { preview: k2.preview } : {}, fields: k2.fields.map((f3) => ({ ...f3, ...f3.to ? { to: resolveTo(p.name, f3.to) } : {} })) });
+      const list = k2.list ? {
+        columns: k2.list.columns ?? [],
+        ...k2.list.status ? { status: k2.list.status } : {},
+        actions: (k2.list.actions ?? []).flatMap((n3) => {
+          const a2 = actions.get(n3);
+          return a2 ? [{ name: a2.name, title: a2.title ?? a2.name, ...a2.roles ? { roles: a2.roles } : {} }] : [];
+        })
+      } : void 0;
+      out.push({
+        name: `${p.name}.${k2.name}`,
+        title: k2.title,
+        plural: k2.plural,
+        owner: p.name,
+        description: k2.description ?? "",
+        ...k2.preview ? { preview: k2.preview } : {},
+        ...k2.menu ? { menu: { section: k2.menu.section, ...k2.menu.order !== void 0 ? { order: k2.menu.order } : {} } } : {},
+        ...list ? { list } : {},
+        fields: k2.fields.map((f3) => ({ ...f3, ...f3.to ? { to: resolveTo(p.name, f3.to) } : {} }))
+      });
     }
   }
   return out;
@@ -13733,7 +13856,7 @@ async function listThingViews(env, kindName, o3 = {}) {
   return { things: r3.things.map((t4) => thingView(t4, kind)), next: r3.next };
 }
 function kindView(k2) {
-  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, fields: k2.fields };
+  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, ...k2.menu ? { menu: k2.menu } : {}, ...k2.list ? { list: k2.list } : {}, fields: k2.fields };
 }
 async function htmlField(env, kindName, field) {
   const kind = await kindNamed(env, kindName);

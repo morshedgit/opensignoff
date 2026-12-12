@@ -450,6 +450,39 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]{0,39}$"
               },
+              "menu": {
+                "description": "Where the app lists this kind: under a top-level menu section with this label (the same label from several plugins is one section), sorted by order, then by plural. Without it the kind stays under its plugin.",
+                "$ref": "#/$defs/menu"
+              },
+              "list": {
+                "description": "What the kind's list shows besides the name: columns (this kind's own field names), status (one of its fields; the list shows All and each value present as filter tabs), and actions (names of this plugin's own actions, each a button on every row, called with { \"id\": \"<the thing's id>\" } as the signed-in person).",
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "columns": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/$defs/identifier"
+                    }
+                  },
+                  "status": {
+                    "$ref": "#/$defs/identifier"
+                  },
+                  "actions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-zA-Z0-9]{0,47}$"
+                    }
+                  }
+                }
+              },
               "fields": {
                 "type": "array",
                 "minItems": 1,
@@ -544,6 +577,26 @@
       "type": "string",
       "maxLength": 253,
       "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+    },
+    "menu": {
+      "description": "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the kernel's own sections (Home, Contacts, Approvals, Plugins, Settings). The same label from several plugins is one section. order sorts the entries in a section, lower first; entries without one come after, then by name.",
+      "type": "object",
+      "required": [
+        "section"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
     }
   }
 }

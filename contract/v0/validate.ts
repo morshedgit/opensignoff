@@ -120,8 +120,27 @@ export type Manifest = {
 // The kinds a plugin declares (docs/store.md).
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; fields: StoreFieldDecl[] };
 export type StoreDecl = { kinds: StoreKindDecl[] };
+// Where the app lists a kind or a ui.json page (docs/shell.md section 1).
+export type MenuDecl = { section: string; order?: number };
+// What a kind's list shows besides the name (docs/store.md section 1).
+export type ListDecl = { columns?: string[]; status?: string; actions?: string[] };
+
+// The app's own menu sections: a plugin's section may not take one's name,
+// so they stay the kernel's.
+export const KERNEL_SECTIONS: readonly string[] = ["Home", "Contacts", "Approvals", "Plugins", "Settings"];
+// Characters a reader cannot see (controls, format characters such as bidi
+// controls and zero-width joiners, line and paragraph separators, variation
+// selectors): a label holding one could pass for another.
+const HIDDEN_IN_LABEL = /[\p{Cc}\p{Cf}\u2028\u2029\uFE00-\uFE0F]/u;
+// Why a menu section label cannot be used, or null.
+export function menuLabelProblem(label: string): string | null {
+  if (HIDDEN_IN_LABEL.test(label)) return "the section label has a hidden or control character";
+  if (label.trim() !== label) return "the section label has spaces at its start or end";
+  if (KERNEL_SECTIONS.some((k) => k.toLowerCase() === label.toLowerCase())) return `"${label}" is one of the app's own sections (${KERNEL_SECTIONS.join(", ")})`;
+  return null;
+}
 
 //: a contact field a plugin declares. The kernel
 // stores its values under "<plugin>.<name>".
@@ -158,7 +177,7 @@ export function contactFieldProblem(field: ContactFieldDecl, value: unknown): st
 
 type Ui = {
   contractVersion: string;
-  pages: { id: string; components: Record<string, unknown>[] }[];
+  pages: { id: string; menu?: MenuDecl; components: Record<string, unknown>[] }[];
 };
 
 // The most Home cards one plugin may declare.
@@ -382,6 +401,7 @@ function checkStore(m: Manifest, add: Add): void {
   const s = m.store!;
   const bad = (path: string, message: string) => add("manifest.store", "manifest.json", `/store${path}`, message);
   const own = new Set(s.kinds.map((k) => k.name));
+  const actionNames = new Set(m.actions.map((a) => a.name));
   const kindNames = new Set<string>();
   s.kinds.forEach((k, i) => {
     if (kindNames.has(k.name)) bad(`/kinds/${i}/name`, `kind ${k.name} is declared twice`);
@@ -395,6 +415,21 @@ function checkStore(m: Manifest, add: Add): void {
       if ((f.type === "link") !== (f.to !== undefined)) bad(at, "to belongs to a link field, and a link field needs it");
       if (f.to !== undefined && !own.has(f.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f.to)) bad(`${at}/to`, `${f.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     });
+    if (k.menu) {
+      const problem = menuLabelProblem(k.menu.section);
+      if (problem) add("manifest.menu", "manifest.json", `/store/kinds/${i}/menu/section`, problem);
+    }
+    // A list names the kind's own fields and the plugin's own actions.
+    const l = k.list;
+    if (l) {
+      (l.columns ?? []).forEach((col, j) => {
+        if (!names.has(col)) bad(`/kinds/${i}/list/columns/${j}`, `${k.name} has no field "${col}"`);
+      });
+      if (l.status !== undefined && !names.has(l.status)) bad(`/kinds/${i}/list/status`, `${k.name} has no field "${l.status}"`);
+      (l.actions ?? []).forEach((a, j) => {
+        if (!actionNames.has(a)) bad(`/kinds/${i}/list/actions/${j}`, `no action named "${a}" in manifest.json`);
+      });
+    }
   });
 }
 
@@ -508,6 +543,10 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
   let homeCards = 0;
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
+    if (page.menu) {
+      const problem = menuLabelProblem(page.menu.section);
+      if (problem) add("ui.menu", F, `/pages/${p}/menu/section`, problem);
+    }
     page.components.forEach((c, i) => {
       const at = `/pages/${p}/components/${i}`;
       claim(c.id as string, `${at}/id`);
