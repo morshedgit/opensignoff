@@ -7,7 +7,7 @@
 // the card, with no click tracking.
 //
 // The kernel's hook is the smallest one that lets it show, and then perform,
-// exactly what was approved (CLAUDE.md section 7):
+// exactly what was approved:
 // - An Owner or a Marketer writes the message (plain text, or a template
 //   whose only blanks are the kernel's own: the contact's name and first
 //   name, the business name and address) and picks a saved segment and a
