@@ -293,6 +293,35 @@ export type ContactFieldInfo = {
   readonly updatedAt: string;
 };
 
+// A contact's page (issue #218). `consent` is the decision a send relies on,
+// per channel, as GET /api/contacts/:id/consent answers it. `withdrawal` is
+// the stop that stands (how it was made is the kernel's own reason, who
+// recorded it a workspace user or null), and `suppressions` the suppression
+// list's entries for the contact's address on that channel, each with the
+// kernel's words; an entry's id is sent to an Owner only.
+export type ContactConsentState = MessageConsent | { readonly valid: false; readonly status: "none" | "withdrawn" | "pending" | "expired" | "do_not_contact"; readonly at: string | null };
+export type ContactStop = { readonly at: string; readonly how: string; readonly recordedBy: ConsentRecorder };
+export type SuppressionReason = "hard_bounce" | "complaint" | "stop";
+export type ContactSuppression = { readonly id?: string; readonly reason: SuppressionReason; readonly text: string; readonly since: string };
+export type ChannelConsent = { readonly consent: ContactConsentState; readonly withdrawal: ContactStop | null; readonly suppressions: readonly ContactSuppression[] };
+export type ContactConsent = { readonly email: ChannelConsent; readonly sms: ChannelConsent };
+// What a person may type for a contact in the app: a field left out keeps
+// what is stored.
+export type ContactFieldsInput = { readonly name?: string; readonly email?: string; readonly phone?: string };
+// The suppression list (GET /api/suppressions, Owner only). `address` is null
+// once its contact was deleted on request; `text` is the kernel's sentence
+// for the reason; the contact's name is a person's or a plugin's text.
+export type SuppressionInfo = {
+  readonly id: string;
+  readonly channel: "email" | "sms";
+  readonly address: string | null;
+  readonly reason: SuppressionReason;
+  readonly text: string;
+  readonly source: string;
+  readonly createdAt: string;
+  readonly contact: { readonly id: string; readonly name: string | null } | null;
+};
+
 // The do-not-contact list (issue #189): the Owner types an address, the kernel
 // says whether it is listed. Never a list of addresses.
 export type DoNotContactEntry = { readonly channel: "email" | "sms"; readonly listed: boolean; readonly addedAt: string | null };
@@ -472,6 +501,19 @@ export interface KernelClient {
   // Contacts (issue #163). Any role lists them; only an Owner deletes one on
   // request, and only an Owner reads the deletions.
   findContacts(text?: string): Promise<readonly ContactSummary[]>;
+  // Contacts in the app (issue #218). Any role adds a contact (matched by
+  // email, then by phone: `created` says whether it is new) and corrects one
+  // by its id. Any role reads a contact and its consent; recording follows
+  // the kernel's rules (a stop: any role; "agreed": an Owner or a Marketer,
+  // and after a stop an Owner).
+  saveContact(input: ContactFieldsInput): Promise<{ contact: ContactSummary; created: boolean; changed: boolean }>;
+  updateContact(contactId: string, input: ContactFieldsInput): Promise<{ contact: ContactSummary; changed: boolean }>;
+  getContact(contactId: string): Promise<ContactSummary>;
+  getContactConsent(contactId: string): Promise<ContactConsent>;
+  recordConsent(contactId: string, channel: "email" | "sms", basis: "express" | "withdrawn"): Promise<void>;
+  // The suppression list, Owner only. Removing an entry gives no consent.
+  listSuppressions(): Promise<readonly SuppressionInfo[]>;
+  removeSuppression(id: string): Promise<void>;
   deleteContact(contactId: string): Promise<ContactDeletionInfo>;
   listContactDeletions(): Promise<readonly ContactDeletionInfo[]>;
   // The do-not-contact list (issue #189), Owner only.
@@ -532,7 +574,7 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
   const seg = encodeURIComponent;
   let kernelContract: string | null = null;
 
-  async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
     let res: Response;
     try {
       res = await fetchImpl(root + path, {
@@ -645,6 +687,31 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async findContacts(text) {
       const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=100` : "?limit=100";
       return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts${q}`)).contacts;
+    },
+    async saveContact(input) {
+      return call<{ contact: ContactSummary; created: boolean; changed: boolean }>("POST", "/contacts", input);
+    },
+    async updateContact(contactId, input) {
+      return call<{ contact: ContactSummary; changed: boolean }>("POST", `/contacts/${seg(contactId)}`, input);
+    },
+    async getContact(contactId) {
+      return (await call<{ contact: ContactSummary }>("GET", `/contacts/${seg(contactId)}`)).contact;
+    },
+    async getContactConsent(contactId) {
+      type Stops = { withdrawal: ContactStop | null; suppressions: ContactSuppression[] };
+      const r = await call<{ consent: { marketing: Record<"email" | "sms", ContactConsentState> }; stops: Record<"email" | "sms", Stops> }>("GET", `/contacts/${seg(contactId)}/consent`);
+      const of = (channel: "email" | "sms"): ChannelConsent => ({ consent: r.consent.marketing[channel], ...r.stops[channel] });
+      return { email: of("email"), sms: of("sms") };
+    },
+    async recordConsent(contactId, channel, basis) {
+      await call("POST", `/contacts/${seg(contactId)}/consent`, { channel, basis });
+    },
+    async listSuppressions() {
+      return (await call<{ suppressions: SuppressionInfo[] }>("GET", "/suppressions")).suppressions;
+    },
+    async removeSuppression(id) {
+      // Every request that changes something carries a JSON object.
+      await call("DELETE", `/suppressions/${seg(id)}`, {});
     },
     async deleteContact(contactId) {
       return (await call<{ deletion: ContactDeletionInfo }>("POST", `/contacts/${seg(contactId)}/delete`, {})).deletion;

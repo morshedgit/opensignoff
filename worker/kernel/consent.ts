@@ -280,6 +280,27 @@ export async function stoppedOn(env: Pick<KernelEnv, "DB">, contactId: string, c
   return !now.valid && now.status === "withdrawn";
 }
 
+// The stop that stands for the channel, with how it was made and who
+// recorded it (a workspace user; null for the unsubscribe link, a spam
+// complaint or a STOP reply). For the contact's page in the app (issue
+// #218): consentFor's answer stays as the cards and the sends read it. Null
+// when the contact's own records do not say "withdrawn" now. `how` is one
+// of the kernel's own reasons (WITHDRAWAL above).
+export type StandingStop = { at: string; how: string; recordedBy: RecordedBy };
+export async function standingStop(env: Pick<KernelEnv, "DB">, contactId: string, channel: Channel): Promise<StandingStop | null> {
+  const db = await database(env);
+  const rows = (
+    await db
+      .prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = 'marketing' AND cc.channel = ?")
+      .bind(contactId, channel)
+      .all<ConsentRow>()
+  ).results;
+  const now = decide(rows, Date.now());
+  if (now.valid || now.status !== "withdrawn") return null;
+  const last = rows.filter((r) => r.basis === "withdrawn").sort((a, b) => (a.given_at < b.given_at ? 1 : -1))[0];
+  return { at: last.given_at, how: last.reason ?? "", recordedBy: recorder(last) };
+}
+
 export async function recordThroughMcp(env: KernelEnv, contactId: string, channel: Channel, statement: McpStatement, user: { id: string; role: string }): Promise<{ consentId: string | null; already: boolean }> {
   const db = await database(env);
   const contact = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null; phone: string | null }>();

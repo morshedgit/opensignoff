@@ -1,11 +1,13 @@
-// The Contacts view (issue #163, docs/kernel.md section 20).
+// The Contacts view (issues #163 and #218, docs/kernel.md section 20).
 //
-// Every role sees the contact list and can search it. An Owner can delete a
-// contact on the person's request: final, so it asks for a confirm step
-// first, like Unpublish and Disable. Below the list an Owner sees the past
-// deletions, with no personal detail, and for each plugin that could hold the
-// contact's data whether it confirmed. Names are plugin or visitor text:
-// shown as text, hidden characters as markers.
+// Every role sees the contact list, can search it and can add a contact
+// (name, email, phone); each name opens the contact's own page
+// (contact-view.ts). An Owner can delete a contact on the person's request:
+// final, so it asks for a confirm step first, like Unpublish and Disable.
+// Below the list an Owner sees the past deletions, with no personal detail,
+// and for each plugin that could hold the contact's data whether it
+// confirmed. Names are plugin or visitor text: shown as text, hidden
+// characters as markers.
 import type { ContactDeletionInfo, ContactDeletionStatus, ContactFieldInfo, ContactSummary, DoNotContactEntry, DoNotContactRemoval, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
@@ -18,7 +20,46 @@ export type ContactsOptions = {
   format?: FormatOptions;
 };
 
-type Status = { kind: "ok" | "error"; messages: string[] };
+// `title`: what did not work. `open`: the contact a message is about, linked
+// from the notice.
+type Status = { kind: "ok" | "error"; messages: string[]; title?: string; open?: string };
+
+// The three things a person types for a contact, as the forms name them. An
+// empty box is left out: the kernel then keeps what is stored.
+export const CONTACT_INPUTS = ["name", "email", "phone"] as const;
+export function typedContact(values: FormValues): Partial<Record<(typeof CONTACT_INPUTS)[number], string>> {
+  const out: Partial<Record<(typeof CONTACT_INPUTS)[number], string>> = {};
+  for (const k of CONTACT_INPUTS) {
+    const v = values[k];
+    if (typeof v === "string" && v.trim() !== "") out[k] = v.trim();
+  }
+  return out;
+}
+
+// The name, email and phone boxes of the add and edit forms. `prefix` keeps
+// the ids of two forms apart.
+export function contactInputs(prefix: string, value: Partial<Record<(typeof CONTACT_INPUTS)[number], string>>): VNode[] {
+  return [
+    h("div", { class: "field" }, h("label", { for: `f-${prefix}-name` }, "Name"), h("input", { id: `f-${prefix}-name`, name: "name", value: value.name ?? "", autocomplete: "off" })),
+    h("div", { class: "field" }, h("label", { for: `f-${prefix}-email` }, "Email"), h("input", { id: `f-${prefix}-email`, name: "email", type: "email", value: value.email ?? "", autocomplete: "off" })),
+    h(
+      "div",
+      { class: "field" },
+      h("label", { for: `f-${prefix}-phone` }, "Phone"),
+      h("input", { id: `f-${prefix}-phone`, name: "phone", type: "tel", value: value.phone ?? "", autocomplete: "off" }),
+      h("small", { class: "muted" }, "Start with + and the country code, for example +1 202 555 0143."),
+    ),
+  ];
+}
+
+// The hash of a contact's own page.
+export const contactHref = (id: string) => `#/contacts/${encodeURIComponent(id)}`;
+
+// The value of a detail a plugin keeps on a contact (issue #168), as text:
+// it is the plugin's data, never markup.
+export function fieldValue(f: ContactFieldInfo): string {
+  return f.type === "boolean" ? (f.value.value ? "yes" : "no") : reveal(String(f.value.value ?? ""), { newlines: false });
+}
 
 const STATUS_WORDS: Record<ContactDeletionStatus, string> = {
   confirmed: "confirmed",
@@ -33,6 +74,10 @@ export class ContactsView {
   #text = "";
   #confirm: string | null = null;
   #status: Status | undefined;
+  // Issue #218: the add form is open, and what was typed into it when the
+  // kernel refused it.
+  #adding = false;
+  #addKeep: FormValues | null = null;
   // Issue #189: the address the Owner typed, what the kernel said about it,
   // and the status of the last removal. The address stays in this page only.
   #dncAddress = "";
@@ -44,12 +89,15 @@ export class ContactsView {
     this.#o = o;
   }
 
-  // Messages, the search and confirm steps do not survive leaving the page.
+  // Messages, the search, the add form and confirm steps do not survive
+  // leaving the page.
   leave(route: string): void {
     if (route !== "contacts") {
       this.#confirm = null;
       this.#status = undefined;
       this.#text = "";
+      this.#adding = false;
+      this.#addKeep = null;
       this.#dncAddress = "";
       this.#dncResult = null;
       this.#dncConfirm = false;
@@ -75,12 +123,32 @@ export class ContactsView {
         deletions = err instanceof Error ? err : new Error(String(err));
       }
     }
+    const st = this.#status;
     return h(
       "section",
       { class: "contacts" },
       h("h1", {}, "Contacts"),
-      h("p", { class: "muted" }, owner ? "Everyone your plugins and forms have added. When a person asks you to delete what you hold about them, use Delete on request." : "Everyone your plugins and forms have added."),
-      this.#status ? (this.#status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#status.messages.join(" ")) : errorBox("Could not delete the contact.", this.#status.messages)) : null,
+      h(
+        "p",
+        { class: "muted" },
+        owner
+          ? "Everyone you, your plugins and your forms have added. Open a contact to correct it or to record what the person said about marketing messages. When a person asks you to delete what you hold about them, use Delete on request."
+          : "Everyone you, your plugins and your forms have added. Open a contact to correct it or to record what the person said about marketing messages.",
+      ),
+      st
+        ? st.kind === "ok"
+          ? h("div", { class: "notice ok", role: "status", id: "contacts-status" }, st.messages.join(" "), st.open ? [" ", h("a", { href: contactHref(st.open), id: "contact-added-open" }, "Open the contact")] : null)
+          : errorBox(st.title ?? "Could not delete the contact.", st.messages)
+        : null,
+      this.#adding
+        ? this.#addForm()
+        : h(
+            "p",
+            { class: "buttons" },
+            hOn("button", { type: "button", id: "contact-add" }, { click: () => ((this.#adding = true), (this.#status = undefined), this.#o.onChange()) }, "Add a contact"),
+            // The suppression list holds addresses: an Owner's page.
+            owner ? h("a", { class: "button", href: "#/contacts/suppressions", id: "suppressions-link" }, "Suppression list") : null,
+          ),
       hOn(
         "form",
         { class: "form", id: "form-contact-search" },
@@ -101,7 +169,9 @@ export class ContactsView {
                 h(
                   "tr",
                   { id: `contact-${c.id}` },
-                  h("td", {}, c.name ? one(c.name.text) : h("span", { class: "muted" }, "No name")),
+                  // The way into the contact's page, in the first column so a
+                  // phone shows it without scrolling the table sideways.
+                  h("td", {}, h("a", { href: contactHref(c.id), id: `contact-open-${c.id}` }, c.name && c.name.text.trim() !== "" ? one(c.name.text) : "No name")),
                   h("td", {}, one(c.email)),
                   h("td", {}, one(c.phone)),
                   h("td", {}, this.#fields(c.id, c.fields ?? [])),
@@ -113,6 +183,25 @@ export class ContactsView {
           ),
       deletions === null ? null : this.#deletions(deletions, fmt),
       owner ? await this.#doNotContact(fmt) : null,
+    );
+  }
+
+  // Issue #218: any role adds a contact. Like the MCP save_contact tool, the
+  // kernel matches an existing contact by email, then by phone, so the answer
+  // says whether the contact is new.
+  #addForm(): VNode {
+    return h(
+      "div",
+      { class: "card", id: "contact-add-card" },
+      h("h2", {}, "Add a contact"),
+      hOn(
+        "form",
+        { class: "form", id: "form-contact-add" },
+        { submit: (v) => this.add(v) },
+        contactInputs("contact-add", typedContact(this.#addKeep ?? {})),
+        h("p", { class: "muted small" }, "A contact needs an email or a phone. Adding one sends nothing and records no consent: you record what the person said on the contact's page. If a contact with this email or phone is already here, it is changed, not added twice."),
+        h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, "Add the contact"), hOn("button", { type: "button", id: "contact-add-cancel" }, { click: () => ((this.#adding = false), (this.#addKeep = null), (this.#status = undefined), this.#o.onChange()) }, "Cancel")),
+      ),
     );
   }
 
@@ -194,11 +283,10 @@ export class ContactsView {
   #fields(id: string, fields: readonly ContactFieldInfo[]): VNode {
     if (fields.length === 0) return h("span", { class: "muted" }, "None");
     const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
-    const value = (f: ContactFieldInfo) => (f.type === "boolean" ? (f.value.value ? "yes" : "no") : one(f.value.value));
     return h(
       "ul",
       { class: "contact-fields", id: `contact-fields-${id}` },
-      fields.map((f) => h("li", {}, h("strong", {}, one(f.title.text)), ": ", value(f), " ", h("span", { class: "muted" }, "(from ", one(f.displayName.text), ")"))),
+      fields.map((f) => h("li", {}, h("strong", {}, one(f.title.text)), ": ", fieldValue(f), " ", h("span", { class: "muted" }, "(from ", one(f.displayName.text), ")"))),
     );
   }
 
@@ -266,6 +354,21 @@ export class ContactsView {
   async search(values: FormValues): Promise<void> {
     this.#text = typeof values.text === "string" ? values.text.trim() : "";
     this.#confirm = null;
+    this.#o.onChange();
+  }
+
+  async add(values: FormValues): Promise<void> {
+    try {
+      const r = await this.#o.client.saveContact(typedContact(values));
+      this.#adding = false;
+      this.#addKeep = null;
+      const what = r.created ? "The contact was added." : r.changed ? "A contact with this email or phone was already here, so it was changed, not added." : "A contact with these details was already here. Nothing was changed.";
+      this.#status = { kind: "ok", messages: [what, "Nothing was sent, and no consent was recorded."], open: r.contact.id };
+    } catch (err) {
+      // The form stays open with what was typed.
+      this.#addKeep = values;
+      this.#status = { kind: "error", title: "Could not add the contact.", messages: errorMessages(err) };
+    }
     this.#o.onChange();
   }
 

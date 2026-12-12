@@ -14,6 +14,7 @@
 // cookie is also SameSite=Strict. The shell sends no CSRF token, so the
 // kernel does not require one.
 import { Hono, type Context } from "hono";
+import type { ContactInput } from "../../contract/v0/types.ts";
 import { credentialPlaceholder, credentialWire, type Bundle } from "../../contract/v0/validate.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import * as crm from "./crm.ts";
@@ -47,8 +48,9 @@ import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageIn
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
-import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings } from "./consent.ts";
-import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret } from "./suppression.ts";
+import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings, standingStop, type Channel } from "./consent.ts";
+import { saveContactByUser, StopKept } from "./contact-save.ts";
+import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
 import { PhoneSettingsError, phoneSettings, setPhoneSettings } from "./phone.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
@@ -365,7 +367,8 @@ route("POST", "/kept-data/:name/delete", OWNER, async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// Business graph, read only for the workspace team.
+// Business graph: the workspace team reads it, and adds or corrects a
+// contact (issue #218). Everything else is written by plugins.
 // ---------------------------------------------------------------------------
 
 route("GET", "/contacts", ANY_ROLE, async (c) => {
@@ -390,6 +393,55 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   const [history, deals] = await Promise.all([crm.getHistory(c.env, id, { limit: 100 }), crm.findDeals(c.env, { contactId: id, limit: 100 })]);
   const fields = (await contactFieldsView(c.env, id)).map(wrapFieldView);
   return c.json({ contact: { ...contact, fields }, history, deals });
+});
+
+// A person adds or corrects a contact in the app (issue #218): name, email
+// and phone. The write is the one the MCP save_contact tool makes
+// (contact-save.ts), so its rules hold here too: the phone is kept in full
+// international form, a change is noted on the timeline with who made it,
+// and the address of a contact who asked to stop on that channel is not
+// replaced (409 contact.stop-kept). Any role, as for save_contact: every
+// role already reads contacts and saves them through a plugin action.
+//
+// POST /contacts matches by email, then by phone, like save_contact: it
+// adds the contact (201) or changes the one it matched (200), and `created`
+// says which. POST /contacts/:id changes that one contact and refuses an
+// address another contact has. A field left out keeps what is stored.
+const CONTACT_FIELDS = ["name", "email", "phone"];
+function contactInput(body: Record<string, unknown>): ContactInput | Response {
+  const unknown = Object.keys(body).find((k) => !CONTACT_FIELDS.includes(k));
+  return unknown === undefined ? (body as ContactInput) : apiError(400, "input.invalid", `unknown field ${unknown}`);
+}
+function contactSaveError(err: unknown): Response {
+  if (err instanceof StopKept) {
+    const [messages, address] = err.channel === "sms" ? ["text messages", "phone number"] : ["email", "email address"];
+    return apiError(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Their ${address} cannot be changed, because the stop would be left behind. Nothing was saved.`);
+  }
+  if (err instanceof crm.ContactUnknown) return apiError(404, "contact.unknown", "No such contact.");
+  if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
+  throw err;
+}
+
+route("POST", "/contacts", ANY_ROLE, async (c) => {
+  const input = contactInput(c.get("body"));
+  if (input instanceof Response) return input;
+  try {
+    const saved = await saveContactByUser(c.env, input, { userId: c.get("user").id, via: "app" });
+    return c.json(saved, saved.created ? 201 : 200);
+  } catch (err) {
+    return contactSaveError(err);
+  }
+});
+
+route("POST", "/contacts/:id", ANY_ROLE, async (c) => {
+  const input = contactInput(c.get("body"));
+  if (input instanceof Response) return input;
+  try {
+    const { contact, changed } = await saveContactByUser(c.env, input, { userId: c.get("user").id, via: "app" }, c.req.param("id")!);
+    return c.json({ contact, changed });
+  } catch (err) {
+    return contactSaveError(err);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -768,11 +820,26 @@ route("POST", "/settings/sending", OWNER, async (c) => {
   }
 });
 
+// `consent` is the decision a send relies on. `stops` (issue #218, for the
+// contact's page) is what else the page shows per channel: the stop on
+// record, with how it was made and who recorded it, and the suppression
+// list's entries for the contact's address there, in the kernel's words.
+// Every role reads both, as every role reads the do-not-contact status in
+// `consent`: they are about an address the reader already sees. The list
+// itself stays with the Owner (GET /suppressions), and so does an entry's
+// id, which only its removal needs.
 route("GET", "/contacts/:id/consent", ANY_ROLE, async (c) => {
   const id = c.req.param("id")!;
-  if (!(await crm.getContact(c.env, id))) return apiError(404, "contact.unknown", "No such contact.");
-  const [email, sms] = await Promise.all([consentFor(c.env, id, "email"), consentFor(c.env, id, "sms")]);
-  return c.json({ consent: { marketing: { email, sms } } });
+  const contact = await crm.getContact(c.env, id);
+  if (!contact) return apiError(404, "contact.unknown", "No such contact.");
+  const owner = c.get("user").role === "owner";
+  const stopsOn = async (channel: Channel) => {
+    const address = channel === "email" ? contact.email : contact.phone;
+    const [withdrawal, entries] = await Promise.all([standingStop(c.env, id, channel), address ? suppressionsFor(c.env, channel, address) : []]);
+    return { withdrawal, suppressions: entries.map((e) => ({ ...(owner ? { id: e.id } : {}), reason: e.reason, text: suppressedText(e.reason, channel), since: e.since })) };
+  };
+  const [email, sms, emailStops, smsStops] = await Promise.all([consentFor(c.env, id, "email"), consentFor(c.env, id, "sms"), stopsOn("email"), stopsOn("sms")]);
+  return c.json({ consent: { marketing: { email, sms } }, stops: { email: emailStops, sms: smsStops } });
 });
 
 // Any role records a withdrawal (a person at the front desk hears "stop");
@@ -834,7 +901,10 @@ route("GET", "/do-not-contact/removals", OWNER, async (c) => c.json({ removals: 
 route("GET", "/suppressions", OWNER, async (c) => {
   const address = c.req.query("address");
   if (address !== undefined && address.length > 320) return apiError(400, "input.invalid", "address must be at most 320 characters.");
-  return c.json({ suppressions: await listSuppressions(c.env, address === undefined ? {} : { address }) });
+  const list = await listSuppressions(c.env, address === undefined ? {} : { address });
+  // Each with the kernel's sentence for its reason (issue #218), the one a
+  // contact's page shows too.
+  return c.json({ suppressions: list.map((s) => ({ ...s, text: suppressedText(s.reason, s.channel) })) });
 });
 
 route("DELETE", "/suppressions/:id", OWNER, async (c) => {

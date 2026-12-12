@@ -10,8 +10,10 @@
 //   #/team                      workspace users and invites (Owner)
 //   #/tokens                    MCP tokens (Owner)
 //   #/pages                     live public pages, with Unpublish (issue #93)
-//   #/contacts                  contacts; Owner: delete on request (issue #163)
-//   #/segments                  segments; Owner and Marketer build them (issue #158)
+//   #/contacts                  contacts: add one; Owner: delete on request (issues #163, #218)
+//   #/contacts/<id>             one contact: details, consent per channel (issue #218)
+//   #/contacts/suppressions     the suppression list (Owner, issue #218)
+//   #/segments                 segments; Owner and Marketer build them (issue #158)
 //   #/settings/business         business name and address (Owner sets it)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
 //   #/automations/<name>        a plugin's automations (Owner, Marketer; #167)
@@ -31,6 +33,8 @@ import type { Copy } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { ContactsView } from "./contacts-view.ts";
+import { ContactView } from "./contact-view.ts";
+import { SuppressionsView } from "./suppressions-view.ts";
 import { PagesViews } from "./pages-view.ts";
 import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
@@ -55,6 +59,8 @@ export type Route =
   | { kind: "tokens" }
   | { kind: "pages" }
   | { kind: "contacts" }
+  | { kind: "contact"; id: string }
+  | { kind: "suppressions" }
   | { kind: "segments" }
   | { kind: "business" }
   | { kind: "sending" }
@@ -70,6 +76,9 @@ export type Route =
 
 const SIMPLE = ["plugins", "team", "tokens", "pages", "contacts", "segments", "campaigns", "sign-in", "setup", "invite"] as const;
 const CAMPAIGN_ID = /^[0-9a-f-]{36}$/;
+// A contact's id as the kernel writes it into an unsubscribe link: letters,
+// digits and dashes.
+const CONTACT_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -89,6 +98,9 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "automations" && parts.length === 1) return { kind: "automations" };
   if (parts[0] === "automations" && NAME.test(parts[1] ?? "") && parts.length === 2) return { kind: "automations", plugin: parts[1] };
   if (parts[0] === "campaigns" && CAMPAIGN_ID.test(parts[1] ?? "") && parts.length === 2) return { kind: "campaign", id: parts[1] };
+  // The list's own page first: no contact has this word as its id.
+  if (parts[0] === "contacts" && parts[1] === "suppressions" && parts.length === 2) return { kind: "suppressions" };
+  if (parts[0] === "contacts" && CONTACT_ID.test(parts[1] ?? "") && parts.length === 2) return { kind: "contact", id: parts[1] };
   if (parts.length === 2 && soonScreen(parts[0], parts[1])) return { kind: "soon", area: parts[0], id: parts[1] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
@@ -115,11 +127,15 @@ function hashOf(route: Route): string {
       return "#/settings/sending";
     case "plugin":
       return route.page ? `#/plugins/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}` : "";
-    // A plugin's automations and one campaign are marked under their list.
+    // A plugin's automations, one campaign, one contact and the suppression
+    // list are marked under their list.
     case "automations":
       return "#/automations";
     case "campaign":
       return "#/campaigns";
+    case "contact":
+    case "suppressions":
+      return "#/contacts";
     case "soon":
       return `#/${route.area}/${route.id}`;
     case "not-found":
@@ -150,6 +166,8 @@ function labelOf(route: Route, nav: NavData): string {
     case "pages":
       return "Pages";
     case "contacts":
+    case "contact":
+    case "suppressions":
       return "Contacts";
     case "segments":
       return "Segments";
@@ -196,6 +214,8 @@ export class Shell {
   readonly #account: AccountViews;
   #pages: PagesViews;
   #contacts: ContactsView;
+  #contact: ContactView;
+  #suppressions: SuppressionsView;
   #sending: SendingView;
   #segments: SegmentsView;
   #automations: AutomationsView;
@@ -214,6 +234,8 @@ export class Shell {
     this.#navigate = opts.navigate ?? (() => rerender());
     this.#pages = new PagesViews({ client, onChange: rerender, format });
     this.#contacts = new ContactsView({ client, onChange: rerender, format });
+    this.#contact = new ContactView({ client, onChange: rerender, format });
+    this.#suppressions = new SuppressionsView({ client, onChange: rerender, format });
     this.#sending = new SendingView({ client, onChange: rerender, format });
     this.#segments = new SegmentsView({ client, onChange: rerender, format });
     this.#automations = new AutomationsView({ client, onChange: rerender, format });
@@ -247,6 +269,8 @@ export class Shell {
     this.#inbox = null;
     this.#pages = new PagesViews({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#contacts = new ContactsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#contact = new ContactView({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#suppressions = new SuppressionsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#segments = new SegmentsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#automations = new AutomationsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
@@ -269,6 +293,8 @@ export class Shell {
     this.#account.leave(route.kind);
     this.#pages.leave(route.kind);
     this.#contacts.leave(route.kind);
+    this.#contact.leave(route.kind);
+    this.#suppressions.leave(route.kind);
     this.#sending.leave(route.kind);
     this.#segments.leave(route.kind);
     this.#automations.leave(route.kind);
@@ -352,6 +378,10 @@ export class Shell {
         return this.#pages.pages(me);
       case "contacts":
         return this.#contacts.render(me);
+      case "contact":
+        return this.#contact.render(me, route.id);
+      case "suppressions":
+        return this.#suppressions.render(me);
       case "business":
         return this.#pages.business(me);
       case "sending":

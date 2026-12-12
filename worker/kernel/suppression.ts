@@ -91,16 +91,34 @@ export function suppressionAddresses(channel: Channel, address: string, cc: stri
 // hard bounce; anything else counts as marketing. An address that does not
 // normalize cannot be on the list.
 export async function activeSuppression(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string, purpose: "marketing" | "transactional" = "marketing"): Promise<SuppressionReason | null> {
-  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-  const addrs = suppressionAddresses(channel, address, cc);
-  if (addrs.length === 0) return null;
-  const fps = await Promise.all(addrs.map((x) => addressFingerprint(env, channel, x)));
-  const db = await database(env);
-  const rows = (await db.prepare(`SELECT reason FROM suppressions WHERE channel = ? AND fingerprint IN (${fps.map(() => "?").join(", ")}) AND removed_at IS NULL`).bind(channel, ...fps).all<{ reason: SuppressionReason }>()).results;
-  const reasons = rows.map((r) => r.reason);
+  const reasons = (await entriesInForce(env, channel, address)).map((r) => r.reason);
   if (reasons.includes("hard_bounce")) return "hard_bounce";
   if (purpose === "transactional") return null;
   return reasons.find((r) => r === "complaint" || r === "stop") ?? null;
+}
+
+// The entries in force for one address, looked up by its fingerprints.
+async function entriesInForce(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string): Promise<{ id: string; reason: SuppressionReason; created_at: string }[]> {
+  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
+  const addrs = suppressionAddresses(channel, address, cc);
+  if (addrs.length === 0) return [];
+  const fps = await Promise.all(addrs.map((x) => addressFingerprint(env, channel, x)));
+  const db = await database(env);
+  return (
+    await db
+      .prepare(`SELECT id, reason, created_at FROM suppressions WHERE channel = ? AND fingerprint IN (${fps.map(() => "?").join(", ")}) AND removed_at IS NULL`)
+      .bind(channel, ...fps)
+      .all<{ id: string; reason: SuppressionReason; created_at: string }>()
+  ).results;
+}
+
+// The same entries for a contact's page in the app (issue #218): each with
+// its reason and its date, the one that stops everything (a hard bounce)
+// first. The caller adds the kernel's words (suppressedText).
+export async function suppressionsFor(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string): Promise<{ id: string; reason: SuppressionReason; since: string }[]> {
+  return (await entriesInForce(env, channel, address))
+    .map((r) => ({ id: r.id, reason: r.reason, since: r.created_at }))
+    .sort((a, b) => Number(b.reason === "hard_bounce") - Number(a.reason === "hard_bounce") || (a.since < b.since ? 1 : -1));
 }
 
 // Adds (or puts back) an entry, notes it on the matching contact's

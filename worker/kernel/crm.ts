@@ -156,13 +156,39 @@ export async function saveContact(env: KernelEnv, source: string, input: Contact
   }
 }
 
-async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null, guard?: AddressGuard): Promise<{ contact: Contact; created: boolean; changed: boolean }> {
+// The same write for one contact named by its id (issue #218, the contact's
+// page in the app): the same checks, the same guard and the same event, but
+// the contact is never matched by an address. An email or a phone that
+// another contact has is refused, never merged, and a field left out keeps
+// what is stored. Kernel-only: the id is an argument, not a field of the
+// input, so no plugin stub reaches it. Throws ContactUnknown for an id no
+// contact has.
+export class ContactUnknown extends CrmInputError {
+  constructor() {
+    super("no such contact");
+  }
+}
+export async function updateContact(env: KernelEnv, source: string, id: string, input: ContactInput, cause: Cause | null = null, guard?: AddressGuard): Promise<{ contact: Contact; changed: boolean }> {
+  let saved: { contact: Contact; changed: boolean };
+  try {
+    saved = await upsertContactOnce(env, source, input, cause, guard, id);
+  } catch (err) {
+    // Another writer took the address between the check and the write: once
+    // more, and the check now refuses it in words.
+    if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
+    saved = await upsertContactOnce(env, source, input, cause, guard, id);
+  }
+  return { contact: saved.contact, changed: saved.changed };
+}
+
+async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null, guard?: AddressGuard, id?: string): Promise<{ contact: Contact; created: boolean; changed: boolean }> {
   if (!isPlainObject(input)) return bad("input must be an object");
   for (const k of Object.keys(input)) if (!["email", "phone", "name", "notes", "tags"].includes(k)) bad(`unknown field ${k}`);
   const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
   const cc = await defaultCountryCode(env);
   const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone, cc) ?? bad(PHONE_BAD));
-  if (email === undefined && phone === undefined) bad("a contact needs an email or a phone");
+  // A contact named by its id already has one of the two.
+  if (id === undefined && email === undefined && phone === undefined) bad("a contact needs an email or a phone");
   const name = optText(input.name, "name", LIMITS.name);
   const notes = optText(input.notes, "notes", LIMITS.notes);
   const tags = checkTags(input.tags);
@@ -170,8 +196,15 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   const db = await database(env);
   const byEmail = email ? await db.prepare("SELECT * FROM contacts WHERE email = ?").bind(email).first<ContactRow>() : null;
   const byPhone = phone ? await contactByPhone(db, input.phone, cc) : null;
-  const existing = byEmail ?? byPhone;
-  if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
+  let existing = byEmail ?? byPhone;
+  if (id === undefined) {
+    if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
+  } else {
+    existing = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first<ContactRow>();
+    if (!existing) throw new ContactUnknown();
+    if (byEmail && byEmail.id !== id) bad("another contact has this email");
+    if (byPhone && byPhone.id !== id) bad("another contact has this phone");
+  }
   const now = new Date().toISOString();
   if (!existing) {
     const id = crypto.randomUUID();

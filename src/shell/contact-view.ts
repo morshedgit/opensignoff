@@ -1,0 +1,439 @@
+// One contact's page (issue #218, docs/kernel.md sections 17 and 19).
+//
+// Every role sees the contact's details and, for email and for text
+// messages, what a marketing message to this person would rely on: the
+// state, who recorded it, how and when, and whether the address is on the
+// suppression list and why. Any role corrects the name, email or phone and
+// records "They asked to stop". An Owner or a Marketer records "They
+// agreed"; after a stop only an Owner can. That is the one place where a
+// person lifts a stop, so a confirmation says what it means first. An Owner
+// also removes a suppression entry here, after a confirmation; that gives no
+// consent by itself.
+//
+// The kernel enforces each of these rules (worker/kernel/consent.ts,
+// contact-save.ts). This page leaves out the buttons a role cannot use and
+// says who can. Names are people's or plugins' text: shown as text, hidden
+// characters as markers.
+import type { ChannelConsent, ConsentRecorder, ContactConsent, ContactFieldsInput, ContactSummary, ContactSuppression, KernelClient, WorkspaceUser } from "./client.ts";
+import { errorBox, errorMessages } from "./common.ts";
+import { CONTACT_INPUTS, contactInputs, fieldValue, typedContact } from "./contacts-view.ts";
+import { formatValue, type FormatOptions } from "./format.ts";
+import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { reveal } from "./visible.ts";
+
+export type ContactOptions = {
+  client: KernelClient;
+  onChange: () => void;
+  format?: FormatOptions;
+};
+
+export type ConsentChannel = "email" | "sms";
+const CHANNELS: readonly ConsentChannel[] = ["email", "sms"];
+// The words for each channel. `none`, `can` and `stays` are whole phrases so
+// "email" and "text messages" each read right.
+const WORDS = {
+  email: { title: "Email", messages: "marketing email", address: "email address", add: "an email address", none: "No marketing email goes", can: "marketing email can go", stays: "marketing email stays blocked" },
+  sms: { title: "Text messages", messages: "marketing text messages", address: "phone number", add: "a phone number", none: "No marketing text message goes", can: "marketing text messages can go", stays: "marketing text messages stay blocked" },
+} as const;
+
+// The answer to the last action. With a channel it is shown in that
+// channel's card, beside the button the person pressed (on a phone the top
+// of the page is out of sight by then); without one, under the title.
+type Status = { kind: "ok" | "error"; title?: string; messages: string[]; channel?: ConsentChannel };
+// The step a person is asked to confirm: lifting a stop, or taking an entry
+// off the suppression list.
+type Confirm = { kind: "agree"; channel: ConsentChannel } | { kind: "remove"; id: string } | null;
+
+const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+// The kernel's own reasons on a consent record (worker/kernel/consent.ts).
+const BY_USER = "recorded by a workspace user";
+const BY_USER_MCP = "recorded by a workspace user through an MCP client";
+const HOW_AGREED: Record<string, string> = {
+  [BY_USER]: "They told your team",
+  [BY_USER_MCP]: "They told your team, and it was recorded through an MCP client",
+  "public form": "They ticked the consent box on a public form",
+  purchase: "They bought from you",
+  enquiry: "They asked you something",
+};
+const HOW_STOPPED: Record<string, string> = {
+  [BY_USER]: "They told your team",
+  [BY_USER_MCP]: "They told your team, and it was recorded through an MCP client",
+  "unsubscribe link": "They pressed the unsubscribe link in an email",
+  "spam complaint": "They marked an email as spam",
+  "STOP reply": "They replied STOP to a text message",
+};
+
+// Who a record names: the workspace user, else the plugin, else the kernel.
+function recorder(by: ConsentRecorder | undefined, source: string): string {
+  if (by) return by.name ? one(by.name) : "A workspace user";
+  return source === "core" ? "opensignoff" : `Plugin ${one(source)}`;
+}
+
+const stopped = (c: ChannelConsent) => !c.consent.valid && c.consent.status === "withdrawn";
+
+function statusBox(st: Status): VNode {
+  return st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "contact-status" }, st.messages.join(" ")) : errorBox(st.title ?? "That did not work.", st.messages);
+}
+
+// The state as words with a drawn mark: never by colour alone.
+function stateBadge(c: ChannelConsent["consent"]): VNode {
+  if (c.valid) return h("span", { class: "badge state-approved" }, c.basis === "express" ? "Agreed" : "Implied consent");
+  switch (c.status) {
+    case "withdrawn":
+      return h("span", { class: "badge state-rejected" }, "Asked to stop");
+    case "pending":
+      return h("span", { class: "badge state-pending" }, "Waiting for their confirmation");
+    case "expired":
+      return h("span", { class: "badge state-expired" }, "Implied consent ran out");
+    case "do_not_contact":
+      return h("span", { class: "badge state-rejected" }, "On the do-not-contact list");
+    default:
+      return h("span", { class: "badge" }, "Nothing recorded");
+  }
+}
+
+export class ContactView {
+  readonly #o: ContactOptions;
+  // The contact the rest of the state belongs to, as last shown, and who
+  // looked at it.
+  #id: string | null = null;
+  #shown: ContactSummary | null = null;
+  #owner = false;
+  #editing = false;
+  #editKeep: FormValues | null = null;
+  #confirm: Confirm = null;
+  #status: Status | undefined;
+
+  constructor(o: ContactOptions) {
+    this.#o = o;
+  }
+
+  // Nothing typed, asked or answered survives leaving the page, or opening
+  // another contact.
+  leave(route: string): void {
+    if (route !== "contact") this.#reset(null);
+  }
+
+  #reset(id: string | null): void {
+    this.#id = id;
+    this.#shown = null;
+    this.#editing = false;
+    this.#editKeep = null;
+    this.#confirm = null;
+    this.#status = undefined;
+  }
+
+  async render(me: WorkspaceUser, id: string): Promise<VNode> {
+    if (id !== this.#id) this.#reset(id);
+    this.#owner = me.role === "owner";
+    const back = h("p", {}, h("a", { href: "#/contacts" }, "All contacts"));
+    let contact: ContactSummary;
+    try {
+      contact = await this.#o.client.getContact(id);
+    } catch (err) {
+      return h("section", { class: "contacts", id: "contact" }, h("h1", {}, "Contact"), back, errorBox("Could not load the contact.", errorMessages(err)));
+    }
+    this.#shown = contact;
+    let consent: ContactConsent | Error;
+    try {
+      consent = await this.#o.client.getContactConsent(id);
+    } catch (err) {
+      consent = err instanceof Error ? err : new Error(String(err));
+    }
+    const st = this.#status;
+    const loaded = consent;
+    return h(
+      "section",
+      { class: "contacts", id: "contact" },
+      h("h1", {}, contact.name && contact.name.text.trim() !== "" ? one(contact.name.text) : "Contact without a name"),
+      back,
+      // A channel's answer goes here too when its card cannot be shown.
+      st && (!st.channel || loaded instanceof Error) ? statusBox(st) : null,
+      this.#details(contact),
+      h("h2", {}, "Marketing consent"),
+      h("p", { class: "muted" }, "What a marketing message to this person relies on, for each way of reaching them. Record only what the person told you: each record is kept with your name and the time."),
+      loaded instanceof Error ? errorBox("Could not load the consent records.", errorMessages(loaded)) : CHANNELS.map((channel) => this.#channel(me, contact, channel, loaded[channel])),
+    );
+  }
+
+  #details(contact: ContactSummary): VNode {
+    const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
+    if (this.#editing) {
+      const typed = this.#editKeep ? typedContact(this.#editKeep) : { name: contact.name?.text ?? "", email: contact.email ?? "", phone: contact.phone ?? "" };
+      return h(
+        "div",
+        { class: "card", id: "contact-details" },
+        h("h2", {}, "Details"),
+        hOn(
+          "form",
+          { class: "form", id: "form-contact-edit" },
+          { submit: (v) => this.save(v) },
+          contactInputs("contact-edit", typed),
+          h("p", { class: "muted small" }, "An empty box keeps what is stored: an email or a phone can be replaced here, not removed. What the person said about marketing stays with the contact, so put in a new address only when it is this person's."),
+          h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, "Save"), hOn("button", { type: "button", id: "contact-edit-cancel" }, { click: () => ((this.#editing = false), (this.#editKeep = null), (this.#status = undefined), this.#o.onChange()) }, "Cancel")),
+        ),
+      );
+    }
+    const none = (what: string) => h("span", { class: "muted" }, what);
+    const fields = contact.fields ?? [];
+    return h(
+      "div",
+      { class: "card", id: "contact-details" },
+      h("h2", {}, "Details"),
+      h(
+        "dl",
+        { class: "meta" },
+        h("dt", {}, "Name"),
+        h("dd", {}, contact.name && contact.name.text.trim() !== "" ? one(contact.name.text) : none("No name")),
+        h("dt", {}, "Email"),
+        h("dd", {}, contact.email ? one(contact.email) : none("No email address")),
+        h("dt", {}, "Phone"),
+        h("dd", {}, contact.phone ? one(contact.phone) : none("No phone number")),
+        // Contract 0.4 (issue #168): what plugins keep on the contact, each
+        // naming its plugin. Plugin text and data, shown as text.
+        fields.length === 0
+          ? null
+          : [
+              h("dt", {}, "From plugins"),
+              h(
+                "dd",
+                { id: "contact-plugin-details" },
+                fields.map((f) => h("div", {}, h("strong", {}, one(f.title.text)), ": ", fieldValue(f), " ", h("span", { class: "muted" }, "(from ", one(f.displayName.text), ")"))),
+              ),
+            ],
+        h("dt", {}, "Updated"),
+        h("dd", {}, h("time", { datetime: contact.updatedAt }, fmt(contact.updatedAt))),
+      ),
+      hOn("button", { type: "button", id: "contact-edit" }, { click: () => ((this.#editing = true), (this.#status = undefined), this.#o.onChange()) }, "Edit"),
+    );
+  }
+
+  // One way of reaching the person: the state, the record behind it, the
+  // suppression list, and what this role may record.
+  #channel(me: WorkspaceUser, contact: ContactSummary, channel: ConsentChannel, c: ChannelConsent): VNode {
+    const w = WORDS[channel];
+    const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
+    const when = (iso: string) => h("time", { datetime: iso }, fmt(iso));
+    const address = channel === "email" ? contact.email : contact.phone;
+    const s = c.consent;
+    const stop = stopped(c);
+    const listed = !s.valid && s.status === "do_not_contact";
+    const suppressed = c.suppressions.length > 0;
+
+    // Who recorded it, how and when.
+    const rows: [string, VNode | string][] = [[channel === "email" ? "Address" : "Number", address ? one(address) : h("span", { class: "muted" }, channel === "email" ? "No email address" : "No phone number")]];
+    if (s.valid) {
+      rows.push(["Recorded by", recorder(s.recordedBy, s.source)], ["How", HOW_AGREED[s.how] ?? one(s.how)], ["When", when(s.givenAt)]);
+      if (s.basis === "express" && s.confirmedAt) rows.push(["Confirmed by email", when(s.confirmedAt)]);
+      if (s.basis === "implied") rows.push(["Runs out", when(s.expiresAt)]);
+    } else if (stop) {
+      if (c.withdrawal) rows.push(["Recorded by", recorder(c.withdrawal.recordedBy, "core")], ["How", HOW_STOPPED[c.withdrawal.how] ?? one(c.withdrawal.how)], ["When", when(c.withdrawal.at)]);
+      else if (s.at) rows.push(["When", when(s.at)]);
+    } else if (s.at) {
+      rows.push([s.status === "pending" ? "Signed up" : s.status === "expired" ? "Ran out" : "Listed", when(s.at)]);
+    }
+
+    // What it means for a send.
+    const line = listed
+      ? `This ${w.address} belonged to a contact who was deleted on request, so ${lower(w.none)} to it while it is on the do-not-contact list. An Owner can take it off that list on the Contacts page; that gives no consent by itself.`
+      : s.valid
+        ? suppressed
+          ? `${w.none} to this person while the ${w.address} is on the suppression list.`
+          : `${cap(w.can)} to this person.`
+        : s.status === "pending"
+          ? `${w.none} to this person until they press the link in the confirmation email.`
+          : `${w.none} to this person.`;
+    // phone.ts: a number kept as typed, without a country code, is not an
+    // address for text messages.
+    const national = channel === "sms" && !!address && !address.startsWith("+");
+
+    // The kernel's rules (worker/kernel/consent.ts recordByUser), so no role
+    // is shown a button the kernel would refuse.
+    const mayAgree = me.role === "owner" || (me.role === "marketer" && !stop);
+    const agreed = s.valid && s.basis === "express";
+    const showAgree = mayAgree && !listed && !agreed && !!address;
+    const showStop = !stop && !listed;
+    const hint =
+      listed || agreed
+        ? null
+        : !mayAgree
+          ? stop
+            ? "Only an Owner can record that this person agreed again."
+            : "Only an Owner or a Marketer can record that a person agreed."
+          : !address
+            ? `Add ${w.add} under Details before you record that they agreed.`
+            : null;
+    const confirming = showAgree && stop && this.#confirm?.kind === "agree" && this.#confirm.channel === channel;
+    const st = this.#status?.channel === channel ? this.#status : null;
+
+    return h(
+      "div",
+      { class: "card", id: `consent-${channel}` },
+      h("h3", {}, w.title),
+      h("p", { class: "chips" }, stateBadge(s), suppressed ? h("span", { class: "badge state-rejected" }, "On the suppression list") : null),
+      h("p", { id: `consent-${channel}-line` }, line),
+      h(
+        "dl",
+        { class: "meta" },
+        rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]),
+      ),
+      national ? h("p", { class: "muted small" }, "This number is kept as it was typed, without a country code, so no text message can go to it. Write it with + and the country code under Details.") : null,
+      c.suppressions.map((e, i) => this.#suppression(me, channel, e, i)),
+      st ? statusBox(st) : null,
+      confirming
+        ? this.#liftConfirm(channel, c)
+        : showAgree || showStop
+          ? h(
+              "div",
+              { class: "buttons" },
+              showAgree ? hOn("button", { type: "button", id: `consent-${channel}-agree` }, { click: () => this.agree(channel) }, "They agreed") : null,
+              showStop ? hOn("button", { type: "button", id: `consent-${channel}-stop` }, { click: () => this.record(channel, "withdrawn") }, "They asked to stop") : null,
+            )
+          : null,
+      hint ? h("p", { class: "muted small", id: `consent-${channel}-hint` }, hint) : null,
+    );
+  }
+
+  // An entry of the suppression list for this contact's address, in the
+  // kernel's words. Only an Owner is sent its id, and only an Owner removes
+  // it.
+  #suppression(me: WorkspaceUser, channel: ConsentChannel, e: ContactSuppression, index: number): VNode {
+    const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
+    const id = e.id;
+    return h(
+      "div",
+      { class: "notice", id: `consent-${channel}-suppression-${index}` },
+      h("p", {}, h("strong", {}, "On the suppression list. "), e.text),
+      h("p", { class: "muted small" }, "Since ", h("time", { datetime: e.since }, fmt(e.since)), "."),
+      me.role !== "owner" || id === undefined
+        ? // The kernel's words for a bounce already say who can remove it.
+          e.reason === "hard_bounce"
+          ? null
+          : h("p", { class: "muted small" }, "Only an Owner can remove an entry from the suppression list.")
+        : this.#confirm?.kind === "remove" && this.#confirm.id === id
+          ? h(
+              "div",
+              { class: "confirm" },
+              h("span", {}, `Remove this ${WORDS[channel].address} from the suppression list? Removing it gives no consent by itself: marketing goes to this person only if they agreed.`),
+              hOn("button", { type: "button", class: "danger", id: `suppression-remove-now-${id}` }, { click: () => this.removeSuppression(id, channel) }, "Remove from the list"),
+              hOn("button", { type: "button", id: `suppression-remove-cancel-${id}` }, { click: () => ((this.#confirm = null), this.#o.onChange()) }, "Cancel"),
+            )
+          : hOn("button", { type: "button", class: "danger", id: `suppression-remove-${id}` }, { click: () => ((this.#confirm = { kind: "remove", id }), (this.#status = undefined), this.#o.onChange()) }, "Remove from the list"),
+    );
+  }
+
+  // Before an Owner's "agreed" lifts a stop: what the stop was, and what
+  // recording "agreed" does.
+  #liftConfirm(channel: ConsentChannel, c: ChannelConsent): VNode {
+    const w = WORDS[channel];
+    const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
+    const at = c.withdrawal?.at ?? (!c.consent.valid ? c.consent.at : null);
+    const how = c.withdrawal ? (HOW_STOPPED[c.withdrawal.how] ?? one(c.withdrawal.how)) : null;
+    return h(
+      "div",
+      { class: "notice", id: `consent-${channel}-confirm` },
+      h("p", {}, h("strong", {}, "Record that this person agreed again?")),
+      h(
+        "p",
+        {},
+        `This person asked to stop ${w.messages}`,
+        at ? [" on ", h("time", { datetime: at }, fmt(at))] : null,
+        how ? ` (${lower(how)})` : "",
+        `. Recording that they agreed lifts that stop, and ${w.can} to them again. Do it only if they told you they want these messages again.`,
+      ),
+      c.suppressions.length > 0 ? h("p", { class: "attention" }, `Their ${w.address} is also on the suppression list, so ${w.stays} until you remove that entry.`) : null,
+      h(
+        "div",
+        { class: "buttons" },
+        hOn("button", { type: "button", class: "primary", id: `consent-${channel}-agree-now` }, { click: () => this.record(channel, "express") }, "Yes, they agreed again"),
+        hOn("button", { type: "button", id: `consent-${channel}-agree-cancel` }, { click: () => ((this.#confirm = null), this.#o.onChange()) }, "Cancel"),
+      ),
+    );
+  }
+
+  // Public so tests can drive them the same way the DOM applier does.
+
+  async save(values: FormValues): Promise<void> {
+    const id = this.#id;
+    const shown = this.#shown;
+    if (id === null || shown === null) return;
+    // Only a box that was changed goes to the kernel, so the timeline entry
+    // names the fields the person changed.
+    const stored = { name: shown.name?.text ?? "", email: shown.email ?? "", phone: shown.phone ?? "" };
+    const typed = typedContact(values);
+    const input: { -readonly [K in keyof ContactFieldsInput]: ContactFieldsInput[K] } = {};
+    for (const k of CONTACT_INPUTS) {
+      const v = typed[k];
+      if (v !== undefined && v !== stored[k].trim()) input[k] = v;
+    }
+    try {
+      const changed = Object.keys(input).length > 0 && (await this.#o.client.updateContact(id, input)).changed;
+      this.#editing = false;
+      this.#editKeep = null;
+      this.#status = { kind: "ok", messages: [changed ? "The contact was changed." : "Nothing was changed."] };
+    } catch (err) {
+      // The form stays open with what was typed.
+      this.#editKeep = values;
+      this.#status = { kind: "error", title: "Could not change the contact.", messages: errorMessages(err) };
+    }
+    this.#o.onChange();
+  }
+
+  // "They agreed". The page may be older than the person's last word, so the
+  // kernel is asked again first: when a stop stands by now, an Owner gets
+  // the confirmation that says what lifting it means before anything is
+  // recorded. Anyone else is answered by the kernel, which refuses.
+  async agree(channel: ConsentChannel): Promise<void> {
+    const id = this.#id;
+    if (id === null) return;
+    this.#status = undefined;
+    let now: ContactConsent;
+    try {
+      now = await this.#o.client.getContactConsent(id);
+    } catch (err) {
+      this.#status = { kind: "error", title: "Could not record it.", messages: errorMessages(err), channel };
+      this.#o.onChange();
+      return;
+    }
+    if (this.#owner && stopped(now[channel])) {
+      this.#confirm = { kind: "agree", channel };
+      this.#o.onChange();
+      return;
+    }
+    await this.record(channel, "express");
+  }
+
+  async record(channel: ConsentChannel, basis: "express" | "withdrawn"): Promise<void> {
+    const id = this.#id;
+    if (id === null) return;
+    const w = WORDS[channel];
+    this.#confirm = null;
+    try {
+      await this.#o.client.recordConsent(id, channel, basis);
+      const messages = basis === "withdrawn" ? [`Recorded: this person asked to stop ${w.messages}.`, "Only an Owner can record that they agreed again."] : [`Recorded: this person agreed to ${w.messages}.`];
+      if (basis === "express") {
+        // "Agreed" takes no address off the suppression list.
+        const now = await this.#o.client.getContactConsent(id).catch(() => null);
+        if (now && now[channel].suppressions.length > 0) messages.push(`Their ${w.address} is still on the suppression list, so ${w.stays} until an Owner removes that entry.`);
+      }
+      this.#status = { kind: "ok", messages, channel };
+    } catch (err) {
+      this.#status = { kind: "error", title: "Could not record it.", messages: errorMessages(err), channel };
+    }
+    this.#o.onChange();
+  }
+
+  async removeSuppression(entryId: string, channel?: ConsentChannel): Promise<void> {
+    this.#confirm = null;
+    try {
+      await this.#o.client.removeSuppression(entryId);
+      this.#status = { kind: "ok", messages: ["Removed from the suppression list.", "That gives no consent by itself: marketing goes to this person only if they agreed."], channel };
+    } catch (err) {
+      this.#status = { kind: "error", title: "Could not remove the entry.", messages: errorMessages(err), channel };
+    }
+    this.#o.onChange();
+  }
+}

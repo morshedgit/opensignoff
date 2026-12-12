@@ -8,10 +8,12 @@
 // for those names.
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
+import type { ContactInput } from "../../contract/v0/types.ts";
 import { CONTRACT_VERSION, CORE_EVENTS, migrationFiles, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
-import { CHANNELS, ConsentRefused, MCP_AGREED_ROLES, recordThroughMcp, stoppedOn, type Channel, type McpStatement } from "./consent.ts";
+import { CHANNELS, ConsentRefused, MCP_AGREED_ROLES, recordThroughMcp, type Channel, type McpStatement } from "./consent.ts";
+import { saveContactByUser, StopKept } from "./contact-save.ts";
 import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE } from "./contract-text.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, wrapFieldView } from "./contact-fields.ts";
@@ -854,26 +856,16 @@ export const MCP_TOOLS: McpTool[] = [
       }).sort((x, y) => Number(x.statement === "agreed") - Number(y.statement === "agreed"));
       // Before anything is written: who may say "agreed".
       if (statements.some((s) => s.statement === "agreed") && ctx.user.role !== "owner" && ctx.user.role !== "marketer") throw new ToolError("consent.refused", `${MCP_AGREED_ROLES} Nothing was saved.`);
-      // A contact's "stop" is kept with the contact, not with the address. So
-      // this tool does not give such a contact another address on that
-      // channel: the stop would be left behind, and "agreed" could then be
-      // recorded for the old address on a new contact.
-      const keepStoppedAddress: crm.AddressGuard = async (change) => {
-        if (!(await stoppedOn(ctx.env, change.contactId, change.channel))) return;
-        const [messages, address] = change.channel === "sms" ? ["text messages", "phone number"] : ["email", "email address"];
+      // The write the app's contact routes make too (contact-save.ts): the
+      // kernel's own contact write, the timeline entry that says who did it,
+      // and the rule that a contact who asked to stop keeps the address the
+      // stop was said for.
+      const saved = await crmCall(() => saveContactByUser(ctx.env, fields as ContactInput, { userId: ctx.user.id, via: "mcp" })).catch((err) => {
+        if (!(err instanceof StopKept)) throw err;
+        const [messages, address] = err.channel === "sms" ? ["text messages", "phone number"] : ["email", "email address"];
         throw new ToolError("contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. An MCP client cannot change the contact's ${address}, because the stop would be left behind. Nothing was saved.`);
-      };
-      // The kernel's own contact write, under "core" like every other record
-      // the kernel makes for a workspace user; who it was is on the timeline.
-      const saved = await crmCall(() => crm.saveContact(ctx.env, CORE_REQUESTER, fields as Parameters<typeof crm.saveContact>[2], null, keepStoppedAddress));
+      });
       const id = saved.contact.id;
-      if (saved.changed) {
-        await crm.appendHistory(ctx.env, CORE_REQUESTER, id, {
-          kind: "contact.saved",
-          summary: saved.created ? "A workspace user added this contact through an MCP client" : "A workspace user changed this contact's details through an MCP client",
-          data: { by: ctx.user.id, via: "mcp", created: saved.created, fields: Object.keys(fields).sort() },
-        });
-      }
       const recorded: Record<string, { statement: McpStatement; consentId?: string; alreadyRecorded?: true }> = {};
       const refusals: string[] = [];
       for (const s of statements) {
