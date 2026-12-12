@@ -67,9 +67,9 @@ A kind may add one check of its own for a `json` field or across fields. That is
 | `template` | `subject` text 200, `text` longtext (required), `html` html | the placeholders of `subject`, `text` and `html` are the kernel's four blanks (`contact.name`, `contact.firstName`, `business.name`, `business.address`), with optional defaults |
 | `segment` | `rule` json (required) | the segment rule language (docs/kernel.md section 24, `checkRule`); a plugin's rule follows `pluginRuleProblems` |
 | `campaign` | `channel` choice email/sms (required), `segment` link to segment (required), `template` link to template, `subject` text 200, `body` longtext, `openTracking` boolean | a template or a body, not both; an SMS has no subject and no HTML |
-| `form` | `title` text 80, `fields` json (required), `submitLabel` text 40, `consent` json, `thanksPath` text 100 | the field list and consent of a `public.forms` entry (docs/contract.md section 3), by the validator's own form checks |
+| `form` | `formId` text 40 (required; an identifier, `[a-z][a-z0-9-]{0,39}`, unique among form things, and what a page places with `<os-form ref>`), `title` text 80, `fields` json (required), `submitLabel` text 40, `consent` json, `thanksPath` text 100 | the field list and consent of a `public.forms` entry (docs/contract.md section 3), by the validator's own form checks |
 | `page` | `path` text 100 (required), `title` text 200 (required), `description` text 500, `html` longtext 200,000 (required), `css` longtext 50,000 | none in the store; the page check runs at the gate (section 4) |
-| `automation` | `trigger` json (required), `steps` json (required), `dailyCap` number 1 to 100,000, `endsAt` date | a trigger `{ event: "crm.contact.created" \| "form.submitted", form? }` and 1 to 10 steps, each `{ wait: "<n> hours\|days" }` or `{ send: "<template id>", channel }` |
+| `automation` | `trigger` json (required), `steps` json (required), `dailyCap` number 1 to 100,000, `endsAt` date | a trigger `{ event: "crm.contact.created" \| "form.submitted", form? }` and 1 to 10 steps, each `{ sleep: "<duration>" }` (the manifest's duration format) or `{ send: "<template id>", channel }` |
 
 The kinds a plugin declares (section 5) are listed next to these.
 
@@ -78,7 +78,7 @@ The kinds a plugin declares (section 5) are listed next to these.
 D1 migration `0030_store`:
 
 - `things (id, kind, owner, name, data, created_by, created_at, updated_by, updated_at, revision)`: `data` is the JSON object of the thing's fields. Indexes on `(kind, name)` and `(kind, owner)`.
-- `thing_links (from_id, field, to_id)`: one row per link field that holds an id, rewritten in the same batch as every write, so "what points at this" is one indexed query. A thing that others link to cannot be deleted (`409 thing.linked`, with the linking things' ids).
+- `thing_links (from_id, field, to_id)`: one row per link field that holds an id, rewritten in the same batch as every write, so "what points at this" is one indexed query. A link is checked when it is written; a thing can be deleted while others point at it, and the gate refuses an ask whose link is gone.
 
 Reads and writes go through `store.ts`, never SQL in other modules. A write is checked against the kind as installed now and stored in one batch with its links; a change may name the revision it read (`revision`); if the thing changed since, it is refused as `409 thing.changed`.
 
@@ -107,19 +107,21 @@ A segment or campaign that would let a plugin read a contact's consent is not po
 | `POST /api/store/:kind` | owner, marketer | `{ name, data }`; `201 { thing }` |
 | `POST /api/store/:kind/:id` | owner, marketer | `{ name?, data, revision? }`; `data` replaces the fields given and keeps the rest |
 | `POST /api/store/:kind/:id/delete` | owner, marketer | |
+| `POST /api/store/campaign/:id/send` | owner, marketer | asks for sign-off on the campaign (section 4); the ticket's answer |
+| `POST /api/store/page/:id/publish` | owner, marketer | asks for sign-off on publishing the page (section 4) |
 
 Text that a plugin wrote leaves the kernel wrapped as `untrusted_text` with source `plugin`; text a person wrote, as source `user`. MCP adds the same wrapping as everywhere (docs/mcp.md section 7).
 
 ### MCP
 
-`list_kinds`, `list_things`, `get_thing`, `save_thing` (create, or change with `id`), `delete_thing`. The older `save_segment` and `list_segments` stay and use the store.
+`list_kinds`, `list_things`, `get_thing`, `save_thing` (create, or change with `id`), `delete_thing`, and the two asks: `send_campaign` and `publish_page`. The older `request_campaign` (a campaign written inline), `save_segment` and `list_segments` stay and use the store.
 
 ### The kinds that were tables before
 
-- **Segments** moved: the `segments` table's rows became `segment` things with the same ids (migration `0030_store`), and the table was dropped in the same batch. `segments.ts` keeps its functions (`listSegments`, `getSegment`, `saveSegment`, `deleteSegment`) and its rules, and reads and writes the store. A plugin's segment is a thing it owns.
+- **Segments** moved: the `segments` table's rows became `segment` things with the same ids (migration `0030_store`); the old table is no longer read. `segments.ts` keeps its functions (`listSegments`, `getSegment`, `saveSegment`, `deleteSegment`) and its rules, and reads and writes the store. A plugin's segment is a thing it owns.
 - **Campaigns** split in two: what to send is a `campaign` thing; the send (the frozen list, its state, who approved it, each recipient's outcome) stays in `campaigns` and `campaign_recipients`, which are the gate's record. Each `campaigns` row gained `thing_id` and `html`; the migration made one thing per existing row with the same id and pointed the row at it. A campaign thing can be asked for again once its last send has ended.
 - **Templates** are new: before this, a template lived in the plugin that used it (docs/kernel.md section 21, still true for `NOTIFY.contact`'s inline templates).
-- **Forms, pages and automations** were only plugin declarations; the plugin-declared ones work as before, and the kinds add ones that need no plugin.
+- **Forms, pages and automations** were only plugin declarations; the plugin-declared ones work as before, and the kinds add ones that need no plugin. A page or form thing is published under the owner `core`: its forms post to `/_os/f/core/<form id>`, where the form id is the form thing's `formId` field, and the live page keeps a snapshot of each form, so changing the form thing later takes the form off the live page until the page is published again (the same rule as a plugin update).
 
 ## 3. Links
 
@@ -140,6 +142,7 @@ The paths that use it:
 | An approved automation (plugin) | per message, at the step | one ticket for the automation | per message |
 | A campaign | per recipient, when the list is frozen | one ticket for the list | per recipient, from the cron |
 | A page (plugin or store) | the page check | one ticket per publish | when approved |
+| A double opt-in confirmation | none (the person just asked for it) | none | the release's recipient and channel checks |
 
 No feature makes these checks itself: a campaign, a single message and an automation all call `channelProblem` at the ask and `releaseMessage` at the release. A refusal at release that would hit every recipient of a campaign alike (no channel, no sender, the business changed) stops the campaign once with that reason.
 
@@ -163,9 +166,9 @@ A manifest field `store`:
 - `fields`: 1 to 20 fields the plugin adds to a built-in kind (not to a plugin's kind). Stored as `<plugin>.<name>`; the plugin writes them, people see them in the app and over MCP.
 - Scopes `store.read` (stub `STORE`: `list`, `get`, `kinds`) and `store.write` (`save`, `delete`; includes reading). Neither needs approval: nothing in the store leaves the system.
 - A bundle that uses any of this says `0.5` (`manifest.contract-feature`). `validateUpgrade` lists `changedStore` (a kind or field added, changed or removed), which needs consent again.
-- On uninstall the plugin's things and kinds stay with its kept data and are deleted with it, like contact field values.
+- On uninstall the plugin's things and kinds stay with its kept data and are deleted with it, like contact field values. A plugin with `store.write` is asked to confirm a contact deletion, like one with `crm.fields.write`.
 
-**What breaks for installed plugins:** nothing. 0.1 to 0.4 bundles validate and run unchanged. `CRM.saveSegment` and `CRM.listSegments` keep their shape; they now read and write the store. A plugin that holds templates in its own database keeps doing so; to let campaigns use them it writes them to the store with `store.write`.
+**What changes for installed plugins:** 0.1 to 0.4 bundles validate and run unchanged, with one difference: `NOTIFY.contact` for an email now throws at the ask (no ticket) when the business name and address or the sender address are not set, where before it made a ticket that failed after approval. `CRM.saveSegment` and `CRM.listSegments` keep their shape; they now read and write the store. A plugin that holds templates in its own database keeps doing so; to let campaigns use them it writes them to the store with `store.write`.
 
 ## 6. Email as HTML with a plain-text version
 
@@ -175,7 +178,8 @@ A manifest field `store`:
 - **The footer in both parts**: the text part ends with the footer of docs/kernel.md section 11; the HTML part ends with the same lines as HTML after a rule (`<hr>`), with the unsubscribe link as a link. The kernel writes it; nothing in the template can change it.
 - **The binding**: `env.EMAIL.send({ from, to, subject, text, html, replyTo, headers })`; `html` and `text` together are the documented form (developers.cloudflare.com, Email Service "Email Sending Workers API", checked 2026-12-12).
 - **Provider plugins** (contract 0.4 descriptions): a description may take the kernel field `html`. A description without it sends the text part only; the campaign card says "Sent as plain text by <provider>" when that is the carrier.
-- **The card** shows the subject, the text part and the HTML part rendered in a sandboxed frame (no scripts, no network), for each sample recipient, and the footer the kernel adds. The digest covers the frozen HTML.
+- **Blanks** in HTML are allowed in text only, never inside an attribute; links must be absolute `https:` or `mailto:`.
+- **The card** shows the subject, the text part and the HTML part, and the footer the kernel adds. The HTML part is shown in a frame served by `GET /api/approvals/:id/email` with `content-security-policy: default-src 'none'; sandbox` (no scripts, no network, no same-origin). The digest covers the frozen HTML.
 
 ## 7. A plugin's custom view (contract 0.5)
 
@@ -185,7 +189,7 @@ A sixth component in `ui.json`, `View`:
 { "type": "View", "id": "editor", "title": "Template editor", "source": "renderEditor", "save": "saveTemplate", "height": 480 }
 ```
 
-- `source` is a query action that returns `{ html }` (at most 200 KiB). The shell shows it in an `<iframe sandbox="allow-scripts" srcdoc>` with a CSP of `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:`, so the view runs its own script but has no same-origin access, no cookies, no network and no navigation.
+- `source` is a query action that returns `{ html }` (at most 200 KiB). The shell frames `GET /api/plugins/:name/views/:id`, which runs the action as the signed-in user and answers the HTML with `content-security-policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; sandbox allow-scripts`. The view runs its own script with no same-origin access, no cookies, no network and no navigation. (A `srcdoc` frame would inherit the shell's own CSP, which allows no inline script.)
 - Its only channel out is `postMessage({ opensignoff: "value", value })` to the parent. The shell keeps the last value (at most 64 KiB of JSON) and shows its own **Save** button under the frame; a click calls the `save` command action with `{ value }`, as any button does, under the user's role and the action's `roles`. The view cannot call an action by itself.
 - With no `save`, the view is a preview.
 
