@@ -31,7 +31,7 @@ export type KanbanDef = {
 export type StatCardDef = { type: "StatCard"; id: string; label: string; source: string; field: string; format?: Format; home?: boolean };
 export type ApprovalCardDef = { type: "ApprovalCard"; id: string; title?: string; status?: "pending" | "approved" | "rejected" | "changes_requested" | "expired" | "all" };
 // Contract 0.5 (docs/store.md section 7).
-export type ViewDef = { type: "View"; id: string; title: string; source: string; save?: string; height?: number };
+export type ViewDef = { type: "View"; id: string; title: string; source: string; height?: number };
 export type ComponentDef = FormDef | DataTableDef | KanbanDef | StatCardDef | ApprovalCardDef | ViewDef;
 export type { Format };
 

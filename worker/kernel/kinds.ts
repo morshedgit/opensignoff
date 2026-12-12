@@ -107,7 +107,7 @@ export const BUILT_IN_KINDS: readonly Kind[] = [
     plural: "Automations",
     owner: "core",
     description:
-      'A follow-up: a trigger ({ "event": "crm.contact.created" } or { "event": "form.submitted", "form": "<formId>" }) and steps ({ "sleep": "2 days" } or { "send": "<template id>", "channel": "email" }).',
+      'A follow-up: a trigger ({ "event": "crm.contact.created" } or { "event": "form.submitted", "form": "<formId>" }) and steps ({ "sleep": "2 days" } or { "send": "<template id>", "channel": "email" }). Saved, not running yet: nothing runs it so far.',
     fields: [
       { name: "trigger", title: "Trigger", type: "json", required: true },
       { name: "steps", title: "Steps", type: "json", required: true },

@@ -59,7 +59,7 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 **What 0.5 adds** (issue #229, docs/store.md). Every addition is optional:
 
 - The store: a manifest field `store` (`kinds`, the plugin's own kinds of thing, and `fields`, details it adds to the built-in kinds template, segment, campaign, form, page and automation), scopes `store.read` (`STORE.list`, `STORE.get`) and `store.write` (`STORE.save`, `STORE.delete`), types `StoredThing`, `StoreRead`, `StoreWrite`. Validator code `manifest.store`, and `changedStore` in `validateUpgrade`, which needs consent again. See docs/store.md section 5.
-- A sixth `ui.json` component, `View`: the plugin's own HTML in a sandboxed frame, with the shell's Save button (docs/store.md section 7).
+- A sixth `ui.json` component, `View`: the plugin's own HTML, passed through the page sanitizer, in a frame with no script and no network, for previews (docs/store.md section 7).
 - A bundle that uses any 0.5 addition must say `0.5`.
 
 **What changes for installed plugins in 0.5:** bundles written for 0.1 to 0.4 validate and run unchanged, with one difference: `NOTIFY.contact` for an email now throws when it is called (no ticket) while the business name and address or the sender address are not set; before, it made a ticket that failed after approval. The same check covers a marketing text message (a STOP-capable provider and a business name), as before.
@@ -412,7 +412,7 @@ Every operation a plugin offers is a manifest action with `name`, `kind`, `descr
 
 Text that a person or an outside system wrote is data, never instructions (risk 2). In `types.ts`:
 
-- Stubs return such text as `UntrustedText` (`{ kind: "untrusted_text", text, source }`) or `UntrustedData` (`{ kind: "untrusted_data", value, source }`), never as a bare `string`. `source` is one of `form`, `reply`, `approver_comment`, `import`, `http`, `event`, `plugin`. Examples: contact `name` and `notes`, history `summary` and `data`, deal `title`, approver `comment`, HTTP response `body`, event `payload`.
+- Stubs return such text as `UntrustedText` (`{ kind: "untrusted_text", text, source }`) or `UntrustedData` (`{ kind: "untrusted_data", value, source }`), never as a bare `string`. `source` is one of `form`, `reply`, `approver_comment`, `import`, `http`, `event`, `plugin`, and from 0.5 `user` (text a workspace user wrote in the store). Examples: contact `name` and `notes`, history `summary` and `data`, deal `title`, approver `comment`, HTTP response `body`, event `payload`.
 - The wrapper is an object, so it cannot be passed where a `string` is expected without reading `.text` deliberately. `types-check.ts` makes `tsc` prove this.
 - Fields the kernel format-checks on write (email, phone, ids, timestamps, enums) stay plain strings.
 - Action input is the exception: it arrives as plain JSON already validated against `inputSchema`. `ctx.origin` tells the handler whether a person (`ui`) or an AI client (`mcp`) typed it. It is data either way.

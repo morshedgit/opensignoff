@@ -89,8 +89,9 @@ const linkStatements = (db: D1Database, id: string, links: { field: string; to: 
 ];
 
 // Inserts a checked thing. The caps are checked inside the insert, so two
-// writers cannot both take the last place: at most MAX_PER_KIND per kind,
-// and `ownerCap` per kind for the owner when given.
+// writers cannot both take the last place: at most MAX_PER_KIND per kind
+// (campaigns are not capped: each is the record of a send), and `ownerCap`
+// per kind for the owner when given.
 export async function insertThing(
   env: Pick<KernelEnv, "DB">,
   t: { id?: string; kind: string; owner: string; name: string; data: Record<string, unknown>; by: string | null; links: { field: string; to: string }[] },
@@ -105,7 +106,7 @@ export async function insertThing(
         `INSERT INTO things (id, kind, owner, name, data, created_by, created_at, updated_by, updated_at, revision)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE (SELECT COUNT(*) FROM things WHERE kind = ?) < ? AND (? IS NULL OR (SELECT COUNT(*) FROM things WHERE kind = ? AND owner = ?) < ?)`,
       )
-      .bind(id, t.kind, t.owner, t.name.trim(), JSON.stringify(t.data), t.by, now, t.by, now, t.kind, o.kindCap ?? MAX_PER_KIND, o.ownerCap ?? null, t.kind, t.owner, o.ownerCap ?? 0),
+      .bind(id, t.kind, t.owner, t.name.trim(), JSON.stringify(t.data), t.by, now, t.by, now, t.kind, t.kind === "campaign" ? Number.MAX_SAFE_INTEGER : (o.kindCap ?? MAX_PER_KIND), o.ownerCap ?? null, t.kind, t.owner, o.ownerCap ?? 0),
     // Removed again below if the insert was refused.
     ...linkStatements(db, id, t.links),
   ]);

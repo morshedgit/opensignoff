@@ -1,21 +1,20 @@
 # One store for built-in things, one gate for what leaves
 
-Templates, campaigns, segments, forms, pages and automations are kinds the kernel defines. An MCP client or a person in the app creates, changes and uses them directly; plugins add to them (more fields, new kinds, an editor) and do not hold them.
+Templates, campaigns, segments, forms, pages and automations are kinds the kernel defines. An MCP client or a person in the app creates, changes and uses them directly; plugins add to them (more fields, new kinds, a view) and do not hold them.
 
 The model has three parts:
 
 1. **The store.** Every built-in kind of thing is a description (its fields and its links to other things). The kernel keeps every thing of every kind in one table and gives the app and MCP the same four operations for every kind: create, read, change, list. Contacts stay the kernel's own record of people (docs/kernel.md section 5); they are not in the store.
-2. **The gate.** Inside the system things are free to create and change. What leaves it (an email, a text message, a published page) passes one gate, which checks consent, stops, the suppression and do-not-contact lists and the limits, freezes exactly what will leave, and holds it for a person's yes.
+2. **The gate.** Inside the system things are free to create and change. What leaves it (an email, a text message, a published page) is checked when it is asked for (consent, stops, the suppression and do-not-contact lists, the channel's conditions), frozen exactly as it will leave, held for a person's yes, and checked again when it leaves.
 3. **Plugins extend the store.** With permission a plugin adds a kind, adds fields to a kind, or reads and writes things of a kind. Its records are in the same store, visible to campaigns and to AI clients. A plugin can also show a sandboxed custom view (a preview, an editor) next to the five declarative components.
 
 | File | What it is |
 |------|------------|
 | `worker/kernel/kinds.ts` | The built-in kind descriptions, the field types, and the check of one thing against its kind (pure) |
 | `worker/kernel/store.ts` | The `things` and `thing_links` tables: create, read, change, list, delete, plugin kinds and fields |
-| `worker/kernel/gate.ts` | The one gate: what a message or a page needs before it is asked for and again before it leaves |
+| `worker/kernel/gate.ts` | `channelProblem`: what a channel needs (sender, business, a STOP-capable provider), the one place it is checked |
 | `worker/kernel/email-html.ts` | An HTML template's check, its rendering with escaped values, and the kernel's footer in HTML |
 | `src/shell/store-view.ts` | The generic screen for every kind: the list, one thing, the form built from the description |
-| `src/shell/custom-view.ts` | The sandboxed frame of a plugin's custom view |
 
 ## 1. Kinds
 
@@ -129,10 +128,10 @@ A `link` field holds the id of another thing. Links are live inside the store: a
 
 ## 4. The gate
 
-`gate.ts` is the one place that decides whether something may leave. It has two halves, used by every path that sends or publishes:
+Every path that sends or publishes has two checks, an ask and a release. The channel's conditions are checked only by `gate.ts channelProblem`, which both call.
 
-- **Ask** (`askMessage`, `askPage`): before a ticket exists. For a message: the recipient (an address for the channel; for SMS a number in full international form), the suppression list, the do-not-contact list, consent for the purpose and channel, and the channel's conditions (`channelProblem`: for email the business name and address and, when the carrier sends from the Owner's address, a sender address; for a marketing text message a provider that reports STOP replies with its callback secret, and a business name for the opt-out line). It freezes the exact content (rendered text, rendered HTML, the footer or opt-out line, the business as it was) into the ticket. For a page: the page check (docs/kernel.md section 14) and the store checks.
-- **Release** (`releaseMessage`, `releasePage`): after the yes, every time something actually leaves. The same recipient checks again, the frozen address still the contact's, the business on the footer unchanged, the channel's conditions, the daily sending limit, then the channel.
+- **Ask** (`notify.ts prepareContactMessage`; for a campaign `segments.ts resolveAudience`, the same recipient checks, and `channelProblem`; for a page `pages.ts preparePage`): before a ticket exists. For a message: the recipient (an address for the channel; for SMS a number in full international form), the suppression list, the do-not-contact list, consent for the purpose and channel, and the channel's conditions (`channelProblem`: for email the business name and address and, when the carrier sends from the Owner's address, a sender address; for a marketing text message a provider that reports STOP replies with its callback secret, and a business name for the opt-out line). It freezes the exact content (rendered text, rendered HTML, the footer or opt-out line, the business as it was) into the ticket. For a page: the page check (docs/kernel.md section 14) and the store checks.
+- **Release** (`notify.ts deliverContactMessage`, `pages.ts publishFromTicket`): after the yes, every time something actually leaves. The same recipient checks again, the frozen address still the contact's, the business on the footer unchanged, the channel's conditions, the daily sending limit, then the channel.
 
 The paths that use it:
 
@@ -144,7 +143,7 @@ The paths that use it:
 | A page (plugin or store) | the page check | one ticket per publish | when approved |
 | A double opt-in confirmation | none (the person just asked for it) | none | the release's recipient and channel checks |
 
-No feature makes these checks itself: a campaign, a single message and an automation all call `channelProblem` at the ask and `releaseMessage` at the release. A refusal at release that would hit every recipient of a campaign alike (no channel, no sender, the business changed) stops the campaign once with that reason.
+A single message, an automation's message and every recipient of a campaign leave through `deliverContactMessage`; the channel's conditions are checked nowhere but `channelProblem`. A refusal at release that would hit every recipient of a campaign alike (no channel, no sender, the business changed) stops the campaign once with that reason.
 
 ## 5. Plugins extend the store (contract 0.5)
 
@@ -178,25 +177,24 @@ A manifest field `store`:
 - **Rendering**: the four blanks are filled with the same values as the text, each HTML-escaped. Defaults are written by the template's author.
 - **The footer in both parts**: the text part ends with the footer of docs/kernel.md section 11; the HTML part ends with the same lines as HTML after a rule (`<hr>`), with the unsubscribe link as a link. The kernel writes it; nothing in the template can change it.
 - **The binding**: `env.EMAIL.send({ from, to, subject, text, html, replyTo, headers })`; `html` and `text` together are the documented form (developers.cloudflare.com, Email Service "Email Sending Workers API", checked 2026-12-12).
-- **Provider plugins** (contract 0.4 descriptions) send the text part only: a description has no `html` field yet.
+- **Provider plugins** (contract 0.4 descriptions) send the text part only: a description has no `html` field yet, and the campaign card says so when a provider carries email.
 - **Blanks** in HTML are allowed in text only, never inside an attribute; links must be absolute `https:` or `mailto:`.
 - **The card** shows the subject, the text part and the HTML part, and the footer the kernel adds. The HTML part of each sample is shown in a frame served by `GET /api/approvals/:id/email/:n` with `content-security-policy: default-src 'none'; frame-ancestors 'self'; sandbox` (no scripts, no network, no same-origin). The digest covers the frozen HTML.
 - **Where the check runs**: when a template is saved (it is stored as the check wrote it out) and again when a campaign is asked for, which freezes the checked HTML in the send record and the ticket.
 
-## 7. A plugin's custom view (contract 0.5)
+## 7. A plugin's view (contract 0.5)
 
-A sixth component in `ui.json`, `View`:
+A sixth component in `ui.json`, `View`, for a preview the other components cannot show:
 
 ```json
-{ "type": "View", "id": "editor", "title": "Template editor", "source": "renderEditor", "save": "saveTemplate", "height": 480 }
+{ "type": "View", "id": "preview", "title": "Preview", "source": "renderPreview", "height": 480 }
 ```
 
-- `source` is a query action that returns `{ html }` (at most 200 KiB). The shell frames `GET /api/plugins/:name/views/:id`, which runs the action as the signed-in user and answers the HTML with `content-security-policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; sandbox allow-scripts`. The view runs its own script with no same-origin access, no cookies, no network and no navigation. (A `srcdoc` frame would inherit the shell's own CSP, which allows no inline script.)
-- Its only channel out is `postMessage({ opensignoff: "value", value })` to the parent. The shell keeps the last value (at most 64 KiB of JSON) and shows its own **Save** button under the frame; a click calls the `save` command action with `{ value }`, as any button does, under the user's role and the action's `roles`. The view cannot call an action by itself.
-- With no `save`, the view is a preview.
+- `source` is a query action that returns `{ html }` (at most 200 KiB). The shell frames `GET /api/plugins/:name/views/:id` with `sandbox=""`, as it frames a page preview. The kernel runs the action as the signed-in user, passes the HTML through the page sanitizer (no script, no style, no form, no image, no event handler; anything refused shows "This view could not be shown."), and answers with `content-security-policy: default-src 'none'; frame-ancestors 'self'; sandbox`. So a view runs no code and reaches no network.
+- A view only shows. Editing goes through the declarative `Form`.
 
 ## 8. Not done in this change
 
 - A store automation is stored, checked and shown; turning it on and running it without a plugin is not built. Plugin automations (docs/kernel.md section 23) run as before.
 - Images in HTML email, CSS in HTML email, open tracking (still stored and shown, still inactive).
-- A plugin's custom view attached to a built-in kind (an editor that replaces the generic form): the `View` component is on the plugin's own pages only.
+- A plugin view that edits (script in the frame): a script could leave the frame through WebRTC lookups, which CSP does not stop. A view only shows, on the plugin's own pages.

@@ -16,20 +16,21 @@ const STAND_IN = "https://email.invalid";
 
 export type EmailHtmlCheck = { ok: true; html: string } | { ok: false; problems: string[] };
 
+function blankInTag(html: string): boolean {
+  for (let at = html.indexOf("{{"); at !== -1; at = html.indexOf("{{", at + 2)) if (html.lastIndexOf("<", at) > html.lastIndexOf(">", at)) return true;
+  return false;
+}
+
 export async function checkEmailHtml(html: string): Promise<EmailHtmlCheck> {
   const problems: string[] = [];
-  // A blank inside a tag (an attribute) could change a link or an attribute
-  // per person; blanks are for text only.
-  let at = html.indexOf("{{");
-  while (at !== -1) {
-    if (html.lastIndexOf("<", at) > html.lastIndexOf(">", at)) {
-      problems.push("A blank ({{ ... }}) can only be in text, not inside a tag or an attribute.");
-      break;
-    }
-    at = html.indexOf("{{", at + 2);
-  }
   const r = await checkPage({ html }, { publicOrigin: STAND_IN, path: "/" });
-  if (!r.ok) return { ok: false, problems: [...problems, ...r.problems.map((p) => p.message.replace(/\bpage\b/g, "email"))] };
+  if (!r.ok) return { ok: false, problems: r.problems.map((p) => p.message.replace(/\bpage\b/g, "email")) };
+  // A blank inside a tag (an attribute) could change a link or an attribute
+  // per person; blanks are for text only. Tested on the input (a link's
+  // address is written out encoded) and on the sanitizer's output, where
+  // every "<" and ">" inside an attribute value is escaped, so each "<" and
+  // ">" left is a tag's own.
+  if (blankInTag(html) || blankInTag(r.fragment)) problems.push("A blank ({{ ... }}) can only be in text, not inside a tag or an attribute.");
   if (r.assets.length) problems.push("An email cannot hold images yet.");
   if (r.forms.length) problems.push("An email cannot hold a form.");
   if (r.css) problems.push("An email cannot hold CSS.");
@@ -41,9 +42,11 @@ export async function checkEmailHtml(html: string): Promise<EmailHtmlCheck> {
 // The HTML for one person: the four blanks filled with the same values as
 // the text version, each escaped. Throws TemplateError like renderTemplate.
 export function renderEmailHtml(html: string, name: string | null, business: { name: string; address: string } | null): string {
-  const esc = (s: string | null) => (s === null ? null : escText(s));
+  // Escaped as for an attribute too (quotes included), though the check
+  // keeps blanks in text.
+  const esc = (s: string | null) => (s === null ? null : escAttr(s));
   const t: MessageTemplate = { body: html };
-  return renderTemplate(t, { contact: { name: esc(name) }, business: business ? { name: escText(business.name), address: escText(business.address) } : null, values: {} }).body;
+  return renderTemplate(t, { contact: { name: esc(name) }, business: business ? { name: escAttr(business.name), address: escAttr(business.address) } : null, values: {} }).body;
 }
 
 // The whole HTML part as sent: the template's HTML, a rule, then the

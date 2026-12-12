@@ -31,6 +31,7 @@
 import { approvalQueue, CAMPAIGN_SCOPE, CORE_REQUESTER, type Approval } from "./approvals.ts";
 import { checkEmailHtml, renderEmailHtml } from "./email-html.ts";
 import { channelProblem, say } from "./gate.ts";
+import { channelChoice } from "./providers.ts";
 import { deleteThing, getThing, insertThing, StoreFull } from "./store.ts";
 import { errorMessage, sha256, type KernelEnv } from "./env.ts";
 import { getUser, listUsers } from "./identity.ts";
@@ -83,7 +84,6 @@ export type CampaignRequest = {
   openTracking: boolean;
   // Users who recorded a consent some recipient relies on (kept on the
   // ticket; older cards read it).
-  consentRecorders: string[];
   // Issue #214: of the frozen recipients, how many rely on consent a
   // workspace user recorded through an MCP client (consent.ts
   // recordThroughMcp), per recorder, as it was when the list was frozen. A
@@ -299,7 +299,6 @@ export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId
     business,
     footer: ch === "email" ? footerFor(business, true, template.subject) : smsLine,
     openTracking,
-    consentRecorders: audience.consentRecorders,
     ...(consentThroughMcp.length > 0 ? { consentThroughMcp } : {}),
   };
   let ticket: { status: "pending_approval"; approvalId: string };
@@ -332,6 +331,11 @@ async function frozenRows(env: KernelEnv, campaignId: string): Promise<{ contact
 // stored request and the frozen list as it is now. The digest covers the
 // list's hash, so a contact deleted while the ticket waits (the list shrank)
 // makes an approval of the older view fail with "changed, reload".
+async function textOnly(env: KernelEnv): Promise<{ textOnlyBy?: string }> {
+  const choice = await channelChoice(env, "email");
+  return choice ? { textOnlyBy: choice.plugin } : {};
+}
+
 export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Record<string, unknown>> {
   const req = a.request as CampaignRequest;
   const rows = await frozenRows(env, req.campaignId);
@@ -365,6 +369,8 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
     template: req.template,
     // The card frames each sample's HTML from /api/approvals/<id>/email/<n>.
     ...(req.html !== undefined ? { html: req.html, approvalId: a.approvalId } : {}),
+    // A provider plugin sends the text version only (docs/store.md section 6).
+    ...(req.html !== undefined && req.channel === "email" ? await textOnly(env) : {}),
     ...(req.templateRef ? { templateRef: req.templateRef } : {}),
     segment: req.segment,
     audience: { ...req.audience, recipients: rows.length, frozen: req.audience.recipients, removed: req.audience.recipients - rows.length },

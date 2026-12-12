@@ -123,6 +123,7 @@ export class StoreView {
       { class: "store" },
       h("p", {}, h("a", { href: storeHref(kindName) }, reveal(k.plural, { newlines: false }))),
       h("h1", {}, t ? shown(t.name) : `New ${k.title.toLowerCase()}`),
+      kindName === "automation" ? h("p", { class: "notice", id: "store-not-running" }, "Saved, not running yet: an automation kept here does not run so far.") : null,
       this.#statusBox(),
       hOn(
         "form",

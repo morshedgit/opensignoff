@@ -18,7 +18,7 @@ import { payloadDigest } from "../src/shell/digest.ts";
 import { parseHash, Shell } from "../src/shell/routes.ts";
 import { findAll, textContent } from "../src/shell/vdom.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, type Session } from "./kit.ts";
+import { api, bundle, OPEN_INPUT, type Session } from "./kit.ts";
 
 const ORIGIN = "https://example.com";
 const NAME = `opensignoff-store-test-${process.pid}`;
@@ -158,6 +158,8 @@ describe("an HTML template, a campaign that uses it, one sign-off, HTML plus tex
   });
 
   test("approved, each recipient gets the HTML and the text, each with the footer", async () => {
+    // The template changes while the ticket waits: what goes out is what was asked for.
+    await tool("save_thing", { kind: "template", id: templateId, data: { subject: "Changed", text: "Summer is here.", html: "<p>Summer is here.</p>" } });
     await approve(approvalId);
     await k.post("/test/campaigns/run", {});
     const entries = (await k.get("/test/fake-core/log?plugin=core")).body.entries as { binding: string; args: any[] }[];
@@ -167,7 +169,45 @@ describe("an HTML template, a campaign that uses it, one sign-off, HTML plus tex
       assert.match(s.message.body, /^Hi Guest, our winter colours are in\./);
       assert.match(s.html, /<h1>Hi Guest<\/h1>/);
       assert.equal(s.message.subject, "New shades at Nail Studio");
+      assert.doesNotMatch(s.html, /Summer/);
     }
+  });
+});
+
+describe("a plugin's View", () => {
+  const plugin = `viewer${process.pid % 1000}`;
+  test("sanitized HTML with no script and no network; an unsafe view is not shown; roles", async () => {
+    const b = bundle({ name: plugin, contractVersion: "0.5", scopes: [] });
+    const m = JSON.parse(b["manifest.json"]);
+    m.actions = [
+      { name: "render", kind: "query", description: "The preview.", inputSchema: OPEN_INPUT },
+      { name: "renderBad", kind: "query", description: "A preview with a script.", inputSchema: OPEN_INPUT },
+    ];
+    b["manifest.json"] = JSON.stringify(m);
+    b["ui.json"] = JSON.stringify({ contractVersion: "0.5", pages: [{ id: "home", title: "Home", components: [{ type: "View", id: "preview", title: "Preview", source: "render" }, { type: "View", id: "bad", title: "Bad", source: "renderBad" }] }] });
+    b["worker.ts"] = `export default { actions: { async render() { return { html: "<p>Hello <b>there</b></p>" }; }, async renderBad() { return { html: '<p>Hi</p><script>fetch("https://example.com/leak")</script>' }; } } };`;
+    const res = await k.post("/test/plugins/install", { bundle: b });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    await approve(res.body.ticket.approvalId);
+    const get = (id: string, as?: Session) => fetch(new URL(`/api/plugins/${plugin}/views/${id}`, k.url), { headers: as ? { cookie: as.cookie } : {} });
+    for (const as of [owner, staff]) {
+      const r = await get("preview", as);
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'self'; sandbox");
+      assert.match(await r.text(), /<p>Hello <b>there<\/b><\/p>/);
+    }
+    const bad = await get("bad", owner);
+    assert.equal(bad.status, 200);
+    const badHtml = await bad.text();
+    assert.doesNotMatch(badHtml, /script/);
+    assert.match(badHtml, /could not be shown/);
+    assert.equal((await get("nope", owner)).status, 404);
+    assert.equal((await get("preview")).status, 401);
+    // In the app: the frame is a preview frame, with no script allowed.
+    const page = await shell(owner).render(parseHash(`#/plugins/${plugin}/home`));
+    const frame = findAll(page, (e) => e.tag === "iframe")[0];
+    assert.equal(frame?.attrs.src, `/api/plugins/${plugin}/views/preview`);
+    assert.equal(frame?.attrs.sandbox, "");
   });
 });
 
@@ -252,5 +292,24 @@ describe("a plugin adds a field to templates", () => {
     const renamed = await k.post(`/test/plugins/${plugin}/actions/call`, { input: { o: { method: "save", args: ["template", { id: t.thing.id, name: "Mine now" }] } } });
     assert.equal(renamed.body.result.ok, false, JSON.stringify(renamed.body.result));
     assert.equal(text((await tool("get_thing", { kind: "template", id: t.thing.id })).thing.data.text), "Hello.");
+
+    // Not another plugin's kind, nor another plugin's field, even on create.
+    const other = `notes${process.pid % 1000}`;
+    const ob = bundle({ name: other, contractVersion: "0.5", scopes: ["store.write"] });
+    const om = JSON.parse(ob["manifest.json"]);
+    om.store = { kinds: [{ name: "note", title: "Note", plural: "Notes", fields: [{ name: "body", title: "Body", type: "text" }] }], fields: [{ kind: "template", name: "tone", title: "Tone", type: "text" }] };
+    ob["manifest.json"] = JSON.stringify(om);
+    const oi = await k.post("/test/plugins/install", { bundle: ob });
+    assert.equal(oi.status, 202, JSON.stringify(oi.body));
+    await approve(oi.body.ticket.approvalId);
+    const saveAs = async (args: unknown[]) => (await k.post(`/test/plugins/${plugin}/actions/call`, { input: { o: { method: "save", args } } })).body.result;
+    const theirKind = await saveAs([`${other}.note`, { name: "Mine", data: { body: "x" } }]);
+    assert.equal(theirKind.ok, false, JSON.stringify(theirKind));
+    assert.match(theirKind.error, /another plugin's kind/);
+    const theirField = await saveAs(["template", { name: "New", data: { text: "Hi.", [`${other}.tone`]: "warm" } }]);
+    assert.equal(theirField.ok, false, JSON.stringify(theirField));
+    assert.match(theirField.error, /another plugin's field/);
+    const mine = await saveAs(["template", { name: "Mine", data: { text: "Hi.", [`${plugin}.season`]: "summer" } }]);
+    assert.equal(mine.ok, true, JSON.stringify(mine));
   });
 });

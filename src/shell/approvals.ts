@@ -702,12 +702,14 @@ const NO_CONSENT: [string, string][] = [
 // The HTML version of a sample email, as sent with its footer, in a frame
 // with no script and no network (docs/store.md section 6); the text version
 // follows it on the card.
-function emailFrame(p: unknown, message: unknown, i: number): VNode[] | null {
+function emailFrame(p: unknown, message: unknown, i: number): (VNode | null)[] | null {
   const approvalId = (p as { approvalId?: unknown }).approvalId;
   if (typeof approvalId !== "string" || typeof (message as { html?: unknown } | null)?.html !== "string") return null;
   const src = `/api/approvals/${approvalId}/email/${i}`;
   if (!isPreviewPath(src)) return null;
-  return [h("p", {}, h("strong", {}, "HTML version:")), previewFrame(src, `The HTML version of the email for recipient ${i + 1}`, "email-frame"), h("p", {}, h("strong", {}, "Text version:"))];
+  const by = (p as { textOnlyBy?: unknown }).textOnlyBy;
+  const note = typeof by === "string" ? h("p", { class: "notice", id: `text-only-${i}` }, `Email goes out through the provider ${by}, which sends the text version only; the HTML version below is not sent.`) : null;
+  return [note, h("p", {}, h("strong", {}, "HTML version:")), previewFrame(src, `The HTML version of the email for recipient ${i + 1}`, "email-frame"), h("p", {}, h("strong", {}, "Text version:"))];
 }
 
 function campaignView(p: Extract<ApprovalPayload, { kind: "campaign" }>): VNode {

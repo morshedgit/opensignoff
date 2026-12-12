@@ -45,6 +45,7 @@ import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { CAMPAIGN_SCOPE, approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
+import { checkPage } from "./page-sanitizer.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, marketingSummary, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
@@ -283,12 +284,15 @@ route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
   const user = c.get("user");
   const r = await plugins(c.env, inst.name).callAction(view.source, {}, { origin: "ui", actor: { userId: user.id, role: user.role } });
   const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
-  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
+  // The page sanitizer's safe list: no script, no style, no form, no image.
+  // Checked against a stand-in origin, so a relative link goes nowhere.
+  const checked = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? await checkPage({ html }, { publicOrigin: "https://view.invalid", path: "/" }) : null;
+  const body = checked?.ok && !checked.assets.length && !checked.forms.length && !checked.css ? checked.fragment : "<p>This view could not be shown.</p>";
   return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`, {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; sandbox allow-scripts",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'self'; sandbox",
       "cache-control": "no-store",
     },
   });

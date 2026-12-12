@@ -426,8 +426,6 @@ export async function memberIds(env: KernelEnv, input: unknown, o: { after?: str
 // the count, the exclusions and a sample, and at send time check each
 // frozen recipient again (the list can only shrink; nobody the approver did
 // not see is added).
-// `consentRecorders` (issue #160): the workspace users who recorded the
-// consent some recipient relies on.
 // `throughMcp` (issue #214): for each contact whose consent a workspace user
 // recorded through an MCP client, that user, so the card can say how many
 // recipients that is and by whom (campaigns.ts).
@@ -440,7 +438,6 @@ export type ResolvedAudience = {
   excluded: Excluded;
   evaluatedAt: string;
   digest: string;
-  consentRecorders: string[];
   throughMcp: Map<string, string>;
 };
 export async function resolveAudience(env: KernelEnv, input: unknown, channel: SegmentChannel, now = Date.now()): Promise<ResolvedAudience> {
@@ -451,13 +448,12 @@ export async function resolveAudience(env: KernelEnv, input: unknown, channel: S
   const recorders = new Map<string, ConsentRecorder>();
   const { sendable, excluded } = tally(ids, await sendability(env, ids, channel, now, recorders));
   const digest = await sha256(JSON.stringify({ rule, channel, contactIds: sendable }));
-  const consentRecorders = [...new Set(sendable.map((id) => recorders.get(id)?.userId).filter((u): u is string => typeof u === "string"))].sort();
   const throughMcp = new Map<string, string>();
   for (const id of sendable) {
     const r = recorders.get(id);
     if (r?.throughMcp && r.userId !== null) throughMcp.set(id, r.userId);
   }
-  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest, consentRecorders, throughMcp };
+  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest, throughMcp };
 }
 
 // ---------------------------------------------------------------------------
@@ -496,8 +492,8 @@ export async function checkSegmentRule(env: KernelEnv, rule: unknown, by: Segmen
 }
 
 // Creates a segment, or with `id` changes one. A workspace user (the API
-// lets Owners and Marketers) changes only segments made by users; a plugin
-// only its own. Throws SegmentInputError, or returns null for an unknown id.
+// lets Owners and Marketers) changes any segment, as the store allows; a
+// plugin only its own. Throws SegmentInputError, or returns null for an unknown id.
 export async function saveSegment(env: KernelEnv, input: unknown, by: SegmentAuthor): Promise<Segment | null> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new SegmentInputError(["a segment is { name, rule } (and id to change one)"]);
   const i = input as Record<string, unknown>;
@@ -509,10 +505,7 @@ export async function saveSegment(env: KernelEnv, input: unknown, by: SegmentAut
   const who = by.kind === "user" ? by.userId : null;
   if (i.id !== undefined) {
     const s = await getSegment(env, i.id);
-    if (!s || (s.plugin ?? "core") !== owner) {
-      if (s && by.kind === "user") throw new SegmentInputError([`This segment was made by the plugin ${s.plugin}; only it can change it. You can delete it.`]);
-      return null;
-    }
+    if (!s || (by.kind === "plugin" && s.plugin !== owner)) return null;
     return toSegment(await updateThing(env, s.id, { name, data: { rule }, by: who, links: [] }));
   }
   try {

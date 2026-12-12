@@ -169,6 +169,10 @@ function mayWrite(actor: StoreActor, kind: Kind, thing: Thing | null, patch: Rec
   const m = actor.manifest;
   if (kind.name === "segment") return "a plugin keeps segments through CRM.saveSegment (crm.segments.write)";
   if (!effectiveScopes(m.scopes).includes("store.write")) return `plugin ${m.name} does not hold store.write`;
+  // Another plugin's kind, or another plugin's fields, on any thing.
+  if (kind.name.includes(".") && !kind.name.startsWith(`${m.name}.`)) return `plugin ${m.name} may not write things of another plugin's kind`;
+  const foreign = Object.keys(patch).find((k) => k.includes(".") && !k.startsWith(`${m.name}.`));
+  if (foreign) return `plugin ${m.name} may not set ${foreign}, another plugin's field`;
   if (!thing) return null;
   if (thing.owner === m.name) return null;
   // Its own fields on another owner's thing.
@@ -232,9 +236,9 @@ export async function removeThing(env: KernelEnv, kindName: string, id: string, 
 
 // A thing as it leaves the kernel: only the fields its kind declares now (a
 // plugin field is read only while the plugin declares it), text wrapped as
-// data written by a person (source "form") or a plugin.
+// data written by a person (source "user") or a plugin.
 export function thingView(t: Thing, kind: Kind) {
-  const source = t.owner === "core" ? ("form" as const) : ("plugin" as const);
+  const source = t.owner === "core" ? ("user" as const) : ("plugin" as const);
   const data: Record<string, unknown> = {};
   for (const f of kind.fields) {
     const k = fieldKey(f);
@@ -262,7 +266,7 @@ export async function readThing(env: KernelEnv, kindName: string, id: string) {
   const targets = new Map((await getThings(env, links.map((l) => l.to))).map((x) => [x.id, x]));
   return {
     thing: thingView(t, kind),
-    links: links.map((l) => ({ field: l.field, id: l.to, kind: l.kind, name: targets.get(l.to) ? untrustedText(targets.get(l.to)!.name, targets.get(l.to)!.owner === "core" ? "form" : "plugin") : null })),
+    links: links.map((l) => ({ field: l.field, id: l.to, kind: l.kind, name: targets.get(l.to) ? untrustedText(targets.get(l.to)!.name, targets.get(l.to)!.owner === "core" ? "user" : "plugin") : null })),
     linkedFrom: (await linkedFrom(env, t.id)).map((l) => ({ id: l.id, kind: l.kind, field: l.field })),
   };
 }

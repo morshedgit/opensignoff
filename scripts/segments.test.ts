@@ -358,10 +358,9 @@ describe("a plugin's segments", () => {
     assert.equal(withConsent.status, 201);
     assert.ok(!(await stubOk(p, "listSegments")).some((s: { id: string }) => s.id === withConsent.body.segment.id));
     assert.match((await stub(p, "countSegment", withConsent.body.segment.id)).error!, /may read/);
-    // A user cannot change the plugin's segment, but can delete it; the plugin cannot touch the user's.
-    const change = await A.post("/segments", { id: own.id, name: "Mine now", rule: { all: [{ type: "tag", tag }] } }, owner);
-    assert.equal(change.status, 400);
-    assert.match(change.body.error.message, /only it can change it/);
+    // A user may change the plugin's segment (it stays the plugin's); the plugin cannot touch the user's.
+    const change = await A.post("/segments", { id: own.id, name: "Changed by a person", rule: { all: [{ type: "tag", tag }] } }, owner);
+    assert.equal(change.status, 200, JSON.stringify(change.body));
     assert.equal(await stubOk(p, "deleteSegment", own.id), false, "another plugin's segment");
     assert.equal(await stubOk(q, "deleteSegment", user.body.segment.id), false, "a user's segment");
     const renamed = await stubOk(q, "saveSegment", { id: own.id, name: "Silver members", rule: { all: [{ type: "field", field: `${q}.tier`, op: "in", values: ["silver", "gold"] }] } });

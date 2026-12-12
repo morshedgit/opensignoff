@@ -39,7 +39,8 @@ export type Timestamp = string;
 // it is shown as quoted data.
 // ---------------------------------------------------------------------------
 
-export type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin";
+// "user" (0.5): text a workspace user wrote in the store (STORE.list, STORE.get).
+export type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";
 
 export interface UntrustedText {
   readonly kind: "untrusted_text";
