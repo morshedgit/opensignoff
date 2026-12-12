@@ -610,13 +610,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     }
     state.identity = { name: "Nail Studio", address: "418 Alder Street, Unit 2, Fairview", updatedAt: iso(), updatedBy: users[0].id };
     const people: [string, string, string | null][] = [
-      ["Renee Castillo", "renee.castillo@example.com", "+12025550142"],
-      ["Mei Tanaka", "mei.tanaka@example.com", "+12025550117"],
-      ["Farida Haidari", "farida.h@example.com", "+12025550163"],
-      ["Lucia Marchetti", "lucia.marchetti@example.com", null],
-      ["Agnieszka Nowak", "a.nowak@example.com", "+12025550108"],
-      ["Thandiwe Mokoena", "thandiwe.m@example.com", "+12025550175"],
-      ["Yuki Arai", "yuki.arai@example.com", null],
+      ["Sample Client", "sample.client@example.com", "+12025550142"],
+      ["Walk In", "walk.in@example.com", "+12025550117"],
+      ["Regular Guest", "regular.guest@example.com", "+12025550163"],
+      ["New Visitor", "new.visitor@example.com", null],
+      ["Refill Due", "refill.due@example.com", "+12025550108"],
+      ["Gift Card", "gift.card@example.com", "+12025550175"],
+      ["Sample Visitor", "sample.visitor@example.com", null],
     ];
     people.forEach(([name, email, phone], i) => listedContacts.push({ id: `demo-contact-${i + 1}`, name: { kind: "untrusted_text", text: name, source: "form" }, email, phone, updatedAt: new Date(now().getTime() - i * 3 * 86_400_000).toISOString() }));
     const counts = (o: Record<string, number>) => ({ queued: 0, sending: 0, sent: 0, skipped: 0, failed: 0, unknown: 0, cancelled: 0, total: 0, ...o });

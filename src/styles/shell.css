@@ -207,7 +207,7 @@ pre.diff .skip { color: var(--muted); }
 .tone-bad { color: var(--bad); background: var(--bad-bg); }
 .table-card tbody th { text-align: left; }
 .table-card th p { margin: 2px 0 0; font-weight: 400; font-size: 0.87rem; }
-.table-card td form.inline { margin: 6px 0 0; }
+.table-card th form.inline { margin: 6px 0 0; }
 /* Empty states. */
 .empty { padding: calc(var(--pad) * 2); }
 p.empty { margin: 0 0 var(--gap); }

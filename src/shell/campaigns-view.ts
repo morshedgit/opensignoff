@@ -125,7 +125,7 @@ export class CampaignsView {
     return h(
       "tr",
       { id: `campaign-${c.campaignId}` },
-      h("th", { scope: "row" }, h("strong", {}, one(c.name.text)), " ", h("small", { class: "muted" }, c.channel === "sms" ? "Text message" : "Email"), h("p", {}, h("a", { href: `#/campaigns/${encodeURIComponent(c.campaignId)}` }, "Recipients and message"))),
+      h("th", { scope: "row" }, h("strong", {}, one(c.name.text)), " ", h("small", { class: "muted" }, c.channel === "sms" ? "Text message" : "Email"), h("p", {}, h("a", { href: `#/campaigns/${encodeURIComponent(c.campaignId)}` }, "Recipients and message")), c.state === "sending" ? hOn("form", { class: "inline", id: `campaign-stop-${c.campaignId}` }, { submit: () => this.stop(c.campaignId) }, h("button", { type: "submit" }, "Stop")) : null),
       h("td", {}, h("span", { class: `badge ${STATE_TONE[c.state] ?? ""}` }, STATE[c.state] ?? one(c.state))),
       h(
         "td",
@@ -133,7 +133,6 @@ export class CampaignsView {
         progressWords(c),
         c.waitingUntil ? ` Waiting until ${fmt(c.waitingUntil)} (the daily sending limit or the provider's).` : "",
         c.reason ? ` ${one(c.reason)}` : "",
-        c.state === "sending" ? hOn("form", { class: "inline", id: `campaign-stop-${c.campaignId}` }, { submit: () => this.stop(c.campaignId) }, h("button", { type: "submit" }, "Stop")) : null,
       ),
       h("td", { class: "muted" }, `Asked ${fmt(c.createdAt)}`, c.approvalId ? `, sign-off ${one(c.approvalId)}` : "", c.approvedAt ? `, approved ${fmt(c.approvedAt)}` : "", "."),
     );
