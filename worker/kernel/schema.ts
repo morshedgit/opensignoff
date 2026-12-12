@@ -826,6 +826,95 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `DROP TABLE IF EXISTS automations`,
     ],
   },
+  {
+    // The slim core (docs/kernel.md): every kind of thing comes from a
+    // plugin, and the gate's three verbs replace campaigns, the page and
+    // form things, provider plugins and deals. No data is kept. (companies
+    // stays: contacts.company_id refers to it.)
+    // - sends and send_recipients: one email to a frozen list (gate.send),
+    //   or one email a standing rule sent for one event (rule_id, event_id,
+    //   at most once per rule and event).
+    // - send_rules: standing rules (gate.send's rule), active once approved.
+    // - published_pages: the live page at each path (gate.publish), the
+    //   document exactly as approved.
+    // - public_assets: uploaded images an approved page or email links at
+    //   /_os/a/<id>; they stay public.
+    name: "0033_slim_core",
+    statements: [
+      `DROP TABLE IF EXISTS campaign_recipients`,
+      `DROP TABLE IF EXISTS campaigns`,
+      `DROP TABLE IF EXISTS email_assets`,
+      `DROP TABLE IF EXISTS channel_providers`,
+      `DROP TABLE IF EXISTS live_page_assets`,
+      `DROP TABLE IF EXISTS pages`,
+      `DROP TABLE IF EXISTS page_versions`,
+      `DROP TABLE IF EXISTS deals`,
+      `DELETE FROM thing_links WHERE from_id IN (SELECT id FROM things WHERE instr(kind, '.') = 0)`,
+      `DELETE FROM things WHERE instr(kind, '.') = 0`,
+      `CREATE TABLE IF NOT EXISTS sends (
+        id TEXT PRIMARY KEY,
+        approval_id TEXT,
+        plugin TEXT NOT NULL,
+        rule_id TEXT,
+        event_id TEXT,
+        purpose TEXT NOT NULL CHECK (purpose IN ('marketing', 'transactional')),
+        subject TEXT NOT NULL,
+        html TEXT NOT NULL,
+        text TEXT NOT NULL,
+        business TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'done', 'stopped', 'rejected', 'expired', 'withdrawn', 'failed')),
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        approved_at TEXT,
+        finished_at TEXT,
+        waiting_until TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS sends_state ON sends (state, approved_at)`,
+      `CREATE INDEX IF NOT EXISTS sends_approval ON sends (approval_id)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS sends_rule_event ON sends (rule_id, event_id) WHERE rule_id IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS send_recipients (
+        send_id TEXT NOT NULL,
+        contact_id TEXT NOT NULL,
+        address TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'sent', 'skipped', 'failed', 'unknown', 'cancelled')),
+        reason TEXT,
+        lease TEXT,
+        provider_ref TEXT,
+        at TEXT,
+        PRIMARY KEY (send_id, contact_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS send_recipients_status ON send_recipients (send_id, status, contact_id)`,
+      `CREATE INDEX IF NOT EXISTS send_recipients_contact ON send_recipients (contact_id)`,
+      `CREATE TABLE IF NOT EXISTS send_rules (
+        id TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        on_event TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        html TEXT NOT NULL,
+        text TEXT NOT NULL,
+        business TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'replaced', 'rejected', 'expired', 'withdrawn')),
+        created_at TEXT NOT NULL,
+        approved_at TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS send_rules_on ON send_rules (plugin, on_event, state)`,
+      `CREATE TABLE IF NOT EXISTS published_pages (
+        path TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        title TEXT NOT NULL,
+        document TEXT NOT NULL,
+        form TEXT NOT NULL,
+        approval_id TEXT NOT NULL,
+        published_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS published_pages_plugin ON published_pages (plugin)`,
+      `CREATE TABLE IF NOT EXISTS public_assets (
+        asset_id TEXT PRIMARY KEY,
+        published_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

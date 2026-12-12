@@ -88,14 +88,12 @@ const linkStatements = (db: D1Database, id: string, links: { field: string; to: 
   ...(links.length ? [db.prepare("INSERT OR IGNORE INTO thing_links (from_id, field, to_id) SELECT ?, json_extract(value, '$.f'), json_extract(value, '$.t') FROM json_each(?)").bind(id, JSON.stringify(links.map((l) => ({ f: l.field, t: l.to }))))] : []),
 ];
 
-// Inserts a checked thing. The caps are checked inside the insert, so two
-// writers cannot both take the last place: at most MAX_PER_KIND per kind
-// (campaigns are not capped: each is the record of a send), and `ownerCap`
-// per kind for the owner when given.
+// Inserts a checked thing. The cap is checked inside the insert, so two
+// writers cannot both take the last place: at most MAX_PER_KIND per kind.
 export async function insertThing(
   env: Pick<KernelEnv, "DB">,
   t: { id?: string; kind: string; owner: string; name: string; data: Record<string, unknown>; by: string | null; links: { field: string; to: string }[] },
-  o: { kindCap?: number; ownerCap?: number } = {},
+  o: { kindCap?: number } = {},
 ): Promise<Thing> {
   const db = await database(env);
   const id = t.id ?? crypto.randomUUID();
@@ -104,9 +102,9 @@ export async function insertThing(
     db
       .prepare(
         `INSERT INTO things (id, kind, owner, name, data, created_by, created_at, updated_by, updated_at, revision)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE (SELECT COUNT(*) FROM things WHERE kind = ?) < ? AND (? IS NULL OR (SELECT COUNT(*) FROM things WHERE kind = ? AND owner = ?) < ?)`,
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE (SELECT COUNT(*) FROM things WHERE kind = ?) < ?`,
       )
-      .bind(id, t.kind, t.owner, t.name.trim(), JSON.stringify(t.data), t.by, now, t.by, now, t.kind, t.kind === "campaign" ? Number.MAX_SAFE_INTEGER : (o.kindCap ?? MAX_PER_KIND), o.ownerCap ?? null, t.kind, t.owner, o.ownerCap ?? 0),
+      .bind(id, t.kind, t.owner, t.name.trim(), JSON.stringify(t.data), t.by, now, t.by, now, t.kind, o.kindCap ?? MAX_PER_KIND),
     // Removed again below if the insert was refused.
     ...linkStatements(db, id, t.links),
   ]);
@@ -166,4 +164,16 @@ export async function deleteOwnerThings(env: Pick<KernelEnv, "DB">, plugin: stri
     if (changed) await db.prepare("UPDATE things SET data = ? WHERE id = ?").bind(JSON.stringify(d), row.id).run();
   }
   return r[1].meta.changes ?? 0;
+}
+
+// Every thing of a plugin's kinds ("<plugin>.<kind>"), with its links: the
+// plugin's data goes with it.
+export async function deletePluginThings(env: Pick<KernelEnv, "DB">, plugin: string): Promise<number> {
+  const db = await database(env);
+  const prefix = `${plugin}.`;
+  const [, r] = await db.batch([
+    db.prepare("DELETE FROM thing_links WHERE from_id IN (SELECT id FROM things WHERE substr(kind, 1, ?) = ?)").bind(prefix.length, prefix),
+    db.prepare("DELETE FROM things WHERE substr(kind, 1, ?) = ?").bind(prefix.length, prefix),
+  ]);
+  return r.meta.changes ?? 0;
 }

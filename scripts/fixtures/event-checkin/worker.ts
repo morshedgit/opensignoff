@@ -5,40 +5,34 @@
 // no imports at all.
 //
 // Follow-up: checkIn starts the manifest workflow "followUp": sleep 24 hours,
-// ask to send the thank-you text, sleep 17 more days, ask to send the spring
-// promo reminder. The run never waits for a sign-off: each text is its own
-// notify.contact ticket, sent only if it is approved.
-//
-// Consent (contract 0.3): a visit counts as an enquiry, so checkIn records
-// implied consent to text messages (crm.consent.write); the kernel sets how
-// long it lasts from the Owner's settings. The thank-you is a transactional
-// message class the Owner approves at install, so it needs no marketing
-// consent; the reminder is marketing and relies on that implied consent. The
-// kernel checks both when each ticket is made and again before sending.
+// ask to send the thank-you email, sleep 17 more days, ask to send the spring
+// promo reminder. The run never waits for a sign-off: each email is its own
+// gate.send request, sent only if it is approved. The thank-you is
+// transactional; the reminder is marketing, so the kernel sends it only to a
+// visitor who agreed to marketing email, with the unsubscribe footer.
 //
 // Run log: every action writes a readable line on the contact's timeline
 // (crm.timeline.write); the kernel writes the workflow's steps to the plugin
 // log.
 import type { Plugin, PluginContext } from "@opensignoff/contract/v0";
 
-type Scopes = "crm.contacts.write" | "crm.timeline.write" | "events.emit" | "workflows.run" | "notify.contact" | "crm.consent.write";
+type Scopes = "crm.contacts.write" | "crm.timeline.write" | "events.emit" | "workflows.run" | "gate.send";
 type Ctx = PluginContext<Scopes>;
 
 type CheckIn = { name: string; phone: string; email?: string; session: string; interest: string };
 type VisitRow = { id: number; contact_id: string; name: string; session: string; interest: string; status: string; visited_at: string };
 
 const MESSAGES = {
-  thanks: "Thanks for coming to our open day! Your welcome pack has the slides from the talk.",
-  reminder: "Our spring promo ends soon. Reply to book your place.",
-};
+  thanks: { purpose: "transactional", subject: "Thanks for coming", text: "Thanks for coming to our open day! Your welcome pack has the slides from the talk." },
+  reminder: { purpose: "marketing", subject: "Our spring promo ends soon", text: "Our spring promo ends soon. Reply to book your place." },
+} as const;
 
-// Asks for sign-off on one text and notes it on the contact's timeline. The
-// kernel adds its own "Sent via ..." entry only if the text is actually sent.
+// Asks for sign-off on one email and notes it on the contact's timeline.
 async function prepare(ctx: Ctx, contactId: string, which: keyof typeof MESSAGES, label: string) {
-  // Only the thank-you is a declared transactional class; the reminder is marketing.
-  const r = await ctx.env.NOTIFY.contact({ contactId, channel: "sms", body: MESSAGES[which], ...(which === "thanks" ? { messageClass: "thanks" } : {}) });
+  const m = MESSAGES[which];
+  const r = await ctx.env.GATE.send({ to: [contactId], purpose: m.purpose, subject: m.subject, html: `<p>${m.text}</p>`, text: m.text });
   await ctx.env.CRM.appendHistory(contactId, { kind: `visit.${which}_prepared`, summary: `${label} prepared; it waits for approval ${r.approvalId} before it is sent`, data: { approvalId: r.approvalId } });
-  return { approvalId: r.approvalId, status: r.status };
+  return { approvalId: r.approvalId };
 }
 
 export default {
@@ -58,7 +52,6 @@ export default {
         )
         .one();
       await ctx.env.CRM.appendHistory(contact.id, { kind: "visit", summary: `Visit: ${input.session}, interested in ${input.interest}`, data: { visitId: visit.id }, at: visitedAt });
-      await ctx.env.CRM.recordImpliedConsent({ contactId: contact.id, channel: "sms", reason: "enquiry", at: visitedAt });
       await ctx.env.EVENTS.emit("event-checkin.checked_in", { contactId: contact.id, visitId: visit.id });
       const { instanceId } = await ctx.env.WORKFLOWS.start("followUp", { contactId: contact.id }, { key: `visit-${visit.id}` });
       return { visitId: visit.id, contactId: contact.id, workflow: instanceId };
@@ -83,7 +76,7 @@ export default {
     },
 
     sendThanks(input: { contactId: string }, ctx: Ctx) {
-      return prepare(ctx, input.contactId, "thanks", "Thank-you text");
+      return prepare(ctx, input.contactId, "thanks", "Thank-you email");
     },
 
     sendReminder(input: { contactId: string }, ctx: Ctx) {

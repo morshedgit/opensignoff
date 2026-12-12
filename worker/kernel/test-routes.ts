@@ -5,7 +5,7 @@
 // same kernel functions it will call.
 import { Hono } from "hono";
 import type { Bundle } from "../../contract/v0/validate.ts";
-import { approvalQueue, decideApproval, endExpiredDeferred } from "./approvals.ts";
+import { approvalQueue, decideApproval } from "./approvals.ts";
 import { EMBED_PREFIX, KERNEL_ENV_NAMES, plugins, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
@@ -16,13 +16,13 @@ import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
-import { LIVE_IMAGE_SQL, publicApp, PUBLIC_ROUTES } from "./public-site.ts";
+import { publicApp, PUBLIC_ROUTES } from "./public-site.ts";
 import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
 import { recordByUser } from "./consent.ts";
 import { addSuppression } from "./suppression.ts";
 import { contactFieldValues } from "./contact-fields.ts";
-import { memberIds, SegmentInputError } from "./segments.ts";
-import { sendCampaigns } from "./campaigns.ts";
+import { searchContacts } from "./contact-search.ts";
+import { deliverSends } from "./sends.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -196,18 +196,17 @@ app.post("/scan", async (c) => {
   return c.json({ tables, hits });
 });
 
-// Contract 0.4 (issue #168): the stored field rows of a plugin (readable or
-// not), and the helpers segments and templates will use.
+// The stored field rows of a plugin (readable or not), and two searches.
 app.get("/contact-fields/rows", async (c) => {
   const db = await database(c.env);
   return c.json({ rows: (await db.prepare("SELECT * FROM contact_field_values WHERE plugin = ? ORDER BY contact_id, field").bind(c.req.query("plugin") ?? "").all()).results });
 });
 app.get("/contact-fields/values/:id", async (c) => c.json({ values: await contactFieldValues(c.env, c.req.param("id")) }));
-// The ids a one-clause segment ("<plugin>.<field>" is value) finds (issue
-// #158); a rule the installed fields refuse finds nothing.
+// The ids whose field ("<plugin>.<field>") is value; a field the installed
+// plugins do not declare finds nothing.
 app.post("/contact-fields/where", async (c) => {
   const { key, value } = await c.req.json<{ key: string; value: string | number | boolean }>();
-  return c.json({ ids: await idsOf(c.env, { all: [{ type: "field", field: key, op: "is", value }] }) });
+  return c.json({ ids: await idsOf(c.env, { fields: [{ field: key, is: value }] }) });
 });
 // Makes every delete of a plugin's field values fail (a D1 trigger), or
 // stops doing so, to test what happens when that delete fails.
@@ -220,13 +219,12 @@ app.post("/contact-fields/block-delete", async (c) => {
   if (block) await db.prepare(`CREATE TRIGGER ${name} BEFORE DELETE ON contact_field_values WHEN OLD.plugin = '${plugin}' BEGIN SELECT RAISE(ABORT, 'delete blocked by a test'); END`).run();
   return c.json({ ok: true });
 });
-app.get("/contact-tags", async (c) => c.json({ ids: await idsOf(c.env, { all: [{ type: "tag", tag: c.req.query("tag") ?? "" }] }) }));
-async function idsOf(env: KernelEnv, rule: unknown): Promise<string[]> {
+app.get("/contact-tags", async (c) => c.json({ ids: await idsOf(c.env, { tags: [c.req.query("tag") ?? ""] }) }));
+async function idsOf(env: KernelEnv, search: unknown): Promise<string[]> {
   try {
-    return (await memberIds(env, rule, { limit: 100 })).ids;
-  } catch (err) {
-    if (err instanceof SegmentInputError) return [];
-    throw err;
+    return [...(await searchContacts(env, { ...(search as object), limit: 100 })).ids];
+  } catch {
+    return [];
   }
 }
 
@@ -253,28 +251,15 @@ app.get("/workflow-row/:id", async (c) => {
 // wait times out, to test the guard on its own.
 app.post("/approvals/:id/expire", async (c) => c.json(await approvalQueue(c.env).expire(c.req.param("id"))));
 
-// Issue #164: makes a waiting approved send due now, as if the next UTC day
-// had come, so the next cron run sends it.
-app.post("/approvals/:id/deferred-due", async (c) => {
-  const a = await approvalQueue(c.env).defer(c.req.param("id"), new Date(Date.now() - 1000).toISOString());
-  return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
-});
-
-// Issue #164: moves a ticket's expiry or its send lease into the past, and
-// runs what the ticket's Workflow does when its wait ends for a waiting send.
+// Moves a ticket's expiry into the past.
 app.post("/approvals/:id/backdate", async (c) => {
-  const body = await c.req.json<{ expired?: boolean; leaseMinutesAgo?: number }>();
+  const body = await c.req.json<{ expired?: boolean }>();
   const a = await approvalQueue(c.env).backdateForTest(c.req.param("id"), body);
   return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
 });
-app.post("/approvals/:id/end-expired-deferred", async (c) => {
-  const a = await approvalQueue(c.env).get(c.req.param("id"));
-  return a ? c.json({ ended: await endExpiredDeferred(c.env, a) }) : c.json({ error: "no such approval" }, 404);
-});
-
 // Issue #160: many contacts at once, each with a tag, an email address
 // (`<prefix>-<n>@example.com`) and active express consent to marketing email
-// recorded by `recordedBy`, in one batch, for the campaign tests.
+// recorded by `recordedBy`, in one batch, for the send tests.
 app.post("/contacts/seed", async (c) => {
   // `channel: "sms"`: each contact gets a fictional number (+1 555 010
   // 0000 and up) and a consent to marketing text messages instead.
@@ -302,22 +287,27 @@ app.post("/contacts/seed", async (c) => {
   return c.json({ ids });
 });
 
-// Issue #160: one cron run of campaign sending, with a smaller batch, and a
-// recipient's claim moved into the past as if its run had stopped.
-app.post("/campaigns/run", async (c) => {
-  const { perRun } = await c.req.json<{ perRun?: number }>().catch(() => ({ perRun: undefined }));
-  return c.json(await sendCampaigns(c.env, perRun !== undefined ? { perRun } : {}));
+// One cron run of approved sends, optionally with a smaller batch or for one
+// send only, and a recipient's claim moved into the past as if its run had
+// stopped.
+app.post("/sends/run", async (c) => {
+  const { perRun, only } = await c.req.json<{ perRun?: number; only?: string }>().catch(() => ({ perRun: undefined, only: undefined }));
+  return c.json(await deliverSends(c.env, { ...(perRun !== undefined ? { perRun } : {}), ...(only !== undefined ? { only } : {}) }));
 });
-app.post("/campaigns/:id/stale", async (c) => {
+app.post("/sends/:approvalId/stale", async (c) => {
   const { contactId } = await c.req.json<{ contactId: string }>();
   const db = await database(c.env);
-  const r = await db.prepare("UPDATE campaign_recipients SET status = 'sending', lease = ? WHERE campaign_id = ? AND contact_id = ?").bind(new Date(Date.now() - 20 * 60_000).toISOString(), c.req.param("id"), contactId).run();
+  const r = await db
+    .prepare("UPDATE send_recipients SET status = 'sending', lease = ? WHERE contact_id = ? AND send_id = (SELECT id FROM sends WHERE approval_id = ?)")
+    .bind(new Date(Date.now() - 20 * 60_000).toISOString(), contactId, c.req.param("approvalId"))
+    .run();
   return c.json({ changed: r.meta.changes });
 });
-app.post("/campaigns/:id/due", async (c) => {
+app.get("/sends/:approvalId", async (c) => {
   const db = await database(c.env);
-  const r = await db.prepare("UPDATE campaigns SET waiting_until = ? WHERE id = ? AND waiting_until IS NOT NULL").bind(new Date(Date.now() - 1000).toISOString(), c.req.param("id")).run();
-  return c.json({ changed: r.meta.changes });
+  const send = await db.prepare("SELECT * FROM sends WHERE approval_id = ?").bind(c.req.param("approvalId")).first<{ id: string }>();
+  const recipients = send ? (await db.prepare("SELECT * FROM send_recipients WHERE send_id = ? ORDER BY contact_id").bind(send.id).all()).results : [];
+  return c.json({ send, recipients });
 });
 
 // Makes the test outbound channel fail (or work again).
@@ -382,19 +372,6 @@ app.post("/previews/:id/expire", async (c) => {
 // Issue #76: what the pages store holds live at a path, as the public router
 // (#77) will read it.
 app.get("/pages/live", async (c) => c.json({ page: await livePage(c.env, c.req.query("path") ?? "") }));
-
-// Issue #97: the live_page_assets rows (all, or one path's), and SQLite's
-// plan for the public router's image lookup, read on real D1.
-app.get("/pages/live-assets", async (c) => {
-  const db = await database(c.env);
-  const path = c.req.query("path");
-  const q = path === undefined ? db.prepare("SELECT * FROM live_page_assets ORDER BY path, asset_id") : db.prepare("SELECT * FROM live_page_assets WHERE path = ? ORDER BY asset_id").bind(path);
-  return c.json({ rows: (await q.all()).results });
-});
-app.get("/pages/image-plan", async (c) => {
-  const db = await database(c.env);
-  return c.json({ plan: (await db.prepare(`EXPLAIN QUERY PLAN ${LIVE_IMAGE_SQL}`).bind(c.req.query("assetId") ?? "").all()).results });
-});
 
 // Issue #77: the public router's declared route table and what Hono
 // registered, for the route-table test. Served here, on the test-gated

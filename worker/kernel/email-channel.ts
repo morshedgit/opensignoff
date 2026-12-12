@@ -1,8 +1,6 @@
-// The first real outbound channel (issue #156): email through Cloudflare
-// Email Service, the `send_email` binding (EMAIL standalone, OS_EMAIL
-// embedded). A kernel adapter behind OutboundChannel, a recorded exception
-// to "everything else is a plugin" (owner, 2026-12-11, CLAUDE.md section 7,
-// design review Q1). docs/kernel.md section 11 describes it.
+// The email channel: Cloudflare Email Service, the `send_email` binding
+// (EMAIL standalone, OS_EMAIL embedded), behind OutboundChannel.
+// docs/kernel.md describes it.
 //
 // - The binding is the whole switch: without it, outboundChannel() has no
 //   email channel and an approved email fails as before ("No email channel is
@@ -22,11 +20,9 @@
 // 2026-12-11: send(builder) with from, to, subject, text, replyTo; an
 // EmailAddress needs both email and name; errors are Error objects with a
 // `code`; a malformed argument is a TypeError without one.
-import { emailDocument } from "./email-html.ts";
-import type { ContactMessage } from "../../contract/v0/types.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
-import type { OutboundChannel, OutboundRef } from "./outbound.ts";
+import type { OutboundChannel, OutboundRef, OutMessage } from "./outbound.ts";
 import { database } from "./schema.ts";
 import { unsubscribeFor, type UnsubscribeLink } from "./unsubscribe.ts";
 
@@ -105,10 +101,7 @@ export async function unsubscribeLink(env: KernelEnv, to: { contactId: string; c
 }
 
 // What the approval card shows where the personal unsubscribe link goes: the
-// link is made for the contact when the email is sent (issue #190).
-// The subject of an email whose message has none.
-export const fallbackSubject = (business: { name: string }): string => `A message from ${business.name}`;
-
+// link is made for each person when the email is sent.
 export const FOOTER_LINK_STANDIN = "[a link made for this person when the email is sent]";
 
 export function emailFooter(business: { name: string; address: string }, marketing: boolean, unsubscribeUrl: string | null): string {
@@ -122,6 +115,28 @@ export function emailFooter(business: { name: string; address: string }, marketi
     );
   }
   return lines.join("\n");
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+// The HTML part as sent: the plugin's HTML exactly, then the kernel's footer
+// (the lines of the text footer, the unsubscribe link as a link), before the
+// last </body> when there is one, else at the end. `unsubscribeUrl`
+// "standin": the approval card's view.
+export function emailHtml(html: string, footer: { business: { name: string; address: string }; marketing: boolean; unsubscribeUrl: string | null | "standin" }): string {
+  const b = footer.business;
+  const stop =
+    footer.unsubscribeUrl === "standin"
+      ? `To stop, <a>unsubscribe</a> ${esc(FOOTER_LINK_STANDIN)}.`
+      : footer.unsubscribeUrl
+        ? `To stop, <a href="${esc(footer.unsubscribeUrl)}">unsubscribe</a>.`
+        : "To stop, reply to this email and ask to unsubscribe.";
+  const block =
+    `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555"><p>${esc(b.name)}<br>${esc(b.address)}</p>` +
+    (footer.marketing ? `<p>You are getting this email because you agreed to hear from ${esc(b.name)}. ${stop}</p>` : "") +
+    "</div>";
+  const at = html.toLowerCase().lastIndexOf("</body>");
+  return at === -1 ? html + block : html.slice(0, at) + block + html.slice(at);
 }
 
 // ---------------------------------------------------------------------------
@@ -183,9 +198,7 @@ async function businessIdentity(env: Pick<KernelEnv, "DB">): Promise<{ name: str
 // An email as the kernel sends it, whatever carries it: the Owner's sender,
 // the subject (the business fallback when the message has none), the
 // approved body with the kernel's footer, and for marketing the personal
-// unsubscribe link and its headers. The Cloudflare channel below and a
-// provider plugin's description (issue #155, providers.ts) both send exactly
-// this, so the footer the card shows (issue #190) is the one that goes out.
+// unsubscribe link and its headers.
 export type PreparedEmail = {
   sender: EmailSender;
   subject: string;
@@ -195,22 +208,17 @@ export type PreparedEmail = {
   unsubscribe: UnsubscribeLink | null;
 };
 
-export async function prepareEmail(env: KernelEnv, message: ContactMessage, ref: OutboundRef): Promise<{ ok: true; email: PreparedEmail } | { ok: false; error: string; reason: string }> {
+export async function prepareEmail(env: KernelEnv, message: OutMessage, ref: OutboundRef): Promise<{ ok: true; email: PreparedEmail } | { ok: false; error: string; reason: string }> {
   const sender = await getEmailSender(env);
   if (!sender) return { ok: false, error: "no sender address is set; nothing was sent", reason: NO_SENDER_REASON };
   const business = await businessIdentity(env);
   if (!business) return { ok: false, error: "the business name and address are not set; nothing was sent", reason: NO_BUSINESS_REASON };
-  // Email needs a subject; a contact message may have none.
-  const subject = message.subject ?? fallbackSubject(business);
+  const subject = message.subject;
   if (/[\r\n]/.test(subject)) return { ok: false, error: "the subject has a line break; nothing was sent", reason: SUBJECT_LINE_BREAK };
-  // The purpose the caller resolved (notify.ts messagePurpose; a double
-  // opt-in confirmation is not marketing).
   const marketing = ref.purpose === "marketing";
   const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message.contactId, channel: "email" }) : null;
   const footer = emailFooter(business, marketing, unsubscribe?.url ?? null);
-  // The text part always; the HTML part when one was approved, ending with
-  // the same footer as HTML (email-html.ts).
-  const html = ref.html !== undefined ? emailDocument(ref.html, { business, marketing, unsubscribeUrl: unsubscribe?.url ?? null }) : null;
+  const html = ref.html !== undefined ? emailHtml(ref.html, { business, marketing, unsubscribeUrl: unsubscribe?.url ?? null }) : null;
   return { ok: true, email: { sender, subject, text: `${message.body}\n\n${footer}\n`, html, unsubscribe } };
 }
 
@@ -220,7 +228,7 @@ export function cloudflareEmailChannel(env: KernelEnv, binding: EmailBinding): O
   return {
     name: EMAIL_CHANNEL_NAME,
     fromEmailSender: true,
-    async send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendOutcome> {
+    async send(to: string, message: OutMessage, ref: OutboundRef): Promise<SendOutcome> {
       const prepared = await prepareEmail(env, message, ref);
       if (!prepared.ok) return prepared;
       const { sender, subject, text, html, unsubscribe } = prepared.email;

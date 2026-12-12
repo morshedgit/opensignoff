@@ -22,7 +22,7 @@ import {
   PreviewCrmStub as BasePreviewCrmStub,
   PreviewEventsStub as BasePreviewEventsStub,
   PreviewHttpStub as BasePreviewHttpStub,
-  PreviewNotifyStub as BasePreviewNotifyStub,
+  PreviewGateStub as BasePreviewGateStub,
   PreviewStoreStub as BasePreviewStoreStub,
   PreviewWorkflowsStub as BasePreviewWorkflowsStub,
 } from "./kernel/preview.ts";
@@ -31,7 +31,7 @@ import {
   CrmStub as BaseCrmStub,
   EventsStub as BaseEventsStub,
   HttpStub as BaseHttpStub,
-  NotifyStub as BaseNotifyStub,
+  GateStub as BaseGateStub,
   StoreStub as BaseStoreStub,
   WorkflowsStub as BaseWorkflowsStub,
 } from "./kernel/stubs.ts";
@@ -91,7 +91,7 @@ export class ApprovalsStub extends BaseApprovalsStub {
     super(ctx, embeddedKernelEnv(env));
   }
 }
-export class NotifyStub extends BaseNotifyStub {
+export class GateStub extends BaseGateStub {
   constructor(ctx: StubCtx, env: object) {
     super(ctx, embeddedKernelEnv(env));
   }
@@ -129,7 +129,7 @@ export class PreviewApprovalsStub extends BasePreviewApprovalsStub {
     super(ctx, embeddedKernelEnv(env));
   }
 }
-export class PreviewNotifyStub extends BasePreviewNotifyStub {
+export class PreviewGateStub extends BasePreviewGateStub {
   constructor(ctx: PreviewCtx, env: object) {
     super(ctx, embeddedKernelEnv(env));
   }

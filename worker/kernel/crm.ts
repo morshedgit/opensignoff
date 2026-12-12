@@ -1,11 +1,10 @@
-// The business graph (pillar 2) in D1: contacts, companies, deals and one
-// chronological timeline. The CRM stub (stubs.ts) and the kernel API call
+// The business graph in D1: contacts and one chronological timeline. The CRM stub (stubs.ts) and the kernel API call
 // these functions; plugins reach them only through the stub, with the methods
 // their scopes grant.
 //
 // Every input is checked here, whatever the caller. Text a person or plugin
 // wrote comes back wrapped as UntrustedText (contract section 8).
-import type { Contact, ContactInput, ContactQuery, Deal, DealInput, DealQuery, HistoryEntry, HistoryInput, UntrustedSource } from "../../contract/v0/types.ts";
+import type { Contact, ContactInput, ContactQuery, HistoryEntry, HistoryInput, UntrustedSource } from "../../contract/v0/types.ts";
 import { database } from "./schema.ts";
 import type { KernelEnv } from "./env.ts";
 import { emitCoreEvent, type Cause } from "./events.ts";
@@ -435,69 +434,4 @@ export async function getHistory(env: KernelEnv, contactId: unknown, options?: {
     ? await db.prepare(`SELECT * FROM timeline WHERE contact_id = ? AND at < ? ORDER BY at DESC, seq DESC LIMIT ${limit}`).bind(contactId, before).all<HistoryRow>()
     : await db.prepare(`SELECT * FROM timeline WHERE contact_id = ? ORDER BY at DESC, seq DESC LIMIT ${limit}`).bind(contactId).all<HistoryRow>();
   return rows.results.map(toHistory);
-}
-
-type DealRow = { id: string; contact_id: string; title: string; stage: string; amount: number | null; currency: string | null; updated_at: string };
-const toDeal = (r: DealRow): Deal => ({
-  id: r.id,
-  contactId: r.contact_id,
-  title: { kind: "untrusted_text", text: r.title, source: "plugin" },
-  stage: r.stage,
-  amount: r.amount,
-  currency: r.currency,
-  updatedAt: r.updated_at,
-});
-
-export async function getDeal(env: KernelEnv, id: unknown): Promise<Deal | null> {
-  if (typeof id !== "string") return bad("id must be a string");
-  const db = await database(env);
-  const row = await db.prepare("SELECT * FROM deals WHERE id = ?").bind(id).first<DealRow>();
-  return row ? toDeal(row) : null;
-}
-
-export async function findDeals(env: KernelEnv, query: DealQuery | undefined): Promise<Deal[]> {
-  const q = (query ?? {}) as Record<string, unknown>;
-  if (!isPlainObject(q)) return bad("query must be an object");
-  const where: string[] = [];
-  const args: unknown[] = [];
-  if (q.contactId !== undefined) where.push("contact_id = ?"), args.push(optText(q.contactId, "contactId", 100));
-  if (q.stage !== undefined) where.push("stage = ?"), args.push(optText(q.stage, "stage", 40));
-  const limit = checkLimit(q.limit);
-  const db = await database(env);
-  const sql = `SELECT * FROM deals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated_at DESC, id LIMIT ${limit}`;
-  return (await db.prepare(sql).bind(...args).all<DealRow>()).results.map(toDeal);
-}
-
-export async function upsertDeal(env: KernelEnv, source: string, input: DealInput, cause: Cause | null = null): Promise<{ deal: Deal; created: boolean; stageChanged: boolean }> {
-  if (!isPlainObject(input)) return bad("input must be an object");
-  for (const k of Object.keys(input)) if (!["id", "contactId", "title", "stage", "amount", "currency"].includes(k)) bad(`unknown field ${k}`);
-  if (typeof input.contactId !== "string") bad("contactId must be a string");
-  if (typeof input.title !== "string" || input.title === "" || input.title.length > LIMITS.title) bad(`title must be 1 to ${LIMITS.title} characters`);
-  if (typeof input.stage !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(input.stage)) bad("stage must be a short label: lowercase letters, digits, - and _");
-  if (input.amount !== undefined && (!Number.isSafeInteger(input.amount) || input.amount < 0)) bad("amount must be a whole number of minor units (for example cents), 0 or more");
-  if (input.currency !== undefined && (typeof input.currency !== "string" || !/^[A-Z]{3}$/.test(input.currency))) bad("currency must be a three-letter ISO 4217 code");
-  const db = await database(env);
-  if (!(await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(input.contactId).first())) bad(`contact ${input.contactId} does not exist`);
-  const now = new Date().toISOString();
-  if (input.id === undefined) {
-    const id = crypto.randomUUID();
-    await db
-      .prepare("INSERT INTO deals (id, contact_id, title, stage, amount, currency, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, input.contactId, input.title, input.stage, input.amount ?? null, input.currency ?? null, source, now, now)
-      .run();
-    await emitCoreEvent(env, "crm.deal.created", { dealId: id, contactId: input.contactId, by: source }, source, cause);
-    return { deal: (await getDeal(env, id))!, created: true, stageChanged: false };
-  }
-  if (typeof input.id !== "string") bad("id must be a string");
-  const old = await db.prepare("SELECT * FROM deals WHERE id = ?").bind(input.id).first<DealRow>();
-  if (!old) return bad(`deal ${input.id} does not exist`);
-  await db
-    .prepare("UPDATE deals SET contact_id = ?, title = ?, stage = ?, amount = ?, currency = ?, updated_at = ? WHERE id = ?")
-    .bind(input.contactId, input.title, input.stage, input.amount ?? old.amount, input.currency ?? old.currency, now, input.id)
-    .run();
-  const stageChanged = old.stage !== input.stage;
-  const amountChanged = input.amount !== undefined && input.amount !== old.amount;
-  // crm.deal.updated: "A deal or order changed stage or amount."
-  if (stageChanged || amountChanged) await emitCoreEvent(env, "crm.deal.updated", { dealId: input.id, contactId: input.contactId, stageChanged, amountChanged, by: source }, source, cause);
-  return { deal: (await getDeal(env, input.id))!, created: false, stageChanged };
 }

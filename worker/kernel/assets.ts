@@ -8,8 +8,6 @@
 // section 4).
 import type { ApprovalItem, ApprovalRequest } from "../../contract/v0/types.ts";
 import type { KernelEnv } from "./env.ts";
-import type { PageAsset } from "./page-check.ts";
-import type { PageProblem } from "./page-sanitizer.ts";
 import { getUser, unb64 } from "./identity.ts";
 import { database } from "./schema.ts";
 import { parseDuration, MAX_WAIT_MS } from "./time.ts";
@@ -41,33 +39,28 @@ export async function putAsset(env: KernelEnv, input: { contentType?: unknown; d
   return { assetId: id, url: assetUrl(id), contentType: input.contentType as string, size: bytes.length };
 }
 
-// Only raster images go public (docs/public.md section 5): on a page and in
-// HTML email (docs/store.md section 6).
-export const PUBLIC_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
-const assetProblem = (code: string, message: string, where: string): PageProblem => ({ code, message, where });
+// Uploaded images go public at /_os/a/<id> on the business site once an
+// approved page or email links them there (publishAssets, at approval), and
+// stay public: an email is read long after it is sent. Only raster images
+// are served there (public-site.ts).
+export const PUBLIC_ASSET_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+export const PUBLIC_ASSET_PATH = "/_os/a/";
+const LINKED = /\/_os\/a\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
 
-// Each asset a page or an email uses: it exists and is a public raster type,
-// with the SHA-256 of its bytes now (the public route serves only those bytes).
-export async function publicAssets(env: KernelEnv, ids: string[]): Promise<{ assets: PageAsset[]; problems: PageProblem[] }> {
-  const assets: PageAsset[] = [];
-  const problems: PageProblem[] = [];
-  if (ids.length === 0) return { assets, problems };
+export async function publishAssets(env: KernelEnv, ...texts: string[]): Promise<number> {
+  const ids = [...new Set(texts.flatMap((t) => [...t.matchAll(LINKED)].map((m) => m[1])))];
+  if (ids.length === 0) return 0;
   const db = await database(env);
-  for (const id of ids) {
-    const r = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first<{ content_type: string; bytes: ArrayBuffer | number[] }>();
-    if (!r) {
-      problems.push(assetProblem("page.asset", `No uploaded file has the id ${id}.`, `asset ${id}`));
-      continue;
-    }
-    if (!PUBLIC_IMAGE_TYPES.includes(r.content_type)) {
-      problems.push(assetProblem("page.asset", `The file ${id} is ${r.content_type}. Only PNG, JPEG, GIF, WebP and AVIF images can be shown on a public page or in an email.`, `asset ${id}`));
-      continue;
-    }
-    const bytes = new Uint8Array(r.bytes instanceof ArrayBuffer ? r.bytes : new Uint8Array(r.bytes).buffer);
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    assets.push({ assetId: id, contentType: r.content_type, sha256: [...digest].map((b) => b.toString(16).padStart(2, "0")).join("") });
-  }
-  return { assets, problems };
+  const at = new Date().toISOString();
+  const res = await db.batch(ids.map((id) => db.prepare("INSERT OR IGNORE INTO public_assets (asset_id, published_at) SELECT id, ? FROM assets WHERE id = ?").bind(at, id)));
+  return res.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
+}
+
+export async function publicAsset(env: KernelEnv, id: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
+  const db = await database(env);
+  const r = await db.prepare("SELECT a.content_type AS content_type, a.bytes AS bytes FROM public_assets p JOIN assets a ON a.id = p.asset_id WHERE p.asset_id = ?").bind(id).first<{ content_type: string; bytes: ArrayBuffer | number[] }>();
+  if (!r || !PUBLIC_ASSET_TYPES.includes(r.content_type)) return null;
+  return { contentType: r.content_type, bytes: r.bytes instanceof ArrayBuffer ? r.bytes : new Uint8Array(r.bytes).buffer };
 }
 
 export const assetUrl = (id: string) => `/api/assets/${id}`;

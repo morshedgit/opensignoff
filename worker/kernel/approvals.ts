@@ -17,19 +17,18 @@ import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
 import { pluginLog, pluginText } from "./events.ts";
 import { gatewayFetch, gatewayTimeoutMs, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 import { getUser, listUsers, type User } from "./identity.ts";
-import { pageSummary, shellLookups, shellPeople, type ShellLookups } from "./approval-view.ts";
+import { shellLookups, shellPeople, type ShellLookups } from "./approval-view.ts";
 export { shellLookups } from "./approval-view.ts";
-import { deliverContactMessage, notifyUsers, type StoredContactMessage } from "./notify.ts";
-import { pagePayload, publishFromTicket, PUBLISH_SCOPE, type PreparedPage } from "./pages.ts";
+import { notifyUsers } from "./team.ts";
+import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
-import { deferredText, SendDeferred } from "./send-limits.ts";
+import { cardEmail, performGateSend, SEND_SCOPE, type RuleTicket, type SendTicket } from "./sends.ts";
 import { DAY_MS } from "./time.ts";
-import { campaignPayload, performCampaign, type CampaignRequest } from "./campaigns.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
-// Who or what created a ticket: a gated scope ("notify.contact",
+// Who or what created a ticket: a gated scope ("gate.send", "gate.publish",
 // "http.write"), "approvals.request", or a kernel action ("kernel.install",
-// "kernel.upgrade").
+// "kernel.upgrade", "kernel.uninstall").
 export type ApprovalScope = string;
 
 export type Decision = "approved" | "rejected" | "changes_requested";
@@ -57,8 +56,8 @@ export type Approval = {
   // MCP, issue #27). Written by the kernel from the caller's own login, never
   // from request input. Absent on plugin and kernel tickets.
   requestedBy?: { userId: string };
-  // The workspace user who ran the plugin action that queued this gated send
-  // (notify.contact, http.write; issue #52). Written by the kernel from the
+  // The workspace user who ran the plugin action that queued this gated
+  // request (gate.send, gate.publish, http.write; issue #52). Written by the kernel from the
   // call's actor. It lets them read the ticket and its outcome; whether they
   // may decide it depends on their role only (issue #213). Absent for
   // workflows, events and crons.
@@ -68,9 +67,6 @@ export type Approval = {
   comment?: { kind: "untrusted_text"; text: string; source: "approver_comment" };
   // Set after an approved ticket was performed.
   result?: { kind: "untrusted_data"; value: unknown; source: "http" | "plugin" };
-  // An approved send over the daily sending limit (issue #164): not
-  // performed yet, it waits until this time and the cron sends it then.
-  deferredUntil?: string;
   // Kernel text: why the kernel withdrew this ticket (issue #166).
   withdrawnReason?: string;
 };
@@ -91,8 +87,6 @@ type Row = {
   decided_by: string | null;
   comment: string | null;
   result: string | null;
-  deferred_until: string | null;
-  deferred_lease: string | null;
   withdrawn_reason: string | null;
 };
 
@@ -123,7 +117,6 @@ const fromRow = (r: Row): Approval => ({
   ...(r.decided_by ? { decidedBy: { userId: r.decided_by } } : {}),
   ...(r.comment !== null ? { comment: { kind: "untrusted_text" as const, text: r.comment, source: "approver_comment" as const } } : {}),
   ...(r.result !== null ? { result: JSON.parse(r.result) } : {}),
-  ...(r.deferred_until && r.result === null ? { deferredUntil: r.deferred_until } : {}),
   ...(r.withdrawn_reason ? { withdrawnReason: r.withdrawn_reason } : {}),
 });
 
@@ -164,10 +157,6 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
     // Issue #52: who ran the plugin action that queued a gated send.
     if (!cols.has("run_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN run_by TEXT");
-    // Issue #164: an approved send waiting for the next day's sending limit,
-    // and the cron's claim on it while it sends.
-    if (!cols.has("deferred_until")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_until TEXT");
-    if (!cols.has("deferred_lease")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_lease TEXT");
     // Issue #166: why the kernel withdrew a ticket.
     if (!cols.has("withdrawn_reason")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN withdrawn_reason TEXT");
     this.backfillRequesters();
@@ -313,33 +302,20 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   //   replaced by the marker. None of them, nor the marker, holds a quote or
   //   a backslash, so the stored JSON stays valid.
   // Returns the ids withdrawn and how many tickets were changed.
-  // - An approved message to it still waiting for the daily sending limit
-  //   (issue #164) is ended with `endedResult`, kernel text, and is never
-  //   sent; its ids come back in `ended` so the caller wakes their Workflows.
-  forgetContact(contactId: string, needles: string[], marker: string, reason: string, endedResult: NonNullable<Approval["result"]>): { withdrawn: string[]; ended: string[]; scrubbed: number } {
+  forgetContact(contactId: string, needles: string[], marker: string, reason: string): { withdrawn: string[]; scrubbed: number } {
     const sql = this.ctx.storage.sql;
     const terms = needles.filter((n) => n !== "");
     const match = terms.map(() => "(instr(title, ?) > 0 OR instr(request, ?) > 0 OR instr(COALESCE(comment, ''), ?) > 0 OR instr(COALESCE(result, ''), ?) > 0)").join(" OR ");
     const args = terms.flatMap((t) => [t, t, t, t]);
     const ids = sql.exec<{ id: string }>(`SELECT id FROM approvals WHERE json_extract(request, '$.recipient.contactId') = ?${match ? ` OR ${match}` : ""}`, contactId, ...args).toArray().map((r) => r.id);
-    if (ids.length === 0) return { withdrawn: [], ended: [], scrubbed: 0 };
+    if (ids.length === 0) return { withdrawn: [], scrubbed: 0 };
     const now = new Date().toISOString();
     const withdrawn: string[] = [];
-    const ended: string[] = [];
     // One ticket at a time: no statement binds more than a few values, and
     // the object runs these with no await in between, so no decision lands
     // half way.
     for (const id of ids) {
       if (sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", now, reason, id).rowsWritten > 0) withdrawn.push(id);
-      if (
-        sql.exec(
-          "UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND json_extract(request, '$.recipient.contactId') = ?",
-          JSON.stringify(endedResult),
-          id,
-          contactId,
-        ).rowsWritten > 0
-      )
-        ended.push(id);
       // The contact message itself.
       sql.exec(`UPDATE approvals SET request = json_set(request, '$.message.subject', ?) WHERE id = ? AND json_extract(request, '$.recipient.contactId') = ? AND json_type(request, '$.message.subject') = 'text'`, marker, id, contactId);
       sql.exec(
@@ -366,80 +342,21 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
         );
       }
     }
-    return { withdrawn, ended, scrubbed: ids.length };
+    return { withdrawn, scrubbed: ids.length };
   }
 
   setResult(id: string, result: NonNullable<Approval["result"]>): Approval | null {
-    this.ctx.storage.sql.exec("UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
+    this.ctx.storage.sql.exec("UPDATE approvals SET result = ? WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
     return this.get(id);
   }
 
-  // Issue #164: an approved send over the daily limit waits until `until`.
-  defer(id: string, until: string): Approval | null {
-    this.ctx.storage.sql.exec("UPDATE approvals SET deferred_until = ?, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL", until, id);
-    return this.get(id);
-  }
-
-  // The cron's claim on the oldest deferred send that is due and still
-  // inside its life, taken right before it is sent. Selected and leased with
-  // no await in between, so two cron runs never both take it. A leased
-  // ticket is never claimed again: a run that stopped part-way may have sent
-  // it, so endStaleDeferred ends it instead, and a message is never sent
-  // twice. defer() clears the lease, which is safe: the daily limit refuses
-  // (SendDeferred) before the channel is called.
-  claimDeferred(): Approval | null {
-    const now = new Date().toISOString();
-    const row = this.ctx.storage.sql
-      .exec<Row>(
-        "SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_until <= ? AND deferred_lease IS NULL AND (expires_at IS NULL OR expires_at > ?) ORDER BY deferred_until, decided_at, id LIMIT 1",
-        now,
-        now,
-      )
-      .toArray()[0];
-    if (!row) return null;
-    this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", now, row.id);
-    return fromRow(row);
-  }
-
-  // Waiting sends whose run stopped before it finished (a lease older than
-  // DEFERRED_STALE_MS, with no result): each gets `result` as its outcome,
-  // once, and is never sent again.
-  endStaleDeferred(result: NonNullable<Approval["result"]>): Approval[] {
-    const cutoff = new Date(Date.now() - DEFERRED_STALE_MS).toISOString();
-    const rows = this.ctx.storage.sql
-      .exec<Row>("SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_lease IS NOT NULL AND deferred_lease <= ?", cutoff)
-      .toArray();
-    for (const r of rows) {
-      this.ctx.storage.sql.exec("UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND result IS NULL", JSON.stringify(result), r.id);
-    }
-    return rows.map((r) => this.get(r.id)!);
-  }
-
-  // Called by the ticket's Workflow when its wait ends: a send still waiting
-  // for the daily limit, not leased, and past its life gets `result` and is
-  // never sent. True when it did.
-  endExpiredDeferred(id: string, result: NonNullable<Approval["result"]>): boolean {
-    const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET result = ?, deferred_until = NULL WHERE id = ? AND state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_lease IS NULL AND expires_at <= ?",
-      JSON.stringify(result),
-      id,
-      new Date(Date.now() + 5000).toISOString(),
-    );
-    return rowsWritten > 0;
-  }
-
-  // Test routes only (issue #164): moves a ticket's expiry or lease into the
-  // past, as if time had gone by.
-  backdateForTest(id: string, what: { expired?: boolean; leaseMinutesAgo?: number }): Approval | null {
+  // Test routes only: moves a ticket's expiry into the past, as if time had
+  // gone by.
+  backdateForTest(id: string, what: { expired?: boolean }): Approval | null {
     if (what.expired) this.ctx.storage.sql.exec("UPDATE approvals SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1000).toISOString(), id);
-    if (typeof what.leaseMinutesAgo === "number") this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", new Date(Date.now() - what.leaseMinutesAgo * 60_000).toISOString(), id);
     return this.get(id);
   }
 }
-
-// A lease this old belongs to a run that stopped: a cron run sends for at
-// most DEFERRED_RUN_MS, and each send is bounded by the gateway timeout.
-const DEFERRED_STALE_MS = 15 * 60_000;
 
 export const isKernelScope = (scope: string) => scope.startsWith("kernel.");
 
@@ -468,13 +385,12 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean
   return a.scope === "approvals.request" && a.approver?.userId === user.id;
 }
 
-// The ticket scopes a Marketer may decide (issue #165): a message to a
-// contact and a campaign, one message to a segment (issue #160). Installs,
-// upgrades and spending stay Owner only. http.write stays Owner only: a call
-// to a partner is the one path that can spend money, and the contract cannot
-// tell a spend from a send. pages.publish stays Owner only.
-export const CAMPAIGN_SCOPE = "kernel.campaign";
-export const MARKETER_SCOPES: readonly string[] = ["notify.contact", CAMPAIGN_SCOPE];
+// The ticket scopes a Marketer may decide: email to contacts (gate.send, a
+// send or a standing rule). Installs, upgrades, publishing and spending stay
+// Owner only. http.write stays Owner only: a call to a partner is the one
+// path that can spend money, and the contract cannot tell a spend from a
+// send.
+export const MARKETER_SCOPES: readonly string[] = [SEND_SCOPE];
 
 // The plugin value of a sign-off a workspace user asked for directly (over
 // MCP, issue #7) rather than through a plugin. "core" is a reserved name
@@ -549,10 +465,6 @@ export type ShellApproval = {
   // `reason` is kernel text; `detail` is the error text, capped and wrapped as
   // untrusted. The state stays "approved": the decision happened, the action did not.
   failure?: { reason: string; detail?: { kind: "untrusted_text"; text: string; source: "plugin" } };
-  // Set when the ticket was approved but the send waits for the daily
-  // sending limit (issue #164): when it goes out. Outside the payload, so
-  // the digest does not change.
-  deferredUntil?: string;
   // Kernel text, set when the kernel withdrew the ticket (issue #166).
   withdrawnReason?: string;
 };
@@ -575,16 +487,17 @@ function failureOf(a: Approval): ShellApproval["failure"] | undefined {
 export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<string, unknown>> {
   const req = a.request as Record<string, unknown>;
   switch (a.scope) {
-    case "notify.contact": {
-      const s = req as unknown as StoredContactMessage;
-      // Issues #157, #161: the purpose (marketing, or a transactional class
-      // the Owner approved at install) and the consent it relied on when the
-      // ticket was created; stored, so the digest covers them. A ticket from
-      // before contract 0.3 has neither and counts as marketing.
-      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.footer ? { footer: s.footer } : {}) };
+    // The email exactly as it goes out: the document with the footer (the
+    // personal unsubscribe link stands in), the text with its footer, and
+    // for a send the recipients; for a standing rule the event it answers.
+    case SEND_SCOPE: {
+      const r = req as unknown as SendTicket | RuleTicket;
+      const email = cardEmail(r, r.business);
+      const common = { purpose: r.purpose, subject: r.subject, document: email.document, text: email.text, business: r.business };
+      return r.kind === "rule"
+        ? { kind: "email_rule", on: r.on, ...common }
+        : { kind: "email_send", ...common, recipients: r.recipients, leftOut: r.leftOut, sample: r.sample };
     }
-    case CAMPAIGN_SCOPE:
-      return campaignPayload(env, a);
     case "http.write":
       return { kind: "http_send", request: req };
     case "approvals.request":
@@ -613,27 +526,30 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         ...(rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {}),
       };
     }
-    // Issue #76: the page exactly as it will be served, the page live at that
-    // path now, the forms, links and images (docs/public.md section 6).
-    case PUBLISH_SCOPE:
-      return pagePayload(env, a.approvalId, (req as { page: PreparedPage }).page);
+    // The page exactly as it will be served, and whether it replaces the page
+    // live at that path now (read now, so the digest changes if that does).
+    case PUBLISH_SCOPE: {
+      const p = req as unknown as PublishTicket;
+      const live = a.state === "pending" ? await livePage(env, p.path) : null;
+      return { kind: "page_publish", path: p.path, title: p.title, document: p.document, form: p.form, replaces: live ? { approvalId: live.approvalId, plugin: live.plugin } : null };
+    }
     default:
       return { kind: `unknown:${a.scope}` };
   }
 }
 
-// `viewer` with a role other than Owner gets the page sign-off without the
-// form declarations (as on the install and upgrade cards, #84, form details
-// are Owner only). The decision route computes the digest with no viewer, and
-// only Owners decide page tickets, so this never changes what is approved.
-// `summary` (the inbox list) gives a page sign-off as pageSummary above.
+// `summary` (the inbox list) leaves the documents out of a gate payload: the
+// card loads them in sandboxed frames.
 export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id"> & { role?: User["role"] }, opts: { summary?: boolean; lookups?: ShellLookups } = {}): Promise<{ approval: ShellApproval; digest: string }> {
   const lookups = opts.lookups ?? shellLookups();
-  let payload = opts.summary && a.scope === PUBLISH_SCOPE ? pageSummary(a) : await shellPayload(env, a);
-  const { plugin, requester, runner } = await shellPeople(env, a, viewer, lookups);
-  if (a.scope === PUBLISH_SCOPE && viewer?.role !== undefined && viewer.role !== "owner" && Array.isArray(payload.forms)) {
-    payload = { ...payload, forms: (payload.forms as { id: string }[]).map((f) => ({ id: f.id })) };
+  const full = await shellPayload(env, a);
+  const digest = await payloadDigest(full);
+  let payload = full;
+  if (opts.summary && "document" in full) {
+    const { document: _d, text: _t, ...rest } = full as Record<string, unknown>;
+    payload = rest;
   }
+  const { plugin, requester, runner } = await shellPeople(env, a, viewer, lookups);
   const approval: ShellApproval = {
     approvalId: a.approvalId,
     state: a.state,
@@ -648,10 +564,9 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     ...(runner ? { runBy: runner } : {}),
     payload,
     ...(failureOf(a) ? { failure: failureOf(a) } : {}),
-    ...(a.deferredUntil ? { deferredUntil: a.deferredUntil } : {}),
     ...(a.withdrawnReason ? { withdrawnReason: a.withdrawnReason } : {}),
   };
-  return { approval, digest: await payloadDigest(payload) };
+  return { approval, digest };
 }
 
 // ---------------------------------------------------------------------------
@@ -687,14 +602,8 @@ const PERFORMERS: Record<string, Performer> = {
     const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
     return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
   },
-  // Issue #160: starts the campaign; the cron sends to its frozen list.
-  [CAMPAIGN_SCOPE]: async (env, a) => performCampaign(env, a),
-  // Sends through an outbound channel to the recipient stored in the ticket.
-  // No real provider is connected yet (notify.ts).
-  "notify.contact": async (env, a) => {
-    const manifest = await stillGranted(env, a);
-    return deliverContactMessage(env, a.plugin, a.approvalId, a.request as StoredContactMessage, manifest);
-  },
+  // Starts the frozen send, or makes the standing rule active (sends.ts).
+  [SEND_SCOPE]: async (env, a) => performGateSend(env, a),
   // Sends exactly the stored (already normalized) request, after checking it
   // against the plugin's current manifest: scope, host and credential.
   "http.write": async (env, a) => {
@@ -732,13 +641,8 @@ const PERFORMERS: Record<string, Performer> = {
   [UNINSTALL_SCOPE]: async (env, a) => performUninstall(env, a),
   // The decision is the outcome; there is nothing to perform.
   "approvals.request": async () => ({ ok: true }),
-  // Issue #76: the ticket's own serialized page becomes the live version at
-  // its path, after the store checks run again (pages.ts publishFromTicket).
-  [PUBLISH_SCOPE]: async (env, a) => {
-    const r = await publishFromTicket(env, a.approvalId, (a.request as { page: PreparedPage }).page, a.decidedBy ?? { userId: "unknown" });
-    if (!r.ok) throw new PerformFailure(`The page was not published: ${r.problems.map((p) => p.message).join(" ")}`);
-    return r;
-  },
+  // The ticket's own document becomes the live page at its path.
+  [PUBLISH_SCOPE]: async (env, a) => performPublish(env, a),
 };
 
 // ---------------------------------------------------------------------------
@@ -825,11 +729,7 @@ export async function decideApproval(
 }
 
 // Performs an approved ticket and records what happened: the result, a
-// failure's log line and notice, and the signal to its Workflow. A send over
-// the daily sending limit (issue #164) is not performed: the ticket keeps no
-// result, waits with `deferredUntil`, gets a log line saying when it goes,
-// and its Workflow is told only once it has gone (sendDeferredApprovals), so
-// the plugin's approvalDecided sees the real outcome.
+// failure's log line and notice, and the signal to its Workflow.
 async function performApproved(env: KernelEnv, approval: Approval, by: { userId: string }): Promise<Approval | null> {
   const queue = approvalQueue(env);
   const id = approval.approvalId;
@@ -838,15 +738,6 @@ async function performApproved(env: KernelEnv, approval: Approval, by: { userId:
     const perform = PERFORMERS[approval.scope];
     value = perform ? await perform(env, approval) : { ok: false, error: `no performer for ${approval.scope}` };
   } catch (err) {
-    if (err instanceof SendDeferred) {
-      const waiting = await queue.defer(id, err.until);
-      try {
-        await pluginLog(env, approval.plugin, "approval.deferred", `Sign-off ${id} was approved. ${deferredText(err.until, err.limit)}`, { approvalId: id, scope: approval.scope, until: err.until });
-      } catch (logErr) {
-        console.error(`could not log the deferral of approval ${id}: ${errorMessage(logErr)}`);
-      }
-      return waiting;
-    }
     const msg = errorMessage(err);
     value = err instanceof PerformFailure ? { ok: false, error: msg, reason: msg } : { ok: false, error: msg.length > 300 ? `${msg.slice(0, 300)} [cut]` : msg };
   }
@@ -870,55 +761,4 @@ async function performApproved(env: KernelEnv, approval: Approval, by: { userId:
   const done = await queue.setResult(id, result);
   await signalTicket(env, id);
   return done;
-}
-
-// Kernel text for a waiting send that will never go (issue #164).
-export const DEFERRED_STOPPED_REASON = "The run sending this approved message stopped before it finished, so it may have been sent. It is not sent again; check before asking again.";
-export const DEFERRED_EXPIRED_REASON = "Its 30-day life ended while it waited for the daily sending limit. Nothing was sent.";
-export const DEFERRED_CONTACT_DELETED_REASON = "The contact was deleted on request before this message went out. Nothing was sent.";
-export const deferredFailure = (reason: string) => ({ kind: "untrusted_data" as const, value: { ok: false, error: reason, reason }, source: "plugin" as const });
-
-async function logDeferredEnd(env: KernelEnv, a: Approval, reason: string): Promise<void> {
-  try {
-    await pluginLog(env, a.plugin, "approval.failed", `Sign-off ${a.approvalId} was approved, but it did not go through: ${reason}`, { approvalId: a.approvalId, scope: a.scope });
-  } catch (err) {
-    console.error(`could not log the end of waiting approval ${a.approvalId}: ${errorMessage(err)}`);
-  }
-}
-
-// The cron (issue #164): approved sends whose waiting time is up, oldest
-// first, each claimed right before it is sent, at most DEFERRED_PER_RUN and
-// for at most DEFERRED_RUN_MS a run, so runs a minute apart never overlap.
-// Each goes through the same performer, so its grant and the contact's
-// consent are checked again now. One still over the limit waits again until
-// the next day, and the run stops: the day is full. First, a send whose run
-// stopped part-way is ended with a failure and never sent again, so a
-// message is sent at most once.
-export const DEFERRED_PER_RUN = 50;
-const DEFERRED_RUN_MS = 50_000;
-export async function sendDeferredApprovals(env: KernelEnv): Promise<{ sent: number; waiting: number; stopped: number }> {
-  const queue = approvalQueue(env);
-  const stale = await queue.endStaleDeferred(deferredFailure(DEFERRED_STOPPED_REASON));
-  for (const a of stale) {
-    await logDeferredEnd(env, a, DEFERRED_STOPPED_REASON);
-    await signalTicket(env, a.approvalId);
-  }
-  const start = Date.now();
-  let sent = 0;
-  for (let i = 0; i < DEFERRED_PER_RUN && Date.now() - start < DEFERRED_RUN_MS; i++) {
-    const a = await queue.claimDeferred();
-    if (!a) break;
-    const after = await performApproved(env, a, a.decidedBy ?? { userId: "unknown" });
-    if (after?.deferredUntil) return { sent, waiting: 1, stopped: stale.length };
-    sent++;
-  }
-  return { sent, waiting: 0, stopped: stale.length };
-}
-
-// The ticket's Workflow, when its wait ends (issue #164): a send that was
-// still waiting for the daily limit is ended, never sent.
-export async function endExpiredDeferred(env: KernelEnv, a: Pick<Approval, "approvalId" | "plugin" | "scope">): Promise<boolean> {
-  const ended = await approvalQueue(env).endExpiredDeferred(a.approvalId, deferredFailure(DEFERRED_EXPIRED_REASON));
-  if (ended) await logDeferredEnd(env, a as Approval, DEFERRED_EXPIRED_REASON);
-  return ended;
 }

@@ -17,10 +17,10 @@ export default {
       const note = await ctx.env.STORE.get("notes.note", input.noteId);
       if (!note) throw new Error("No note has that id.");
       const found = await ctx.env.CRM.searchContacts({ tags: [input.tag] });
-      if (found.count === 0) return { asked: false, reason: "No contact has that tag." };
+      if (found.count === 0) throw new Error("No contact has that tag.");
       const d = note.data as { subject: string; html: string; text: string };
       const ticket = await ctx.env.GATE.send({ to: found.ids, purpose: "marketing", subject: d.subject, html: d.html, text: d.text });
-      return { asked: true, approvalId: ticket.approvalId, recipients: found.ids.length };
+      return { approvalId: ticket.approvalId, recipients: found.ids.length };
     },
   },
 } satisfies Plugin<Scopes>;

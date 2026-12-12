@@ -3,17 +3,18 @@
 // on every cron, and the embedded dispatcher (worker/embed.ts) only on the
 // kernel's own expression (docs/embed.md section 4.4).
 //
-// It runs the plugin crons whose schedule matches (workflows.ts runCrons), and
+// It runs the plugin crons whose schedule matches (workflows.ts runCrons),
+// sends the next recipients of approved sends (sends.ts deliverSends), and
 // deletes expired sessions and old login attempts (identity.ts purgeExpired),
-// old plugin log lines (events.ts prunePluginLog) and ended form counter
-// windows (forms.ts purgeFormCounters, issue #78).
-import { sendDeferredApprovals } from "./approvals.ts";
-import { CAMPAIGN_RUN_MS, sendCampaigns } from "./campaigns.ts";
+// old plugin log lines (events.ts prunePluginLog), ended form counter windows
+// (forms.ts purgeFormCounters) and the sending counters of days that have
+// ended.
 import type { KernelEnv } from "./env.ts";
 import { prunePluginLog } from "./events.ts";
 import { purgeFormCounters } from "./forms.ts";
 import { purgeExpired } from "./identity.ts";
 import { purgeSendCounters } from "./send-limits.ts";
+import { deliverSends } from "./sends.ts";
 import { runCrons } from "./workflows.ts";
 
 export function runKernelCron(controller: ScheduledController, env: KernelEnv, ctx: ExecutionContext): void {
@@ -25,19 +26,8 @@ export function runKernelCron(controller: ScheduledController, env: KernelEnv, c
   ctx.waitUntil(purgeExpired(env).catch((err) => console.error(`purge failed: ${err}`)));
   ctx.waitUntil(prunePluginLog(env).catch((err) => console.error(`log prune failed: ${err}`)));
   ctx.waitUntil(purgeFormCounters(env).catch((err) => console.error(`form counter purge failed: ${err}`)));
-  // Issue #164: approved sends that waited for the daily sending limit, and
-  // the sending counters of days that have ended.
-  // Issue #160: after them (they were approved first), the approved
-  // campaigns' next recipients. Each recipient is claimed before it is sent,
-  // so overlapping runs never send one twice. Both share one budget of about
-  // 50 seconds (campaigns get what is left), so runs a minute apart never
-  // overlap.
-  const sendsStart = Date.now();
-  ctx.waitUntil(
-    sendDeferredApprovals(env)
-      .catch((err) => console.error(`deferred sends failed: ${err}`))
-      .then(() => sendCampaigns(env, { budgetMs: Math.max(0, CAMPAIGN_RUN_MS - (Date.now() - sendsStart)) }))
-      .catch((err) => console.error(`campaign sends failed: ${err}`)),
-  );
+  // Each recipient is claimed before it is sent, so overlapping runs never
+  // send one twice; a run sends for about 50 seconds at most.
+  ctx.waitUntil(deliverSends(env).catch((err) => console.error(`sends failed: ${err}`)));
   ctx.waitUntil(purgeSendCounters(env).catch((err) => console.error(`send counter purge failed: ${err}`)));
 }

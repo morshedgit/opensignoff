@@ -3,7 +3,7 @@
 // `this.ctx.exports.<Class>({ props })` (spike point 2 and 5). The plugin only
 // holds the stub and never sees the props.
 //
-// One class serves every scope that shares a binding (CRM serves six scopes),
+// One class serves every scope that shares a binding (CRM serves four scopes),
 // so every public method starts with `admit()`. It checks the method
 // against the methods of the scopes actually granted (props.methods, from
 // contract `bindingsFor`): a method that is not in the plugin's scopes is
@@ -11,34 +11,35 @@
 // the stub was minted for is still running (issue #23): stubs are minted per
 // call, and one a plugin kept after its call ended is refused.
 //
-// Methods of scopes with requiresApproval (NOTIFY.contact, HTTP.send) never
-// perform anything: they store the exact request in the approval queue and
-// return a ticket. approvals.ts performs it after sign-off.
+// Methods of scopes with requiresApproval (GATE.send, GATE.rule,
+// GATE.publish, HTTP.send) never perform anything: they store the exact
+// request in the approval queue and return a ticket. approvals.ts performs it
+// after sign-off.
 //
 // Every stub is backed by the real kernel modules: crm.ts, events.ts,
-// workflows.ts, assets.ts, notify.ts, things.ts. FakeCore (test-only) only logs calls.
+// workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
+// (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, JsonObject, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
-import { approvalQueue, isKernelScope, PENDING_LIMIT_ERROR, toStatus } from "./approvals.ts";
-import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, HistoryInput, JsonObject, RuleStatus, SendStatus, WorkflowStatus } from "../../contract/v0/types.ts";
+import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
+import { plugins, type KernelEnv } from "./env.ts";
+import { errorMessage } from "./env.ts";
 import { CALL_LIMIT_MS, callLimitMs } from "./call-limit.ts";
 import { database } from "./schema.ts";
 import { checkApprovalRequest } from "./assets.ts";
 import * as crm from "./crm.ts";
-import { recordImplied } from "./consent.ts";
+import { searchContacts } from "./contact-search.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
-import * as segments from "./segments.ts";
 import * as things from "./things.ts";
 import { getThing, listThings } from "./store.ts";
-import type { SegmentRule } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import type { Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
-import { notifyTeam, prepareContactMessage } from "./notify.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
-import { noticePendingCap, pendingCapText, SEND_SCOPES, sendingSettings } from "./send-limits.ts";
+import { askRule, askSend, queueSend, ruleStatus, sendStatus } from "./sends.ts";
+import { askPublish, unpublishPage } from "./pages.ts";
 
 export type StubProps = {
   plugin: string;
@@ -68,9 +69,6 @@ export type StubProps = {
   // `admit` refuses the stub from then on (issue #23), or once the call has
   // run past the call time limit (issue #46).
   call: string;
-  // The manifest's contractVersion: a template message needs 0.4 (issue
-  // #159). Missing counts as older than 0.4.
-  contractVersion?: string;
 };
 
 // Binding name to the kernel class that serves it.
@@ -79,7 +77,7 @@ export const STUB_CLASSES: Record<string, string> = {
   EVENTS: "EventsStub",
   WORKFLOWS: "WorkflowsStub",
   APPROVALS: "ApprovalsStub",
-  NOTIFY: "NotifyStub",
+  GATE: "GateStub",
   HTTP: "HttpStub",
   STORE: "StoreStub",
 };
@@ -152,6 +150,13 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "CRM", "findContacts", [query ?? null]);
     return crm.findContacts(this.env, query);
   }
+  // One search over tags, contact fields and timeline entries: ids and a
+  // count, never the people (contact-search.ts).
+  async searchContacts(search: ContactSearch) {
+    await admit(this.env, this.ctx.props, "CRM", "searchContacts");
+    await spy(this.env, this.ctx.props, "CRM", "searchContacts", [search ?? null]);
+    return searchContacts(this.env, search);
+  }
   async upsertContact(input: ContactInput) {
     await admit(this.env, this.ctx.props, "CRM", "upsertContact");
     await spy(this.env, this.ctx.props, "CRM", "upsertContact", [input]);
@@ -167,31 +172,8 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "CRM", "appendHistory", [contactId, entry]);
     return crm.appendHistory(this.env, this.ctx.props.plugin, contactId, entry, this.ctx.props.cause);
   }
-  async getDeal(id: string) {
-    await admit(this.env, this.ctx.props, "CRM", "getDeal");
-    await spy(this.env, this.ctx.props, "CRM", "getDeal", [id]);
-    return crm.getDeal(this.env, id);
-  }
-  async findDeals(query: DealQuery) {
-    await admit(this.env, this.ctx.props, "CRM", "findDeals");
-    await spy(this.env, this.ctx.props, "CRM", "findDeals", [query ?? null]);
-    return crm.findDeals(this.env, query);
-  }
-  async upsertDeal(input: DealInput) {
-    await admit(this.env, this.ctx.props, "CRM", "upsertDeal");
-    await spy(this.env, this.ctx.props, "CRM", "upsertDeal", [input]);
-    return (await crm.upsertDeal(this.env, this.ctx.props.plugin, input, this.ctx.props.cause)).deal;
-  }
-  // Contract 0.3 (crm.consent.write, issue #157): implied consent only,
-  // labelled with this plugin; the kernel sets the expiry (consent.ts).
-  async recordImpliedConsent(input: ImpliedConsentInput) {
-    await admit(this.env, this.ctx.props, "CRM", "recordImpliedConsent");
-    await spy(this.env, this.ctx.props, "CRM", "recordImpliedConsent", [input]);
-    return recordImplied(this.env, this.ctx.props.plugin, input);
-  }
-  // Contract 0.4 (crm.fields.write, issue #168): only the fields the
-  // installed manifest declares, under this plugin's name
-  // (contact-fields.ts).
+  // crm.fields.write: only the fields the installed manifest declares, under
+  // this plugin's name (contact-fields.ts).
   async getContactFields(contactId: string) {
     await admit(this.env, this.ctx.props, "CRM", "getContactFields");
     await spy(this.env, this.ctx.props, "CRM", "getContactFields", [contactId]);
@@ -201,58 +183,6 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "CRM", "setContactFields");
     await spy(this.env, this.ctx.props, "CRM", "setContactFields", [contactId, values]);
     return setOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId, values, this.ctx.props.cause);
-  }
-  // Contract 0.4 (crm.segments.read, issue #158):
-  // a plugin sees and counts only segments whose rules use what it may read
-  // (segments.ts pluginRuleProblems), and changes only its own. Counts only:
-  // no contact list leaves through these methods.
-  async listSegments() {
-    await admit(this.env, this.ctx.props, "CRM", "listSegments");
-    await spy(this.env, this.ctx.props, "CRM", "listSegments", []);
-    const m = await installedManifest(this.env, this.ctx.props.plugin);
-    return (await segments.listSegments(this.env)).filter((s) => segments.pluginRuleProblems(m, s.rule).length === 0).map(pluginSegment);
-  }
-  async countSegment(segment: string | SegmentRule, options?: unknown) {
-    await admit(this.env, this.ctx.props, "CRM", "countSegment");
-    await spy(this.env, this.ctx.props, "CRM", "countSegment", [segment, options ?? null]);
-    const m = await installedManifest(this.env, this.ctx.props.plugin);
-    // No channel and no audience for a plugin: per contact, they would tell
-    // it who may get marketing (docs/kernel.md section 24).
-    if (options !== undefined && options !== null && (typeof options !== "object" || Object.keys(options).length > 0)) throw new Error("countSegment takes no options: a plugin cannot ask who may get marketing");
-    let rule: unknown = segment;
-    if (typeof segment === "string") {
-      const s = await segments.getSegment(this.env, segment);
-      if (!s || segments.pluginRuleProblems(m, s.rule).length > 0) throw new Error(`no segment ${segment} that this plugin may read`);
-      rule = s.rule;
-    }
-    return segmentCall(async () => {
-      const checked = await segments.checkRule(this.env, rule);
-      const p = segments.pluginRuleProblems(m, checked);
-      if (p.length) throw new segments.SegmentInputError(p);
-      const r = await segments.countRule(this.env, checked);
-      return { count: r.count, evaluatedAt: r.evaluatedAt };
-    });
-  }
-}
-
-// A segment as a plugin sees it: the name is text a person or a plugin wrote.
-const pluginSegment = (s: segments.Segment) => ({
-  id: s.id,
-  name: { kind: "untrusted_text" as const, text: s.name, source: s.plugin ? ("plugin" as const) : ("form" as const) },
-  rule: s.rule,
-  plugin: s.plugin,
-  createdAt: s.createdAt,
-  updatedAt: s.updatedAt,
-});
-
-// Segment refusals reach the plugin as one error with every problem.
-async function segmentCall<T>(f: () => Promise<T>): Promise<T> {
-  try {
-    return await f();
-  } catch (err) {
-    if (err instanceof segments.SegmentInputError) throw new Error(`The segment was refused: ${err.problems.join(" ")}`);
-    if (err instanceof segments.SegmentTooBroad) throw new Error(err.message);
-    throw err;
   }
 }
 
@@ -335,48 +265,41 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   }
 }
 
-// A gated send (notify.contact, http.write) goes into the queue only while
-// the plugin has fewer send requests waiting than the Owner's cap (issue
-// #164). Over it the call throws the kernel's reason, nothing is queued, and
-// the Owners get one notice per plugin per UTC day.
-async function queueSend(env: KernelEnv, ticket: { plugin: string; scope: string; title: string; request: unknown; runBy: string | null }): Promise<ApprovalTicket> {
-  const cap = (await sendingSettings(env)).pendingPerPlugin;
-  try {
-    return await approvalQueue(env).create({ ...ticket, maxPending: cap, pendingScopes: SEND_SCOPES });
-  } catch (err) {
-    if (!errorMessage(err).includes(PENDING_LIMIT_ERROR)) throw err;
-    await noticePendingCap(env, ticket.plugin, cap);
-    throw new Error(pendingCapText(ticket.plugin, cap));
+// The gate (gate.send, gate.publish): sends.ts and pages.ts freeze the exact
+// request in a ticket; nothing goes out before a yes. The person whose action
+// (or workflow run) asked may follow the ticket; it does not decide who may
+// approve.
+export class GateStub extends WorkerEntrypoint<KernelEnv, StubProps> {
+  private runBy() {
+    return this.ctx.props.actor ?? this.ctx.props.startedBy ?? null;
   }
-}
-
-export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
-  // In-app notification to workspace users (default: Owners).
-  async team(message: TeamMessage) {
-    await admit(this.env, this.ctx.props, "NOTIFY", "team");
-    await spy(this.env, this.ctx.props, "NOTIFY", "team", [message]);
-    await notifyTeam(this.env, this.ctx.props.plugin, message as unknown as Record<string, unknown>);
+  async send(request: unknown): Promise<ApprovalTicket> {
+    await admit(this.env, this.ctx.props, "GATE", "send");
+    await spy(this.env, this.ctx.props, "GATE", "send", [request]);
+    return askSend(this.env, this.ctx.props.plugin, request, this.runBy());
   }
-  // Gated (notify.contact requires approval): resolve the recipient, queue
-  // the exact message and recipient, send nothing.
-  async contact(message: ContactMessage): Promise<ApprovalTicket> {
-    await admit(this.env, this.ctx.props, "NOTIFY", "contact");
-    // The installed manifest: only a class the Owner approved at install
-    // makes a message transactional (issue #161).
-    const manifest = await plugins(this.env, this.ctx.props.plugin).manifest();
-    // Consent, suppression and the address first, as for every message: a
-    // message refused here gets neither a send nor a ticket.
-    const stored = await prepareContactMessage(this.env, message, manifest);
-    return queueSend(this.env, {
-      plugin: this.ctx.props.plugin,
-      scope: "notify.contact",
-      title: `Send ${stored.purpose?.kind === "transactional" ? "transactional" : "marketing"} ${stored.message.channel} to contact ${stored.message.contactId}`,
-      request: stored,
-      // Issue #52: the person who ran the action (or whose action started
-      // the workflow run, issue #165) may follow the ticket. It does not decide who may
-      // approve (issue #213).
-      runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null,
-    });
+  async sendStatus(approvalId: string): Promise<SendStatus | null> {
+    await admit(this.env, this.ctx.props, "GATE", "sendStatus");
+    return sendStatus(this.env, this.ctx.props.plugin, approvalId);
+  }
+  async rule(request: unknown): Promise<ApprovalTicket> {
+    await admit(this.env, this.ctx.props, "GATE", "rule");
+    await spy(this.env, this.ctx.props, "GATE", "rule", [request]);
+    return askRule(this.env, this.ctx.props.plugin, request, this.runBy());
+  }
+  async ruleStatus(approvalId: string): Promise<RuleStatus | null> {
+    await admit(this.env, this.ctx.props, "GATE", "ruleStatus");
+    return ruleStatus(this.env, this.ctx.props.plugin, approvalId);
+  }
+  async publish(request: unknown): Promise<ApprovalTicket> {
+    await admit(this.env, this.ctx.props, "GATE", "publish");
+    await spy(this.env, this.ctx.props, "GATE", "publish", [request]);
+    return askPublish(this.env, this.ctx.props.plugin, request, this.runBy());
+  }
+  async unpublish(path: string): Promise<boolean> {
+    await admit(this.env, this.ctx.props, "GATE", "unpublish");
+    await spy(this.env, this.ctx.props, "GATE", "unpublish", [path]);
+    return unpublishPage(this.env, String(path), this.ctx.props.plugin, `plugin ${this.ctx.props.plugin}`);
   }
 }
 
@@ -398,15 +321,14 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       scope: "http.write",
       title: `${prepared.method} ${prepared.url}`,
       request: { ...prepared, purpose: request.purpose },
-      // Issue #52: as for notify.contact above.
       runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null,
     });
   }
 }
 
-// Contract 0.5: the STORE binding (store.read, store.write; docs/store.md
-// section 5). A plugin reads every kind, and writes its own things and its
-// own fields on any thing, with the same checks as the app.
+// The STORE binding (store.read, store.write; docs/store.md). A plugin reads
+// every kind, and writes things of its own kinds, with the same checks as
+// the app.
 type StoreThing = { id: string; kind: string; owner: string; name: string; data: Record<string, unknown>; revision: number; updatedAt: string };
 async function storeCall<T>(fn: () => Promise<T>): Promise<T> {
   try {
@@ -421,13 +343,6 @@ export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     const kind = await things.kindNamed(this.env, t.kind);
     return { id: t.id, kind: t.kind, owner: t.owner, name: t.name, data: things.plainData(t, kind), revision: t.revision, updatedAt: t.updatedAt };
   }
-  // A segment whose rule uses what this plugin may not read (another
-  // plugin's fields, a consent clause) is left out, as for CRM.listSegments.
-  private async readable(t: { kind: string; data: Record<string, unknown> }): Promise<boolean> {
-    if (t.kind !== "segment") return true;
-    const m = await installedManifest(this.env, this.ctx.props.plugin);
-    return segments.pluginRuleProblems(m, t.data.rule as Parameters<typeof segments.pluginRuleProblems>[1]).length === 0;
-  }
   async list(kind: string, options?: { text?: string; after?: string; limit?: number }) {
     await admit(this.env, this.ctx.props, "STORE", "list");
     await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
@@ -435,7 +350,7 @@ export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       await things.kindNamed(this.env, kind);
       const r = await listThings(this.env, kind, { order: "updated", ...(options ?? {}), limit: Math.min(options?.limit ?? 50, 100) });
       const shown = [];
-      for (const t of r.things) if (await this.readable(t)) shown.push(await this.plain(t));
+      for (const t of r.things) shown.push(await this.plain(t));
       return { things: shown, next: r.next };
     });
   }
@@ -443,7 +358,7 @@ export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "STORE", "get");
     await spy(this.env, this.ctx.props, "STORE", "get", [kind, id]);
     const t = await getThing(this.env, id, kind);
-    return t && (await this.readable(t)) ? this.plain(t) : null;
+    return t ? this.plain(t) : null;
   }
   async save(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown>; revision?: number }) {
     await admit(this.env, this.ctx.props, "STORE", "save");

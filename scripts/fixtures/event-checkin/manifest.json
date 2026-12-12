@@ -5,17 +5,24 @@
   "displayName": "Event check-in",
   "version": "1.3.0",
   "description": "Check in visitors at an open day, keep what they came for, and follow up with a thank-you and a spring promo reminder.",
-  "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
-  "scopes": ["crm.contacts.write", "crm.timeline.write", "events.emit", "workflows.run", "notify.contact", "crm.consent.write"],
-  "transactionalMessages": [
-    {
-      "name": "thanks",
-      "title": "Thank-you note",
-      "description": "Thanks the visitor for coming, sent the day after the visit. No offers."
-    }
+  "author": {
+    "name": "morshedgit",
+    "url": "https://github.com/morshedgit"
+  },
+  "scopes": [
+    "crm.contacts.write",
+    "crm.timeline.write",
+    "events.emit",
+    "workflows.run",
+    "gate.send"
   ],
   "events": {
-    "emits": [{ "type": "event-checkin.checked_in", "description": "A visitor was checked in." }]
+    "emits": [
+      {
+        "type": "event-checkin.checked_in",
+        "description": "A visitor was checked in."
+      }
+    ]
   },
   "actions": [
     {
@@ -25,14 +32,41 @@
       "description": "Record a visitor: adds or updates the contact, stores the session and what they are interested in, and starts the follow-up.",
       "inputSchema": {
         "type": "object",
-        "required": ["name", "phone", "session", "interest"],
+        "required": [
+          "name",
+          "phone",
+          "session",
+          "interest"
+        ],
         "additionalProperties": false,
         "properties": {
-          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
-          "phone": { "type": "string", "minLength": 7, "maxLength": 20 },
-          "email": { "type": "string", "maxLength": 120 },
-          "session": { "enum": ["workshop", "demo", "consultation", "tour"] },
-          "interest": { "type": "string", "minLength": 1, "maxLength": 40 }
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "phone": {
+            "type": "string",
+            "minLength": 7,
+            "maxLength": 20
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "session": {
+            "enum": [
+              "workshop",
+              "demo",
+              "consultation",
+              "tour"
+            ]
+          },
+          "interest": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
         }
       }
     },
@@ -43,14 +77,24 @@
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
       }
     },
     {
       "name": "visitStats",
       "kind": "query",
       "description": "Count today's visitors.",
-      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
     },
     {
       "name": "setVisitStatus",
@@ -58,34 +102,60 @@
       "description": "Move a visit to waiting, in session, or done.",
       "inputSchema": {
         "type": "object",
-        "required": ["id", "to"],
+        "required": [
+          "id",
+          "to"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "integer", "minimum": 1 },
-          "to": { "enum": ["waiting", "in_session", "done"] }
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "to": {
+            "enum": [
+              "waiting",
+              "in_session",
+              "done"
+            ]
+          }
         }
       }
     },
     {
       "name": "sendThanks",
       "kind": "command",
-      "description": "Send the thank-you text to a visitor, after approval.",
+      "description": "Ask to send the thank-you email to a visitor; it is sent after approval.",
       "inputSchema": {
         "type": "object",
-        "required": ["contactId"],
+        "required": [
+          "contactId"
+        ],
         "additionalProperties": false,
-        "properties": { "contactId": { "type": "string", "minLength": 1 } }
+        "properties": {
+          "contactId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       }
     },
     {
       "name": "sendReminder",
       "kind": "command",
-      "description": "Send the spring promo reminder to a visitor, after approval.",
+      "description": "Ask to send the spring promo reminder email to a visitor; it is sent after approval.",
       "inputSchema": {
         "type": "object",
-        "required": ["contactId"],
+        "required": [
+          "contactId"
+        ],
         "additionalProperties": false,
-        "properties": { "contactId": { "type": "string", "minLength": 1 } }
+        "properties": {
+          "contactId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       }
     }
   ],
@@ -93,7 +163,20 @@
     {
       "name": "followUp",
       "description": "Thank-you after 24 hours, spring promo reminder on day 18.",
-      "steps": [{ "sleep": "24 hours" }, { "call": "sendThanks" }, { "sleep": "17 days" }, { "call": "sendReminder" }]
+      "steps": [
+        {
+          "sleep": "24 hours"
+        },
+        {
+          "call": "sendThanks"
+        },
+        {
+          "sleep": "17 days"
+        },
+        {
+          "call": "sendReminder"
+        }
+      ]
     }
   ]
 }

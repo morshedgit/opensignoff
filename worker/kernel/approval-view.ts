@@ -5,7 +5,6 @@ import type { Bundle, Manifest } from "../../contract/v0/validate.ts";
 import type { Approval, ShellApproval } from "./approvals.ts";
 import type { KernelEnv } from "./env.ts";
 import { getUser, type User } from "./identity.ts";
-import type { PreparedPage } from "./page-check.ts";
 import { installedPlugins, type RegistryEntry } from "./registry.ts";
 
 // Lookups shared by every ticket of one list (issue #93): the installed
@@ -33,16 +32,6 @@ export async function personOf(env: KernelEnv, userId: string, viewer: Pick<User
   if (!found) lookups.users.set(userId, (found = getUser(env, userId)));
   const u = await found;
   return { userId, email: u?.email ?? null, name: u?.name ?? null, role: u?.role ?? null, you: viewer?.id === userId, ...(u?.disabled ? { disabled: true as const } : {}) };
-}
-
-// The inbox list's stand-in for a page sign-off (issue #93): what the stored
-// ticket says, with no D1 query. The whole page, its diff against the live
-// page, the links, forms and images come from GET /api/approvals/:id when the
-// approver opens the card. A shell that does not know this kind offers no
-// Approve for it, so it fails closed.
-export function pageSummary(a: Approval): Record<string, unknown> {
-  const page = (a.request as { page: PreparedPage }).page;
-  return { kind: "page_publish_summary", url: page.url, path: page.path, title: page.title };
 }
 
 // The plugin and the people of one ticket, through the list's lookups.
