@@ -15,7 +15,13 @@
 // Business identity: the business name and a mailing or web address that the
 // kernel adds under every consent form. Anyone can read it; only an Owner
 // sets it (the kernel enforces both).
-import type { DraftPreviewInfo, KernelClient, LivePages, Role, WorkspaceUser } from "./client.ts";
+//
+// Email sender (issue #214), on the same screen: the address every email is
+// sent from, with an optional name and reply-to address, and whether an
+// email channel is connected. Anyone can read it; only an Owner sets it. A
+// save replaces all three values (the kernel's rule), so the form always
+// sends all three.
+import type { DraftPreviewInfo, EmailSettings, KernelClient, LivePages, Role, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -28,10 +34,33 @@ export type PagesOptions = {
 };
 
 type Status = { kind: "ok" | "error"; messages: string[]; keep?: { name: string; address: string } };
+type SenderValues = { fromAddress: string; fromName: string; replyTo: string };
+type SenderStatus = { kind: "ok" | "error"; messages: string[]; keep?: SenderValues };
 
 const MAY_UNPUBLISH: readonly Role[] = ["owner", "marketer"];
 
-function status(s: Status | undefined, title: string): VNode | null {
+// What carries an email now, in plain words (GET /api/settings/email
+// `carrier`). A kernel that does not say falls back to `connected`, which
+// tells only whether the deploy has Cloudflare Email Service.
+function emailChannelLine(s: EmailSettings): VNode {
+  const carrier = s.carrier === undefined ? (s.connected ? "cloudflare-email" : null) : s.carrier;
+  if (carrier === null) {
+    return h(
+      "p",
+      { class: "notice error", id: "email-channel" },
+      "Email channel: not connected, so no email can be sent yet. It is connected when this opensignoff has Cloudflare Email Service turned on (whoever deployed it does that, see docs/deploy.md), or when an Owner has picked an email provider plugin.",
+    );
+  }
+  if (carrier === "cloudflare-email") {
+    return h("p", { class: "notice ok", id: "email-channel" }, "Email channel: connected. Emails go out through Cloudflare Email Service, which sends only from a domain that is set up for it in Cloudflare.");
+  }
+  if (carrier === "test-email") return h("p", { class: "notice", id: "email-channel" }, "Email channel: a test channel. Emails are recorded for tests and none is really sent.");
+  // A plugin's name is that plugin's own text: shown revealed, as text.
+  const plugin = carrier.startsWith("plugin:") ? carrier.slice("plugin:".length) : carrier;
+  return h("p", { class: "notice ok", id: "email-channel" }, "Email channel: connected. Emails go out through the provider plugin ", h("code", {}, reveal(plugin, { newlines: false })), ".");
+}
+
+function status(s: Pick<Status, "kind" | "messages"> | undefined, title: string): VNode | null {
   if (!s) return null;
   return s.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, s.messages.join(" ")) : errorBox(title, s.messages);
 }
@@ -41,6 +70,7 @@ export class PagesViews {
   #confirm: string | null = null;
   #pagesStatus: Status | undefined;
   #identityStatus: Status | undefined;
+  #senderStatus: SenderStatus | undefined;
 
   constructor(o: PagesOptions) {
     this.#o = o;
@@ -52,7 +82,10 @@ export class PagesViews {
       this.#confirm = null;
       this.#pagesStatus = undefined;
     }
-    if (route !== "business") this.#identityStatus = undefined;
+    if (route !== "business") {
+      this.#identityStatus = undefined;
+      this.#senderStatus = undefined;
+    }
   }
 
   // ------------------------------------------------------------ pages
@@ -191,6 +224,7 @@ export class PagesViews {
           ? h("dl", { class: "meta", id: "business-identity" }, h("dt", {}, "Name"), h("dd", {}, reveal(identity.name)), h("dt", {}, "Address"), h("dd", {}, reveal(identity.address)))
           : h("p", {}, "Not set yet."),
         h("p", { class: "muted" }, "Only an Owner can change these."),
+        await this.#emailSender(me),
       );
     }
     const keep = this.#identityStatus?.keep;
@@ -214,7 +248,99 @@ export class PagesViews {
         ),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
+      await this.#emailSender(me),
     );
+  }
+
+  // Issue #214: the sender of every email, and whether an email channel is
+  // connected. An Owner gets the form; other roles read the values.
+  async #emailSender(me: WorkspaceUser): Promise<VNode> {
+    const head = h("h2", {}, "Email sender");
+    let settings: EmailSettings;
+    try {
+      settings = await this.#o.client.getEmailSettings();
+    } catch (err) {
+      return h("section", { class: "email-sender", id: "email-sender" }, head, errorBox("Could not load the email sender.", errorMessages(err)));
+    }
+    const sender = settings.sender;
+    const intro = h("p", { class: "muted" }, "Every email opensignoff sends goes out from this address, and no email is sent until it is set. The footer of every email also carries the business name and address above.");
+    if (me.role !== "owner") {
+      return h(
+        "section",
+        { class: "email-sender", id: "email-sender" },
+        head,
+        intro,
+        emailChannelLine(settings),
+        sender
+          ? h(
+              "dl",
+              { class: "meta", id: "email-sender-values" },
+              h("dt", {}, "From address"),
+              h("dd", {}, reveal(sender.fromAddress, { newlines: false })),
+              h("dt", {}, "From name"),
+              h("dd", {}, sender.fromName === null ? "(none)" : reveal(sender.fromName, { newlines: false })),
+              h("dt", {}, "Replies go to"),
+              h("dd", {}, sender.replyTo === null ? "(the from address)" : reveal(sender.replyTo, { newlines: false })),
+            )
+          : h("p", { id: "email-sender-values" }, "Not set yet."),
+        h("p", { class: "muted" }, "Only an Owner can change these."),
+      );
+    }
+    const keep = this.#senderStatus?.keep;
+    return h(
+      "section",
+      { class: "email-sender", id: "email-sender" },
+      head,
+      intro,
+      emailChannelLine(settings),
+      sender ? null : h("p", { class: "attention", id: "email-sender-missing" }, "No sender address is set yet."),
+      status(this.#senderStatus, "Could not save the email sender."),
+      hOn(
+        "form",
+        { class: "form card", id: "form-email-sender" },
+        { submit: (v) => this.saveEmailSender(v) },
+        h(
+          "div",
+          { class: "field" },
+          h("label", { for: "f-sender-address" }, "From address"),
+          h("input", { id: "f-sender-address", name: "fromAddress", type: "email", required: true, value: keep?.fromAddress ?? sender?.fromAddress ?? "", autocomplete: "off" }),
+          h("small", { class: "muted" }, "A plain address, for example hello@example.com."),
+        ),
+        h(
+          "div",
+          { class: "field" },
+          h("label", { for: "f-sender-name" }, "From name (optional)"),
+          h("input", { id: "f-sender-name", name: "fromName", type: "text", value: keep?.fromName ?? sender?.fromName ?? "", autocomplete: "off" }),
+          h("small", { class: "muted" }, "The name people see next to the address, for example your business name. At most 100 characters."),
+        ),
+        h(
+          "div",
+          { class: "field" },
+          h("label", { for: "f-sender-reply" }, "Replies go to (optional)"),
+          h("input", { id: "f-sender-reply", name: "replyTo", type: "email", value: keep?.replyTo ?? sender?.replyTo ?? "", autocomplete: "off" }),
+          h("small", { class: "muted" }, "Leave empty and replies go to the from address."),
+        ),
+        h("button", { type: "submit", class: "primary" }, "Save"),
+      ),
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does. All
+  // three values are sent: the kernel replaces the stored ones with them.
+  async saveEmailSender(values: FormValues): Promise<void> {
+    const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const keep: SenderValues = { fromAddress: text(values.fromAddress), fromName: text(values.fromName), replyTo: text(values.replyTo) };
+    if (keep.fromAddress === "") {
+      this.#senderStatus = { kind: "error", messages: ["Fill in the from address."], keep };
+      return this.#o.onChange();
+    }
+    try {
+      await this.#o.client.setEmailSender(keep);
+      this.#senderStatus = { kind: "ok", messages: ["Saved."] };
+    } catch (err) {
+      this.#senderStatus = { kind: "error", messages: errorMessages(err), keep };
+    }
+    this.#o.onChange();
   }
 
   // Public so tests can drive it the same way the DOM applier does.

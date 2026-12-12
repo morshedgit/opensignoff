@@ -66,6 +66,11 @@ export type FakeKernel = {
   // Draft previews as GET /api/pages/previews returns them (Owner or Marketer).
   readonly draftPreviews: { id: string; plugin: string; path: string; createdBy: string | null; createdAt: string; expiresAt: string; preview: string }[];
   identity: { name: string; address: string; updatedAt: string; updatedBy: string } | null;
+  // The email sender and what carries an email now (issue #214), as
+  // GET /api/settings/email answers them. Nothing is set and no email
+  // channel is connected until a test says so.
+  emailSender: { fromAddress: string; fromName: string | null; replyTo: string | null; updatedAt: string; updatedBy: string } | null;
+  emailCarrier: string | null;
   // Contacts as GET /api/contacts returns them, and the deletions an Owner
   // made (issue #163). A deletion here lists one plugin that confirmed and
   // one that does not handle the event.
@@ -358,6 +363,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const segments: FakeKernel["segments"] = [];
   const state = {
     identity: null as FakeKernel["identity"],
+    emailSender: null as FakeKernel["emailSender"],
+    emailCarrier: null as FakeKernel["emailCarrier"],
     sending: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
     sendingChanges: [] as FakeKernel["sendingChanges"],
   };
@@ -480,6 +487,20 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (typeof body.name !== "string" || !body.name.trim() || typeof body.address !== "string" || !body.address.trim()) return error(400, "input.invalid", "name and address are required.");
       state.identity = { name: body.name.trim(), address: body.address.trim(), updatedAt: iso(), updatedBy: users[0].id };
       return json(200, { identity: state.identity });
+    }
+    // Issue #214. Like the kernel, a save replaces all three values, and an
+    // empty name or reply-to address clears it.
+    const emailSettings = () => ({ sender: state.emailSender, connected: state.emailCarrier === "cloudflare-email", carrier: state.emailCarrier });
+    if (request.method === "GET" && path === "/api/settings/email") return json(200, emailSettings());
+    if (request.method === "POST" && path === "/api/settings/email") {
+      if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const plain = (v: unknown) => typeof v === "string" && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v.trim());
+      const optional = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+      if (!plain(body.fromAddress)) return error(400, "input.invalid", "fromAddress must be a plain email address, such as hello@example.com.");
+      if (optional(body.replyTo) !== null && !plain(body.replyTo)) return error(400, "input.invalid", "replyTo must be a plain email address, such as hello@example.com.");
+      state.emailSender = { fromAddress: (body.fromAddress as string).trim(), fromName: optional(body.fromName), replyTo: optional(body.replyTo), updatedAt: iso(), updatedBy: users[0].id };
+      return json(200, emailSettings());
     }
     if (path === "/api/segments" || path.startsWith("/api/segments/")) return segmentRoutes(request, path, role);
     if (request.method === "GET" && path === "/api/settings/sending") {
@@ -609,6 +630,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       walkin.ui = ui;
     }
     state.identity = { name: "Nail Studio", address: "418 Alder Street, Unit 2, Fairview", updatedAt: iso(), updatedBy: users[0].id };
+    state.emailSender = { fromAddress: "hello@example.com", fromName: "Nail Studio", replyTo: null, updatedAt: iso(), updatedBy: users[0].id };
+    state.emailCarrier = "cloudflare-email";
     const people: [string, string, string | null][] = [
       ["Sample Client", "sample.client@example.com", "+12025550142"],
       ["Walk In", "walk.in@example.com", "+12025550117"],
@@ -667,6 +690,18 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     },
     set identity(v) {
       state.identity = v;
+    },
+    get emailSender() {
+      return state.emailSender;
+    },
+    set emailSender(v) {
+      state.emailSender = v;
+    },
+    get emailCarrier() {
+      return state.emailCarrier;
+    },
+    set emailCarrier(v) {
+      state.emailCarrier = v;
     },
     sending: state.sending,
     sendingChanges: state.sendingChanges,

@@ -9,10 +9,20 @@
 // the 2025 streamable HTTP protocol (stateless fallback), so older and newer
 // clients both work.
 //
-// Auth: `Authorization: Bearer <token>` only (mcp-tokens.ts). The session
-// cookie is never read here, and the /api routes never accept a token, so
-// the CSRF rules of /api are unchanged. A request with an Origin header from
-// another site is refused (a browser page cannot drive this endpoint).
+// Auth: the MCP token in the `Authorization` header only (mcp-tokens.ts), as
+// `Bearer <token>`, the token alone, or `Bearer Bearer <token>` (bearerToken
+// below says why). The session cookie is never read here, and the /api
+// routes never accept a token, so the CSRF rules of /api are unchanged.
+//
+// The `Origin` header is not checked (issue #214). A check would protect
+// nothing here: the token is the only way in and no cookie is read, so a
+// page on another site has nothing to ride on; and the Worker sends no CORS
+// headers anywhere, so a browser lets such a page neither send the
+// `Authorization` header nor read an answer. Until issue #214 a request
+// whose `Origin` named another site got 403, and Claude's connector
+// documentation (read 2026-12-11) lists a strict `Origin` check among the
+// causes of a failed connection. Do not add CORS headers here: they are what
+// would make the check matter.
 import { createMcpHandler, Server } from "@modelcontextprotocol/server";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
@@ -27,6 +37,9 @@ export const MCP_SERVER_INFO = { name: "opensignoff", version: "0.1.0" };
 export const SERVER_INSTRUCTIONS = [
   "opensignoff is a small-business platform that extends itself with plugins. You write plugins and run work through these tools; a person signs off on everything that installs, sends, publishes or spends.",
   "Start with get_contract before writing a plugin. Then validate_plugin, preview_plugin (a throwaway sandbox with no real data and no sends), and request_install, which only puts the plugin in the approval inbox.",
+  // Issue #214: the contact-to-campaign flow needs no plugin, and a client
+  // told only about plugins would start writing one.
+  "Contacts and campaigns need no plugin: save_contact adds or changes a contact, save_segment saves a group of contacts, and request_campaign asks to send one message to that group. Nothing is sent until a person approves it in the inbox.",
   "No tool can approve or reject anything. Tell the user to open the inbox link that request tools return.",
   UNTRUSTED_NOTE,
 ].join("\n\n");
@@ -79,16 +92,26 @@ function buildServer(ctx: ToolContext): Server {
 const refuse = (status: number, message: string, headers: Record<string, string> = {}) =>
   Response.json({ error: message }, { status, headers: { "cache-control": "no-store", ...headers } });
 
+// The token in an `Authorization` header value, or null (issue #214).
+// Claude's custom connector dialog has two "Send as" choices for this
+// header: "Authorization: Bearer" adds the word itself and "Authorization
+// (no prefix)" sends the value as typed. A person who pastes the token alone
+// or with the word can so end with the word once, not at all or twice; all
+// three name the same token. Anything else (another scheme, more words) is
+// no token. Whether the token is a real one is mcpTokenUser's check.
+export function bearerToken(header: string | null): string | null {
+  const m = /^\s*(?:Bearer\s+){0,2}(\S+)\s*$/i.exec(header ?? "");
+  return m ? m[1] : null;
+}
+
 // GET, POST and DELETE on /mcp.
 export async function serveMcp(env: KernelEnv, request: Request): Promise<Response> {
   // A database newer than this code: a plain 503, nothing written (issue #131).
   const ahead = await schemaRefusal(env);
   if (ahead) return ahead;
   const url = new URL(request.url);
-  const origin = request.headers.get("origin");
-  if (origin !== null && origin !== url.origin) return refuse(403, "Requests from other sites are not accepted.");
-  const m = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get("authorization") ?? "");
-  const found = m ? await mcpTokenUser(env, m[1]) : null;
+  const token = bearerToken(request.headers.get("authorization"));
+  const found = token ? await mcpTokenUser(env, token) : null;
   if (!found) return refuse(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>).", { "www-authenticate": 'Bearer realm="opensignoff", error="invalid_token"' });
   const ctx: ToolContext = { env, user: found.user, origin: url.origin };
   const handler = createMcpHandler(() => buildServer(ctx), { onerror: (err) => console.error(`mcp: ${err.message}`) });

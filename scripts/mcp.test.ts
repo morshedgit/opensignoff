@@ -122,9 +122,47 @@ describe("auth: the MCP endpoint needs a workspace user's token", () => {
     }
   });
 
-  test("negative: a request with another site's Origin is refused", async () => {
-    const r = await rawMcp({ authorization: `Bearer ${tokens.owner}`, origin: "https://evil.example" });
-    assert.equal(r.status, 403);
+  // Issue #214: the Origin header is not checked. The token is the only way
+  // in, no cookie is read and no answer carries a CORS header, so a page on
+  // another site can neither send the token nor read an answer; and an AI
+  // client's own servers may name their site in Origin.
+  test("a valid token with another site's Origin gets a normal answer; without a token it is 401, not 403; no answer carries a CORS header", async () => {
+    const origin = "https://client.example";
+    const parse = (b: unknown) => (typeof b === "string" ? JSON.parse(b.split("\n").find((l) => l.startsWith("data: "))!.slice(6)) : b);
+    const withToken = await rawMcp({ authorization: `Bearer ${tokens.owner}`, origin, "mcp-protocol-version": "2025-06-18" });
+    assert.equal(withToken.status, 200, JSON.stringify(withToken.body));
+    assert.ok(parse(withToken.body).result.tools.some((t: { name: string }) => t.name === "whoami"));
+    const noToken = await rawMcp({ origin });
+    assert.equal(noToken.status, 401);
+    assert.match(noToken.headers.get("www-authenticate") ?? "", /^Bearer /);
+    // The session cookie is still nothing here, with or without an Origin.
+    const cookieOnly = await rawMcp({ cookie: owner.cookie, origin });
+    assert.equal(cookieOnly.status, 401);
+    // A browser's preflight for the Authorization header gets no permission.
+    const preflight = await k.request("OPTIONS", "/mcp", { headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "authorization, content-type" } });
+    assert.equal(preflight.status, 401);
+    for (const r of [withToken, noToken, cookieOnly, preflight]) {
+      for (const [name] of r.headers) assert.ok(!name.toLowerCase().startsWith("access-control-"), `${r.status}: ${name}`);
+    }
+  });
+
+  // Issue #214: Claude's custom connector dialog can send the token with the
+  // word "Bearer", without it, or with the word twice.
+  test("the token is accepted as Bearer <token>, alone, and as Bearer Bearer <token>; a wrong token in any form is the same 401", async () => {
+    const show = (v: string) => v.replace(tokens.owner, "<token>");
+    for (const value of [`Bearer ${tokens.owner}`, tokens.owner, `Bearer Bearer ${tokens.owner}`, `bearer   ${tokens.owner}`]) {
+      const r = await rawMcp({ authorization: value, "mcp-protocol-version": "2025-06-18" });
+      assert.equal(r.status, 200, `${show(value)}: ${JSON.stringify(r.body)}`);
+    }
+    const wrong = "osmcp_not-a-real-token";
+    const refusals: string[] = [];
+    for (const value of [`Bearer ${wrong}`, wrong, `Bearer Bearer ${wrong}`, `Bearer Bearer Bearer ${tokens.owner}`, `Token ${tokens.owner}`, `Bearer ${tokens.owner} and more`, "Bearer"]) {
+      const r = await rawMcp({ authorization: value, "mcp-protocol-version": "2025-06-18" });
+      assert.equal(r.status, 401, show(value));
+      refusals.push(`${JSON.stringify(r.body)} ${r.headers.get("www-authenticate")}`);
+    }
+    assert.equal(new Set(refusals).size, 1, "every refusal is the same answer");
+    assert.ok(!refusals[0].includes(wrong), "the answer does not repeat what was sent");
   });
 
   test("negative: an MCP token does not open /api, and /api CSRF is unchanged", async () => {

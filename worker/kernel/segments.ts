@@ -21,7 +21,7 @@
 //
 // Nothing about contacts is stored: no membership cache, no address in a
 // rule. A segment is evaluated when it is read.
-import { decide, type Channel, type ConsentRow } from "./consent.ts";
+import { BY_USER_MCP, decide, type Channel, type ConsentRow } from "./consent.ts";
 import { listForms } from "./do-not-contact.ts";
 import { sha256, type KernelEnv } from "./env.ts";
 import { defaultCountryCode } from "./phone.ts";
@@ -254,8 +254,10 @@ const chunks = <T>(xs: readonly T[], n: number): T[][] => Array.from({ length: M
 // suppressionAddresses and addressFingerprint, do-not-contact.ts listForms,
 // consent.ts decide), batched: a few statements per CHUNK contacts.
 // `recorders` (issue #160), when given, gets for each sendable id the
-// workspace user who recorded the consent it relies on (null for none).
-export async function sendability(env: KernelEnv, ids: readonly string[], channel: Channel, now = Date.now(), recorders?: Map<string, string | null>): Promise<Map<string, Exclusion | null>> {
+// workspace user who recorded the consent it relies on (null for none), and
+// whether they did it through an MCP client (issue #214).
+export type ConsentRecorder = { userId: string | null; throughMcp: boolean };
+export async function sendability(env: KernelEnv, ids: readonly string[], channel: Channel, now = Date.now(), recorders?: Map<string, ConsentRecorder>): Promise<Map<string, Exclusion | null>> {
   const out = new Map<string, Exclusion | null>();
   if (ids.length === 0) return out;
   const db = await database(env);
@@ -306,7 +308,7 @@ export async function sendability(env: KernelEnv, ids: readonly string[], channe
       else {
         const d = decide(byContact.get(id) ?? [], now);
         out.set(id, d.valid ? null : d.status === "do_not_contact" ? "doNotContact" : d.status);
-        if (d.valid && recorders) recorders.set(id, d.recordedBy?.userId ?? null);
+        if (d.valid && recorders) recorders.set(id, { userId: d.recordedBy?.userId ?? null, throughMcp: d.how === BY_USER_MCP });
       }
     }
   }
@@ -402,17 +404,36 @@ export async function memberIds(env: KernelEnv, input: unknown, o: { after?: str
 // `consentRecorders` (issue #160): the workspace users who recorded the
 // consent some recipient relies on, so a Marketer among them does not
 // approve the send (approvals.ts recordedOwnConsent).
-export type ResolvedAudience = { rule: SegmentRule; description: string[]; channel: SegmentChannel; contactIds: string[]; matched: number; excluded: Excluded; evaluatedAt: string; digest: string; consentRecorders: string[] };
+// `throughMcp` (issue #214): for each contact whose consent a workspace user
+// recorded through an MCP client, that user, so the card can say how many
+// recipients that is and by whom (campaigns.ts).
+export type ResolvedAudience = {
+  rule: SegmentRule;
+  description: string[];
+  channel: SegmentChannel;
+  contactIds: string[];
+  matched: number;
+  excluded: Excluded;
+  evaluatedAt: string;
+  digest: string;
+  consentRecorders: string[];
+  throughMcp: Map<string, string>;
+};
 export async function resolveAudience(env: KernelEnv, input: unknown, channel: SegmentChannel, now = Date.now()): Promise<ResolvedAudience> {
   const fields = await installedFields(env);
   const rule = await checkRule(env, input, fields);
   audienceChannel(rule, channel);
   const ids = await candidates(env, rule, fields, now);
-  const recorders = new Map<string, string | null>();
+  const recorders = new Map<string, ConsentRecorder>();
   const { sendable, excluded } = tally(ids, await sendability(env, ids, channel, now, recorders));
   const digest = await sha256(JSON.stringify({ rule, channel, contactIds: sendable }));
-  const consentRecorders = [...new Set(sendable.map((id) => recorders.get(id)).filter((u): u is string => typeof u === "string"))].sort();
-  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest, consentRecorders };
+  const consentRecorders = [...new Set(sendable.map((id) => recorders.get(id)?.userId).filter((u): u is string => typeof u === "string"))].sort();
+  const throughMcp = new Map<string, string>();
+  for (const id of sendable) {
+    const r = recorders.get(id);
+    if (r?.throughMcp && r.userId !== null) throughMcp.set(id, r.userId);
+  }
+  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest, consentRecorders, throughMcp };
 }
 
 // ---------------------------------------------------------------------------

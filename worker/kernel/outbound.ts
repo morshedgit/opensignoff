@@ -33,6 +33,11 @@ export interface OutboundChannel {
   // The provider's own daily limit, when it has one lower than the Owner's
   // (issue #164): messages over it wait for the next UTC day too.
   readonly dailyLimit?: number;
+  // Set by a channel that sends every email from the Owner's sender address
+  // (Settings; email-channel.ts prepareEmail) and so sends none while that
+  // is not set. An email campaign is not made then (campaigns.ts, issue
+  // #214). The test channel has no sender.
+  readonly fromEmailSender?: true;
   send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendResult>;
 }
 
@@ -55,6 +60,7 @@ function guarded(env: KernelEnv, channel: "email" | "sms", inner: OutboundChanne
   return {
     name: inner.name,
     ...(inner.dailyLimit !== undefined ? { dailyLimit: inner.dailyLimit } : {}),
+    ...(inner.fromEmailSender ? { fromEmailSender: true as const } : {}),
     async send(to, message, ref) {
       // A phone number is checked, and sent to, only in full international
       // form (issue #183); a number that cannot be put in it is not sent.

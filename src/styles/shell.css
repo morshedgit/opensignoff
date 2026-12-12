@@ -232,6 +232,7 @@ pre.diff .flag { outline: 2px solid var(--bad); }
 .account .form { max-width: 28rem; }
 .one-time { border-color: var(--warn); border-width: 2px; }
 pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; font-size: 1rem; }
+.one-time #mcp-address { user-select: all; overflow-wrap: anywhere; }
 .confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* Page sign-off (issue #93): the real page at desktop and phone widths in
    sandboxed frames, the notice listing hidden characters beside them. */

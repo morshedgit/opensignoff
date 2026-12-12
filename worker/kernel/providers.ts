@@ -226,6 +226,8 @@ export function providerChannel(env: KernelEnv, plugin: string, manifest: Manife
   return {
     name: providerChannelName(plugin),
     ...(p.dailyLimit !== undefined ? { dailyLimit: p.dailyLimit } : {}),
+    // An email provider sends from the email sender setting (below).
+    ...(channel === "email" ? { fromEmailSender: true as const } : {}),
     async send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendResult> {
       const fields: ProviderFields = { to };
       let unsubscribeHeaders: Record<string, string> = {};

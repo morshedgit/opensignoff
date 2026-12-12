@@ -667,6 +667,12 @@ function campaignProblems(p: Record<string, unknown>): string[] {
   if (p.openTracking.on === true && p.channel !== "email") out.push("Open tracking is for email only.");
   if (p.channel === "email" && (!isObj(p.footer) || !isStr(p.footer.text) || p.footer.text === "")) out.push("The footer every email carries is missing.");
   if (p.channel === "sms" && (!isObj(p.footer) || !isStr(p.footer.text) || p.footer.text === "")) out.push("The opt-out line every marketing text message ends with is missing.");
+  // Issue #214: optional, but when it is there it must be readable, or the
+  // card would hide who recorded consent through an MCP client.
+  const mcp = p.consentThroughMcp;
+  if (mcp !== undefined && (!Array.isArray(mcp) || mcp.length === 0 || !mcp.every((r) => isObj(r) && isStr(r.userId) && strOrNull(r.name) && Number.isInteger(r.recipients) && (r.recipients as number) > 0))) {
+    out.push("Who recorded consent through an MCP client could not be read, so this cannot be approved.");
+  }
   for (const s of p.samples as unknown[]) {
     if (!isObj(s) || !isStr(s.address) || !strOrNull(s.name) || !isObj(s.message) || !Array.isArray(s.vars)) {
       out.push("A sample message could not be written.");
@@ -704,6 +710,9 @@ function campaignView(p: Extract<ApprovalPayload, { kind: "campaign" }>): VNode 
     ["deleted on request since the list was made", Number(a.removed ?? 0)] as const,
   ].filter(([, x]) => x > 0);
   const samples = Array.isArray(p.samples) ? p.samples : [];
+  // Issue #214: consent a workspace user recorded through an MCP client.
+  const mcp = Array.isArray(p.consentThroughMcp) ? p.consentThroughMcp.filter((r) => isObj(r)) : [];
+  const mcpTotal = mcp.reduce((sum, r) => sum + Number(r.recipients ?? 0), 0);
   return h(
     "div",
     { class: "payload", id: "campaign-card" },
@@ -721,6 +730,16 @@ function campaignView(p: Extract<ApprovalPayload, { kind: "campaign" }>): VNode 
       h("dd", {}, p.channel === "sms" ? "Text message (SMS)" : "Email", p.channelConnected ? "" : h("span", { class: "notice error" }, ` No ${p.channel === "sms" ? "text message" : "email"} channel is connected, so nothing would be sent.`)),
       h("dt", {}, "Purpose"),
       h("dd", {}, "Marketing. Every recipient needs consent, checked again just before their message is sent."),
+      mcp.length ? h("dt", {}, "Consent recorded through an MCP client") : null,
+      mcp.length
+        ? h(
+            "dd",
+            { id: "campaign-consent-mcp" },
+            `When this list was frozen, the consent of ${n(mcpTotal)} of its contacts had been recorded through an MCP client, under the name of the workspace user it acted for. Nobody typed those records in the app, and opensignoff cannot check what the contacts said.`,
+            // A user's name is that user's own text: shown revealed, as text.
+            h("ul", {}, mcp.map((r) => h("li", {}, isStr(r.name) ? reveal(r.name, { newlines: false }) : "(a user who is no longer in the workspace)", `: ${n(r.recipients)} contact${Number(r.recipients) === 1 ? "" : "s"}`))),
+          )
+        : null,
       h("dt", {}, "Who"),
       h("dd", { id: "campaign-rule" }, "Segment ", reveal(String(p.segment.name), { newlines: false }), ": ", h("ul", {}, p.segment.description.map((d) => h("li", {}, reveal(String(d)))))),
       h("dt", {}, "Recipients"),
@@ -912,7 +931,7 @@ function automationView(p: Extract<ApprovalPayload, { kind: "automation" }>): VN
     h(
       "p",
       {},
-      "If you approve, this automation is turned on. From then on each message below is sent to the contact the run is for without a sign-off of its own, exactly as written here. opensignoff still checks consent, the suppression list and your daily sending limit before every send. A message with any other text, or sent any other way, still asks for its own sign-off. Any change to the automation in a plugin update ends this approval.",
+      "If you approve, this automation is turned on. From then on each message below is sent to the contact the run is for without a sign-off of its own, exactly as written here. opensignoff still checks consent, the suppression list and your daily sending limit before every send. A message with any other text, or sent any other way, still asks for its own sign-off, and so does a marketing message to a contact whose consent counts only because it was recorded through an MCP client. Any change to the automation in a plugin update ends this approval.",
     ),
     byPlugin("the automation's title and description", h("h3", { class: "plugin-title" }, one(p.title)), h("p", {}, reveal(String(p.description)))),
     h(
@@ -1026,9 +1045,12 @@ export function consentText(c: MessageConsent): string {
   const day = (iso: string) => iso.slice(0, 10);
   // A user name is that user's own text: shown revealed, never as markup.
   const who = c.recordedBy ? (c.recordedBy.name ? reveal(c.recordedBy.name, { newlines: false }) : "a workspace user") : null;
-  const src = who ? `recorded by ${who}` : c.source === "core" ? "recorded by opensignoff" : `recorded by plugin ${reveal(c.source, { newlines: false })}`;
+  // Issue #214: the kernel's mark for a record a workspace user made through
+  // an MCP client (worker/kernel/consent.ts BY_USER_MCP), said with the name.
+  const throughMcp = c.how === "recorded by a workspace user through an MCP client";
+  const src = who ? `recorded by ${who}${throughMcp ? " through an MCP client" : ""}` : c.source === "core" ? "recorded by opensignoff" : `recorded by plugin ${reveal(c.source, { newlines: false })}`;
   if (c.basis === "express") {
-    const how = c.how === "public form" ? "ticked the consent box on a public form" : c.how === "recorded by a workspace user" ? "told your team they want these messages" : "gave consent";
+    const how = c.how === "public form" ? "ticked the consent box on a public form" : c.how === "recorded by a workspace user" || throughMcp ? "told your team they want these messages" : "gave consent";
     return `Express consent: the contact ${how} on ${day(c.givenAt)}${c.confirmedAt ? ` and confirmed it by email on ${day(c.confirmedAt)}` : ""} (${src}).`;
   }
   const why = c.how === "purchase" ? "bought from you" : c.how === "enquiry" ? "asked you something" : "did business with you";

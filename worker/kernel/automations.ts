@@ -20,6 +20,11 @@
 //   - the approval is active (not paused, stopped or ended), before its end
 //     date, and the definition installed now (declaration, workflow steps,
 //     the transactional classes it names) is the one that was approved;
+//   - for a marketing message, the contact's consent does not count only
+//     because of a record made through an MCP client (issue #214; the
+//     manager's working decision of 2026-12-12, which the owner has not
+//     reviewed yet): consent recorded in the app or through a form, and a
+//     plugin's implied consent, are covered as before;
 //   - its own daily cap is not reached, and this run step has not already
 //     sent this message to this contact.
 // The message is then checked and sent exactly like an approved ticket:
@@ -30,6 +35,7 @@
 import { automationDefinition, automationDefinitionJson, type AutomationDefinition, type AutomationMessage, type AutomationTrigger, type Manifest } from "../../contract/v0/validate.ts";
 import type { AutomatedSend } from "../../contract/v0/types.ts";
 import { approvalQueue, AUTOMATION_SCOPE, FAILURE_NOTICE_QUIET_MS, type Approval } from "./approvals.ts";
+import { consentOnlyThroughMcp } from "./consent.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { getUser, listUsers } from "./identity.ts";
@@ -302,6 +308,17 @@ export async function coverage(env: KernelEnv, plugin: string, manifest: Manifes
   if (row.definition !== automationDefinitionJson(d)) return no(`Automation ${name} changed in an update since it was approved, so its approval no longer covers it.`);
   if (row.state === "paused") return no(`Automation ${name} is paused.`);
   if (Date.parse(row.ends_at) <= Date.now()) return no(`The end date of automation ${name} (${row.ends_at}) has passed.`);
+  // Issue #214 (the manager's working decision of 2026-12-12, which the
+  // owner has not reviewed yet): consent that counts only because an MCP
+  // client recorded it is a workspace user's word as an AI client passed it
+  // on. So a marketing message that relies on it is not sent under the
+  // automation's approval: a person signs off on that message, and its card
+  // names the record and who made it. Consent recorded in the app or through
+  // a form, and a plugin's implied consent, are covered as before. A
+  // transactional message relies on no consent.
+  if ((stored.purpose?.kind ?? "marketing") === "marketing" && (await consentOnlyThroughMcp(env, stored.recipient.contactId, stored.message.channel))) {
+    return no(`This contact's consent to marketing ${stored.message.channel === "sms" ? "text messages" : "email"} counts only because a workspace user recorded it through an MCP client, and automation ${name} never sends on that without a sign-off of its own.`);
+  }
   return { covered: true, row, messageIndex };
 }
 

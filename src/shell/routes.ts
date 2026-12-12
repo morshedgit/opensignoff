@@ -27,6 +27,7 @@
 import { KernelApiError, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { AccountViews } from "./account.ts";
 import { ApprovalInbox } from "./approvals.ts";
+import type { Copy } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { ContactsView } from "./contacts-view.ts";
@@ -179,6 +180,9 @@ export type ShellOptions = {
   // location.origin, for the addresses shown with an invite code or an MCP
   // token.
   origin?: string;
+  // Copies a shown value from inside a click (clipboard.ts, issue #214).
+  // Without it the Copy buttons say to copy by hand.
+  copy?: Copy;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -221,6 +225,7 @@ export class Shell {
       onChange: rerender,
       format,
       origin: opts.origin,
+      copy: opts.copy,
       onSignedIn: (user, go) => {
         this.#forget(user.id);
         if (go) this.#navigate(go);
