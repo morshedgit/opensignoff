@@ -1,46 +1,41 @@
 {
   "$schema": "../manifest.schema.json",
   "contractVersion": "0.6",
-  "name": "newsletter-extras",
-  "displayName": "Newsletter extras",
+  "name": "notes",
+  "displayName": "Notes",
   "version": "1.0.0",
-  "description": "Keeps what each contact wants to hear about, and adds a preheader line to email templates.",
+  "description": "Keeps short notes in the store and emails one to the contacts with a tag, after your approval.",
   "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
-  "scopes": ["crm.fields.write", "store.write"],
-  "contactFields": [
-    {
-      "name": "interests",
-      "title": "Interests",
-      "type": "text",
-      "description": "What the person wants to hear about, for example the spring promo or the newsletter."
-    }
-  ],
+  "scopes": ["store.write", "crm.contacts.read", "gate.send"],
   "store": {
-    "fields": [
+    "kinds": [
       {
-        "kind": "template",
-        "name": "preheader",
-        "title": "Preheader",
-        "type": "text",
-        "max": 150,
-        "description": "The short line many mail apps show after the subject."
+        "name": "note",
+        "title": "Note",
+        "plural": "Notes",
+        "description": "A short email: its subject, HTML and plain text.",
+        "fields": [
+          { "name": "subject", "title": "Subject", "type": "text", "required": true, "max": 200 },
+          { "name": "html", "title": "HTML", "type": "html", "required": true },
+          { "name": "text", "title": "Plain text", "type": "longtext", "required": true }
+        ]
       }
     ]
   },
   "actions": [
     {
-      "name": "setInterests",
+      "name": "sendNote",
       "kind": "command",
-      "title": "Set interests",
-      "description": "Record what a contact wants to hear about.",
+      "title": "Send a note",
+      "description": "Ask to email a note to every contact with a tag. Nothing is sent until an Owner or a Marketer approves it.",
       "roles": ["owner", "marketer"],
       "inputSchema": {
         "type": "object",
-        "required": ["contactId", "interests"],
+        "required": ["noteId", "tag"],
         "additionalProperties": false,
         "properties": {
-          "contactId": { "type": "string", "minLength": 1, "maxLength": 100 },
-          "interests": { "type": "string", "minLength": 1, "maxLength": 500 }
+          "noteId": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "tag": { "type": "string", "minLength": 1, "maxLength": 60 }
         }
       }
     }

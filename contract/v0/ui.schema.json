@@ -4,34 +4,61 @@
   "title": "opensignoff plugin UI, contract v0",
   "$comment": "Declarative UI that the shell renders with its own components. Plugins ship no HTML, CSS or client script. Data comes from the plugin's query actions; buttons and forms call its command actions. Cross-file checks (the action exists and has the right kind) live in contract/v0/validate.ts.",
   "type": "object",
-  "required": ["contractVersion", "pages"],
+  "required": [
+    "contractVersion",
+    "pages"
+  ],
   "additionalProperties": false,
   "properties": {
-    "$schema": { "type": "string" },
-    "contractVersion": { "type": "string", "pattern": "^0\\.(0|[1-9][0-9]*)$" },
+    "$schema": {
+      "type": "string"
+    },
+    "contractVersion": {
+      "type": "string",
+      "pattern": "^0\\.(0|[1-9][0-9]*)$"
+    },
     "pages": {
       "type": "array",
       "maxItems": 16,
       "items": {
         "type": "object",
-        "required": ["id", "title", "components"],
+        "required": [
+          "id",
+          "title",
+          "components"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "$ref": "#/$defs/id" },
-          "title": { "$ref": "#/$defs/label" },
-          "group": { "description": "Contract 0.4 (issue #154): the sidebar group this page appears under. A group with no page is not shown.", "enum": ["marketing", "workflows", "sales", "library", "analytics"] },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "title": {
+            "$ref": "#/$defs/label"
+          },
           "components": {
             "type": "array",
             "minItems": 1,
             "maxItems": 32,
             "items": {
               "oneOf": [
-                { "$ref": "#/$defs/Form" },
-                { "$ref": "#/$defs/DataTable" },
-                { "$ref": "#/$defs/Kanban" },
-                { "$ref": "#/$defs/StatCard" },
-                { "$ref": "#/$defs/ApprovalCard" },
-                { "$ref": "#/$defs/View" }
+                {
+                  "$ref": "#/$defs/Form"
+                },
+                {
+                  "$ref": "#/$defs/DataTable"
+                },
+                {
+                  "$ref": "#/$defs/Kanban"
+                },
+                {
+                  "$ref": "#/$defs/StatCard"
+                },
+                {
+                  "$ref": "#/$defs/ApprovalCard"
+                },
+                {
+                  "$ref": "#/$defs/View"
+                }
               ]
             }
           }
@@ -40,35 +67,100 @@
     }
   },
   "$defs": {
-    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
-    "label": { "type": "string", "minLength": 1, "maxLength": 80 },
-    "actionRef": { "description": "Name of an action in manifest.json.", "type": "string", "pattern": "^[a-z][a-zA-Z0-9]{0,47}$" },
-    "fieldRef": { "description": "Key in each row returned by the source action.", "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$" },
-    "format": { "enum": ["text", "number", "currency", "date", "datetime", "badge"] },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "actionRef": {
+      "description": "Name of an action in manifest.json.",
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9]{0,47}$"
+    },
+    "fieldRef": {
+      "description": "Key in each row returned by the source action.",
+      "type": "string",
+      "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$"
+    },
+    "format": {
+      "enum": [
+        "text",
+        "number",
+        "currency",
+        "date",
+        "datetime",
+        "badge"
+      ]
+    },
     "Form": {
       "type": "object",
-      "required": ["type", "id", "action", "fields"],
+      "required": [
+        "type",
+        "id",
+        "action",
+        "fields"
+      ],
       "additionalProperties": false,
       "properties": {
-        "type": { "const": "Form" },
-        "id": { "$ref": "#/$defs/id" },
-        "title": { "$ref": "#/$defs/label" },
-        "action": { "description": "Command action that receives the submitted values as its input.", "$ref": "#/$defs/actionRef" },
-        "submitLabel": { "$ref": "#/$defs/label" },
+        "type": {
+          "const": "Form"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "action": {
+          "description": "Command action that receives the submitted values as its input.",
+          "$ref": "#/$defs/actionRef"
+        },
+        "submitLabel": {
+          "$ref": "#/$defs/label"
+        },
         "fields": {
           "type": "array",
           "minItems": 1,
           "maxItems": 40,
           "items": {
             "type": "object",
-            "required": ["name", "label", "input"],
+            "required": [
+              "name",
+              "label",
+              "input"
+            ],
             "additionalProperties": false,
             "properties": {
-              "name": { "description": "Property name in the action's inputSchema.", "$ref": "#/$defs/fieldRef" },
-              "label": { "$ref": "#/$defs/label" },
-              "input": { "enum": ["text", "textarea", "email", "phone", "number", "date", "select", "checkbox"] },
-              "required": { "type": "boolean" },
-              "placeholder": { "type": "string", "maxLength": 80 },
+              "name": {
+                "description": "Property name in the action's inputSchema.",
+                "$ref": "#/$defs/fieldRef"
+              },
+              "label": {
+                "$ref": "#/$defs/label"
+              },
+              "input": {
+                "enum": [
+                  "text",
+                  "textarea",
+                  "email",
+                  "phone",
+                  "number",
+                  "date",
+                  "select",
+                  "checkbox"
+                ]
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 80
+              },
               "options": {
                 "description": "Required for input select, not allowed otherwise.",
                 "type": "array",
@@ -76,11 +168,19 @@
                 "maxItems": 50,
                 "items": {
                   "type": "object",
-                  "required": ["value", "label"],
+                  "required": [
+                    "value",
+                    "label"
+                  ],
                   "additionalProperties": false,
                   "properties": {
-                    "value": { "type": "string", "maxLength": 80 },
-                    "label": { "$ref": "#/$defs/label" }
+                    "value": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "label": {
+                      "$ref": "#/$defs/label"
+                    }
                   }
                 }
               }
@@ -91,26 +191,53 @@
     },
     "DataTable": {
       "type": "object",
-      "required": ["type", "id", "source", "columns"],
+      "required": [
+        "type",
+        "id",
+        "source",
+        "columns"
+      ],
       "additionalProperties": false,
       "properties": {
-        "type": { "const": "DataTable" },
-        "id": { "$ref": "#/$defs/id" },
-        "title": { "$ref": "#/$defs/label" },
-        "source": { "description": "Query action that returns { rows: object[] }.", "$ref": "#/$defs/actionRef" },
-        "pageSize": { "type": "integer", "minimum": 5, "maximum": 100 },
+        "type": {
+          "const": "DataTable"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "source": {
+          "description": "Query action that returns { rows: object[] }.",
+          "$ref": "#/$defs/actionRef"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 100
+        },
         "columns": {
           "type": "array",
           "minItems": 1,
           "maxItems": 12,
           "items": {
             "type": "object",
-            "required": ["field", "label"],
+            "required": [
+              "field",
+              "label"
+            ],
             "additionalProperties": false,
             "properties": {
-              "field": { "$ref": "#/$defs/fieldRef" },
-              "label": { "$ref": "#/$defs/label" },
-              "format": { "$ref": "#/$defs/format" }
+              "field": {
+                "$ref": "#/$defs/fieldRef"
+              },
+              "label": {
+                "$ref": "#/$defs/label"
+              },
+              "format": {
+                "$ref": "#/$defs/format"
+              }
             }
           }
         }
@@ -118,77 +245,170 @@
     },
     "Kanban": {
       "type": "object",
-      "required": ["type", "id", "source", "groupBy", "lanes", "card"],
+      "required": [
+        "type",
+        "id",
+        "source",
+        "groupBy",
+        "lanes",
+        "card"
+      ],
       "additionalProperties": false,
       "properties": {
-        "type": { "const": "Kanban" },
-        "id": { "$ref": "#/$defs/id" },
-        "title": { "$ref": "#/$defs/label" },
-        "source": { "description": "Query action that returns { rows: object[] }.", "$ref": "#/$defs/actionRef" },
-        "groupBy": { "$ref": "#/$defs/fieldRef" },
+        "type": {
+          "const": "Kanban"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "source": {
+          "description": "Query action that returns { rows: object[] }.",
+          "$ref": "#/$defs/actionRef"
+        },
+        "groupBy": {
+          "$ref": "#/$defs/fieldRef"
+        },
         "lanes": {
           "type": "array",
           "minItems": 1,
           "maxItems": 12,
           "items": {
             "type": "object",
-            "required": ["value", "label"],
+            "required": [
+              "value",
+              "label"
+            ],
             "additionalProperties": false,
             "properties": {
-              "value": { "type": "string", "maxLength": 80 },
-              "label": { "$ref": "#/$defs/label" }
+              "value": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "label": {
+                "$ref": "#/$defs/label"
+              }
             }
           }
         },
         "card": {
           "type": "object",
-          "required": ["title"],
+          "required": [
+            "title"
+          ],
           "additionalProperties": false,
           "properties": {
-            "title": { "$ref": "#/$defs/fieldRef" },
-            "subtitle": { "$ref": "#/$defs/fieldRef" }
+            "title": {
+              "$ref": "#/$defs/fieldRef"
+            },
+            "subtitle": {
+              "$ref": "#/$defs/fieldRef"
+            }
           }
         },
-        "move": { "description": "Command action called with { id, to } when a card is dragged to another lane.", "$ref": "#/$defs/actionRef" }
+        "move": {
+          "description": "Command action called with { id, to } when a card is dragged to another lane.",
+          "$ref": "#/$defs/actionRef"
+        }
       }
     },
     "StatCard": {
       "type": "object",
-      "required": ["type", "id", "label", "source", "field"],
+      "required": [
+        "type",
+        "id",
+        "label",
+        "source",
+        "field"
+      ],
       "additionalProperties": false,
       "properties": {
-        "type": { "const": "StatCard" },
-        "id": { "$ref": "#/$defs/id" },
-        "label": { "$ref": "#/$defs/label" },
-        "source": { "description": "Query action that returns one object.", "$ref": "#/$defs/actionRef" },
-        "field": { "$ref": "#/$defs/fieldRef" },
-        "format": { "$ref": "#/$defs/format" },
-        "home": { "description": "Contract 0.4 (issue #154): also show this card on the Home screen, marked as written by the plugin. At most 4 per plugin.", "type": "boolean" }
+        "type": {
+          "const": "StatCard"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "source": {
+          "description": "Query action that returns one object.",
+          "$ref": "#/$defs/actionRef"
+        },
+        "field": {
+          "$ref": "#/$defs/fieldRef"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "home": {
+          "description": "also show this card on the Home screen, marked as written by the plugin. At most 4 per plugin.",
+          "type": "boolean"
+        }
       }
     },
     "ApprovalCard": {
       "description": "Lists the approval requests this plugin created and their status. Approvers see the full request content, not a summary.",
       "type": "object",
-      "required": ["type", "id"],
+      "required": [
+        "type",
+        "id"
+      ],
       "additionalProperties": false,
       "properties": {
-        "type": { "const": "ApprovalCard" },
-        "id": { "$ref": "#/$defs/id" },
-        "title": { "$ref": "#/$defs/label" },
-        "status": { "enum": ["pending", "approved", "rejected", "changes_requested", "expired", "all"] }
+        "type": {
+          "const": "ApprovalCard"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "changes_requested",
+            "expired",
+            "all"
+          ]
+        }
       }
     },
     "View": {
-      "description": "Contract 0.5 (docs/store.md section 7): the plugin's own HTML in a sandboxed frame, for a preview the other components cannot show. source is a query action that returns { html } (at most 200 KiB). The kernel passes it through the page sanitizer, so it holds no script, style element, form or image, and serves it with no network access. Editing goes through a Form.",
+      "description": "The plugin's own HTML in a sealed frame, for a preview or a picture the other components cannot show. source is a query action that returns { html } (at most 200 KiB). The app shows it in a sandboxed frame with no scripts and no access to the app; styles, images and fonts load from any address. Editing goes through a Form.",
       "type": "object",
-      "required": ["type", "id", "title", "source"],
+      "required": [
+        "type",
+        "id",
+        "title",
+        "source"
+      ],
       "additionalProperties": false,
       "properties": {
-        "type": { "const": "View" },
-        "id": { "$ref": "#/$defs/id" },
-        "title": { "$ref": "#/$defs/label" },
-        "source": { "description": "Query action that returns { html }.", "$ref": "#/$defs/actionRef" },
-        "height": { "type": "integer", "minimum": 120, "maximum": 1200 }
+        "type": {
+          "const": "View"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "source": {
+          "description": "Query action that returns { html }.",
+          "$ref": "#/$defs/actionRef"
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 120,
+          "maximum": 1200
+        }
       }
     }
   }

@@ -1,31 +1,69 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
   "contractVersion": "0.6",
-  "reservedNames": ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
+  "reservedNames": [
+    "core",
+    "crm",
+    "events",
+    "workflows",
+    "approvals",
+    "gate",
+    "http",
+    "kernel",
+    "form",
+    "opensignoff"
+  ],
   "coreEvents": [
-    { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
-    { "type": "crm.contact.updated", "requires": "crm.contacts.read", "description": "A contact's details changed." },
-    { "type": "crm.contact.deleted", "requires": "crm.contacts.read", "description": "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion." },
-    { "type": "crm.timeline.appended", "requires": "crm.timeline.read", "description": "An entry was added to a contact's history." },
-    { "type": "crm.deal.created", "requires": "crm.deals.read", "description": "A deal or order was created." },
-    { "type": "crm.deal.updated", "requires": "crm.deals.read", "description": "A deal or order changed stage or amount." }
+    {
+      "type": "crm.contact.created",
+      "requires": "crm.contacts.read",
+      "description": "A contact was added."
+    },
+    {
+      "type": "crm.contact.updated",
+      "requires": "crm.contacts.read",
+      "description": "A contact's details changed."
+    },
+    {
+      "type": "crm.contact.deleted",
+      "requires": "crm.contacts.read",
+      "description": "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion."
+    },
+    {
+      "type": "crm.timeline.appended",
+      "requires": "crm.timeline.read",
+      "description": "An entry was added to a contact's history."
+    },
+    {
+      "type": "form.sent",
+      "requires": "gate.publish",
+      "description": "A visitor sent a form on a page this plugin published. Only the plugin that published the page gets it. The payload is { contactId, path, answers }; the answers are what the visitor typed."
+    }
   ],
   "scopes": [
     {
       "name": "crm.contacts.read",
       "binding": "CRM",
-      "methods": ["getContact", "findContacts"],
+      "methods": [
+        "getContact",
+        "findContacts",
+        "searchContacts"
+      ],
       "implies": [],
       "effect": "read",
       "requiresApproval": false,
       "title": "Read contacts",
-      "consent": "See the names, emails, phone numbers and notes of the people in your contact list."
+      "consent": "See the names, emails, phone numbers and notes of the people in your contact list, and find them by tag, by contact details plugins keep, and by what happened to them recently."
     },
     {
       "name": "crm.contacts.write",
       "binding": "CRM",
-      "methods": ["upsertContact"],
-      "implies": ["crm.contacts.read"],
+      "methods": [
+        "upsertContact"
+      ],
+      "implies": [
+        "crm.contacts.read"
+      ],
       "effect": "write",
       "requiresApproval": false,
       "title": "Add and update contacts",
@@ -34,7 +72,9 @@
     {
       "name": "crm.timeline.read",
       "binding": "CRM",
-      "methods": ["getHistory"],
+      "methods": [
+        "getHistory"
+      ],
       "implies": [],
       "effect": "read",
       "requiresApproval": false,
@@ -44,7 +84,9 @@
     {
       "name": "crm.timeline.write",
       "binding": "CRM",
-      "methods": ["appendHistory"],
+      "methods": [
+        "appendHistory"
+      ],
       "implies": [],
       "effect": "write",
       "requiresApproval": false,
@@ -52,19 +94,12 @@
       "consent": "Add new entries to a contact's activity history. Entries are marked with this plugin's name and cannot be edited or removed by it later."
     },
     {
-      "name": "crm.consent.write",
-      "binding": "CRM",
-      "methods": ["recordImpliedConsent"],
-      "implies": [],
-      "effect": "write",
-      "requiresApproval": false,
-      "title": "Record that a contact did business with you",
-      "consent": "Record that a contact bought from you or asked you something, which lets you send them marketing messages by email or text message for a limited time that you set in your settings (implied consent). Each record names this plugin. It cannot record that someone asked for your messages, and it cannot undo an unsubscribe."
-    },
-    {
       "name": "crm.fields.write",
       "binding": "CRM",
-      "methods": ["getContactFields", "setContactFields"],
+      "methods": [
+        "getContactFields",
+        "setContactFields"
+      ],
       "implies": [],
       "effect": "write",
       "requiresApproval": false,
@@ -72,44 +107,16 @@
       "consent": "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. It cannot see or change other contact details or other plugins' details."
     },
     {
-      "name": "crm.segments.read",
-      "binding": "CRM",
-      "methods": ["listSegments", "countSegment"],
-      "implies": [],
-      "effect": "read",
-      "requiresApproval": false,
-      "title": "See your segments and how many contacts are in each",
-      "consent": "See your saved segments (groups of contacts picked by a rule, such as \"tagged newsletter, no visit in the last 30 days\") and count how many contacts are in each. It sees only segments whose rules use details it may read and do not ask about consent; it cannot see who may get your marketing messages, and it cannot list the contacts in them."
-    },
-    {
-      "name": "crm.deals.read",
-      "binding": "CRM",
-      "methods": ["getDeal", "findDeals"],
-      "implies": [],
-      "effect": "read",
-      "requiresApproval": false,
-      "title": "Read deals and orders",
-      "consent": "See your deals and orders, including their amounts, stages and the contacts they belong to."
-    },
-    {
-      "name": "crm.deals.write",
-      "binding": "CRM",
-      "methods": ["upsertDeal"],
-      "implies": ["crm.deals.read"],
-      "effect": "write",
-      "requiresApproval": false,
-      "title": "Create and update deals and orders",
-      "consent": "Create deals and orders and change their stage or amount. It cannot charge anyone or delete deals. Includes reading deals."
-    },
-    {
       "name": "events.emit",
       "binding": "EVENTS",
-      "methods": ["emit"],
+      "methods": [
+        "emit"
+      ],
       "implies": [],
       "effect": "write",
       "requiresApproval": false,
       "title": "Announce its own events",
-      "consent": "Announce the events listed in its manifest (for example \"a walk-in checked in\") so that your workflows and other plugins can react to them."
+      "consent": "Announce the events listed in its manifest so that other plugins can react to them, and so that a message you approved for that event can go out."
     },
     {
       "name": "events.subscribe",
@@ -124,17 +131,25 @@
     {
       "name": "workflows.run",
       "binding": "WORKFLOWS",
-      "methods": ["start", "get", "cancel"],
+      "methods": [
+        "start",
+        "get",
+        "cancel"
+      ],
       "implies": [],
       "effect": "write",
       "requiresApproval": false,
       "title": "Run its own scheduled follow-ups",
-      "consent": "Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval, unless an Owner or a Marketer turned on an automation that covers exactly that message."
+      "consent": "Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Anything a step sends or publishes still goes through your approval."
     },
     {
       "name": "approvals.request",
       "binding": "APPROVALS",
-      "methods": ["request", "get", "list"],
+      "methods": [
+        "request",
+        "get",
+        "list"
+      ],
       "implies": [],
       "effect": "write",
       "requiresApproval": false,
@@ -142,29 +157,11 @@
       "consent": "Put items in your approval queue and see whether they were approved, rejected or sent back with changes. It cannot approve anything itself."
     },
     {
-      "name": "notify.team",
-      "binding": "NOTIFY",
-      "methods": ["team"],
-      "implies": [],
-      "effect": "write",
-      "requiresApproval": false,
-      "title": "Notify your team",
-      "consent": "Send notifications to you and your staff inside opensignoff. It cannot contact your customers with this permission."
-    },
-    {
-      "name": "notify.contact",
-      "binding": "NOTIFY",
-      "methods": ["contact"],
-      "implies": [],
-      "effect": "send",
-      "requiresApproval": true,
-      "title": "Message your contacts (with your approval)",
-      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it: either the message itself, or an automation that covers that exact text. In an approved automation, only the contact's name and the business's name and address are filled in for each person."
-    },
-    {
       "name": "http.read",
       "binding": "HTTP",
-      "methods": ["get"],
+      "methods": [
+        "get"
+      ],
       "implies": [],
       "effect": "read",
       "requiresApproval": false,
@@ -174,7 +171,9 @@
     {
       "name": "http.write",
       "binding": "HTTP",
-      "methods": ["send"],
+      "methods": [
+        "send"
+      ],
       "implies": [],
       "effect": "send",
       "requiresApproval": true,
@@ -184,22 +183,58 @@
     {
       "name": "store.read",
       "binding": "STORE",
-      "methods": ["list", "get"],
+      "methods": [
+        "list",
+        "get"
+      ],
       "implies": [],
       "effect": "read",
       "requiresApproval": false,
-      "title": "Read your templates, campaigns, segments, forms, pages and automations",
-      "consent": "Read the things in your store: message templates, campaigns, segments, forms, pages, automations and what other plugins keep there. It cannot send, publish or change any of them."
+      "title": "Read the things in your store",
+      "consent": "Read the things in your store: whatever your plugins keep there, such as templates, segments or campaigns. It cannot send, publish or change any of them."
     },
     {
       "name": "store.write",
       "binding": "STORE",
-      "methods": ["save", "delete"],
-      "implies": ["store.read"],
+      "methods": [
+        "save",
+        "delete"
+      ],
+      "implies": [
+        "store.read"
+      ],
       "effect": "write",
       "requiresApproval": false,
       "title": "Keep its own things in your store",
-      "consent": "Make, change and delete its own things in your store, and keep the details listed below on templates, campaigns and the other things you make. It cannot change what you or other plugins made, except its own details on them. Saving sends and publishes nothing."
+      "consent": "Make, change and delete things of its own kinds in your store. It cannot change what other plugins made. Saving sends and publishes nothing."
+    },
+    {
+      "name": "gate.send",
+      "binding": "GATE",
+      "methods": [
+        "send",
+        "sendStatus",
+        "rule",
+        "ruleStatus"
+      ],
+      "implies": [],
+      "effect": "send",
+      "requiresApproval": true,
+      "title": "Email your contacts (with your approval)",
+      "consent": "Prepare emails to your contacts, and ask for a standing rule that sends one exact email when one of its events names a contact. Nothing is sent until an Owner or a Marketer approves the email, or the rule with its exact email. Every marketing email is checked against consent and unsubscribes for each person and carries an unsubscribe link."
+    },
+    {
+      "name": "gate.publish",
+      "binding": "GATE",
+      "methods": [
+        "publish",
+        "unpublish"
+      ],
+      "implies": [],
+      "effect": "publish",
+      "requiresApproval": true,
+      "title": "Publish pages on your site (with your approval)",
+      "consent": "Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner or a Marketer approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts."
     }
   ]
 }

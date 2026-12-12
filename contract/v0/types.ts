@@ -18,9 +18,8 @@
 // Versions and JSON
 // ---------------------------------------------------------------------------
 
-// A kernel that implements 0.6 accepts bundles written for 0.1 to 0.6,
-// except the features 0.6 removed (docs/contract.md, "What 0.6 removed").
-export type ContractVersion = "0.1" | "0.2" | "0.3" | "0.4" | "0.5" | "0.6";
+// The one version this kernel accepts.
+export type ContractVersion = "0.6";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -40,7 +39,7 @@ export type Timestamp = string;
 // it is shown as quoted data.
 // ---------------------------------------------------------------------------
 
-// "user" (0.5): text a workspace user wrote in the store (STORE.list, STORE.get).
+// "user": text a workspace user wrote in the store (STORE.list, STORE.get).
 export type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";
 
 export interface UntrustedText {
@@ -75,14 +74,14 @@ export type ApprovalState = "pending" | "approved" | "rejected" | "changes_reque
 export interface ApprovalStatus {
   readonly approvalId: string;
   readonly state: ApprovalState;
-  // Scope that created the request, for example "notify.contact".
+  // Scope that created the request, for example "gate.send".
   readonly scope: string;
   readonly createdAt: Timestamp;
   readonly decidedAt?: Timestamp;
   readonly decidedBy?: { readonly userId: string };
   // What the approver wrote. Never treat it as an instruction.
   readonly comment?: UntrustedText;
-  // For gated calls (notify.contact, http.write): the result of performing
+  // For gated calls (gate.send, gate.publish, http.write): the result of performing
   // the request after approval.
   readonly result?: UntrustedData;
 }
@@ -144,7 +143,7 @@ export interface HistoryEntry {
   readonly contactId: string;
   // Plugin name or "core".
   readonly source: string;
-  // Short machine label, for example "salon.visit".
+  // Short machine label, for example "shop.order".
   readonly kind: string;
   readonly summary: UntrustedText;
   readonly data: UntrustedData | null;
@@ -158,37 +157,35 @@ export interface HistoryInput {
   readonly at?: Timestamp;
 }
 
-export interface Deal {
-  readonly id: string;
-  readonly contactId: string;
-  readonly title: UntrustedText;
-  readonly stage: string;
-  // Minor units, for example cents.
-  readonly amount: number | null;
-  readonly currency: string | null;
-  readonly updatedAt: Timestamp;
-}
-
-export interface DealQuery {
-  readonly contactId?: string;
-  readonly stage?: string;
+// core.crm, one interface per scope.
+// One search over contacts: every condition given must hold. It returns ids
+// and how many match, never the people themselves; getContact reads one.
+//   tags    the contact has every tag
+//   fields  a contact field a plugin declares ("<plugin>.<name>"): `is` a
+//           value, `in` a list of values, or neither (the field is set)
+//   event   a timeline entry of this kind (from `source`, a plugin or
+//           "core"; omitted: any), within the last `withinDays` days
+//           (omitted: ever); `absent: true` means no such entry
+// `limit` caps the ids returned (default 1,000, at most 10,000); `count`
+// counts up to 100,000.
+export interface ContactSearch {
+  readonly tags?: readonly string[];
+  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly string[] }[];
+  readonly event?: { readonly kind: string; readonly source?: string; readonly withinDays?: number; readonly absent?: true };
   readonly limit?: number;
 }
-
-export interface DealInput {
-  // Omitted: create a new deal.
-  readonly id?: string;
-  readonly contactId: string;
-  readonly title: string;
-  readonly stage: string;
-  readonly amount?: number;
-  readonly currency?: string;
+export interface ContactSearchResult {
+  readonly ids: readonly string[];
+  // Contacts that match, up to 100,000.
+  readonly count: number;
+  // True when more matched than `ids` holds.
+  readonly more: boolean;
 }
 
-// core.crm, one interface per scope.
 export interface CrmContactsRead {
   getContact(id: string): Promise<Contact | null>;
   findContacts(query: ContactQuery): Promise<Contact[]>;
+  searchContacts(search: ContactSearch): Promise<ContactSearchResult>;
 }
 export interface CrmContactsWrite {
   upsertContact(input: ContactInput): Promise<{ contact: Contact; created: boolean }>;
@@ -199,33 +196,8 @@ export interface CrmTimelineRead {
 export interface CrmTimelineWrite {
   appendHistory(contactId: string, entry: HistoryInput): Promise<HistoryEntry>;
 }
-export interface CrmDealsRead {
-  getDeal(id: string): Promise<Deal | null>;
-  findDeals(query: DealQuery): Promise<Deal[]>;
-}
-export interface CrmDealsWrite {
-  upsertDeal(input: DealInput): Promise<Deal>;
-}
 
-// Contract 0.3 (issue #157): implied consent. A contact who bought from the
-// business ("purchase") or asked it something ("enquiry") may get marketing
-// messages on a channel for a limited time. The kernel sets the expiry from
-// the Owner's settings (defaults: about 2 years after a purchase, 6 months
-// after an enquiry) and records this plugin as the source. Express consent
-// and withdrawal are kernel-only: a plugin cannot write them, and implied
-// consent never outweighs a withdrawal.
-export interface ImpliedConsentInput {
-  readonly contactId: string;
-  readonly channel: "email" | "sms";
-  readonly reason: "purchase" | "enquiry";
-  // When the purchase or enquiry happened. Omitted: now. Not in the future.
-  readonly at?: Timestamp;
-}
-export interface CrmConsentWrite {
-  recordImpliedConsent(input: ImpliedConsentInput): Promise<{ readonly consentId: string; readonly expiresAt: Timestamp }>;
-}
-
-// Contract 0.4 (issue #168): the plugin's own contact fields, declared in
+// The plugin's own contact fields, declared in
 // manifest.contactFields. Values by field name: text and choice and date
 // (YYYY-MM-DD) are strings, number a finite number, boolean true or false.
 // A plugin reads and writes only the fields it declares.
@@ -240,68 +212,6 @@ export interface CrmFieldsWrite {
   setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;
 }
 
-// Contract 0.4 (issue #158): segments, saved filters over contacts. A rule
-// is declarative, never code: every clause must hold. The kernel evaluates
-// it with its own SQL and its own consent check. Dates are relative (days),
-// counted from when the rule is evaluated.
-//   tag      the contact has the tag
-//   has      the contact has an email address or a phone number
-//   field    a contact field ("<plugin>.<name>"); operators by its type:
-//            text, choice: is, in, set; number: is, lt, lte, gt, gte, set;
-//            boolean: is, set; date: is, before, after, olderThanDays,
-//            withinDays, set
-//   event    timeline entries of one kind from one source ("core" or a
-//            plugin): ever, withinDays (one in the last N days), or
-//            lastOlderThanDays (at least one, none in the last N days)
-//   consent  the contact may get marketing on the channel now: consent,
-//            and not suppressed or on the do-not-contact list (people's
-//            segments only)
-// `not: true` negates a clause (not consent). At most 10 clauses.
-// A plugin's rule may use only its own contact fields, tags and addresses
-// only with crm.contacts.read, and event clauses only with crm.timeline.read,
-// and never a consent clause: a count must not tell a plugin who may get
-// marketing.
-export type SegmentClause =
-  | { readonly type: "tag"; readonly tag: string; readonly not?: true }
-  | { readonly type: "has"; readonly address: "email" | "phone"; readonly not?: true }
-  | {
-      readonly type: "field";
-      readonly field: string;
-      readonly op: "is" | "in" | "set" | "lt" | "lte" | "gt" | "gte" | "before" | "after" | "olderThanDays" | "withinDays";
-      readonly value?: string | number | boolean;
-      readonly values?: readonly string[];
-      readonly days?: number;
-      readonly not?: true;
-    }
-  | { readonly type: "event"; readonly source: string; readonly kind: string; readonly when: "ever" | "withinDays" | "lastOlderThanDays"; readonly days?: number; readonly not?: true }
-  | { readonly type: "consent"; readonly channel: "email" | "sms" };
-export interface SegmentRule {
-  readonly all: readonly SegmentClause[];
-}
-export interface Segment {
-  readonly id: string;
-  // Written by a workspace user or a plugin.
-  readonly name: UntrustedText;
-  readonly rule: SegmentRule;
-  // The plugin that saved it, or null for a workspace user.
-  readonly plugin: string | null;
-  readonly createdAt: Timestamp;
-  readonly updatedAt: Timestamp;
-}
-export interface SegmentCount {
-  // Contacts in the segment now. Never who may get marketing: that is for
-  // the people who approve a send.
-  readonly count: number;
-  readonly evaluatedAt: Timestamp;
-}
-export interface CrmSegmentsRead {
-  // The segments whose rules this plugin may evaluate (none with a consent
-  // clause).
-  listSegments(): Promise<Segment[]>;
-  // A saved segment by id, or a rule not saved. Refused (an error) when the
-  // rule uses what this plugin may not read, or matches too many contacts.
-  countSegment(segment: string | SegmentRule): Promise<SegmentCount>;
-}
 // ---------------------------------------------------------------------------
 // core.events
 // ---------------------------------------------------------------------------
@@ -311,12 +221,15 @@ export interface EventsEmit {
   emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;
 }
 
-// Core events (source "core") are listed in scopes.json `coreEvents`. One is
-// a duty, not a notice (contract 0.3, issue #163): crm.contact.deleted, with
-// the payload { contactId, deletionId, dealIds }, means an Owner deleted the
-// contact on the person's request. A plugin that keeps anything about
-// contacts subscribes to it and deletes what it keeps for that contactId
-// (and those dealIds); returning without an error confirms the deletion.
+// Core events (source "core") are listed in scopes.json `coreEvents`.
+// - crm.contact.deleted, with the payload { contactId, deletionId }, is a
+//   duty, not a notice: an Owner deleted the contact on the person's
+//   request. A plugin that keeps anything about contacts subscribes to it and
+//   deletes what it keeps for that contactId; returning without an error
+//   confirms the deletion.
+// - form.sent, with the payload { contactId, path, answers }, reaches only
+//   the plugin that published the page the form is on. `answers` is what
+//   the visitor typed, by field name.
 export interface PluginEvent {
   readonly eventId: string;
   readonly type: string;
@@ -358,35 +271,94 @@ export interface ApprovalsRequest {
 }
 
 // ---------------------------------------------------------------------------
-// core.notify
+// core.gate: what leaves the system. Every method that sends or publishes
+// returns a ticket; the kernel freezes the exact request, shows it to an
+// Owner or a Marketer, and does it only after a yes.
 // ---------------------------------------------------------------------------
 
-export interface TeamMessage {
+// "marketing": the kernel sends only to contacts who agreed to marketing
+// email and did not ask to stop, and adds the unsubscribe footer.
+// "transactional": a message the person needs (a receipt, a booking): no
+// consent is needed, and the footer names the business without the link.
+// Either way an address on the suppression list (a bounce, a complaint) is
+// never sent to.
+export type MessagePurpose = "marketing" | "transactional";
+
+export interface EmailContent {
+  readonly subject: string;
+  // The whole HTML of the email, styles, images and fonts included. The
+  // kernel adds its footer after it.
+  readonly html: string;
+  // The plain-text version, for mail apps that show no HTML.
+  readonly text: string;
+  readonly purpose: MessagePurpose;
+}
+
+export interface SendRequest extends EmailContent {
+  // Contact ids, 1 to the workspace's recipient limit (2,000 unless an
+  // Owner changed it). The list is frozen when asked.
+  readonly to: readonly string[];
+}
+
+export interface SendStatus {
+  readonly approvalId: string;
+  readonly state: "pending" | "sending" | "done" | "stopped" | "rejected" | "expired" | "withdrawn" | "failed";
+  readonly recipients: number;
+  readonly sent: number;
+  readonly skipped: number;
+  readonly failed: number;
+}
+
+// A standing rule: when the event `on` names a contact (its payload has a
+// contactId), the kernel sends this exact email to that contact, with no
+// further approval and through the same per-recipient checks. `on` is an
+// event this plugin may receive: one it emits, or a core event it holds the
+// read scope for (form.sent for pages it published). Asking again for the
+// same `on` replaces the rule once approved.
+export interface RuleRequest {
+  readonly on: string;
+  readonly send: EmailContent;
+}
+export interface RuleStatus {
+  readonly approvalId: string;
+  readonly on: string;
+  readonly state: "pending" | "active" | "replaced" | "rejected" | "expired" | "withdrawn";
+  readonly sent: number;
+}
+
+export interface GateSend {
+  send(request: SendRequest): Promise<ApprovalTicket>;
+  sendStatus(approvalId: string): Promise<SendStatus | null>;
+  rule(request: RuleRequest): Promise<ApprovalTicket>;
+  ruleStatus(approvalId: string): Promise<RuleStatus | null>;
+}
+
+// A public page: served exactly as approved at `path` on the business's
+// site, scripts included. `css` goes in a <style> element in the head.
+// A form on the page posts to /_os/f with the page's path; see docs/public.md.
+export interface PublishRequest {
+  readonly path: string;
   readonly title: string;
-  readonly body: string;
-  // Omitted: everyone with the Owner role.
-  readonly roles?: Array<"owner" | "marketer" | "staff">;
+  // The body's HTML, or a whole document starting with <!doctype html>.
+  readonly html: string;
+  readonly css?: string;
+  // What a form on this page records. Omitted: a post records the contact and
+  // no consent.
+  readonly form?: {
+    // The consent statement next to the checkbox named "consent", as shown.
+    // A post with the box ticked records marketing consent for email.
+    readonly consentText?: string;
+    // Tags added to the contact.
+    readonly tags?: readonly string[];
+    // Where the visitor goes after sending: a path on the site. Omitted:
+    // a short thank-you page.
+    readonly thanksPath?: string;
+  };
 }
-
-export interface ContactMessage {
-  readonly contactId: string;
-  readonly channel: "email" | "sms";
-  readonly subject?: string;
-  readonly body: string;
-  // Contract 0.3 (issue #161): the name of one of the manifest's
-  // transactionalMessages, which the Owner approved at install. Omitted: the
-  // message is marketing, and the kernel refuses it unless the contact has
-  // consent for its channel, when it is queued and again when it is sent.
-  // A name the installed manifest does not declare is refused.
-  readonly messageClass?: string;
-}
-
-export interface NotifyTeam {
-  team(message: TeamMessage): Promise<void>;
-}
-export interface NotifyContact {
-  // Gated: queued for approval, sent by the kernel after sign-off.
-  contact(message: ContactMessage): Promise<ApprovalTicket>;
+export interface GatePublish {
+  publish(request: PublishRequest): Promise<ApprovalTicket>;
+  // Takes down a page this plugin published, at once. False if none.
+  unpublish(path: string): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------
@@ -427,10 +399,8 @@ export interface HttpWrite {
   send(request: HttpSendRequest): Promise<ApprovalTicket>;
 }
 
-// Contract 0.5: the store (docs/store.md). A thing of any kind: the built-in
-// ones (template, segment, campaign, form, page, automation) and those
-// plugins declare under manifest store.kinds ("<plugin>.<name>"). `data`
-// holds the kind's fields; a field a plugin adds is "<plugin>.<name>".
+// The store (docs/store.md). A thing of a kind a plugin declares under
+// manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.
 export interface StoredThing {
   readonly id: string;
   readonly kind: string;
@@ -447,8 +417,8 @@ export interface StoreRead {
   get(kind: string, id: string): Promise<StoredThing | null>;
 }
 export interface StoreWrite {
-  // Makes a thing (no id) or changes one. On a thing another owner made,
-  // only this plugin's own fields may change. A key set to null is cleared.
+  // Makes a thing (no id) or changes one, of this plugin's own kinds. A key
+  // set to null is cleared.
   // `revision` refuses the change if the thing changed since.
   save(kind: string, input: { id?: string; name?: string; data?: JsonObject; revision?: number }): Promise<StoredThing>;
   // Only a thing this plugin made.
@@ -464,21 +434,17 @@ export interface ScopeBindings {
   "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };
   "crm.timeline.read": { CRM: CrmTimelineRead };
   "crm.timeline.write": { CRM: CrmTimelineWrite };
-  "crm.consent.write": { CRM: CrmConsentWrite };
   "crm.fields.write": { CRM: CrmFieldsWrite };
-  "crm.segments.read": { CRM: CrmSegmentsRead };
-  "crm.deals.read": { CRM: CrmDealsRead };
-  "crm.deals.write": { CRM: CrmDealsRead & CrmDealsWrite };
   "events.emit": { EVENTS: EventsEmit };
   "events.subscribe": {};
   "workflows.run": { WORKFLOWS: WorkflowsRun };
   "approvals.request": { APPROVALS: ApprovalsRequest };
-  "notify.team": { NOTIFY: NotifyTeam };
-  "notify.contact": { NOTIFY: NotifyContact };
   "http.read": { HTTP: HttpRead };
   "http.write": { HTTP: HttpWrite };
   "store.read": { STORE: StoreRead };
   "store.write": { STORE: StoreRead & StoreWrite };
+  "gate.send": { GATE: GateSend };
+  "gate.publish": { GATE: GatePublish };
 }
 
 export type ScopeName = keyof ScopeBindings;
@@ -486,8 +452,9 @@ export type ScopeName = keyof ScopeBindings;
 type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
 
 // The env for a plugin holding scopes S. For example
-// PluginEnv<"crm.contacts.write" | "notify.team"> has CRM with getContact,
-// findContacts and upsertContact, and NOTIFY with team. Nothing else.
+// PluginEnv<"crm.contacts.write" | "gate.send"> has CRM with getContact,
+// findContacts, searchContacts and upsertContact, and GATE with send,
+// sendStatus, rule and ruleStatus. Nothing else.
 export type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;
 
 // ---------------------------------------------------------------------------

@@ -17,23 +17,9 @@ import uiSchema from "./ui.schema.json" with { type: "json" };
 import scopeList from "./scopes.json" with { type: "json" };
 import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
 
-// Contract versions this validator (and the kernel that embeds it) accepts.
-// Minor versions up to 0.5 only added things; 0.6 removed some (REMOVED
-// below). 0.6 accepts every 0.M, M <= 6, that uses none of them.
+// The one contract version this validator (and the kernel that embeds it)
+// accepts. Nothing has shipped, so there is no older version to carry.
 export const CONTRACT_VERSION = "0.6";
-
-// What contract 0.6 removed (docs/contract.md, "What 0.6 removed"): a bundle
-// that uses one is refused, whatever contractVersion it says.
-export const REMOVED_SCOPES: Record<string, string> = {
-  "pages.manage": "a page is a page thing in the store (store.write); a person publishes it by id",
-  "pages.publish": "a page is a page thing in the store (store.write); a person publishes it by id",
-  "forms.collect": "a form is a form thing in the store (store.write); its posts go to /_os/f/<formId>",
-  "crm.segments.write": "a segment is a segment thing in the store (store.write)",
-};
-export const REMOVED_FIELDS: Record<string, string> = {
-  public: "public.forms: a form is a form thing in the store (store.write)",
-  automations: "automations: an automation is an automation thing in the store",
-};
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 
@@ -69,11 +55,11 @@ export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
 
 // Minimal manifest shape for the cross-field rules; the JSON Schema is the
 // full definition.
-// Contract 0.3: the roles whose people may run an action (issue #22).
+// The roles whose people may run an action.
 export type ActionRole = "owner" | "marketer" | "staff";
 type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown>; roles?: ActionRole[] };
-// Contract 0.3: `header` and `scheme` say how the gateway sends the secret
-// (issue #14). Both omitted: `Authorization: Bearer <secret>`, as in 0.1 and 0.2.
+// `header` and `scheme` say how the gateway sends the secret. Both omitted:
+// `Authorization: Bearer <secret>`.
 type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
 
 // How the gateway sends a credential: the header (lower-cased) and the
@@ -125,95 +111,19 @@ export type Manifest = {
   crons?: { name: string; schedule: string }[];
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
-  // Contract 0.3 (issue #161): message classes the Owner approves at install
-  // as transactional; any other contact message is marketing.
-  transactionalMessages?: MessageClass[];
-  // Contract 0.4 (issue #168): details the plugin keeps on contacts.
+  // Details the plugin keeps on contacts.
   contactFields?: ContactFieldDecl[];
-  // Contract 0.4 (issue #155): a message provider the kernel carries out.
-  provider?: ProviderDecl;
-  // Contract 0.5: kinds the plugin adds to the store, and fields it adds to
-  // built-in kinds (docs/store.md section 5).
+  // Its own kinds of thing in the store (docs/store.md).
   store?: StoreDecl;
 };
 
-// Contract 0.5 (docs/store.md section 5).
-export type StoreFieldType = "text" | "longtext" | "number" | "boolean" | "choice" | "date" | "link";
+// The kinds a plugin declares (docs/store.md).
+export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; fields: StoreFieldDecl[] };
-export type StoreDecl = { kinds?: StoreKindDecl[]; fields?: (StoreFieldDecl & { kind: string })[] };
-export const STORE_BUILT_IN_KINDS: readonly string[] = ["template", "segment", "campaign", "form", "page", "automation"];
+export type StoreDecl = { kinds: StoreKindDecl[] };
 
-// Contract 0.4 (issue #155): a provider plugin is a description, never code
-// (owner 2026-12-11, design review Q2). The kernel builds one HTTPS request
-// per message from it (worker/kernel/providers.ts), through the gateway.
-export type ProviderSource = "to" | "text" | "subject" | "from" | "fromName" | "replyTo" | "unsubscribeUrl";
-export type ProviderField = { name: string; from?: ProviderSource; value?: string };
-export type ProviderReason = "invalid_recipient" | "rejected" | "auth" | "rate_limited" | "account" | "unavailable";
-export type ProviderEventKind = "hard_bounce" | "complaint" | "stop";
-// Contract 0.4 (issue #200): where an email provider takes the one-click
-// unsubscribe pair. The plugin names the two targets (HTTP request headers or
-// body fields, as the provider documents them); the kernel fills the values
-// (List-Unsubscribe: <https link>, List-Unsubscribe-Post: List-Unsubscribe=One-Click),
-// for marketing email with an https link only.
-export type ProviderUnsubscribe = { in: "headers" | "fields"; listUnsubscribe: string; listUnsubscribePost: string };
-export type ProviderDecl = {
-  channel: "email" | "sms";
-  request: { url: string; method: "POST" | "PUT"; credential?: string; format: "json" | "form"; fields: ProviderField[]; unsubscribe?: ProviderUnsubscribe };
-  response: { messageId: string };
-  errors?: { status: number; reason: ProviderReason }[];
-  dailyLimit?: number;
-  events?: {
-    signature: { header: string; prefix?: string; encoding: "hex" | "base64"; timestampHeader?: string };
-    list?: string;
-    type: string;
-    address: string;
-    types: { value: string; event: ProviderEventKind }[];
-  };
-};
-// The kernel's own provider events path (issue #162); no provider plugin may
-// take it.
-export const KERNEL_PROVIDER_NAMES: readonly string[] = ["generic"];
-// Field name parts a body may not use: in a JSON object they would reach the
-// object's prototype (PR #198 review).
-export const PROVIDER_FORBIDDEN_SEGMENTS: readonly string[] = ["constructor", "prototype", "__proto__"];
-// Which kernel fields a channel has: an SMS has no subject, sender name,
-// reply-to or unsubscribe link field.
-export const PROVIDER_SOURCES: Record<"email" | "sms", readonly ProviderSource[]> = {
-  email: ["to", "text", "subject", "from", "fromName", "replyTo", "unsubscribeUrl"],
-  sms: ["to", "text", "from"],
-};
-// complaint is an email spam report, stop an SMS STOP reply (issue #162).
-export const PROVIDER_EVENT_CHANNELS: Record<ProviderEventKind, readonly ("email" | "sms")[]> = { hard_bounce: ["email", "sms"], complaint: ["email"], stop: ["sms"] };
-
-// Request headers a provider description never names: the refused-header list
-// of credentials (#14/#174) plus the ones the gateway drops from a plugin's
-// request anyway.
-const PROVIDER_HEADERS_DROPPED: readonly string[] = ["authorization", "proxy-authorization", "cookie", "host"];
-export const providerHeaderRefused = (name: string): boolean => PROVIDER_HEADERS_DROPPED.includes(name.toLowerCase()) || credentialHeaderForbidden(name);
-
-// The endpoint's problem, or null. The gateway checks it again when sending.
-export function providerEndpointProblem(m: Pick<Manifest, "http" | "provider">): string | null {
-  const p = m.provider;
-  if (!p) return null;
-  let url: URL;
-  try {
-    url = new URL(p.request.url);
-  } catch {
-    return "request.url is not a URL";
-  }
-  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "" || url.hash !== "") return "request.url must be https on the default port, with no user info and no #fragment";
-  const host = url.hostname.toLowerCase();
-  if (!m.http || !m.http.allowedHosts.some((a) => hostCovers(a, host))) return `the endpoint host ${host} is not in http.allowedHosts`;
-  if (p.request.credential !== undefined) {
-    const cred = (m.http.credentials ?? []).find((c) => c.name === p.request.credential);
-    if (!cred) return `credential ${p.request.credential} is not declared in http.credentials`;
-    if (!cred.hosts.some((a) => hostCovers(a, host))) return `credential ${p.request.credential} may not be sent to ${host}`;
-  }
-  return null;
-}
-
-// Contract 0.4 (issue #168): a contact field a plugin declares. The kernel
+//: a contact field a plugin declares. The kernel
 // stores its values under "<plugin>.<name>".
 export type ContactFieldType = "text" | "number" | "boolean" | "date" | "choice";
 export type ContactFieldDecl = { name: string; title: string; description?: string; type: ContactFieldType; options?: string[] };
@@ -246,49 +156,12 @@ export function contactFieldProblem(field: ContactFieldDecl, value: unknown): st
   }
 }
 
-export type MessageClass = { name: string; title: string; description: string };
-
-// A form thing in the store as the kernel renders it on published pages
-// (docs/public.md sections 7 and 9): its fields as the form kind keeps them
-// (worker/kernel/kinds.ts), with `id` the thing's formId.
-export type PublicFormField = {
-  name: string;
-  type: "text" | "email" | "tel" | "textarea" | "select" | "checkbox";
-  label: string;
-  required?: boolean;
-  maxLength?: number;
-  contactField?: "name" | "email" | "phone";
-  options?: string[];
-};
-export type PublicForm = {
-  id: string;
-  title: string;
-  submitLabel: string;
-  fields: PublicFormField[];
-  tags?: string[];
-  consent?: { purpose: "marketing"; text: string; doubleOptIn?: boolean; confirmText?: string };
-  thanksPath?: string;
-};
-
-// Contract 0.3: the opening line of the double opt-in confirmation email
-// when a form declares no consent.confirmText (issue #157). Shown on the
-// install consent screen with the form.
-export const DEFAULT_CONFIRM_TEXT = "Please confirm that you want to get marketing email from us.";
-
-// A field without maxLength accepts this many characters.
-export const FORM_FIELD_DEFAULT_MAX_LENGTH = 200;
-// The sum of a form's maxLength values, so the timeline entry of one
-// submission fits in its 16 KiB data limit (docs/public.md section 7).
-export const FORM_MAX_TOTAL_LENGTH = 6000;
-// Field names the kernel uses in its own form markup.
-const RESERVED_FIELD_PREFIXES = ["_os_", "utm_"];
-
 type Ui = {
   contractVersion: string;
-  pages: { id: string; group?: string; components: Record<string, unknown>[] }[];
+  pages: { id: string; components: Record<string, unknown>[] }[];
 };
 
-// Contract 0.4 (issue #154): the most Home cards one plugin may declare.
+// The most Home cards one plugin may declare.
 export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 
 export type BundleReport = { ok: boolean; errors: BundleError[]; manifest?: Manifest };
@@ -359,11 +232,9 @@ export function validateBundle(files: Bundle): BundleReport {
   const manifest = parseJson(files["manifest.json"], "manifest.json", errors);
   let manifestOk = false;
   if (manifest !== undefined) {
-    const removed = removedProblems(manifest);
-    for (const r of removed) add("manifest.removed", "manifest.json", r.path, `${r.why}. Contract 0.6 removed it.`);
-    const schemaErrors = removed.length ? [] : validateSchema(manifestSchema as JsonSchema, manifest);
+    const schemaErrors = validateSchema(manifestSchema as JsonSchema, manifest);
     for (const e of schemaErrors) add(`schema.${e.keyword}`, "manifest.json", e.path, e.message);
-    manifestOk = removed.length === 0 && schemaErrors.length === 0;
+    manifestOk = schemaErrors.length === 0;
     if (manifestOk) checkManifest(manifest as Manifest, add);
   }
 
@@ -379,18 +250,6 @@ export function validateBundle(files: Bundle): BundleReport {
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
   return { ok: errors.length === 0, errors, manifest: manifestOk ? (manifest as Manifest) : undefined };
-}
-
-// The 0.6 removals a manifest still uses, with where.
-export function removedProblems(m: unknown): { path: string; why: string }[] {
-  if (typeof m !== "object" || m === null || Array.isArray(m)) return [];
-  const o = m as Record<string, unknown>;
-  const out: { path: string; why: string }[] = [];
-  for (const [k, why] of Object.entries(REMOVED_FIELDS)) if (k in o) out.push({ path: `/${k}`, why });
-  if (Array.isArray(o.scopes)) o.scopes.forEach((s, i) => {
-    if (typeof s === "string" && REMOVED_SCOPES[s]) out.push({ path: `/scopes/${i}`, why: `the scope ${s}: ${REMOVED_SCOPES[s]}` });
-  });
-  return out;
 }
 
 function parseJson(text: string | undefined, file: string, errors: BundleError[]): unknown {
@@ -422,16 +281,14 @@ function checkManifest(m: Manifest, add: Add): void {
   // HTTP: the allowlist and the scope come together.
   const holdsHttp = scopes.has("http.read") || scopes.has("http.write");
   if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read and http.write need http.allowedHosts");
-  // Contract 0.4 (issue #155): a provider declares its endpoint's host
-  // without an http scope; the kernel, not the plugin, sends to it.
-  if (!holdsHttp && m.http && !m.provider) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds neither http.read nor http.write");
+  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds neither http.read nor http.write");
   for (const [i, cred] of (m.http?.credentials ?? []).entries()) {
     for (const [j, host] of cred.hosts.entries()) {
       if (!m.http!.allowedHosts.some((allowed) => hostCovers(allowed, host))) {
         add("manifest.credential-host", F, `/http/credentials/${i}/hosts/${j}`, `credential host ${host} is not in http.allowedHosts`);
       }
     }
-    // Contract 0.3 (issue #14): the schema checks that `header` is an HTTP
+    // The schema checks that `header` is an HTTP
     // token; headers that frame, route or log the request are refused here.
     if (cred.header !== undefined && credentialHeaderForbidden(cred.header)) {
       add("manifest.credential-header", F, `/http/credentials/${i}/header`, `a credential cannot be sent in the ${cred.header} header`);
@@ -491,13 +348,7 @@ function checkManifest(m: Manifest, add: Add): void {
   );
 
 
-  // Contract 0.3: transactional message classes go with notify.contact.
-  if (m.transactionalMessages) {
-    needScope("notify.contact", "/transactionalMessages", "transactionalMessages");
-    unique(m.transactionalMessages, "/transactionalMessages", "name");
-  }
-
-  // Contract 0.4 (issue #168): contact fields and their scope come together.
+  // Contact fields and their scope come together.
   if (m.contactFields) {
     needScope("crm.fields.write", "/contactFields", "contactFields");
     unique(m.contactFields, "/contactFields", "name");
@@ -509,170 +360,47 @@ function checkManifest(m: Manifest, add: Add): void {
     add("manifest.contact-field", F, "/scopes", "crm.fields.write is declared but the manifest lists no contactFields");
   }
 
-  if (minorOf(m.contractVersion) < 3) {
-    (m.http?.credentials ?? []).forEach((cred, i) => {
-      for (const field of ["header", "scheme"] as const) {
-        if (cred[field] !== undefined) add("manifest.contract-feature", F, `/http/credentials/${i}/${field}`, `${field} is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json`);
-      }
-    });
-  }
-
-  // Contract 0.3: per-action roles (issue #22). An Owner can always run every
+  // Per-action roles. An Owner can always run every
   // action, so a list that leaves the Owner out is refused rather than
   // silently widened.
   m.actions.forEach((a, i) => {
     if (a.roles === undefined) return;
-    if (minorOf(m.contractVersion) < 3) add("manifest.contract-feature", F, `/actions/${i}/roles`, 'roles is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
     if (!a.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i}/roles`, 'roles must include "owner": an Owner may run every action');
   });
 
-  // The same for 0.3 (issues #157, #161).
-  if (minorOf(m.contractVersion) < 3) {
-    const why = (what: string) => `${what} is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json`;
-    if (m.transactionalMessages) add("manifest.contract-feature", F, "/transactionalMessages", why("transactionalMessages"));
-    m.scopes.forEach((s, i) => {
-      if (SCOPES_SINCE_0_3.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
-    });
-    // Issue #163: the core event of a contact deleted on request.
-    (m.events?.subscribes ?? []).forEach((t, i) => {
-      if (EVENTS_SINCE_0_3.includes(t)) add("manifest.contract-feature", F, `/events/subscribes/${i}`, why(`the core event ${t}`));
-    });
-  }
-  // Contract 0.3: the read scopes an emitted event's payload needs (issue #12).
-  (m.events?.emits ?? []).forEach((e, i) => {
-    if (e.readScopes !== undefined && minorOf(m.contractVersion) < 3)
-      add("manifest.contract-feature", F, `/events/emits/${i}/readScopes`, 'readScopes is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
-  });
-
-  // The same for 0.4 (the marketing suite).
-  if (minorOf(m.contractVersion) < 4) {
-    const why = (what: string) => `${what} is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json`;
-    if (m.contactFields) add("manifest.contract-feature", F, "/contactFields", why("contactFields"));
-    m.scopes.forEach((s, i) => {
-      if (SCOPES_SINCE_0_4.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
-    });
-  }
-  // Contract 0.5: the store (docs/store.md section 5).
-  if (minorOf(m.contractVersion) < 5) {
-    const why = (what: string) => `${what} is new in contract 0.5; set "contractVersion": "0.5" in manifest.json and ui.json`;
-    if (m.store) add("manifest.contract-feature", F, "/store", why("store"));
-    m.scopes.forEach((s, i) => {
-      if (SCOPES_SINCE_0_5.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
-    });
-  }
   if (m.store) {
     needScope("store.write", "/store", "store");
     checkStore(m, add);
   }
-  // Contract 0.4: a provider description (issue #155).
-  if (m.provider) {
-    if (minorOf(m.contractVersion) < 4) add("manifest.contract-feature", F, "/provider", 'provider is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json');
-    checkProvider(m, add);
-  }
+
 }
 
-// A plugin's kinds are "<plugin>.<name>" in the store; a field it adds to a
-// built-in kind is "<plugin>.<name>" on that thing. A link field points at a
-// built-in kind or one of the plugin's own.
+// A plugin's kinds are "<plugin>.<name>" in the store. A link field points at
+// one of the plugin's own kinds (by its short name) or at any kind by its full
+// name "<plugin>.<name>".
 function checkStore(m: Manifest, add: Add): void {
   const s = m.store!;
   const bad = (path: string, message: string) => add("manifest.store", "manifest.json", `/store${path}`, message);
-  const own = new Set((s.kinds ?? []).map((k) => k.name));
-  const fieldChecks = (fields: StoreFieldDecl[], at: string) => {
-    const names = new Set<string>();
-    fields.forEach((f, i) => {
-      if (names.has(f.name)) bad(`${at}/${i}/name`, `field ${f.name} is declared twice`);
-      names.add(f.name);
-      if ((f.type === "choice") !== (f.options !== undefined)) bad(`${at}/${i}`, "options belong to a choice field, and a choice field needs them");
-      if ((f.type === "link") !== (f.to !== undefined)) bad(`${at}/${i}`, "to belongs to a link field, and a link field needs it");
-      if (f.to !== undefined && !STORE_BUILT_IN_KINDS.includes(f.to) && !own.has(f.to)) bad(`${at}/${i}/to`, `${f.to} is not a built-in kind or one of this plugin's kinds`);
-    });
-  };
+  const own = new Set(s.kinds.map((k) => k.name));
   const kindNames = new Set<string>();
-  (s.kinds ?? []).forEach((k, i) => {
+  s.kinds.forEach((k, i) => {
     if (kindNames.has(k.name)) bad(`/kinds/${i}/name`, `kind ${k.name} is declared twice`);
     kindNames.add(k.name);
-    fieldChecks(k.fields, `/kinds/${i}/fields`);
-  });
-  const added = new Set<string>();
-  (s.fields ?? []).forEach((f, i) => {
-    if (!STORE_BUILT_IN_KINDS.includes(f.kind)) bad(`/fields/${i}/kind`, `${f.kind} is not a built-in kind; a plugin adds fields to ${STORE_BUILT_IN_KINDS.join(", ")}`);
-    if (f.required) bad(`/fields/${i}/required`, "a field a plugin adds to a built-in kind cannot be required");
-    if (added.has(`${f.kind}.${f.name}`)) bad(`/fields/${i}/name`, `field ${f.name} is added to ${f.kind} twice`);
-    added.add(`${f.kind}.${f.name}`);
-  });
-  fieldChecks(s.fields ?? [], "/fields");
-}
-
-function checkProvider(m: Manifest, add: Add): void {
-  const p = m.provider!;
-  const bad = (path: string, message: string) => add("manifest.provider", "manifest.json", `/provider${path}`, message);
-  if (KERNEL_PROVIDER_NAMES.includes(m.name)) bad("", `"${m.name}" is the kernel's own provider events path; a provider plugin needs another name`);
-  const problem = providerEndpointProblem(m);
-  if (problem) bad(problem.startsWith("credential") ? "/request/credential" : "/request/url", problem);
-  const allowed = PROVIDER_SOURCES[p.channel];
-  const names = new Set<string>();
-  const sources = new Set<string>();
-  p.request.fields.forEach((f, i) => {
-    if ((f.from === undefined) === (f.value === undefined)) bad(`/request/fields/${i}`, `field ${f.name} needs exactly one of from (a kernel field) or value (a fixed text)`);
-    if (f.from !== undefined && !allowed.includes(f.from)) bad(`/request/fields/${i}/from`, `${f.from} is not a field of the ${p.channel} channel; it has ${allowed.join(", ")}`);
-    if (f.value !== undefined && /[\u0000-\u001f\u007f]/.test(f.value)) bad(`/request/fields/${i}/value`, "a fixed value has no control characters");
-    if (f.name.split(".").some((part) => PROVIDER_FORBIDDEN_SEGMENTS.includes(part))) bad(`/request/fields/${i}/name`, `field ${f.name} uses a name part (${PROVIDER_FORBIDDEN_SEGMENTS.join(", ")}) that a JSON body cannot hold safely`);
-    if (names.has(f.name)) bad(`/request/fields/${i}/name`, `field ${f.name} is declared twice`);
-    names.add(f.name);
-    if (f.from !== undefined) {
-      if (sources.has(f.from)) bad(`/request/fields/${i}/from`, `the kernel field ${f.from} is sent twice`);
-      sources.add(f.from);
-    }
-  });
-  // A JSON body nests on dots, so "a" and "a.b" cannot both be set.
-  if (p.request.format === "json") {
-    p.request.fields.forEach((f, i) => {
-      for (const other of names) if (other.startsWith(`${f.name}.`)) bad(`/request/fields/${i}/name`, `field ${f.name} is also the parent of ${other}`);
+    const names = new Set<string>();
+    k.fields.forEach((f, j) => {
+      const at = `/kinds/${i}/fields/${j}`;
+      if (names.has(f.name)) bad(`${at}/name`, `field ${f.name} is declared twice`);
+      names.add(f.name);
+      if ((f.type === "choice") !== (f.options !== undefined)) bad(at, "options belong to a choice field, and a choice field needs them");
+      if ((f.type === "link") !== (f.to !== undefined)) bad(at, "to belongs to a link field, and a link field needs it");
+      if (f.to !== undefined && !own.has(f.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f.to)) bad(`${at}/to`, `${f.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     });
-  }
-  const u = p.request.unsubscribe;
-  if (u) {
-    const ub = (path: string, message: string) => bad(`/request/unsubscribe${path}`, message);
-    if (p.channel !== "email") ub("", "the one-click unsubscribe pair is for email providers only");
-    if (u.listUnsubscribe.toLowerCase() === u.listUnsubscribePost.toLowerCase()) ub("/listUnsubscribePost", "the two unsubscribe targets need different names");
-    const cred = p.request.credential !== undefined ? (m.http?.credentials ?? []).find((c) => c.name === p.request.credential) : undefined;
-    const credHeader = cred ? credentialWire(cred).header : null;
-    const targets: [string, string][] = [["/listUnsubscribe", u.listUnsubscribe], ["/listUnsubscribePost", u.listUnsubscribePost]];
-    for (const [at, name] of targets) {
-      if (u.in === "headers") {
-        if (providerHeaderRefused(name)) ub(at, `${name} is a header a provider description may not set (it could carry a key or change how the request is sent)`);
-        else if (credHeader !== null && name.toLowerCase() === credHeader) ub(at, `${name} is the header that carries the key; the unsubscribe pair may not use it`);
-      } else {
-        if (name.split(".").some((part) => PROVIDER_FORBIDDEN_SEGMENTS.includes(part))) ub(at, `${name} uses a name part (${PROVIDER_FORBIDDEN_SEGMENTS.join(", ")}) that a JSON body cannot hold safely`);
-        if (names.has(name)) ub(at, `${name} is already a body field`);
-        else if (p.request.format === "json") {
-          for (const other of names) if (other.startsWith(`${name}.`) || name.startsWith(`${other}.`)) ub(at, `${name} and the body field ${other} would nest in each other`);
-        }
-        names.add(name);
-      }
-    }
-  }
-  for (const need of p.channel === "email" ? ["to", "text", "subject", "from"] : ["to", "text"]) {
-    if (!sources.has(need)) bad("/request/fields", `a ${p.channel} provider must send the kernel field ${need}`);
-  }
-  const statuses = new Set<number>();
-  (p.errors ?? []).forEach((e, i) => {
-    if (statuses.has(e.status)) bad(`/errors/${i}/status`, `status ${e.status} is listed twice`);
-    statuses.add(e.status);
-  });
-  const values = new Set<string>();
-  (p.events?.types ?? []).forEach((t, i) => {
-    if (!PROVIDER_EVENT_CHANNELS[t.event].includes(p.channel)) bad(`/events/types/${i}/event`, `${t.event} is not an event of the ${p.channel} channel`);
-    if (values.has(t.value)) bad(`/events/types/${i}/value`, `type ${t.value} is listed twice`);
-    values.add(t.value);
   });
 }
 
 // The read scopes a subscriber needs to receive `type` (issue #12): a core
 // event's read scope, or what the emitting plugin declares in readScopes. An
-// event whose emitter declares nothing needs none; that is every event of a
-// 0.1 or 0.2 emitter. `emitters` are the installed manifests, plus the one
+// event whose emitter declares nothing needs none. `emitters` are the installed manifests, plus the one
 // being installed when it subscribes to its own events.
 export function eventReadScopes(type: string, emitters: readonly Manifest[]): string[] {
   const core = CORE_EVENTS.find((e) => e.type === type);
@@ -691,86 +419,11 @@ export function missingEventScopes(subscriber: Manifest, emitters: readonly Mani
     .filter((x) => x.missing.length > 0);
 }
 
-// Whether a person with this role may run this action (issue #22). Absent
-// roles: everyone, as in contract 0.1 and 0.2.
+// Whether a person with this role may run this action. Absent roles: everyone.
 export const roleMayRun = (action: { roles?: readonly string[] }, role: string): boolean => action.roles === undefined || action.roles.includes(role);
 
-const SCOPES_SINCE_0_3 = ["crm.consent.write"];
-const EVENTS_SINCE_0_3 = ["crm.contact.deleted"];
-const SCOPES_SINCE_0_4: string[] = ["crm.fields.write", "crm.segments.read"];
-const SCOPES_SINCE_0_5: string[] = ["store.read", "store.write"];
-const minorOf = (v: string) => Number(v.split(".")[1]);
-// The field type each contact field must use (manager decision on PR #88).
-const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };
-// The longest value a field that fills a contact field may accept, from the
-// CRM's own limits (worker/kernel/crm.ts LIMITS.name, identity.ts
-// normalizeEmail). A phone is stored as at most 15 digits; 40 leaves room for
-// spaces, brackets and dashes as people type them. Such a field without
-// maxLength gets the smaller of this and the general default.
-export const CONTACT_FIELD_MAX_LENGTH: Record<string, number> = { name: 200, email: 254, phone: 40 };
-export function formFieldMaxLength(field: { maxLength?: number; contactField?: string }): number {
-  if (field.maxLength !== undefined) return field.maxLength;
-  const cap = field.contactField ? CONTACT_FIELD_MAX_LENGTH[field.contactField] : undefined;
-  return cap === undefined ? FORM_FIELD_DEFAULT_MAX_LENGTH : Math.min(cap, FORM_FIELD_DEFAULT_MAX_LENGTH);
-}
-
-// The rules for one form thing's fields, consent and thank-you page beyond
-// its schema (docs/public.md section 9).
-function checkForm(form: PublicForm, add: Add): void {
-  const F = "form";
-  {
-    const at = "";
-
-    const names = new Set<string>();
-    const mapped = new Set<string>();
-    let total = 0;
-    form.fields.forEach((field, j) => {
-      const fat = `${at}/fields/${j}`;
-      if (names.has(field.name)) add("manifest.duplicate-name", F, `${fat}/name`, `field "${field.name}" is declared twice in form ${form.id}`);
-      names.add(field.name);
-      const prefix = RESERVED_FIELD_PREFIXES.find((p) => field.name.startsWith(p));
-      if (prefix) add("manifest.form-field-name", F, `${fat}/name`, `field names starting with ${prefix} are the kernel's own form fields`);
-      if (field.type === "select" && !field.options) add("manifest.form-options", F, fat, "a select field needs options");
-      if (field.type !== "select" && field.options) add("manifest.form-options", F, `${fat}/options`, "options are only for select fields");
-      if (field.contactField) {
-        if (field.type !== CONTACT_FIELD_TYPE[field.contactField]) {
-          add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" goes on a field of type "${CONTACT_FIELD_TYPE[field.contactField]}", not "${field.type}"`);
-        }
-        const cap = CONTACT_FIELD_MAX_LENGTH[field.contactField];
-        if (field.maxLength !== undefined && field.maxLength > cap) {
-          add("manifest.form-length", F, `${fat}/maxLength`, `a field that fills the contact's ${field.contactField} accepts at most ${cap} characters, the contact list's own limit`);
-        }
-        if (mapped.has(field.contactField)) add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" is used twice in form ${form.id}`);
-        mapped.add(field.contactField);
-      }
-      total += formFieldMaxLength(field);
-    });
-    if (!mapped.has("email") && !mapped.has("phone")) {
-      add("manifest.form-contact-field", F, `${at}/fields`, `form ${form.id} needs a field with contactField "email" or "phone", so every submission reaches one contact`);
-    }
-    if (total > FORM_MAX_TOTAL_LENGTH) {
-      add("manifest.form-length", F, `${at}/fields`, `the fields of form ${form.id} accept ${total} characters in all (maxLength, default ${FORM_FIELD_DEFAULT_MAX_LENGTH} each); the limit is ${FORM_MAX_TOTAL_LENGTH}`);
-    }
-    if (form.thanksPath !== undefined) {
-      const problem = pagePathProblem(form.thanksPath);
-      if (problem) add("manifest.form-path", F, `${at}/thanksPath`, problem);
-    }
-  }
-}
-
-// One form thing, checked against the form schema and checkForm (docs/store.md
-// section 1).
-export function publicFormProblems(form: unknown): string[] {
-  const schema = { ...(manifestSchema as Record<string, unknown>), ...((manifestSchema as { $defs: Record<string, object> }).$defs.form as object) } as JsonSchema;
-  const errors = validateSchema(schema, form).map((e) => `${e.path || "form"}: ${e.message}`);
-  if (errors.length) return errors;
-  const out: string[] = [];
-  checkForm(form as PublicForm, (_code, _file, _path, message) => out.push(message));
-  return out;
-}
-
 // The rules for a public page path (docs/public.md section 6). Shared with the
-// kernel's publish check, so a thanksPath is always a path a page can have.
+// kernel's publish check.
 export const MAX_PAGE_PATH = 100;
 export function pagePathProblem(path: string): string | null {
   if (!path.startsWith("/")) return "a page path starts with /";
@@ -793,9 +446,7 @@ function checkPluginSchema(schema: Record<string, unknown>, path: string, add: A
 }
 
 function versionSupported(v: string): boolean {
-  const [major, minor] = v.split(".").map(Number);
-  const [kMajor, kMinor] = CONTRACT_VERSION.split(".").map(Number);
-  return major === kMajor && minor <= kMinor;
+  return v === CONTRACT_VERSION;
 }
 
 function hostCovers(allowed: string, host: string): boolean {
@@ -853,19 +504,15 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
     return a;
   };
 
-  // Contract 0.4 (issue #154): sidebar groups and Home cards.
-  const since04 = minorOf(m.contractVersion) >= 4;
-  const why04 = (what: string) => `${what} is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json`;
+  // Home cards.
   let homeCards = 0;
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
-    if (page.group !== undefined && !since04) add("manifest.contract-feature", F, `/pages/${p}/group`, why04("group"));
     page.components.forEach((c, i) => {
       const at = `/pages/${p}/components/${i}`;
       claim(c.id as string, `${at}/id`);
       if (c.type === "StatCard" && c.home !== undefined) {
-        if (!since04) add("manifest.contract-feature", F, `${at}/home`, why04("home"));
-        else if (c.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
+        if (c.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
       }
       switch (c.type) {
         case "Form": {
@@ -882,7 +529,6 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
           if (c.move !== undefined) ref(c.move, "command", `${at}/move`);
           break;
         case "View":
-          if (minorOf(m.contractVersion) < 5) add("manifest.contract-feature", F, at, 'View is new in contract 0.5; set "contractVersion": "0.5" in manifest.json and ui.json');
           ref(c.source, "query", `${at}/source`);
           break;
         case "ApprovalCard":
@@ -1058,25 +704,22 @@ export type UpgradeReport = BundleReport & {
   // Credential names the owner has not connected yet.
   addedCredentials: string[];
   // Existing credentials that will now be sent to a host they were not
-  // sent to before, or in another header or with another scheme (0.3). The
+  // sent to before, or in another header or with another scheme. The
   // owner's stored key goes somewhere new.
   changedCredentials: string[];
   // Event types the plugin newly receives.
   addedSubscriptions: string[];
   addedMigrations: string[];
-  // Contract 0.3: names of transactional message classes that are new or
-  // whose title or description changed. Each needs consent again.
-  changedMessageClasses: string[];
-  // Contract 0.3: names of actions that more roles may run than before (a
+  // Names of actions that more roles may run than before (a
   // role added, or the roles list removed). A new action is listed only when
   // the update removes an action that had roles and the new one is open to a
   // role the removed one left out (a rename must not drop a limit unseen).
   widenedRoles: string[];
-  // Contract 0.3 (issue #177): event types this plugin emits whose read
+  // Event types this plugin emits whose read
   // scopes the update drops or loosens, so subscribers without them receive
   // the event again. Shown on the update card; the sign-off is the usual one.
   loosenedEvents: string[];
-  // Contract 0.4 (issue #168): names of contact fields that are new or whose
+  // Names of contact fields that are new or whose
   // declaration changed in any way (title, description, type, options). Each
   // needs consent again. Stored values that do not fit the new type or
   // options are kept but not read (a rollback brings them back).
@@ -1084,12 +727,7 @@ export type UpgradeReport = BundleReport & {
   // Names of installed contact fields the new version no longer declares.
   // Their values are kept but not read; no consent is needed.
   removedFields: string[];
-  // Contract 0.4 (issue #155): the provider description is new, changed in
-  // any way (endpoint, fields, errors, limit, callbacks) or removed. What
-  // leaves for the provider changes, so it needs consent again.
-  changedProvider: boolean;
-  // Contract 0.5: the store declaration (kinds, fields) is new, changed or
-  // removed.
+  // The store declaration (its kinds) is new, changed or removed.
   changedStore: boolean;
   needsConsent: boolean;
 };
@@ -1133,8 +771,6 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     .map((c) => c.name);
   const oldSubscriptions = new Set(before?.events?.subscribes ?? []);
   const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
-  const oldClasses = new Map((before?.transactionalMessages ?? []).map((c) => [c.name, canonicalJson(c)]));
-  const changedMessageClasses = (after?.transactionalMessages ?? []).filter((c) => oldClasses.get(c.name) !== canonicalJson(c)).map((c) => c.name);
   const ALL_ROLES: readonly ActionRole[] = ["owner", "marketer", "staff"];
   const oldRoles = new Map((before?.actions ?? []).map((a) => [a.name, new Set<string>(a.roles ?? ALL_ROLES)]));
   // An action the update removes that was limited to some roles: renaming it
@@ -1155,7 +791,6 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const removedFields = [...oldFields.keys()].filter((n) => !(after?.contactFields ?? []).some((f) => f.name === n));
   // A first install (no `before`) is not an upgrade: the install card shows
   // the whole description.
-  const changedProvider = !!before && canonicalJson(before.provider ?? null) !== canonicalJson(after?.provider ?? null);
   const changedStore = !!before && canonicalJson(before.store ?? null) !== canonicalJson(after?.store ?? null);
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
@@ -1169,14 +804,12 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     changedCredentials,
     addedSubscriptions,
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
-    changedMessageClasses,
     widenedRoles,
     loosenedEvents,
     changedFields,
     removedFields,
-    changedProvider,
     changedStore,
-    needsConsent: changedProvider || changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0,
+    needsConsent: changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length > 0,
   };
 }
 

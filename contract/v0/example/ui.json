@@ -3,18 +3,18 @@
   "contractVersion": "0.6",
   "pages": [
     {
-      "id": "interests",
-      "title": "Interests",
+      "id": "send",
+      "title": "Send a note",
       "components": [
         {
           "type": "Form",
-          "id": "set-interests",
-          "title": "Set a contact's interests",
-          "action": "setInterests",
-          "submitLabel": "Save",
+          "id": "send-note",
+          "title": "Email a note to a tag",
+          "action": "sendNote",
+          "submitLabel": "Ask to send",
           "fields": [
-            { "name": "contactId", "label": "Contact id", "input": "text", "required": true },
-            { "name": "interests", "label": "Interests", "input": "text", "required": true }
+            { "name": "noteId", "label": "Note id", "input": "text", "required": true },
+            { "name": "tag", "label": "Tag", "input": "text", "required": true }
           ]
         }
       ]
