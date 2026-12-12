@@ -2069,15 +2069,88 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       assert.equal(byId(view, "f-contact-edit-email").attrs.value, "alex@example.com");
       assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.email, "pat@example.com");
 
-      // A stop is kept with the contact: its address cannot be replaced.
-      kernel.consents.set("c-1:email", stoppedBy("unsubscribe link"));
-      await byId(view, "form-contact-edit").on.submit!({ name: "Pat Q. Example", email: "pat.new@example.com", phone: "+12025550143" });
-      view = await open();
-      assert.equal(alert(view), "Could not change the contact.This contact asked to stop getting marketing email, and that is kept with the contact. Their email address cannot be changed, because the stop would be left behind. Nothing was saved.");
-      assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.email, "pat@example.com");
       await byId(view, "contact-edit-cancel").on.click!();
       view = await open();
       assert.ok(!has(view, "form-contact-edit") && findAll(view, (e) => e.attrs.role === "alert").length === 0);
+    }
+  });
+
+  // Issue #218 (review): a stop is kept with the contact, and it does not
+  // freeze the address for an Owner.
+  test("the address of a contact who asked to stop: an Owner changes it and the stop stays; a Marketer and Staff are refused and told who can (issue #218)", async () => {
+    for (const role of ROLES) {
+      const { kernel, sent, page } = await as(role);
+      kernel.contacts.push(pat());
+      kernel.consents.set("c-1:email", stoppedBy("unsubscribe link"));
+      const open = () => page("#/contacts/c-1");
+      await byId(await open(), "contact-edit").on.click!();
+      let view = await open();
+      assert.match(textContent(byId(view, "form-contact-edit")), /What the person said about marketing stays with the contact, so put in a new address only when it is this person's\./);
+      await byId(view, "form-contact-edit").on.submit!({ name: "Pat Example", email: "pat.new@example.com", phone: "+12025550143" });
+      assert.deepEqual(sent, [`/api/contacts/c-1 {"email":"pat.new@example.com"}`], role);
+      view = await open();
+      if (role === "owner") {
+        assert.equal(textContent(byId(view, "contact-status")), "The contact was changed.");
+        assert.equal(byId(view, "contact-status").attrs.class, "notice ok");
+        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.email, "pat.new@example.com");
+        // The stop is the contact's: it holds for the new address.
+        assert.match(textContent(byId(view, "consent-email")), /^EmailAsked to stopNo marketing email goes to this person\.Addresspat\.new@example\.com/);
+        assert.equal(kernel.consents.get("c-1:email")!.consent.status, "withdrawn");
+      } else {
+        assert.equal(alert(view), "Could not change the contact.This contact asked to stop getting marketing email, and that is kept with the contact. Only an Owner can change their email address. Nothing was saved.", role);
+        assert.equal(byId(view, "f-contact-edit-email").attrs.value, "pat.new@example.com", "the form stays as typed");
+        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.email, "pat@example.com");
+      }
+    }
+  });
+
+  test("a number stored without a country code, for a contact who asked to stop text messages: written another way by a Marketer or Staff it stays as stored, and the page says who can change it (issue #218)", async () => {
+    for (const role of ROLES) {
+      const { kernel, sent, page } = await as(role);
+      kernel.contacts.push(person("c-1", "Pat Example", "pat@example.com", "2025550143"));
+      kernel.consents.set("c-1:sms", stoppedBy("STOP reply"));
+      const open = () => page("#/contacts/c-1");
+      let view = await open();
+      // Who can write the number in full is said beside it.
+      assert.equal(
+        textContent(byId(view, "consent-sms-number")),
+        role === "owner"
+          ? "This number is kept as it was typed, without a country code, so no text message can go to it. Write it with + and the country code under Details."
+          : "This number is kept as it was typed, without a country code, so no text message can go to it. This person asked to stop text messages, so only an Owner can write it with + and the country code under Details.",
+        role,
+      );
+      await byId(view, "contact-edit").on.click!();
+      // The same digits with "+" in front: the stored number written another way.
+      await byId(await open(), "form-contact-edit").on.submit!({ name: "Pat Q. Example", email: "pat@example.com", phone: "+2025550143" });
+      assert.deepEqual(sent, [`/api/contacts/c-1 {"name":"Pat Q. Example","phone":"+2025550143"}`], role);
+      view = await open();
+      assert.ok(!has(view, "form-contact-edit"), "the save went through, so the form is closed");
+      const status = byId(view, "contact-status");
+      if (role === "owner") {
+        assert.equal(textContent(status), "The contact was changed.");
+        assert.equal(status.attrs.class, "notice ok");
+        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.phone, "+2025550143");
+      } else {
+        assert.equal(textContent(status), "The contact was changed. The phone number stays as it is stored: this person asked to stop marketing text messages, and only an Owner can change their phone number.", role);
+        assert.equal(status.attrs.class, "notice", "said plainly, not as a success");
+        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.phone, "2025550143");
+        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.name!.text, "Pat Q. Example", "the rest was saved");
+
+        // The number alone: nothing is changed, and the page says why.
+        await byId(view, "contact-edit").on.click!();
+        await byId(await open(), "form-contact-edit").on.submit!({ name: "Pat Q. Example", email: "pat@example.com", phone: "002025550143" });
+        view = await open();
+        assert.equal(textContent(byId(view, "contact-status")), "Nothing was changed. The phone number stays as it is stored: this person asked to stop marketing text messages, and only an Owner can change their phone number.", role);
+        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.phone, "2025550143");
+
+        // Another number is refused.
+        await byId(view, "contact-edit").on.click!();
+        await byId(await open(), "form-contact-edit").on.submit!({ name: "Pat Q. Example", email: "pat@example.com", phone: "+12025550199" });
+        view = await open();
+        assert.equal(alert(view), "Could not change the contact.This contact asked to stop getting marketing text messages, and that is kept with the contact. Only an Owner can change their phone number. Nothing was saved.", role);
+        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.phone, "2025550143");
+      }
+      assert.equal(kernel.consents.get("c-1:sms")!.consent.status, "withdrawn", "the stop stays with the contact");
     }
   });
 

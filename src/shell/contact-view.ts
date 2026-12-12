@@ -4,11 +4,12 @@
 // messages, what a marketing message to this person would rely on: the
 // state, who recorded it, how and when, and whether the address is on the
 // suppression list and why. Any role corrects the name, email or phone and
-// records "They asked to stop". An Owner or a Marketer records "They
-// agreed"; after a stop only an Owner can. That is the one place where a
-// person lifts a stop, so a confirmation says what it means first. An Owner
-// also removes a suppression entry here, after a confirmation; that gives no
-// consent by itself.
+// records "They asked to stop"; the email or phone of a contact who asked to
+// stop on that channel is changed by an Owner only. An Owner or a Marketer
+// records "They agreed"; after a stop only an Owner can. That is the one
+// place where a person lifts a stop, so a confirmation says what it means
+// first. An Owner also removes a suppression entry here, after a
+// confirmation; that gives no consent by itself.
 //
 // An Owner deletes the contact here when the person asks for it (issues #163
 // and #221; docs/kernel.md section 20): "Delete on request", then a confirm
@@ -45,7 +46,9 @@ const WORDS = {
 // The answer to the last action. With a channel it is shown in that
 // channel's card, beside the button the person pressed (on a phone the top
 // of the page is out of sight by then); without one, under the title.
-type Status = { kind: "ok" | "error"; title?: string; messages: string[]; channel?: ConsentChannel };
+// "note": the save went through, and something the person asked for in it
+// was not done, so it is not shown as a success.
+type Status = { kind: "ok" | "note" | "error"; title?: string; messages: string[]; channel?: ConsentChannel };
 // The step a person is asked to confirm: lifting a stop, taking an entry off
 // the suppression list, or deleting the contact.
 type Confirm = { kind: "agree"; channel: ConsentChannel } | { kind: "remove"; id: string } | { kind: "delete" } | null;
@@ -84,7 +87,8 @@ function recorder(by: ConsentRecorder | undefined, source: string): string {
 const stopped = (c: ChannelConsent) => !c.consent.valid && c.consent.status === "withdrawn";
 
 function statusBox(st: Status): VNode {
-  return st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "contact-status" }, st.messages.join(" ")) : errorBox(st.title ?? "That did not work.", st.messages);
+  if (st.kind === "error") return errorBox(st.title ?? "That did not work.", st.messages);
+  return h("div", { class: st.kind === "ok" ? "notice ok" : "notice", role: "status", id: "contact-status" }, st.messages.join(" "));
 }
 
 // The state as words with a drawn mark: never by colour alone.
@@ -361,7 +365,16 @@ export class ContactView {
         { class: "meta" },
         rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]),
       ),
-      national ? h("p", { class: "muted small" }, "This number is kept as it was typed, without a country code, so no text message can go to it. Write it with + and the country code under Details.") : null,
+      national
+        ? h(
+            "p",
+            { class: "muted small", id: `consent-${channel}-number` },
+            "This number is kept as it was typed, without a country code, so no text message can go to it. ",
+            // The kernel keeps the number of a contact who asked to stop as it
+            // is stored, for everyone but an Owner (contact-save.ts).
+            stop && me.role !== "owner" ? "This person asked to stop text messages, so only an Owner can write it with + and the country code under Details." : "Write it with + and the country code under Details.",
+          )
+        : null,
       c.suppressions.map((e, i) => this.#suppression(me, channel, e, i, live)),
       st ? statusBox(st) : null,
       confirming
@@ -452,11 +465,16 @@ export class ContactView {
       if (v !== undefined && v !== stored[k].trim()) input[k] = v;
     }
     try {
-      const changed = Object.keys(input).length > 0 && (await this.#o.client.updateContact(id, input)).changed;
+      const answer = Object.keys(input).length > 0 ? await this.#o.client.updateContact(id, input) : null;
       if (this.#gone(epoch)) return;
       this.#editing = false;
       this.#editKeep = null;
-      this.#status = { kind: "ok", messages: [changed ? "The contact was changed." : "Nothing was changed."] };
+      const done = answer?.changed ? "The contact was changed." : "Nothing was changed.";
+      // The kernel left the stored number as it is (a Marketer or Staff wrote
+      // it another way, and the person asked to stop text messages).
+      this.#status = answer?.phoneKept
+        ? { kind: "note", messages: [done, "The phone number stays as it is stored: this person asked to stop marketing text messages, and only an Owner can change their phone number."] }
+        : { kind: "ok", messages: [done] };
     } catch (err) {
       if (this.#gone(epoch)) return;
       // The form stays open with what was typed.

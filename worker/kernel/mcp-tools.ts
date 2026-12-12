@@ -843,7 +843,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "save_contact",
     description:
-      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. When that replaces a stored name, email, phone or notes, the answer\'s "replaced" holds what was there: tell your user. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client, with the fields that changed and an email or phone as it was before and after. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone: that message waits for its own approval. "agreed" needs an Owner or a Marketer and an address on that channel; a phone number is one only when it is in full international form (+ or 00, then the country code) or the workspace\'s default country completes it. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
+      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. When that replaces a stored name, email, phone or notes, the answer\'s "replaced" holds what was there: tell your user. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client, with the fields that changed and an email or phone as it was before and after. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone: that message waits for its own approval. "agreed" needs an Owner or a Marketer and an address on that channel; a phone number is one only when it is in full international form (+ or 00, then the country code) or the workspace\'s default country completes it. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing, whatever your user\'s role; an Owner can change it in the opensignoff app. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
     access: ANY,
     effect: "write",
     inputSchema: obj({
@@ -878,17 +878,19 @@ export const MCP_TOOLS: McpTool[] = [
       // The write the app's contact routes make too (contact-save.ts): the
       // kernel's own contact write, the timeline entry that says who did it
       // and what changed, and the rule that a contact who asked to stop keeps
-      // the stored address on that channel. Another address is refused; a
-      // number that found the contact in another form leaves the stored
-      // number as it is. A stop this call itself records counts for that
+      // the stored address on that channel: here for every token (only an
+      // Owner in the app changes it). Another address is refused; a number
+      // that found the contact in another form leaves the stored number as
+      // it is. A stop this call itself records counts for that
       // second case: it is said for the number in the call, so the write
       // before it must not move the contact away from that number either.
       const stopping = new Set(statements.filter((s) => s.statement === "asked_to_stop").map((s) => s.channel));
-      const saved = await crmCall(() => saveContactByUser(ctx.env, fields as ContactInput, { userId: ctx.user.id, via: "mcp" }, { stopping })).catch((err) => {
+      const saved = await crmCall(() => saveContactByUser(ctx.env, fields as ContactInput, { userId: ctx.user.id, role: ctx.user.role, via: "mcp" }, { stopping })).catch((err) => {
         if (!(err instanceof crm.AddressKept)) throw err;
+        // Refused for every token. The sentence says who can change it.
         throw new ToolError(
           "contact.stop-kept",
-          `This contact asked to stop getting marketing ${messagesOn(err.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${err.channel === "sms" ? "phone number" : "email address"}, because the stop would be left behind. Nothing was saved.`,
+          `This contact asked to stop getting marketing ${messagesOn(err.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${err.channel === "sms" ? "phone number" : "email address"}, even with an Owner's token: an Owner can change it in the opensignoff app. Nothing was saved.`,
         );
       });
       // The stored number was left alone, so the answer says so: the contact

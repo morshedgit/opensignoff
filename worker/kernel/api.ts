@@ -403,11 +403,14 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
 // A person adds or corrects a contact in the app (issue #218): name, email
 // and phone. The write is the one the MCP save_contact tool makes
 // (contact-save.ts), so its rules hold here too: the phone is kept in full
-// international form, a change is noted on the timeline with who made it,
-// and the address of a contact who asked to stop on that channel is not
-// replaced (409 contact.stop-kept). Any role, as for save_contact: every
-// role already reads contacts, and a plugin's action can save one for
-// whoever that action allows.
+// international form, and a change is noted on the timeline with who made
+// it. Any role, as for save_contact: every role already reads contacts, and
+// a plugin's action can save one for whoever that action allows. One rule
+// depends on the role: the email or phone of a contact who asked to stop on
+// that channel is changed by an Owner only. A Marketer or Staff is refused
+// (409 contact.stop-kept, which says who can), and a number of theirs that
+// is the stored one written another way leaves the stored number as it is
+// (`phoneKept` in the answer).
 //
 // POST /contacts adds a contact (201) and never changes one: when the email
 // or the phone finds a contact, nothing is written, and the answer (200) is
@@ -423,7 +426,8 @@ function contactInput(body: Record<string, unknown>): ContactInput | Response {
 function contactSaveError(err: unknown): Response {
   if (err instanceof crm.AddressKept) {
     const [messages, address] = err.channel === "sms" ? ["text messages", "phone number"] : ["email", "email address"];
-    return apiError(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Their ${address} cannot be changed, because the stop would be left behind. Nothing was saved.`);
+    // Only a Marketer or Staff gets here: an Owner's save has no guard.
+    return apiError(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Only an Owner can change their ${address}. Nothing was saved.`);
   }
   if (err instanceof crm.ContactUnknown) return apiError(404, "contact.unknown", "No such contact.");
   if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
@@ -434,7 +438,8 @@ route("POST", "/contacts", ANY_ROLE, async (c) => {
   const input = contactInput(c.get("body"));
   if (input instanceof Response) return input;
   try {
-    const { contact, created, matched } = await addContactByUser(c.env, input, { userId: c.get("user").id, via: "app" });
+    const user = c.get("user");
+    const { contact, created, matched } = await addContactByUser(c.env, input, { userId: user.id, role: user.role, via: "app" });
     return c.json({ contact, created, matched }, created ? 201 : 200);
   } catch (err) {
     return contactSaveError(err);
@@ -445,9 +450,11 @@ route("POST", "/contacts/:id", ANY_ROLE, async (c) => {
   const input = contactInput(c.get("body"));
   if (input instanceof Response) return input;
   try {
-    const { contact, changed, phoneKept } = await saveContactByUser(c.env, input, { userId: c.get("user").id, via: "app" }, { id: c.req.param("id")! });
-    // `phoneKept`: the number that was sent is the stored one written another
-    // way, and the stored one was left as it is for the contact's stop.
+    const user = c.get("user");
+    const { contact, changed, phoneKept } = await saveContactByUser(c.env, input, { userId: user.id, role: user.role, via: "app" }, { id: c.req.param("id")! });
+    // `phoneKept`: the number a Marketer or Staff sent is the stored one
+    // written another way, and the stored one was left as it is for the
+    // contact's stop.
     return c.json({ contact, changed, ...(phoneKept ? { phoneKept: true } : {}) });
   } catch (err) {
     return contactSaveError(err);

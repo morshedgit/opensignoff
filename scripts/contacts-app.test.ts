@@ -6,7 +6,7 @@
 //   make the same write as the MCP save_contact tool (scripts/
 //   mcp-save-contact.test.ts): the phone in full international form, a
 //   timeline entry that names who did it (here `via: "app"`), and the
-//   address of a contact who asked to stop is not replaced;
+//   address of a contact who asked to stop is changed by an Owner only;
 // - GET /api/contacts/:id/consent also answers `stops`: the stop that
 //   stands, with how it was made and who recorded it, and the suppression
 //   list's entries for the contact's address. An entry's id goes to an Owner
@@ -251,26 +251,110 @@ describe("contacts in the app: a stop stays with the contact, and its page says 
   let id: string;
   const EMAIL = "morgan@example.com";
 
-  test("negative: the address of a contact who asked to stop is not replaced, by any role; the other channel still changes", async () => {
+  // Issue #218 (review): the stop is kept with the contact, and it does not
+  // freeze the address for an Owner.
+  test("the address of a contact who asked to stop: a Marketer and Staff are refused and told who can; an Owner changes it, and the stop stays with the contact (issue #218)", async () => {
     const made = await A.post("/contacts", { name: "Morgan Example", email: EMAIL, phone: "+12025550161" }, owner);
     assert.equal(made.status, 201, JSON.stringify(made.body));
     id = made.body.contact.id;
     assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "withdrawn" }, staff)).status, 200);
 
-    const no = await A.post(`/contacts/${id}`, { email: "morgan.new@example.com" }, owner);
-    assert.equal(no.status, 409, JSON.stringify(no.body));
-    assert.equal(no.body.error.code, "contact.stop-kept");
-    assert.equal(no.body.error.message, "This contact asked to stop getting marketing email, and that is kept with the contact. Their email address cannot be changed, because the stop would be left behind. Nothing was saved.");
+    for (const as of [marketer, staff]) {
+      const no = await A.post(`/contacts/${id}`, { name: "Morgan Q. Example", email: "morgan.new@example.com" }, as);
+      assert.equal(no.status, 409, JSON.stringify(no.body));
+      assert.equal(no.body.error.code, "contact.stop-kept");
+      assert.equal(no.body.error.message, "This contact asked to stop getting marketing email, and that is kept with the contact. Only an Owner can change their email address. Nothing was saved.");
+    }
+    const kept = (await one(id)).contact;
+    assert.deepEqual([kept.name.text, kept.email], ["Morgan Example", EMAIL], "a refused save writes nothing, the name included");
+    assert.equal((await saved(id)).length, 1, "and leaves no timeline entry");
     // An add with the contact's phone and another email changes nothing either: Add never changes a contact.
     const add = await A.post("/contacts", { phone: "+12025550161", email: "morgan.new@example.com" }, owner);
     assert.deepEqual([add.status, add.body.created, add.body.matched, add.body.contact.id, add.body.contact.email], [200, false, ["phone"], id, EMAIL]);
     assert.equal((await one(id)).contact.email, EMAIL);
     assert.equal((await A.get(`/contacts?text=${encodeURIComponent("morgan.new")}`, owner)).body.contacts.length, 0, "no second contact was made for the new address");
 
+    // The stop is for email: the phone and the name still change, for them too.
     const phone = await A.post(`/contacts/${id}`, { phone: "+12025550162", name: "Morgan Q. Example" }, marketer);
     assert.equal(phone.status, 200, JSON.stringify(phone.body));
     assert.equal(phone.body.contact.phone, "+12025550162");
     assert.equal(phone.body.contact.email, EMAIL);
+
+    // An Owner changes the address. The stop stays with the contact, and the
+    // timeline entry is the record of the address it was said for.
+    const moved = await A.post(`/contacts/${id}`, { email: "Morgan.New@example.com" }, owner);
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    assert.deepEqual(Object.keys(moved.body).sort(), ["changed", "contact"]);
+    assert.deepEqual([moved.body.changed, moved.body.contact.email], [true, "morgan.new@example.com"]);
+    const [entry] = await saved(id);
+    assert.equal(entry.summary.text, "A workspace user changed this contact's email address");
+    assert.deepEqual(entry.data?.value, { by: owner.user.id, via: "app", created: false, fields: ["email"], changes: { email: { from: EMAIL, to: "morgan.new@example.com" } } });
+    for (const as of [owner, marketer, staff]) {
+      const c = await consent(id, as);
+      assert.equal(c.consent.marketing.email.status, "withdrawn", "the stop holds for the new address");
+      assert.equal(c.stops.email.withdrawal.recordedBy.userId, staff.user.id);
+    }
+    // Lifting it is still the Owner's "agreed", not a Marketer's.
+    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, marketer)).status, 403);
+    // The Owner puts the address back, which the tests below use.
+    const back = await A.post(`/contacts/${id}`, { email: EMAIL }, owner);
+    assert.deepEqual([back.status, back.body.contact.email], [200, EMAIL]);
+    assert.equal((await consent(id)).consent.marketing.email.status, "withdrawn");
+  });
+
+  // Issue #218 (review): the lookup finds a number in every form it may be
+  // stored in, so the same number written another way is not another address.
+  test("a contact who asked to stop text messages, whose number is stored without a country code: written another way it is not refused and stays as stored; another number is refused; an Owner writes it in full (issue #218)", async () => {
+    // Kept as typed: there is no default country when the contact is added.
+    assert.equal((await A.post("/settings/phone", { defaultCountryCode: null }, owner)).status, 200);
+    const made = await A.post("/contacts", { name: "Riley Example", phone: "2025550147" }, staff);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const riley = made.body.contact.id as string;
+    assert.equal(made.body.contact.phone, "2025550147");
+    assert.equal((await A.post(`/contacts/${riley}/consent`, { channel: "sms", basis: "withdrawn" }, staff)).status, 200);
+    assert.equal((await A.post("/settings/phone", { defaultCountryCode: "+1" }, owner)).status, 200);
+
+    // In full, exactly as stored, and with spaces and brackets: one number.
+    for (const [as, phone] of [
+      [marketer, "+12025550147"],
+      [staff, "2025550147"],
+      [marketer, "(202) 555-0147"],
+    ] as const) {
+      const r = await A.post(`/contacts/${riley}`, { phone }, as);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual([r.body.changed, r.body.phoneKept, r.body.contact.phone], [false, true, "2025550147"], phone);
+    }
+    assert.equal((await saved(riley)).length, 1, "nothing was written, so there is no entry");
+    // With a name: the name is saved, and the number is not among the fields that changed.
+    const named = await A.post(`/contacts/${riley}`, { name: "Riley Q. Example", phone: "+1 202 555 0147" }, marketer);
+    assert.deepEqual([named.status, named.body.changed, named.body.phoneKept, named.body.contact.phone, named.body.contact.name.text], [200, true, true, "2025550147", "Riley Q. Example"], JSON.stringify(named.body));
+    let [entry] = await saved(riley);
+    assert.equal(entry.summary.text, "A workspace user changed this contact's name");
+    assert.deepEqual(entry.data?.value, { by: marketer.user.id, via: "app", created: false, fields: ["name"] });
+
+    // Another number: refused, and nothing is saved.
+    for (const as of [marketer, staff]) {
+      const no = await A.post(`/contacts/${riley}`, { name: "Riley Example", phone: "+12025550148" }, as);
+      assert.equal(no.status, 409, JSON.stringify(no.body));
+      assert.equal(no.body.error.code, "contact.stop-kept");
+      assert.equal(no.body.error.message, "This contact asked to stop getting marketing text messages, and that is kept with the contact. Only an Owner can change their phone number. Nothing was saved.");
+    }
+    // Add, with the number as a person types it: the contact is found, and nothing is changed.
+    const add = await A.post("/contacts", { name: "Someone Else", phone: "(202) 555-0147" }, staff);
+    assert.deepEqual([add.status, add.body.created, add.body.matched, add.body.contact.id, add.body.contact.phone, add.body.contact.name.text], [200, false, ["phone"], riley, "2025550147", "Riley Q. Example"], JSON.stringify(add.body));
+    assert.equal((await saved(riley)).length, 2);
+
+    // An Owner writes the number in full, then gives the contact another one:
+    // each is a change like any other, and the stop stays with the contact.
+    const full = await A.post(`/contacts/${riley}`, { phone: "+12025550147" }, owner);
+    assert.deepEqual([full.status, full.body.changed, full.body.phoneKept, full.body.contact.phone], [200, true, undefined, "+12025550147"], JSON.stringify(full.body));
+    [entry] = await saved(riley);
+    assert.deepEqual(entry.data?.value, { by: owner.user.id, via: "app", created: false, fields: ["phone"], changes: { phone: { from: "2025550147", to: "+12025550147" } } });
+    const other = await A.post(`/contacts/${riley}`, { phone: "+12025550148" }, owner);
+    assert.deepEqual([other.status, other.body.contact.phone], [200, "+12025550148"], JSON.stringify(other.body));
+    const c = await consent(riley);
+    assert.equal(c.consent.marketing.sms.status, "withdrawn", "the stop holds for the new number");
+    assert.equal(c.stops.sms.withdrawal.recordedBy.userId, staff.user.id);
   });
 
   test("the contact's consent answer names the stop: when, how and who recorded it", async () => {

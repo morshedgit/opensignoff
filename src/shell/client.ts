@@ -515,9 +515,12 @@ export interface KernelClient {
   // already there, untouched, and `matched` says what found it. Any role
   // reads a contact and its consent; recording follows the kernel's rules (a
   // stop: any role; "agreed": an Owner or a Marketer, and after a stop an
-  // Owner).
+  // Owner). Only an Owner changes the email or phone of a contact who asked
+  // to stop on that channel: a Marketer or Staff is refused, and
+  // `phoneKept` says that a number of theirs, the stored one written another
+  // way, was left as it is stored.
   addContact(input: ContactFieldsInput): Promise<{ contact: ContactSummary; created: boolean; matched: readonly ("email" | "phone")[] }>;
-  updateContact(contactId: string, input: ContactFieldsInput): Promise<{ contact: ContactSummary; changed: boolean }>;
+  updateContact(contactId: string, input: ContactFieldsInput): Promise<{ contact: ContactSummary; changed: boolean; phoneKept?: boolean }>;
   getContact(contactId: string): Promise<ContactSummary>;
   getContactConsent(contactId: string): Promise<ContactConsent>;
   recordConsent(contactId: string, channel: "email" | "sms", basis: "express" | "withdrawn"): Promise<void>;
@@ -702,7 +705,7 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       return call<{ contact: ContactSummary; created: boolean; matched: ("email" | "phone")[] }>("POST", "/contacts", input);
     },
     async updateContact(contactId, input) {
-      return call<{ contact: ContactSummary; changed: boolean }>("POST", `/contacts/${seg(contactId)}`, input);
+      return call<{ contact: ContactSummary; changed: boolean; phoneKept?: boolean }>("POST", `/contacts/${seg(contactId)}`, input);
     },
     async getContact(contactId) {
       return (await call<{ contact: ContactSummary }>("GET", `/contacts/${seg(contactId)}`)).contact;

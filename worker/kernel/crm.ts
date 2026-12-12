@@ -174,7 +174,8 @@ export async function upsertContact(env: KernelEnv, source: string, input: Conta
 // An email finds a contact only when it is the stored one, so a different
 // email is always another address. A contact with no address on the channel
 // can be given one, and a write without a guard (a plugin's, through the
-// stub) changes addresses as before.
+// stub; an Owner's, on the contact's page in the app) changes addresses as
+// before.
 export type ContactField = "email" | "name" | "notes" | "phone" | "tags";
 export type ContactWrite = { contact: Contact; created: boolean; changed: boolean; fields: ContactField[]; before: Contact | null; matched: ("email" | "phone")[]; phoneKept: boolean };
 export type AddressChange = { contactId: string; channel: "email" | "sms"; same: boolean };

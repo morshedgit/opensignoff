@@ -499,10 +499,22 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     }
     // The kernel's contact write for a workspace user in the app (worker/
     // kernel/contact-save.ts). With `target`, that contact is changed: a
-    // field left out keeps what is stored, and the address of a contact who
-    // asked to stop on that channel is not replaced. Without it a contact is
-    // added, and one that the email or the phone finds is never changed: the
-    // answer is that contact and what found it.
+    // field left out keeps what is stored. An Owner may change the address
+    // of a contact who asked to stop on that channel; for a Marketer or
+    // Staff another address is refused, and a number that is the stored one
+    // written another way leaves the stored number as it is (`phoneKept`).
+    // Without `target` a contact is added, and one that the email or the
+    // phone finds is never changed: the answer is that contact and what
+    // found it.
+    // A number as the kernel keeps and finds it while no default country is
+    // set (worker/kernel/phone.ts): "+" and the digits when it was typed
+    // with "+" or "00", else as typed; and it is found in every form it may
+    // be stored in.
+    const storedPhone = (p: string) => (p.startsWith("+") ? p : p.startsWith("00") ? `+${p.slice(2)}` : p);
+    const phoneForms = (p: string) => {
+      const full = storedPhone(p);
+      return full.startsWith("+") ? [full, full.slice(1), `00${full.slice(1)}`, p] : [p];
+    };
     const saveContact = async (target: Listed | null): Promise<Response> => {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
       const unknown = Object.keys(body).find((key) => !["name", "email", "phone"].includes(key));
@@ -517,7 +529,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (phone === null || (phone !== undefined && !/^\+?[0-9]{7,15}$/.test(phone))) return error(400, "input.invalid", "phone must be 7 to 15 digits, optionally starting with + or 00");
       const email = emailIn?.toLowerCase();
       const byEmail = email ? listedContacts.find((c) => c.email === email) : undefined;
-      const byPhone = phone ? listedContacts.find((c) => c.phone === phone) : undefined;
+      const byPhone = phone ? listedContacts.find((c) => c.phone !== null && phoneForms(phone).includes(c.phone)) : undefined;
       if (target) {
         if (byEmail && byEmail !== target) return error(400, "input.invalid", "another contact has this email");
         if (byPhone && byPhone !== target) return error(400, "input.invalid", "another contact has this phone");
@@ -528,29 +540,36 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const existing = target ?? byEmail ?? byPhone;
       if (!existing) {
         // An id as the shell's contact route reads it: letters, digits, dashes.
-        const made: Listed = { id: id("contact").replace("_", "-"), name: name ? { kind: "untrusted_text", text: name, source: "plugin" } : null, email: email ?? null, phone: phone ?? null, updatedAt: iso() };
+        const made: Listed = { id: id("contact").replace("_", "-"), name: name ? { kind: "untrusted_text", text: name, source: "plugin" } : null, email: email ?? null, phone: phone ? storedPhone(phone) : null, updatedAt: iso() };
         listedContacts.unshift(made);
         return json(201, { contact: made, created: true, matched: [] } as never);
       }
       if (!target) return json(200, { contact: existing, created: false, matched: [...(byEmail ? ["email"] : []), ...(byPhone ? ["phone"] : [])] } as never);
-      const next ={ name: name || (existing.name?.text ?? null), email: email ?? existing.email, phone: phone ?? existing.phone };
+      const next = { name: name || (existing.name?.text ?? null), email: email ?? existing.email, phone: phone ? storedPhone(phone) : existing.phone };
+      // A stop is kept with the contact, so only an Owner changes the address
+      // it was said for.
+      let phoneKept = false;
+      if (role !== "owner") {
+        const stopped = (channel: Channel) => standing(existing, channel).consent.status === "withdrawn";
+        const refuse = (channel: Channel) => {
+          const [messages, address] = words(channel);
+          return error(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Only an Owner can change their ${address}. Nothing was saved.`);
+        };
+        if (existing.email !== null && next.email !== existing.email && stopped("email")) return refuse("email");
+        if (phone && existing.phone !== null && next.phone !== existing.phone && stopped("sms")) {
+          if (!phoneForms(phone).includes(existing.phone)) return refuse("sms");
+          next.phone = existing.phone;
+          phoneKept = true;
+        }
+      }
       const changed = next.name !== (existing.name?.text ?? null) || next.email !== existing.email || next.phone !== existing.phone;
       if (changed) {
-        for (const [channel, from, to] of [
-          ["email", existing.email, next.email],
-          ["sms", existing.phone, next.phone],
-        ] as const) {
-          if (from !== null && to !== null && from !== to && standing(existing, channel).consent.status === "withdrawn") {
-            const [messages, address] = words(channel);
-            return error(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Their ${address} cannot be changed, because the stop would be left behind. Nothing was saved.`);
-          }
-        }
         existing.name = next.name === null ? null : { kind: "untrusted_text", text: next.name, source: "plugin" };
         existing.email = next.email;
         existing.phone = next.phone;
         existing.updatedAt = iso();
       }
-      return json(200, { contact: existing, changed } as never);
+      return json(200, { contact: existing, changed, ...(phoneKept ? { phoneKept: true } : {}) } as never);
     };
     if (request.method === "POST" && path === "/api/contacts") return saveContact(null);
     const oneContact = /^\/api\/contacts\/([^/]+)$/.exec(path);

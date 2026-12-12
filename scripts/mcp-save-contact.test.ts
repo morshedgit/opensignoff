@@ -106,7 +106,8 @@ describe("save_contact: any role saves a contact, under their own name", () => {
       assert.match(tool.description ?? "", /an address on that channel; a phone number is one only when it is in full international form \(\+ or 00, then the country code\) or the workspace's default country completes it/);
       assert.match(
         tool.description ?? "",
-        /A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing\. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop/,
+        // It says who can change such an address (issue #218): nobody through this tool, an Owner in the app.
+        /A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing, whatever your user's role; an Owner can change it in the opensignoff app\. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop/,
       );
       // What it does not claim: that a stop can never be got around (issue #220).
       assert.doesNotMatch(tool.description ?? "", /never undoes|never lifts/);
@@ -354,7 +355,7 @@ describe('save_contact: "agreed" does not lift a stop on the contact it matches,
     assert.equal((await ok("staff", "save_contact", { email: "gone@example.com", consent: { email: "asked_to_stop" } })).consent.email.alreadyRecorded, true);
   });
 
-  test("negative: the address of a contact who asked to stop cannot be moved away from the stop", async () => {
+  test("negative: no token moves the address of a contact who asked to stop away from the stop; an Owner changes it in the app, and the stop stays (issue #218)", async () => {
     const made = await ok("owner", "save_contact", { name: "Morgan Example", email: "morgan@example.com", phone: "+12025550161", consent: { email: "asked_to_stop" } });
     const id = made.contact.id;
     // Matched by phone, this would give the contact another email address and
@@ -362,7 +363,7 @@ describe('save_contact: "agreed" does not lift a stop on the contact it matches,
     const no = await refused("owner", "save_contact", { phone: "+12025550161", email: "morgan.new@example.com" }, "contact.stop-kept");
     assert.equal(
       no.message,
-      "This contact asked to stop getting marketing email, and that is kept with the contact. An MCP client cannot change the contact's email address, because the stop would be left behind. Nothing was saved.",
+      "This contact asked to stop getting marketing email, and that is kept with the contact. An MCP client cannot change the contact's email address, even with an Owner's token: an Owner can change it in the opensignoff app. Nothing was saved.",
     );
     assert.equal((await ok("owner", "get_contact", { contactId: id })).contact.email.text, "morgan@example.com");
     assert.deepEqual((await ok("owner", "find_contacts", { email: "morgan.new@example.com" })).contacts, []);
@@ -372,6 +373,20 @@ describe('save_contact: "agreed" does not lift a stop on the contact it matches,
     const phone = await ok("owner", "save_contact", { email: "morgan@example.com", phone: "+12025550162", name: "Morgan E. Example" });
     assert.equal(phone.contact.phone, "+12025550162");
     assert.equal((await consentOf(id)).status, "withdrawn");
+
+    // What no token can do here, an Owner does on the contact's page in the
+    // app (issue #218); a Marketer cannot. The stop stays with the contact,
+    // and the tool still cannot lift it.
+    const asMarketer = await A.post(`/contacts/${id}`, { email: "morgan.new@example.com" }, marketer);
+    assert.equal(asMarketer.status, 409, JSON.stringify(asMarketer.body));
+    assert.equal(asMarketer.body.error.message, "This contact asked to stop getting marketing email, and that is kept with the contact. Only an Owner can change their email address. Nothing was saved.");
+    const inApp = await A.post(`/contacts/${id}`, { email: "morgan.new@example.com" }, owner);
+    assert.equal(inApp.status, 200, JSON.stringify(inApp.body));
+    assert.equal(inApp.body.contact.email, "morgan.new@example.com");
+    assert.equal((await consentOf(id)).status, "withdrawn");
+    const stillNo = await refused("owner", "save_contact", { email: "morgan.new@example.com", consent: { email: "agreed" } }, "consent.refused");
+    assert.match(stillNo.message, /asked to stop getting marketing email/);
+    await refused("owner", "save_contact", { phone: "+12025550162", email: "morgan@example.com" }, "contact.stop-kept");
   });
 
   test('a contact who asked to stop on a channel and has no address on it can be given one; the stop holds for it, and "agreed" is refused', async () => {
@@ -519,7 +534,7 @@ describe("save_contact: the stop is kept for a number, however the number is wri
     const no = await refused("owner", "save_contact", { email: "kai@example.com", phone: "+1 202 555 0178", name: "Kai Q. Example" }, "contact.stop-kept");
     assert.equal(
       no.message,
-      "This contact asked to stop getting marketing text messages, and that is kept with the contact. An MCP client cannot change the contact's phone number, because the stop would be left behind. Nothing was saved.",
+      "This contact asked to stop getting marketing text messages, and that is kept with the contact. An MCP client cannot change the contact's phone number, even with an Owner's token: an Owner can change it in the opensignoff app. Nothing was saved.",
     );
     assert.equal((await ok("owner", "get_contact", { contactId: id })).contact.name.text, "Kai Example", "nothing was saved");
     assert.deepEqual(await foundBy("+12025550178"), []);
