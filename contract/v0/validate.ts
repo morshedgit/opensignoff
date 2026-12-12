@@ -19,7 +19,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 
 // Contract versions this validator (and the kernel that embeds it) accepts.
 // Minor versions within v0 only add things, so 0.N accepts every 0.M, M <= N.
-export const CONTRACT_VERSION = "0.4";
+export const CONTRACT_VERSION = "0.5";
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 
@@ -580,11 +580,56 @@ function checkManifest(m: Manifest, add: Add): void {
     unique(m.automations, "/automations", "name");
     checkAutomations(m, add);
   }
+  // Contract 0.5: the store (docs/store.md section 5).
+  if (minorOf(m.contractVersion) < 5) {
+    const why = (what: string) => `${what} is new in contract 0.5; set "contractVersion": "0.5" in manifest.json and ui.json`;
+    if (m.store) add("manifest.contract-feature", F, "/store", why("store"));
+    m.scopes.forEach((s, i) => {
+      if (SCOPES_SINCE_0_5.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
+    });
+  }
+  if (m.store) {
+    needScope("store.write", "/store", "store");
+    checkStore(m, add);
+  }
   // Contract 0.4: a provider description (issue #155).
   if (m.provider) {
     if (minorOf(m.contractVersion) < 4) add("manifest.contract-feature", F, "/provider", 'provider is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json');
     checkProvider(m, add);
   }
+}
+
+// A plugin's kinds are "<plugin>.<name>" in the store; a field it adds to a
+// built-in kind is "<plugin>.<name>" on that thing. A link field points at a
+// built-in kind or one of the plugin's own.
+function checkStore(m: Manifest, add: Add): void {
+  const s = m.store!;
+  const bad = (path: string, message: string) => add("manifest.store", "manifest.json", `/store${path}`, message);
+  const own = new Set((s.kinds ?? []).map((k) => k.name));
+  const fieldChecks = (fields: StoreFieldDecl[], at: string) => {
+    const names = new Set<string>();
+    fields.forEach((f, i) => {
+      if (names.has(f.name)) bad(`${at}/${i}/name`, `field ${f.name} is declared twice`);
+      names.add(f.name);
+      if ((f.type === "choice") !== (f.options !== undefined)) bad(`${at}/${i}`, "options belong to a choice field, and a choice field needs them");
+      if ((f.type === "link") !== (f.to !== undefined)) bad(`${at}/${i}`, "to belongs to a link field, and a link field needs it");
+      if (f.to !== undefined && !STORE_BUILT_IN_KINDS.includes(f.to) && !own.has(f.to)) bad(`${at}/${i}/to`, `${f.to} is not a built-in kind or one of this plugin's kinds`);
+    });
+  };
+  const kindNames = new Set<string>();
+  (s.kinds ?? []).forEach((k, i) => {
+    if (kindNames.has(k.name)) bad(`/kinds/${i}/name`, `kind ${k.name} is declared twice`);
+    kindNames.add(k.name);
+    fieldChecks(k.fields, `/kinds/${i}/fields`);
+  });
+  const added = new Set<string>();
+  (s.fields ?? []).forEach((f, i) => {
+    if (!STORE_BUILT_IN_KINDS.includes(f.kind)) bad(`/fields/${i}/kind`, `${f.kind} is not a built-in kind; a plugin adds fields to ${STORE_BUILT_IN_KINDS.join(", ")}`);
+    if (f.required) bad(`/fields/${i}/required`, "a field a plugin adds to a built-in kind cannot be required");
+    if (added.has(`${f.kind}.${f.name}`)) bad(`/fields/${i}/name`, `field ${f.name} is added to ${f.kind} twice`);
+    added.add(`${f.kind}.${f.name}`);
+  });
+  fieldChecks(s.fields ?? [], "/fields");
 }
 
 function checkProvider(m: Manifest, add: Add): void {
@@ -756,6 +801,7 @@ const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const SCOPES_SINCE_0_3 = ["crm.consent.write"];
 const EVENTS_SINCE_0_3 = ["crm.contact.deleted"];
 const SCOPES_SINCE_0_4: string[] = ["crm.fields.write", "crm.segments.read", "crm.segments.write"];
+const SCOPES_SINCE_0_5: string[] = ["store.read", "store.write"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
 // The field type each contact field must use (manager decision on PR #88).
 const CONTACT_FIELD_TYPE: Record<string, string> = { name: "text", email: "email", phone: "tel" };
@@ -1165,6 +1211,9 @@ export type UpgradeReport = BundleReport & {
   // any way (endpoint, fields, errors, limit, callbacks) or removed. What
   // leaves for the provider changes, so it needs consent again.
   changedProvider: boolean;
+  // Contract 0.5: the store declaration (kinds, fields) is new, changed or
+  // removed.
+  changedStore: boolean;
   needsConsent: boolean;
 };
 
@@ -1232,6 +1281,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // A first install (no `before`) is not an upgrade: the install card shows
   // the whole description.
   const changedProvider = !!before && canonicalJson(before.provider ?? null) !== canonicalJson(after?.provider ?? null);
+  const changedStore = !!before && canonicalJson(before.store ?? null) !== canonicalJson(after?.store ?? null);
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
     ok: errors.length === 0,
@@ -1259,7 +1309,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     changedFields,
     removedFields,
     changedProvider,
-    needsConsent: changedProvider || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0,
+    changedStore,
+    needsConsent: changedProvider || changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0,
   };
 }
 

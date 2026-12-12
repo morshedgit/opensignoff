@@ -323,6 +323,41 @@
         }
       }
     },
+    "store": {
+      "description": "Contract 0.5. What this plugin keeps in the store (docs/store.md): its own kinds of thing (named \"<plugin>.<name>\" in the store) and fields it adds to the built-in kinds (template, segment, campaign, form, page, automation), kept as \"<plugin>.<name>\" on each thing. Every kind gets list, read, save and delete in the app, over MCP and through the STORE binding. The Owner sees the declaration at install; a change needs consent again. Needs the scope store.write.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": ["name", "title", "plural", "fields"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "$ref": "#/$defs/identifier" },
+              "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+              "plural": { "type": "string", "minLength": 1, "maxLength": 60 },
+              "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "fields": { "type": "array", "minItems": 1, "maxItems": 30, "items": { "$ref": "#/$defs/storeField" } }
+            }
+          }
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "allOf": [{ "$ref": "#/$defs/storeField" }],
+            "required": ["kind"],
+            "properties": { "kind": { "type": "string", "minLength": 1, "maxLength": 40 } }
+          }
+        }
+      }
+    },
     "provider": {
       "description": "Contract 0.4. Makes this plugin a message provider for one channel: a description the kernel carries out, never plugin code. When an Owner picks it for the channel in Settings, the kernel sends every approved message on that channel with one HTTPS request built from this description, through the gateway, after its own checks (consent, suppression, do-not-contact, footer, daily limits). Needs http with the endpoint's host and, when a key is sent, the credential.",
       "type": "object",
@@ -447,6 +482,24 @@
     }
   },
   "$defs": {
+    "storeField": {
+      "description": "A field of a thing in the store. text: one line up to max (default 200). longtext: up to max (default 10,000). number, boolean, date (YYYY-MM-DD), choice (one of options), link (the id of a thing of kind to).",
+      "type": "object",
+      "required": ["name", "title", "type"],
+      "properties": {
+        "kind": true,
+        "name": { "$ref": "#/$defs/identifier" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "type": { "enum": ["text", "longtext", "number", "boolean", "choice", "date", "link"] },
+        "required": { "type": "boolean" },
+        "max": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "min": { "type": "number" },
+        "options": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+        "to": { "type": "string", "minLength": 1, "maxLength": 40 }
+      },
+      "additionalProperties": false
+    },
     "publicForm": {
       "type": "object",
       "required": ["id", "title", "submitLabel", "fields"],

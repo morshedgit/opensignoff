@@ -29,6 +29,8 @@ import * as crm from "./crm.ts";
 import { recordImplied } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import * as segments from "./segments.ts";
+import * as things from "./things.ts";
+import { getThing, listThings } from "./store.ts";
 import type { SegmentRule } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import type { Manifest } from "../../contract/v0/validate.ts";
@@ -93,6 +95,7 @@ export const STUB_CLASSES: Record<string, string> = {
   NOTIFY: "NotifyStub",
   HTTP: "HttpStub",
   PAGES: "PagesStub",
+  STORE: "StoreStub",
 };
 
 export function allow(props: StubProps, binding: string, method: string): void {
@@ -513,5 +516,51 @@ export class PagesStub extends WorkerEntrypoint<KernelEnv, StubProps> {
         problems: [{ code: "page.too-many-pending", message: `This plugin already has ${MAX_PENDING_PUBLISH} pages waiting for sign-off. Wait until they are decided before asking for another.`, where: "plugin" }],
       };
     }
+  }
+}
+
+// Contract 0.5: the STORE binding (store.read, store.write; docs/store.md
+// section 5). A plugin reads every kind, and writes its own things and its
+// own fields on any thing, with the same checks as the app.
+type StoreThing = { id: string; kind: string; owner: string; name: string; data: Record<string, unknown>; revision: number; updatedAt: string };
+async function storeCall<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof things.ThingError) throw new Error(`${err.code}: ${err.message}`);
+    throw err;
+  }
+}
+export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
+  private async plain(t: { id: string; kind: string; owner: string; name: string; revision: number; updatedAt: string } & Parameters<typeof things.plainData>[0]): Promise<StoreThing> {
+    const kind = await things.kindNamed(this.env, t.kind);
+    return { id: t.id, kind: t.kind, owner: t.owner, name: t.name, data: things.plainData(t, kind), revision: t.revision, updatedAt: t.updatedAt };
+  }
+  async list(kind: string, options?: { text?: string; after?: string; limit?: number }) {
+    await admit(this.env, this.ctx.props, "STORE", "list");
+    await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
+    return storeCall(async () => {
+      await things.kindNamed(this.env, kind);
+      const r = await listThings(this.env, kind, { order: "updated", ...(options ?? {}), limit: Math.min(options?.limit ?? 50, 100) });
+      return { things: await Promise.all(r.things.map((t) => this.plain(t))), next: r.next };
+    });
+  }
+  async get(kind: string, id: string) {
+    await admit(this.env, this.ctx.props, "STORE", "get");
+    await spy(this.env, this.ctx.props, "STORE", "get", [kind, id]);
+    const t = await getThing(this.env, id, kind);
+    return t ? this.plain(t) : null;
+  }
+  async save(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown>; revision?: number }) {
+    await admit(this.env, this.ctx.props, "STORE", "save");
+    await spy(this.env, this.ctx.props, "STORE", "save", [kind, input]);
+    const m = await installedManifest(this.env, this.ctx.props.plugin);
+    return storeCall(async () => this.plain(await things.saveThing(this.env, kind, input ?? {}, { kind: "plugin", manifest: m })));
+  }
+  async delete(kind: string, id: string) {
+    await admit(this.env, this.ctx.props, "STORE", "delete");
+    await spy(this.env, this.ctx.props, "STORE", "delete", [kind, id]);
+    const m = await installedManifest(this.env, this.ctx.props.plugin);
+    await storeCall(() => things.removeThing(this.env, kind, id, { kind: "plugin", manifest: m }));
   }
 }

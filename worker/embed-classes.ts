@@ -24,6 +24,7 @@ import {
   PreviewHttpStub as BasePreviewHttpStub,
   PreviewNotifyStub as BasePreviewNotifyStub,
   PreviewPagesStub as BasePreviewPagesStub,
+  PreviewStoreStub as BasePreviewStoreStub,
   PreviewWorkflowsStub as BasePreviewWorkflowsStub,
 } from "./kernel/preview.ts";
 import {
@@ -33,6 +34,7 @@ import {
   HttpStub as BaseHttpStub,
   NotifyStub as BaseNotifyStub,
   PagesStub as BasePagesStub,
+  StoreStub as BaseStoreStub,
   WorkflowsStub as BaseWorkflowsStub,
 } from "./kernel/stubs.ts";
 import { PluginSupervisor as BasePluginSupervisor } from "./kernel/supervisor.ts";
@@ -106,6 +108,11 @@ export class PagesStub extends BasePagesStub {
     super(ctx, embeddedKernelEnv(env));
   }
 }
+export class StoreStub extends BaseStoreStub {
+  constructor(ctx: StubCtx, env: object) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+}
 
 // The stubs a plugin preview holds
 type PreviewCtx = ConstructorParameters<typeof BasePreviewCrmStub>[0];
@@ -140,6 +147,11 @@ export class PreviewHttpStub extends BasePreviewHttpStub {
   }
 }
 export class PreviewPagesStub extends BasePreviewPagesStub {
+  constructor(ctx: PreviewCtx, env: object) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+}
+export class PreviewStoreStub extends BasePreviewStoreStub {
   constructor(ctx: PreviewCtx, env: object) {
     super(ctx, embeddedKernelEnv(env));
   }

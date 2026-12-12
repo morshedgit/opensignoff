@@ -216,6 +216,8 @@ export async function removeThing(env: KernelEnv, kindName: string, id: string, 
   if (!t) throw new ThingError(404, "thing.unknown", [`No ${kind.name} has that id.`]);
   if (actor.kind === "user" && actor.role === "staff") throw new ThingError(403, "store.forbidden", ["Only an Owner or a Marketer deletes things in the store."]);
   if (actor.kind === "plugin" && t.owner !== actor.manifest.name) throw new ThingError(403, "store.forbidden", [`plugin ${actor.manifest.name} deletes only what it made`]);
+  const users = await linkedFrom(env, id);
+  if (users.length) throw new ThingError(409, "thing.linked", [`${users.length === 1 ? "A thing links" : `${users.length} things link`} to this ${kind.name} (${users.slice(0, 3).map((u) => `${u.kind} ${u.name}`).join(", ")}). Change or delete ${users.length === 1 ? "it" : "them"} first.`]);
   await deleteThing(env, id);
 }
 

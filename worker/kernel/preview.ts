@@ -50,6 +50,7 @@ export const PREVIEW_STUB_CLASSES: Record<string, string> = {
   NOTIFY: "PreviewNotifyStub",
   HTTP: "PreviewHttpStub",
   PAGES: "PreviewPagesStub",
+  STORE: "PreviewStoreStub",
 };
 
 // Recorded with every APPROVALS.request in a preview.
@@ -488,5 +489,22 @@ export class PreviewPagesStub extends PreviewStub {
     allow(this.ctx.props, "PAGES", "requestPublish");
     const r = await checkPageInput(this.env, input);
     return this.op("PAGES", "requestPublish", [{ input, notChecked: PREVIEW_PAGES_NOT_CHECKED, ...(r.ok ? {} : { refused: { ok: false, problems: r.problems } }) }]);
+  }
+}
+
+// Contract 0.5: STORE in a preview reads nothing real and writes nothing; the
+// call is recorded with what it was given.
+export class PreviewStoreStub extends PreviewStub {
+  list(kind: unknown, options?: unknown) {
+    return this.op("STORE", "list", [kind, options ?? {}]);
+  }
+  get(kind: unknown, id: unknown) {
+    return this.op("STORE", "get", [kind, id]);
+  }
+  save(kind: unknown, input: unknown) {
+    return this.op("STORE", "save", [kind, input]);
+  }
+  delete(kind: unknown, id: unknown) {
+    return this.op("STORE", "delete", [kind, id]);
   }
 }
