@@ -122,7 +122,17 @@ export type Manifest = {
   contactFields?: ContactFieldDecl[];
   // Contract 0.4 (issue #155): a message provider the kernel carries out.
   provider?: ProviderDecl;
+  // Contract 0.5: kinds the plugin adds to the store, and fields it adds to
+  // built-in kinds (docs/store.md section 5).
+  store?: StoreDecl;
 };
+
+// Contract 0.5 (docs/store.md section 5).
+export type StoreFieldType = "text" | "longtext" | "number" | "boolean" | "choice" | "date" | "link";
+export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; fields: StoreFieldDecl[] };
+export type StoreDecl = { kinds?: StoreKindDecl[]; fields?: (StoreFieldDecl & { kind: string })[] };
+export const STORE_BUILT_IN_KINDS: readonly string[] = ["template", "segment", "campaign", "form", "page", "automation"];
 
 // Contract 0.4 (issue #155): a provider plugin is a description, never code
 // (owner 2026-12-11, design review Q2). The kernel builds one HTTPS request
@@ -812,6 +822,19 @@ function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
       if (problem) add("manifest.form-path", F, `${at}/thanksPath`, problem);
     }
   });
+}
+
+// One form, checked as a public.forms entry is (the schema and checkForms),
+// for a form kept in the store (docs/store.md section 1). The form has no
+// event: a store form belongs to no plugin.
+export function publicFormProblems(form: unknown): string[] {
+  const schema = { ...(manifestSchema as Record<string, unknown>), ...((manifestSchema as { $defs: Record<string, object> }).$defs.publicForm as object) } as JsonSchema;
+  const errors = validateSchema(schema, form).map((e) => `${e.path || "form"}: ${e.message}`);
+  if (errors.length) return errors;
+  if ((form as PublicForm).event !== undefined) return ["a form in the store has no event"];
+  const out: string[] = [];
+  checkForms({ name: "core", public: { forms: [form as PublicForm] } } as Manifest, new Set(["forms.collect"]), (_code, _file, _path, message) => out.push(message));
+  return out;
 }
 
 // The rules for a public page path (docs/public.md section 6). Shared with the

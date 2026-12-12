@@ -1,0 +1,65 @@
+// HTML email (docs/store.md section 6): the check of a template's HTML, its
+// rendering with escaped values, and the document the kernel sends, with
+// its footer after the template's HTML.
+//
+// The check is the page sanitizer's safe list (page-sanitizer.ts): no
+// script, no style, no event handler, every element closed as a browser
+// would build it. So nothing in the template can reach or hide what the
+// kernel adds after it. Email has no public page to resolve against, so no
+// image, no form and no relative link: links are absolute https: or mailto:.
+import { checkPage, escAttr, escText } from "./page-sanitizer.ts";
+import { renderTemplate, TemplateError, type MessageTemplate } from "../../src/shell/template.ts";
+
+// Checked against a stand-in origin: a relative link resolves to it and is
+// refused as not absolute.
+const STAND_IN = "https://email.invalid";
+
+export type EmailHtmlCheck = { ok: true; html: string } | { ok: false; problems: string[] };
+
+export async function checkEmailHtml(html: string): Promise<EmailHtmlCheck> {
+  const problems: string[] = [];
+  // A blank inside a tag (an attribute) could change a link or an attribute
+  // per person; blanks are for text only.
+  let at = html.indexOf("{{");
+  while (at !== -1) {
+    if (html.lastIndexOf("<", at) > html.lastIndexOf(">", at)) {
+      problems.push("A blank ({{ ... }}) can only be in text, not inside a tag or an attribute.");
+      break;
+    }
+    at = html.indexOf("{{", at + 2);
+  }
+  const r = await checkPage({ html }, { publicOrigin: STAND_IN, path: "/" });
+  if (!r.ok) return { ok: false, problems: [...problems, ...r.problems.map((p) => p.message.replace(/\bpage\b/g, "email"))] };
+  if (r.assets.length) problems.push("An email cannot hold images yet.");
+  if (r.forms.length) problems.push("An email cannot hold a form.");
+  if (r.css) problems.push("An email cannot hold CSS.");
+  for (const l of r.links) if (l.kind === "same-site") problems.push(`The link ${l.path} is not absolute; use a full https: address.`);
+  if (problems.length) return { ok: false, problems };
+  return { ok: true, html: r.fragment };
+}
+
+// The HTML for one person: the four blanks filled with the same values as
+// the text version, each escaped. Throws TemplateError like renderTemplate.
+export function renderEmailHtml(html: string, name: string | null, business: { name: string; address: string } | null): string {
+  const esc = (s: string | null) => (s === null ? null : escText(s));
+  const t: MessageTemplate = { body: html };
+  return renderTemplate(t, { contact: { name: esc(name) }, business: business ? { name: escText(business.name), address: escText(business.address) } : null, values: {} }).body;
+}
+
+// The whole HTML part as sent: the template's HTML, a rule, then the
+// kernel's footer as HTML (the same lines as the text footer, the
+// unsubscribe link as a link).
+export function emailDocument(bodyHtml: string, footer: { business: { name: string; address: string }; marketing: boolean; unsubscribeUrl: string | null }): string {
+  const b = footer.business;
+  const lines = [`<p>${escText(b.name)}<br>${escText(b.address)}</p>`];
+  if (footer.marketing) {
+    lines.push(
+      footer.unsubscribeUrl
+        ? `<p>You are getting this email because you agreed to hear from ${escText(b.name)}. To stop, <a href="${escAttr(footer.unsubscribeUrl)}">unsubscribe</a>.</p>`
+        : `<p>You are getting this email because you agreed to hear from ${escText(b.name)}. To stop, reply to this email and ask to unsubscribe.</p>`,
+    );
+  }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div>${bodyHtml}</div><hr><div>${lines.join("")}</div></body></html>`;
+}
+
+export { TemplateError };
