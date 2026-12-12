@@ -22,6 +22,7 @@
 // 2026-12-11: send(builder) with from, to, subject, text, replyTo; an
 // EmailAddress needs both email and name; errors are Error objects with a
 // `code`; a malformed argument is a TypeError without one.
+import { emailDocument } from "./email-html.ts";
 import type { ContactMessage } from "../../contract/v0/types.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
@@ -189,6 +190,8 @@ export type PreparedEmail = {
   sender: EmailSender;
   subject: string;
   text: string;
+  // The HTML part, with the same footer, when the message has one.
+  html: string | null;
   unsubscribe: UnsubscribeLink | null;
 };
 
@@ -205,8 +208,10 @@ export async function prepareEmail(env: KernelEnv, message: ContactMessage, ref:
   const marketing = ref.purpose === "marketing";
   const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message.contactId, channel: "email" }) : null;
   const footer = emailFooter(business, marketing, unsubscribe?.url ?? null);
-  // Plain text only: the body is the approved text, never HTML.
-  return { ok: true, email: { sender, subject, text: `${message.body}\n\n${footer}\n`, unsubscribe } };
+  // The text part always; the HTML part when one was approved, ending with
+  // the same footer as HTML (email-html.ts).
+  const html = ref.html !== undefined ? emailDocument(ref.html, { business, marketing, unsubscribeUrl: unsubscribe?.url ?? null }) : null;
+  return { ok: true, email: { sender, subject, text: `${message.body}\n\n${footer}\n`, html, unsubscribe } };
 }
 
 // `binding` is env.EMAIL; outboundChannel() (outbound.ts) calls this only
@@ -218,12 +223,13 @@ export function cloudflareEmailChannel(env: KernelEnv, binding: EmailBinding): O
     async send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendOutcome> {
       const prepared = await prepareEmail(env, message, ref);
       if (!prepared.ok) return prepared;
-      const { sender, subject, text, unsubscribe } = prepared.email;
+      const { sender, subject, text, html, unsubscribe } = prepared.email;
       const builder: EmailMessageBuilder = {
         from: sender.fromName ? { email: sender.fromAddress, name: sender.fromName } : sender.fromAddress,
         to,
         subject,
         text,
+        ...(html !== null ? { html } : {}),
         ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
         ...(unsubscribe ? { headers: unsubscribe.headers } : {}),
       };

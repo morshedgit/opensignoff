@@ -49,12 +49,16 @@ export function renderEmailHtml(html: string, name: string | null, business: { n
 // The whole HTML part as sent: the template's HTML, a rule, then the
 // kernel's footer as HTML (the same lines as the text footer, the
 // unsubscribe link as a link).
-export function emailDocument(bodyHtml: string, footer: { business: { name: string; address: string }; marketing: boolean; unsubscribeUrl: string | null }): string {
+// `unsubscribeUrl` "standin": the approval card's view, where the link is
+// made for each person when the email is sent.
+export function emailDocument(bodyHtml: string, footer: { business: { name: string; address: string }; marketing: boolean; unsubscribeUrl: string | null | "standin" }): string {
   const b = footer.business;
   const lines = [`<p>${escText(b.name)}<br>${escText(b.address)}</p>`];
   if (footer.marketing) {
     lines.push(
-      footer.unsubscribeUrl
+      footer.unsubscribeUrl === "standin"
+        ? `<p>You are getting this email because you agreed to hear from ${escText(b.name)}. To stop, <a>unsubscribe</a> [a link made for this person when the email is sent].</p>`
+        : footer.unsubscribeUrl
         ? `<p>You are getting this email because you agreed to hear from ${escText(b.name)}. To stop, <a href="${escAttr(footer.unsubscribeUrl)}">unsubscribe</a>.</p>`
         : `<p>You are getting this email because you agreed to hear from ${escText(b.name)}. To stop, reply to this email and ask to unsubscribe.</p>`,
     );

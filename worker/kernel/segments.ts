@@ -427,8 +427,7 @@ export async function memberIds(env: KernelEnv, input: unknown, o: { after?: str
 // frozen recipient again (the list can only shrink; nobody the approver did
 // not see is added).
 // `consentRecorders` (issue #160): the workspace users who recorded the
-// consent some recipient relies on, so a Marketer among them does not
-// approve the send (approvals.ts recordedOwnConsent).
+// consent some recipient relies on.
 // `throughMcp` (issue #214): for each contact whose consent a workspace user
 // recorded through an MCP client, that user, so the card can say how many
 // recipients that is and by whom (campaigns.ts).

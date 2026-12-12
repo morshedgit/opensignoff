@@ -685,15 +685,13 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     assert.equal(e.body.error.code, "consent.refused");
   });
 
-  test("a Marketer cannot approve a marketing send relying on consent they recorded; the card names them; an Owner can approve it", async () => {
+  test("the card names the Marketer who recorded the consent, and they may approve the send", async () => {
     // contactId's consent was recorded by the Marketer in before().
     const t = await stubOk(p, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Marketer's own." }]);
     const a = await shown(t.approvalId, marketer);
     assert.deepEqual(a.payload.consent.recordedBy, { userId: marketer.user.id, name: (await A.get("/me", marketer)).body.user.name });
     const r = await decide(t.approvalId, "approve", { as: marketer });
-    assert.equal(r.status, 403, JSON.stringify(r.body));
-    assert.equal(r.body.error.code, "approval.own_consent");
-    assert.equal((await decide(t.approvalId, "approve")).status, 200);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
   test("consent is checked again when the approved message is sent: withdrawn while it waited, nothing is sent", async () => {

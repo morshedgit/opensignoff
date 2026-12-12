@@ -269,3 +269,45 @@ export async function listThingViews(env: KernelEnv, kindName: string, o: ListOp
 export function kindView(k: Kind) {
   return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, fields: k.fields.map((f) => ({ ...f, key: fieldKey(f) })) };
 }
+
+// ---------------------------------------------------------------------------
+// Core pages and forms (docs/store.md section 3)
+// ---------------------------------------------------------------------------
+
+// The forms and pages the workspace makes itself belong to "core". Its
+// "manifest" is made from the form things, so the page check, the card and
+// the form endpoint read core forms the way they read a plugin's.
+export async function coreManifest(env: KernelEnv): Promise<Manifest> {
+  const forms = (await listThings(env, "form", { owner: "core", limit: 1000 })).things.map(formOf);
+  return { contractVersion: "0.5", name: "core", version: "1.0.0", author: "core", scopes: ["forms.collect"], public: { forms } } as unknown as Manifest;
+}
+
+export type PagePublishAsk = { ok: true; ticket: { status: "pending_approval"; approvalId: string } } | { ok: false; status: 404 | 409 | 422; code: string; problems: string[] };
+
+// Asks for sign-off to publish a page thing: the page check runs on its
+// path, title, HTML and CSS (forms placed with <os-form ref="..."> are core
+// forms), and one pages.publish ticket holds the exact document.
+export async function requestPagePublish(env: KernelEnv, id: string, by: { userId: string; via: "shell" | "mcp" }): Promise<PagePublishAsk> {
+  const t = await getThing(env, id, "page");
+  if (!t) return { ok: false, status: 404, code: "page.unknown", problems: ["No page has that id."] };
+  if (t.owner !== "core") return { ok: false, status: 409, code: "page.owner", problems: ["This page belongs to a plugin; the plugin asks to publish it."] };
+  const { preparePage, PUBLISH_SCOPE, MAX_PENDING_PUBLISH } = await import("./pages.ts");
+  const d = t.data;
+  const r = await preparePage(env, "core", { path: d.path, title: d.title ?? t.name, ...(d.description !== undefined ? { description: d.description } : {}), html: d.html ?? "", ...(d.css !== undefined ? { css: d.css } : {}) } as never);
+  if (!r.ok) return { ok: false, status: 422, code: "page.invalid", problems: r.problems.map((p) => p.message) };
+  const { approvalQueue } = await import("./approvals.ts");
+  try {
+    const ticket = await approvalQueue(env).create({
+      plugin: "core",
+      scope: PUBLISH_SCOPE,
+      title: `Publish ${r.page.path}`,
+      request: { page: r.page, thingId: t.id },
+      ...(by.via === "mcp" ? { requestedBy: by.userId } : { runBy: by.userId }),
+      maxPending: MAX_PENDING_PUBLISH,
+    } as never);
+    return { ok: true, ticket: ticket as never };
+  } catch (err) {
+    if (!(err instanceof Error) || !/pending/i.test(err.message)) throw err;
+    return { ok: false, status: 409, code: "page.too-many-pending", problems: [`${MAX_PENDING_PUBLISH} pages already wait for sign-off. Decide some first.`] };
+  }
+}

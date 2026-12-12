@@ -29,7 +29,9 @@
 //   the footer's business, the daily sending limit), at most once per
 //   campaign and contact. Nobody is ever added: the list can only shrink.
 import { approvalQueue, CAMPAIGN_SCOPE, CORE_REQUESTER, type Approval } from "./approvals.ts";
-import { getEmailSender } from "./email-channel.ts";
+import { renderEmailHtml } from "./email-html.ts";
+import { channelProblem, say } from "./gate.ts";
+import { deleteThing, getThing, insertThing } from "./store.ts";
 import { errorMessage, sha256, type KernelEnv } from "./env.ts";
 import { getUser, listUsers } from "./identity.ts";
 import { businessForTemplate, deliverContactMessage, footerFor, NO_SMS_BUSINESS, notifyUsers, resolveChannel, smsFooterFor, SMS_BODY_MAX, type StoredContactMessage, type StoredFooter } from "./notify.ts";
@@ -56,18 +58,6 @@ export const RECIPIENTS_PAGE = 100;
 // Rows per insert statement (one JSON bind through json_each).
 const CHUNK = 500;
 
-// Why a campaign by text message cannot go out now, or null. A campaign is
-// always marketing, and a marketing text message ends with "Reply STOP to
-// opt out.", so it goes only through a provider that reports STOP replies
-// with its callback secret connected (issue #199, the same rule as one
-// message: providers.ts marketingSmsProblem). Checked when the campaign is
-// made and again when it is approved; every send checks it again
-// (deliverContactMessage).
-async function smsCampaignRefusal(env: KernelEnv, channel: "email" | "sms"): Promise<string | null> {
-  if (channel !== "sms") return null;
-  return marketingSmsProblem(env);
-}
-
 // What a kernel.campaign ticket stores. No contact id, address or name: the
 // frozen list is in campaign_recipients, so a contact deleted on request
 // leaves no trace here and the ticket is not withdrawn for it (the list
@@ -77,6 +67,12 @@ export type CampaignRequest = {
   name: string;
   channel: "email" | "sms";
   template: MessageTemplate;
+  // The HTML version of an email written from a template thing (docs/store.md
+  // section 6), frozen with the text; the store's template and its revision.
+  html?: string;
+  templateRef?: { id: string; name: string; revision: number };
+  // The campaign thing this send is for (older tickets have none).
+  thingId?: string;
   segment: { id: string; name: string; rule: SegmentRule; description: string[] };
   audience: { recipients: number; matched: number; excluded: Excluded; templateRefused: number; evaluatedAt: string };
   // The business as it was when the list was frozen: the template's
@@ -85,8 +81,8 @@ export type CampaignRequest = {
   business: { name: string; address: string } | null;
   footer: StoredFooter | null;
   openTracking: boolean;
-  // Users who recorded a consent some recipient relies on: a Marketer among
-  // them does not approve (approvals.ts recordedOwnConsent).
+  // Users who recorded a consent some recipient relies on (kept on the
+  // ticket; older cards read it).
   consentRecorders: string[];
   // Issue #214: of the frozen recipients, how many rely on consent a
   // workspace user recorded through an MCP client (consent.ts
@@ -127,10 +123,13 @@ type RecipientRow = { campaign_id: string; contact_id: string; address: string; 
 // ---------------------------------------------------------------------------
 
 export type CampaignInput = { name?: unknown; segmentId?: unknown; channel?: unknown; subject?: unknown; body?: unknown; openTracking?: unknown };
+type Asked = { campaignId: string; thingId: string; ticket: { status: "pending_approval"; approvalId: string }; recipients: number };
 
-// `via`: "shell" records the person as run_by; "mcp" records them as
-// requested_by. Neither stops them approving it (issue #213).
-export async function createCampaign(env: KernelEnv, input: CampaignInput, by: { userId: string; via: "shell" | "mcp" }): Promise<{ campaignId: string; ticket: { status: "pending_approval"; approvalId: string }; recipients: number }> {
+// A campaign written inline (the older request): it becomes a campaign thing
+// in the store, then is asked for like any campaign thing. `via`: "shell"
+// records the person as run_by; "mcp" records them as requested_by. Neither
+// stops them approving it (issue #213).
+export async function createCampaign(env: KernelEnv, input: CampaignInput, by: { userId: string; via: "shell" | "mcp" }): Promise<Asked> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("A campaign is { name, segmentId, channel, subject?, body, openTracking? }.");
   for (const k of Object.keys(input)) if (!["name", "segmentId", "channel", "subject", "body", "openTracking"].includes(k)) bad(`Unknown field ${k}.`);
   const name = typeof input.name === "string" ? input.name.trim() : "";
@@ -142,29 +141,64 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
   const openTracking = input.openTracking === true;
   if (openTracking && ch !== "email") bad("Open tracking is for email only.");
   const template = readCampaignMessage(input, ch);
-  const smsRefusal = await smsCampaignRefusal(env, ch);
-  if (smsRefusal) throw new CampaignInputError(422, "campaign.sms-marketing", smsRefusal.replace(" Nothing was sent.", " Nothing was created."));
+  const cp = await channelProblem(env, ch, "marketing");
+  if (cp) throw new CampaignInputError(422, `campaign.${cp.code}`, say(cp, "created"));
   const segment = await getSegment(env, input.segmentId);
+  if (!segment) throw new CampaignInputError(404, "segment.unknown", "No such segment.");
+  const thing = await insertThing(env, {
+    kind: "campaign",
+    owner: "core",
+    name,
+    data: { channel: ch, segment: segment.id, ...(template.subject !== undefined ? { subject: template.subject } : {}), body: template.body, openTracking },
+    by: by.userId,
+    links: [{ field: "segment", to: segment.id }],
+  });
+  try {
+    return await sendCampaign(env, thing.id, by);
+  } catch (err) {
+    // Nothing was asked for: the inline campaign leaves nothing behind.
+    await deleteThing(env, thing.id);
+    throw err;
+  }
+}
+
+// Asks for sign-off on a campaign thing (docs/store.md section 4): its
+// message (from its template, or its own subject and body) is checked and
+// frozen, its segment resolved once into the recipient list, and one
+// kernel.campaign ticket made. A campaign thing has at most one send waiting
+// or going at a time.
+export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId: string; via: "shell" | "mcp" }): Promise<Asked> {
+  const thing = await getThing(env, thingId, "campaign");
+  if (!thing) throw new CampaignInputError(404, "campaign.unknown", "No campaign has that id.");
+  const d = thing.data;
+  const name = thing.name.slice(0, CAMPAIGN_NAME_MAX);
+  const ch = d.channel as "email" | "sms";
+  const openTracking = d.openTracking === true && ch === "email";
+  let template: MessageTemplate;
+  let html: string | null = null;
+  let templateRef: CampaignRequest["templateRef"];
+  if (typeof d.template === "string") {
+    const t = await getThing(env, d.template, "template");
+    if (!t) throw new CampaignInputError(422, "template.unknown", "The campaign's template no longer exists. Nothing was created.");
+    if (ch === "sms" && t.data.subject !== undefined) bad("A text message has no subject; this template has one.");
+    template = readCampaignMessage({ subject: t.data.subject, body: t.data.text }, ch);
+    html = ch === "email" && typeof t.data.html === "string" ? t.data.html : null;
+    templateRef = { id: t.id, name: t.name, revision: t.revision };
+  } else {
+    template = readCampaignMessage({ subject: d.subject, body: d.body }, ch);
+  }
+  const cp = await channelProblem(env, ch, "marketing");
+  if (cp) throw new CampaignInputError(422, `campaign.${cp.code}`, say(cp, "created"));
+  const segment = await getSegment(env, d.segment);
   if (!segment) throw new CampaignInputError(404, "segment.unknown", "No such segment.");
 
   const db = await database(env);
   const pending = await db.prepare("SELECT COUNT(*) AS n FROM campaigns WHERE state = 'pending'").first<{ n: number }>();
   if ((pending?.n ?? 0) >= MAX_PENDING_CAMPAIGNS) throw new CampaignInputError(409, "campaign.too-many-waiting", `${MAX_PENDING_CAMPAIGNS} campaigns already wait for sign-off. Nothing was created. Decide some first.`);
+  const going = await db.prepare("SELECT id FROM campaigns WHERE thing_id = ? AND state IN ('pending', 'sending')").bind(thing.id).first<{ id: string }>();
+  if (going) throw new CampaignInputError(409, "campaign.state", "This campaign is already waiting for sign-off or sending. Nothing was created.");
 
   const business = await businessForTemplate(env);
-  if (ch === "email" && !business) throw new CampaignInputError(422, "campaign.no-business", "Every email carries the business name and address, and they are not set. Nothing was created. An Owner sets them in Settings, Business.");
-  if (ch === "sms" && !business?.name) throw new CampaignInputError(422, "campaign.no-business", `${NO_SMS_BUSINESS} Nothing was created.`);
-  // Issue #214: every email leaves from the Owner's sender address. With
-  // none set the campaign would be approved and then stop at its first send
-  // (campaign-rules.ts classify), so it is not made. Only a channel that
-  // sends from that address counts: with no channel at all the card says so,
-  // and the test channel has no sender.
-  if (ch === "email" && !(await getEmailSender(env))) {
-    const carrier = await resolveChannel(env, "email");
-    if (carrier.ok && carrier.channel.fromEmailSender) {
-      throw new CampaignInputError(422, "campaign.no-sender", "Every email is sent from your sender address, and it is not set. Nothing was created. An Owner sets it in Settings, Business, under Email sender.");
-    }
-  }
   // Issue #199: the opt-out line a text message campaign ends with; it and
   // its line break count toward the size of each rendered message.
   const smsLine = ch === "sms" && business ? smsFooterFor(business) : null;
@@ -194,6 +228,7 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
       if (!c || !address) continue;
       try {
         const r = renderFor(template, c.name, business);
+        if (html !== null) renderEmailHtml(html, c.name, business);
         if (smsLine && r.body.length + 1 + smsLine.text.length > SMS_BODY_MAX) {
           throw new TemplateError(`The message for this contact is longer than ${SMS_BODY_MAX - 1 - smsLine.text.length} characters, so the opt-out line (${smsLine.text.length} characters, on a line of its own) does not fit in ${SMS_BODY_MAX}.`);
         }
@@ -220,8 +255,8 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
   const now = new Date().toISOString();
   const statements = [
     db
-      .prepare("INSERT INTO campaigns (id, name, segment_id, channel, subject, body, open_tracking, state, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)")
-      .bind(campaignId, name, segment.id, ch, template.subject ?? null, template.body, openTracking ? 1 : 0, by.userId, now),
+      .prepare("INSERT INTO campaigns (id, thing_id, name, segment_id, channel, subject, body, html, open_tracking, state, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)")
+      .bind(campaignId, thing.id, name, segment.id, ch, template.subject ?? null, template.body, html, openTracking ? 1 : 0, by.userId, now),
   ];
   for (let i = 0; i < frozen.length; i += CHUNK) {
     statements.push(
@@ -246,6 +281,9 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
     name,
     channel: ch,
     template,
+    ...(html !== null ? { html } : {}),
+    ...(templateRef ? { templateRef } : {}),
+    thingId: thing.id,
     segment: { id: segment.id, name: segment.name, rule: audience.rule, description: audience.description },
     audience: { recipients: frozen.length, matched: audience.matched, excluded: audience.excluded, templateRefused, evaluatedAt: audience.evaluatedAt },
     business,
@@ -268,7 +306,7 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
     throw err;
   }
   await db.prepare("UPDATE campaigns SET approval_id = ? WHERE id = ?").bind(ticket.approvalId, campaignId).run();
-  return { campaignId, ticket, recipients: frozen.length };
+  return { campaignId, thingId: thing.id, ticket, recipients: frozen.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +333,15 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
     } catch {
       rendered = null;
     }
-    return { contactId: r.contact_id, name: r.name, address: r.address, message: rendered ? { ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}), body: rendered.body } : null, vars: rendered?.vars ?? [] };
+    let html: string | null = null;
+    if (req.html !== undefined && rendered) {
+      try {
+        html = renderEmailHtml(req.html, r.name, req.business);
+      } catch {
+        html = null;
+      }
+    }
+    return { contactId: r.contact_id, name: r.name, address: r.address, message: rendered ? { ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}), body: rendered.body, ...(html !== null ? { html } : {}) } : null, vars: rendered?.vars ?? [] };
   });
   // Issue #214: who recorded consent through an MCP client, by name as it
   // is now (a user's own text: the shell shows it as text).
@@ -307,6 +353,8 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
     channel: req.channel,
     purpose: { kind: "marketing" },
     template: req.template,
+    ...(req.html !== undefined ? { html: req.html } : {}),
+    ...(req.templateRef ? { templateRef: req.templateRef } : {}),
     segment: req.segment,
     audience: { ...req.audience, recipients: rows.length, frozen: req.audience.recipients, removed: req.audience.recipients - rows.length },
     recipientsDigest: await sha256(JSON.stringify(rows.map((r) => [r.contact_id, r.address, r.name]))),
@@ -350,12 +398,9 @@ export async function performCampaign(env: KernelEnv, a: Approval): Promise<unkn
   if (n === 0) return end("Every recipient of this campaign was removed before it was approved, so nothing was sent.");
   const refusal = campaignRefusal(await sendingSettings(env), n);
   if (refusal) return end(refusal.replace("Nothing was created.", "Nothing was sent."));
-  const now = await businessForTemplate(env);
-  if (req.business?.name !== now?.name || req.business?.address !== now?.address) {
-    return end("The business name or address in Settings, Business changed after this campaign was made, and its messages use them, so what was approved is no longer what would go out. Nothing was sent. Make the campaign again, so the new text can be approved.");
-  }
-  const smsRefusal = await smsCampaignRefusal(env, row.channel);
-  if (smsRefusal) return end(smsRefusal);
+  // The business on the footer and the channel's conditions are checked by
+  // the gate at each recipient's release; a refusal that holds for everyone
+  // stops the campaign there with its reason (classify, "stop").
   const at = new Date().toISOString();
   const r = await db.prepare("UPDATE campaigns SET state = 'sending', approved_by = ?, approved_at = ? WHERE id = ? AND state = 'pending'").bind(a.decidedBy?.userId ?? null, at, row.id).run();
   if ((r.meta.changes ?? 0) === 0) return failed("This campaign is no longer waiting for sign-off, so nothing was sent.");
@@ -427,8 +472,10 @@ async function sendOne(env: KernelEnv, c: CampaignRow, req: CampaignRequest, r: 
     db.prepare("UPDATE campaign_recipients SET status = ?, reason = ?, provider_ref = ?, lease = NULL, at = ? WHERE campaign_id = ? AND contact_id = ? AND status = 'sending'").bind(status, reason, providerRef, new Date().toISOString(), c.id, r.contact_id).run();
   const requeue = () => db.prepare("UPDATE campaign_recipients SET status = 'queued', lease = NULL WHERE campaign_id = ? AND contact_id = ? AND status = 'sending'").bind(c.id, r.contact_id).run();
   let text: { subject?: string; body: string };
+  let htmlBody: string | null = null;
   try {
     const x = renderFor(req.template, r.name, req.business);
+    htmlBody = req.html !== undefined ? renderEmailHtml(req.html, r.name, req.business) : null;
     text = { body: x.body, ...(x.subject !== undefined ? { subject: x.subject } : {}) };
   } catch (err) {
     await settle("skipped", `The message could not be written for this contact: ${err instanceof Error ? err.message : "the template refused it"}`);
@@ -440,6 +487,7 @@ async function sendOne(env: KernelEnv, c: CampaignRow, req: CampaignRequest, r: 
     purpose: { kind: "marketing" },
     consent: null,
     ...(req.footer ? { footer: req.footer } : {}),
+    ...(htmlBody !== null ? { html: htmlBody } : {}),
   };
   let res: { ok: boolean; error?: string; reason?: string; providerRef?: string };
   try {

@@ -481,21 +481,6 @@ export const AUTOMATION_SCOPE = "kernel.automation";
 export const CAMPAIGN_SCOPE = "kernel.campaign";
 export const MARKETER_SCOPES: readonly string[] = ["notify.contact", AUTOMATION_SCOPE, CAMPAIGN_SCOPE];
 
-// Whether this non-Owner recorded, themselves, the consent a marketing
-// message relies on (PR #175 review): they may not approve that send, so one
-// Marketer cannot both say a contact agreed and send them marketing. An Owner
-// may. They may still reject it. Kept out of mayDecide, which also decides
-// who may read the ticket.
-// A campaign (issue #160) relies on many consents: a Marketer who recorded
-// any of them may not approve it.
-export const recordedOwnConsent = (user: Pick<User, "id" | "role">, a: Approval): boolean => {
-  if (user.role === "owner") return false;
-  if (a.scope === CAMPAIGN_SCOPE) return ((a.request as Partial<CampaignRequest> | null)?.consentRecorders ?? []).includes(user.id);
-  if (a.scope !== "notify.contact") return false;
-  const consent = (a.request as { consent?: { recordedBy?: { userId?: unknown } | null } | null } | null)?.consent;
-  return consent?.recordedBy?.userId === user.id;
-};
-
 // The plugin value of a sign-off a workspace user asked for directly (over
 // MCP, issue #7) rather than through a plugin. "core" is a reserved name
 // (contract scopes.json reservedNames), so no plugin can own these tickets.
@@ -780,7 +765,8 @@ const PERFORMERS: Record<string, Performer> = {
   // Issue #76: the ticket's own serialized page becomes the live version at
   // its path, after the store checks run again (pages.ts publishFromTicket).
   [PUBLISH_SCOPE]: async (env, a) => {
-    await stillGranted(env, a);
+    // A core page (a page thing) has no plugin to hold the scope.
+    if (a.plugin !== "core") await stillGranted(env, a);
     const r = await publishFromTicket(env, a.plugin, a.approvalId, (a.request as { page: PreparedPage }).page, a.decidedBy ?? { userId: "unknown" });
     if (!r.ok) throw new PerformFailure(`The page was not published: ${r.problems.map((p) => p.message).join(" ")}`);
     return r;

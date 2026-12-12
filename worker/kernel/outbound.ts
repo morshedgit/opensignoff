@@ -21,7 +21,10 @@ import { activeSuppression, normalizeAddress, suppressedText } from "./suppressi
 // unsubscribe line and the one-click headers to marketing only
 // (unsubscribe.ts, issue #162), and the suppression list checks against it:
 // a transactional message is stopped only by a hard bounce.
-export type OutboundRef = { approvalId: string | null; plugin: string; purpose: "marketing" | "transactional" };
+// `html`: the HTML version of an email body, rendered for this person and
+// approved with the text (docs/store.md section 6); the channel adds the
+// footer to it as to the text.
+export type OutboundRef = { approvalId: string | null; plugin: string; purpose: "marketing" | "transactional"; html?: string };
 
 // The interface a real SMS or email provider implements. A failure may carry
 // `reason`, the kernel's own words for it (issue #52); provider text is never
@@ -47,7 +50,7 @@ const testChannel = (env: KernelEnv, channel: "email" | "sms"): OutboundChannel 
   name: `test-${channel}`,
   async send(to, message, ref) {
     if (await fakeCore(env).channelFails()) return { ok: false, error: "the test channel refused the message" };
-    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel, approvalId: ref.approvalId, message }]);
+    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel, approvalId: ref.approvalId, message, ...(ref.html !== undefined ? { html: ref.html } : {}) }]);
     return { ok: true, providerRef: `test-${seq}` };
   },
 });

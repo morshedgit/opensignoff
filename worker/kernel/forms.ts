@@ -37,6 +37,7 @@
 //      the writes: contact (public mode, crm.ts), timeline entry, consent
 //      record, event; then the thank-you.
 // No plugin code runs on a public request.
+import { coreManifest } from "./things.ts";
 import type { PublicForm, PublicFormField } from "../../contract/v0/types.ts";
 import { DEFAULT_CONFIRM_TEXT, effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { appendHistory, normalizePhone, publicFormContact } from "./crm.ts";
@@ -222,7 +223,8 @@ export async function serveForms(
   if (o.snapshots.length === 0) return o.document;
   const now = o.now ?? Date.now();
   const valid = new Map<string, boolean>();
-  for (const s of o.snapshots) valid.set(s.id, await formStillValid(s, o.manifest));
+  const manifest = o.plugin === "core" ? await coreManifest(env as KernelEnv) : o.manifest;
+  for (const s of o.snapshots) valid.set(s.id, await formStillValid(s, manifest));
   const tokens = new Map<string, string>();
   for (const s of o.snapshots) if (valid.get(s.id)) tokens.set(s.id, await signToken(env, { plugin: o.plugin, formId: s.id, versionId: o.versionId, at: now, thanks: s.declaration.thanksPath ?? "" }));
   let hidden = "";
@@ -591,7 +593,7 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
     .first<{ path: string; forms: string; snapshots: string; manifest: string | null; thanks_live: number | null }>();
   if (!page || !(JSON.parse(page.forms) as string[]).includes(formId)) return refuse("form.unknown");
   const snapshot = (JSON.parse(page.snapshots) as FormSnapshot[]).find((s) => s.id === formId);
-  if (!snapshot || !(await formStillValid(snapshot, page.manifest ? (JSON.parse(page.manifest) as Manifest) : null))) return refuse("form.unknown");
+  if (!snapshot || !(await formStillValid(snapshot, plugin === "core" ? await coreManifest(env as KernelEnv) : page.manifest ? (JSON.parse(page.manifest) as Manifest) : null))) return refuse("form.unknown");
   const t = now();
   const keys = counterKeys(formLimits(env), formKey, client, t);
   const [, updRes] = await db.batch(counterStatements(db, keys, { versionId: claims.versionId, plugin, formId }));

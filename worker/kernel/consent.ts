@@ -307,24 +307,6 @@ async function ownRecords(db: D1Database, contactId: string, channel: Channel): 
   return decide(await ownRows(db, contactId, channel), Date.now());
 }
 
-// Whether the consent these records give counts only because of express
-// consent recorded through an MCP client: it is valid, and with those
-// records left out it would not be. A sign-up through a form, consent a
-// person recorded in the app and a plugin's implied consent each keep it
-// valid on their own, so with one of them this is false whatever an MCP
-// client recorded on top. A withdrawal recorded through an MCP client is
-// not left out: it counts like any other.
-// An approved automation asks this before it sends without a sign-off
-// (automations.ts coverage; the manager's working decision of 2026-12-12 on
-// issue #214, which the owner has not reviewed yet).
-export function onlyThroughMcp(rows: readonly ConsentRow[], now: number): boolean {
-  return decide(rows, now).valid && !decide(rows.filter((r) => !(r.basis === "express" && r.reason === BY_USER_MCP)), now).valid;
-}
-
-export async function consentOnlyThroughMcp(env: Pick<KernelEnv, "DB">, contactId: string, channel: Channel, now = Date.now()): Promise<boolean> {
-  return onlyThroughMcp(await ownRows(await database(env), contactId, channel), now);
-}
-
 // True while the contact has asked to stop marketing on the channel and no
 // express consent has lifted that. The stop is kept with the contact, not
 // with the address, so save_contact never changes such a contact's stored
