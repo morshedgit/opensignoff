@@ -1,6 +1,6 @@
 {
   "name": "opensignoff",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Open-source, AI-first alternative to GoHighLevel for small businesses. A slim kernel that extends itself with AI-generated plugins, and nothing goes live without your sign-off. Built on Cloudflare.",
   "license": "AGPL-3.0-only",
   "private": true,
