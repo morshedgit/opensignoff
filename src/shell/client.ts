@@ -509,12 +509,14 @@ export interface KernelClient {
   // Contacts (issue #163). Any role lists them; only an Owner deletes one on
   // request, and only an Owner reads the deletions.
   findContacts(text?: string): Promise<readonly ContactSummary[]>;
-  // Contacts in the app (issue #218). Any role adds a contact (matched by
-  // email, then by phone: `created` says whether it is new) and corrects one
-  // by its id. Any role reads a contact and its consent; recording follows
-  // the kernel's rules (a stop: any role; "agreed": an Owner or a Marketer,
-  // and after a stop an Owner).
-  saveContact(input: ContactFieldsInput): Promise<{ contact: ContactSummary; created: boolean; changed: boolean }>;
+  // Contacts in the app (issue #218). Any role adds a contact and corrects
+  // one by its id. Adding never changes a contact: when the email or the
+  // phone finds one, `created` is false, `contact` is the one that is
+  // already there, untouched, and `matched` says what found it. Any role
+  // reads a contact and its consent; recording follows the kernel's rules (a
+  // stop: any role; "agreed": an Owner or a Marketer, and after a stop an
+  // Owner).
+  addContact(input: ContactFieldsInput): Promise<{ contact: ContactSummary; created: boolean; matched: readonly ("email" | "phone")[] }>;
   updateContact(contactId: string, input: ContactFieldsInput): Promise<{ contact: ContactSummary; changed: boolean }>;
   getContact(contactId: string): Promise<ContactSummary>;
   getContactConsent(contactId: string): Promise<ContactConsent>;
@@ -696,8 +698,8 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=${CONTACT_LIST_MAX}` : `?limit=${CONTACT_LIST_MAX}`;
       return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts${q}`)).contacts;
     },
-    async saveContact(input) {
-      return call<{ contact: ContactSummary; created: boolean; changed: boolean }>("POST", "/contacts", input);
+    async addContact(input) {
+      return call<{ contact: ContactSummary; created: boolean; matched: ("email" | "phone")[] }>("POST", "/contacts", input);
     },
     async updateContact(contactId, input) {
       return call<{ contact: ContactSummary; changed: boolean }>("POST", `/contacts/${seg(contactId)}`, input);

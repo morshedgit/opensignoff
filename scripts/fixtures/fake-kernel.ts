@@ -497,10 +497,12 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const found = listedContacts.filter((c) => text === "" || (c.name?.text ?? "").toLowerCase().includes(text) || (c.email ?? "").toLowerCase().includes(text)).slice(0, limit);
       return json(200, { contacts: found.map((c) => ({ ...c, marketing: marketing(c) })) as never });
     }
-    // The kernel's contact write for a workspace user (worker/kernel/
-    // contact-save.ts): matched by email, then by phone, unless `target`
-    // names the contact. A field left out keeps what is stored, and the
-    // address of a contact who asked to stop on that channel is not replaced.
+    // The kernel's contact write for a workspace user in the app (worker/
+    // kernel/contact-save.ts). With `target`, that contact is changed: a
+    // field left out keeps what is stored, and the address of a contact who
+    // asked to stop on that channel is not replaced. Without it a contact is
+    // added, and one that the email or the phone finds is never changed: the
+    // answer is that contact and what found it.
     const saveContact = async (target: Listed | null): Promise<Response> => {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
       const unknown = Object.keys(body).find((key) => !["name", "email", "phone"].includes(key));
@@ -528,9 +530,10 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         // An id as the shell's contact route reads it: letters, digits, dashes.
         const made: Listed = { id: id("contact").replace("_", "-"), name: name ? { kind: "untrusted_text", text: name, source: "plugin" } : null, email: email ?? null, phone: phone ?? null, updatedAt: iso() };
         listedContacts.unshift(made);
-        return json(201, { contact: made, created: true, changed: true } as never);
+        return json(201, { contact: made, created: true, matched: [] } as never);
       }
-      const next = { name: name || (existing.name?.text ?? null), email: email ?? existing.email, phone: phone ?? existing.phone };
+      if (!target) return json(200, { contact: existing, created: false, matched: [...(byEmail ? ["email"] : []), ...(byPhone ? ["phone"] : [])] } as never);
+      const next ={ name: name || (existing.name?.text ?? null), email: email ?? existing.email, phone: phone ?? existing.phone };
       const changed = next.name !== (existing.name?.text ?? null) || next.email !== existing.email || next.phone !== existing.phone;
       if (changed) {
         for (const [channel, from, to] of [
@@ -547,7 +550,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         existing.phone = next.phone;
         existing.updatedAt = iso();
       }
-      return json(200, (target ? { contact: existing, changed } : { contact: existing, created: false, changed }) as never);
+      return json(200, { contact: existing, changed } as never);
     };
     if (request.method === "POST" && path === "/api/contacts") return saveContact(null);
     const oneContact = /^\/api\/contacts\/([^/]+)$/.exec(path);

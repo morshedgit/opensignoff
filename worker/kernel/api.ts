@@ -49,7 +49,7 @@ import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, marketingSummary, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings, standingStop, type Channel } from "./consent.ts";
-import { saveContactByUser, StopKept } from "./contact-save.ts";
+import { addContactByUser, saveContactByUser, StopKept } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
 import { PhoneSettingsError, phoneSettings, setPhoneSettings } from "./phone.ts";
@@ -406,12 +406,15 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
 // international form, a change is noted on the timeline with who made it,
 // and the address of a contact who asked to stop on that channel is not
 // replaced (409 contact.stop-kept). Any role, as for save_contact: every
-// role already reads contacts and saves them through a plugin action.
+// role already reads contacts, and a plugin's action can save one for
+// whoever that action allows.
 //
-// POST /contacts matches by email, then by phone, like save_contact: it
-// adds the contact (201) or changes the one it matched (200), and `created`
-// says which. POST /contacts/:id changes that one contact and refuses an
-// address another contact has. A field left out keeps what is stored.
+// POST /contacts adds a contact (201) and never changes one: when the email
+// or the phone finds a contact, nothing is written, and the answer (200) is
+// that contact with `created` false and `matched`, what found it. A contact
+// is changed by POST /contacts/:id, which changes that one contact and
+// refuses an address another contact has. A field left out keeps what is
+// stored.
 const CONTACT_FIELDS = ["name", "email", "phone"];
 function contactInput(body: Record<string, unknown>): ContactInput | Response {
   const unknown = Object.keys(body).find((k) => !CONTACT_FIELDS.includes(k));
@@ -431,8 +434,8 @@ route("POST", "/contacts", ANY_ROLE, async (c) => {
   const input = contactInput(c.get("body"));
   if (input instanceof Response) return input;
   try {
-    const { contact, created, changed } = await saveContactByUser(c.env, input, { userId: c.get("user").id, via: "app" });
-    return c.json({ contact, created, changed }, created ? 201 : 200);
+    const { contact, created, matched } = await addContactByUser(c.env, input, { userId: c.get("user").id, via: "app" });
+    return c.json({ contact, created, matched }, created ? 201 : 200);
   } catch (err) {
     return contactSaveError(err);
   }

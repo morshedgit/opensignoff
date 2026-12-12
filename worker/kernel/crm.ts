@@ -147,22 +147,40 @@ export async function upsertContact(env: KernelEnv, source: string, input: Conta
 //   for. Not the fields that were sent: a field sent with the value that was
 //   already stored is not one of them;
 // - `before`: the contact as it was when the write read it, null for a new
-//   one.
+//   one;
+// - `matched`: which of the given addresses found the contact, the email
+//   first. Empty for a new contact and for one named by its id.
 // `guard`, when given, is asked before a stored email or phone is replaced
 // by a different one, and refuses the whole write by throwing (save_contact
 // keeps the address a contact's "stop" belongs to).
 export type ContactField = "email" | "name" | "notes" | "phone" | "tags";
-export type ContactWrite = { contact: Contact; created: boolean; changed: boolean; fields: ContactField[]; before: Contact | null };
+export type ContactWrite = { contact: Contact; created: boolean; changed: boolean; fields: ContactField[]; before: Contact | null; matched: ("email" | "phone")[] };
 export type AddressChange = { contactId: string; channel: "email" | "sms"; from: string; to: string };
 export type AddressGuard = (change: AddressChange) => Promise<void>;
 export async function saveContact(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null = null, guard?: AddressGuard): Promise<ContactWrite> {
+  // Two writers creating the same new contact at once: the loser's INSERT
+  // hits the UNIQUE index. Run once more; it now finds the row and updates it.
+  return onceMore(() => upsertContactOnce(env, source, input, cause, { guard }));
+}
+
+// The same write when it may only add (issue #218, "Add a contact" in the
+// app). A given email or phone that finds a contact changes nothing: the
+// answer is that contact as it is, with `created` and `changed` false and
+// `matched` saying what found it. Kernel-only, like updateContact. The check
+// is part of the write, so of two people adding the same new contact at
+// once, one adds it and the other is told that it is already there.
+export async function addContact(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null = null): Promise<ContactWrite> {
+  return onceMore(() => upsertContactOnce(env, source, input, cause, { addOnly: true }));
+}
+
+// A write that lost a race for a new address hits the UNIQUE index: run it
+// once more, and it now finds the row the other writer made.
+async function onceMore<T>(write: () => Promise<T>): Promise<T> {
   try {
-    return await upsertContactOnce(env, source, input, cause, { guard });
+    return await write();
   } catch (err) {
-    // Two writers creating the same new contact at once: the loser's INSERT
-    // hits the UNIQUE index. Run once more; it now finds the row and updates it.
     if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
-    return upsertContactOnce(env, source, input, cause, { guard });
+    return write();
   }
 }
 
@@ -179,21 +197,17 @@ export class ContactUnknown extends CrmInputError {
   }
 }
 export async function updateContact(env: KernelEnv, source: string, id: string, input: ContactInput, cause: Cause | null = null, guard?: AddressGuard): Promise<ContactWrite> {
-  try {
-    return await upsertContactOnce(env, source, input, cause, { guard, id });
-  } catch (err) {
-    // Another writer took the address between the check and the write: once
-    // more, and the check now refuses it in words.
-    if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
-    return upsertContactOnce(env, source, input, cause, { guard, id });
-  }
+  // Another writer took the address between the check and the write: once
+  // more, and the check now refuses it in words.
+  return onceMore(() => upsertContactOnce(env, source, input, cause, { guard, id }));
 }
 
 const CONTACT_FIELDS: readonly ContactField[] = ["email", "name", "notes", "phone", "tags"];
 
 // `how.id` names the one contact to change (updateContact); without it the
-// contact is matched by email, then by phone.
-async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null, how: { guard?: AddressGuard; id?: string } = {}): Promise<ContactWrite> {
+// contact is matched by email, then by phone. `how.addOnly` leaves a contact
+// that was matched as it is (addContact).
+async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null, how: { guard?: AddressGuard; id?: string; addOnly?: boolean } = {}): Promise<ContactWrite> {
   const { guard, id } = how;
   if (!isPlainObject(input)) return bad("input must be an object");
   for (const k of Object.keys(input)) if (!["email", "phone", "name", "notes", "tags"].includes(k)) bad(`unknown field ${k}`);
@@ -218,6 +232,9 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
     if (byEmail && byEmail.id !== id) bad("another contact has this email");
     if (byPhone && byPhone.id !== id) bad("another contact has this phone");
   }
+  const matched: ("email" | "phone")[] = id === undefined && existing ? [...(byEmail ? (["email"] as const) : []), ...(byPhone ? (["phone"] as const) : [])] : [];
+  // Add only: the contact that is already there is the answer, untouched.
+  if (how.addOnly && existing) return { contact: toContact(existing), created: false, changed: false, fields: [], before: toContact(existing), matched };
   const now = new Date().toISOString();
   if (!existing) {
     const id = crypto.randomUUID();
@@ -227,14 +244,14 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
     ]);
     await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, source, cause);
     const given = { email: email !== undefined, name: name !== undefined, notes: notes !== undefined, phone: phone !== undefined, tags: (tags ?? []).length > 0 };
-    return { contact: (await getContact(env, id))!, created: true, changed: true, fields: CONTACT_FIELDS.filter((k) => given[k]), before: null };
+    return { contact: (await getContact(env, id))!, created: true, changed: true, fields: CONTACT_FIELDS.filter((k) => given[k]), before: null, matched };
   }
   const mergedTags = [...new Set([...(JSON.parse(existing.tags) as string[]), ...(tags ?? [])])].slice(0, LIMITS.tags * 2);
   const next = { name: name ?? existing.name, email: email ?? existing.email, phone: phone ?? existing.phone, notes: notes ?? existing.notes, tags: JSON.stringify(mergedTags) };
   const fields = CONTACT_FIELDS.filter((k) => next[k] !== existing[k]);
   const before = toContact(existing);
   // An upsert that changes nothing writes nothing and raises no event.
-  if (fields.length === 0) return { contact: before, created: false, changed: false, fields, before };
+  if (fields.length === 0) return { contact: before, created: false, changed: false, fields, before, matched };
   if (guard) {
     if (existing.email !== null && next.email !== null && next.email !== existing.email) await guard({ contactId: existing.id, channel: "email", from: existing.email, to: next.email });
     if (existing.phone !== null && next.phone !== null && next.phone !== existing.phone) await guard({ contactId: existing.id, channel: "sms", from: existing.phone, to: next.phone });
@@ -246,7 +263,7 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, source, cause);
   // The contact as this write left it, so `before`, `fields` and `contact`
   // describe one write even when another follows at once.
-  return { contact: toContact({ ...existing, ...next, updated_at: now }), created: false, changed: true, fields, before };
+  return { contact: toContact({ ...existing, ...next, updated_at: now }), created: false, changed: true, fields, before, matched };
 }
 
 // The public form mode of the contact write (issue #78, docs/public.md

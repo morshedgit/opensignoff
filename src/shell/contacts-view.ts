@@ -61,9 +61,10 @@ export function contactsTabs(me: WorkspaceUser): readonly Tab[] {
   return TABS.filter((t) => !t.owner || me.role === "owner");
 }
 
-// `title`: what did not work. `open`: the contact a message is about, linked
-// from the notice.
-type Status = { kind: "ok" | "error"; messages: string[]; title?: string; open?: string };
+// The answer to the last add. "found": nothing was added, because a contact
+// with that email or phone is already here. `title`: what did not work.
+// `open`: the contact a message is about, linked from the notice.
+type Status = { kind: "ok" | "found" | "error"; messages: string[]; title?: string; open?: string };
 
 // The three things a person types for a contact, as the forms name them. An
 // empty box is left out: the kernel then keeps what is stored.
@@ -188,9 +189,10 @@ export class ContactsView {
       h("h1", {}, "Contacts"),
       h("p", { class: "muted" }, "Everyone you, your plugins and your forms have added. Every area of the app uses the same people."),
       st
-        ? st.kind === "ok"
-          ? h("div", { class: "notice ok", role: "status", id: "contacts-status" }, st.messages.join(" "), st.open ? [" ", h("a", { href: contactHref(st.open), id: "contact-added-open" }, "Open the contact")] : null)
-          : errorBox(st.title ?? "That did not work.", st.messages)
+        ? st.kind === "error"
+          ? errorBox(st.title ?? "That did not work.", st.messages)
+          : // "found" is not a success: a plain notice, without the "ok" mark.
+            h("div", { class: st.kind === "ok" ? "notice ok" : "notice", role: "status", id: "contacts-status" }, st.messages.join(" "), st.open ? [" ", h("a", { href: contactHref(st.open), id: st.kind === "ok" ? "contact-added-open" : "contact-found-open" }, "Open the contact")] : null)
         : null,
       h(
         "nav",
@@ -268,9 +270,9 @@ export class ContactsView {
     ];
   }
 
-  // Issue #218: any role adds a contact. Like the MCP save_contact tool, the
-  // kernel matches an existing contact by email, then by phone, so the answer
-  // says whether the contact is new.
+  // Issue #218: any role adds a contact. Adding never changes a contact that
+  // is already there: the kernel looks for the email, then the phone, and
+  // when it finds a contact it writes nothing and answers with that one.
   #addForm(): VNode {
     return h(
       "div",
@@ -281,7 +283,7 @@ export class ContactsView {
         { class: "form", id: "form-contact-add" },
         { submit: (v) => this.add(v) },
         contactInputs("contact-add", typedContact(this.#addKeep ?? {})),
-        h("p", { class: "muted small" }, "A contact needs an email or a phone. Adding one sends nothing and records no consent: you record what the person said on the contact's page. If a contact with this email or phone is already here, it is changed, not added twice."),
+        h("p", { class: "muted small" }, "A contact needs an email or a phone. Adding one sends nothing and records no consent: you record what the person said on the contact's page. If a contact with this email or phone is already here, nothing is added or changed, and you are shown that contact."),
         h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, "Add the contact"), hOn("button", { type: "button", id: "contact-add-cancel" }, { click: () => ((this.#adding = false), (this.#addKeep = null), (this.#status = undefined), this.#o.onChange()) }, "Cancel")),
       ),
     );
@@ -407,11 +409,24 @@ export class ContactsView {
 
   async add(values: FormValues): Promise<void> {
     try {
-      const r = await this.#o.client.saveContact(typedContact(values));
-      this.#adding = false;
-      this.#addKeep = null;
-      const what = r.created ? "The contact was added." : r.changed ? "A contact with this email or phone was already here, so it was changed, not added." : "A contact with these details was already here. Nothing was changed.";
-      this.#status = { kind: "ok", messages: [what, "Nothing was sent, and no consent was recorded."], open: r.contact.id };
+      const r = await this.#o.client.addContact(typedContact(values));
+      if (r.created) {
+        this.#adding = false;
+        this.#addKeep = null;
+        this.#status = { kind: "ok", messages: ["The contact was added.", "Nothing was sent, and no consent was recorded."], open: r.contact.id };
+      } else {
+        // A contact with that email or phone is already here, and adding
+        // never changes one. The form stays open with what was typed; the
+        // notice names the contact and leads to its page.
+        this.#addKeep = values;
+        const found = r.matched.map((m) => (m === "email" ? "email address" : "phone number")).join(" and ") || "email or phone";
+        const name = r.contact.name && r.contact.name.text.trim() !== "" ? one(r.contact.name.text) : null;
+        this.#status = {
+          kind: "found",
+          messages: [name ? `A contact with this ${found} is already here: ${name}.` : `A contact with this ${found} is already here, without a name.`, "Nothing was added, and that contact was not changed.", "A contact is changed on its own page."],
+          open: r.contact.id,
+        };
+      }
     } catch (err) {
       // The form stays open with what was typed.
       this.#addKeep = values;

@@ -1,5 +1,5 @@
 // A workspace user saves a contact. The MCP save_contact tool (issue #214)
-// and the app's contact routes (issue #218) both call this one function, so
+// and the app's contact routes (issue #218) both write through this file, so
 // the rules are the same wherever the person works:
 //
 // - the kernel's own contact write (crm.ts), under "core" like every other
@@ -17,9 +17,13 @@
 //   with the contact when its address changes, so this entry is the record
 //   of which address they were said for.
 //
-// Without `id` the contact is matched by email, then by phone, and created
-// when there is none. With `id` that one contact is changed (crm.ts
-// updateContact).
+// Three ways in:
+// - saveContactByUser without `id` (the MCP tool): the contact is matched by
+//   email, then by phone, and changed, or created when there is none;
+// - saveContactByUser with `id` (a contact's page in the app): that one
+//   contact is changed (crm.ts updateContact);
+// - addContactByUser ("Add a contact" in the app): a contact is added, and
+//   one that is already there is never changed (crm.ts addContact).
 import type { ContactInput } from "../../contract/v0/types.ts";
 import { CORE_REQUESTER } from "./approvals.ts";
 import { stoppedOn, type Channel } from "./consent.ts";
@@ -65,13 +69,28 @@ export async function saveContactByUser(env: KernelEnv, input: ContactInput, by:
     if (await stoppedOn(env, change.contactId, change.channel)) throw new StopKept(change.channel);
   };
   const saved = id === undefined ? await crm.saveContact(env, CORE_REQUESTER, input, null, keepStoppedAddress) : await crm.updateContact(env, CORE_REQUESTER, id, input, null, keepStoppedAddress);
-  if (saved.changed) {
-    const changes = addressChanges(saved);
-    await crm.appendHistory(env, CORE_REQUESTER, saved.contact.id, {
-      kind: "contact.saved",
-      summary: summary(saved, by),
-      data: { by: by.userId, via: by.via, created: saved.created, fields: saved.fields, ...(changes ? { changes } : {}) },
-    });
-  }
+  await noteOnTimeline(env, saved, by);
   return saved;
+}
+
+// "Add a contact" in the app (issue #218). Adding never changes a contact
+// that is already there: when the typed email or phone finds one, nothing
+// is written, and the answer is that contact with `created` false and
+// `matched` saying what found it. A contact is changed on its own page
+// (saveContactByUser with its id), where the person sees whom they change.
+export async function addContactByUser(env: KernelEnv, input: ContactInput, by: SavedBy): Promise<SavedContact> {
+  const added = await crm.addContact(env, CORE_REQUESTER, input);
+  await noteOnTimeline(env, added, by);
+  return added;
+}
+
+// A save that wrote something is noted on the contact's timeline.
+async function noteOnTimeline(env: KernelEnv, saved: SavedContact, by: SavedBy): Promise<void> {
+  if (!saved.changed) return;
+  const changes = addressChanges(saved);
+  await crm.appendHistory(env, CORE_REQUESTER, saved.contact.id, {
+    kind: "contact.saved",
+    summary: summary(saved, by),
+    data: { by: by.userId, via: by.via, created: saved.created, fields: saved.fields, ...(changes ? { changes } : {}) },
+  });
 }

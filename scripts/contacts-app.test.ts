@@ -50,7 +50,8 @@ describe("contacts in the app: any role adds and corrects one", () => {
     const r = await A.post("/contacts", { name: "Sam Example", phone: "+1 202 555 0143" }, staff);
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.created, true);
-    assert.equal(r.body.changed, true);
+    assert.deepEqual(r.body.matched, []);
+    assert.deepEqual(Object.keys(r.body).sort(), ["contact", "created", "matched"]);
     id = r.body.contact.id;
     assert.equal(r.body.contact.phone, "+12025550143");
     assert.equal(r.body.contact.email, null);
@@ -64,26 +65,66 @@ describe("contacts in the app: any role adds and corrects one", () => {
     assert.deepEqual(c.stops, { email: { withdrawal: null, suppressions: [] }, sms: { withdrawal: null, suppressions: [] } });
   });
 
-  test("an add that matches a contact changes that one and says so; the same again writes nothing", async () => {
-    const r = await A.post("/contacts", { phone: "+12025550143", email: "Sam@Example.com" }, marketer);
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.created, false);
-    assert.equal(r.body.changed, true);
-    assert.equal(r.body.contact.id, id);
-    assert.equal(r.body.contact.email, "sam@example.com");
-    assert.equal(r.body.contact.name.text, "Sam Example", "a field left out keeps what is stored");
-    const entries = await saved(id);
-    assert.equal(entries.length, 2);
-    const changed = entries.find((h) => h.data?.value.created === false)!;
-    // The entry names what changed, not what was sent: the phone is as it was.
-    assert.equal(changed.summary.text, "A workspace user changed this contact's email address");
-    assert.deepEqual(changed.data?.value, { by: marketer.user.id, via: "app", created: false, fields: ["email"], changes: { email: { from: null, to: "sam@example.com" } } });
+  // Issue #218 (review): Add was match-or-create, so a new name and a new
+  // email with an existing contact's phone turned that record into the new
+  // person. Add now only adds.
+  test("Add never changes a contact that is already there: the answer is that contact, untouched, and what found it (issue #218)", async () => {
+    const list = async () => (await A.get("/contacts", owner)).body.contacts as { id: string }[];
+    const before = (await list()).length;
+    const untouched = async (why: string, contacts = before) => {
+      const c = (await one(id)).contact;
+      assert.deepEqual([c.name.text, c.email, c.phone], ["Sam Example", null, "+12025550143"], why);
+      assert.equal((await saved(id)).length, 1, `${why}: no timeline entry`);
+      assert.equal((await list()).length, contacts, `${why}: no contact was added`);
+    };
+    // Every role: a new name and a new email with this contact's phone, as typed in any form.
+    for (const [as, phone] of [
+      [staff, "+12025550143"],
+      [marketer, "+1 (202) 555-0143"],
+      [owner, "0012025550143"],
+    ] as const) {
+      const r = await A.post("/contacts", { name: "Jo Example", email: "jo@example.com", phone }, as);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual(Object.keys(r.body).sort(), ["contact", "created", "matched"]);
+      assert.equal(r.body.created, false);
+      assert.deepEqual(r.body.matched, ["phone"]);
+      assert.equal(r.body.contact.id, id);
+      assert.deepEqual([r.body.contact.name.text, r.body.contact.email, r.body.contact.phone], ["Sam Example", null, "+12025550143"], "the answer is the contact as it is");
+      await untouched(as.user.role);
+    }
+    assert.equal((await A.get(`/contacts?text=${encodeURIComponent("jo@example.com")}`, owner)).body.contacts.length, 0);
 
-    const again = await A.post("/contacts", { phone: "+12025550143", email: "sam@example.com" }, marketer);
-    assert.equal(again.status, 200);
-    assert.equal(again.body.created, false);
-    assert.equal(again.body.changed, false);
-    assert.equal((await saved(id)).length, 2, "no entry for a save that changed nothing");
+    // The email is what finds a contact first; both are named when both do.
+    const alex = await A.post("/contacts", { name: "Alex Example", email: "alex@example.com", phone: "+12025550144" }, owner);
+    assert.equal(alex.status, 201, JSON.stringify(alex.body));
+    const byEmail = await A.post("/contacts", { name: "Someone Else", email: "ALEX@example.com" }, staff);
+    assert.equal(byEmail.status, 200, JSON.stringify(byEmail.body));
+    assert.deepEqual([byEmail.body.created, byEmail.body.matched, byEmail.body.contact.id], [false, ["email"], alex.body.contact.id]);
+    const both = await A.post("/contacts", { email: "alex@example.com", phone: "+12025550144" }, staff);
+    assert.deepEqual([both.status, both.body.created, both.body.matched, both.body.contact.id], [200, false, ["email", "phone"], alex.body.contact.id]);
+    assert.equal((await one(alex.body.contact.id)).contact.name.text, "Alex Example");
+    assert.equal((await saved(alex.body.contact.id)).length, 1);
+
+    // One contact's email with another's phone: refused, as before, and nothing is changed.
+    const two = await A.post("/contacts", { name: "Two People", email: "alex@example.com", phone: "+12025550143" }, owner);
+    assert.equal(two.status, 400, JSON.stringify(two.body));
+    assert.equal(two.body.error.message, "the email and the phone belong to two different contacts");
+    // Alex Example is the one contact that was added in this test.
+    await untouched("two contacts", before + 1);
+    assert.equal((await one(alex.body.contact.id)).contact.phone, "+12025550144");
+  });
+
+  test("two adds of the same new contact at once make one contact; the other is told it is already there", async () => {
+    const answers = await Promise.all([A.post("/contacts", { name: "Race One", email: "race@example.com" }, staff), A.post("/contacts", { name: "Race Two", email: "race@example.com" }, marketer)]);
+    assert.deepEqual(answers.map((r) => r.status).sort(), [200, 201], JSON.stringify(answers.map((r) => r.body)));
+    const made = answers.find((r) => r.status === 201)!;
+    const found = answers.find((r) => r.status === 200)!;
+    assert.equal(found.body.contact.id, made.body.contact.id);
+    assert.deepEqual([found.body.created, found.body.matched], [false, ["email"]]);
+    const c = (await one(made.body.contact.id)).contact;
+    assert.equal(c.name.text, made.body.contact.name.text, "the one that was added keeps its own name");
+    assert.equal((await saved(made.body.contact.id)).length, 1);
+    assert.equal((await A.get(`/contacts?text=${encodeURIComponent("race@example.com")}`, owner)).body.contacts.length, 1);
   });
 
   test("negative: no address, a bad address and a field the app does not take are refused, and nothing is added", async () => {
@@ -114,20 +155,22 @@ describe("contacts in the app: any role adds and corrects one", () => {
   });
 
   test("a contact is corrected by its id: what is given changes, the rest stays", async () => {
-    const r = await A.post(`/contacts/${id}`, { name: "Sam Q. Example" }, staff);
+    const r = await A.post(`/contacts/${id}`, { name: "Sam Q. Example", email: "Sam@Example.com" }, staff);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.changed, true);
     assert.equal(r.body.contact.name.text, "Sam Q. Example");
     assert.equal(r.body.contact.email, "sam@example.com");
-    assert.equal(r.body.contact.phone, "+12025550143");
+    assert.equal(r.body.contact.phone, "+12025550143", "a field left out keeps what is stored");
     const entries = await saved(id);
-    assert.equal(entries.length, 3);
-    assert.ok(entries.some((h) => JSON.stringify(h.data?.value) === JSON.stringify({ by: staff.user.id, via: "app", created: false, fields: ["name"] })), JSON.stringify(entries));
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].summary.text, "A workspace user changed this contact's email address and name");
+    assert.deepEqual(entries[0].data?.value, { by: staff.user.id, via: "app", created: false, fields: ["email", "name"], changes: { email: { from: null, to: "sam@example.com" } } });
 
-    const same = await A.post(`/contacts/${id}`, { name: "Sam Q. Example" }, staff);
+    // The same again, each in another spelling: nothing changed, so nothing is written.
+    const same = await A.post(`/contacts/${id}`, { name: "Sam Q. Example", email: "sam@example.com", phone: "+1 202 555 0143" }, staff);
     assert.equal(same.status, 200);
     assert.equal(same.body.changed, false);
-    assert.equal((await saved(id)).length, 3);
+    assert.equal((await saved(id)).length, 2, "no entry for a save that changed nothing");
   });
 
   // Issue #218 (review): consent and a stop stay with the contact when its
@@ -166,8 +209,9 @@ describe("contacts in the app: any role adds and corrects one", () => {
   });
 
   test("negative: an unknown id, and an address another contact has, are refused; nothing is merged", async () => {
-    const other = await A.post("/contacts", { name: "Alex Example", email: "alex@example.com", phone: "+12025550144" }, owner);
-    assert.equal(other.status, 201, JSON.stringify(other.body));
+    // Alex Example (alex@example.com, +12025550144) was added above.
+    const [other] = (await A.get(`/contacts?text=${encodeURIComponent("alex@example.com")}`, owner)).body.contacts as { id: string }[];
+    assert.ok(other, "the other contact is there");
     const none = await A.post("/contacts/no-such-contact", { name: "Nobody" }, owner);
     assert.equal(none.status, 404);
     assert.equal(none.body.error.code, "contact.unknown");
@@ -191,8 +235,8 @@ describe("contacts in the app: any role adds and corrects one", () => {
     assert.equal(mine.email, "sam@example.com");
     assert.equal(mine.phone, "+12025550143");
     assert.equal(mine.name.text, "Sam Q. Example");
-    assert.equal((await saved(id)).length, 3, "a refused save leaves no timeline entry");
-    assert.equal((await one(other.body.contact.id)).contact.email, "alex@example.com");
+    assert.equal((await saved(id)).length, 2, "a refused save leaves no timeline entry");
+    assert.equal((await one(other.id)).contact.email, "alex@example.com");
   });
 
   test("with the Owner's default country, a number typed without one is kept in full form too", async () => {
@@ -213,16 +257,13 @@ describe("contacts in the app: a stop stays with the contact, and its page says 
     id = made.body.contact.id;
     assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "withdrawn" }, staff)).status, 200);
 
-    for (const [path, body] of [
-      [`/contacts/${id}`, { email: "morgan.new@example.com" }],
-      // An add that matches the contact by its phone would move the email too.
-      ["/contacts", { phone: "+12025550161", email: "morgan.new@example.com" }],
-    ] as const) {
-      const no = await A.post(path, body, owner);
-      assert.equal(no.status, 409, JSON.stringify(no.body));
-      assert.equal(no.body.error.code, "contact.stop-kept");
-      assert.equal(no.body.error.message, "This contact asked to stop getting marketing email, and that is kept with the contact. Their email address cannot be changed, because the stop would be left behind. Nothing was saved.");
-    }
+    const no = await A.post(`/contacts/${id}`, { email: "morgan.new@example.com" }, owner);
+    assert.equal(no.status, 409, JSON.stringify(no.body));
+    assert.equal(no.body.error.code, "contact.stop-kept");
+    assert.equal(no.body.error.message, "This contact asked to stop getting marketing email, and that is kept with the contact. Their email address cannot be changed, because the stop would be left behind. Nothing was saved.");
+    // An add with the contact's phone and another email changes nothing either: Add never changes a contact.
+    const add = await A.post("/contacts", { phone: "+12025550161", email: "morgan.new@example.com" }, owner);
+    assert.deepEqual([add.status, add.body.created, add.body.matched, add.body.contact.id, add.body.contact.email], [200, false, ["phone"], id, EMAIL]);
     assert.equal((await one(id)).contact.email, EMAIL);
     assert.equal((await A.get(`/contacts?text=${encodeURIComponent("morgan.new")}`, owner)).body.contacts.length, 0, "no second contact was made for the new address");
 

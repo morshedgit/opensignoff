@@ -1906,7 +1906,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.ok(!has(now, "dnc-remove"), "the first address's answer is not shown beside the second");
   });
 
-  test("every role adds a contact from the Contacts page; the answer says added, changed or nothing changed; a refusal keeps the form", async () => {
+  test("every role adds a contact from the Contacts page; one that is already here is named and linked, never changed; a refusal keeps the form (issue #218)", async () => {
     for (const role of ROLES) {
       const { kernel, sent, page } = await as(role);
       let view = await page("#/contacts");
@@ -1915,7 +1915,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       assert.deepEqual(tabs(view), role === "owner" ? OWNER_TABS : [["#/contacts", "People"]], role);
       await byId(view, "contact-add").on.click!();
       view = await page("#/contacts");
-      assert.match(textContent(byId(view, "form-contact-add")), /A contact needs an email or a phone\. Adding one sends nothing and records no consent/);
+      assert.match(textContent(byId(view, "form-contact-add")), /A contact needs an email or a phone\. Adding one sends nothing and records no consent: you record what the person said on the contact's page\. If a contact with this email or phone is already here, nothing is added or changed, and you are shown that contact\./);
       await byId(view, "form-contact-add").on.submit!({ name: " Sam Example ", email: "Sam@Example.com", phone: "+1 202 555 0143" });
       assert.deepEqual(sent, [`/api/contacts {"name":"Sam Example","email":"Sam@Example.com","phone":"+1 202 555 0143"}`]);
       view = await page("#/contacts");
@@ -1927,16 +1927,31 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       assert.equal(kernel.consents.size, 0, "adding a contact records no consent");
       assert.ok(!has(view, "form-contact-add"), "the form closes");
 
-      // The same phone: that contact is changed, not added twice.
+      // Another name and another email with that contact's phone: nothing is
+      // added and the contact is not changed. The notice names the contact
+      // and what found it, and links to its page; the form stays as typed.
+      const untouched = () => assert.deepEqual(kernel.contacts.map((c) => [c.id, c.name?.text, c.email, c.phone]), [[made.id, "Sam Example", "sam@example.com", "+12025550143"]], role);
       await byId(view, "contact-add").on.click!();
-      await byId(await page("#/contacts"), "form-contact-add").on.submit!({ name: "Sam Q. Example", email: "", phone: "+12025550143" });
+      await byId(await page("#/contacts"), "form-contact-add").on.submit!({ name: "Jo Example", email: "jo@example.com", phone: "+12025550143" });
       view = await page("#/contacts");
-      assert.match(textContent(byId(view, "contacts-status")), /^A contact with this email or phone was already here, so it was changed, not added\. /);
-      assert.deepEqual(kernel.contacts.map((c) => c.name?.text), ["Sam Q. Example"]);
-      await byId(view, "contact-add").on.click!();
-      await byId(await page("#/contacts"), "form-contact-add").on.submit!({ name: "Sam Q. Example", email: "sam@example.com", phone: "" });
+      assert.equal(textContent(byId(view, "contacts-status")), "A contact with this phone number is already here: Sam Example. Nothing was added, and that contact was not changed. A contact is changed on its own page. Open the contact");
+      assert.equal(byId(view, "contacts-status").attrs.class, "notice", "not marked as a success");
+      assert.equal(byId(view, "contact-found-open").attrs.href, `#/contacts/${made.id}`);
+      assert.ok(!has(view, "contact-added-open"));
+      assert.deepEqual(["name", "email", "phone"].map((f) => byId(view, `f-contact-add-${f}`).attrs.value), ["Jo Example", "jo@example.com", "+12025550143"], "the form stays open with what was typed");
+      untouched();
+      // The email alone, and both: each names what found the contact.
+      await byId(view, "form-contact-add").on.submit!({ name: "", email: "SAM@example.com", phone: "" });
+      assert.match(textContent(byId(await page("#/contacts"), "contacts-status")), /^A contact with this email address is already here: Sam Example\. /);
+      await byId(await page("#/contacts"), "form-contact-add").on.submit!({ name: "Sam Q. Example", email: "sam@example.com", phone: "+1 202 555 0143" });
+      assert.match(textContent(byId(await page("#/contacts"), "contacts-status")), /^A contact with this email address and phone number is already here: Sam Example\. /);
+      untouched();
+      // Without the phone, the new person is added.
+      await byId(await page("#/contacts"), "form-contact-add").on.submit!({ name: "Jo Example", email: "jo@example.com", phone: "" });
       view = await page("#/contacts");
-      assert.match(textContent(byId(view, "contacts-status")), /^A contact with these details was already here\. Nothing was changed\. /);
+      assert.match(textContent(byId(view, "contacts-status")), /^The contact was added\. /);
+      assert.ok(!has(view, "form-contact-add"));
+      assert.deepEqual(kernel.contacts.map((c) => c.name?.text).sort(), ["Jo Example", "Sam Example"]);
 
       // A refusal: the kernel's words, and the form stays with what was typed.
       await byId(view, "contact-add").on.click!();
@@ -1944,11 +1959,25 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       view = await page("#/contacts");
       assert.equal(alert(view), "Could not add the contact.a contact needs an email or a phone");
       assert.equal(byId(view, "f-contact-add-name").attrs.value, "No Address");
-      assert.equal(kernel.contacts.length, 1);
+      assert.equal(kernel.contacts.length, 2);
       await byId(view, "contact-add-cancel").on.click!();
       view = await page("#/contacts");
       assert.ok(!has(view, "form-contact-add") && findAll(view, (e) => e.attrs.role === "alert").length === 0);
     }
+
+    // A contact with no name, and a name with a hidden character: the notice is text.
+    const { kernel, page } = await as("staff");
+    kernel.contacts.push(person("c-1", null, "noname@example.com", null), person("c-2", "Pat‮Example", "pat@example.com", null));
+    await byId(await page("#/contacts"), "contact-add").on.click!();
+    await byId(await page("#/contacts"), "form-contact-add").on.submit!({ name: "Typed", email: "noname@example.com", phone: "" });
+    let view = await page("#/contacts");
+    assert.equal(textContent(byId(view, "contacts-status")), "A contact with this email address is already here, without a name. Nothing was added, and that contact was not changed. A contact is changed on its own page. Open the contact");
+    assert.equal(byId(view, "contact-found-open").attrs.href, "#/contacts/c-1");
+    await byId(view, "form-contact-add").on.submit!({ name: "Typed", email: "pat@example.com", phone: "" });
+    view = await page("#/contacts");
+    const said = textContent(byId(view, "contacts-status"));
+    assert.ok(said.includes("U+202E") && !said.includes("‮"), "a hidden character in the name is shown as a marker");
+    assert.equal(kernel.contacts.length, 2);
   });
 
   test("a contact's page: the details, and for each channel the state, who recorded it, how and when", async () => {
