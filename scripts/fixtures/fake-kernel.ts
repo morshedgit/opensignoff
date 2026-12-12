@@ -757,8 +757,10 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (r) return r;
     }
     if (/^\/api\/(pages|settings|contacts|contact-deletions|do-not-contact|suppressions|segments)(\/|$)/.test(path)) {
-      // Like the kernel, every request that changes something carries JSON.
+      // Like the kernel, every request that changes something carries JSON,
+      // and these routes answer only someone who is signed in.
       if (request.method !== "GET" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
+      if (!signedIn) return error(401, "auth.required", "Sign in first.");
       const r = await pagesRoutes(request, path);
       if (r) return r;
     }

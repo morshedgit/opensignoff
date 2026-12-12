@@ -14,6 +14,9 @@ export type Handlers = {
   // name and value, like FormData). May return a promise; tests await it.
   submit?: (values: FormValues) => void | Promise<void>;
   click?: () => void | Promise<void>;
+  // On a text box: called with what the box holds each time the person
+  // changes it (a key, a paste, the search box's own clear button).
+  input?: (value: string) => void;
 };
 
 export type VElement = {

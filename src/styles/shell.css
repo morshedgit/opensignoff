@@ -114,6 +114,13 @@ button + .field { margin-top: 16px; }
 :not(.buttons, .confirm, .move, .pager) > button + button { margin-left: 8px; }
 .field > label, .field > span { font-weight: 500; font-size: 0.93rem; }
 .field.check { grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
+/* A search box with a button beside it; on a narrow screen the button goes
+   under the box. The box has no button of its own: the list under it
+   changes as the person types. The box is as tall as the button. */
+.searchbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0 0 var(--gap); }
+.searchbar > form { flex: 0 1 420px; margin: 0; }
+.searchbar .field { margin: 0; }
+.searchbar input { min-height: var(--row); }
 input, select, textarea, button { font: inherit; color: inherit; }
 input, select, textarea { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); width: 100%; }
 input:hover, select:hover, textarea:hover { border-color: var(--fg); }
@@ -165,6 +172,11 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .table-card tbody tr:hover > * { background: color-mix(in srgb, var(--fill) 35%, transparent); }
 .table-card tbody tr:last-child > * { border-bottom: 0; }
 .table-card tbody th, .table-card tbody td:first-child { font-weight: 500; }
+/* A row heading that is a link to the row's own page (a name in the People
+   list) reads as the name: the ink colour and the heading's weight. It is
+   underlined when pointed at and on keyboard focus. */
+.table-card tbody th > a { color: var(--fg); text-decoration: none; }
+.table-card tbody th > a:hover, .table-card tbody th > a:focus-visible { text-decoration: underline; }
 .table-card ul { margin: 0; padding-left: 18px; }
 .table-card button { min-height: 34px; padding: 0 10px; font-size: 0.9rem; white-space: nowrap; }
 .pager { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }

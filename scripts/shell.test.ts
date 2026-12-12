@@ -19,12 +19,13 @@ import { httpClient, KernelApiError, type KernelClient } from "../src/shell/clie
 import { copier, selectText } from "../src/shell/clipboard.ts";
 import { hiddenChars, reveal } from "../src/shell/visible.ts";
 import { diffLines, hunks } from "../src/shell/diff.ts";
-import { showOpenTabs, toDom } from "../src/shell/dom.ts";
+import { replaceById, showOpenTabs, toDom } from "../src/shell/dom.ts";
 import { formInput, PluginView } from "../src/shell/plugin-view.ts";
-import { frameTables, parseHash, Shell } from "../src/shell/routes.ts";
+import { frameTables, parseHash, Shell, type ShellOptions } from "../src/shell/routes.ts";
+import { SEARCH_PAUSE_MS, type After } from "../src/shell/contacts-view.ts";
 import { HomeView } from "../src/shell/home-view.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
-import { findAll, h, previewFrame, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
+import { findAll, h, hOn, previewFrame, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
 import { createFakeKernel, examplePagePayload, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
@@ -1539,7 +1540,7 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
 describe("contacts in the app: the tabs, add, a contact's page, consent, deletion on request and the lists (issues #218, #221)", () => {
   type Role = "owner" | "marketer" | "staff";
   const ROLES: readonly Role[] = ["owner", "marketer", "staff"];
-  async function as(role: Role = "owner") {
+  async function as(role: Role = "owner", opts: ShellOptions = {}) {
     const kernel = await createFakeKernel({ seed: false, role });
     // Every body the shell sends, as "<path> <json>".
     const sent: string[] = [];
@@ -1568,8 +1569,10 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       }
       return answer;
     });
-    const shell = new Shell(client, () => {}, FORMAT);
-    return { kernel, client, sent, hold, page: (hash: string) => shell.render(parseHash(hash)) };
+    // How many times the shell asked for the whole page to be drawn again.
+    const redraws = { n: 0 };
+    const shell = new Shell(client, () => void redraws.n++, FORMAT, opts);
+    return { kernel, client, sent, hold, redraws, page: (hash: string) => shell.render(parseHash(hash)) };
   }
   const person = (id: string, name: string | null, email: string | null, phone: string | null) => ({ id, name: name === null ? null : { kind: "untrusted_text" as const, text: name, source: "plugin" }, email, phone, updatedAt: "2026-12-11T10:00:00.000Z" });
   const pat = () => person("c-1", "Pat Example", "pat@example.com", "+12025550143");
@@ -1720,19 +1723,29 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     }
   });
 
-  test("People: the search asks the kernel; no match names the search and offers to clear it; a full list says it is not everyone", async () => {
-    const { kernel, page } = await as("staff");
+  test("People: the search box has no button and Enter asks the kernel at once; no match names the search and offers to clear it; a full list says it is not everyone (issue #221)", async () => {
+    const { kernel, redraws, page } = await as("staff");
     kernel.contacts.push(pat(), person("c-2", null, "other@example.com", null));
     let view = await page("#/contacts");
     const box = byId(view, "f-contact-text");
     assert.deepEqual([box.attrs.type, box.attrs.name, box.attrs.value], ["search", "text", ""]);
     assert.equal(textContent(byTag(view, "label").find((l) => l.attrs.for === "f-contact-text")!), "Search by name or email");
-    assert.deepEqual(buttons(byId(view, "form-contact-search")), ["Search", "Add a contact"]);
-    await byId(view, "form-contact-search").on.submit!({ text: " other " });
+    // The form holds the box and nothing else, so Enter sends it. "Add a
+    // contact" is beside the form, not in it.
+    const bar = byId(view, "contacts-search");
+    assert.equal(bar.attrs.class, "searchbar");
+    assert.deepEqual(bar.children.map((c) => (c.kind === "el" ? [c.tag, c.attrs.id] : null)), [["form", "form-contact-search"], ["button", "contact-add"]]);
+    const form = byId(bar, "form-contact-search");
+    assert.deepEqual([byTag(form, "input").length, buttons(form)], [1, []]);
+    assert.deepEqual([byId(bar, "contact-add").attrs.type, buttons(bar)], ["button", ["Add a contact"]]);
+    // Enter asks at once. This shell cannot change a part of the page (the
+    // browser's can, see the next test), so it asks for the whole page.
+    await form.on.submit!({ text: " other " });
+    assert.equal(redraws.n, 1);
     view = await page("#/contacts");
     assert.ok(kernel.requests.some((r) => r.includes("/api/contacts?text=other&limit=100")), JSON.stringify(kernel.requests));
     assert.ok(has(view, "contact-c-2") && !has(view, "contact-c-1"));
-    assert.equal(byId(view, "f-contact-text").attrs.value, "other", "the box keeps the search");
+    assert.equal(byId(view, "f-contact-text").attrs.value, " other ", "the box keeps what was typed");
     assert.equal(textContent(byId(view, "contacts-count")), '1 contact matches "other".');
 
     await byId(view, "form-contact-search").on.submit!({ text: "<b>nobody</b>" });
@@ -1763,6 +1776,242 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.equal(textContent(byId(view, "contacts-count")), "The 100 most recently changed contacts are shown. Search by name or email to find another.");
     await byId(view, "form-contact-search").on.submit!({ text: "person" });
     assert.equal(textContent(byId(await empty.page("#/contacts"), "contacts-count")), 'The 100 most recently changed contacts that match "person" are shown. Type more of the name or the email to find another.');
+  });
+
+  // A shell with the wait before a search by hand: `waits` holds each wait
+  // that was started, `on()` counts those neither stopped nor passed, and
+  // `pass()` lets the pause pass for the one that is on. With `part`, the
+  // shell can change a part of the page, as the browser's does (app.ts), and
+  // `replaced` holds each part it put in the page.
+  async function typing(role: Role = "staff", part = true) {
+    const replaced: VElement[] = [];
+    const waits: { ms: number; stopped: boolean; passed: boolean; run: () => void }[] = [];
+    const after: After = (ms, run) => {
+      const wait = { ms, stopped: false, passed: false, run };
+      waits.push(wait);
+      return () => void (wait.stopped = true);
+    };
+    const on = () => waits.filter((w) => !w.stopped && !w.passed);
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    };
+    const pass = async () => {
+      assert.equal(on().length, 1, "one wait is on");
+      const [wait] = on();
+      wait.passed = true;
+      wait.run();
+      await settle();
+    };
+    const shell = await as(role, part ? { after, replace: (node) => void replaced.push(node as VElement) } : { after });
+    return { ...shell, replaced, waits, pass, settle, on: () => on().length };
+  }
+  // A node without the code of its handlers, so that two draws of the same thing are equal.
+  const shape = (n: VNode): unknown => (n.kind === "text" ? n.text : { tag: n.tag, attrs: n.attrs, on: Object.keys(n.on).sort(), children: n.children.map(shape) });
+  const count = (n: VNode) => textContent(byId(n, "contacts-count"));
+  const three = () => [pat(), person("c-2", null, "other@example.com", null), person("c-3", "Sam Example", "sam@example.com", null)];
+
+  test("People: the list changes as the person types, with one request after a short pause, and only the list is put in the page (issue #221)", async () => {
+    const { kernel, replaced, waits, pass, redraws, page } = await typing();
+    kernel.contacts.push(...three());
+    const box = byId(await page("#/contacts"), "f-contact-text");
+    kernel.requests.length = 0;
+    // Three keys in a row: each starts the wait again, and the kernel is not asked.
+    for (const text of ["s", "sa", "sam"]) box.on.input!(text);
+    assert.equal(SEARCH_PAUSE_MS, 250);
+    assert.deepEqual(waits.map((w) => [w.ms, w.stopped]), [[250, true], [250, true], [250, false]]);
+    assert.deepEqual([kernel.requests, replaced.length], [[], 0]);
+    // The pause passes: one request, for what the box holds.
+    await pass();
+    assert.deepEqual(kernel.requests, ["GET /api/contacts?text=sam&limit=100"]);
+    // The list alone is put in the page. Nothing else is drawn again, so the
+    // box stays the one the person is typing in.
+    assert.deepEqual([redraws.n, replaced.length], [0, 1]);
+    const list = replaced[0];
+    assert.deepEqual([list.tag, list.attrs.id], ["div", "contacts-results"]);
+    assert.ok(has(list, "contact-c-3") && !has(list, "contact-c-1") && !has(list, "contact-c-2"));
+    assert.equal(count(list), '1 contact matches "sam".');
+    assert.equal(byTag(list, "input").length + byTag(list, "form").length, 0);
+    // Its table has the frame that every table of a whole page has.
+    assert.deepEqual(findAll(list, (e) => e.attrs.class === "table-card").map((frame) => frame.children.map((c) => (c.kind === "el" ? c.attrs.id : null))), [["contacts-table"]]);
+    // It is the list a whole page shows for that text, and that page has the text in its box.
+    const whole = await page("#/contacts");
+    assert.deepEqual(shape(list), shape(byId(whole, "contacts-results")));
+    assert.equal(byId(whole, "f-contact-text").attrs.value, "sam");
+
+    // Spaces around the text are not searched for.
+    kernel.requests.length = 0;
+    box.on.input!("  sam ");
+    await pass();
+    assert.deepEqual([kernel.requests, count(replaced[1])], [["GET /api/contacts?text=sam&limit=100"], '1 contact matches "sam".']);
+    assert.equal(byId(await page("#/contacts"), "f-contact-text").attrs.value, "  sam ", "the box keeps them");
+    // No match while typing; an emptied box brings everyone back.
+    box.on.input!("<b>nobody</b>");
+    await pass();
+    assert.deepEqual(replaced[2].children.map((c) => (c.kind === "el" ? c.attrs.id : null)), ["contacts-no-match"]);
+    assert.equal(textContent(replaced[2]), 'No contact matches "<b>nobody</b>".Clear the search');
+    assert.equal(byTag(replaced[2], "b").length, 0, "what was typed is text");
+    box.on.input!("");
+    await pass();
+    assert.deepEqual([kernel.requests.at(-1), count(replaced[3])], ["GET /api/contacts?limit=100", "3 contacts."]);
+    assert.equal(redraws.n, 0);
+    // "Clear the search" empties the box, which takes a whole page.
+    box.on.input!("nobody");
+    await pass();
+    await byId(replaced[4], "contact-search-clear").on.click!();
+    assert.equal(redraws.n, 1);
+    const cleared = await page("#/contacts");
+    assert.deepEqual([byId(cleared, "f-contact-text").attrs.value, count(cleared)], ["", "3 contacts."]);
+
+    // A shell that cannot change a part of the page asks for the whole page after the pause.
+    const plain = await typing("staff", false);
+    plain.kernel.contacts.push(...three());
+    byId(await plain.page("#/contacts"), "f-contact-text").on.input!("sam");
+    assert.equal(plain.redraws.n, 0);
+    await plain.pass();
+    assert.deepEqual([plain.replaced.length, plain.redraws.n], [0, 1]);
+    assert.equal(count(await plain.page("#/contacts")), '1 contact matches "sam".');
+  });
+
+  test("People: the last list asked for wins, however late the answer to an earlier one comes; Enter does not wait (issue #221)", async () => {
+    const { kernel, hold, replaced, waits, pass, settle, redraws, page } = await typing();
+    kernel.contacts.push(...three());
+    const view = await page("#/contacts");
+    const box = byId(view, "f-contact-text");
+    // Two lists are asked for, and the answers come the other way round.
+    const first = hold("GET", "/api/contacts");
+    const second = hold("GET", "/api/contacts");
+    box.on.input!("pat");
+    await pass();
+    await first.asked;
+    box.on.input!("other");
+    await pass();
+    await second.asked;
+    assert.equal(replaced.length, 0);
+    second.release();
+    await settle();
+    assert.deepEqual(replaced.map(count), ['1 contact matches "other".']);
+    first.release();
+    await settle();
+    assert.deepEqual(replaced.map(count), ['1 contact matches "other".'], "the answer for \"pat\" is dropped");
+
+    // An answer that comes while the person types on is shown, and says
+    // which text it is for: no later list was asked for yet.
+    const slow = hold("GET", "/api/contacts");
+    box.on.input!("sa");
+    await pass();
+    await slow.asked;
+    box.on.input!("sam");
+    slow.release();
+    await settle();
+    assert.equal(count(replaced[1]), '1 contact matches "sa".');
+    await pass();
+    assert.equal(count(replaced[2]), '1 contact matches "sam".');
+
+    // Enter stops the wait that is on and asks at once. The answer still out
+    // for the list before it is dropped.
+    const out = hold("GET", "/api/contacts");
+    box.on.input!("pat");
+    await pass();
+    await out.asked;
+    box.on.input!("othe");
+    kernel.requests.length = 0;
+    await byId(view, "form-contact-search").on.submit!({ text: "other" });
+    assert.equal(waits.at(-1)!.stopped, true);
+    assert.deepEqual(kernel.requests, ["GET /api/contacts?text=other&limit=100"]);
+    assert.equal(count(replaced[3]), '1 contact matches "other".');
+    out.release();
+    await settle();
+    assert.deepEqual([replaced.length, redraws.n], [4, 0]);
+  });
+
+  test("People: a search that waits, or whose answer is still out, changes nothing once the whole page is drawn, the tab or the screen is left, or the person is signed out (issue #221)", async () => {
+    const { kernel, client, hold, replaced, pass, settle, redraws, on, page } = await typing();
+    kernel.contacts.push(...three());
+    let box = byId(await page("#/contacts"), "f-contact-text");
+    // A whole page drawn while a search waits shows the list for the text in the box, and the wait is over.
+    box.on.input!("other");
+    assert.equal(on(), 1);
+    let view = await page("#/contacts");
+    assert.equal(on(), 0);
+    assert.deepEqual([byId(view, "f-contact-text").attrs.value, count(view)], ["other", '1 contact matches "other".']);
+    // One drawn while an answer is out asks for its own list, and the answer is dropped.
+    const out = hold("GET", "/api/contacts");
+    box.on.input!("pat");
+    await pass();
+    await out.asked;
+    view = await page("#/contacts");
+    assert.equal(count(view), '1 contact matches "pat".');
+    out.release();
+    await settle();
+    assert.equal(replaced.length, 0);
+
+    // Another tab: the search is gone with its wait.
+    box.on.input!("other");
+    await page("#/contacts/deletions");
+    assert.equal(on(), 0);
+    box = byId(await page("#/contacts"), "f-contact-text");
+    assert.equal(box.attrs.value, "");
+    // Another screen: an answer that comes afterwards is not put in it.
+    const left = hold("GET", "/api/contacts");
+    box.on.input!("pat");
+    await pass();
+    await left.asked;
+    await page("#/contacts/c-1");
+    left.release();
+    await settle();
+    assert.deepEqual([replaced.length, redraws.n], [0, 0]);
+
+    // The session ended: the whole page is asked for, which is the sign-in
+    // form. No error is put where the list was.
+    box = byId(await page("#/contacts"), "f-contact-text");
+    box.on.input!("pat");
+    await client.logout();
+    await pass();
+    assert.deepEqual([replaced.length, redraws.n], [0, 1]);
+    assert.ok(has(await page("#/contacts"), "form-sign-in"));
+
+    // An answer that comes after the person signed out is not put in the page that is shown then.
+    const next = await typing("owner");
+    next.kernel.contacts.push(...three());
+    const theirs = byId(await next.page("#/contacts"), "f-contact-text");
+    const late = next.hold("GET", "/api/contacts");
+    theirs.on.input!("pat");
+    await next.pass();
+    await late.asked;
+    await next.client.logout();
+    assert.ok(has(await next.page("#/contacts"), "form-sign-in"));
+    late.release();
+    await next.settle();
+    assert.equal(next.replaced.length, 0);
+  });
+
+  test("the browser side of the search: a change in the box reaches the view with what the box holds, and a part of the page takes the place of the element with its id (issue #221)", async () => {
+    const doc = new FakeDocument();
+    const got: string[] = [];
+    const box = toDom(hOn("input", { id: "f-contact-text", type: "search", value: "" }, { input: (value) => void got.push(value) }), doc as unknown as Document) as unknown as FakeElement;
+    for (const typed of ["sa", "sam"]) {
+      box.value = typed;
+      await box.dispatch("input", {});
+    }
+    assert.deepEqual(got, ["sa", "sam"]);
+
+    // The page: `asked` holds each selector it was searched with, `put` each node put in the place of an element.
+    const asked: string[] = [];
+    const put: FakeElement[] = [];
+    let there = true;
+    const shown = { querySelector: (selector: string) => (asked.push(selector), there ? { replaceWith: (node: Node) => void put.push(node as unknown as FakeElement) } : null) };
+    const part = h("div", { id: "contacts-results" }, h("p", { id: "contacts-count" }, "1 contact."));
+    assert.equal(replaceById(shown, part, doc as unknown as Document), true);
+    assert.deepEqual(asked, ["#contacts-results"]);
+    assert.deepEqual(put.map((e) => [e.tagName, e.getAttribute("id"), e.findAll((c) => c.getAttribute("id") === "contacts-count").length]), [["DIV", "contacts-results", 1]]);
+    // A page without that element is left as it is.
+    there = false;
+    assert.equal(replaceById(shown, part, doc as unknown as Document), false);
+    // A node without an id, a text node, or an id that is not one plain word: the page is not searched.
+    asked.length = 0;
+    for (const node of [h("div", {}, "x"), { kind: "text", text: "x" } as const, h("div", { id: "a b" }), h("div", { id: "a, #app" })]) assert.equal(replaceById(shown, node, doc as unknown as Document), false);
+    assert.deepEqual([asked, put.length], [[], 1]);
+    assert.equal(doc.htmlWrites, 0);
   });
 
   test("Delete on request is on the person's page: an Owner deletes after a confirm step and is sent to the log; a Marketer and Staff cannot", async () => {
@@ -2858,6 +3107,16 @@ describe("sidebar and Home (issue #154)", () => {
     // for on the People tab. A word longer than its line breaks; one that
     // fits stays whole.
     assert.match(css, /^body \{[^}]*overflow-wrap: break-word; \}/m, "a long word in a sentence does not widen the page");
+    // Issue #221: a name in the People list is a link that reads as the
+    // name, as in the design: the ink colour and the row heading's weight,
+    // underlined when pointed at and on keyboard focus.
+    assert.match(css, /^\.table-card tbody th, \.table-card tbody td:first-child \{ font-weight: 500; \}/m);
+    assert.match(css, /^\.table-card tbody th > a \{ color: var\(--fg\); text-decoration: none; \}/m);
+    assert.match(css, /^\.table-card tbody th > a:hover, \.table-card tbody th > a:focus-visible \{ text-decoration: underline; \}/m);
+    // The search box with "Add a contact" beside it: the button goes under
+    // the box when the two do not fit in one line, as on a phone.
+    assert.match(css, /^\.searchbar \{ display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px;/m);
+    assert.match(css, /^\.searchbar > form \{ flex: 0 1 420px; margin: 0; \}/m);
     // System fonts and the shell's own icon files only.
     assert.doesNotMatch(css, /@import|@font-face|https?:|data:/);
   });

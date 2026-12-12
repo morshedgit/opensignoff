@@ -19,7 +19,8 @@ export function toDom(node: VNode, doc: DocLike): Node {
     el.setAttribute(name, value);
   }
   for (const child of node.children) el.appendChild(toDom(child, doc));
-  const { submit, click } = node.on;
+  const { submit, click, input } = node.on;
+  if (input) el.addEventListener("input", () => input((el as HTMLInputElement).value));
   if (submit) {
     el.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -55,6 +56,22 @@ function previewFrameDom(attrs: Readonly<Record<string, string>>, doc: DocLike):
 export function mount(target: Element, node: VNode, doc: DocLike): void {
   while (target.firstChild) target.removeChild(target.firstChild);
   target.appendChild(toDom(node, doc));
+}
+
+// Puts the rendered node in the place of the element under `root` that has
+// the node's id, and leaves every other node as it is (issue #221). A search
+// box uses it to change the list under it: the box stays the element the
+// person is typing in, with its text, its caret and the phone's keyboard,
+// which a whole new page would take away. False when the node has no id or
+// the page holds no element with it.
+type Replaceable = { replaceWith(node: Node): void };
+export function replaceById(root: { querySelector(selector: string): Replaceable | null }, node: VNode, doc: DocLike): boolean {
+  const id = node.kind === "el" ? node.attrs.id : undefined;
+  if (id === undefined || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(id)) return false;
+  const old = root.querySelector(`#${id}`);
+  if (!old) return false;
+  old.replaceWith(toDom(node, doc));
+  return true;
 }
 
 // A row of tabs scrolls sideways when it is wider than a phone (issue #221).

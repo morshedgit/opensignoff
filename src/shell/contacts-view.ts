@@ -17,7 +17,7 @@
 // another role is not shown them, and at their addresses reads who can.
 // Names are plugin or visitor text: shown as text, hidden characters as
 // markers.
-import { CONTACT_LIST_MAX, type ContactDeletionInfo, type ContactDeletionStatus, type ContactFieldInfo, type ContactMarketing, type ContactSummary, type DoNotContactRemoval, type DoNotContactEntry, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { CONTACT_LIST_MAX, KernelApiError, type ContactDeletionInfo, type ContactDeletionStatus, type ContactFieldInfo, type ContactMarketing, type ContactSummary, type DoNotContactRemoval, type DoNotContactEntry, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
@@ -27,7 +27,25 @@ export type ContactsOptions = {
   client: KernelClient;
   onChange: () => void;
   format?: FormatOptions;
+  // Puts a part of the page in the place of the one that is shown and
+  // touches nothing else (routes.ts ShellOptions `replace`). Without it the
+  // whole page is drawn again.
+  replace?: (node: VNode) => void;
+  // The wait before a search (routes.ts ShellOptions `after`).
+  after?: After;
 };
+
+// Runs `run` once `ms` milliseconds have passed, unless the function it
+// returns is called first.
+export type After = (ms: number, run: () => void) => () => void;
+const afterTimeout: After = (ms, run) => {
+  const id = setTimeout(run, ms);
+  return () => clearTimeout(id);
+};
+
+// How long the search waits after the last change in its box before it asks
+// the kernel, so a word typed quickly is one request.
+export const SEARCH_PAUSE_MS = 250;
 
 // The Suppression list tab's content, drawn by suppressions-view.ts and
 // handed in, so that file can keep using this one's helpers.
@@ -132,9 +150,15 @@ export class ContactsView {
   readonly #o: ContactsOptions;
   readonly #suppressions: ContactsPart;
   #tab: ContactsTab = "people";
-  // People: the search, the answer to the last add, the add form and what
+  // People. The search (issue #221): what the box holds, as typed; what
+  // stops the wait before the kernel is asked for it, while there is one;
+  // and a count that moves on whenever the list on the screen is about to
+  // be another one, so that an answer is shown only while it is the last
+  // one asked for. Then the answer to the last add, the add form and what
   // was typed into it when the kernel refused it (issue #218).
   #text = "";
+  #pause: (() => void) | null = null;
+  #asked = 0;
   #status: Status | undefined;
   #adding = false;
   #addKeep: FormValues | null = null;
@@ -164,6 +188,9 @@ export class ContactsView {
 
   #reset(): void {
     this.#epoch++;
+    // A search that waits, or whose answer is still out, is dropped too.
+    this.#stopPause();
+    this.#asked++;
     this.#text = "";
     this.#status = undefined;
     this.#adding = false;
@@ -206,31 +233,50 @@ export class ContactsView {
   // People: every role. The search asks the kernel, which looks through
   // every contact; the list itself holds the most recently changed ones.
   async #people(): Promise<Child> {
-    let contacts: readonly ContactSummary[];
+    // This draws the list for the text in the box. A search that waits for
+    // a pause, or whose answer is still out, has nothing left to show.
+    this.#stopPause();
+    this.#asked++;
+    const text = this.#text.trim();
+    let results: VNode;
     try {
-      contacts = await this.#o.client.findContacts(this.#text);
+      results = this.#results(text, await this.#o.client.findContacts(text));
     } catch (err) {
-      return errorBox("Could not load the contacts.", errorMessages(err));
+      results = this.#noResults(err);
     }
-    const n = contacts.length;
-    const text = this.#text;
-    return [
-      this.#adding ? this.#addForm() : null,
+    // The box is drawn after the answer, with what it holds by then.
+    return [this.#adding ? this.#addForm() : null, this.#searchBar(), results];
+  }
+
+  // The search box, with "Add a contact" beside it (under it on a phone).
+  // The box has no button: the list changes as the person types (`typed`),
+  // and Enter asks at once (`search`).
+  #searchBar(): VNode {
+    return h(
+      "div",
+      { class: "searchbar", id: "contacts-search" },
       hOn(
         "form",
         { class: "form", id: "form-contact-search" },
         { submit: (v) => this.search(v) },
-        h("div", { class: "field" }, h("label", { for: "f-contact-text" }, "Search by name or email"), h("input", { id: "f-contact-text", name: "text", type: "search", value: text, autocomplete: "off" })),
-        h(
-          "div",
-          { class: "buttons" },
-          h("button", { type: "submit" }, "Search"),
-          this.#adding ? null : hOn("button", { type: "button", id: "contact-add" }, { click: () => ((this.#adding = true), (this.#status = undefined), this.#o.onChange()) }, "Add a contact"),
-        ),
+        h("div", { class: "field" }, h("label", { for: "f-contact-text" }, "Search by name or email"), hOn("input", { id: "f-contact-text", name: "text", type: "search", value: this.#text, autocomplete: "off" }, { input: (value) => this.typed(value) })),
       ),
+      this.#adding ? null : hOn("button", { type: "button", id: "contact-add" }, { click: () => ((this.#adding = true), (this.#status = undefined), this.#o.onChange()) }, "Add a contact"),
+    );
+  }
+
+  // The kernel's list for a search text: the table and its count, or what
+  // is said when there is none. It is one element, so that a search can put
+  // a new one in its place and leave the box above it alone (`#list`).
+  // `text` is the text the list was asked for, which the sentences repeat.
+  #results(text: string, contacts: readonly ContactSummary[]): VNode {
+    const n = contacts.length;
+    return h(
+      "div",
+      { id: "contacts-results" },
       n === 0
         ? text
-          ? h("div", { class: "card empty", id: "contacts-no-match" }, h("p", {}, `No contact matches "${one(text)}".`), hOn("button", { type: "button", id: "contact-search-clear" }, { click: () => this.search({}) }, "Clear the search"))
+          ? h("div", { class: "card empty", id: "contacts-no-match" }, h("p", {}, `No contact matches "${one(text)}".`), hOn("button", { type: "button", id: "contact-search-clear" }, { click: () => this.clearSearch() }, "Clear the search"))
           : h("p", { class: "card empty", id: "contacts-empty" }, "No contacts yet.")
         : [
             h(
@@ -267,7 +313,38 @@ export class ContactsView {
                   : `${n} ${n === 1 ? "contact" : "contacts"}.`,
             ),
           ],
-    ];
+    );
+  }
+
+  // In the place of the list, when the kernel did not answer with one.
+  #noResults(err: unknown): VNode {
+    return h("div", { id: "contacts-results" }, errorBox("Could not load the contacts.", errorMessages(err)));
+  }
+
+  // Asks the kernel for the list of the text in the box and puts it in the
+  // place of the list that is shown; the box is not touched. The last list
+  // asked for wins: an answer that comes after a later one was asked for is
+  // dropped, however late it comes. `#asked` moves on with every list asked
+  // for, every whole page, and when the screen or the tab is left.
+  async #list(): Promise<void> {
+    const asked = ++this.#asked;
+    const text = this.#text.trim();
+    let results: VNode | null;
+    try {
+      results = this.#results(text, await this.#o.client.findContacts(text));
+    } catch (err) {
+      // Nobody is signed in any more: the whole page is drawn, which leads
+      // to the sign-in page. Any other failure is said where the list was.
+      results = err instanceof KernelApiError && err.status === 401 ? null : this.#noResults(err);
+    }
+    if (asked !== this.#asked) return;
+    if (results && this.#o.replace) this.#o.replace(results);
+    else this.#o.onChange();
+  }
+
+  #stopPause(): void {
+    this.#pause?.();
+    this.#pause = null;
   }
 
   // Issue #218: any role adds a contact. Adding never changes a contact that
@@ -402,8 +479,29 @@ export class ContactsView {
   }
 
   // Public so tests can drive them the same way the DOM applier does.
+  //
+  // The search box changed: a key, a paste, the box's own clear button. The
+  // text is kept at once, so a page drawn again shows it. The kernel is
+  // asked once a short pause has passed without another change.
+  typed(value: string): void {
+    this.#text = value;
+    this.#stopPause();
+    this.#pause = (this.#o.after ?? afterTimeout)(SEARCH_PAUSE_MS, () => {
+      this.#pause = null;
+      void this.#list();
+    });
+  }
+
+  // Enter in the search box: the kernel is asked at once.
   async search(values: FormValues): Promise<void> {
-    this.#text = typeof values.text === "string" ? values.text.trim() : "";
+    this.#text = typeof values.text === "string" ? values.text : "";
+    this.#stopPause();
+    await this.#list();
+  }
+
+  // "Clear the search" empties the box, so the whole page is drawn again.
+  clearSearch(): void {
+    this.#text = "";
     this.#o.onChange();
   }
 

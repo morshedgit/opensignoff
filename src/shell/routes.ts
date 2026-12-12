@@ -34,7 +34,7 @@ import { ApprovalInbox } from "./approvals.ts";
 import type { Copy } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
-import { contactsTab, ContactsView, type ContactsTab } from "./contacts-view.ts";
+import { contactsTab, ContactsView, type After, type ContactsTab } from "./contacts-view.ts";
 import { ContactView } from "./contact-view.ts";
 import { SuppressionsView } from "./suppressions-view.ts";
 import { PagesViews } from "./pages-view.ts";
@@ -203,6 +203,14 @@ export type ShellOptions = {
   // Copies a shown value from inside a click (clipboard.ts, issue #214).
   // Without it the Copy buttons say to copy by hand.
   copy?: Copy;
+  // Puts a node in the place of the element that has its id, in the page as
+  // it is shown, and touches no other node (dom.ts replaceById, issue #221).
+  // A search box changes the list under it this way while the person types.
+  // Without it the shell draws the whole page again.
+  replace?: (node: VNode) => void;
+  // The wait before a search asks the kernel (contacts-view.ts). Without it
+  // the wait is a timer; a test hands in its own and needs no clock.
+  after?: After;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -213,6 +221,8 @@ export class Shell {
   readonly #rerender: () => void;
   readonly #format?: FormatOptions;
   readonly #navigate: (hash: string) => void;
+  readonly #replace?: (node: VNode) => void;
+  readonly #after?: After;
   readonly #account: AccountViews;
   #pages: PagesViews;
   #contacts: ContactsView;
@@ -233,6 +243,11 @@ export class Shell {
     this.#rerender = rerender;
     this.#format = format;
     this.#navigate = opts.navigate ?? (() => rerender());
+    // A part of the page that takes the place of the one shown gets its
+    // tables framed, as the whole page does.
+    const replace = opts.replace;
+    this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
+    this.#after = opts.after;
     this.#pages = new PagesViews({ client, onChange: rerender, format });
     this.#contacts = this.#contactsView();
     this.#contact = new ContactView({ client, onChange: rerender, format });
@@ -263,7 +278,12 @@ export class Shell {
   // The Contacts screen, with the part that draws its Suppression list tab.
   #contactsView(): ContactsView {
     const o = { client: this.#client, onChange: this.#rerender, format: this.#format };
-    return new ContactsView(o, new SuppressionsView(o));
+    const replace = this.#replace;
+    // Only the view in use changes the page. One that was dropped when the
+    // signed-in user changed (#forget) may still get an answer to a search;
+    // that answer is not shown to the next user.
+    const view: ContactsView = new ContactsView({ ...o, after: this.#after, replace: replace ? (node) => void (view === this.#contacts && replace(node)) : undefined }, new SuppressionsView(o));
+    return view;
   }
 
   // Drops every cached view when the signed-in user changes, so the next
