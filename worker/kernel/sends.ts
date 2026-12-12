@@ -375,8 +375,14 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   const db = await database(env);
   const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND state = 'active'").bind(item.id).first<ApprovalRow>();
   if (!row) {
-    const pending = await db.prepare("SELECT 1 FROM item_approvals WHERE item_id = ? AND state = 'pending'").bind(item.id).first();
-    bad(pending ? "this item is waiting for approval; nothing is sent under it until an Owner or a Marketer approves it" : "this item is not approved; ask for approval (GATE.ask) and wait for a yes");
+    // Why not, from the item's latest approval.
+    const last = await db.prepare("SELECT state FROM item_approvals WHERE item_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(item.id).first<{ state: string }>();
+    const why: Record<string, string> = {
+      pending: "this item is waiting for approval; nothing is sent under it until an Owner or a Marketer approves it",
+      changed: "this item changed after it was approved, so its approval ended; ask for approval again",
+      withdrawn: "this item's approval was withdrawn; nothing more is sent under it until it is approved again",
+    };
+    bad(why[last?.state ?? ""] ?? "this item is not approved; ask for approval (GATE.ask) and wait for a yes");
   }
   if ((await itemDigest(item)) !== row!.digest) {
     await endApprovals(env, { id: row!.id }, "changed", CHANGED);
