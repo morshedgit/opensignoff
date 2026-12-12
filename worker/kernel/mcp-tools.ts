@@ -6,7 +6,7 @@
 // Never call from here: decideApproval, ApprovalQueue.decide or expire,
 // PluginSupervisor.install. scripts/mcp.test.ts checks this file and mcp.ts
 // for those names.
-import { allKinds, kindView, listThingViews, readThing, removeThing, saveThing, ThingError } from "./things.ts";
+import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, saveThing, ThingError } from "./things.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput } from "../../contract/v0/types.ts";
@@ -830,11 +830,18 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "get_thing",
-    description: "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it.",
+    description:
+      "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it. A kind with an html field or a preview View also gives preview: the link to the thing's screen in the app, where its Preview shows the HTML rendered.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", minLength: 1, maxLength: 100 } }, ["kind", "id"]),
-    handler: async (a, ctx) => thingTool(() => readThing(ctx.env, a.kind as string, a.id as string)),
+    handler: async (a, ctx) =>
+      thingTool(async () => {
+        const kind = await kindNamed(ctx.env, a.kind as string);
+        const r = await readThing(ctx.env, kind.name, a.id as string);
+        const shows = kind.preview !== undefined || kind.fields.some((f) => f.type === "html");
+        return shows ? { ...r, preview: `${ctx.origin}/#/store/${encodeURIComponent(kind.name)}/${encodeURIComponent(r.thing.id)}` } : r;
+      }),
   },
   {
     name: "save_thing",

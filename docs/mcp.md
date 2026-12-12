@@ -54,7 +54,7 @@ The endpoint needs a token in the `Authorization` header. A token belongs to one
 | `find_contacts`, `get_contact` | any | Contacts by text, email or phone; one contact with its timeline and the fields plugins keep |
 | `search_contacts` | any | Contact ids by tags, plugin fields and timeline entries, with a count (docs/kernel.md section 6) |
 | `save_contact` | any | Adds or changes a contact, matched by email then phone; reports what it replaced. `consent` records what the person said about marketing email: `agreed` or `asked_to_stop`. |
-| `list_kinds`, `list_things`, `get_thing` | any | The store's kinds and things (docs/store.md) |
+| `list_kinds`, `list_things`, `get_thing` | any | The store's kinds and things (docs/store.md); `get_thing` adds `preview`, a link to the thing's screen, when its kind has an html field or a preview View |
 | `save_thing`, `delete_thing` | owner, marketer | Makes, changes or deletes a thing. Sends and publishes nothing. |
 | `list_public_pages` | any | The live pages with their URL, plugin and sign-off |
 | `unpublish_page` | owner, marketer | Takes one page down at once; no sign-off, since it publishes nothing |

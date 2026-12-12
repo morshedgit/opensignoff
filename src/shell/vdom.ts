@@ -44,8 +44,8 @@ const TAGS = new Set([
 // Attributes the shell may set. No event handler attributes (on*), no style,
 // no iframe source documents, no formaction. href and src are filtered again by `safeUrl`.
 const ATTRS = new Set([
-  "alt", "aria-busy", "aria-controls", "aria-current", "aria-expanded", "aria-hidden", "aria-label", "aria-live", "autocomplete", "checked", "class", "colspan", "datetime", "disabled",
-  "for", "hidden", "href", "id", "max", "min", "name", "open", "placeholder", "referrerpolicy", "rel", "required", "role",
+  "alt", "aria-busy", "aria-controls", "aria-current", "aria-expanded", "aria-hidden", "aria-label", "aria-live", "aria-pressed", "autocomplete", "checked", "class", "colspan", "datetime", "disabled",
+  "for", "formnovalidate", "hidden", "href", "id", "max", "min", "name", "open", "placeholder", "referrerpolicy", "rel", "required", "role",
   "rows", "scope", "selected", "src", "step", "target", "title", "type", "value",
 ]);
 
@@ -94,7 +94,13 @@ function flatten(children: readonly Child[]): VNode[] {
 // CSP with `sandbox` (opaque origin, no script, no forms): the email or page
 // a gate sign-off asks to send or publish (GET /api/approvals/<id>/content,
 // and /content/bare with styles refused), or a plugin's View.
-const PREVIEW_PATH = /^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/content(?:\/bare)?|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39})$/;
+// Also a thing's html field as saved, the signed-in person's draft of one,
+// and the View its kind names as preview (docs/store.md section 8).
+const KIND = String.raw`[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}`;
+const FIELD = String.raw`[a-z][a-zA-Z0-9]{0,47}`;
+const PREVIEW_PATH = new RegExp(
+  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/content(?:\/bare)?|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/(?:html\/${FIELD}|view)|drafts\/${KIND}\/${FIELD})$`,
+);
 
 export function isPreviewPath(value: string): boolean {
   return PREVIEW_PATH.test(value);

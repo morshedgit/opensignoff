@@ -970,6 +970,22 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `ALTER TABLE mcp_tokens ADD COLUMN may_approve INTEGER NOT NULL DEFAULT 0`,
     ],
   },
+  {
+    // Issue #242 (docs/store.md section 8): what a person is typing in an
+    // html field before they save it, for the preview beside the editor.
+    // One row per person, kind and field; kept a day.
+    name: "0034_thing_drafts",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS thing_drafts (
+        user_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        field TEXT NOT NULL,
+        html TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, kind, field)
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

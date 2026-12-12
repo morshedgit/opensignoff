@@ -120,7 +120,7 @@ export type Manifest = {
 // The kinds a plugin declares (docs/store.md).
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; fields: StoreFieldDecl[] };
 export type StoreDecl = { kinds: StoreKindDecl[] };
 
 //: a contact field a plugin declares. The kernel
@@ -538,6 +538,11 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
           break;
       }
     });
+  });
+  // A kind's preview names one of this plugin's Views (docs/store.md).
+  const views = new Set(ui.pages.flatMap((p) => p.components).filter((c) => c.type === "View").map((c) => c.id as string));
+  (m.store?.kinds ?? []).forEach((k, i) => {
+    if (k.preview !== undefined && !views.has(k.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i}/preview`, `no View with id "${k.preview}" in ui.json`);
   });
 }
 

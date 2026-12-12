@@ -57,7 +57,7 @@ import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } 
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { resolveChannel } from "./outbound.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
-import { allKinds, kindView, listThingViews, readThing, removeThing, saveThing, ThingError, type StoreActor } from "./things.ts";
+import { allKinds, kindNamed, kindView, listThingViews, readDraft, readThing, removeThing, savedHtml, saveDraft, saveThing, ThingError, type StoreActor } from "./things.ts";
 
 import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
 
@@ -263,31 +263,39 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   return apiError(r.status, "action.refused", r.error);
 });
 
-// A plugin's View component (docs/store.md section 7): its source action
-// run as the signed-in user, its { html } answered under a CSP that runs no
-// script and gives no same-origin access.
-const VIEW_MAX_BYTES = 200 * 1024;
-route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
-  const inst = await installedBundle(c, c.req.param("name")!);
-  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: { type: string; id: string; source?: string }[] }[] };
-  const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === c.req.param("id"));
-  if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
-  const user = c.get("user");
-  const r = await plugins(c.env, inst.name).callAction(view.source, {}, { origin: "ui", actor: { userId: user.id, role: user.role } });
-  const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
-  // Shown as the plugin wrote it, in a sandboxed frame: no script, no
-  // same-origin, no form; images, styles and fonts from any address.
-  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
-  return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`, {
+// A document for one of the app's sandboxed frames: a plugin's View, or an
+// html field of a thing. The CSP runs no script, gives no same-origin access
+// and sends no form; images, styles and fonts load from any address.
+export const SEALED_FRAME_CSP = "sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+function sealedFrame(document: string): Response {
+  return new Response(document, {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
-      "content-security-policy": "sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
+      "content-security-policy": SEALED_FRAME_CSP,
       "cache-control": "no-store",
     },
   });
-});
+}
+
+// A plugin's View component (docs/store.md section 7): its source action
+// run as the signed-in user with `input`, its { html } shown as the plugin
+// wrote it in a sealed frame.
+const VIEW_MAX_BYTES = 200 * 1024;
+async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>): Promise<Response> {
+  const inst = await installedBundle(c, pluginName);
+  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: { type: string; id: string; source?: string }[] }[] };
+  const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === viewId);
+  if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
+  const user = c.get("user");
+  const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
+  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
+  return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`);
+}
+
+route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name")!, c.req.param("id")!, {}));
 
 // What the kernel did about a plugin, in plain English (for example an
 // event chain it cut).
@@ -652,6 +660,46 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
   try {
     const t = await saveThing(c.env, c.req.param("kind")!, { id: c.req.param("id")!, name: body.name, data: body.data, revision: body.revision }, userActor(c.get("user")));
     return c.json(await readThing(c.env, t.kind, t.id));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+// Previews on a thing's edit screen (docs/store.md section 8), each a
+// document for a sealed frame: an html field as saved, what the signed-in
+// person is typing in one (their own draft only), and the View the kind
+// names as its preview, run for this thing.
+route("GET", "/store/:kind/:id/html/:field", ANY_ROLE, async (c) => {
+  try {
+    return sealedFrame(await savedHtml(c.env, c.req.param("kind")!, c.req.param("id")!, c.req.param("field")!));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+route("POST", "/drafts/:kind/:field", OWNER_MARKETER, async (c) => {
+  try {
+    await saveDraft(c.env, c.get("user").id, c.req.param("kind")!, c.req.param("field")!, c.get("body").html);
+    return c.json({ ok: true });
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+route("GET", "/drafts/:kind/:field", OWNER_MARKETER, async (c) => {
+  try {
+    return sealedFrame(await readDraft(c.env, c.get("user").id, c.req.param("kind")!, c.req.param("field")!));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+route("GET", "/store/:kind/:id/view", ANY_ROLE, async (c) => {
+  try {
+    const kind = await kindNamed(c.env, c.req.param("kind")!);
+    if (!kind.preview) return apiError(404, "view.unknown", `${kind.name} names no preview.`);
+    const t = await readThing(c.env, kind.name, c.req.param("id")!);
+    return await viewFrame(c, kind.owner, kind.preview, { id: t.thing.id });
   } catch (err) {
     return thingError(err);
   }
