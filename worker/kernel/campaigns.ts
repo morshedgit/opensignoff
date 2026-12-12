@@ -29,6 +29,7 @@
 //   the footer's business, the daily sending limit), at most once per
 //   campaign and contact. Nobody is ever added: the list can only shrink.
 import { approvalQueue, CAMPAIGN_SCOPE, CORE_REQUESTER, type Approval } from "./approvals.ts";
+import { getEmailSender } from "./email-channel.ts";
 import { errorMessage, sha256, type KernelEnv } from "./env.ts";
 import { getUser, listUsers } from "./identity.ts";
 import { businessForTemplate, deliverContactMessage, footerFor, NO_SMS_BUSINESS, notifyUsers, resolveChannel, smsFooterFor, SMS_BODY_MAX, type StoredContactMessage, type StoredFooter } from "./notify.ts";
@@ -87,6 +88,12 @@ export type CampaignRequest = {
   // Users who recorded a consent some recipient relies on: a Marketer among
   // them does not approve (approvals.ts recordedOwnConsent).
   consentRecorders: string[];
+  // Issue #214: of the frozen recipients, how many rely on consent a
+  // workspace user recorded through an MCP client (consent.ts
+  // recordThroughMcp), per recorder, as it was when the list was frozen. A
+  // count, never a contact. Left out when there are none (and on tickets
+  // made before this was added).
+  consentThroughMcp?: { userId: string; recipients: number }[];
 };
 
 type CampaignRow = {
@@ -148,6 +155,17 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
   const business = await businessForTemplate(env);
   if (ch === "email" && !business) throw new CampaignInputError(422, "campaign.no-business", "Every email carries the business name and address, and they are not set. Nothing was created. An Owner sets them in Settings, Business.");
   if (ch === "sms" && !business?.name) throw new CampaignInputError(422, "campaign.no-business", `${NO_SMS_BUSINESS} Nothing was created.`);
+  // Issue #214: every email leaves from the Owner's sender address. With
+  // none set the campaign would be approved and then stop at its first send
+  // (campaign-rules.ts classify), so it is not made. Only a channel that
+  // sends from that address counts: with no channel at all the card says so,
+  // and the test channel has no sender.
+  if (ch === "email" && !(await getEmailSender(env))) {
+    const carrier = await resolveChannel(env, "email");
+    if (carrier.ok && carrier.channel.fromEmailSender) {
+      throw new CampaignInputError(422, "campaign.no-sender", "Every email is sent from your sender address, and it is not set. Nothing was created. An Owner sets it in Settings, Business, under Email sender.");
+    }
+  }
   // Issue #199: the opt-out line a text message campaign ends with; it and
   // its line break count toward the size of each rendered message.
   const smsLine = ch === "sms" && business ? smsFooterFor(business) : null;
@@ -215,6 +233,15 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
   }
   await db.batch(statements);
 
+  // Issue #214: how many of the frozen recipients rely on consent recorded
+  // through an MCP client, per recorder.
+  const mcpCounts = new Map<string, number>();
+  for (const f of frozen) {
+    const userId = audience.throughMcp.get(f.i);
+    if (userId !== undefined) mcpCounts.set(userId, (mcpCounts.get(userId) ?? 0) + 1);
+  }
+  const consentThroughMcp = [...mcpCounts].map(([userId, recipients]) => ({ userId, recipients })).sort((a, b) => (a.userId < b.userId ? -1 : 1));
+
   const request: CampaignRequest = {
     campaignId,
     name,
@@ -226,6 +253,7 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
     footer: ch === "email" ? footerFor(business, true, template.subject) : smsLine,
     openTracking,
     consentRecorders: audience.consentRecorders,
+    ...(consentThroughMcp.length > 0 ? { consentThroughMcp } : {}),
   };
   let ticket: { status: "pending_approval"; approvalId: string };
   try {
@@ -270,6 +298,9 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
     }
     return { contactId: r.contact_id, name: r.name, address: r.address, message: rendered ? { ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}), body: rendered.body } : null, vars: rendered?.vars ?? [] };
   });
+  // Issue #214: who recorded consent through an MCP client, by name as it
+  // is now (a user's own text: the shell shows it as text).
+  const throughMcp = await Promise.all((req.consentThroughMcp ?? []).map(async (r) => ({ userId: r.userId, name: (await getUser(env, r.userId))?.name ?? null, recipients: r.recipients })));
   return {
     kind: "campaign",
     campaignId: req.campaignId,
@@ -286,6 +317,7 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
     openTracking: { on: req.openTracking, active: false },
     limits: { campaignRecipients: settings.campaignRecipients, refusal: campaignRefusal(settings, rows.length), dailyMessages: settings.dailyMessages, days: daysToSend(rows.length, settings.dailyMessages) },
     channelConnected: (await resolveChannel(env, req.channel)).ok,
+    ...(throughMcp.length > 0 ? { consentThroughMcp: throughMcp } : {}),
   };
 }
 

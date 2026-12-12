@@ -1,5 +1,6 @@
 // Browser entry of the admin shell, loaded by src/pages/index.astro.
 import { httpClient } from "./client.ts";
+import { copier, selectText } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import { mount } from "./dom.ts";
 import { installMenu } from "./menu.ts";
@@ -13,6 +14,10 @@ const app: Element = target;
 // folded into one more render afterwards.
 let running = false;
 let again = false;
+// A copy the browser refused selects the text instead (clipboard.ts). The
+// page is drawn again to say so, which replaces its nodes, so the text is
+// selected after that render.
+let selectNext: string | null = null;
 
 async function render(): Promise<void> {
   if (running) {
@@ -32,6 +37,11 @@ async function render(): Promise<void> {
         app.setAttribute("aria-busy", "false");
       }
     } while (again);
+    if (selectNext !== null) {
+      const id = selectNext;
+      selectNext = null;
+      selectText(document, id);
+    }
   } finally {
     running = false;
   }
@@ -43,6 +53,8 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
     if (location.hash === hash) void render();
     else location.hash = hash;
   },
+  // navigator.clipboard is missing on a page that is not served over https.
+  copy: copier(navigator.clipboard, (id) => void (selectNext = id)),
 });
 installMenu(document, window);
 window.addEventListener("hashchange", () => void render());

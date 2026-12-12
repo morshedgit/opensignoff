@@ -16,6 +16,7 @@ import { ApprovalInbox, bundleView, canApprove, consentLines, payloadProblems, p
 import { canonicalJson, payloadDigest } from "../src/shell/digest.ts";
 import { formatValue } from "../src/shell/format.ts";
 import { httpClient, KernelApiError, type KernelClient } from "../src/shell/client.ts";
+import { copier, selectText } from "../src/shell/clipboard.ts";
 import { hiddenChars, reveal } from "../src/shell/visible.ts";
 import { diffLines, hunks } from "../src/shell/diff.ts";
 import { toDom } from "../src/shell/dom.ts";
@@ -455,9 +456,54 @@ describe("approval inbox", () => {
     // Consent a workspace user recorded names them (PR #175 review).
     const byUser = { ...ok, consent: { valid: true, basis: "express", consentId: "k2", givenAt: "2026-12-01T10:00:00Z", source: "core", how: "recorded by a workspace user", confirmedAt: null, recordedBy: { userId: "u1", name: "Morgan Marketer" } } };
     assert.match(textContent(payloadView(byUser as never)), /told your team they want these messages on 2026-12-01 \(recorded by Morgan Marketer\)/);
-    const tx = { ...base, message: { ...base.message, messageClass: "receipt" }, purpose: { kind: "transactional", class: "receipt", title: "Receipt", description: "What was bought." }, consent: null };
+    // The same record made through an MCP client says so, next to the name (issue #214).
+    const byMcp = { ...ok, consent: { ...byUser.consent, how: "recorded by a workspace user through an MCP client" } };
+    assert.match(textContent(payloadView(byMcp as never)), /told your team they want these messages on 2026-12-01 \(recorded by Morgan Marketer through an MCP client\)/);
+    assert.equal(canApprove(byMcp), true);
+    const tx ={ ...base, message: { ...base.message, messageClass: "receipt" }, purpose: { kind: "transactional", class: "receipt", title: "Receipt", description: "What was bought." }, consent: null };
     assert.equal(canApprove(tx), true);
     assert.match(textContent(payloadView(tx as never)), /ConsentNot needed for a transactional message\./);
+  });
+
+  // Issue #214.
+  test("a campaign card says how many recipients' consent was recorded through an MCP client and by whom; a list it cannot read offers no Approve", () => {
+    const campaign = {
+      kind: "campaign",
+      campaignId: "00000000-0000-4000-8000-000000000001",
+      name: "Winter colours",
+      channel: "email",
+      purpose: { kind: "marketing" },
+      template: { subject: "New shades", body: "Our winter colours are in." },
+      segment: { id: "s1", name: "Newsletter", rule: { all: [{ type: "tag", tag: "newsletter" }] }, description: ['has the tag "newsletter"'] },
+      audience: { recipients: 3, frozen: 3, removed: 0, matched: 3, excluded: { noAddress: 0, suppressed: 0, doNotContact: 0, noConsent: { none: 0, withdrawn: 0, pending: 0, expired: 0 } }, templateRefused: 0, evaluatedAt: "2026-12-11T10:00:00.000Z" },
+      recipientsDigest: "a".repeat(64),
+      samples: [{ contactId: "c1", name: "Jordan Example", address: "jordan@example.com", message: { subject: "New shades", body: "Our winter colours are in." }, vars: [] }],
+      business: { name: "Nail Studio", address: "1 Main St" },
+      footer: { business: { name: "Nail Studio", address: "1 Main St" }, text: "-- \nNail Studio\n1 Main St", fallbackSubject: null },
+      openTracking: { on: false, active: false },
+      limits: { campaignRecipients: 2000, refusal: null, dailyMessages: 1000, days: 1 },
+      channelConnected: true,
+    };
+    // No such consent: the card has no such row (and a ticket made before this was added has none).
+    assert.deepEqual(payloadProblems(campaign as never), []);
+    assert.equal(findAll(payloadView(campaign as never), (e) => e.attrs.id === "campaign-consent-mcp").length, 0);
+
+    const through = { ...campaign, consentThroughMcp: [{ userId: "u1", name: "Pat <b>Owner</b>", recipients: 2 }, { userId: "u2", name: null, recipients: 1 }] };
+    assert.deepEqual(payloadProblems(through as never), []);
+    assert.equal(canApprove(through), true);
+    const row = byId(payloadView(through as never), "campaign-consent-mcp");
+    assert.match(textContent(row), /^When this list was frozen, the consent of 3 of its contacts had been recorded through an MCP client, under the name of the workspace user it acted for\./);
+    assert.match(textContent(row), /Nobody typed those records in the app/);
+    // A user's name is shown as text, and a user who is gone still counts.
+    assert.deepEqual(findAll(row, (e) => e.tag === "li").map(textContent), ["Pat <b>Owner</b>: 2 contacts", "(a user who is no longer in the workspace): 1 contact"]);
+
+    for (const bad of ["Pat", [], [{ userId: "u1", name: "Pat", recipients: 0 }], [{ userId: "u1", name: "Pat", recipients: 1.5 }], [{ userId: 7, name: "Pat", recipients: 1 }], [{ userId: "u1", name: 7, recipients: 1 }], [null]]) {
+      const p = { ...campaign, consentThroughMcp: bad };
+      assert.ok(payloadProblems(p as never).includes("Who recorded consent through an MCP client could not be read, so this cannot be approved."), JSON.stringify(bad));
+      assert.equal(canApprove(p), false, JSON.stringify(bad));
+      // The card still renders, so the approver sees the rest.
+      assert.ok(textContent(payloadView(p as never)).includes("Winter colours"), JSON.stringify(bad));
+    }
   });
 
   test("a message written from a template (issue #159): the card shows the template and each value as text, and offers Approve only when they give the message", () => {
@@ -1411,6 +1457,63 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.match(textContent(byId(mv, "business-identity")), /Example Salon.*1 Example Street/s);
   });
 
+  // Issue #214.
+  test("the email sender part of the Business screen: an Owner sets the sender and sees whether email is connected; other roles read it only", async () => {
+    const { kernel, shell } = await pageSetup();
+    const open = () => shell.render(parseHash("#/settings/business"));
+    const value = (v: VNode, name: string) => findAll(v, (e) => e.tag === "input" && e.attrs.name === name)[0].attrs.value;
+    let view = await open();
+    assert.match(textContent(byId(view, "email-channel")), /^Email channel: not connected, so no email can be sent yet\./);
+    assert.match(textContent(byId(view, "email-sender-missing")), /No sender address is set yet\./);
+
+    // Without a from address nothing is asked of the kernel, and what was typed is kept.
+    await byId(view, "form-email-sender").on.submit!({ fromAddress: "  ", fromName: "Nail Studio", replyTo: "" });
+    view = await open();
+    assert.match(textContent(byId(view, "email-sender")), /Fill in the from address\./);
+    assert.equal(value(view, "fromName"), "Nail Studio");
+    assert.ok(!kernel.requests.includes("POST /api/settings/email"));
+
+    // The kernel's refusal is shown, and what was typed is kept.
+    await byId(view, "form-email-sender").on.submit!({ fromAddress: "Nail Studio <hello@example.com>", fromName: "", replyTo: "" });
+    view = await open();
+    assert.match(textContent(byId(view, "email-sender")), /Could not save the email sender\..*fromAddress must be a plain email address/s);
+    assert.equal(value(view, "fromAddress"), "Nail Studio <hello@example.com>");
+    assert.equal(kernel.emailSender, null);
+
+    await byId(view, "form-email-sender").on.submit!({ fromAddress: " hello@example.com ", fromName: "Nail Studio", replyTo: "replies@example.com" });
+    assert.deepEqual([kernel.emailSender?.fromAddress, kernel.emailSender?.fromName, kernel.emailSender?.replyTo], ["hello@example.com", "Nail Studio", "replies@example.com"]);
+    view = await open();
+    assert.match(textContent(byId(view, "email-sender")), /Saved\./);
+    assert.equal(findAll(view, (e) => e.attrs.id === "email-sender-missing").length, 0);
+    assert.deepEqual([value(view, "fromAddress"), value(view, "fromName"), value(view, "replyTo")], ["hello@example.com", "Nail Studio", "replies@example.com"]);
+    // The business part keeps its own message: saving the sender says nothing there.
+    assert.equal(findAll(view, (e) => e.attrs.class === "notice ok" && e.attrs.role === "status").length, 1);
+
+    // A save sends all three values, so an emptied name and reply-to address are cleared, not kept.
+    await byId(view, "form-email-sender").on.submit!({ fromAddress: "hello@example.com", fromName: "", replyTo: "" });
+    assert.deepEqual([kernel.emailSender?.fromAddress, kernel.emailSender?.fromName, kernel.emailSender?.replyTo], ["hello@example.com", null, null]);
+
+    // What carries email, in plain words.
+    kernel.emailCarrier = "cloudflare-email";
+    assert.match(textContent(byId(await open(), "email-channel")), /^Email channel: connected\. Emails go out through Cloudflare Email Service/);
+    kernel.emailCarrier = "plugin:example-mail";
+    assert.match(textContent(byId(await open(), "email-channel")), /^Email channel: connected\. Emails go out through the provider plugin example-mail\.$/);
+    kernel.emailCarrier = "test-email";
+    assert.match(textContent(byId(await open(), "email-channel")), /^Email channel: a test channel\./);
+
+    // Another role reads the sender and the channel, with no form.
+    const m = await pageSetup(examplePagePayload(), "marketer");
+    let mv = await m.shell.render(parseHash("#/settings/business"));
+    assert.match(textContent(byId(mv, "email-sender-values")), /Not set yet\./);
+    m.kernel.emailSender = { fromAddress: "hello@example.com", fromName: null, replyTo: null, updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: "u" };
+    m.kernel.emailCarrier = "cloudflare-email";
+    mv = await m.shell.render(parseHash("#/settings/business"));
+    assert.equal(findAll(mv, (e) => e.tag === "form").length, 0);
+    assert.equal(textContent(byId(mv, "email-sender-values")), "From addresshello@example.comFrom name(none)Replies go to(the from address)");
+    assert.match(textContent(byId(mv, "email-channel")), /^Email channel: connected\./);
+    assert.match(textContent(byId(mv, "email-sender")), /Only an Owner can change these\./);
+  });
+
   // Issue #164.
   test("the sending limits screen saves for an Owner and lists the changes; other roles read the limits only", async () => {
     const { kernel, shell } = await pageSetup();
@@ -1947,6 +2050,115 @@ describe("shell plumbing", () => {
     assert.match(textContent(page), /Mo Marketer.*Marketer.*Invited/);
     await byId(page, "hide-invite").on.click!();
     assert.ok(!JSON.stringify(await shell.render(parseHash("#/team"))).includes(code));
+  });
+
+  // Issue #214.
+  test("the token card copies the token and the address inside the click, says what happened, and gives the steps for Claude", async () => {
+    const kernel = await createFakeKernel();
+    const asked: [string, string][] = [];
+    let outcome: "copied" | "selected" = "copied";
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, {
+      origin: "https://app.example.com",
+      copy: async (text, selectId) => {
+        asked.push([text, selectId]);
+        return outcome;
+      },
+    });
+    const open = () => shell.render(parseHash("#/tokens"));
+    const count = (page: VNode, text: string) => JSON.stringify(page).split(text).length - 1;
+    await byId(await open(), "form-new-token").on.submit!({ userId: "user_owner", label: "Phone" });
+    let page = await open();
+    const card = byId(page, "shown-token");
+    const token = textContent(byId(card, "new-token"));
+    assert.match(token, /^osmcp_/);
+    assert.equal(textContent(byId(card, "mcp-address")), "https://app.example.com/mcp");
+    // The steps in the words of Claude's dialog, not a pointer to a doc file.
+    assert.deepEqual(
+      findAll(byId(card, "token-steps"), (e) => e.tag === "li").map(textContent),
+      [
+        "In Claude, open Customize, then Connectors, and add a custom connector.",
+        "Paste the server address.",
+        'For "Sign-in method", choose "API key".',
+        'For "Send as", choose "Authorization: Bearer".',
+        "Paste the token alone, without the word Bearer.",
+      ],
+    );
+    assert.doesNotMatch(textContent(card), /docs\//);
+    // The token is on the page once, as text: not in a form control, not in an attribute.
+    assert.equal(count(page, token), 1);
+    assert.equal(findAll(card, (e) => e.tag === "input" || e.tag === "textarea" || e.tag === "form").length, 0);
+    assert.equal(findAll(card, (e) => e.attrs.id === "copy-note").length, 0);
+
+    // Copy token: asked for before the handler first waits, which is what keeps it inside the click.
+    const pressed = byId(card, "copy-token").on.click!();
+    assert.deepEqual(asked, [[token, "new-token"]]);
+    await pressed;
+    page = await open();
+    assert.equal(textContent(byId(page, "copy-note")), "The token is copied.");
+    assert.equal(count(page, token), 1, "the note does not repeat the token");
+
+    await byId(page, "copy-address").on.click!();
+    assert.deepEqual(asked[1], ["https://app.example.com/mcp", "mcp-address"]);
+    page = await open();
+    assert.equal(textContent(byId(page, "copy-note")), "The address is copied.");
+
+    // The browser refused, so the text was selected instead: the card says so.
+    outcome = "selected";
+    await byId(page, "copy-token").on.click!();
+    page = await open();
+    assert.equal(textContent(byId(page, "copy-note")), "Your browser did not allow copying, so the token is selected instead. Copy it by hand.");
+
+    // Done takes the token, the buttons and the note off the page.
+    await byId(page, "hide-token").on.click!();
+    page = await open();
+    assert.equal(count(page, token), 0);
+    for (const id of ["shown-token", "copy-token", "copy-address", "copy-note"]) assert.equal(findAll(page, (e) => e.attrs.id === id).length, 0, id);
+
+    // A copy that finishes after Done says nothing and brings nothing back.
+    let finish: (o: "copied") => void = () => {};
+    const slow = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { copy: () => new Promise((done) => (finish = done)) });
+    await byId(await slow.render(parseHash("#/tokens")), "form-new-token").on.submit!({ userId: "user_owner", label: "Slow" });
+    page = await slow.render(parseHash("#/tokens"));
+    const late = byId(page, "copy-token").on.click!();
+    await byId(page, "hide-token").on.click!();
+    finish("copied");
+    await late;
+    page = await slow.render(parseHash("#/tokens"));
+    assert.equal(findAll(page, (e) => e.attrs.id === "copy-note" || e.attrs.id === "shown-token").length, 0);
+
+    // With no way to copy handed in, the button says to copy by hand.
+    const plain = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    await byId(await plain.render(parseHash("#/tokens")), "form-new-token").on.submit!({ userId: "user_owner", label: "Laptop" });
+    await byId(await plain.render(parseHash("#/tokens")), "copy-token").on.click!();
+    assert.equal(textContent(byId(await plain.render(parseHash("#/tokens")), "copy-note")), "Copying is not available here. Select the token and copy it by hand.");
+  });
+
+  // Issue #214.
+  test("copying writes to the clipboard at once; with no clipboard, or when the browser refuses, the text is selected instead", async () => {
+    const wrote: string[] = [];
+    const selected: string[] = [];
+    const select = (id: string) => void selected.push(id);
+    const pending = copier({ writeText: async (t) => void wrote.push(t) }, select)("osmcp_example", "new-token");
+    assert.deepEqual(wrote, ["osmcp_example"], "written before the first wait, so inside the click");
+    assert.equal(await pending, "copied");
+    assert.deepEqual(selected, []);
+    const refusing = { writeText: async () => Promise.reject(new Error("NotAllowedError")) };
+    assert.equal(await copier(refusing, select)("osmcp_example", "new-token"), "selected");
+    // A page that is not served over https has no clipboard at all.
+    assert.equal(await copier(undefined, select)("https://app.example.com/mcp", "mcp-address"), "selected");
+    assert.deepEqual(selected, ["new-token", "mcp-address"]);
+
+    // Selecting: the element's contents become the page's selection.
+    const calls: string[] = [];
+    const el = { id: "new-token" };
+    const range = { selectNodeContents: (n: unknown) => void calls.push(`contents of ${(n as { id: string }).id}`) };
+    const selection = { removeAllRanges: () => void calls.push("clear"), addRange: (r: unknown) => void calls.push(r === range ? "add the range" : "add something else") };
+    const doc = { getElementById: (id: string) => (id === "new-token" ? el : null), createRange: () => range, getSelection: () => selection };
+    assert.equal(selectText(doc as never, "new-token"), true);
+    assert.deepEqual(calls, ["contents of new-token", "clear", "add the range"]);
+    assert.equal(selectText(doc as never, "gone"), false);
+    assert.equal(selectText({ ...doc, getSelection: () => null } as never, "new-token"), false);
+    assert.equal(calls.length, 3, "nothing more was selected");
   });
 
   test("the team page disables a user after a confirm step; never the Owner's own row (fixture, issue #21)", async () => {

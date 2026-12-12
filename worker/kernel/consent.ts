@@ -6,9 +6,10 @@
 // Rows are never updated except to confirm a pending one.
 //
 // - Express consent: the person asked for the messages (a public form's
-//   consent box, or a workspace user recording what the person told them).
-//   Kernel-only writes. From a form with double opt-in it is `pending` until
-//   the person confirms it from the confirmation email.
+//   consent box, or a workspace user recording what the person told them: in
+//   the app, or through an MCP client acting for them, issue #214).
+//   Kernel-only writes: no plugin can. From a form with double opt-in it is
+//   `pending` until the person confirms it from the confirmation email.
 // - Implied consent: the person bought something or asked something. A
 //   plugin with `crm.consent.write` records it, labelled with the plugin; the
 //   kernel sets the expiry from the Owner's settings (defaults below), never
@@ -33,6 +34,7 @@ import type { KernelEnv } from "./env.ts";
 import { listedAt } from "./do-not-contact.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
 import { database } from "./schema.ts";
+import { activeSuppression, suppressedText } from "./suppression.ts";
 
 export type Channel = "email" | "sms";
 export type Purpose = "marketing";
@@ -173,24 +175,54 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
     }
   }
   if (i.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
+  const consentId = await insertExpress(db, env, id, channel, user.id, "app");
+  if (consentId === null) throw new Error("the consent record was not written");
+  return { consentId };
+}
+
+// How a workspace user's statement reached the kernel, kept as the record's
+// reason: typed by them in the app (the API route above), or said by them to
+// an MCP client that records it under their name (recordThroughMcp below,
+// issue #214). A card that relies on the record shows which
+// (src/shell/approvals.ts consentText and the campaign card).
+export const BY_USER = "recorded by a workspace user";
+export const BY_USER_MCP = "recorded by a workspace user through an MCP client";
+
+// Writes a workspace user's express consent and its timeline entry. Through
+// an MCP client the row is written only while the contact has no withdrawal
+// on the channel, checked in the same statement, so a "stop" that arrives
+// between recordThroughMcp's check and this write is never lifted: then
+// nothing is written and the answer is null.
+async function insertExpress(db: D1Database, env: KernelEnv, contactId: string, channel: Channel, userId: string, via: "app" | "mcp"): Promise<string | null> {
   const consentId = crypto.randomUUID();
   const now = new Date().toISOString();
-  await db
-    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'express', 'active', 'recorded by a workspace user', 'core', ?, ?, ?)")
-    .bind(consentId, id, channel, user.id, now, now)
-    .run();
-  await appendHistory(env, "core", id, {
+  const insert = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at)";
+  const row = "?, ?, 'marketing', ?, 'express', 'active', ?, 'core', ?, ?, ?";
+  const values = [consentId, contactId, channel, via === "mcp" ? BY_USER_MCP : BY_USER, userId, now, now];
+  const written =
+    via === "mcp"
+      ? await db
+          .prepare(`${insert} SELECT ${row} WHERE NOT EXISTS (SELECT 1 FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ? AND basis = 'withdrawn')`)
+          .bind(...values, contactId, channel)
+          .run()
+      : await db.prepare(`${insert} VALUES (${row})`).bind(...values).run();
+  if (written.meta.changes !== 1) return null;
+  await appendHistory(env, "core", contactId, {
     kind: "consent.express",
-    summary: `A workspace user recorded that the contact asked for marketing ${channelWords(channel)}`,
-    data: { consentId, channel, recordedBy: user.id },
+    summary:
+      via === "mcp"
+        ? `A workspace user recorded through an MCP client that the contact agreed to marketing ${channelWords(channel)}`
+        : `A workspace user recorded that the contact asked for marketing ${channelWords(channel)}`,
+    data: { consentId, channel, recordedBy: userId, ...(via === "mcp" ? { via } : {}) },
   });
-  return { consentId };
+  return consentId;
 }
 
 // How a withdrawal reached the kernel. Each reason and summary is the
 // kernel's own wording: a provider's text never becomes one (issue #162).
 const WITHDRAWAL = {
-  byUser: { reason: "recorded by a workspace user", summary: (ch: string) => `A workspace user recorded that the contact withdrew consent to marketing ${ch}` },
+  byUser: { reason: BY_USER, summary: (ch: string) => `A workspace user recorded that the contact withdrew consent to marketing ${ch}` },
+  byUserMcp: { reason: BY_USER_MCP, summary: (ch: string) => `A workspace user recorded through an MCP client that the contact asked to stop getting marketing ${ch}` },
   link: { reason: "unsubscribe link", summary: (ch: string) => `The contact unsubscribed from marketing ${ch} with the unsubscribe link` },
   complaint: { reason: "spam complaint", summary: (ch: string) => `The email provider reported that the contact marked an email as spam, so consent to marketing ${ch} is withdrawn` },
   stop: { reason: "STOP reply", summary: (ch: string) => `The contact replied STOP, so consent to marketing ${ch} is withdrawn` },
@@ -208,9 +240,73 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
   await appendHistory(env, "core", contactId, {
     kind: "consent.withdrawn",
     summary: w.summary(channelWords(channel)),
-    data: { consentId, channel, how: w.reason, ...(recordedBy ? { recordedBy } : {}) },
+    data: { consentId, channel, how: w.reason, ...(recordedBy ? { recordedBy } : {}), ...(how === "byUserMcp" ? { via: "mcp" } : {}) },
   });
   return consentId;
+}
+
+// What a workspace user told an MCP client about a contact (issue #214, the
+// save_contact tool): "agreed" is express consent to marketing on the
+// channel, "asked_to_stop" a withdrawal. The record carries the user as the
+// recorder and the mark that it came through an MCP client (BY_USER_MCP).
+// Narrower than recordByUser, on purpose:
+// - "agreed" never lifts a withdrawal, a suppression entry or a
+//   do-not-contact entry, whatever the user's role: a person's "stop" must
+//   outrank anything an AI client was told or tricked into. A person records
+//   that in the app.
+// - "agreed" needs an address on the channel: the one those lists are
+//   checked against.
+// - Each statement is recorded once: a client that repeats itself adds no
+//   record (`already`, with the express consent's id when there is one).
+// "asked_to_stop" is open to every role, as in the app: whoever hears "stop"
+// must be able to record it. Plugins still cannot write either.
+export type McpStatement = "agreed" | "asked_to_stop";
+export const MCP_AGREED_ROLES = "Only an Owner or a Marketer can record that a contact agreed to marketing messages.";
+const MCP_NO_LIFT = "An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.";
+
+// What the contact's own records say for the channel, whatever the lists
+// say: a withdrawal no express consent has lifted stands (decide).
+async function ownRecords(db: D1Database, contactId: string, channel: Channel): Promise<ConsentBasis> {
+  const rows = (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all<ConsentRow>()).results;
+  return decide(rows, Date.now());
+}
+
+// True while the contact has asked to stop marketing on the channel and no
+// express consent has lifted that. The stop is kept with the contact, not
+// with the address, so save_contact does not give such a contact another
+// address on that channel (mcp-tools.ts, issue #214).
+export async function stoppedOn(env: Pick<KernelEnv, "DB">, contactId: string, channel: Channel): Promise<boolean> {
+  const now = await ownRecords(await database(env), contactId, channel);
+  return !now.valid && now.status === "withdrawn";
+}
+
+export async function recordThroughMcp(env: KernelEnv, contactId: string, channel: Channel, statement: McpStatement, user: { id: string; role: string }): Promise<{ consentId: string | null; already: boolean }> {
+  const db = await database(env);
+  const contact = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null; phone: string | null }>();
+  if (!contact) return bad(`contact ${contactId} does not exist`);
+  const now = await ownRecords(db, contactId, channel);
+  const stopped = !now.valid && now.status === "withdrawn";
+  const ch = channelWords(channel);
+  if (statement === "asked_to_stop") {
+    if (stopped) return { consentId: null, already: true };
+    return { consentId: await insertWithdrawal(db, env, contactId, channel, "byUserMcp", user.id), already: false };
+  }
+  if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused(MCP_AGREED_ROLES);
+  const address = channel === "email" ? contact.email : contact.phone;
+  const addressWords = channel === "sms" ? "phone number" : "email address";
+  if (!address) throw new ConsentRefused(`This contact has no ${addressWords}, so consent to marketing ${ch} has nothing to be recorded for.`);
+  const asked = `This contact asked to stop getting marketing ${ch}. ${MCP_NO_LIFT}`;
+  if (stopped) throw new ConsentRefused(asked);
+  if ((await listedAt(env, channel, address)) !== null) {
+    throw new ConsentRefused(`This contact's ${addressWords} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
+  }
+  const suppressed = await activeSuppression(env, channel, address, "marketing");
+  if (suppressed) throw new ConsentRefused(`This contact's ${addressWords} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
+  if (now.valid && now.basis === "express") return { consentId: now.consentId, already: true };
+  // No withdrawal was on record just now; the write checks again.
+  const consentId = await insertExpress(db, env, contactId, channel, user.id, "mcp");
+  if (consentId === null) throw new ConsentRefused(asked);
+  return { consentId, already: false };
 }
 
 // A withdrawal no workspace user made: the unsubscribe link, a spam
@@ -219,7 +315,7 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
 // already withdrawn (and no express consent counts after it), nothing is
 // written, so a link pressed twice or an event delivered twice adds one
 // record. Null when nothing was written or the contact does not exist.
-export async function withdrawFor(env: KernelEnv, contactId: string, channel: Channel, how: Exclude<WithdrawalHow, "byUser">): Promise<string | null> {
+export async function withdrawFor(env: KernelEnv, contactId: string, channel: Channel, how: Exclude<WithdrawalHow, "byUser" | "byUserMcp">): Promise<string | null> {
   const db = await database(env);
   if (!(await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first())) return null;
   const now = await consentFor(env, contactId, channel);

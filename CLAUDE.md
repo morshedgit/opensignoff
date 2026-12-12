@@ -160,7 +160,7 @@ Dated, with the owner's words where they were given.
   - **Q1, first email channel** ("yes"): Cloudflare Email Service is a kernel adapter behind `OutboundChannel`, a recorded exception to "everything else is a plugin" (#156).
   - **Q2, providers** ("Yes"): providers start as declarative descriptions in the manifest that the kernel carries out; no AI-written provider code; code providers later, written or reviewed by a person (#155).
   - **Q3, message purpose** ("yes"): every message is marketing unless its plugin declared a transactional class that the Owner approved at install (#161).
-  - **Q4, implied consent** ("yes"): plugins may record implied consent with an expiry date, labelled with the plugin; express consent and withdrawal are kernel-only and withdrawal wins; expiry periods are Owner settings, and the owner confirms the legal reading (#157).
+  - **Q4, implied consent** ("yes"): plugins may record implied consent with an expiry date, labelled with the plugin; express consent and withdrawal are kernel-only and withdrawal wins; expiry periods are Owner settings, and the owner confirms the legal reading (#157). Narrowed by the 2026-12-11 working decision on issue #214 below: an MCP client acting for an Owner or a Marketer may record express consent; plugins still cannot.
   - **Q5, double opt-in** ("your recommendation"): on by default for public email sign-ups, a switch per form, the confirmation wording approved once per form (#157).
   - **Q6, automations** ("the approval should be for the automation not individual actions right?", then "yes"): an automation is approved as a whole (trigger, steps, exact texts, a daily cap, an end date); its sends then run without a ticket each, still checked for consent; any change needs a new approval; undeclared, over-cap and per-person-written sends still get their own ticket (#167). This refines "nothing goes live without a human sign-off" to one sign-off per exact automated message text.
   - **Q7, approvers** ("b, your recommendation", then "yes"): Owners and Marketers may approve sends, campaigns and automations; a Marketer cannot approve their own, an Owner can; sign-offs requested over MCP keep the requester rule; installs, upgrades and spending stay Owner-only (#165).
@@ -195,6 +195,8 @@ Dated, with the owner's words where they were given.
   - Marketing SMS needs a business name and a STOP-capable provider with its callback secret connected, or it is refused before any ticket (#199).
   - Contact field values that no longer fit a plugin's declaration are kept but not read, so a rollback brings them back (#168).
   - A segment's consent evaluation reads at most 10,000 contacts; a rule over a cap is refused, never truncated (#158).
+
+- **2026-12-11 An MCP client may record express consent (issue #214; the manager's working decision, which the owner has not confirmed yet).** The owner described the flow "ask it to add my email as a contact and send me an email like for a campaign", so an MCP client acting for an Owner or a Marketer may record that a contact agreed to marketing messages, under that user's name and marked as recorded through an MCP client; over MCP this never lifts a withdrawal, a suppression entry or a do-not-contact entry, and plugins still cannot record express consent.
 
 ### Still open
 

@@ -148,6 +148,11 @@ export type CampaignPayload = {
   readonly openTracking: { readonly on: boolean; readonly active: boolean };
   readonly limits: { readonly campaignRecipients: number; readonly refusal: string | null; readonly dailyMessages: number; readonly days: number };
   readonly channelConnected: boolean;
+  // Issue #214: of the recipients frozen with the campaign, how many relied
+  // on consent a workspace user recorded through an MCP client, per
+  // recorder. `name` is that user's own text (null when the user is gone).
+  // Left out when there are none.
+  readonly consentThroughMcp?: readonly { readonly userId: string; readonly name: string | null; readonly recipients: number }[];
 };
 // GET /api/campaigns and /api/campaigns/:id. Name and message were written
 // by a workspace user: shown as text.
@@ -256,6 +261,15 @@ export type DraftPreviewInfo = {
 // The business name and address shown under every consent form. Null until
 // an Owner sets them.
 export type BusinessIdentity = { readonly name: string; readonly address: string; readonly updatedAt: string; readonly updatedBy: string };
+
+// GET and POST /api/settings/email (issues #156, #214). `sender` is what
+// every email is sent from: null until an Owner sets it. `carrier` is what
+// would carry an email now: "plugin:<name>" for the provider plugin an Owner
+// picked, "cloudflare-email", "test-email" on a test deploy, or null when no
+// email can be sent. `connected` says only whether the deploy has the
+// Cloudflare Email Service binding.
+export type EmailSender = { readonly fromAddress: string; readonly fromName: string | null; readonly replyTo: string | null; readonly updatedAt: string; readonly updatedBy: string };
+export type EmailSettings = { readonly sender: EmailSender | null; readonly connected: boolean; readonly carrier?: string | null };
 
 // A contact as GET /api/contacts lists it. The name was written by a plugin
 // or a visitor, so it comes wrapped as untrusted text.
@@ -451,6 +465,10 @@ export interface KernelClient {
   unpublishPage(path: string): Promise<{ path: string; plugin: string }>;
   getBusinessIdentity(): Promise<BusinessIdentity | null>;
   setBusinessIdentity(input: { name: string; address: string }): Promise<BusinessIdentity>;
+  // The sender of every email (issue #214): read by anyone, set by an Owner.
+  // A save replaces all three values, so the form sends all three.
+  getEmailSettings(): Promise<EmailSettings>;
+  setEmailSender(input: { fromAddress: string; fromName: string; replyTo: string }): Promise<EmailSettings>;
   // Contacts (issue #163). Any role lists them; only an Owner deletes one on
   // request, and only an Owner reads the deletions.
   findContacts(text?: string): Promise<readonly ContactSummary[]>;
@@ -648,6 +666,12 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async setBusinessIdentity(input) {
       return (await call<{ identity: BusinessIdentity }>("POST", "/settings/business", { name: input.name, address: input.address })).identity;
+    },
+    async getEmailSettings() {
+      return call<EmailSettings>("GET", "/settings/email");
+    },
+    async setEmailSender(input) {
+      return call<EmailSettings>("POST", "/settings/email", { fromAddress: input.fromAddress, fromName: input.fromName, replyTo: input.replyTo });
     },
     async listSegments() {
       return call<{ segments: SegmentInfo[]; fields: SegmentFieldInfo[] }>("GET", "/segments");

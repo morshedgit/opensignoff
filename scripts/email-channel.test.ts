@@ -78,7 +78,8 @@ describe("the email channel on the local runtime", () => {
   test("the settings say the binding is connected and no sender is set; only an Owner sets one", async () => {
     const r = await A.get("/settings/email", marketer);
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { sender: null, connected: true });
+    // `carrier` (issue #214): what would carry an email now.
+    assert.deepEqual(r.body, { sender: null, connected: true, carrier: "cloudflare-email" });
     assert.equal((await A.post("/settings/email", { fromAddress: "hello@example.com" }, marketer)).status, 403);
     const bad = await A.post("/settings/email", { fromAddress: "Nail Studio <hello@example.com>" }, owner);
     assert.equal(bad.status, 400);
