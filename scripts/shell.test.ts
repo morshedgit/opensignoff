@@ -2427,6 +2427,66 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(kernel.things.length, 0);
   });
 
+  test("an html field shows its HTML in a sealed frame beside the editor, updated after a pause as the person types; a kind's preview View shows for the thing (issue #242)", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    kernel.kinds.push({ name: "event-checkin.invite", title: "Invite", plural: "Invites", owner: "event-checkin", preview: "card", fields: [{ name: "subject", title: "Subject", type: "text", required: true }, { name: "body", title: "Body", type: "html", required: true }] });
+    kernel.things.push({ id: "t-1", kind: "event-checkin.invite", owner: "core", name: "Spring", data: { subject: "Hi", body: "<p style='color:red'>Saved</p>" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    const replaced: VElement[] = [];
+    const waits: { ms: number; stopped: boolean; run: () => void }[] = [];
+    const after: After = (ms, run) => {
+      const w = { ms, stopped: false, run };
+      waits.push(w);
+      return () => void (w.stopped = true);
+    };
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { after, replace: (n) => void replaced.push(n as VElement) });
+    const frames = (n: VNode) => findAll(n, (e) => e.tag === "iframe");
+    const sealed = (f: VElement) => {
+      assert.equal(f.attrs.sandbox, "", "an empty sandbox: no scripts, no same origin");
+      assert.equal(f.attrs.srcdoc, undefined);
+      const el = toDom(f, new FakeDocument() as unknown as Document) as unknown as FakeElement;
+      assert.equal(el.getAttribute("sandbox"), "");
+      assert.equal(el.getAttribute("srcdoc"), null);
+    };
+
+    // The saved thing: the field as saved, and the kind's View for this thing.
+    const view = await shell.render(parseHash("#/store/event-checkin.invite/t-1"));
+    const shown = frames(view);
+    assert.deepEqual(shown.map((f) => f.attrs.src), ["/api/store/event-checkin.invite/t-1/html/body", "/api/store/event-checkin.invite/t-1/view"]);
+    shown.forEach(sealed);
+    assert.match(textContent(byId(view, "thing-preview")), /Shown by the plugin event-checkin/);
+    assert.ok(findAll(byId(view, "store-form"), (e) => e.tag === "textarea" && e.attrs.name === "f:body").length === 1);
+
+    // Typing: one wait per change, the last one sends the draft and puts a new frame in place of the preview only.
+    const box = findAll(view, (e) => e.tag === "textarea" && e.attrs.name === "f:body")[0];
+    box.on.input!("<p>Dra");
+    box.on.input!("<p>Draft <img src='https://example.com/a.png'></p>");
+    assert.deepEqual(waits.map((w) => w.stopped), [true, false]);
+    waits[1].run();
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(kernel.drafts.get("event-checkin.invite/body"), "<p>Draft <img src='https://example.com/a.png'></p>");
+    assert.equal(replaced.length, 1);
+    assert.equal(replaced[0].attrs.id, "preview-body");
+    assert.deepEqual(frames(replaced[0]).map((f) => f.attrs.src), ["/api/drafts/event-checkin.invite/body"]);
+    frames(replaced[0]).forEach(sealed);
+
+    // A new thing: no frame until something is typed, and the View waits for a save.
+    const fresh = await shell.render(parseHash("#/store/event-checkin.invite/new"));
+    assert.equal(frames(fresh).length, 0);
+    assert.match(textContent(fresh), /The preview shows here as you type\./);
+    assert.match(textContent(fresh), /Save it to see the preview\./);
+
+    // Staff read it: the frames show, and typing is not offered.
+    const staff = await createFakeKernel({ seed: false, role: "staff" });
+    staff.kinds.push(...kernel.kinds);
+    staff.things.push(...kernel.things);
+    const read = await new Shell(httpClient("http://kernel.test/api", staff.fetch), () => {}, FORMAT, { after }).render(parseHash("#/store/event-checkin.invite/t-1"));
+    assert.equal(frames(read).length, 2);
+    assert.equal(findAll(read, (e) => e.tag === "textarea")[0].on.input, undefined);
+
+    // Only these paths make a frame.
+    for (const bad of ["/api/store/event-checkin.invite/t-1/html/../x", "/api/store/x/t-1/view", "/api/drafts/event-checkin.invite/body/x", "/api/store/event-checkin.invite/t-1"]) assert.throws(() => previewFrame(bad, "t", "c"), /only show/, bad);
+  });
+
   test("the sidebar still shows the fixed sections when plugins cannot be read, and marks the open page", async () => {
     const bar = byId(await new Shell(clientFor("owner", { listPlugins: async () => assert.fail("down") }), () => {}).render(parseHash("#/contacts")), "sidebar");
     assert.ok(links(bar).includes("#/contacts"));

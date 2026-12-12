@@ -247,9 +247,17 @@ export class Shell {
     this.#contacts = this.#contactsView();
     this.#contact = new ContactView(o);
     this.#sending = new SendingView(o);
-    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash) });
+    this.#store = this.#storeView();
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
+  }
+
+  // The store screens. Only the view in use changes the page: a preview
+  // answer for a view dropped since (#forget) is not shown.
+  #storeView(): StoreView {
+    const replace = this.#replace;
+    const view: StoreView = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), after: this.#after, replace: replace ? (node) => void (view === this.#store && replace(node)) : undefined });
+    return view;
   }
 
   // The Contacts screen, with the part that draws its Suppression list tab.

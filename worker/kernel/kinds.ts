@@ -25,6 +25,8 @@ export type Kind = {
   plural: string;
   owner: string;
   description: string;
+  // One of the plugin's View ids, shown beside a thing's edit screen.
+  preview?: string;
   fields: FieldDecl[];
 };
 

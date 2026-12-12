@@ -67,7 +67,9 @@ A detail the business may want to pick contacts by or put in a message: a member
 
 ### `store`
 
-`store.kinds` lists up to 10 kinds of thing the plugin keeps in the kernel's store (docs/store.md). Each kind has `name`, `title`, `plural`, an optional `description`, and up to 30 `fields`. A field has `name`, `title`, `type`, and optionally `required`, `description`, `max`, `min`, `options`, `to`:
+`store.kinds` lists up to 10 kinds of thing the plugin keeps in the kernel's store (docs/store.md). Each kind has `name`, `title`, `plural`, an optional `description`, an optional `preview`, and up to 30 `fields`.
+
+`preview` is the id of one of the plugin's `View` components in `ui.json` (the validator refuses any other id). The app shows that View beside a thing's edit screen, and the View's source action then gets `{ "id": "<the thing's id>" }` as its input; on the plugin's own page it gets `{}`. An `inputSchema` for such an action should allow an optional `id`. Every `html` field also gets a rendered preview beside its editor, with no declaration (docs/store.md section 8). A field has `name`, `title`, `type`, and optionally `required`, `description`, `max`, `min`, `options`, `to`:
 
 | Type | Value |
 |------|-------|
@@ -224,6 +226,7 @@ From 0.5:
 - **Removed manifest fields:** `transactionalMessages`, `automations`, `provider`, `public`. A message's purpose is now given on each send.
 - **Removed core events:** `crm.deal.created`, `crm.deal.updated`.
 - **Store kinds come only from plugins.** The kernel has no kinds of its own.
+- **Added since, without a new version** (an optional field: every valid bundle stays valid, and a change to it needs consent like any store change): a kind's `preview` (section 3).
 - **Added:** the `GATE` stub with `gate.send` (`send`, `sendStatus`, `rule`, `ruleStatus`) and `gate.publish` (`publish`, `unpublish`); `CRM.searchContacts`; the core event `form.sent`; the reserved names `gate` and `form`.
 
 ## 13. Plugin tests

@@ -445,6 +445,11 @@
                 "minLength": 1,
                 "maxLength": 300
               },
+              "preview": {
+                "description": "The id of one of this plugin's View components in ui.json. The app shows that View beside a thing's edit screen; its source action gets { id } (the thing's id).",
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
               "fields": {
                 "type": "array",
                 "minItems": 1,
