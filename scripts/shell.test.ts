@@ -2447,10 +2447,17 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(cells, /max-width: calc\(32ch \+ 2 \* var\(--pad\)\); overflow-wrap: break-word;/, "a cell is capped and breaks only a word longer than the cap");
     assert.doesNotMatch(cells, /anywhere|break-all/, "a cell does not break inside a word that fits");
     assert.match(css, /^\.table-card td:has\(\.badge\) \{ max-width: none; \}/m, "a cell with a badge is as wide as the badge");
+    // A confirm step that opens in a cell keeps room for its sentence when
+    // the other columns hold whole words.
+    assert.match(css, /^\.table-card \.confirm \{ min-width: 16rem; \}/m, "a confirm step in a cell is not a column as narrow as its longest word");
     assert.match(css, /^time \{ white-space: nowrap; \}/m, "a date stays on one line");
     // A page heading may carry typed text, such as a contact's name from a
     // public form (issue #218): a word longer than the line breaks.
     assert.match(css, /^h1 \{[^}]*overflow-wrap: anywhere/m, "a long word in a page heading does not widen the page");
+    // Issue #221: a sentence may repeat typed text, such as what was searched
+    // for on the People tab. A word longer than its line breaks; one that
+    // fits stays whole.
+    assert.match(css, /^body \{[^}]*overflow-wrap: break-word; \}/m, "a long word in a sentence does not widen the page");
     // System fonts and the shell's own icon files only.
     assert.doesNotMatch(css, /@import|@font-face|https?:|data:/);
   });
