@@ -39,6 +39,7 @@ function letters(o: { preview?: string; views?: boolean } = {}): Bundle {
         kinds: [
           { name: "letter", title: "Letter", plural: "Letters", ...(o.preview ? { preview: o.preview } : {}), fields: [{ name: "body", title: "Body", type: "html", required: true }] },
           { name: "tag", title: "Tag", plural: "Tags", fields: [{ name: "label", title: "Label", type: "text", required: true }] },
+          { name: "draft", title: "Draft", plural: "Drafts", fields: [{ name: "body", title: "Body", type: "html", required: true }] },
         ],
       },
       actions: [{ name: "sample", kind: "query", description: "A letter with sample values.", inputSchema: input }],
@@ -140,6 +141,10 @@ describe("previews beside a thing's editor", () => {
     const r = await getThing("letters.letter", letterId);
     assert.equal(r.preview, `${k.url.origin}/#/store/letters.letter/${letterId}`);
     assert.equal((await getThing("letters.tag", tagId)).preview, undefined);
+    // An html field alone gives no link: the core renders no html (issue #248).
+    const draft = await A.post("/store/letters.draft", { name: "Plain", data: { body: "<p>Hi</p>" } }, owner);
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    assert.equal((await getThing("letters.draft", draft.body.thing.id)).preview, undefined);
   });
 });
 
