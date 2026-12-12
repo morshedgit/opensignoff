@@ -599,6 +599,15 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
 
   const demoCampaigns: Record<string, unknown>[] = [];
   if (opts.demo) {
+    // The example plugin's first page in the menu under Sales, and its
+    // number on Home, to show how a plugin's entries look.
+    const walkin = plugins.get("salon-walkin");
+    if (walkin) {
+      const ui = structuredClone(walkin.ui) as { pages: { group?: string; components: { type: string; home?: boolean }[] }[] };
+      ui.pages[0].group = "sales";
+      for (const c of ui.pages[0].components) if (c.type === "StatCard") c.home = true;
+      walkin.ui = ui;
+    }
     state.identity = { name: "Nail Studio", address: "418 Alder Street, Unit 2, Fairview", updatedAt: iso(), updatedBy: users[0].id };
     const people: [string, string, string | null][] = [
       ["Renee Castillo", "renee.castillo@example.com", "+12025550142"],

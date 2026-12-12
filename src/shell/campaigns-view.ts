@@ -19,6 +19,8 @@ export type CampaignsOptions = {
 
 type Status = { kind: "ok" | "error"; messages: string[] };
 
+// How a state's badge is toned. The word says the state; the tone only helps.
+const STATE_TONE: Record<string, string> = { pending: "state-pending", sending: "tone-ok", stopped: "tone-bad", rejected: "tone-bad", expired: "tone-bad", withdrawn: "tone-bad", failed: "tone-bad" };
 const STATE: Record<string, string> = {
   pending: "Waiting for sign-off",
   sending: "Sending",
@@ -83,7 +85,14 @@ export class CampaignsView {
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
       this.#form(segments),
       h("h2", {}, "Campaigns"),
-      list.length ? list.map((c) => this.#card(c)) : h("p", { class: "card empty", id: "campaigns-empty" }, "No campaigns yet."),
+      list.length
+        ? h(
+            "table",
+            { class: "table", id: "campaigns-table" },
+            h("thead", {}, h("tr", {}, ["Campaign", "State", "Progress", "Asked"].map((c) => h("th", { scope: "col" }, c)))),
+            h("tbody", {}, list.map((c) => this.#row(c))),
+          )
+        : h("p", { class: "card empty", id: "campaigns-empty" }, "No campaigns yet."),
     );
   }
 
@@ -110,16 +119,23 @@ export class CampaignsView {
     );
   }
 
-  #card(c: CampaignInfo): VNode {
+  // One row of the list: the same words as before, the state as a badge.
+  #row(c: CampaignInfo): VNode {
     const fmt = (iso: string) => formatValue(iso, "datetime", this.#o.format);
     return h(
-      "article",
-      { class: "card", id: `campaign-${c.campaignId}` },
-      h("h3", {}, one(c.name.text), " ", h("small", { class: "muted" }, c.channel === "sms" ? "Text message" : "Email")),
-      h("p", { id: `campaign-state-${c.campaignId}` }, `${STATE[c.state] ?? one(c.state)}. `, progressWords(c), c.waitingUntil ? ` Waiting until ${fmt(c.waitingUntil)} (the daily sending limit or the provider's).` : "", c.reason ? ` ${one(c.reason)}` : ""),
-      h("p", { class: "muted" }, `Asked ${fmt(c.createdAt)}`, c.approvalId ? `, sign-off ${one(c.approvalId)}` : "", c.approvedAt ? `, approved ${fmt(c.approvedAt)}` : "", "."),
-      h("p", {}, h("a", { href: `#/campaigns/${encodeURIComponent(c.campaignId)}` }, "Recipients and message")),
-      c.state === "sending" ? hOn("form", { class: "inline", id: `campaign-stop-${c.campaignId}` }, { submit: () => this.stop(c.campaignId) }, h("button", { type: "submit" }, "Stop")) : null,
+      "tr",
+      { id: `campaign-${c.campaignId}` },
+      h("th", { scope: "row" }, h("strong", {}, one(c.name.text)), " ", h("small", { class: "muted" }, c.channel === "sms" ? "Text message" : "Email"), h("p", {}, h("a", { href: `#/campaigns/${encodeURIComponent(c.campaignId)}` }, "Recipients and message"))),
+      h("td", {}, h("span", { class: `badge ${STATE_TONE[c.state] ?? ""}` }, STATE[c.state] ?? one(c.state))),
+      h(
+        "td",
+        { id: `campaign-state-${c.campaignId}` },
+        progressWords(c),
+        c.waitingUntil ? ` Waiting until ${fmt(c.waitingUntil)} (the daily sending limit or the provider's).` : "",
+        c.reason ? ` ${one(c.reason)}` : "",
+        c.state === "sending" ? hOn("form", { class: "inline", id: `campaign-stop-${c.campaignId}` }, { submit: () => this.stop(c.campaignId) }, h("button", { type: "submit" }, "Stop")) : null,
+      ),
+      h("td", { class: "muted" }, `Asked ${fmt(c.createdAt)}`, c.approvalId ? `, sign-off ${one(c.approvalId)}` : "", c.approvedAt ? `, approved ${fmt(c.approvedAt)}` : "", "."),
     );
   }
 

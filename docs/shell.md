@@ -29,7 +29,7 @@ Plugins are installed at run time, so their pages cannot be prerendered. The she
 
 | Route | Shows |
 |-------|-------|
-| `#/` | Home, a page of cards (issue #154, contract 0.4): approvals waiting, messages sent today against the daily limit, approved sends that failed, then the cards plugins declared (a `StatCard` with `home: true`), each in the dashed "Written by the plugin" frame. Each card loads on its own. |
+| `#/` | Home, a page of cards (issue #154, contract 0.4): approvals waiting (the number, then up to five of them by the kernel's own one-line headline and when each was asked, each a link to the inbox; nothing is decided on Home), messages sent today against the daily limit, approved sends that failed, then the cards plugins declared (a `StatCard` with `home: true`), each in the dashed "Written by the plugin" frame. Each card loads on its own. |
 | `#/plugins` | Installed plugins. Owners also get "Uninstall..." on each (asks for a `kernel.uninstall` sign-off, with a box to delete its data when approved) and the data of uninstalled plugins, with when it is deleted and "Delete now" behind a confirm step (issue #166, section 4 "Uninstall") |
 | `#/plugins/<name>/<page>` | A page from the plugin's `ui.json` (the first page when `<page>` is empty) |
 | `#/approvals` | Approvals waiting for a decision |
@@ -52,7 +52,7 @@ Plugins are installed at run time, so their pages cannot be prerendered. The she
 
 Every route except the last three needs a session (section 3a).
 
-**Menu (issues #154 and #210).** A signed-in page is a frame (`routes.ts`): the menu (`src/shell/nav.ts`), and beside it the page.
+**Menu (issues #154 and #210).** A signed-in page is a frame (`routes.ts`): the menu (`src/shell/nav.ts`), and beside it the page. Any other page (sign in, setup, an invite, the kernel not answering) has a plain header with the word opensignoff and a centred column; `Shell.render` adds it.
 
 - **Header:** the business name from `GET /api/settings/business` over the word opensignoff, or opensignoff alone when no name is set or it cannot be read. It links to Home.
 - **Top:** Home and Approvals. Approvals carries the number of waiting approvals (`GET /api/approvals?state=pending`, read with every render; no number when it is zero or cannot be read).

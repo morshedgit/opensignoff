@@ -79,11 +79,10 @@ code, pre { font-family: var(--mono); font-size: 0.88em; }
 .top nav { display: flex; gap: 1rem; }
 .brand { font-weight: 600; font-size: 1.07rem; letter-spacing: -0.01em; text-decoration: none; color: var(--fg); display: inline-flex; align-items: center; min-height: var(--row); }
 .brand:hover { color: var(--accent); }
-main { max-width: 78rem; margin: 0 auto; padding: 16px 16px 4rem; }
-/* A signed-in page fills the window with the frame; the plain header is for
-   the signed-out pages only. */
-body:has(.frame) .top { display: none; }
-main:has(.frame) { max-width: none; margin: 0; padding: 0; }
+/* A signed-in page fills the window with the frame. Any other page has the
+   plain header and a centred column (routes.ts). */
+.plain-page, main > .loading, main > .notice { max-width: 78rem; margin: 0 auto; padding: 28px 16px 4rem; }
+main > .notice { margin: 16px; padding: 12px 14px 12px 42px; }
 .small { font-size: 0.87rem; }
 h1 + p.muted, .plugin-head + p.muted { font-size: 1rem; margin-bottom: var(--gap); }
 h1 + :not(p, .card-grid, .tabs) { margin-top: 20px; }
@@ -204,15 +203,11 @@ pre.diff .skip { color: var(--muted); }
 .plugin-list > li.card > a:first-child:hover { text-decoration: underline; }
 .plugin-list > li.card > div, .plugin-list > li.card > form { margin-top: 10px; }
 .plugin-list button { min-height: 34px; padding: 0 10px; font-size: 0.9rem; }
-/* A run of cards under one heading reads as one list, like the design's
-   queue: campaigns. */
-#campaigns > article.card { margin: 0; border-radius: 0; box-shadow: none; }
-#campaigns > article.card + article.card { border-top: 0; }
-#campaigns > h2 + article.card { border-radius: var(--radius) var(--radius) 0 0; }
-#campaigns > article.card:last-child { border-radius: 0 0 var(--radius) var(--radius); margin-bottom: var(--gap); }
-#campaigns > h2 + article.card:last-child { border-radius: var(--radius); }
-#campaigns > article.card h3 { font-size: 1rem; margin-bottom: 4px; }
-#campaigns > article.card p { margin-bottom: 4px; }
+.tone-ok { color: var(--ok); background: var(--ok-bg); }
+.tone-bad { color: var(--bad); background: var(--bad-bg); }
+.table-card tbody th { text-align: left; }
+.table-card th p { margin: 2px 0 0; font-weight: 400; font-size: 0.87rem; }
+.table-card td form.inline { margin: 6px 0 0; }
 /* Empty states. */
 .empty { padding: calc(var(--pad) * 2); }
 p.empty { margin: 0 0 var(--gap); }

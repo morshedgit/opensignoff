@@ -252,7 +252,15 @@ export class Shell {
     this.#account.reset();
   }
 
+  // A signed-in page is the frame. Any other page (sign in, setup, an invite,
+  // the kernel not answering) gets the plain header with the wordmark.
   async render(route: Route): Promise<VNode> {
+    const page = await this.#render(route);
+    if (page.kind === "el" && page.attrs.id === "frame") return page;
+    return h("div", { class: "plain" }, h("header", { class: "top" }, h("a", { class: "brand", href: "#/" }, "opensignoff")), h("div", { class: "plain-page" }, page));
+  }
+
+  async #render(route: Route): Promise<VNode> {
     this.#account.leave(route.kind);
     this.#pages.leave(route.kind);
     this.#contacts.leave(route.kind);
@@ -273,7 +281,7 @@ export class Shell {
       if (signedIn) {
         this.#forget(signedIn.id);
         this.#navigate("#/");
-        return this.render({ kind: "home" });
+        return this.#render({ kind: "home" });
       }
       if (route.kind === "sign-in") return this.#account.signIn(undefined, "#/");
       return route.kind === "setup" ? this.#account.setup() : this.#account.acceptInvite();
