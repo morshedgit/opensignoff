@@ -831,7 +831,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "get_thing",
     description:
-      "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it. A kind with an html field or a preview View also gives preview: the link to the thing's screen in the app, where the HTML is shown rendered beside its editor.",
+      "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it. A kind with an html field or a preview View also gives preview: the link to the thing's screen in the app, where its Preview shows the HTML rendered.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", minLength: 1, maxLength: 100 } }, ["kind", "id"]),

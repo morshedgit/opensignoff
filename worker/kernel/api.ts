@@ -665,7 +665,7 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
   }
 });
 
-// Previews beside a thing's editor (docs/store.md section 8), each a
+// Previews on a thing's edit screen (docs/store.md section 8), each a
 // document for a sealed frame: an html field as saved, what the signed-in
 // person is typing in one (their own draft only), and the View the kind
 // names as its preview, run for this thing.

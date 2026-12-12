@@ -2427,19 +2427,17 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(kernel.things.length, 0);
   });
 
-  test("an html field shows its HTML in a sealed frame beside the editor, updated after a pause as the person types; a kind's preview View shows for the thing (issue #242)", async () => {
+  test("a thing's editor: Code or Preview, each full width; Preview shows the html fields and the kind's View in sealed frames, Landscape or Portrait, remembered (issue #242)", async () => {
     const kernel = await createFakeKernel({ seed: false });
     kernel.kinds.push({ name: "event-checkin.invite", title: "Invite", plural: "Invites", owner: "event-checkin", preview: "card", fields: [{ name: "subject", title: "Subject", type: "text", required: true }, { name: "body", title: "Body", type: "html", required: true }] });
     kernel.things.push({ id: "t-1", kind: "event-checkin.invite", owner: "core", name: "Spring", data: { subject: "Hi", body: "<p style='color:red'>Saved</p>" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
-    const replaced: VElement[] = [];
-    const waits: { ms: number; stopped: boolean; run: () => void }[] = [];
-    const after: After = (ms, run) => {
-      const w = { ms, stopped: false, run };
-      waits.push(w);
-      return () => void (w.stopped = true);
-    };
-    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { after, replace: (n) => void replaced.push(n as VElement) });
+    const stored = new Map<string, string>();
+    const prefs = { get: (key: string) => stored.get(key) ?? null, set: (key: string, value: string) => void stored.set(key, value) };
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { prefs });
+    const page = () => shell.render(parseHash("#/store/event-checkin.invite/t-1"));
     const frames = (n: VNode) => findAll(n, (e) => e.tag === "iframe");
+    const areas = (n: VNode) => findAll(n, (e) => e.tag === "textarea");
+    const toggles = (n: VNode) => findAll(byId(n, "store-toggles"), (e) => e.tag === "button").map((b) => [textContent(b), b.attrs["aria-pressed"]]);
     const sealed = (f: VElement) => {
       assert.equal(f.attrs.sandbox, "", "an empty sandbox: no scripts, no same origin");
       assert.equal(f.attrs.srcdoc, undefined);
@@ -2447,43 +2445,89 @@ describe("sidebar and Home (issue #154)", () => {
       assert.equal(el.getAttribute("sandbox"), "");
       assert.equal(el.getAttribute("srcdoc"), null);
     };
+    const press = async (n: VNode, values: Record<string, string>) => byId(n, "store-form").on.submit!(values);
 
-    // The saved thing: the field as saved, and the kind's View for this thing.
-    const view = await shell.render(parseHash("#/store/event-checkin.invite/t-1"));
-    const shown = frames(view);
-    assert.deepEqual(shown.map((f) => f.attrs.src), ["/api/store/event-checkin.invite/t-1/html/body", "/api/store/event-checkin.invite/t-1/view"]);
-    shown.forEach(sealed);
+    // Code first: the text area, no frame, and the Code | Preview toggle.
+    let view = await page();
+    assert.deepEqual(toggles(view), [["Code", "true"], ["Preview", "false"]]);
+    assert.deepEqual(areas(view).map((a) => a.attrs.name), ["f:body"]);
+    assert.equal(frames(view).length, 0);
+
+    // Preview, with what was typed: the draft is kept for its frame, the
+    // View shows for this thing, both landscape; no text area.
+    const typed = "<p>Draft <img src='https://example.com/a.png'></p>";
+    await press(view, { name: "Spring", "f:subject": "Hi there", "f:body": typed, do: "mode:preview" });
+    assert.equal(kernel.drafts.get("event-checkin.invite/body"), typed);
+    assert.equal(stored.get("opensignoff.store.mode"), "preview");
+    view = await page();
+    assert.deepEqual(toggles(view), [["Code", "false"], ["Preview", "true"], ["Landscape", "true"], ["Portrait", "false"]]);
+    assert.equal(areas(view).length, 0);
+    assert.deepEqual(frames(view).map((f) => [f.attrs.src, f.attrs.class]), [
+      ["/api/drafts/event-checkin.invite/body", "preview-frame landscape"],
+      ["/api/store/event-checkin.invite/t-1/view", "preview-frame landscape"],
+    ]);
+    frames(view).forEach(sealed);
     assert.match(textContent(byId(view, "thing-preview")), /Shown by the plugin event-checkin/);
-    assert.ok(findAll(byId(view, "store-form"), (e) => e.tag === "textarea" && e.attrs.name === "f:body").length === 1);
+    // What was typed stays in the form, so Save keeps it.
+    const hidden = Object.fromEntries(findAll(view, (e) => e.tag === "input" && e.attrs.type === "hidden").map((e) => [e.attrs.name, e.attrs.value]));
+    assert.deepEqual(hidden, { name: "Spring", "f:subject": "Hi there", "f:body": typed });
 
-    // Typing: one wait per change, the last one sends the draft and puts a new frame in place of the preview only.
-    const box = findAll(view, (e) => e.tag === "textarea" && e.attrs.name === "f:body")[0];
-    box.on.input!("<p>Dra");
-    box.on.input!("<p>Draft <img src='https://example.com/a.png'></p>");
-    assert.deepEqual(waits.map((w) => w.stopped), [true, false]);
-    waits[1].run();
-    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
-    assert.equal(kernel.drafts.get("event-checkin.invite/body"), "<p>Draft <img src='https://example.com/a.png'></p>");
-    assert.equal(replaced.length, 1);
-    assert.equal(replaced[0].attrs.id, "preview-body");
-    assert.deepEqual(frames(replaced[0]).map((f) => f.attrs.src), ["/api/drafts/event-checkin.invite/body"]);
-    frames(replaced[0]).forEach(sealed);
+    // Portrait: phone-wide frames, remembered.
+    await press(view, { ...hidden, do: "shape:portrait" });
+    assert.equal(stored.get("opensignoff.store.shape"), "portrait");
+    view = await page();
+    assert.deepEqual(frames(view).map((f) => f.attrs.class), ["preview-frame portrait", "preview-frame portrait"]);
+    frames(view).forEach(sealed);
 
-    // A new thing: no frame until something is typed, and the View waits for a save.
-    const fresh = await shell.render(parseHash("#/store/event-checkin.invite/new"));
+    // A new screen in this browser opens as it was left.
+    const again = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { prefs }).render(parseHash("#/store/event-checkin.invite/t-1"));
+    assert.deepEqual(frames(again).map((f) => [f.attrs.src, f.attrs.class]), [
+      ["/api/store/event-checkin.invite/t-1/html/body", "preview-frame portrait"],
+      ["/api/store/event-checkin.invite/t-1/view", "preview-frame portrait"],
+    ]);
+
+    // Back to Code: the text area holds what was typed, and no frame shows.
+    await press(view, { ...hidden, do: "mode:code" });
+    view = await page();
+    assert.equal(frames(view).length, 0);
+    assert.deepEqual(areas(view).map((a) => textContent(a)), [typed]);
+
+    // Save from Code keeps what was typed.
+    await press(view, { name: "Spring", "f:subject": "Hi there", "f:body": typed, do: "save" });
+    assert.equal(kernel.things[0].data.body, typed);
+
+    // Without remembered choices (no browser storage), it opens on Code.
+    const plainShell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    assert.equal(frames(await plainShell.render(parseHash("#/store/event-checkin.invite/t-1"))).length, 0);
+
+    // A new thing in Preview: nothing to show until written, the View once saved.
+    stored.set("opensignoff.store.mode", "preview");
+    const fresh = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { prefs }).render(parseHash("#/store/event-checkin.invite/new"));
     assert.equal(frames(fresh).length, 0);
-    assert.match(textContent(fresh), /The preview shows here as you type\./);
+    assert.match(textContent(fresh), /Nothing to show yet: write it under Code\./);
     assert.match(textContent(fresh), /Save it to see the preview\./);
 
-    // Staff read it: the frames show, and typing is not offered.
+    // Staff read the previews, and no draft is kept for them.
     const staff = await createFakeKernel({ seed: false, role: "staff" });
     staff.kinds.push(...kernel.kinds);
     staff.things.push(...kernel.things);
-    const read = await new Shell(httpClient("http://kernel.test/api", staff.fetch), () => {}, FORMAT, { after }).render(parseHash("#/store/event-checkin.invite/t-1"));
+    const staffShell = new Shell(httpClient("http://kernel.test/api", staff.fetch), () => {}, FORMAT, { prefs });
+    const read = await staffShell.render(parseHash("#/store/event-checkin.invite/t-1"));
     assert.equal(frames(read).length, 2);
-    assert.equal(findAll(read, (e) => e.tag === "textarea")[0].on.input, undefined);
+    frames(read).forEach(sealed);
+    await press(read, { name: "Spring", "f:subject": "Hi", "f:body": "<p>x</p>", do: "mode:preview" });
+    assert.equal(staff.drafts.size, 0);
 
-    // Only these paths make a frame.
+    // A kind with neither an html field nor a preview has no toggles.
+    const sessions = await createFakeKernel({ seed: false });
+    sessions.kinds.push({ name: "event-checkin.session", title: "Session", plural: "Sessions", owner: "event-checkin", fields: [{ name: "room", title: "Room", type: "text" }] });
+    const bare = await new Shell(httpClient("http://kernel.test/api", sessions.fetch), () => {}, FORMAT, { prefs }).render(parseHash("#/store/event-checkin.session/new"));
+    assert.equal(findAll(bare, (e) => e.attrs.id === "store-toggles").length, 0);
+    assert.equal(frames(bare).length, 0);
+  });
+
+  test("a thing's preview frames come only from their own kernel paths (issue #242)", () => {
+    for (const good of ["/api/store/event-checkin.invite/t-1/html/body", "/api/drafts/event-checkin.invite/body", "/api/store/event-checkin.invite/t-1/view"]) assert.equal(previewFrame(good, "t", "c").attrs.sandbox, "", good);
     for (const bad of ["/api/store/event-checkin.invite/t-1/html/../x", "/api/store/x/t-1/view", "/api/drafts/event-checkin.invite/body/x", "/api/store/event-checkin.invite/t-1"]) assert.throws(() => previewFrame(bad, "t", "c"), /only show/, bad);
   });
 

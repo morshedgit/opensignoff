@@ -98,7 +98,7 @@ A manifest field `store` (docs/contract.md section 3):
 - Needs `store.write` (stub `STORE`: `list`, `get`, `save`, `delete`). Neither store scope needs approval: nothing in the store leaves the system.
 - The install and update cards show the declaration. `validateUpgrade` reports a kind added, changed or removed, which needs consent again.
 - The app gives every kind an entry in the sidebar under "From your plugins", a list and an edit screen built from its fields (docs/shell.md section 3b).
-- A kind may add `"preview": "<View id>"`, one of the plugin's Views, shown beside a thing's edit screen (section 8).
+- A kind may add `"preview": "<View id>"`, one of the plugin's Views, shown in the Preview of a thing's edit screen (section 8).
 
 ## 6. Email as HTML with a plain-text version
 
@@ -120,12 +120,12 @@ A component in `ui.json`, `View`, for something the other components cannot show
 - `source` is a query action that returns `{ html }` (at most 200 KiB). The kernel runs it as the signed-in user and answers `GET /api/plugins/:name/views/:id` with the HTML as the plugin wrote it, under `content-security-policy: sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`. So a view runs no script, has no same-origin access and sends no form; images, styles and fonts load from any address.
 - A view only shows. Editing goes through a `Form`.
 
-## 8. Previews beside a thing's editor
+## 8. Previews on a thing's edit screen
 
 The app's edit screen for a thing (docs/shell.md section 3b) shows what its HTML looks like, in the same sealed frame as a View (section 7): `sandbox` with no flags, so no script and no same-origin access, under the View's CSP, so images, styles and fonts load from any address, as they would in the email or page.
 
-- **Every `html` field** has a frame beside its editor (under it on a phone). It first shows the field as saved (`GET /api/store/:kind/:id/html/:field`). As an Owner or a Marketer types, the app waits a moment after the last change, keeps the text as their draft (`POST /api/drafts/:kind/:field` with `{ html }`, checked as the field checks it) and shows it in a new frame (`GET /api/drafts/:kind/:field`). A draft is one row per person, kind and field in `thing_drafts`, kept a day and served only to the person who typed it. Saving the thing is still the only write to the store.
-- **A kind's `preview`** names one of its plugin's Views (docs/contract.md section 3). The thing's screen shows that View beside the form, for the thing as saved: `GET /api/store/:kind/:id/view` runs the View's source action with `{ id }`, the thing's id, as the signed-in user. A new thing shows it once saved.
+- **Every `html` field** has a frame under the editor's Preview toggle (Code shows the text, Preview the frames, each the full width; docs/shell.md section 3b). It shows the field as saved (`GET /api/store/:kind/:id/html/:field`), or, when an Owner or a Marketer changed it before switching to Preview, their draft: the app keeps the text (`POST /api/drafts/:kind/:field` with `{ html }`, checked as the field checks it) and the frame shows it (`GET /api/drafts/:kind/:field`). A draft is one row per person, kind and field in `thing_drafts`, kept a day and served only to the person who typed it. Saving the thing is still the only write to the store.
+- **A kind's `preview`** names one of its plugin's Views (docs/contract.md section 3). The thing's screen shows that View in Preview, under the html fields, for the thing as saved: `GET /api/store/:kind/:id/view` runs the View's source action with `{ id }`, the thing's id, as the signed-in user. A new thing shows it once saved.
 - **Over MCP**, `get_thing` adds `preview`, the address of the thing's screen in the app (`<origin>/#/store/<kind>/<id>`), for a kind with an `html` field or a `preview`.
 
 | Route | Access | |

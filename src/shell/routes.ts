@@ -39,7 +39,7 @@ import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
 import { EMPTY_NAV, loadNavData, settingsTabs, sidebar, topBar, type MenuFrame, type NavData } from "./nav.ts";
 import { reveal } from "./visible.ts";
-import { StoreView, storeHref } from "./store-view.ts";
+import { StoreView, storeHref, type Prefs } from "./store-view.ts";
 import { SendingView } from "./sending-view.ts";
 import { h, type VElement, type VNode } from "./vdom.ts";
 
@@ -186,6 +186,9 @@ export type ShellOptions = {
   // The wait before a search asks the kernel (contacts-view.ts). Without it
   // the wait is a timer; a test hands in its own and needs no clock.
   after?: After;
+  // Choices this browser remembers (store-view.ts). Without it, the
+  // browser's localStorage when there is one.
+  prefs?: Prefs;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -198,6 +201,7 @@ export class Shell {
   readonly #navigate: (hash: string) => void;
   readonly #replace?: (node: VNode) => void;
   readonly #after?: After;
+  readonly #prefs?: Prefs;
   readonly #account: AccountViews;
   #business!: BusinessView;
   #contacts!: ContactsView;
@@ -221,6 +225,7 @@ export class Shell {
     const replace = opts.replace;
     this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
     this.#after = opts.after;
+    this.#prefs = opts.prefs;
     this.#views();
     this.#account = new AccountViews({
       client,
@@ -247,17 +252,9 @@ export class Shell {
     this.#contacts = this.#contactsView();
     this.#contact = new ContactView(o);
     this.#sending = new SendingView(o);
-    this.#store = this.#storeView();
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), prefs: this.#prefs });
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
-  }
-
-  // The store screens. Only the view in use changes the page: a preview
-  // answer for a view dropped since (#forget) is not shown.
-  #storeView(): StoreView {
-    const replace = this.#replace;
-    const view: StoreView = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), after: this.#after, replace: replace ? (node) => void (view === this.#store && replace(node)) : undefined });
-    return view;
   }
 
   // The Contacts screen, with the part that draws its Suppression list tab.

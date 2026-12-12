@@ -6,30 +6,40 @@
 // plugins' or people's text: shown as text, hidden characters as markers.
 import type { KernelClient, KindFieldInfo, KindInfo, ThingRead, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
-import type { After } from "./contacts-view.ts";
 import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
+
+// Choices this browser remembers (the editor's Code or Preview, and the
+// preview's shape). The shell works the same without them.
+export type Prefs = { get(key: string): string | null; set(key: string, value: string): void };
+export const browserPrefs: Prefs = {
+  get(key) {
+    try {
+      return typeof window === "undefined" ? null : window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      if (typeof window !== "undefined") window.localStorage.setItem(key, value);
+    } catch {
+      // Storage refused (private mode, full): the choice lasts this page only.
+    }
+  },
+};
+export const MODE_KEY = "opensignoff.store.mode";
+export const SHAPE_KEY = "opensignoff.store.shape";
+type Mode = "code" | "preview";
+type Shape = "landscape" | "portrait";
 
 export type StoreOptions = {
   client: KernelClient;
   onChange: () => void;
   navigate: (hash: string) => void;
-  // Puts a node in the place of the one with its id (routes.ts ShellOptions
-  // `replace`): an html field's preview changes this way while the person
-  // types. Without it the preview shows the saved value only.
-  replace?: (node: VNode) => void;
-  // The wait before a preview is updated (routes.ts ShellOptions `after`).
-  after?: After;
+  prefs?: Prefs;
 };
 type Status = { kind: "ok" | "error"; messages: string[] };
-
-// How long an html field's preview waits after the last change in the
-// field, so a word typed quickly is one request.
-export const PREVIEW_PAUSE_MS = 400;
-const afterTimeout: After = (ms, run) => {
-  const id = setTimeout(run, ms);
-  return () => clearTimeout(id);
-};
 
 // A wrapped value as plain text (the shell shows it as text, never markup).
 export function plain(v: unknown): unknown {
@@ -68,26 +78,37 @@ export function fieldValue(f: KindFieldInfo, raw: string | boolean | undefined):
 export class StoreView {
   readonly #o: StoreOptions;
   #status: Status | undefined;
-  // Per html field: what stops the wait before its preview is updated, and
-  // a count that moves on with each change, so only the answer to the last
-  // one is shown.
-  readonly #pauses = new Map<string, () => void>();
-  readonly #asked = new Map<string, number>();
+  readonly #prefs: Prefs;
+  // The editor: Code or Preview, and the preview's shape, as this browser
+  // last chose them.
+  #mode: Mode;
+  #shape: Shape;
+  // The thing being edited ("<kind>/<id>"), what its form held when the
+  // person last switched (so a switch loses nothing typed), and the html
+  // fields whose preview is their draft rather than the saved value (or the
+  // reason it could not be kept).
+  #editing = "";
+  #keep: FormValues | null = null;
+  #drafts = new Map<string, "draft" | string>();
 
   constructor(o: StoreOptions) {
     this.#o = o;
+    this.#prefs = o.prefs ?? browserPrefs;
+    this.#mode = this.#prefs.get(MODE_KEY) === "preview" ? "preview" : "code";
+    this.#shape = this.#prefs.get(SHAPE_KEY) === "portrait" ? "portrait" : "landscape";
   }
 
   leave(route: string): void {
-    if (route !== "store") this.#status = undefined;
-    this.#dropPreviews();
+    if (route !== "store") {
+      this.#status = undefined;
+      this.#forgetEdits();
+    }
   }
 
-  // A preview that waits, or whose answer is still out, is not shown.
-  #dropPreviews(): void {
-    for (const stop of this.#pauses.values()) stop();
-    this.#pauses.clear();
-    this.#asked.clear();
+  #forgetEdits(): void {
+    this.#editing = "";
+    this.#keep = null;
+    this.#drafts.clear();
   }
 
   #statusBox(): VNode | null {
@@ -135,82 +156,117 @@ export class StoreView {
     const k = kind;
     const t = read?.thing;
     const writable = mayWrite(me);
-    const fields = k.fields.map((f) => this.#field(k, t?.id ?? null, f, t ? plain(t.data[f.name]) : undefined, writable));
-    const form = hOn(
-        "form",
-        { class: "form", id: "store-form" },
-        { submit: (v) => this.save(k, t ? { id: t.id, revision: t.revision } : null, v) },
-        h("label", {}, "Name", h("input", { name: "name", value: t ? String(plain(t.name)) : "", required: true, disabled: !writable })),
-        fields,
-        h(
-          "div",
-          { class: "actions" },
-          writable ? h("button", { type: "submit", class: "primary", name: "do", value: "save" }, "Save") : null,
-          writable && t ? hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete") : null,
-        ),
-      );
-    // A kind that names a preview View shows it beside the form, for this
-    // thing as saved (under the form on a phone).
-    const preview = k.preview
+    if (this.#editing !== `${k.name}/${id}`) {
+      this.#forgetEdits();
+      this.#editing = `${k.name}/${id}`;
+    }
+    // A kind with an html field or a preview View gets Code and Preview,
+    // each the full width of the page.
+    const previews = k.preview !== undefined || k.fields.some((f) => f.type === "html");
+    const mode: Mode = previews ? this.#mode : "code";
+    const keep = this.#keep;
+    const saved = (f: KindFieldInfo) => (t ? plain(t.data[f.name]) : undefined);
+    const valueOf = (f: KindFieldInfo): unknown => (keep && `f:${f.name}` in keep ? (f.type === "boolean" ? keep[`f:${f.name}`] === true || keep[`f:${f.name}`] === "on" : keep[`f:${f.name}`]) : saved(f));
+    const nameValue = keep && typeof keep.name === "string" ? keep.name : t ? String(plain(t.name)) : "";
+    const toggle = (value: string, label: string, on: boolean) => h("button", { type: "submit", name: "do", value, class: on ? "seg on" : "seg", "aria-pressed": on ? "true" : "false", formnovalidate: true }, label);
+    const toolbar = previews
       ? h(
           "div",
-          { class: "frame-box", id: "thing-preview" },
-          h("h2", {}, "Preview"),
-          h("p", { class: "muted small" }, `Shown by the plugin ${one(k.owner)}${t ? ", for this thing as saved" : ""}.`),
-          t ? frameOr(`/api/store/${k.name}/${t.id}/view`, `Preview by the plugin ${k.owner}`, "plugin-view") : h("p", { class: "muted" }, "Save it to see the preview."),
+          { class: "store-toggles", id: "store-toggles" },
+          h("div", { class: "segs", role: "group", "aria-label": "Show" }, toggle("mode:code", "Code", mode === "code"), toggle("mode:preview", "Preview", mode === "preview")),
+          mode === "preview" ? h("div", { class: "segs", role: "group", "aria-label": "Shape" }, toggle("shape:landscape", "Landscape", this.#shape === "landscape"), toggle("shape:portrait", "Portrait", this.#shape === "portrait")) : null,
         )
       : null;
+    const body =
+      mode === "code"
+        ? [h("label", {}, "Name", h("input", { name: "name", value: nameValue, required: true, disabled: !writable })), k.fields.map((f) => this.#field(f, valueOf(f), writable))]
+        : [h("input", { type: "hidden", name: "name", value: nameValue }), k.fields.map((f) => this.#hidden(f, valueOf(f))), this.#previews(k, t?.id ?? null)];
+    const form = hOn(
+      "form",
+      { class: "form store-form", id: "store-form" },
+      { submit: (v) => (typeof v.do === "string" && v.do !== "save" ? this.#switch(k, t ? { id: t.id, data: t.data } : null, writable, v) : this.save(k, t ? { id: t.id, revision: t.revision } : null, v)) },
+      toolbar,
+      body,
+      h(
+        "div",
+        { class: "actions" },
+        writable ? h("button", { type: "submit", class: "primary", name: "do", value: "save" }, "Save") : null,
+        writable && t ? hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete") : null,
+      ),
+    );
     return h(
       "section",
       { class: "store" },
       h("p", {}, h("a", { href: storeHref(kindName) }, one(k.plural))),
       this.#heading(k, t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`),
       this.#statusBox(),
-      preview ? h("div", { class: "frames" }, h("div", { class: "frame-box" }, form), preview) : form,
+      form,
       read && read.links.length ? h("p", { class: "muted" }, "Uses: ", read.links.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, `${one(l.kind)} ${l.name ? shown(l.name) : "(gone)"}`)])) : null,
       read && read.linkedFrom.length ? h("p", { class: "muted" }, "Used by: ", read.linkedFrom.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, one(l.kind))])) : null,
     );
   }
 
-  // An html field's preview: the field as saved, or once the person types,
-  // their draft, in a sealed frame (vdom.ts previewFrame). Its box has an id
-  // so a new frame can take its place without drawing the form again.
-  #htmlPreview(k: KindInfo, f: KindFieldInfo, src: string | null, note?: string): VNode {
-    return h(
-      "figure",
-      { class: "frame-box", id: `preview-${f.name}` },
-      h("figcaption", {}, `${one(f.title)}, as it shows`),
-      src ? frameOr(src, `Preview of ${f.title}`, "email-frame") : null,
-      note ? h("p", { class: "muted small" }, note) : null,
-    );
+  // Preview: each html field, then the kind's View, in sealed frames
+  // (vdom.ts previewFrame) the full width of the page, or phone-wide.
+  #previews(k: KindInfo, thingId: string | null): VNode {
+    const cls = `preview-frame ${this.#shape}`;
+    const box = (id: string, caption: string, inner: VNode) => h("figure", { class: "preview-box", id }, h("figcaption", {}, caption), inner);
+    const note = (text: string) => h("p", { class: "muted" }, text);
+    const fields = k.fields
+      .filter((f) => f.type === "html")
+      .map((f) => {
+        const d = this.#drafts.get(f.name);
+        const src = d === "draft" ? `/api/drafts/${k.name}/${f.name}` : thingId ? `/api/store/${k.name}/${thingId}/html/${f.name}` : null;
+        const inner = d !== undefined && d !== "draft" ? note(`The preview could not be shown: ${d}`) : src ? frameOr(src, `Preview of ${f.title}`, cls) : note("Nothing to show yet: write it under Code.");
+        return box(`preview-${f.name}`, `${one(f.title)}, as it shows`, inner);
+      });
+    const view = k.preview
+      ? box("thing-preview", `Shown by the plugin ${one(k.owner)}${thingId ? ", for this thing as saved" : ""}`, thingId ? frameOr(`/api/store/${k.name}/${thingId}/view`, `Preview by the plugin ${k.owner}`, cls) : note("Save it to see the preview."))
+      : null;
+    return h("div", { class: "previews" }, fields, view);
   }
 
-  // The person changed an html field: after a pause, keep the text as their
-  // draft and show it in a new frame.
-  typed(k: KindInfo, f: KindFieldInfo, value: string): void {
-    const replace = this.#o.replace;
-    if (!replace) return;
-    this.#pauses.get(f.name)?.();
-    const n = (this.#asked.get(f.name) ?? 0) + 1;
-    this.#asked.set(f.name, n);
-    const after = this.#o.after ?? afterTimeout;
-    this.#pauses.set(
-      f.name,
-      after(PREVIEW_PAUSE_MS, () => {
-        this.#pauses.delete(f.name);
-        this.#o.client.saveDraft(k.name, f.name, value).then(
-          () => {
-            if (this.#asked.get(f.name) === n) replace(this.#htmlPreview(k, f, `/api/drafts/${k.name}/${f.name}`));
-          },
-          (err) => {
-            if (this.#asked.get(f.name) === n) replace(this.#htmlPreview(k, f, null, `The preview could not be updated: ${errorMessages(err).join(" ")}`));
-          },
-        );
-      }),
-    );
+  // A Code, Preview, Landscape or Portrait button: keep what the form holds,
+  // keep each changed html field as the person's draft for its frame, and
+  // remember the choice in this browser.
+  async #switch(k: KindInfo, t: { id: string; data: Record<string, unknown> } | null, writable: boolean, values: FormValues): Promise<void> {
+    const [what, choice] = String(values.do).split(":");
+    this.#keep = values;
+    if (what === "mode" && (choice === "code" || choice === "preview")) {
+      this.#mode = choice;
+      this.#prefs.set(MODE_KEY, choice);
+    }
+    if (what === "shape" && (choice === "landscape" || choice === "portrait")) {
+      this.#shape = choice;
+      this.#prefs.set(SHAPE_KEY, choice);
+    }
+    if (this.#mode === "preview" && writable) {
+      for (const f of k.fields.filter((x) => x.type === "html")) {
+        const typed = values[`f:${f.name}`];
+        if (typeof typed !== "string") continue;
+        const before = t ? plain(t.data[f.name]) : undefined;
+        if (typed === (typeof before === "string" ? before : "") && (t || typed === "")) {
+          this.#drafts.delete(f.name);
+          continue;
+        }
+        try {
+          await this.#o.client.saveDraft(k.name, f.name, typed);
+          this.#drafts.set(f.name, "draft");
+        } catch (err) {
+          this.#drafts.set(f.name, errorMessages(err).join(" "));
+        }
+      }
+    }
+    this.#o.onChange();
   }
 
-  #field(k: KindInfo, thingId: string | null, f: KindFieldInfo, value: unknown, writable: boolean): VNode {
+  // In Preview, the fields stay in the form as they were, so Save keeps them.
+  #hidden(f: KindFieldInfo, value: unknown): VNode {
+    const text = f.type === "boolean" ? (value === true ? "on" : "") : value === undefined || value === null ? "" : typeof value === "string" ? value : f.type === "json" ? JSON.stringify(value, null, 2) : String(value);
+    return h("input", { type: "hidden", name: `f:${f.name}`, value: text });
+  }
+
+  #field(f: KindFieldInfo, value: unknown, writable: boolean): VNode {
     const label = [one(f.title), f.required ? " *" : null];
     const name = `f:${f.name}`;
     const text = value === undefined || value === null ? "" : typeof value === "string" ? value : f.type === "json" ? JSON.stringify(value, null, 2) : String(value);
@@ -220,13 +276,7 @@ export class StoreView {
       case "choice":
         return h("label", {}, label, h("select", { name, disabled: !writable }, h("option", { value: "" }, "(none)"), (f.options ?? []).map((o) => h("option", { value: o, selected: o === text }, one(o)))));
       case "html":
-        // The editor, with the HTML rendered beside it (under it on a phone).
-        return h(
-          "div",
-          { class: "frames" },
-          h("label", { class: "frame-box" }, label, hOn("textarea", { name, rows: 16, disabled: !writable }, writable ? { input: (v) => this.typed(k, f, v) } : {}, text)),
-          this.#htmlPreview(k, f, thingId ? `/api/store/${k.name}/${thingId}/html/${f.name}` : null, thingId ? undefined : "The preview shows here as you type."),
-        );
+        return h("label", {}, label, h("textarea", { name, rows: 20, class: "code", disabled: !writable }, text));
       case "longtext":
       case "json":
         return h("label", {}, label, h("textarea", { name, rows: f.type === "longtext" ? 6 : 10, disabled: !writable }, text));
@@ -246,14 +296,19 @@ export class StoreView {
     }
     if (problems.length) {
       this.#status = { kind: "error", messages: problems };
+      this.#keep = values;
       return this.#o.onChange();
     }
     try {
       const saved = await this.#o.client.saveThing(kind.name, { ...(before ? { id: before.id, revision: before.revision } : {}), name: String(values.name ?? ""), data });
       this.#status = { kind: "ok", messages: ["Saved."] };
+      // The screen now shows the thing as saved.
+      this.#keep = null;
+      this.#drafts.clear();
       if (!before) this.#o.navigate(storeHref(kind.name, saved.thing.id));
     } catch (err) {
       this.#status = { kind: "error", messages: errorMessages(err) };
+      this.#keep = values;
     }
     this.#o.onChange();
   }
