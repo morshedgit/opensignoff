@@ -16,6 +16,7 @@ import manifestSchema from "./manifest.schema.json" with { type: "json" };
 import uiSchema from "./ui.schema.json" with { type: "json" };
 import scopeList from "./scopes.json" with { type: "json" };
 import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
+import { hasHidden } from "./hidden.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
 // accepts. Nothing has shipped, so there is no older version to carry.
@@ -127,18 +128,12 @@ export type MenuDecl = { section: string; order?: number };
 // What a kind's list shows besides the name (docs/store.md section 1).
 export type ListDecl = { columns?: string[]; status?: string; actions?: string[] };
 
-// The app's own menu sections: a plugin's section may not take one's name,
-// so they stay the kernel's.
-export const KERNEL_SECTIONS: readonly string[] = ["Home", "Contacts", "Approvals", "Plugins", "Settings"];
-// Characters a reader cannot see (controls, format characters such as bidi
-// controls and zero-width joiners, line and paragraph separators, variation
-// selectors): a label holding one could pass for another.
-const HIDDEN_IN_LABEL = /[\p{Cc}\p{Cf}\u2028\u2029\uFE00-\uFE0F]/u;
-// Why a menu section label cannot be used, or null.
+// Why a menu section label cannot be used, or null. A label may hold no
+// character a reader cannot see (contract/v0/hidden.ts, the same set the
+// app shows as markers): one holding such a character could pass for another.
 export function menuLabelProblem(label: string): string | null {
-  if (HIDDEN_IN_LABEL.test(label)) return "the section label has a hidden or control character";
+  if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
-  if (KERNEL_SECTIONS.some((k) => k.toLowerCase() === label.toLowerCase())) return `"${label}" is one of the app's own sections (${KERNEL_SECTIONS.join(", ")})`;
   return null;
 }
 

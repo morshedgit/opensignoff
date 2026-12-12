@@ -446,7 +446,7 @@
                 "maxLength": 300
               },
               "preview": {
-                "description": "The id of one of this plugin's View components in ui.json. The app shows that View in the Preview of a thing's edit screen; its source action gets { id } (the thing's id).",
+                "description": "The id of one of this plugin's View components in ui.json. The app shows that View below a saved thing's edit form, in one sealed frame the full width of the page, and its source action gets { id } (the thing's id). The View decides its own layout and any modes, with plain CSS (such as :target links to anchors in its document): no script runs there.",
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]{0,39}$"
               },
@@ -579,7 +579,7 @@
       "pattern": "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
     },
     "menu": {
-      "description": "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the kernel's own sections (Home, Contacts, Approvals, Plugins, Settings). The same label from several plugins is one section. order sorts the entries in a section, lower first; entries without one come after, then by name.",
+      "description": "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters and no spaces at either end. The same label from several plugins, in any case, is one section, shown as the first one spelled it. order sorts the entries in a section, lower first; entries without one come after, then by name.",
       "type": "object",
       "required": [
         "section"

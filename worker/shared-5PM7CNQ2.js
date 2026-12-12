@@ -6732,7 +6732,7 @@ var manifest_schema_default = {
                 maxLength: 300
               },
               preview: {
-                description: "The id of one of this plugin's View components in ui.json. The app shows that View in the Preview of a thing's edit screen; its source action gets { id } (the thing's id).",
+                description: "The id of one of this plugin's View components in ui.json. The app shows that View below a saved thing's edit form, in one sealed frame the full width of the page, and its source action gets { id } (the thing's id). The View decides its own layout and any modes, with plain CSS (such as :target links to anchors in its document): no script runs there.",
                 type: "string",
                 pattern: "^[a-z][a-z0-9-]{0,39}$"
               },
@@ -6865,7 +6865,7 @@ var manifest_schema_default = {
       pattern: "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
     },
     menu: {
-      description: "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the kernel's own sections (Home, Contacts, Approvals, Plugins, Settings). The same label from several plugins is one section. order sorts the entries in a section, lower first; entries without one come after, then by name.",
+      description: "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters and no spaces at either end. The same label from several plugins, in any case, is one section, shown as the first one spelled it. order sorts the entries in a section, lower first; entries without one come after, then by name.",
       type: "object",
       required: [
         "section"
@@ -7306,7 +7306,7 @@ var ui_schema_default = {
       }
     },
     menu: {
-      description: "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the kernel's own sections (Home, Contacts, Approvals, Plugins, Settings). The same label from several plugins is one section. order sorts the entries in a section, lower first; entries without one come after, then by name.",
+      description: "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters and no spaces at either end. The same label from several plugins, in any case, is one section, shown as the first one spelled it. order sorts the entries in a section, lower first; entries without one come after, then by name.",
       type: "object",
       required: [
         "section"
@@ -7792,6 +7792,12 @@ function checkOneOf(branches, v, path, root, errors) {
   }
 }
 
+// contract/v0/hidden.ts
+var HIDDEN_CLASS = "[\\p{Cc}\\p{Cf}\\u{2028}\\u{2029}\\u{FE00}-\\u{FE0F}\\u{E0100}-\\u{E01EF}]";
+function hasHidden(s3) {
+  return new RegExp(HIDDEN_CLASS, "u").test(s3);
+}
+
 // contract/v0/validate.ts
 var CONTRACT_VERSION = "0.6";
 var CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
@@ -7857,12 +7863,9 @@ var credentialHeaderForbidden = (header) => {
   const h = header.toLowerCase();
   return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
 };
-var KERNEL_SECTIONS = ["Home", "Contacts", "Approvals", "Plugins", "Settings"];
-var HIDDEN_IN_LABEL = /[\p{Cc}\p{Cf}\u2028\u2029\uFE00-\uFE0F]/u;
 function menuLabelProblem(label) {
-  if (HIDDEN_IN_LABEL.test(label)) return "the section label has a hidden or control character";
+  if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
-  if (KERNEL_SECTIONS.some((k2) => k2.toLowerCase() === label.toLowerCase())) return `"${label}" is one of the app's own sections (${KERNEL_SECTIONS.join(", ")})`;
   return null;
 }
 var CONTACT_FIELD_TEXT_MAX = 500;
@@ -9390,6 +9393,12 @@ var KERNEL_MIGRATIONS = [
         PRIMARY KEY (user_id, kind, field)
       )`
     ]
+  },
+  {
+    // Issue #248 (docs/store.md section 8): a preview is the plugin's own
+    // View of the thing as saved; the core keeps no drafts.
+    name: "0035_drop_thing_drafts",
+    statements: [`DROP TABLE IF EXISTS thing_drafts`]
   }
 ];
 var SchemaAheadError = class extends Error {
@@ -10139,9 +10148,7 @@ async function shellPeople(env, a2, viewer, lookups) {
 }
 
 // src/shell/visible.ts
-var LS = String.fromCharCode(8232);
-var PS = String.fromCharCode(8233);
-var HIDDEN = new RegExp(`[\\p{Cc}\\p{Cf}${LS}${PS}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]`, "gu");
+var HIDDEN = new RegExp(HIDDEN_CLASS, "gu");
 var ZWJ = 8205;
 var VS16 = 65039;
 var KEYCAP = 8419;
@@ -13857,37 +13864,6 @@ async function listThingViews(env, kindName, o3 = {}) {
 }
 function kindView(k2) {
   return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, ...k2.menu ? { menu: k2.menu } : {}, ...k2.list ? { list: k2.list } : {}, fields: k2.fields };
-}
-async function htmlField(env, kindName, field) {
-  const kind = await kindNamed(env, kindName);
-  const f3 = kind.fields.find((x2) => x2.name === field && x2.type === "html");
-  if (!f3) throw new ThingError(404, "field.unknown", [`${kind.name} has no html field ${field}.`]);
-  return { kind, field: f3 };
-}
-async function savedHtml(env, kindName, id, field) {
-  const { kind } = await htmlField(env, kindName, field);
-  const t4 = await getThing(env, id, kind.name);
-  if (!t4) throw new ThingError(404, "thing.unknown", [`No ${kind.name} has that id.`]);
-  return typeof t4.data[field] === "string" ? t4.data[field] : "";
-}
-var DRAFT_TTL_MS = 24 * 60 * 60 * 1e3;
-async function saveDraft(env, userId, kindName, field, html) {
-  const { kind, field: f3 } = await htmlField(env, kindName, field);
-  const problem = typeof html === "string" && html === "" ? null : fieldProblem(f3, html);
-  if (problem) throw new ThingError(422, "thing.invalid", [problem]);
-  const db = await database(env);
-  const now = /* @__PURE__ */ new Date();
-  await db.batch([
-    db.prepare("DELETE FROM thing_drafts WHERE updated_at <= ?").bind(new Date(now.getTime() - DRAFT_TTL_MS).toISOString()),
-    db.prepare("INSERT INTO thing_drafts (user_id, kind, field, html, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, kind, field) DO UPDATE SET html = excluded.html, updated_at = excluded.updated_at").bind(userId, kind.name, field, html, now.toISOString())
-  ]);
-}
-async function readDraft(env, userId, kindName, field) {
-  const { kind } = await htmlField(env, kindName, field);
-  const db = await database(env);
-  const row = await db.prepare("SELECT html FROM thing_drafts WHERE user_id = ? AND kind = ? AND field = ? AND updated_at > ?").bind(userId, kind.name, field, new Date(Date.now() - DRAFT_TTL_MS).toISOString()).first();
-  if (!row) throw new ThingError(404, "draft.unknown", ["Nothing has been typed in this field yet."]);
-  return row.html;
 }
 
 // worker/kernel/stubs.ts
@@ -40003,9 +39979,6 @@ export {
   readThing,
   listThingViews,
   kindView,
-  savedHtml,
-  saveDraft,
-  readDraft,
   CALL_LIMIT_MS,
   callLimitMs,
   SearchInputError,
