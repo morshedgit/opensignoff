@@ -57,7 +57,7 @@ import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } 
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { resolveChannel } from "./outbound.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
-import { allKinds, kindNamed, kindView, listThingViews, readDraft, readThing, removeThing, savedHtml, saveDraft, saveThing, ThingError, type StoreActor } from "./things.ts";
+import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, saveThing, ThingError, type StoreActor } from "./things.ts";
 
 import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
 
@@ -263,8 +263,8 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   return apiError(r.status, "action.refused", r.error);
 });
 
-// A document for one of the app's sandboxed frames: a plugin's View, or an
-// html field of a thing. The CSP runs no script, gives no same-origin access
+// A document for one of the app's sandboxed frames: a plugin's View, on its
+// page or below a thing's editor. The CSP runs no script, gives no same-origin access
 // and sends no form; images, styles and fonts load from any address.
 export const SEALED_FRAME_CSP = "sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
 function sealedFrame(document: string): Response {
@@ -666,35 +666,9 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
   }
 });
 
-// Previews on a thing's edit screen (docs/store.md section 8), each a
-// document for a sealed frame: an html field as saved, what the signed-in
-// person is typing in one (their own draft only), and the View the kind
-// names as its preview, run for this thing.
-route("GET", "/store/:kind/:id/html/:field", ANY_ROLE, async (c) => {
-  try {
-    return sealedFrame(await savedHtml(c.env, c.req.param("kind")!, c.req.param("id")!, c.req.param("field")!));
-  } catch (err) {
-    return thingError(err);
-  }
-});
-
-route("POST", "/drafts/:kind/:field", OWNER_MARKETER, async (c) => {
-  try {
-    await saveDraft(c.env, c.get("user").id, c.req.param("kind")!, c.req.param("field")!, c.get("body").html);
-    return c.json({ ok: true });
-  } catch (err) {
-    return thingError(err);
-  }
-});
-
-route("GET", "/drafts/:kind/:field", OWNER_MARKETER, async (c) => {
-  try {
-    return sealedFrame(await readDraft(c.env, c.get("user").id, c.req.param("kind")!, c.req.param("field")!));
-  } catch (err) {
-    return thingError(err);
-  }
-});
-
+// The kind's preview View for one thing, for a sealed frame below its
+// editor (docs/store.md section 8): the View's source action run for this
+// thing with { id }, as the signed-in user.
 route("GET", "/store/:kind/:id/view", ANY_ROLE, async (c) => {
   try {
     const kind = await kindNamed(c.env, c.req.param("kind")!);

@@ -49,7 +49,7 @@ One D1 database, binding `DB`. No `database_id` is committed; Wrangler finds the
 
 The kernel applies its own schema (`schema.ts`) the first time an isolate uses the database. Statements are `IF NOT EXISTS` where SQLite allows it, each migration runs in one D1 batch (one transaction), and the record in `_kernel_migrations` is `INSERT OR IGNORE`, so two isolates starting together do not conflict. Migrations are append only. A database that holds a migration this code does not know (the Worker was rolled back, D1 was not) makes `/api`, `/mcp` and the public router answer a plain `503` before any handler runs, so nothing is written.
 
-Plugin data stays in each plugin's own facet SQLite (docs/loader.md). Approval tickets live in the `ApprovalQueue` Durable Object. D1 holds the kernel's tables: users, sessions, login attempts, MCP tokens, the vault, contacts, the timeline, tags, contact field values, consent records, the suppression and do-not-contact lists, contact deletions, the plugin registry, events, workflow runs, the plugin log, notifications, assets and public assets, the store (`things`, `thing_links`, and `thing_drafts` for previews), sends, send recipients and standing rules, published pages, form counters, previews, and the Owner's settings (business identity, email sender, sending limits).
+Plugin data stays in each plugin's own facet SQLite (docs/loader.md). Approval tickets live in the `ApprovalQueue` Durable Object. D1 holds the kernel's tables: users, sessions, login attempts, MCP tokens, the vault, contacts, the timeline, tags, contact field values, consent records, the suppression and do-not-contact lists, contact deletions, the plugin registry, events, workflow runs, the plugin log, notifications, assets and public assets, the store (`things`, `thing_links`), sends, send recipients and standing rules, published pages, form counters, previews, and the Owner's settings (business identity, email sender, sending limits).
 
 ## 2. Identity
 
@@ -95,8 +95,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `GET /api/pages`; `POST /api/pages/unpublish` | any role; owner, marketer | live pages; take one down |
 | `GET /api/kinds`; `GET /api/store/:kind[/:id]` | any role | docs/store.md |
 | `POST /api/store/:kind[/:id]`, `/api/store/:kind/:id/delete` | owner, marketer | docs/store.md |
-| `GET /api/store/:kind/:id/html/:field`, `/api/store/:kind/:id/view` | any role | a thing's previews for a frame (docs/store.md section 8) |
-| `GET`, `POST /api/drafts/:kind/:field` | owner, marketer | the person's own draft of an html field, for its preview |
+| `GET /api/store/:kind/:id/view` | any role | a kind's preview View for one thing, for a frame (docs/store.md section 8) |
 | `GET /api/settings/business`, `/email`, `/sending` | any role | |
 | `POST /api/settings/business`, `/email`, `/sending` | owner | |
 | `GET /api/notifications`; `POST /api/notifications/:id/read` | any role | the user's own |

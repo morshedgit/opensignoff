@@ -73,8 +73,6 @@ export type FakeKernel = {
     list?: { columns: string[]; status?: string; actions: { name: string; title: string; roles?: string[] }[] };
     fields: { name: string; title: string; type: string; required?: boolean; options?: string[] }[];
   }[];
-  // What POST /api/drafts/<kind>/<field> kept, by "<kind>/<field>".
-  readonly drafts: Map<string, string>;
   // Installs a bundle validated like any other, with handlers the test
   // writes in place of its worker.ts; its store kinds are listed as the
   // kernel lists them (menu, and list with each action's title and roles).
@@ -393,7 +391,6 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
 
   const kinds: FakeKernel["kinds"] = [];
   const things: FakeKernel["things"] = [];
-  const drafts: FakeKernel["drafts"] = new Map();
   const listedContacts: FakeKernel["contacts"] = [];
   const contactDeletions: FakeKernel["contactDeletions"] = [];
   const doNotContact: FakeKernel["doNotContact"] = new Set();
@@ -422,16 +419,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   // The store (docs/store.md), as far as the shell uses it.
   async function storeRoutes(request: Request, path: string): Promise<Response> {
     if (request.method === "GET" && path === "/api/kinds") return json(200, { kinds: kinds as never });
-    // An html field's draft, kept for its preview frame (the frame's GET is
-    // the kernel's; the fixture keeps what was posted).
-    const d = /^\/api\/drafts\/([^/]+)\/([^/]+)$/.exec(path);
-    if (d && request.method === "POST") {
-      const body = (await request.json().catch(() => ({}))) as { html?: unknown };
-      if (typeof body.html !== "string") return error(422, "thing.invalid", "html must be text");
-      drafts.set(`${decodeURIComponent(d[1])}/${decodeURIComponent(d[2])}`, body.html);
-      return json(200, { ok: true });
-    }
-    const m =/^\/api\/store\/([^/]+)(?:\/([^/]+))?(\/delete)?$/.exec(path);
+    const m = /^\/api\/store\/([^/]+)(?:\/([^/]+))?(\/delete)?$/.exec(path);
     const kind = m ? kinds.find((k) => k.name === decodeURIComponent(m[1])) : undefined;
     if (!m || !kind) return error(404, "kind.unknown", "No such kind.");
     const view = (t: FakeKernel["things"][number]) => ({ ...t, name: { kind: "untrusted_text", text: t.name, source: "form" } });
@@ -706,12 +694,12 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await identity(request, path);
       if (r) return r;
     }
-    if (/^\/api\/(settings|contacts|contact-deletions|do-not-contact|suppressions|kinds|store|drafts)(\/|$)/.test(path)) {
+    if (/^\/api\/(settings|contacts|contact-deletions|do-not-contact|suppressions|kinds|store)(\/|$)/.test(path)) {
       // Like the kernel, every request that changes something carries JSON,
       // and these routes answer only someone who is signed in.
       if (request.method !== "GET" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
       if (!signedIn) return error(401, "auth.required", "Sign in first.");
-      if (/^\/api\/(kinds|store|drafts)(\/|$)/.test(path)) return storeRoutes(request, path);
+      if (/^\/api\/(kinds|store)(\/|$)/.test(path)) return storeRoutes(request, path);
       const r = await appRoutes(request, path);
       if (r) return r;
     }
@@ -849,7 +837,6 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     approvals,
     queueGate,
     kinds,
-    drafts,
     installInline,
     things,
     contacts: listedContacts,

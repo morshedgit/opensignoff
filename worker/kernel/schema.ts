@@ -986,6 +986,12 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #248 (docs/store.md section 8): a preview is the plugin's own
+    // View of the thing as saved; the core keeps no drafts.
+    name: "0035_drop_thing_drafts",
+    statements: [`DROP TABLE IF EXISTS thing_drafts`],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

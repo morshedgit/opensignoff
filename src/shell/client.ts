@@ -351,9 +351,6 @@ export interface KernelClient {
   getThing(kind: string, id: string): Promise<ThingRead>;
   saveThing(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown>; revision?: number }): Promise<ThingRead>;
   deleteThing(kind: string, id: string): Promise<void>;
-  // What the person is typing in an html field, kept for its preview frame
-  // (GET /api/drafts/<kind>/<field>) and shown only to them.
-  saveDraft(kind: string, field: string, html: string): Promise<void>;
   // Sending limits (issue #164): anyone reads them; an Owner sets them and
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
@@ -568,9 +565,6 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async deleteThing(kind, id) {
       await call("POST", `/store/${seg(kind)}/${seg(id)}/delete`, {});
-    },
-    async saveDraft(kind, field, html) {
-      await call("POST", `/drafts/${seg(kind)}/${seg(field)}`, { html });
     },
     async getSendingLimits() {
       return call<SendingLimits>("GET", "/settings/sending");

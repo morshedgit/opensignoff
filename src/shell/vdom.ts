@@ -94,12 +94,11 @@ function flatten(children: readonly Child[]): VNode[] {
 // CSP with `sandbox` (opaque origin, no script, no forms): the email or page
 // a gate sign-off asks to send or publish (GET /api/approvals/<id>/content,
 // and /content/bare with styles refused), or a plugin's View.
-// Also a thing's html field as saved, the signed-in person's draft of one,
-// and the View its kind names as preview (docs/store.md section 8).
+// Also the View a kind names as its preview, for one thing (docs/store.md
+// section 8).
 const KIND = String.raw`[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}`;
-const FIELD = String.raw`[a-z][a-zA-Z0-9]{0,47}`;
 const PREVIEW_PATH = new RegExp(
-  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/content(?:\/bare)?|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/(?:html\/${FIELD}|view)|drafts\/${KIND}\/${FIELD})$`,
+  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/content(?:\/bare)?|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view)$`,
 );
 
 export function isPreviewPath(value: string): boolean {

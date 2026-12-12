@@ -21,8 +21,8 @@ Each kind has a title, a plural, an optional description and up to 30 fields. Fi
 
 Two optional declarations on a kind, both for the app; neither changes what the store keeps or who may do what.
 
-- **`menu: { section, order? }`** puts the kind's list in a top-level menu section with that label, so templates, segments and campaigns from several plugins can sit under one "Marketing". The same label from any plugin is one section. A `ui.json` page may declare the same (docs/contract.md section 6). Where sections go and how they sort: docs/shell.md section 1. A kind without `menu` stays under "From your plugins".
-  - The label is plain text, 1 to 40 characters, with no hidden characters (controls, bidi controls, zero-width characters, line separators, variation selectors) and no spaces at either end. It may not be one of the app's own sections: Home, Contacts, Approvals, Plugins, Settings (any case). The app shows it as text.
+- **`menu: { section, order? }`** puts the kind's list in a top-level menu section with that label, so templates, segments and campaigns from several plugins can sit under one "Marketing". The same label from any plugin, in any case, is one section, shown as the first one spelled it. A `ui.json` page may declare the same (docs/contract.md section 6). Where sections go and how they sort: docs/shell.md section 1. A kind without `menu` stays under "From your plugins".
+  - The label is plain text, 1 to 40 characters, with no hidden characters (controls, bidi controls, zero-width characters, line separators, variation selectors) and no spaces at either end: the validator refuses the same characters the app shows as markers (`contract/v0/hidden.ts`, used by both). Any other label is allowed, a kernel section's name too: plugin sections have their own place in the menu. The app shows it as text.
   - `order` is a whole number from 0 to 1000.
 - **`list: { columns?, status?, actions? }`** is what the kind's list shows besides the name, who made it and when it changed:
   - `columns`: up to 8 of the kind's own field names, each a column after the name.
@@ -113,7 +113,7 @@ A manifest field `store` (docs/contract.md section 3):
 - Needs `store.write` (stub `STORE`: `list`, `get`, `save`, `delete`). Neither store scope needs approval: nothing in the store leaves the system.
 - The install and update cards show the declaration. `validateUpgrade` reports a kind added, changed or removed, which needs consent again.
 - The app gives every kind an entry in the sidebar, under its `menu` section or else under "From your plugins", a list and an edit screen built from its fields (section 1, docs/shell.md section 3b).
-- A kind may add `"preview": "<View id>"`, one of the plugin's Views, shown in the Preview of a thing's edit screen (section 8).
+- A kind may add `"preview": "<View id>"`, one of the plugin's Views, shown below a saved thing's form (section 8).
 
 ## 6. Email as HTML with a plain-text version
 
@@ -135,18 +135,17 @@ A component in `ui.json`, `View`, for something the other components cannot show
 - `source` is a query action that returns `{ html }` (at most 200 KiB). The kernel runs it as the signed-in user and answers `GET /api/plugins/:name/views/:id` with the HTML as the plugin wrote it, under `content-security-policy: sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'` and `referrer-policy: no-referrer`. So a view runs no script, has no same-origin access and sends no form; images, styles and fonts load from any address.
 - A view only shows. Editing goes through a `Form`.
 
-## 8. Previews on a thing's edit screen
+## 8. A thing's preview
 
-The app's edit screen for a thing (docs/shell.md section 3b) shows what its HTML looks like, in the same sealed frame as a View (section 7): `sandbox` with no flags, so no script and no same-origin access, under the View's CSP, so images, styles and fonts load from any address, as they would in the email or page.
+The core renders no HTML of its own: a preview is the plugin's job. A kind that names `"preview": "<View id>"` (docs/contract.md section 3) gets that View on a saved thing's screen, below the form (docs/shell.md section 3b). A kind without one gets no preview, `html` fields included: the field is a text area like any other.
 
-- **Every `html` field** has a frame under the editor's Preview toggle (Code shows the text, Preview the frames, each the full width; docs/shell.md section 3b). It shows the field as saved (`GET /api/store/:kind/:id/html/:field`), or, when an Owner or a Marketer changed it before switching to Preview, their draft: the app keeps the text (`POST /api/drafts/:kind/:field` with `{ html }`, checked as the field checks it) and the frame shows it (`GET /api/drafts/:kind/:field`). A draft is one row per person, kind and field in `thing_drafts`, kept a day and served only to the person who typed it. Saving the thing is still the only write to the store.
-- **A kind's `preview`** names one of its plugin's Views (docs/contract.md section 3). The thing's screen shows that View in Preview, under the html fields, for the thing as saved: `GET /api/store/:kind/:id/view` runs the View's source action with `{ id }`, the thing's id, as the signed-in user. A new thing shows it once saved.
-- **Over MCP**, `get_thing` adds `preview`, the address of the thing's screen in the app (`<origin>/#/store/<kind>/<id>`), for a kind with an `html` field or a `preview`.
+- **One sealed frame**, the same as a View's (section 7): `sandbox` with no flags, so no script and no same-origin access, under the View's CSP, so images, styles and fonts load from any address, as they would in the email or page. `GET /api/store/:kind/:id/view` runs the View's source action with `{ id }`, the thing's id, as the signed-in user, any role.
+- **The plugin decides how it looks.** The frame fills the content width (the window minus the menu column) and is as tall as the window under the header, at least 420 px; the document scrolls inside it. With no script in the frame it cannot tell the app its height, so this fixed height is the simplest honest choice. The core has no toggles, modes or sizes of its own. Any modes the plugin offers (a phone width, dark mode, the plain-text version) are its own: CSS such as `:target` links to anchors in its document, `details`, or media queries. A link to another of its views opens that view in the frame with `{}` as input, not the thing.
+- **The thing as saved.** Unsaved text is not previewed: the person saves, and the frame shows what was saved. A new thing shows "Save it to see the preview."
+- **Over MCP**, `get_thing` adds `preview`, the address of the thing's screen in the app (`<origin>/#/store/<kind>/<id>`), for a kind with a `preview`.
 
 | Route | Access | |
 |-------|--------|---|
-| `GET /api/store/:kind/:id/html/:field` | any role | an html field as saved, for a frame |
-| `POST /api/drafts/:kind/:field`, `GET /api/drafts/:kind/:field` | owner, marketer | keep and show the person's own draft of an html field |
 | `GET /api/store/:kind/:id/view` | any role | the kind's preview View for this thing, for a frame |
 
 A srcdoc frame would inherit the app's own CSP (`img-src 'self'; style-src 'self'`) and show the email without its images and styles, so every preview is a kernel document.
