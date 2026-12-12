@@ -348,7 +348,11 @@ describe("an address taken off the do-not-contact list, through the Contacts scr
     // That gives no consent: the contact reads as stopped, and the page says why.
     assert.match(await emailCard(again), /^EmailAsked to stopNo marketing email goes to this person\.Addressdeleted\.guest@example\.comRecorded byOwnerHowTheir address was taken off the do-not-contact list, which gives no consentWhen/);
     await byId(await page(`#/contacts/${again}`), "consent-email-agree").on.click!();
-    assert.match(textContent(byId(await page(`#/contacts/${again}`), "consent-email-confirm")), /\(their address was taken off the do-not-contact list, which gives no consent\)\. Recording that they agreed lifts that stop/);
+    // The confirmation says what the stop is: the kernel's, from the removal,
+    // and not something the person said.
+    const confirm = textContent(byId(await page(`#/contacts/${again}`), "consent-email-confirm"));
+    assert.match(confirm, /^Record that this person agreed again\?A stop on marketing email was recorded for this person on .+, when their email address was taken off the do-not-contact list, which gives no consent\. Recording that they agreed lifts that stop, and marketing email can go to them again\./);
+    assert.doesNotMatch(confirm, /asked to stop/);
     await byId(await page(`#/contacts/${again}`), "consent-email-agree-now").on.click!();
     assert.match(await emailCard(again), /^EmailAgreedMarketing email can go to this person\./);
   });

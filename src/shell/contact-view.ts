@@ -444,6 +444,9 @@ export class ContactView {
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     const at = c.withdrawal?.at ?? (!c.consent.valid ? c.consent.at : null);
     const how = c.withdrawal ? (HOW_STOPPED[c.withdrawal.how] ?? one(c.withdrawal.how)) : null;
+    // The stop the kernel wrote when an Owner took the address off the
+    // do-not-contact list is not something the person said.
+    const offTheList = c.withdrawal?.how === DNC_REMOVED;
     return h(
       "div",
       { class: "notice", id: `consent-${channel}-confirm` },
@@ -451,9 +454,9 @@ export class ContactView {
       h(
         "p",
         {},
-        `This person asked to stop ${w.messages}`,
+        offTheList ? `A stop on ${w.messages} was recorded for this person` : `This person asked to stop ${w.messages}`,
         at ? [" on ", h("time", { datetime: at }, fmt(at))] : null,
-        how ? ` (${lower(how)})` : "",
+        offTheList ? `, when their ${w.address} was taken off the do-not-contact list, which gives no consent` : how ? ` (${lower(how)})` : "",
         `. Recording that they agreed lifts that stop, and ${w.can} to them again. Do it only if they told you they want these messages again.`,
       ),
       c.suppressions.length > 0 ? h("p", { class: "attention" }, `Their ${w.address} is also on the suppression list, so ${w.stays} until you remove that entry.`) : null,
