@@ -28,6 +28,12 @@ export type PageOptions = {
   // The page's own path, such as /holidays-landingpage. Relative links
   // resolve against it.
   path: string;
+  // HTML email (docs/store.md section 6), not a page: inline `style`
+  // attributes (a declaration list, checked below), the old email
+  // attributes (bgcolor, align, cellpadding and so on) and <font color>.
+  // Served images point at `assetOrigin` + /_os/a/<id>, an absolute URL, as
+  // a mail app has no page to resolve against. Pages never set this.
+  email?: { assetOrigin: string };
 };
 export type PageProblem = { code: string; message: string; where: string };
 export type PageLink =
@@ -45,6 +51,8 @@ export type PageOk = {
   // What the kernel serves: the whole document, and the text of its one
   // <style> element with the CSP source for it ('sha256-...').
   document: string;
+  // The served fragment alone (images as their public URLs).
+  body: string;
   style: string;
   styleHash: string;
   links: PageLink[];
@@ -79,7 +87,8 @@ const NAME_TOKEN = /^[A-Za-z0-9_-]+$/;
 
 const VOID = new Set(["br", "hr", "img"]);
 // Phrasing content: the only children allowed inside a phrasing-only parent.
-const PHRASING = new Set(["a", "strong", "em", "b", "i", "u", "s", "small", "mark", "sub", "sup", "abbr", "q", "cite", "code", "br", "img", "span", "time"]);
+// <font> is for email only (EMAIL_ELEMENTS); a page cannot hold it.
+const PHRASING = new Set(["a", "strong", "em", "b", "i", "u", "s", "small", "mark", "sub", "sup", "abbr", "q", "cite", "code", "br", "img", "span", "time", "font"]);
 // Elements whose content must be phrasing. `a` is not here: it takes the
 // content model of its parent, as in HTML.
 const PHRASING_ONLY = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "summary", ...[...PHRASING].filter((t) => t !== "a")]);
@@ -88,7 +97,8 @@ const FLOW = new Set([
   "section", "article", "header", "footer", "nav", "main", "aside", "div", "details", "address", "os-form",
 ]);
 const STRUCTURAL = new Set(["li", "dt", "dd", "figcaption", "caption", "thead", "tbody", "tfoot", "tr", "th", "td", "summary"]);
-export const ALLOWED_ELEMENTS = new Set([...PHRASING, ...FLOW, ...STRUCTURAL]);
+export const ALLOWED_ELEMENTS = new Set([...PHRASING, ...FLOW, ...STRUCTURAL].filter((t) => t !== "font"));
+const EMAIL_ELEMENTS = new Set(["font"]);
 
 // Where an element may stand. A missing entry means: anywhere its content
 // model allows.
@@ -126,6 +136,18 @@ const ELEMENT_ATTRS: Record<string, string[]> = {
   th: ["colspan", "rowspan", "scope"],
   time: ["datetime"],
   details: ["open"],
+};
+// HTML email adds these (PageOptions.email). Values are checked in
+// attributeValue: colours, numbers, keywords, and `style` as a declaration
+// list (checkStyleAttribute).
+const EMAIL_GLOBAL_ATTRS = new Set(["style", "align"]);
+const EMAIL_ATTRS: Record<string, string[]> = {
+  table: ["bgcolor", "border", "cellpadding", "cellspacing", "width", "height"],
+  tr: ["bgcolor", "valign"],
+  td: ["bgcolor", "valign", "width", "height"],
+  th: ["bgcolor", "valign", "width", "height"],
+  img: ["border"],
+  font: ["color"],
 };
 
 // Named character references the kernel understands. Each needs its `;`. Any
@@ -251,6 +273,7 @@ type Ctx = {
   linkKeys: Set<string>;
   assets: string[];
   forms: string[];
+  email: boolean;
 };
 
 const ATTR_VALUE_ONLY_NAME = /^[a-z][a-z0-9-]*$/;
@@ -412,7 +435,7 @@ function parseFragment(src: string, ctx: Ctx): El {
     }
     const parent = stack[stack.length - 1];
     const el: El = { tag: name, attrs: [], children: [], at };
-    let allowed = ALLOWED_ELEMENTS.has(name);
+    let allowed = ALLOWED_ELEMENTS.has(name) || (ctx.email && EMAIL_ELEMENTS.has(name));
     if (!allowed) problems.add("page.element", `<${name}> is not allowed on a public page.`, where(at));
     if (selfClosing && !VOID.has(name)) {
       problems.add("page.markup", `<${name}/> is not allowed: only <br>, <hr> and <img> may end with \`/>\`. Close it with </${name}>.`, where(at));
@@ -467,7 +490,10 @@ function checkPlacement(name: string, stack: El[], ctx: Ctx, at: number) {
 function checkAttributes(el: El, attrs: [string, string, number][], ctx: Ctx) {
   const { problems, where } = ctx;
   const seen = new Set<string>();
-  const allowedHere = (n: string) => (el.tag === "os-form" ? n === "ref" : GLOBAL_ATTRS.has(n) || (ELEMENT_ATTRS[el.tag] ?? []).includes(n));
+  const allowedHere = (n: string) =>
+    el.tag === "os-form"
+      ? n === "ref"
+      : GLOBAL_ATTRS.has(n) || (ELEMENT_ATTRS[el.tag] ?? []).includes(n) || (ctx.email && (EMAIL_GLOBAL_ATTRS.has(n) || (EMAIL_ATTRS[el.tag] ?? []).includes(n)));
   for (const [name, raw, at] of attrs) {
     if (problems.full) return;
     if (seen.has(name)) {
@@ -541,10 +567,45 @@ function attributeValue(el: El, name: string, value: string, ctx: Ctx, at: numbe
     }
     case "href":
       return resolveHref(value, ctx, at);
+    case "style":
+      return checkStyleAttribute(value, problems, () => where(at)) ? value : null;
+    case "bgcolor":
+    case "color":
+      if (!COLOUR.test(value)) {
+        problems.add("email.attribute", `${name} must be a colour: #rgb, #rrggbb or a colour name.`, where(at));
+        return null;
+      }
+      return value;
+    case "width":
+    case "height":
+      if (ctx.email && !/^[0-9]{1,4}%?$/.test(value)) {
+        problems.add("email.attribute", `${name} must be a number of pixels or a percentage, such as 600 or 100%.`, where(at));
+        return null;
+      }
+      return value;
+    case "border":
+    case "cellpadding":
+    case "cellspacing":
+      if (!/^[0-9]{1,3}$/.test(value)) {
+        problems.add("email.attribute", `${name} must be a whole number.`, where(at));
+        return null;
+      }
+      return value;
+    case "align":
+    case "valign": {
+      const words = name === "align" ? ["left", "center", "right", "justify"] : ["top", "middle", "bottom", "baseline"];
+      if (!words.includes(value.toLowerCase())) {
+        problems.add("email.attribute", `${name} must be one of ${words.join(", ")}.`, where(at));
+        return null;
+      }
+      return value.toLowerCase();
+    }
     default:
       return value;
   }
 }
+
+const COLOUR = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[A-Za-z]{3,20})$/;
 
 // Classifies a link by its resolved URL (the WHATWG URL parser, which is what
 // browsers use) and returns what the kernel writes in its place.
@@ -603,7 +664,7 @@ export const escAttr = (s: string) => escText(s).replace(/"/g, "&quot;");
 // `served` writes what the public gets: images as /_os/a/<id> and off-site
 // links with rel="noopener noreferrer". Without it, the canonical fragment in
 // the plugin's own vocabulary, which checks back to itself.
-function serialize(nodes: Node[], served: boolean, origin: string): string {
+function serialize(nodes: Node[], served: boolean, origin: string, assetBase = ASSET_PATH): string {
   let out = "";
   for (const n of nodes) {
     if (typeof n === "string") {
@@ -612,7 +673,7 @@ function serialize(nodes: Node[], served: boolean, origin: string): string {
     }
     out += `<${n.tag}`;
     for (const [name, value] of n.attrs) {
-      const v = served && name === "src" ? ASSET_PATH + value.slice("asset:".length) : value;
+      const v = served && name === "src" ? assetBase + value.slice("asset:".length) : value;
       out += name === "open" ? " open" : ` ${name}="${escAttr(v)}"`;
     }
     if (served && n.tag === "a") {
@@ -622,7 +683,7 @@ function serialize(nodes: Node[], served: boolean, origin: string): string {
     out += ">";
     if (VOID.has(n.tag)) continue;
     if (n.tag === "pre" && typeof n.children[0] === "string" && n.children[0].startsWith("\n")) out += "\n";
-    out += serialize(n.children, served, origin);
+    out += serialize(n.children, served, origin, assetBase);
     out += `</${n.tag}>`;
   }
   return out;
@@ -1038,6 +1099,70 @@ function checkCss(css: string, problems: Problems, assets: string[]): { served: 
   return { served: served + css.slice(last) };
 }
 
+// An inline `style` attribute in HTML email (PageOptions.email): a
+// declaration list, `property: value; ...`, read with the stylesheet's
+// tokenizer and its pre-checks (no control character, no backslash escape,
+// no `</`). Nothing in it can load or run anything: no url(), no at-rule,
+// no function but the colour ones (so no expression(), image-set(), var()
+// or calc()), no braces or brackets, no `!`. Properties come from
+// EMAIL_STYLE_PROPERTIES. No negative number: a negative margin could pull
+// the kernel's footer, which follows the template, out of sight.
+const EMAIL_STYLE_PROPERTIES = new Set([
+  "color", "background", "background-color",
+  "font", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-decoration", "text-transform",
+  "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+  "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+  "border", "border-top", "border-right", "border-bottom", "border-left", "border-color", "border-style", "border-width", "border-radius", "border-collapse",
+  "width", "max-width", "min-width", "height", "display", "vertical-align",
+]);
+const STYLE_FUNCTIONS = new Set(["rgb", "rgba", "hsl", "hsla"]);
+
+function checkStyleAttribute(value: string, problems: Problems, here: () => string): boolean {
+  const before = problems.list.length;
+  const refuse = (message: string) => problems.add("email.style", message, here());
+  if (value.length > 2000) refuse("A style can be at most 2000 characters.");
+  else if (value.includes("\\")) refuse("Backslash escapes are not allowed in a style.");
+  else if (value.includes("</")) refuse("`</` is not allowed in a style.");
+  if (problems.list.length > before) return false;
+  const toks = tokenizeCss(value, problems, here);
+  if (!toks) return false;
+  // One declaration at a time: property, colon, value.
+  let decl: Tok[] = [];
+  const declaration = () => {
+    const sig = decl.filter(significant);
+    decl = [];
+    if (sig.length === 0) return;
+    const [prop, colon] = sig;
+    if (prop.t !== "ident" || colon?.t !== ":" || sig.length < 3) return refuse("A style is a list of `property: value` separated by `;`.");
+    if (!EMAIL_STYLE_PROPERTIES.has(prop.v.toLowerCase())) return refuse(`The property ${prop.v} is not allowed in an email style. Allowed: ${[...EMAIL_STYLE_PROPERTIES].join(", ")}.`);
+    let depth = 0;
+    for (const tk of sig.slice(2)) {
+      if (tk.t === "function") {
+        const fn = tk.v.toLowerCase();
+        if (!STYLE_FUNCTIONS.has(fn)) return refuse(LOADERS.has(unprefixed(fn)) ? `${tk.v}() can load an outside resource and is not allowed in an email.` : `${tk.v}() is not allowed in an email style; only rgb(), rgba(), hsl() and hsla().`);
+        depth++;
+      } else if (tk.t === ")") {
+        if (--depth < 0) return refuse("A `)` has no matching `(`.");
+      } else if (tk.t === "num" && tk.v.startsWith("-")) {
+        return refuse("Negative values are not allowed in an email style.");
+      } else if (tk.t === "url") {
+        return refuse("url() can load an outside resource and is not allowed in an email.");
+      } else if (tk.t === "ident" || tk.t === "hash" || tk.t === "string" || tk.t === "num" || tk.t === "," || (tk.t === "delim" && tk.v === "/")) {
+        continue;
+      } else {
+        return refuse(`\`${tk.v}\` is not allowed in an email style.`);
+      }
+    }
+    if (depth !== 0) refuse("A `(` is never closed.");
+  };
+  for (const tk of toks) {
+    if (tk.t === ";") declaration();
+    else decl.push(tk);
+  }
+  declaration();
+  return problems.list.length === before;
+}
+
 // --- The document ----------------------------------------------------------------
 
 // The kernel's form rules (issue #78, docs/public.md section 5). They style
@@ -1148,7 +1273,7 @@ export async function checkPage(input: PageInput, opts: PageOptions): Promise<Pa
   const html = normalize(input.html as string);
   const css = normalize((input.css as string | undefined) ?? "");
   const where = locator(html);
-  const ctx: Ctx = { problems, where, base, origin, links: [], linkKeys: new Set(), assets: [], forms: [] };
+  const ctx: Ctx = { problems, where, base, origin, links: [], linkKeys: new Set(), assets: [], forms: [], email: opts.email !== undefined };
 
   let tree: El | null = null;
   if (utf8Length(html) > PAGE_LIMITS.fragmentBytes) problems.add("page.too-large", `The HTML can be at most ${PAGE_LIMITS.fragmentBytes / 1024} KiB.`, "html");
@@ -1163,13 +1288,15 @@ export async function checkPage(input: PageInput, opts: PageOptions): Promise<Pa
 
   const style = pageStyle(checked.served);
   const links = ctx.links;
+  const body = serialize(tree.children, true, origin, opts.email ? opts.email.assetOrigin + ASSET_PATH : ASSET_PATH);
   return {
     ok: true,
     fragment: serialize(tree.children, false, origin),
     css,
     title: title as string,
     description,
-    document: pageDocument({ title: title as string, description, style, body: serialize(tree.children, true, origin) }),
+    document: pageDocument({ title: title as string, description, style, body }),
+    body,
     style,
     styleHash: await styleHash(style),
     links,

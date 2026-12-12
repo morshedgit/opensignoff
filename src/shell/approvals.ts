@@ -700,8 +700,8 @@ const NO_CONSENT: [string, string][] = [
 ];
 
 // The HTML version of a sample email, as sent with its footer, in a frame
-// with no script and no network (docs/store.md section 6); the text version
-// follows it on the card.
+// with no script and no network but its own images (docs/store.md section
+// 6); the text version follows it on the card.
 function emailFrame(p: unknown, message: unknown, i: number): (VNode | null)[] | null {
   const approvalId = (p as { approvalId?: unknown }).approvalId;
   if (typeof approvalId !== "string" || typeof (message as { html?: unknown } | null)?.html !== "string") return null;

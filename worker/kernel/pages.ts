@@ -21,6 +21,7 @@ import { hiddenChars, hiddenPositions } from "../../src/shell/visible.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { unb64 } from "./identity.ts";
+import { publicAssets } from "./assets.ts";
 import { checkPageInput, DOCUMENT_MAX_BYTES, type PageAsset, type PreparedPage } from "./page-check.ts";
 import { canonicalJson, declarationHash, formsOf, identityLine, renderPageForms, snapshotTexts, type FormSnapshot } from "./forms.ts";
 import { ASSET_PATH, styleHash, type PageProblem } from "./page-sanitizer.ts";
@@ -36,8 +37,9 @@ export const MAX_DRAFT_PREVIEWS = 20;
 // Hidden characters listed on a sign-off (the shell card shows them, #93).
 const MAX_HIDDEN_LISTED = 200;
 
-// Only raster images go public (docs/public.md section 5).
-export const PUBLIC_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+// Only raster images go public (docs/public.md section 5); the check is in
+// assets.ts, shared with HTML email.
+export { PUBLIC_IMAGE_TYPES } from "./assets.ts";
 
 export type Prepared = { ok: true; page: PreparedPage } | { ok: false; problems: PageProblem[] };
 
@@ -248,34 +250,12 @@ async function storeProblems(env: KernelEnv, plugin: string, page: { path: strin
   return out;
 }
 
-async function pageAssets(env: KernelEnv, ids: string[]): Promise<{ assets: PageAsset[]; problems: PageProblem[] }> {
-  const assets: PageAsset[] = [];
-  const problems: PageProblem[] = [];
-  if (ids.length === 0) return { assets, problems };
-  const db = await database(env);
-  for (const id of ids) {
-    const r = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first<{ content_type: string; bytes: ArrayBuffer | number[] }>();
-    if (!r) {
-      problems.push(problem("page.asset", `No uploaded file has the id ${id}.`, `asset ${id}`));
-      continue;
-    }
-    if (!PUBLIC_IMAGE_TYPES.includes(r.content_type)) {
-      problems.push(problem("page.asset", `The file ${id} is ${r.content_type}. Only PNG, JPEG, GIF, WebP and AVIF images can be shown on a public page.`, `asset ${id}`));
-      continue;
-    }
-    const bytes = new Uint8Array(r.bytes instanceof ArrayBuffer ? r.bytes : new Uint8Array(r.bytes).buffer);
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    assets.push({ assetId: id, contentType: r.content_type, sha256: [...digest].map((b) => b.toString(16).padStart(2, "0")).join("") });
-  }
-  return { assets, problems };
-}
-
 // The whole publish check for one plugin.
 export async function preparePage(env: KernelEnv, plugin: string, input: unknown): Promise<Prepared> {
   const pure = await checkPageInput(env, input);
   if (!pure.ok) return pure;
   const { assetIds, ...rest } = pure.page;
-  const { assets, problems } = await pageAssets(env, assetIds);
+  const { assets, problems } = await publicAssets(env, assetIds);
   problems.push(...(await storeProblems(env, plugin, rest)));
   if (problems.length) return { ok: false, problems };
   if (rest.forms.length === 0) return { ok: true, page: { ...rest, assets, formSnapshots: [] } };
@@ -448,8 +428,9 @@ export async function listDraftPreviews(env: KernelEnv, viewer: { id: string; ro
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// "t": a ticket's preview; "p": a draft preview.
-export type PreviewKind = "t" | "p";
+// "t": a ticket's preview; "p": a draft preview; "e": a campaign ticket's
+// email frame (api.ts).
+export type PreviewKind = "t" | "p" | "e";
 export const previewBase = (kind: PreviewKind, id: string) => (kind === "t" ? `/api/pages/preview/${id}` : `/api/pages/preview/p/${id}`);
 
 const LINK_KEY_LABEL = "opensignoff-preview-image-v1";

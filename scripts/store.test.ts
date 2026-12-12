@@ -174,6 +174,85 @@ describe("an HTML template, a campaign that uses it, one sign-off, HTML plus tex
   });
 });
 
+// Issue #234: a designed email (inline styles, a logo from an uploaded
+// image, a styled button link) saved over MCP, shown on the card as
+// designed, sent with its styles and the image's absolute public URL; the
+// image goes public on approval, not before.
+describe("a designed HTML email: inline styles and an uploaded logo", () => {
+  const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  const upload = async (contentType: string, bytes: Buffer) => {
+    const r = await A.post("/assets", { contentType, data: bytes.toString("base64") }, owner);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return r.body.assetId as string;
+  };
+  const save = (html: string) => ({ kind: "template", name: "Designed", data: { subject: "Winter at {{ business.name }}", text: "Hi {{ contact.firstName | there }}, book your winter colours.", html } });
+  const designed = (logo: string) =>
+    '<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#f4f1ee"><tbody>' +
+    `<tr><td align="center" style="padding:24px;background-color:#7a1f3d"><img src="asset:${logo}" alt="Nail Studio" width="120"></td></tr>` +
+    '<tr><td style="padding:24px;font-family:Arial,sans-serif;color:#222222"><p>Hi {{ contact.firstName | there }},</p>' +
+    '<p><a href="https://example.com/book" style="display:inline-block;padding:12px 20px;background-color:#7a1f3d;color:#ffffff;border-radius:6px;text-decoration:none">Book now</a></p></td></tr>' +
+    '<tr><td align="center" style="font-size:12px;color:#777777">Nail Studio, open every day</td></tr></tbody></table>';
+  let logo: string;
+  let approvalId: string;
+
+  test("refused on save: url() in a style, an outside image, a <style> block, an unknown or non-image asset, a javascript: link", async () => {
+    logo = await upload("image/png", PNG);
+    const text = await upload("text/plain", Buffer.from("hello"));
+    const cases: [string, RegExp][] = [
+      ['<p style="background:url(https://example.com/x.png)">x</p>', /url\(\)/],
+      ['<p><img src="https://example.com/logo.png" alt=""></p>', /asset:<assetId>/],
+      ["<style>p{color:red}</style><p>x</p>", /<style> is not allowed/],
+      ['<p><img src="asset:00000000-0000-4000-8000-000000000000" alt=""></p>', /No uploaded file/],
+      [`<p><img src="asset:${text}" alt=""></p>`, /text\/plain/],
+      ['<p><a href="javascript:alert(1)">x</a></p>', /https:, mailto: or tel:/],
+      ['<div style="margin-bottom:-999px">x</div>', /Negative/],
+    ];
+    for (const [html, re] of cases) assert.match(await toolError("save_thing", save(html)), re, html);
+  });
+
+  test("saved over MCP, asked for; the card's frame shows the styles and the logo, the logo is not public yet", async () => {
+    const t = await tool("save_thing", save(designed(logo)));
+    const stored = (await tool("get_thing", { kind: "template", id: t.thing.id })).thing.data.html;
+    assert.match(text(stored) ?? stored, new RegExp(`src="asset:${logo}"`), "stored with the asset reference");
+    const tag = `de${process.pid % 1000}`;
+    assert.equal((await k.post("/test/contacts/seed", { prefix: tag, count: 1, tag })).status, 200);
+    const seg = await tool("save_thing", { kind: "segment", name: `Tag ${tag}`, data: { rule: { all: [{ type: "tag", tag }] } } });
+    const c = await tool("save_thing", { kind: "campaign", name: "Designed", data: { channel: "email", segment: seg.thing.id, template: t.thing.id } });
+    approvalId = (await tool("send_campaign", { campaignId: c.thing.id })).approvalId;
+    const p = (await card(approvalId)).payload;
+    assert.match(p.samples[0].message.html, new RegExp(`src="${ORIGIN}/_os/a/${logo}"`));
+
+    const r = await fetch(new URL(`/api/approvals/${approvalId}/email/0`, k.url), { headers: { cookie: owner.cookie } });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-security-policy"), `default-src 'none'; img-src ${k.url.origin}/api/approvals/${approvalId}/email-images/; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox`);
+    const html = await r.text();
+    assert.match(html, /style="display:inline-block;padding:12px 20px;background-color:#7a1f3d;color:#ffffff;border-radius:6px;text-decoration:none" rel="noopener noreferrer">Book now<\/a>/);
+    assert.match(html, /bgcolor="#f4f1ee"/);
+    const src = new RegExp(`<img src="(/api/approvals/${approvalId}/email-images/${logo}\\?t=[^"]+)"`).exec(html);
+    assert.ok(src, html);
+    // The frame sends no cookie: the signed link alone serves the image.
+    const img = await fetch(new URL(src[1], k.url));
+    assert.equal(img.status, 200);
+    assert.equal(img.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
+    assert.equal((await fetch(new URL(`/api/approvals/${approvalId}/email-images/${logo}?t=1.abc`, k.url))).status, 403);
+    assert.equal((await pub(`/_os/a/${logo}`)).status, 404, "not public before approval");
+  });
+
+  test("approved: the sent email carries the styles and the absolute image URL, and the image is public", async () => {
+    await approve(approvalId);
+    await k.post("/test/campaigns/run", {});
+    const entries = (await k.get("/test/fake-core/log?plugin=core")).body.entries as { binding: string; args: any[] }[];
+    const sent = entries.filter((e) => e.binding === "OUTBOUND" && e.args[0].approvalId === approvalId).map((e) => e.args[0]);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].html, new RegExp(`<img src="${ORIGIN}/_os/a/${logo}" alt="Nail Studio" width="120">`));
+    assert.match(sent[0].html, /style="padding:24px;background-color:#7a1f3d"/);
+    assert.match(sent[0].html, /<a href="https:\/\/example\.com\/book" style="display:inline-block;/);
+    assert.match(sent[0].message.body, /^Hi Guest, book your winter colours\./);
+    assert.equal((await pub(`/_os/a/${logo}`)).status, 200, "public once approved");
+  });
+});
+
 describe("a plugin's View", () => {
   const plugin = `viewer${process.pid % 1000}`;
   test("sanitized HTML with no script and no network; an unsafe view is not shown; roles", async () => {
