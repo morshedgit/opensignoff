@@ -30,7 +30,8 @@
                 { "$ref": "#/$defs/DataTable" },
                 { "$ref": "#/$defs/Kanban" },
                 { "$ref": "#/$defs/StatCard" },
-                { "$ref": "#/$defs/ApprovalCard" }
+                { "$ref": "#/$defs/ApprovalCard" },
+                { "$ref": "#/$defs/View" }
               ]
             }
           }
@@ -175,6 +176,19 @@
         "id": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/label" },
         "status": { "enum": ["pending", "approved", "rejected", "changes_requested", "expired", "all"] }
+      }
+    },
+    "View": {
+      "description": "Contract 0.5 (docs/store.md section 7): the plugin's own HTML in a sandboxed frame, for a preview the other components cannot show. source is a query action that returns { html } (at most 200 KiB). The kernel passes it through the page sanitizer, so it holds no script, style element, form or image, and serves it with no network access. Editing goes through a Form.",
+      "type": "object",
+      "required": ["type", "id", "title", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "View" },
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/label" },
+        "source": { "description": "Query action that returns { html }.", "$ref": "#/$defs/actionRef" },
+        "height": { "type": "integer", "minimum": 120, "maximum": 1200 }
       }
     }
   }

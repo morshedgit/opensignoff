@@ -19,6 +19,8 @@ export declare class PreviewEventsStub extends WorkerEntrypoint {}
 export declare class PreviewHttpStub extends WorkerEntrypoint {}
 export declare class PreviewNotifyStub extends WorkerEntrypoint {}
 export declare class PreviewPagesStub extends WorkerEntrypoint {}
+export declare class PreviewStoreStub extends WorkerEntrypoint {}
 export declare class PreviewWorkflowsStub extends WorkerEntrypoint {}
+export declare class StoreStub extends WorkerEntrypoint {}
 export declare class TicketWorkflow extends WorkflowEntrypoint {}
 export declare class WorkflowsStub extends WorkerEntrypoint {}

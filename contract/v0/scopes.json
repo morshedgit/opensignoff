@@ -1,6 +1,6 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
-  "contractVersion": "0.4",
+  "contractVersion": "0.5",
   "reservedNames": ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
   "coreEvents": [
     { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
@@ -220,6 +220,26 @@
       "requiresApproval": false,
       "title": "Collect details through forms on your pages",
       "consent": "Collect the details listed below from visitors through forms on your published pages. Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval."
+    },
+    {
+      "name": "store.read",
+      "binding": "STORE",
+      "methods": ["list", "get"],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "Read your templates, campaigns, segments, forms, pages and automations",
+      "consent": "Read the things in your store: message templates, campaigns, segments, forms, pages, automations and what other plugins keep there. It cannot send, publish or change any of them."
+    },
+    {
+      "name": "store.write",
+      "binding": "STORE",
+      "methods": ["save", "delete"],
+      "implies": ["store.read"],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Keep its own things in your store",
+      "consent": "Make, change and delete its own things in your store, and keep the details listed below on templates, campaigns and the other things you make. It cannot change what you or other plugins made, except its own details on them. Saving sends and publishes nothing."
     }
   ]
 }

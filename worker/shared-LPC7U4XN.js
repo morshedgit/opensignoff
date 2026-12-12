@@ -1,36 +1,84 @@
-var __create = Object.create;
-var __defProp = Object.defineProperty;
-var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
-var __getOwnPropNames = Object.getOwnPropertyNames;
-var __getProtoOf = Object.getPrototypeOf;
-var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __commonJS = (cb, mod) => function __require() {
-  try {
-    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-  } catch (e3) {
-    throw mod = 0, e3;
-  }
-};
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
-var __copyProps = (to, from, except, desc) => {
-  if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
-  }
-  return to;
-};
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
-  // If the importer is in node compatibility mode or this is not an ESM
-  // file that has been converted to a CommonJS file using a Babel-
-  // compatible transform (i.e. "__esModule" has not been set), then set
-  // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
-));
+import {
+  PENDING_LIMIT_ERROR,
+  SEND_SCOPES,
+  approvalQueue,
+  cancelRun,
+  coverage,
+  getOwnFields,
+  isKernelScope,
+  noticePendingCap,
+  pendingCapText,
+  prepareContactMessage,
+  runStatus,
+  sendUnderAutomation,
+  sendingSettings,
+  setOwnFields,
+  startRun,
+  toStatus
+} from "./shared-VEBVGCQZ.js";
+import {
+  MAX_PENDING_PUBLISH,
+  MAX_WAIT_MS,
+  PUBLISH_SCOPE,
+  SEGMENT_NAME_MAX,
+  SegmentInputError,
+  SegmentTooBroad,
+  TemplateError,
+  ThingError,
+  __commonJS,
+  __toESM,
+  appendHistory,
+  checkPageInput,
+  checkRule,
+  contactFieldProblem,
+  countRule,
+  createDraftPreview,
+  database,
+  deleteSegment,
+  emitEvent,
+  errorMessage,
+  fakeCore,
+  fakeCoreOn,
+  findContacts,
+  findDeals,
+  gatewayFetch,
+  getContact,
+  getDeal,
+  getHistory,
+  getSegment,
+  getThing,
+  getUser,
+  kindNamed,
+  listSegments,
+  listThings,
+  livePages,
+  normalizeEmail,
+  normalizePhone,
+  notifyTeam,
+  parseDuration,
+  plainData,
+  pluginLog,
+  pluginRuleProblems,
+  plugins,
+  preparePage,
+  prepareRequest,
+  readRule,
+  readTemplateMessage,
+  recordImplied,
+  removeThing,
+  renderTemplate,
+  ruleProblems,
+  saveSegment,
+  saveThing,
+  templateRefusal,
+  templateVersionProblem,
+  testMode,
+  unb64,
+  unpublishPage,
+  upsertContact,
+  upsertDeal,
+  validateSchema
+} from "./shared-SD3RUETK.js";
 
 // node_modules/semver/internal/constants.js
 var require_constants = __commonJS({
@@ -415,8 +463,8 @@ var require_semver = __commonJS({
             throw new Error("invalid increment argument: identifier is empty");
           }
           if (identifier) {
-            const match3 = `-${identifier}`.match(this.options.loose ? re[t4.PRERELEASELOOSE] : re[t4.PRERELEASE]);
-            if (!match3 || match3[1] !== identifier) {
+            const match2 = `-${identifier}`.match(this.options.loose ? re[t4.PRERELEASELOOSE] : re[t4.PRERELEASE]);
+            if (!match2 || match2[1] !== identifier) {
               throw new Error(`invalid identifier: ${identifier}`);
             }
           }
@@ -877,28 +925,28 @@ var require_coerce = __commonJS({
         return null;
       }
       options = options || {};
-      let match3 = null;
+      let match2 = null;
       if (!options.rtl) {
-        match3 = version.match(options.includePrerelease ? re[t4.COERCEFULL] : re[t4.COERCE]);
+        match2 = version.match(options.includePrerelease ? re[t4.COERCEFULL] : re[t4.COERCE]);
       } else {
         const coerceRtlRegex = options.includePrerelease ? re[t4.COERCERTLFULL] : re[t4.COERCERTL];
         let next2;
-        while ((next2 = coerceRtlRegex.exec(version)) && (!match3 || match3.index + match3[0].length !== version.length)) {
-          if (!match3 || next2.index + next2[0].length !== match3.index + match3[0].length) {
-            match3 = next2;
+        while ((next2 = coerceRtlRegex.exec(version)) && (!match2 || match2.index + match2[0].length !== version.length)) {
+          if (!match2 || next2.index + next2[0].length !== match2.index + match2[0].length) {
+            match2 = next2;
           }
           coerceRtlRegex.lastIndex = next2.index + next2[1].length + next2[2].length;
         }
         coerceRtlRegex.lastIndex = -1;
       }
-      if (match3 === null) {
+      if (match2 === null) {
         return null;
       }
-      const major = match3[2];
-      const minor = match3[3] || "0";
-      const patch = match3[4] || "0";
-      const prerelease = options.includePrerelease && match3[5] ? `-${match3[5]}` : "";
-      const build2 = options.includePrerelease && match3[6] ? `+${match3[6]}` : "";
+      const major = match2[2];
+      const minor = match2[3] || "0";
+      const patch = match2[4] || "0";
+      const prerelease = options.includePrerelease && match2[5] ? `-${match2[5]}` : "";
+      const build2 = options.includePrerelease && match2[6] ? `+${match2[6]}` : "";
       return parse4(`${major}.${minor}.${patch}${prerelease}${build2}`, options);
     };
     module.exports = coerce;
@@ -2250,25 +2298,25 @@ var require_browser = __commonJS({
   "node_modules/esbuild-wasm/lib/browser.js"(exports, module) {
     ((module2) => {
       "use strict";
-      var __defProp2 = Object.defineProperty;
-      var __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
-      var __getOwnPropNames2 = Object.getOwnPropertyNames;
-      var __hasOwnProp2 = Object.prototype.hasOwnProperty;
-      var __export2 = (target, all) => {
+      var __defProp = Object.defineProperty;
+      var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+      var __getOwnPropNames = Object.getOwnPropertyNames;
+      var __hasOwnProp = Object.prototype.hasOwnProperty;
+      var __export = (target, all) => {
         for (var name in all)
-          __defProp2(target, name, { get: all[name], enumerable: true });
+          __defProp(target, name, { get: all[name], enumerable: true });
       };
-      var __copyProps2 = (to, from, except, desc) => {
+      var __copyProps = (to, from, except, desc) => {
         if (from && typeof from === "object" || typeof from === "function") {
-          for (let key of __getOwnPropNames2(from))
-            if (!__hasOwnProp2.call(to, key) && key !== except)
-              __defProp2(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc2(from, key)) || desc.enumerable });
+          for (let key of __getOwnPropNames(from))
+            if (!__hasOwnProp.call(to, key) && key !== except)
+              __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
         }
         return to;
       };
-      var __toCommonJS = (mod) => __copyProps2(__defProp2({}, "__esModule", { value: true }), mod);
+      var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
       var __async = (__this, __arguments, generator) => {
-        return new Promise((resolve2, reject) => {
+        return new Promise((resolve, reject) => {
           var fulfilled = (value) => {
             try {
               step(generator.next(value));
@@ -2283,12 +2331,12 @@ var require_browser = __commonJS({
               reject(e3);
             }
           };
-          var step = (x2) => x2.done ? resolve2(x2.value) : Promise.resolve(x2.value).then(fulfilled, rejected);
+          var step = (x2) => x2.done ? resolve(x2.value) : Promise.resolve(x2.value).then(fulfilled, rejected);
           step((generator = generator.apply(__this, __arguments)).next());
         });
       };
       var browser_exports = {};
-      __export2(browser_exports, {
+      __export(browser_exports, {
         analyzeMetafile: () => analyzeMetafile,
         analyzeMetafileSync: () => analyzeMetafileSync,
         build: () => build2,
@@ -2327,10 +2375,10 @@ var require_browser = __commonJS({
               visit(item);
             }
           } else {
-            let keys2 = Object.keys(value);
+            let keys = Object.keys(value);
             bb.write8(6);
-            bb.write32(keys2.length);
-            for (let key of keys2) {
+            bb.write32(keys.length);
+            for (let key of keys) {
               bb.write(encodeUTF8(key));
               visit(value[key]);
             }
@@ -2471,7 +2519,7 @@ is not a problem with esbuild. You need to fix your environment instead.
         buffer[offset++] = value >> 24;
       }
       var fromCharCode = String.fromCharCode;
-      function throwSyntaxError(bytes, index, message2) {
+      function throwSyntaxError(bytes, index, message) {
         const c2 = bytes[index];
         let line = 1;
         let column = 0;
@@ -2484,7 +2532,7 @@ is not a problem with esbuild. You need to fix your environment instead.
           }
         }
         throw new SyntaxError(
-          message2 ? message2 : index === bytes.length ? "Unexpected end of input while parsing JSON" : c2 >= 32 && c2 <= 126 ? `Unexpected character ${fromCharCode(c2)} in JSON at position ${index} (line ${line}, column ${column})` : `Unexpected byte 0x${c2.toString(16)} in JSON at position ${index} (line ${line}, column ${column})`
+          message ? message : index === bytes.length ? "Unexpected end of input while parsing JSON" : c2 >= 32 && c2 <= 126 ? `Unexpected character ${fromCharCode(c2)} in JSON at position ${index} (line ${line}, column ${column})` : `Unexpected byte 0x${c2.toString(16)} in JSON at position ${index} (line ${line}, column ${column})`
         );
       }
       function JSON_parse(bytes) {
@@ -2752,11 +2800,11 @@ is not a problem with esbuild. You need to fix your environment instead.
       var quote = JSON.stringify;
       var buildLogLevelDefault = "warning";
       var transformLogLevelDefault = "silent";
-      function validateAndJoinStringArray(values, what2) {
+      function validateAndJoinStringArray(values, what) {
         const toJoin = [];
         for (const value of values) {
-          validateStringValue(value, what2);
-          if (value.indexOf(",") >= 0) throw new Error(`Invalid ${what2}: ${value}`);
+          validateStringValue(value, what);
+          if (value.indexOf(",") >= 0) throw new Error(`Invalid ${what}: ${value}`);
           toJoin.push(value);
         }
         return toJoin.join(",");
@@ -2779,27 +2827,27 @@ is not a problem with esbuild. You need to fix your environment instead.
       var mustBeStringOrArrayOfStrings = (value) => typeof value === "string" || Array.isArray(value) && value.every((x2) => typeof x2 === "string") ? null : "a string or an array of strings";
       var mustBeStringOrUint8Array = (value) => typeof value === "string" || value instanceof Uint8Array ? null : "a string or a Uint8Array";
       var mustBeStringOrURL = (value) => typeof value === "string" || value instanceof URL ? null : "a string or a URL";
-      function getFlag(object, keys2, key, mustBeFn) {
+      function getFlag(object, keys, key, mustBeFn) {
         let value = object[key];
-        keys2[key + ""] = true;
+        keys[key + ""] = true;
         if (value === void 0) return void 0;
         let mustBe = mustBeFn(value);
         if (mustBe !== null) throw new Error(`${quote(key)} must be ${mustBe}`);
         return value;
       }
-      function checkForInvalidFlags(object, keys2, where) {
+      function checkForInvalidFlags(object, keys, where) {
         for (let key in object) {
-          if (!(key in keys2)) {
+          if (!(key in keys)) {
             throw new Error(`Invalid option ${where}: ${quote(key)}`);
           }
         }
       }
       function validateInitializeOptions(options) {
-        let keys2 = /* @__PURE__ */ Object.create(null);
-        let wasmURL = getFlag(options, keys2, "wasmURL", mustBeStringOrURL);
-        let wasmModule = getFlag(options, keys2, "wasmModule", mustBeWebAssemblyModule);
-        let worker = getFlag(options, keys2, "worker", mustBeBoolean);
-        checkForInvalidFlags(options, keys2, "in initialize() call");
+        let keys = /* @__PURE__ */ Object.create(null);
+        let wasmURL = getFlag(options, keys, "wasmURL", mustBeStringOrURL);
+        let wasmModule = getFlag(options, keys, "wasmModule", mustBeWebAssemblyModule);
+        let worker = getFlag(options, keys, "worker", mustBeBoolean);
+        checkForInvalidFlags(options, keys, "in initialize() call");
         return {
           wasmURL,
           wasmModule,
@@ -2821,55 +2869,55 @@ is not a problem with esbuild. You need to fix your environment instead.
         }
         return validated;
       }
-      function pushLogFlags(flags, options, keys2, isTTY, logLevelDefault) {
-        let color = getFlag(options, keys2, "color", mustBeBoolean);
-        let logLevel = getFlag(options, keys2, "logLevel", mustBeString);
-        let logLimit = getFlag(options, keys2, "logLimit", mustBeInteger);
+      function pushLogFlags(flags, options, keys, isTTY, logLevelDefault) {
+        let color = getFlag(options, keys, "color", mustBeBoolean);
+        let logLevel = getFlag(options, keys, "logLevel", mustBeString);
+        let logLimit = getFlag(options, keys, "logLimit", mustBeInteger);
         if (color !== void 0) flags.push(`--color=${color}`);
         else if (isTTY) flags.push(`--color=true`);
         flags.push(`--log-level=${logLevel || logLevelDefault}`);
         flags.push(`--log-limit=${logLimit || 0}`);
       }
-      function validateStringValue(value, what2, key) {
+      function validateStringValue(value, what, key) {
         if (typeof value !== "string") {
-          throw new Error(`Expected value for ${what2}${key !== void 0 ? " " + quote(key) : ""} to be a string, got ${typeof value} instead`);
+          throw new Error(`Expected value for ${what}${key !== void 0 ? " " + quote(key) : ""} to be a string, got ${typeof value} instead`);
         }
         return value;
       }
-      function pushCommonFlags(flags, options, keys2) {
-        let legalComments = getFlag(options, keys2, "legalComments", mustBeString);
-        let sourceRoot = getFlag(options, keys2, "sourceRoot", mustBeString);
-        let sourcesContent = getFlag(options, keys2, "sourcesContent", mustBeBoolean);
-        let target = getFlag(options, keys2, "target", mustBeStringOrArrayOfStrings);
-        let format = getFlag(options, keys2, "format", mustBeString);
-        let globalName = getFlag(options, keys2, "globalName", mustBeString);
-        let mangleProps = getFlag(options, keys2, "mangleProps", mustBeRegExp);
-        let reserveProps = getFlag(options, keys2, "reserveProps", mustBeRegExp);
-        let mangleQuoted = getFlag(options, keys2, "mangleQuoted", mustBeBoolean);
-        let minify = getFlag(options, keys2, "minify", mustBeBoolean);
-        let minifySyntax = getFlag(options, keys2, "minifySyntax", mustBeBoolean);
-        let minifyWhitespace = getFlag(options, keys2, "minifyWhitespace", mustBeBoolean);
-        let minifyIdentifiers = getFlag(options, keys2, "minifyIdentifiers", mustBeBoolean);
-        let lineLimit = getFlag(options, keys2, "lineLimit", mustBeInteger);
-        let drop = getFlag(options, keys2, "drop", mustBeArrayOfStrings);
-        let dropLabels = getFlag(options, keys2, "dropLabels", mustBeArrayOfStrings);
-        let charset = getFlag(options, keys2, "charset", mustBeString);
-        let treeShaking = getFlag(options, keys2, "treeShaking", mustBeBoolean);
-        let ignoreAnnotations = getFlag(options, keys2, "ignoreAnnotations", mustBeBoolean);
-        let jsx = getFlag(options, keys2, "jsx", mustBeString);
-        let jsxFactory = getFlag(options, keys2, "jsxFactory", mustBeString);
-        let jsxFragment = getFlag(options, keys2, "jsxFragment", mustBeString);
-        let jsxImportSource = getFlag(options, keys2, "jsxImportSource", mustBeString);
-        let jsxDev = getFlag(options, keys2, "jsxDev", mustBeBoolean);
-        let jsxSideEffects = getFlag(options, keys2, "jsxSideEffects", mustBeBoolean);
-        let define2 = getFlag(options, keys2, "define", mustBeObject);
-        let logOverride = getFlag(options, keys2, "logOverride", mustBeObject);
-        let supported = getFlag(options, keys2, "supported", mustBeObject);
-        let pure = getFlag(options, keys2, "pure", mustBeArrayOfStrings);
-        let keepNames = getFlag(options, keys2, "keepNames", mustBeBoolean);
-        let platform = getFlag(options, keys2, "platform", mustBeString);
-        let tsconfigRaw = getFlag(options, keys2, "tsconfigRaw", mustBeStringOrObject);
-        let absPaths = getFlag(options, keys2, "absPaths", mustBeArrayOfStrings);
+      function pushCommonFlags(flags, options, keys) {
+        let legalComments = getFlag(options, keys, "legalComments", mustBeString);
+        let sourceRoot = getFlag(options, keys, "sourceRoot", mustBeString);
+        let sourcesContent = getFlag(options, keys, "sourcesContent", mustBeBoolean);
+        let target = getFlag(options, keys, "target", mustBeStringOrArrayOfStrings);
+        let format = getFlag(options, keys, "format", mustBeString);
+        let globalName = getFlag(options, keys, "globalName", mustBeString);
+        let mangleProps = getFlag(options, keys, "mangleProps", mustBeRegExp);
+        let reserveProps = getFlag(options, keys, "reserveProps", mustBeRegExp);
+        let mangleQuoted = getFlag(options, keys, "mangleQuoted", mustBeBoolean);
+        let minify = getFlag(options, keys, "minify", mustBeBoolean);
+        let minifySyntax = getFlag(options, keys, "minifySyntax", mustBeBoolean);
+        let minifyWhitespace = getFlag(options, keys, "minifyWhitespace", mustBeBoolean);
+        let minifyIdentifiers = getFlag(options, keys, "minifyIdentifiers", mustBeBoolean);
+        let lineLimit = getFlag(options, keys, "lineLimit", mustBeInteger);
+        let drop = getFlag(options, keys, "drop", mustBeArrayOfStrings);
+        let dropLabels = getFlag(options, keys, "dropLabels", mustBeArrayOfStrings);
+        let charset = getFlag(options, keys, "charset", mustBeString);
+        let treeShaking = getFlag(options, keys, "treeShaking", mustBeBoolean);
+        let ignoreAnnotations = getFlag(options, keys, "ignoreAnnotations", mustBeBoolean);
+        let jsx = getFlag(options, keys, "jsx", mustBeString);
+        let jsxFactory = getFlag(options, keys, "jsxFactory", mustBeString);
+        let jsxFragment = getFlag(options, keys, "jsxFragment", mustBeString);
+        let jsxImportSource = getFlag(options, keys, "jsxImportSource", mustBeString);
+        let jsxDev = getFlag(options, keys, "jsxDev", mustBeBoolean);
+        let jsxSideEffects = getFlag(options, keys, "jsxSideEffects", mustBeBoolean);
+        let define2 = getFlag(options, keys, "define", mustBeObject);
+        let logOverride = getFlag(options, keys, "logOverride", mustBeObject);
+        let supported = getFlag(options, keys, "supported", mustBeObject);
+        let pure = getFlag(options, keys, "pure", mustBeArrayOfStrings);
+        let keepNames = getFlag(options, keys, "keepNames", mustBeBoolean);
+        let platform = getFlag(options, keys, "platform", mustBeString);
+        let tsconfigRaw = getFlag(options, keys, "tsconfigRaw", mustBeStringOrObject);
+        let absPaths = getFlag(options, keys, "absPaths", mustBeArrayOfStrings);
         if (legalComments) flags.push(`--legal-comments=${legalComments}`);
         if (sourceRoot !== void 0) flags.push(`--source-root=${sourceRoot}`);
         if (sourcesContent !== void 0) flags.push(`--sources-content=${sourcesContent}`);
@@ -2886,7 +2934,7 @@ is not a problem with esbuild. You need to fix your environment instead.
         if (charset) flags.push(`--charset=${charset}`);
         if (treeShaking !== void 0) flags.push(`--tree-shaking=${treeShaking}`);
         if (ignoreAnnotations) flags.push(`--ignore-annotations`);
-        if (drop) for (let what2 of drop) flags.push(`--drop:${validateStringValue(what2, "drop")}`);
+        if (drop) for (let what of drop) flags.push(`--drop:${validateStringValue(what, "drop")}`);
         if (dropLabels) flags.push(`--drop-labels=${validateAndJoinStringArray(dropLabels, "drop label")}`);
         if (absPaths) flags.push(`--abs-paths=${validateAndJoinStringArray(absPaths, "abs paths")}`);
         if (mangleProps) flags.push(`--mangle-props=${jsRegExpToGoRegExp(mangleProps)}`);
@@ -2925,44 +2973,44 @@ is not a problem with esbuild. You need to fix your environment instead.
         var _a2;
         let flags = [];
         let entries = [];
-        let keys2 = /* @__PURE__ */ Object.create(null);
+        let keys = /* @__PURE__ */ Object.create(null);
         let stdinContents = null;
         let stdinResolveDir = null;
-        pushLogFlags(flags, options, keys2, isTTY, logLevelDefault);
-        pushCommonFlags(flags, options, keys2);
-        let sourcemap = getFlag(options, keys2, "sourcemap", mustBeStringOrBoolean);
-        let bundle = getFlag(options, keys2, "bundle", mustBeBoolean);
-        let splitting = getFlag(options, keys2, "splitting", mustBeBoolean);
-        let preserveSymlinks = getFlag(options, keys2, "preserveSymlinks", mustBeBoolean);
-        let metafile = getFlag(options, keys2, "metafile", mustBeBoolean);
-        let outfile = getFlag(options, keys2, "outfile", mustBeString);
-        let outdir = getFlag(options, keys2, "outdir", mustBeString);
-        let outbase = getFlag(options, keys2, "outbase", mustBeString);
-        let tsconfig = getFlag(options, keys2, "tsconfig", mustBeString);
-        let resolveExtensions = getFlag(options, keys2, "resolveExtensions", mustBeArrayOfStrings);
-        let nodePathsInput = getFlag(options, keys2, "nodePaths", mustBeArrayOfStrings);
-        let mainFields = getFlag(options, keys2, "mainFields", mustBeArrayOfStrings);
-        let conditions = getFlag(options, keys2, "conditions", mustBeArrayOfStrings);
-        let external = getFlag(options, keys2, "external", mustBeArrayOfStrings);
-        let packages = getFlag(options, keys2, "packages", mustBeString);
-        let alias = getFlag(options, keys2, "alias", mustBeObject);
-        let loader = getFlag(options, keys2, "loader", mustBeObject);
-        let outExtension = getFlag(options, keys2, "outExtension", mustBeObject);
-        let publicPath = getFlag(options, keys2, "publicPath", mustBeString);
-        let entryNames = getFlag(options, keys2, "entryNames", mustBeString);
-        let chunkNames = getFlag(options, keys2, "chunkNames", mustBeString);
-        let assetNames = getFlag(options, keys2, "assetNames", mustBeString);
-        let inject = getFlag(options, keys2, "inject", mustBeArrayOfStrings);
-        let banner = getFlag(options, keys2, "banner", mustBeObject);
-        let footer = getFlag(options, keys2, "footer", mustBeObject);
-        let entryPoints = getFlag(options, keys2, "entryPoints", mustBeEntryPoints);
-        let absWorkingDir = getFlag(options, keys2, "absWorkingDir", mustBeString);
-        let stdin = getFlag(options, keys2, "stdin", mustBeObject);
-        let write = (_a2 = getFlag(options, keys2, "write", mustBeBoolean)) != null ? _a2 : writeDefault;
-        let allowOverwrite = getFlag(options, keys2, "allowOverwrite", mustBeBoolean);
-        let mangleCache = getFlag(options, keys2, "mangleCache", mustBeObject);
-        keys2.plugins = true;
-        checkForInvalidFlags(options, keys2, `in ${callName}() call`);
+        pushLogFlags(flags, options, keys, isTTY, logLevelDefault);
+        pushCommonFlags(flags, options, keys);
+        let sourcemap = getFlag(options, keys, "sourcemap", mustBeStringOrBoolean);
+        let bundle = getFlag(options, keys, "bundle", mustBeBoolean);
+        let splitting = getFlag(options, keys, "splitting", mustBeBoolean);
+        let preserveSymlinks = getFlag(options, keys, "preserveSymlinks", mustBeBoolean);
+        let metafile = getFlag(options, keys, "metafile", mustBeBoolean);
+        let outfile = getFlag(options, keys, "outfile", mustBeString);
+        let outdir = getFlag(options, keys, "outdir", mustBeString);
+        let outbase = getFlag(options, keys, "outbase", mustBeString);
+        let tsconfig = getFlag(options, keys, "tsconfig", mustBeString);
+        let resolveExtensions = getFlag(options, keys, "resolveExtensions", mustBeArrayOfStrings);
+        let nodePathsInput = getFlag(options, keys, "nodePaths", mustBeArrayOfStrings);
+        let mainFields = getFlag(options, keys, "mainFields", mustBeArrayOfStrings);
+        let conditions = getFlag(options, keys, "conditions", mustBeArrayOfStrings);
+        let external = getFlag(options, keys, "external", mustBeArrayOfStrings);
+        let packages = getFlag(options, keys, "packages", mustBeString);
+        let alias = getFlag(options, keys, "alias", mustBeObject);
+        let loader = getFlag(options, keys, "loader", mustBeObject);
+        let outExtension = getFlag(options, keys, "outExtension", mustBeObject);
+        let publicPath = getFlag(options, keys, "publicPath", mustBeString);
+        let entryNames = getFlag(options, keys, "entryNames", mustBeString);
+        let chunkNames = getFlag(options, keys, "chunkNames", mustBeString);
+        let assetNames = getFlag(options, keys, "assetNames", mustBeString);
+        let inject = getFlag(options, keys, "inject", mustBeArrayOfStrings);
+        let banner = getFlag(options, keys, "banner", mustBeObject);
+        let footer = getFlag(options, keys, "footer", mustBeObject);
+        let entryPoints = getFlag(options, keys, "entryPoints", mustBeEntryPoints);
+        let absWorkingDir = getFlag(options, keys, "absWorkingDir", mustBeString);
+        let stdin = getFlag(options, keys, "stdin", mustBeObject);
+        let write = (_a2 = getFlag(options, keys, "write", mustBeBoolean)) != null ? _a2 : writeDefault;
+        let allowOverwrite = getFlag(options, keys, "allowOverwrite", mustBeBoolean);
+        let mangleCache = getFlag(options, keys, "mangleCache", mustBeObject);
+        keys.plugins = true;
+        checkForInvalidFlags(options, keys, `in ${callName}() call`);
         if (sourcemap) flags.push(`--sourcemap${sourcemap === true ? "" : `=${sourcemap}`}`);
         if (bundle) flags.push("--bundle");
         if (allowOverwrite) flags.push("--allow-overwrite");
@@ -3068,16 +3116,16 @@ is not a problem with esbuild. You need to fix your environment instead.
       }
       function flagsForTransformOptions(callName, options, isTTY, logLevelDefault) {
         let flags = [];
-        let keys2 = /* @__PURE__ */ Object.create(null);
-        pushLogFlags(flags, options, keys2, isTTY, logLevelDefault);
-        pushCommonFlags(flags, options, keys2);
-        let sourcemap = getFlag(options, keys2, "sourcemap", mustBeStringOrBoolean);
-        let sourcefile = getFlag(options, keys2, "sourcefile", mustBeString);
-        let loader = getFlag(options, keys2, "loader", mustBeString);
-        let banner = getFlag(options, keys2, "banner", mustBeString);
-        let footer = getFlag(options, keys2, "footer", mustBeString);
-        let mangleCache = getFlag(options, keys2, "mangleCache", mustBeObject);
-        checkForInvalidFlags(options, keys2, `in ${callName}() call`);
+        let keys = /* @__PURE__ */ Object.create(null);
+        pushLogFlags(flags, options, keys, isTTY, logLevelDefault);
+        pushCommonFlags(flags, options, keys);
+        let sourcemap = getFlag(options, keys, "sourcemap", mustBeStringOrBoolean);
+        let sourcefile = getFlag(options, keys, "sourcefile", mustBeString);
+        let loader = getFlag(options, keys, "loader", mustBeString);
+        let banner = getFlag(options, keys, "banner", mustBeString);
+        let footer = getFlag(options, keys, "footer", mustBeString);
+        let mangleCache = getFlag(options, keys, "mangleCache", mustBeObject);
+        checkForInvalidFlags(options, keys, `in ${callName}() call`);
         if (sourcemap) flags.push(`--sourcemap=${sourcemap === true ? "external" : sourcemap}`);
         if (sourcefile) flags.push(`--sourcefile=${sourcefile}`);
         if (loader) flags.push(`--loader=${loader}`);
@@ -3313,11 +3361,11 @@ is not a problem with esbuild. You need to fix your environment instead.
         };
         let formatMessages2 = ({ callName, refs, messages, options, callback }) => {
           if (!options) throw new Error(`Missing second argument in ${callName}() call`);
-          let keys2 = {};
-          let kind = getFlag(options, keys2, "kind", mustBeString);
-          let color = getFlag(options, keys2, "color", mustBeBoolean);
-          let terminalWidth = getFlag(options, keys2, "terminalWidth", mustBeInteger);
-          checkForInvalidFlags(options, keys2, `in ${callName}() call`);
+          let keys = {};
+          let kind = getFlag(options, keys, "kind", mustBeString);
+          let color = getFlag(options, keys, "color", mustBeBoolean);
+          let terminalWidth = getFlag(options, keys, "terminalWidth", mustBeInteger);
+          checkForInvalidFlags(options, keys, `in ${callName}() call`);
           if (kind === void 0) throw new Error(`Missing "kind" in ${callName}() call`);
           if (kind !== "error" && kind !== "warning") throw new Error(`Expected "kind" to be "error" or "warning" in ${callName}() call`);
           let request = {
@@ -3334,10 +3382,10 @@ is not a problem with esbuild. You need to fix your environment instead.
         };
         let analyzeMetafile2 = ({ callName, refs, metafile, options, callback }) => {
           if (options === void 0) options = {};
-          let keys2 = {};
-          let color = getFlag(options, keys2, "color", mustBeBoolean);
-          let verbose = getFlag(options, keys2, "verbose", mustBeBoolean);
-          checkForInvalidFlags(options, keys2, `in ${callName}() call`);
+          let keys = {};
+          let color = getFlag(options, keys, "color", mustBeBoolean);
+          let verbose = getFlag(options, keys, "verbose", mustBeBoolean);
+          checkForInvalidFlags(options, keys, `in ${callName}() call`);
           let request = {
             command: "analyze-metafile",
             metafile
@@ -3369,10 +3417,10 @@ is not a problem with esbuild. You need to fix your environment instead.
             pushLogFlags(flags, options, {}, isTTY, buildLogLevelDefault);
           } catch (e22) {
           }
-          const message2 = extractErrorMessageV8(e3, streamIn, details, void 0, pluginName);
-          sendRequest(refs, { command: "error", flags, error: message2 }, () => {
-            message2.detail = details.load(message2.detail);
-            callback(failureErrorWithLog(isContext ? "Context failed" : "Build failed", [message2], []), null);
+          const message = extractErrorMessageV8(e3, streamIn, details, void 0, pluginName);
+          sendRequest(refs, { command: "error", flags, error: message }, () => {
+            message.detail = details.load(message.detail);
+            callback(failureErrorWithLog(isContext ? "Context failed" : "Build failed", [message], []), null);
           });
         };
         let plugins2;
@@ -3466,7 +3514,7 @@ is not a problem with esbuild. You need to fix your environment instead.
           let latestResultPromise;
           let provideLatestResult;
           if (isContext)
-            requestCallbacks["on-end"] = (id, request2) => new Promise((resolve2) => {
+            requestCallbacks["on-end"] = (id, request2) => new Promise((resolve) => {
               buildResponseToResult(request2, (err2, result, onEndErrors, onEndWarnings) => {
                 const response = {
                   errors: onEndErrors,
@@ -3476,7 +3524,7 @@ is not a problem with esbuild. You need to fix your environment instead.
                 latestResultPromise = void 0;
                 provideLatestResult = void 0;
                 sendResponse(id, response);
-                resolve2();
+                resolve();
               });
             });
           sendRequest(refs, request, (error, response) => {
@@ -3493,10 +3541,10 @@ is not a problem with esbuild. You need to fix your environment instead.
             let didDispose = false;
             const result = {
               rebuild: () => {
-                if (!latestResultPromise) latestResultPromise = new Promise((resolve2, reject) => {
+                if (!latestResultPromise) latestResultPromise = new Promise((resolve, reject) => {
                   let settlePromise;
                   provideLatestResult = (err2, result2) => {
-                    if (!settlePromise) settlePromise = () => err2 ? reject(err2) : resolve2(result2);
+                    if (!settlePromise) settlePromise = () => err2 ? reject(err2) : resolve(result2);
                   };
                   const triggerAnotherBuild = () => {
                     const request2 = {
@@ -3517,11 +3565,11 @@ is not a problem with esbuild. You need to fix your environment instead.
                 });
                 return latestResultPromise;
               },
-              watch: (options2 = {}) => new Promise((resolve2, reject) => {
+              watch: (options2 = {}) => new Promise((resolve, reject) => {
                 if (!streamIn.hasFS) throw new Error(`Cannot use the "watch" API in this environment`);
-                const keys2 = {};
-                const delay = getFlag(options2, keys2, "delay", mustBeInteger);
-                checkForInvalidFlags(options2, keys2, `in watch() call`);
+                const keys = {};
+                const delay = getFlag(options2, keys, "delay", mustBeInteger);
+                checkForInvalidFlags(options2, keys, `in watch() call`);
                 const request2 = {
                   command: "watch",
                   key: buildKey
@@ -3529,21 +3577,21 @@ is not a problem with esbuild. You need to fix your environment instead.
                 if (delay) request2.delay = delay;
                 sendRequest(refs, request2, (error2) => {
                   if (error2) reject(new Error(error2));
-                  else resolve2(void 0);
+                  else resolve(void 0);
                 });
               }),
-              serve: (options2 = {}) => new Promise((resolve2, reject) => {
+              serve: (options2 = {}) => new Promise((resolve, reject) => {
                 if (!streamIn.hasFS) throw new Error(`Cannot use the "serve" API in this environment`);
-                const keys2 = {};
-                const port = getFlag(options2, keys2, "port", mustBeValidPortNumber);
-                const host = getFlag(options2, keys2, "host", mustBeString);
-                const servedir = getFlag(options2, keys2, "servedir", mustBeString);
-                const keyfile = getFlag(options2, keys2, "keyfile", mustBeString);
-                const certfile = getFlag(options2, keys2, "certfile", mustBeString);
-                const fallback = getFlag(options2, keys2, "fallback", mustBeString);
-                const cors = getFlag(options2, keys2, "cors", mustBeObject);
-                const onRequest = getFlag(options2, keys2, "onRequest", mustBeFunction);
-                checkForInvalidFlags(options2, keys2, `in serve() call`);
+                const keys = {};
+                const port = getFlag(options2, keys, "port", mustBeValidPortNumber);
+                const host = getFlag(options2, keys, "host", mustBeString);
+                const servedir = getFlag(options2, keys, "servedir", mustBeString);
+                const keyfile = getFlag(options2, keys, "keyfile", mustBeString);
+                const certfile = getFlag(options2, keys, "certfile", mustBeString);
+                const fallback = getFlag(options2, keys, "fallback", mustBeString);
+                const cors = getFlag(options2, keys, "cors", mustBeObject);
+                const onRequest = getFlag(options2, keys, "onRequest", mustBeFunction);
+                checkForInvalidFlags(options2, keys, `in serve() call`);
                 const request2 = {
                   command: "serve",
                   key: buildKey,
@@ -3570,28 +3618,28 @@ is not a problem with esbuild. You need to fix your environment instead.
                       sendResponse(id, {});
                     };
                   }
-                  resolve2(response2);
+                  resolve(response2);
                 });
               }),
-              cancel: () => new Promise((resolve2) => {
-                if (didDispose) return resolve2();
+              cancel: () => new Promise((resolve) => {
+                if (didDispose) return resolve();
                 const request2 = {
                   command: "cancel",
                   key: buildKey
                 };
                 sendRequest(refs, request2, () => {
-                  resolve2();
+                  resolve();
                 });
               }),
-              dispose: () => new Promise((resolve2) => {
-                if (didDispose) return resolve2();
+              dispose: () => new Promise((resolve) => {
+                if (didDispose) return resolve();
                 didDispose = true;
                 const request2 = {
                   command: "dispose",
                   key: buildKey
                 };
                 sendRequest(refs, request2, () => {
-                  resolve2();
+                  resolve();
                   scheduleOnDisposeCallbacks();
                   refs.unref();
                 });
@@ -3614,14 +3662,14 @@ is not a problem with esbuild. You need to fix your environment instead.
         let isSetupDone = false;
         plugins2 = [...plugins2];
         for (let item of plugins2) {
-          let keys2 = {};
+          let keys = {};
           if (typeof item !== "object") throw new Error(`Plugin at index ${i4} must be an object`);
-          const name = getFlag(item, keys2, "name", mustBeString);
+          const name = getFlag(item, keys, "name", mustBeString);
           if (typeof name !== "string" || name === "") throw new Error(`Plugin at index ${i4} is missing a name`);
           try {
-            let setup = getFlag(item, keys2, "setup", mustBeFunction);
+            let setup = getFlag(item, keys, "setup", mustBeFunction);
             if (typeof setup !== "function") throw new Error(`Plugin is missing a setup function`);
-            checkForInvalidFlags(item, keys2, `on plugin ${quote(name)}`);
+            checkForInvalidFlags(item, keys, `on plugin ${quote(name)}`);
             let plugin = {
               name,
               onStart: false,
@@ -3630,19 +3678,19 @@ is not a problem with esbuild. You need to fix your environment instead.
               onLoad: []
             };
             i4++;
-            let resolve2 = (path, options = {}) => {
+            let resolve = (path, options = {}) => {
               if (!isSetupDone) throw new Error('Cannot call "resolve" before plugin setup has completed');
               if (typeof path !== "string") throw new Error(`The path to resolve must be a string`);
-              let keys22 = /* @__PURE__ */ Object.create(null);
-              let pluginName = getFlag(options, keys22, "pluginName", mustBeString);
-              let importer = getFlag(options, keys22, "importer", mustBeString);
-              let namespace = getFlag(options, keys22, "namespace", mustBeString);
-              let resolveDir = getFlag(options, keys22, "resolveDir", mustBeString);
-              let kind = getFlag(options, keys22, "kind", mustBeString);
-              let pluginData = getFlag(options, keys22, "pluginData", canBeAnything);
-              let importAttributes = getFlag(options, keys22, "with", mustBeObject);
-              checkForInvalidFlags(options, keys22, "in resolve() call");
-              return new Promise((resolve22, reject) => {
+              let keys2 = /* @__PURE__ */ Object.create(null);
+              let pluginName = getFlag(options, keys2, "pluginName", mustBeString);
+              let importer = getFlag(options, keys2, "importer", mustBeString);
+              let namespace = getFlag(options, keys2, "namespace", mustBeString);
+              let resolveDir = getFlag(options, keys2, "resolveDir", mustBeString);
+              let kind = getFlag(options, keys2, "kind", mustBeString);
+              let pluginData = getFlag(options, keys2, "pluginData", canBeAnything);
+              let importAttributes = getFlag(options, keys2, "with", mustBeObject);
+              checkForInvalidFlags(options, keys2, "in resolve() call");
+              return new Promise((resolve2, reject) => {
                 const request = {
                   command: "resolve",
                   path,
@@ -3659,7 +3707,7 @@ is not a problem with esbuild. You need to fix your environment instead.
                 if (importAttributes != null) request.with = sanitizeStringMap(importAttributes, "with");
                 sendRequest(refs, request, (error, response) => {
                   if (error !== null) reject(new Error(error));
-                  else resolve22({
+                  else resolve2({
                     errors: replaceDetailsInMessages(response.errors, details),
                     warnings: replaceDetailsInMessages(response.warnings, details),
                     path: response.path,
@@ -3674,7 +3722,7 @@ is not a problem with esbuild. You need to fix your environment instead.
             };
             let promise = setup({
               initialOptions,
-              resolve: resolve2,
+              resolve,
               onStart(callback) {
                 let registeredText = `This error came from the "onStart" callback registered here:`;
                 let registeredNote = extractCallerV8(new Error(registeredText), streamIn, "onStart");
@@ -3690,10 +3738,10 @@ is not a problem with esbuild. You need to fix your environment instead.
               onResolve(options, callback) {
                 let registeredText = `This error came from the "onResolve" callback registered here:`;
                 let registeredNote = extractCallerV8(new Error(registeredText), streamIn, "onResolve");
-                let keys22 = {};
-                let filter = getFlag(options, keys22, "filter", mustBeRegExp);
-                let namespace = getFlag(options, keys22, "namespace", mustBeString);
-                checkForInvalidFlags(options, keys22, `in onResolve() call for plugin ${quote(name)}`);
+                let keys2 = {};
+                let filter = getFlag(options, keys2, "filter", mustBeRegExp);
+                let namespace = getFlag(options, keys2, "namespace", mustBeString);
+                checkForInvalidFlags(options, keys2, `in onResolve() call for plugin ${quote(name)}`);
                 if (filter == null) throw new Error(`onResolve() call is missing a filter`);
                 let id = nextCallbackID++;
                 onResolveCallbacks[id] = { name, callback, note: registeredNote };
@@ -3702,10 +3750,10 @@ is not a problem with esbuild. You need to fix your environment instead.
               onLoad(options, callback) {
                 let registeredText = `This error came from the "onLoad" callback registered here:`;
                 let registeredNote = extractCallerV8(new Error(registeredText), streamIn, "onLoad");
-                let keys22 = {};
-                let filter = getFlag(options, keys22, "filter", mustBeRegExp);
-                let namespace = getFlag(options, keys22, "namespace", mustBeString);
-                checkForInvalidFlags(options, keys22, `in onLoad() call for plugin ${quote(name)}`);
+                let keys2 = {};
+                let filter = getFlag(options, keys2, "filter", mustBeRegExp);
+                let namespace = getFlag(options, keys2, "namespace", mustBeString);
+                checkForInvalidFlags(options, keys2, `in onLoad() call for plugin ${quote(name)}`);
                 if (filter == null) throw new Error(`onLoad() call is missing a filter`);
                 let id = nextCallbackID++;
                 onLoadCallbacks[id] = { name, callback, note: registeredNote };
@@ -3730,10 +3778,10 @@ is not a problem with esbuild. You need to fix your environment instead.
               let result = yield callback();
               if (result != null) {
                 if (typeof result !== "object") throw new Error(`Expected onStart() callback in plugin ${quote(name)} to return an object`);
-                let keys2 = {};
-                let errors = getFlag(result, keys2, "errors", mustBeArray);
-                let warnings = getFlag(result, keys2, "warnings", mustBeArray);
-                checkForInvalidFlags(result, keys2, `from onStart() callback in plugin ${quote(name)}`);
+                let keys = {};
+                let errors = getFlag(result, keys, "errors", mustBeArray);
+                let warnings = getFlag(result, keys, "warnings", mustBeArray);
+                checkForInvalidFlags(result, keys, `from onStart() callback in plugin ${quote(name)}`);
                 if (errors != null) response.errors.push(...sanitizeMessages(errors, "errors", details, name, void 0));
                 if (warnings != null) response.warnings.push(...sanitizeMessages(warnings, "warnings", details, name, void 0));
               }
@@ -3759,19 +3807,19 @@ is not a problem with esbuild. You need to fix your environment instead.
               });
               if (result != null) {
                 if (typeof result !== "object") throw new Error(`Expected onResolve() callback in plugin ${quote(name)} to return an object`);
-                let keys2 = {};
-                let pluginName = getFlag(result, keys2, "pluginName", mustBeString);
-                let path = getFlag(result, keys2, "path", mustBeString);
-                let namespace = getFlag(result, keys2, "namespace", mustBeString);
-                let suffix = getFlag(result, keys2, "suffix", mustBeString);
-                let external = getFlag(result, keys2, "external", mustBeBoolean);
-                let sideEffects = getFlag(result, keys2, "sideEffects", mustBeBoolean);
-                let pluginData = getFlag(result, keys2, "pluginData", canBeAnything);
-                let errors = getFlag(result, keys2, "errors", mustBeArray);
-                let warnings = getFlag(result, keys2, "warnings", mustBeArray);
-                let watchFiles = getFlag(result, keys2, "watchFiles", mustBeArrayOfStrings);
-                let watchDirs = getFlag(result, keys2, "watchDirs", mustBeArrayOfStrings);
-                checkForInvalidFlags(result, keys2, `from onResolve() callback in plugin ${quote(name)}`);
+                let keys = {};
+                let pluginName = getFlag(result, keys, "pluginName", mustBeString);
+                let path = getFlag(result, keys, "path", mustBeString);
+                let namespace = getFlag(result, keys, "namespace", mustBeString);
+                let suffix = getFlag(result, keys, "suffix", mustBeString);
+                let external = getFlag(result, keys, "external", mustBeBoolean);
+                let sideEffects = getFlag(result, keys, "sideEffects", mustBeBoolean);
+                let pluginData = getFlag(result, keys, "pluginData", canBeAnything);
+                let errors = getFlag(result, keys, "errors", mustBeArray);
+                let warnings = getFlag(result, keys, "warnings", mustBeArray);
+                let watchFiles = getFlag(result, keys, "watchFiles", mustBeArrayOfStrings);
+                let watchDirs = getFlag(result, keys, "watchDirs", mustBeArrayOfStrings);
+                checkForInvalidFlags(result, keys, `from onResolve() callback in plugin ${quote(name)}`);
                 response.id = id2;
                 if (pluginName != null) response.pluginName = pluginName;
                 if (path != null) response.path = path;
@@ -3807,17 +3855,17 @@ is not a problem with esbuild. You need to fix your environment instead.
               });
               if (result != null) {
                 if (typeof result !== "object") throw new Error(`Expected onLoad() callback in plugin ${quote(name)} to return an object`);
-                let keys2 = {};
-                let pluginName = getFlag(result, keys2, "pluginName", mustBeString);
-                let contents = getFlag(result, keys2, "contents", mustBeStringOrUint8Array);
-                let resolveDir = getFlag(result, keys2, "resolveDir", mustBeString);
-                let pluginData = getFlag(result, keys2, "pluginData", canBeAnything);
-                let loader = getFlag(result, keys2, "loader", mustBeString);
-                let errors = getFlag(result, keys2, "errors", mustBeArray);
-                let warnings = getFlag(result, keys2, "warnings", mustBeArray);
-                let watchFiles = getFlag(result, keys2, "watchFiles", mustBeArrayOfStrings);
-                let watchDirs = getFlag(result, keys2, "watchDirs", mustBeArrayOfStrings);
-                checkForInvalidFlags(result, keys2, `from onLoad() callback in plugin ${quote(name)}`);
+                let keys = {};
+                let pluginName = getFlag(result, keys, "pluginName", mustBeString);
+                let contents = getFlag(result, keys, "contents", mustBeStringOrUint8Array);
+                let resolveDir = getFlag(result, keys, "resolveDir", mustBeString);
+                let pluginData = getFlag(result, keys, "pluginData", canBeAnything);
+                let loader = getFlag(result, keys, "loader", mustBeString);
+                let errors = getFlag(result, keys, "errors", mustBeArray);
+                let warnings = getFlag(result, keys, "warnings", mustBeArray);
+                let watchFiles = getFlag(result, keys, "watchFiles", mustBeArrayOfStrings);
+                let watchDirs = getFlag(result, keys, "watchDirs", mustBeArrayOfStrings);
+                checkForInvalidFlags(result, keys, `from onLoad() callback in plugin ${quote(name)}`);
                 response.id = id2;
                 if (pluginName != null) response.pluginName = pluginName;
                 if (contents instanceof Uint8Array) response.contents = contents;
@@ -3851,10 +3899,10 @@ is not a problem with esbuild. You need to fix your environment instead.
                   const value = yield callback(result);
                   if (value != null) {
                     if (typeof value !== "object") throw new Error(`Expected onEnd() callback in plugin ${quote(name)} to return an object`);
-                    let keys2 = {};
-                    let errors = getFlag(value, keys2, "errors", mustBeArray);
-                    let warnings = getFlag(value, keys2, "warnings", mustBeArray);
-                    checkForInvalidFlags(value, keys2, `from onEnd() callback in plugin ${quote(name)}`);
+                    let keys = {};
+                    let errors = getFlag(value, keys, "errors", mustBeArray);
+                    let warnings = getFlag(value, keys, "warnings", mustBeArray);
+                    checkForInvalidFlags(value, keys, `from onEnd() callback in plugin ${quote(name)}`);
                     if (errors != null) newErrors = sanitizeMessages(errors, "errors", details, name, void 0);
                     if (warnings != null) newWarnings = sanitizeMessages(warnings, "warnings", details, name, void 0);
                   }
@@ -3950,31 +3998,31 @@ is not a problem with esbuild. You need to fix your environment instead.
             if (!line.startsWith(at)) continue;
             line = line.slice(at.length);
             while (true) {
-              let match3 = /^(?:new |async )?\S+ \((.*)\)$/.exec(line);
-              if (match3) {
-                line = match3[1];
+              let match2 = /^(?:new |async )?\S+ \((.*)\)$/.exec(line);
+              if (match2) {
+                line = match2[1];
                 continue;
               }
-              match3 = /^eval at \S+ \((.*)\)(?:, \S+:\d+:\d+)?$/.exec(line);
-              if (match3) {
-                line = match3[1];
+              match2 = /^eval at \S+ \((.*)\)(?:, \S+:\d+:\d+)?$/.exec(line);
+              if (match2) {
+                line = match2[1];
                 continue;
               }
-              match3 = /^(\S+):(\d+):(\d+)$/.exec(line);
-              if (match3) {
+              match2 = /^(\S+):(\d+):(\d+)$/.exec(line);
+              if (match2) {
                 let contents;
                 try {
-                  contents = streamIn.readFileSync(match3[1], "utf8");
+                  contents = streamIn.readFileSync(match2[1], "utf8");
                 } catch (e3) {
                   break;
                 }
-                let lineText = contents.split(/\r\n|\r|\n|\u2028|\u2029/)[+match3[2] - 1] || "";
-                let column = +match3[3] - 1;
+                let lineText = contents.split(/\r\n|\r|\n|\u2028|\u2029/)[+match2[2] - 1] || "";
+                let column = +match2[3] - 1;
                 let length = lineText.slice(column, column + ident.length) === ident ? ident.length : 0;
                 return {
-                  file: match3[1],
+                  file: match2[1],
                   namespace: "file",
-                  line: +match3[2],
+                  line: +match2[2],
                   column: encodeUTF8(lineText.slice(0, column)).length,
                   length: encodeUTF8(lineText.slice(column, column + length)).length,
                   lineText: lineText + "\n" + lines.slice(1).join("\n"),
@@ -3994,9 +4042,9 @@ is not a problem with esbuild. You need to fix your environment instead.
           if (!e3.location) return `
 error: ${e3.text}`;
           let { file, line, column } = e3.location;
-          let pluginText2 = e3.pluginName ? `[plugin: ${e3.pluginName}] ` : "";
+          let pluginText = e3.pluginName ? `[plugin: ${e3.pluginName}] ` : "";
           return `
-${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
+${file}:${line}:${column}: ERROR: ${pluginText}${e3.text}`;
         }).join("");
         let error = new Error(text);
         for (const [key, value] of [["errors", errors], ["warnings", warnings]]) {
@@ -4014,22 +4062,22 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
         return error;
       }
       function replaceDetailsInMessages(messages, stash) {
-        for (const message2 of messages) {
-          message2.detail = stash.load(message2.detail);
+        for (const message of messages) {
+          message.detail = stash.load(message.detail);
         }
         return messages;
       }
       function sanitizeLocation(location2, where, terminalWidth) {
         if (location2 == null) return null;
-        let keys2 = {};
-        let file = getFlag(location2, keys2, "file", mustBeString);
-        let namespace = getFlag(location2, keys2, "namespace", mustBeString);
-        let line = getFlag(location2, keys2, "line", mustBeInteger);
-        let column = getFlag(location2, keys2, "column", mustBeInteger);
-        let length = getFlag(location2, keys2, "length", mustBeInteger);
-        let lineText = getFlag(location2, keys2, "lineText", mustBeString);
-        let suggestion = getFlag(location2, keys2, "suggestion", mustBeString);
-        checkForInvalidFlags(location2, keys2, where);
+        let keys = {};
+        let file = getFlag(location2, keys, "file", mustBeString);
+        let namespace = getFlag(location2, keys, "namespace", mustBeString);
+        let line = getFlag(location2, keys, "line", mustBeInteger);
+        let column = getFlag(location2, keys, "column", mustBeInteger);
+        let length = getFlag(location2, keys, "length", mustBeInteger);
+        let lineText = getFlag(location2, keys, "lineText", mustBeString);
+        let suggestion = getFlag(location2, keys, "suggestion", mustBeString);
+        checkForInvalidFlags(location2, keys, where);
         if (lineText) {
           const relevantASCII = lineText.slice(
             0,
@@ -4052,16 +4100,16 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
       function sanitizeMessages(messages, property, stash, fallbackPluginName, terminalWidth) {
         let messagesClone = [];
         let index = 0;
-        for (const message2 of messages) {
-          let keys2 = {};
-          let id = getFlag(message2, keys2, "id", mustBeString);
-          let pluginName = getFlag(message2, keys2, "pluginName", mustBeString);
-          let text = getFlag(message2, keys2, "text", mustBeString);
-          let location2 = getFlag(message2, keys2, "location", mustBeObjectOrNull);
-          let notes = getFlag(message2, keys2, "notes", mustBeArray);
-          let detail = getFlag(message2, keys2, "detail", canBeAnything);
+        for (const message of messages) {
+          let keys = {};
+          let id = getFlag(message, keys, "id", mustBeString);
+          let pluginName = getFlag(message, keys, "pluginName", mustBeString);
+          let text = getFlag(message, keys, "text", mustBeString);
+          let location2 = getFlag(message, keys, "location", mustBeObjectOrNull);
+          let notes = getFlag(message, keys, "notes", mustBeArray);
+          let detail = getFlag(message, keys, "detail", canBeAnything);
           let where = `in element ${index} of "${property}"`;
-          checkForInvalidFlags(message2, keys2, where);
+          checkForInvalidFlags(message, keys, where);
           let notesClone = [];
           if (notes) {
             for (const note of notes) {
@@ -4180,14 +4228,14 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
       var startRunningService = (wasmURL, wasmModule, useWorker) => __async(null, null, function* () {
         let worker;
         let rejectAllWith;
-        const rejectAllPromise = new Promise((resolve2) => rejectAllWith = resolve2);
+        const rejectAllPromise = new Promise((resolve) => rejectAllWith = resolve);
         if (useWorker) {
           let blob = new Blob([`onmessage=${'((postMessage) => {\n      // Copyright 2018 The Go Authors. All rights reserved.\n      // Use of this source code is governed by a BSD-style\n      // license that can be found in the LICENSE file.\n      var __async = (__this, __arguments, generator) => {\n        return new Promise((resolve, reject) => {\n          var fulfilled = (value) => {\n            try {\n              step(generator.next(value));\n            } catch (e) {\n              reject(e);\n            }\n          };\n          var rejected = (value) => {\n            try {\n              step(generator.throw(value));\n            } catch (e) {\n              reject(e);\n            }\n          };\n          var step = (x) => x.done ? resolve(x.value) : Promise.resolve(x.value).then(fulfilled, rejected);\n          step((generator = generator.apply(__this, __arguments)).next());\n        });\n      };\n      let onmessage;\n      let globalThis = {};\n      for (let o = self; o; o = Object.getPrototypeOf(o))\n        for (let k of Object.getOwnPropertyNames(o))\n          if (!(k in globalThis))\n            Object.defineProperty(globalThis, k, { get: () => self[k] });\n      "use strict";\n      (() => {\n        const enosys = () => {\n          const err = new Error("not implemented");\n          err.code = "ENOSYS";\n          return err;\n        };\n        if (!globalThis.fs) {\n          let outputBuf = "";\n          globalThis.fs = {\n            constants: { O_WRONLY: -1, O_RDWR: -1, O_CREAT: -1, O_TRUNC: -1, O_APPEND: -1, O_EXCL: -1, O_DIRECTORY: -1 },\n            // unused\n            writeSync(fd, buf) {\n              outputBuf += decoder.decode(buf);\n              const nl = outputBuf.lastIndexOf("\\n");\n              if (nl != -1) {\n                console.log(outputBuf.substring(0, nl));\n                outputBuf = outputBuf.substring(nl + 1);\n              }\n              return buf.length;\n            },\n            write(fd, buf, offset, length, position, callback) {\n              if (offset !== 0 || length !== buf.length || position !== null) {\n                callback(enosys());\n                return;\n              }\n              const n = this.writeSync(fd, buf);\n              callback(null, n);\n            },\n            chmod(path, mode, callback) {\n              callback(enosys());\n            },\n            chown(path, uid, gid, callback) {\n              callback(enosys());\n            },\n            close(fd, callback) {\n              callback(enosys());\n            },\n            fchmod(fd, mode, callback) {\n              callback(enosys());\n            },\n            fchown(fd, uid, gid, callback) {\n              callback(enosys());\n            },\n            fstat(fd, callback) {\n              callback(enosys());\n            },\n            fsync(fd, callback) {\n              callback(null);\n            },\n            ftruncate(fd, length, callback) {\n              callback(enosys());\n            },\n            lchown(path, uid, gid, callback) {\n              callback(enosys());\n            },\n            link(path, link, callback) {\n              callback(enosys());\n            },\n            lstat(path, callback) {\n              callback(enosys());\n            },\n            mkdir(path, perm, callback) {\n              callback(enosys());\n            },\n            open(path, flags, mode, callback) {\n              callback(enosys());\n            },\n            read(fd, buffer, offset, length, position, callback) {\n              callback(enosys());\n            },\n            readdir(path, callback) {\n              callback(enosys());\n            },\n            readlink(path, callback) {\n              callback(enosys());\n            },\n            rename(from, to, callback) {\n              callback(enosys());\n            },\n            rmdir(path, callback) {\n              callback(enosys());\n            },\n            stat(path, callback) {\n              callback(enosys());\n            },\n            symlink(path, link, callback) {\n              callback(enosys());\n            },\n            truncate(path, length, callback) {\n              callback(enosys());\n            },\n            unlink(path, callback) {\n              callback(enosys());\n            },\n            utimes(path, atime, mtime, callback) {\n              callback(enosys());\n            }\n          };\n        }\n        if (!globalThis.process) {\n          globalThis.process = {\n            getuid() {\n              return -1;\n            },\n            getgid() {\n              return -1;\n            },\n            geteuid() {\n              return -1;\n            },\n            getegid() {\n              return -1;\n            },\n            getgroups() {\n              throw enosys();\n            },\n            pid: -1,\n            ppid: -1,\n            umask() {\n              throw enosys();\n            },\n            cwd() {\n              throw enosys();\n            },\n            chdir() {\n              throw enosys();\n            }\n          };\n        }\n        if (!globalThis.path) {\n          globalThis.path = {\n            resolve(...pathSegments) {\n              return pathSegments.join("/");\n            }\n          };\n        }\n        if (!globalThis.crypto) {\n          throw new Error("globalThis.crypto is not available, polyfill required (crypto.getRandomValues only)");\n        }\n        if (!globalThis.performance) {\n          throw new Error("globalThis.performance is not available, polyfill required (performance.now only)");\n        }\n        if (!globalThis.TextEncoder) {\n          throw new Error("globalThis.TextEncoder is not available, polyfill required");\n        }\n        if (!globalThis.TextDecoder) {\n          throw new Error("globalThis.TextDecoder is not available, polyfill required");\n        }\n        const encoder = new TextEncoder("utf-8");\n        const decoder = new TextDecoder("utf-8");\n        globalThis.Go = class {\n          constructor() {\n            this.argv = ["js"];\n            this.env = {};\n            this.exit = (code) => {\n              if (code !== 0) {\n                console.warn("exit code:", code);\n              }\n            };\n            this._exitPromise = new Promise((resolve) => {\n              this._resolveExitPromise = resolve;\n            });\n            this._pendingEvent = null;\n            this._scheduledTimeouts = /* @__PURE__ */ new Map();\n            this._nextCallbackTimeoutID = 1;\n            const setInt64 = (addr, v) => {\n              this.mem.setUint32(addr + 0, v, true);\n              this.mem.setUint32(addr + 4, Math.floor(v / 4294967296), true);\n            };\n            const setInt32 = (addr, v) => {\n              this.mem.setUint32(addr + 0, v, true);\n            };\n            const getInt64 = (addr) => {\n              const low = this.mem.getUint32(addr + 0, true);\n              const high = this.mem.getInt32(addr + 4, true);\n              return low + high * 4294967296;\n            };\n            const loadValue = (addr) => {\n              const f = this.mem.getFloat64(addr, true);\n              if (f === 0) {\n                return void 0;\n              }\n              if (!isNaN(f)) {\n                return f;\n              }\n              const id = this.mem.getUint32(addr, true);\n              return this._values[id];\n            };\n            const storeValue = (addr, v) => {\n              const nanHead = 2146959360;\n              if (typeof v === "number" && v !== 0) {\n                if (isNaN(v)) {\n                  this.mem.setUint32(addr + 4, nanHead, true);\n                  this.mem.setUint32(addr, 0, true);\n                  return;\n                }\n                this.mem.setFloat64(addr, v, true);\n                return;\n              }\n              if (v === void 0) {\n                this.mem.setFloat64(addr, 0, true);\n                return;\n              }\n              let id = this._ids.get(v);\n              if (id === void 0) {\n                id = this._idPool.pop();\n                if (id === void 0) {\n                  id = this._values.length;\n                }\n                this._values[id] = v;\n                this._goRefCounts[id] = 0;\n                this._ids.set(v, id);\n              }\n              this._goRefCounts[id]++;\n              let typeFlag = 0;\n              switch (typeof v) {\n                case "object":\n                  if (v !== null) {\n                    typeFlag = 1;\n                  }\n                  break;\n                case "string":\n                  typeFlag = 2;\n                  break;\n                case "symbol":\n                  typeFlag = 3;\n                  break;\n                case "function":\n                  typeFlag = 4;\n                  break;\n              }\n              this.mem.setUint32(addr + 4, nanHead | typeFlag, true);\n              this.mem.setUint32(addr, id, true);\n            };\n            const loadSlice = (addr) => {\n              const array = getInt64(addr + 0);\n              const len = getInt64(addr + 8);\n              return new Uint8Array(this._inst.exports.mem.buffer, array, len);\n            };\n            const loadSliceOfValues = (addr) => {\n              const array = getInt64(addr + 0);\n              const len = getInt64(addr + 8);\n              const a = new Array(len);\n              for (let i = 0; i < len; i++) {\n                a[i] = loadValue(array + i * 8);\n              }\n              return a;\n            };\n            const loadString = (addr) => {\n              const saddr = getInt64(addr + 0);\n              const len = getInt64(addr + 8);\n              return decoder.decode(new DataView(this._inst.exports.mem.buffer, saddr, len));\n            };\n            const testCallExport = (a, b) => {\n              this._inst.exports.testExport0();\n              return this._inst.exports.testExport(a, b);\n            };\n            const timeOrigin = Date.now() - performance.now();\n            this.importObject = {\n              _gotest: {\n                add: (a, b) => a + b,\n                callExport: testCallExport\n              },\n              gojs: {\n                // Go\'s SP does not change as long as no Go code is running. Some operations (e.g. calls, getters and setters)\n                // may synchronously trigger a Go event handler. This makes Go code get executed in the middle of the imported\n                // function. A goroutine can switch to a new stack if the current stack is too small (see morestack function).\n                // This changes the SP, thus we have to update the SP used by the imported function.\n                // func wasmExit(code int32)\n                "runtime.wasmExit": (sp) => {\n                  sp >>>= 0;\n                  const code = this.mem.getInt32(sp + 8, true);\n                  this.exited = true;\n                  delete this._inst;\n                  delete this._values;\n                  delete this._goRefCounts;\n                  delete this._ids;\n                  delete this._idPool;\n                  this.exit(code);\n                },\n                // func wasmWrite(fd uintptr, p unsafe.Pointer, n int32)\n                "runtime.wasmWrite": (sp) => {\n                  sp >>>= 0;\n                  const fd = getInt64(sp + 8);\n                  const p = getInt64(sp + 16);\n                  const n = this.mem.getInt32(sp + 24, true);\n                  globalThis.fs.writeSync(fd, new Uint8Array(this._inst.exports.mem.buffer, p, n));\n                },\n                // func resetMemoryDataView()\n                "runtime.resetMemoryDataView": (sp) => {\n                  sp >>>= 0;\n                  this.mem = new DataView(this._inst.exports.mem.buffer);\n                },\n                // func nanotime1() int64\n                "runtime.nanotime1": (sp) => {\n                  sp >>>= 0;\n                  setInt64(sp + 8, (timeOrigin + performance.now()) * 1e6);\n                },\n                // func walltime() (sec int64, nsec int32)\n                "runtime.walltime": (sp) => {\n                  sp >>>= 0;\n                  const msec = (/* @__PURE__ */ new Date()).getTime();\n                  setInt64(sp + 8, msec / 1e3);\n                  this.mem.setInt32(sp + 16, msec % 1e3 * 1e6, true);\n                },\n                // func scheduleTimeoutEvent(delay int64) int32\n                "runtime.scheduleTimeoutEvent": (sp) => {\n                  sp >>>= 0;\n                  const id = this._nextCallbackTimeoutID;\n                  this._nextCallbackTimeoutID++;\n                  this._scheduledTimeouts.set(id, setTimeout(\n                    () => {\n                      this._resume();\n                      while (this._scheduledTimeouts.has(id)) {\n                        console.warn("scheduleTimeoutEvent: missed timeout event");\n                        this._resume();\n                      }\n                    },\n                    getInt64(sp + 8)\n                  ));\n                  this.mem.setInt32(sp + 16, id, true);\n                },\n                // func clearTimeoutEvent(id int32)\n                "runtime.clearTimeoutEvent": (sp) => {\n                  sp >>>= 0;\n                  const id = this.mem.getInt32(sp + 8, true);\n                  clearTimeout(this._scheduledTimeouts.get(id));\n                  this._scheduledTimeouts.delete(id);\n                },\n                // func getRandomData(r []byte)\n                "runtime.getRandomData": (sp) => {\n                  sp >>>= 0;\n                  crypto.getRandomValues(loadSlice(sp + 8));\n                },\n                // func finalizeRef(v ref)\n                "syscall/js.finalizeRef": (sp) => {\n                  sp >>>= 0;\n                  const id = this.mem.getUint32(sp + 8, true);\n                  this._goRefCounts[id]--;\n                  if (this._goRefCounts[id] === 0) {\n                    const v = this._values[id];\n                    this._values[id] = null;\n                    this._ids.delete(v);\n                    this._idPool.push(id);\n                  }\n                },\n                // func stringVal(value string) ref\n                "syscall/js.stringVal": (sp) => {\n                  sp >>>= 0;\n                  storeValue(sp + 24, loadString(sp + 8));\n                },\n                // func valueGet(v ref, p string) ref\n                "syscall/js.valueGet": (sp) => {\n                  sp >>>= 0;\n                  const result = Reflect.get(loadValue(sp + 8), loadString(sp + 16));\n                  sp = this._inst.exports.getsp() >>> 0;\n                  storeValue(sp + 32, result);\n                },\n                // func valueSet(v ref, p string, x ref)\n                "syscall/js.valueSet": (sp) => {\n                  sp >>>= 0;\n                  Reflect.set(loadValue(sp + 8), loadString(sp + 16), loadValue(sp + 32));\n                },\n                // func valueDelete(v ref, p string)\n                "syscall/js.valueDelete": (sp) => {\n                  sp >>>= 0;\n                  Reflect.deleteProperty(loadValue(sp + 8), loadString(sp + 16));\n                },\n                // func valueIndex(v ref, i int) ref\n                "syscall/js.valueIndex": (sp) => {\n                  sp >>>= 0;\n                  storeValue(sp + 24, Reflect.get(loadValue(sp + 8), getInt64(sp + 16)));\n                },\n                // valueSetIndex(v ref, i int, x ref)\n                "syscall/js.valueSetIndex": (sp) => {\n                  sp >>>= 0;\n                  Reflect.set(loadValue(sp + 8), getInt64(sp + 16), loadValue(sp + 24));\n                },\n                // func valueCall(v ref, m string, args []ref) (ref, bool)\n                "syscall/js.valueCall": (sp) => {\n                  sp >>>= 0;\n                  try {\n                    const v = loadValue(sp + 8);\n                    const m = Reflect.get(v, loadString(sp + 16));\n                    const args = loadSliceOfValues(sp + 32);\n                    const result = Reflect.apply(m, v, args);\n                    sp = this._inst.exports.getsp() >>> 0;\n                    storeValue(sp + 56, result);\n                    this.mem.setUint8(sp + 64, 1);\n                  } catch (err) {\n                    sp = this._inst.exports.getsp() >>> 0;\n                    storeValue(sp + 56, err);\n                    this.mem.setUint8(sp + 64, 0);\n                  }\n                },\n                // func valueInvoke(v ref, args []ref) (ref, bool)\n                "syscall/js.valueInvoke": (sp) => {\n                  sp >>>= 0;\n                  try {\n                    const v = loadValue(sp + 8);\n                    const args = loadSliceOfValues(sp + 16);\n                    const result = Reflect.apply(v, void 0, args);\n                    sp = this._inst.exports.getsp() >>> 0;\n                    storeValue(sp + 40, result);\n                    this.mem.setUint8(sp + 48, 1);\n                  } catch (err) {\n                    sp = this._inst.exports.getsp() >>> 0;\n                    storeValue(sp + 40, err);\n                    this.mem.setUint8(sp + 48, 0);\n                  }\n                },\n                // func valueNew(v ref, args []ref) (ref, bool)\n                "syscall/js.valueNew": (sp) => {\n                  sp >>>= 0;\n                  try {\n                    const v = loadValue(sp + 8);\n                    const args = loadSliceOfValues(sp + 16);\n                    const result = Reflect.construct(v, args);\n                    sp = this._inst.exports.getsp() >>> 0;\n                    storeValue(sp + 40, result);\n                    this.mem.setUint8(sp + 48, 1);\n                  } catch (err) {\n                    sp = this._inst.exports.getsp() >>> 0;\n                    storeValue(sp + 40, err);\n                    this.mem.setUint8(sp + 48, 0);\n                  }\n                },\n                // func valueLength(v ref) int\n                "syscall/js.valueLength": (sp) => {\n                  sp >>>= 0;\n                  setInt64(sp + 16, parseInt(loadValue(sp + 8).length));\n                },\n                // valuePrepareString(v ref) (ref, int)\n                "syscall/js.valuePrepareString": (sp) => {\n                  sp >>>= 0;\n                  const str = encoder.encode(String(loadValue(sp + 8)));\n                  storeValue(sp + 16, str);\n                  setInt64(sp + 24, str.length);\n                },\n                // valueLoadString(v ref, b []byte)\n                "syscall/js.valueLoadString": (sp) => {\n                  sp >>>= 0;\n                  const str = loadValue(sp + 8);\n                  loadSlice(sp + 16).set(str);\n                },\n                // func valueInstanceOf(v ref, t ref) bool\n                "syscall/js.valueInstanceOf": (sp) => {\n                  sp >>>= 0;\n                  this.mem.setUint8(sp + 24, loadValue(sp + 8) instanceof loadValue(sp + 16) ? 1 : 0);\n                },\n                // func copyBytesToGo(dst []byte, src ref) (int, bool)\n                "syscall/js.copyBytesToGo": (sp) => {\n                  sp >>>= 0;\n                  const dst = loadSlice(sp + 8);\n                  const src = loadValue(sp + 32);\n                  if (!(src instanceof Uint8Array || src instanceof Uint8ClampedArray)) {\n                    this.mem.setUint8(sp + 48, 0);\n                    return;\n                  }\n                  const toCopy = src.subarray(0, dst.length);\n                  dst.set(toCopy);\n                  setInt64(sp + 40, toCopy.length);\n                  this.mem.setUint8(sp + 48, 1);\n                },\n                // func copyBytesToJS(dst ref, src []byte) (int, bool)\n                "syscall/js.copyBytesToJS": (sp) => {\n                  sp >>>= 0;\n                  const dst = loadValue(sp + 8);\n                  const src = loadSlice(sp + 16);\n                  if (!(dst instanceof Uint8Array || dst instanceof Uint8ClampedArray)) {\n                    this.mem.setUint8(sp + 48, 0);\n                    return;\n                  }\n                  const toCopy = src.subarray(0, dst.length);\n                  dst.set(toCopy);\n                  setInt64(sp + 40, toCopy.length);\n                  this.mem.setUint8(sp + 48, 1);\n                },\n                "debug": (value) => {\n                  console.log(value);\n                }\n              }\n            };\n          }\n          run(instance) {\n            return __async(this, null, function* () {\n              if (!(instance instanceof WebAssembly.Instance)) {\n                throw new Error("Go.run: WebAssembly.Instance expected");\n              }\n              this._inst = instance;\n              this.mem = new DataView(this._inst.exports.mem.buffer);\n              this._values = [\n                // JS values that Go currently has references to, indexed by reference id\n                NaN,\n                0,\n                null,\n                true,\n                false,\n                globalThis,\n                this\n              ];\n              this._goRefCounts = new Array(this._values.length).fill(Infinity);\n              this._ids = /* @__PURE__ */ new Map([\n                // mapping from JS values to reference ids\n                [0, 1],\n                [null, 2],\n                [true, 3],\n                [false, 4],\n                [globalThis, 5],\n                [this, 6]\n              ]);\n              this._idPool = [];\n              this.exited = false;\n              let offset = 4096;\n              const strPtr = (str) => {\n                const ptr = offset;\n                const bytes = encoder.encode(str + "\\0");\n                new Uint8Array(this.mem.buffer, offset, bytes.length).set(bytes);\n                offset += bytes.length;\n                if (offset % 8 !== 0) {\n                  offset += 8 - offset % 8;\n                }\n                return ptr;\n              };\n              const argc = this.argv.length;\n              const argvPtrs = [];\n              this.argv.forEach((arg) => {\n                argvPtrs.push(strPtr(arg));\n              });\n              argvPtrs.push(0);\n              const keys = Object.keys(this.env).sort();\n              keys.forEach((key) => {\n                argvPtrs.push(strPtr(`${key}=${this.env[key]}`));\n              });\n              argvPtrs.push(0);\n              const argv = offset;\n              argvPtrs.forEach((ptr) => {\n                this.mem.setUint32(offset, ptr, true);\n                this.mem.setUint32(offset + 4, 0, true);\n                offset += 8;\n              });\n              const wasmMinDataAddr = 4096 + 8192;\n              if (offset >= wasmMinDataAddr) {\n                throw new Error("total length of command line and environment variables exceeds limit");\n              }\n              this._inst.exports.run(argc, argv);\n              if (this.exited) {\n                this._resolveExitPromise();\n              }\n              yield this._exitPromise;\n            });\n          }\n          _resume() {\n            if (this.exited) {\n              throw new Error("Go program has already exited");\n            }\n            this._inst.exports.resume();\n            if (this.exited) {\n              this._resolveExitPromise();\n            }\n          }\n          _makeFuncWrapper(id) {\n            const go = this;\n            return function() {\n              const event = { id, this: this, args: arguments };\n              go._pendingEvent = event;\n              go._resume();\n              return event.result;\n            };\n          }\n        };\n      })();\n      onmessage = ({ data: wasm }) => {\n        let decoder = new TextDecoder();\n        let fs = globalThis.fs;\n        let stderr = "";\n        fs.writeSync = (fd, buffer) => {\n          if (fd === 1) {\n            postMessage(buffer);\n          } else if (fd === 2) {\n            stderr += decoder.decode(buffer);\n            let parts = stderr.split("\\n");\n            if (parts.length > 1) console.log(parts.slice(0, -1).join("\\n"));\n            stderr = parts[parts.length - 1];\n          } else {\n            throw new Error("Bad write");\n          }\n          return buffer.length;\n        };\n        let stdin = [];\n        let resumeStdin;\n        let stdinPos = 0;\n        onmessage = ({ data }) => {\n          if (data.length > 0) {\n            stdin.push(data);\n            if (resumeStdin) resumeStdin();\n          }\n          return go;\n        };\n        fs.read = (fd, buffer, offset, length, position, callback) => {\n          if (fd !== 0 || offset !== 0 || length !== buffer.length || position !== null) {\n            throw new Error("Bad read");\n          }\n          if (stdin.length === 0) {\n            resumeStdin = () => fs.read(fd, buffer, offset, length, position, callback);\n            return;\n          }\n          let first = stdin[0];\n          let count = Math.max(0, Math.min(length, first.length - stdinPos));\n          buffer.set(first.subarray(stdinPos, stdinPos + count), offset);\n          stdinPos += count;\n          if (stdinPos === first.length) {\n            stdin.shift();\n            stdinPos = 0;\n          }\n          callback(null, count);\n        };\n        let go = new globalThis.Go();\n        go.argv = ["", `--service=${"0.28.1"}`];\n        tryToInstantiateModule(wasm, go).then(\n          (instance) => {\n            postMessage(null);\n            go.run(instance);\n          },\n          (error) => {\n            postMessage(error);\n          }\n        );\n        return go;\n      };\n      function tryToInstantiateModule(wasm, go) {\n        return __async(this, null, function* () {\n          if (wasm instanceof WebAssembly.Module) {\n            return WebAssembly.instantiate(wasm, go.importObject);\n          }\n          const res = yield fetch(wasm);\n          if (!res.ok) throw new Error(`Failed to download ${JSON.stringify(wasm)}`);\n          if ("instantiateStreaming" in WebAssembly && /^application\\/wasm($|;)/i.test(res.headers.get("Content-Type") || "")) {\n            const result2 = yield WebAssembly.instantiateStreaming(res, go.importObject);\n            return result2.instance;\n          }\n          const bytes = yield res.arrayBuffer();\n          const result = yield WebAssembly.instantiate(bytes, go.importObject);\n          return result.instance;\n        });\n      }\n      return (m) => onmessage(m);\n    })'}(postMessage)`], { type: "text/javascript" });
           worker = new Worker(URL.createObjectURL(blob));
         } else {
           let onmessage2 = ((postMessage2) => {
             var __async2 = (__this, __arguments, generator) => {
-              return new Promise((resolve2, reject) => {
+              return new Promise((resolve, reject) => {
                 var fulfilled = (value) => {
                   try {
                     step(generator.next(value));
@@ -4202,7 +4250,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                     reject(e3);
                   }
                 };
-                var step = (x2) => x2.done ? resolve2(x2.value) : Promise.resolve(x2.value).then(fulfilled, rejected);
+                var step = (x2) => x2.done ? resolve(x2.value) : Promise.resolve(x2.value).then(fulfilled, rejected);
                 step((generator = generator.apply(__this, __arguments)).next());
               });
             };
@@ -4372,8 +4420,8 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                       console.warn("exit code:", code);
                     }
                   };
-                  this._exitPromise = new Promise((resolve2) => {
-                    this._resolveExitPromise = resolve2;
+                  this._exitPromise = new Promise((resolve) => {
+                    this._resolveExitPromise = resolve;
                   });
                   this._pendingEvent = null;
                   this._scheduledTimeouts = /* @__PURE__ */ new Map();
@@ -4449,22 +4497,22 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                   };
                   const loadSlice = (addr) => {
                     const array2 = getInt64(addr + 0);
-                    const len2 = getInt64(addr + 8);
-                    return new Uint8Array(this._inst.exports.mem.buffer, array2, len2);
+                    const len = getInt64(addr + 8);
+                    return new Uint8Array(this._inst.exports.mem.buffer, array2, len);
                   };
                   const loadSliceOfValues = (addr) => {
                     const array2 = getInt64(addr + 0);
-                    const len2 = getInt64(addr + 8);
-                    const a2 = new Array(len2);
-                    for (let i4 = 0; i4 < len2; i4++) {
+                    const len = getInt64(addr + 8);
+                    const a2 = new Array(len);
+                    for (let i4 = 0; i4 < len; i4++) {
                       a2[i4] = loadValue(array2 + i4 * 8);
                     }
                     return a2;
                   };
                   const loadString = (addr) => {
                     const saddr = getInt64(addr + 0);
-                    const len2 = getInt64(addr + 8);
-                    return decoder.decode(new DataView(this._inst.exports.mem.buffer, saddr, len2));
+                    const len = getInt64(addr + 8);
+                    return decoder.decode(new DataView(this._inst.exports.mem.buffer, saddr, len));
                   };
                   const testCallExport = (a2, b3) => {
                     this._inst.exports.testExport0();
@@ -4743,8 +4791,8 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                       argvPtrs.push(strPtr(arg));
                     });
                     argvPtrs.push(0);
-                    const keys2 = Object.keys(this.env).sort();
-                    keys2.forEach((key) => {
+                    const keys = Object.keys(this.env).sort();
+                    keys.forEach((key) => {
                       argvPtrs.push(strPtr(`${key}=${this.env[key]}`));
                     });
                     argvPtrs.push(0);
@@ -4880,8 +4928,8 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
         }
         let firstMessageResolve;
         let firstMessageReject;
-        const firstMessagePromise = new Promise((resolve2, reject) => {
-          firstMessageResolve = resolve2;
+        const firstMessagePromise = new Promise((resolve, reject) => {
+          firstMessageResolve = resolve;
           firstMessageReject = reject;
         });
         worker.onmessage = ({ data: error }) => {
@@ -4906,7 +4954,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
           longLivedService = void 0;
         };
         longLivedService = {
-          build: (options) => new Promise((resolve2, reject) => {
+          build: (options) => new Promise((resolve, reject) => {
             rejectAllPromise.then(reject);
             service.buildOrContext({
               callName: "build",
@@ -4914,10 +4962,10 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
               options,
               isTTY: false,
               defaultWD: "/",
-              callback: (err2, res) => err2 ? reject(err2) : resolve2(res)
+              callback: (err2, res) => err2 ? reject(err2) : resolve(res)
             });
           }),
-          context: (options) => new Promise((resolve2, reject) => {
+          context: (options) => new Promise((resolve, reject) => {
             rejectAllPromise.then(reject);
             service.buildOrContext({
               callName: "context",
@@ -4925,10 +4973,10 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
               options,
               isTTY: false,
               defaultWD: "/",
-              callback: (err2, res) => err2 ? reject(err2) : resolve2(res)
+              callback: (err2, res) => err2 ? reject(err2) : resolve(res)
             });
           }),
-          transform: (input2, options) => new Promise((resolve2, reject) => {
+          transform: (input2, options) => new Promise((resolve, reject) => {
             rejectAllPromise.then(reject);
             service.transform({
               callName: "transform",
@@ -4944,27 +4992,27 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                   callback(null);
                 }
               },
-              callback: (err2, res) => err2 ? reject(err2) : resolve2(res)
+              callback: (err2, res) => err2 ? reject(err2) : resolve(res)
             });
           }),
-          formatMessages: (messages, options) => new Promise((resolve2, reject) => {
+          formatMessages: (messages, options) => new Promise((resolve, reject) => {
             rejectAllPromise.then(reject);
             service.formatMessages({
               callName: "formatMessages",
               refs: null,
               messages,
               options,
-              callback: (err2, res) => err2 ? reject(err2) : resolve2(res)
+              callback: (err2, res) => err2 ? reject(err2) : resolve(res)
             });
           }),
-          analyzeMetafile: (metafile, options) => new Promise((resolve2, reject) => {
+          analyzeMetafile: (metafile, options) => new Promise((resolve, reject) => {
             rejectAllPromise.then(reject);
             service.analyzeMetafile({
               callName: "analyzeMetafile",
               refs: null,
               metafile: typeof metafile === "string" ? metafile : JSON.stringify(metafile),
               options,
-              callback: (err2, res) => err2 ? reject(err2) : resolve2(res)
+              callback: (err2, res) => err2 ? reject(err2) : resolve(res)
             });
           })
         };
@@ -5002,13 +5050,13 @@ var require_resolve_uri_umd = __commonJS({
         return /^[.?#]/.test(input2);
       }
       function parseAbsoluteUrl(input2) {
-        const match3 = urlRegex.exec(input2);
-        return makeUrl(match3[1], match3[2] || "", match3[3], match3[4] || "", match3[5] || "/", match3[6] || "", match3[7] || "");
+        const match2 = urlRegex.exec(input2);
+        return makeUrl(match2[1], match2[2] || "", match2[3], match2[4] || "", match2[5] || "/", match2[6] || "", match2[7] || "");
       }
       function parseFileUrl(input2) {
-        const match3 = fileRegex.exec(input2);
-        const path = match3[2];
-        return makeUrl("file:", "", match3[1] || "", "", isAbsolutePath(path) ? path : "/" + path, match3[3] || "", match3[4] || "");
+        const match2 = fileRegex.exec(input2);
+        const path = match2[2];
+        return makeUrl("file:", "", match2[1] || "", "", isAbsolutePath(path) ? path : "/" + path, match2[3] || "", match2[4] || "");
       }
       function makeUrl(scheme, user, host, port, path, query, hash) {
         return {
@@ -5063,7 +5111,7 @@ var require_resolve_uri_umd = __commonJS({
       function normalizePath2(url, type) {
         const rel = type <= 4;
         const pieces = url.path.split("/");
-        let pointer2 = 1;
+        let pointer = 1;
         let positive = 0;
         let addTrailingSlash = false;
         for (let i4 = 1; i4 < pieces.length; i4++) {
@@ -5079,17 +5127,17 @@ var require_resolve_uri_umd = __commonJS({
             if (positive) {
               addTrailingSlash = true;
               positive--;
-              pointer2--;
+              pointer--;
             } else if (rel) {
-              pieces[pointer2++] = piece;
+              pieces[pointer++] = piece;
             }
             continue;
           }
-          pieces[pointer2++] = piece;
+          pieces[pointer++] = piece;
           positive++;
         }
         let path = "";
-        for (let i4 = 1; i4 < pointer2; i4++) {
+        for (let i4 = 1; i4 < pointer; i4++) {
           path += "/" + pieces[i4];
         }
         if (!path || addTrailingSlash && !path.endsWith("/..")) {
@@ -5097,7 +5145,7 @@ var require_resolve_uri_umd = __commonJS({
         }
         url.path = path;
       }
-      function resolve2(input2, base) {
+      function resolve(input2, base) {
         if (!input2 && !base)
           return "";
         const url = parseUrl(input2);
@@ -5150,7 +5198,7 @@ var require_resolve_uri_umd = __commonJS({
             return url.scheme + "//" + url.user + url.host + url.port + url.path + queryHash;
         }
       }
-      return resolve2;
+      return resolve;
     }));
   }
 });
@@ -5182,8 +5230,8 @@ var require_util = __commonJS({
       /** @class */
       (function(_super) {
         __extends(VError2, _super);
-        function VError2(path, message2) {
-          var _this = _super.call(this, message2) || this;
+        function VError2(path, message) {
+          var _this = _super.call(this, message) || this;
           _this.path = path;
           Object.setPrototypeOf(_this, VError2.prototype);
           return _this;
@@ -5197,7 +5245,7 @@ var require_util = __commonJS({
       (function() {
         function NoopContext2() {
         }
-        NoopContext2.prototype.fail = function(relPath, message2, score) {
+        NoopContext2.prototype.fail = function(relPath, message, score) {
           return false;
         };
         NoopContext2.prototype.unionResolver = function() {
@@ -5220,9 +5268,9 @@ var require_util = __commonJS({
           this._messages = [null];
           this._score = 0;
         }
-        DetailContext2.prototype.fail = function(relPath, message2, score) {
+        DetailContext2.prototype.fail = function(relPath, message, score) {
           this._propNames.push(relPath);
-          this._messages.push(message2);
+          this._messages.push(message);
           this._score += score;
           return false;
         };
@@ -5261,9 +5309,9 @@ var require_util = __commonJS({
           for (var i4 = this._propNames.length - 1; i4 >= 0; i4--) {
             var p = this._propNames[i4];
             path += typeof p === "number" ? "[" + p + "]" : p ? "." + p : "";
-            var message2 = this._messages[i4];
-            if (message2) {
-              details.push({ path, message: message2 });
+            var message = this._messages[i4];
+            if (message) {
+              details.push({ path, message });
             }
           }
           var detail = null;
@@ -5848,10 +5896,10 @@ var require_types = __commonJS({
       /** @class */
       (function(_super) {
         __extends(BasicType2, _super);
-        function BasicType2(validator, message2) {
+        function BasicType2(validator, message) {
           var _this = _super.call(this) || this;
           _this.validator = validator;
-          _this.message = message2;
+          _this.message = message;
           return _this;
         }
         BasicType2.prototype.getChecker = function(suite, strict) {
@@ -6230,12364 +6278,6 @@ var require_build = __commonJS({
   }
 });
 
-// node_modules/hono/dist/compose.js
-var compose = (middleware, onError, onNotFound) => {
-  return (context, next2) => {
-    let index = -1;
-    return dispatch(0);
-    async function dispatch(i4) {
-      if (i4 <= index) throw new Error("next() called multiple times");
-      index = i4;
-      let res;
-      let isError = false;
-      let handler;
-      if (middleware[i4]) {
-        handler = middleware[i4][0][0];
-        context.req.routeIndex = i4;
-      } else handler = i4 === middleware.length && next2 || void 0;
-      if (handler) try {
-        res = await handler(context, () => dispatch(i4 + 1));
-      } catch (err2) {
-        if (err2 instanceof Error && onError) {
-          context.error = err2;
-          res = await onError(err2, context);
-          isError = true;
-        } else throw err2;
-      }
-      else if (context.finalized === false && onNotFound) res = await onNotFound(context);
-      if (res && (context.finalized === false || isError)) context.res = res;
-      return context;
-    }
-  };
-};
-
-// node_modules/hono/dist/utils/url.js
-var splitPath = (path) => {
-  const paths = path.split("/");
-  if (paths[0] === "") paths.shift();
-  return paths;
-};
-var splitRoutingPath = (routePath2) => {
-  const { groups, path } = extractGroupsFromPath(routePath2);
-  const paths = splitPath(path);
-  return replaceGroupMarks(paths, groups);
-};
-var extractGroupsFromPath = (path) => {
-  const groups = [];
-  path = path.replace(/\{[^}]+\}/g, (match3, index) => {
-    const mark = `@${index}`;
-    groups.push([mark, match3]);
-    return mark;
-  });
-  return {
-    groups,
-    path
-  };
-};
-var replaceGroupMarks = (paths, groups) => {
-  for (let i4 = groups.length - 1; i4 >= 0; i4--) {
-    const [mark] = groups[i4];
-    for (let j = paths.length - 1; j >= 0; j--) if (paths[j].includes(mark)) {
-      paths[j] = paths[j].replace(mark, groups[i4][1]);
-      break;
-    }
-  }
-  return paths;
-};
-var patternCache = {};
-var getPattern = (label, next2) => {
-  if (label === "*") return "*";
-  const match3 = label.match(/^\:([^\{\}]+)(?:\{(.+)\})?$/);
-  if (match3) {
-    const cacheKey = `${label}#${next2}`;
-    if (!patternCache[cacheKey]) {
-      if (match3[2]) patternCache[cacheKey] = next2 && next2[0] !== ":" && next2[0] !== "*" ? [
-        cacheKey,
-        match3[1],
-        new RegExp(`^(?:${match3[2]})(?=/${next2})`)
-      ] : [
-        label,
-        match3[1],
-        new RegExp(`^(?:${match3[2]})$`)
-      ];
-      else patternCache[cacheKey] = [
-        label,
-        match3[1],
-        true
-      ];
-    }
-    return patternCache[cacheKey];
-  }
-  return null;
-};
-var tryDecode = (str2, decoder) => {
-  try {
-    return decoder(str2);
-  } catch {
-    return str2.replace(/(?:%[0-9A-Fa-f]{2})+/g, (match3) => {
-      try {
-        return decoder(match3);
-      } catch {
-        return match3;
-      }
-    });
-  }
-};
-var decodeURIWithPreservedPercent = (value) => decodeURI(value.includes("%25") ? value.replace(/%25/g, "%2525") : value);
-var getPath = (request) => {
-  const url = request.url;
-  const start = url.charCodeAt(0) === 47 ? 0 : url.indexOf("/", url.indexOf(":") + 4);
-  let i4 = start;
-  for (; i4 < url.length; i4++) {
-    const charCode = url.charCodeAt(i4);
-    if (charCode === 37) {
-      const queryIndex = url.indexOf("?", i4);
-      const hashIndex = url.indexOf("#", i4);
-      const end = queryIndex === -1 ? hashIndex === -1 ? void 0 : hashIndex : hashIndex === -1 ? queryIndex : Math.min(queryIndex, hashIndex);
-      const path = url.slice(start, end);
-      const decoded = tryDecode(path, decodeURIWithPreservedPercent);
-      if (/%(?![0-9A-Fa-f]{2})/.test(path)) {
-        const rewritten = new URL("http://localhost");
-        rewritten.pathname = decoded.replace(/[\\\t\n\r]/g, encodeURIComponent);
-        if (tryDecode(rewritten.pathname, decodeURIWithPreservedPercent) !== decoded) return tryDecode(path.replace(/%(?![0-9A-Fa-f]{2})/g, "%25"), decodeURIWithPreservedPercent);
-      }
-      return decoded;
-    } else if (charCode === 63 || charCode === 35) break;
-  }
-  return url.slice(start, i4);
-};
-var getPathNoStrict = (request) => {
-  const result = getPath(request);
-  return result.length > 1 && result.at(-1) === "/" ? result.slice(0, -1) : result;
-};
-var mergePath = (base, sub, ...rest) => {
-  if (rest.length) sub = mergePath(sub, ...rest);
-  return `${base?.[0] === "/" ? "" : "/"}${base}${sub === "/" ? "" : `${base?.at(-1) === "/" ? "" : "/"}${sub?.[0] === "/" ? sub.slice(1) : sub}`}`;
-};
-var checkOptionalParameter = (path) => {
-  if (path.charCodeAt(path.length - 1) !== 63 || !path.includes(":")) return null;
-  const segments = path.split("/");
-  const results = [];
-  let basePath = "";
-  segments.forEach((segment) => {
-    if (segment !== "" && !/\:/.test(segment)) basePath += "/" + segment;
-    else if (/\:/.test(segment)) {
-      if (segment.charCodeAt(segment.length - 1) === 63) {
-        if (results.length === 0 && basePath === "") results.push("/");
-        else results.push(basePath);
-        const optionalSegment = segment.slice(0, -1);
-        basePath += "/" + optionalSegment;
-        results.push(basePath);
-      } else basePath += "/" + segment;
-    }
-  });
-  return results.filter((v, i4, a2) => a2.indexOf(v) === i4);
-};
-var tryDecodeURIComponent = (str2) => str2.indexOf("%") !== -1 ? tryDecode(str2, decodeURIComponent_) : str2;
-var _decodeURI = (value) => {
-  if (value.indexOf("+") !== -1) value = value.replace(/\+/g, " ");
-  return tryDecodeURIComponent(value);
-};
-var _getQueryParam = (url, key, multiple) => {
-  const hashIndex = url.indexOf("#", 8);
-  if (hashIndex !== -1) url = url.slice(0, hashIndex);
-  let encoded;
-  if (!multiple && key && !/[%+&=]/.test(key)) {
-    const queryIndex = url.indexOf("?", 8);
-    let keyIndex2 = queryIndex;
-    if (keyIndex2 === -1) return;
-    if (!url.startsWith(key, keyIndex2 + 1)) keyIndex2 = url.indexOf(`&${key}`, keyIndex2 + 1);
-    while (keyIndex2 !== -1) {
-      const trailingKeyCode = url.charCodeAt(keyIndex2 + key.length + 1);
-      if (trailingKeyCode === 61 || trailingKeyCode === 38 || isNaN(trailingKeyCode)) {
-        if (keyIndex2 > queryIndex && /(?:^|&)[^=&]*[%+]/.test(url.slice(queryIndex + 1, keyIndex2))) break;
-        if (trailingKeyCode === 61) {
-          const valueIndex = keyIndex2 + key.length + 2;
-          const endIndex = url.indexOf("&", valueIndex);
-          return _decodeURI(url.slice(valueIndex, endIndex === -1 ? void 0 : endIndex));
-        }
-        return "";
-      }
-      keyIndex2 = url.indexOf(`&${key}`, keyIndex2 + 1);
-    }
-    encoded = /[%+]/.test(url);
-    if (!encoded) return;
-  }
-  const results = /* @__PURE__ */ Object.create(null);
-  encoded ??= /[%+]/.test(url);
-  let keyIndex = url.indexOf("?", 8);
-  while (keyIndex !== -1) {
-    const nextKeyIndex = url.indexOf("&", keyIndex + 1);
-    let valueIndex = url.indexOf("=", keyIndex);
-    if (valueIndex > nextKeyIndex && nextKeyIndex !== -1) valueIndex = -1;
-    let name = url.slice(keyIndex + 1, valueIndex === -1 ? nextKeyIndex === -1 ? void 0 : nextKeyIndex : valueIndex);
-    if (encoded) name = _decodeURI(name);
-    keyIndex = nextKeyIndex;
-    if (name === "") continue;
-    let value;
-    if (valueIndex === -1) value = "";
-    else {
-      value = url.slice(valueIndex + 1, nextKeyIndex === -1 ? void 0 : nextKeyIndex);
-      if (encoded) value = _decodeURI(value);
-    }
-    if (multiple) {
-      if (!(results[name] && Array.isArray(results[name]))) results[name] = [];
-      results[name].push(value);
-    } else results[name] ??= value;
-  }
-  return key ? results[key] : results;
-};
-var getQueryParam = _getQueryParam;
-var getQueryParams = (url, key) => {
-  return _getQueryParam(url, key, true);
-};
-var decodeURIComponent_ = decodeURIComponent;
-
-// node_modules/hono/dist/http-exception.js
-var HTTPException = class extends Error {
-  res;
-  status;
-  /**
-  * Creates an instance of `HTTPException`.
-  * @param status - HTTP status code for the exception. Defaults to 500.
-  * @param options - Additional options for the exception.
-  */
-  constructor(status = 500, options) {
-    super(options?.message, { cause: options?.cause });
-    this.res = options?.res;
-    this.status = status;
-  }
-  /**
-  * Returns the response object associated with the exception.
-  * If a response object is not provided, a new response is created with the error message and status code.
-  * @returns The response object.
-  */
-  getResponse() {
-    if (this.res) return new Response(this.res.body, {
-      status: this.status,
-      headers: this.res.headers
-    });
-    return new Response(this.message, { status: this.status });
-  }
-};
-
-// node_modules/hono/dist/request/constants.js
-var GET_MATCH_RESULT = /* @__PURE__ */ Symbol();
-
-// node_modules/hono/dist/utils/buffer.js
-var bufferToFormData = (arrayBuffer, contentType) => {
-  return new Response(arrayBuffer, { headers: { "Content-Type": contentType.replace(/^[^;]+/, (mediaType) => mediaType.toLowerCase()) } }).formData();
-};
-
-// node_modules/hono/dist/utils/body.js
-var MAX_NESTED_OBJECTS = 1e4;
-var isRawRequest = (request) => "headers" in request;
-var parseBody = async (request, options = /* @__PURE__ */ Object.create(null)) => {
-  const { all = false, dot = false } = options;
-  const mediaType = (isRawRequest(request) ? request.headers : request.raw.headers).get("Content-Type")?.split(";")[0].trim().toLowerCase();
-  if (mediaType === "multipart/form-data" || mediaType === "application/x-www-form-urlencoded") return parseFormData(request, {
-    all,
-    dot
-  });
-  return {};
-};
-async function parseFormData(request, options) {
-  if (!isRawRequest(request) && request.bodyCache.formData) return convertFormDataToBodyData(await request.bodyCache.formData, options);
-  const headers = isRawRequest(request) ? request.headers : request.raw.headers;
-  const arrayBuffer = await request.arrayBuffer();
-  const formDataPromise = bufferToFormData(arrayBuffer, headers.get("Content-Type") || "");
-  if (!isRawRequest(request)) request.bodyCache.formData = formDataPromise;
-  const formData = await formDataPromise;
-  if (formData) return convertFormDataToBodyData(formData, options);
-  return {};
-}
-function convertFormDataToBodyData(formData, options) {
-  const form = /* @__PURE__ */ Object.create(null);
-  const nestingState = { count: 0 };
-  formData.forEach((value, key) => {
-    if (!(options.all || key.endsWith("[]"))) form[key] = value;
-    else handleParsingAllValues(form, key, value);
-  });
-  if (options.dot) Object.entries(form).forEach(([key, value]) => {
-    if (key.includes(".")) {
-      handleParsingNestedValues(form, key, value, nestingState);
-      delete form[key];
-    }
-  });
-  return form;
-}
-var handleParsingAllValues = (form, key, value) => {
-  if (form[key] !== void 0) {
-    if (Array.isArray(form[key])) form[key].push(value);
-    else form[key] = [form[key], value];
-  } else if (!key.endsWith("[]")) form[key] = value;
-  else form[key] = [value];
-};
-var handleParsingNestedValues = (form, key, value, state2) => {
-  if (/(?:^|\.)(?:__proto__|constructor\.prototype)\./.test(key)) return;
-  let nestedForm = form;
-  const keys2 = key.split(".", 34);
-  if (keys2.length > 33) throwNestingLimitExceeded();
-  keys2.forEach((key2, index) => {
-    if (index === keys2.length - 1) nestedForm[key2] = value;
-    else {
-      if (!nestedForm[key2] || typeof nestedForm[key2] !== "object" || Array.isArray(nestedForm[key2]) || nestedForm[key2] instanceof File) {
-        if (state2.count++ >= MAX_NESTED_OBJECTS) throwNestingLimitExceeded();
-        nestedForm[key2] = /* @__PURE__ */ Object.create(null);
-      }
-      nestedForm = nestedForm[key2];
-    }
-  });
-};
-var throwNestingLimitExceeded = () => {
-  throw new Error("Nesting limit exceeded");
-};
-
-// node_modules/hono/dist/request.js
-var HonoRequest = class {
-  /**
-  * `.raw` can get the raw Request object.
-  *
-  * @see {@link https://hono.dev/docs/api/request#raw}
-  *
-  * @example
-  * ```ts
-  * // For Cloudflare Workers
-  * app.post('/', async (c) => {
-  *   const metadata = c.req.raw.cf?.hostMetadata?
-  *   ...
-  * })
-  * ```
-  */
-  raw;
-  #validatedData;
-  #matchResult;
-  routeIndex = 0;
-  /**
-  * `.path` can get the pathname of the request.
-  *
-  * @see {@link https://hono.dev/docs/api/request#path}
-  *
-  * @example
-  * ```ts
-  * app.get('/about/me', (c) => {
-  *   const pathname = c.req.path // `/about/me`
-  * })
-  * ```
-  */
-  path;
-  bodyCache = {};
-  constructor(request, path = "/", matchResult = [[]]) {
-    this.raw = request;
-    this.path = path;
-    this.#matchResult = matchResult;
-  }
-  param(key) {
-    return key ? this.#getDecodedParam(key) : this.#getAllDecodedParams();
-  }
-  #getDecodedParam(key) {
-    const paramKey = this.#matchResult[0][this.routeIndex]?.[1][key];
-    const param = this.#getParamValue(paramKey);
-    return param && tryDecodeURIComponent(param);
-  }
-  #getAllDecodedParams() {
-    const decoded = {};
-    const keys2 = Object.keys(this.#matchResult[0][this.routeIndex]?.[1] ?? {});
-    for (const key of keys2) {
-      const value = this.#getParamValue(this.#matchResult[0][this.routeIndex][1][key]);
-      if (value !== void 0) decoded[key] = tryDecodeURIComponent(value);
-    }
-    return decoded;
-  }
-  #getParamValue(paramKey) {
-    return this.#matchResult[1] ? this.#matchResult[1][paramKey] : paramKey;
-  }
-  query(key) {
-    return getQueryParam(this.url, key);
-  }
-  queries(key) {
-    return getQueryParams(this.url, key);
-  }
-  header(name) {
-    if (name) return this.raw.headers.get(name) ?? void 0;
-    const headerData = /* @__PURE__ */ Object.create(null);
-    this.raw.headers.forEach((value, key) => {
-      headerData[key] = value;
-    });
-    return headerData;
-  }
-  async parseBody(options) {
-    return parseBody(this, options);
-  }
-  #cachedBody = (key) => {
-    const { bodyCache, raw: raw2 } = this;
-    const cachedBody = bodyCache[key];
-    if (cachedBody) return cachedBody;
-    for (const anyCachedKey in bodyCache) return bodyCache[anyCachedKey].then((body) => {
-      if (anyCachedKey === "json") body = JSON.stringify(body);
-      const contentType = anyCachedKey === "formData" ? void 0 : raw2.headers.get("content-type");
-      return new Response(body, { headers: contentType ? { "Content-Type": contentType } : void 0 })[key]();
-    });
-    return bodyCache[key] = raw2[key]();
-  };
-  /**
-  * `.json()` can parse Request body of type `application/json`
-  *
-  * @see {@link https://hono.dev/docs/api/request#json}
-  *
-  * @example
-  * ```ts
-  * app.post('/entry', async (c) => {
-  *   const body = await c.req.json()
-  * })
-  * ```
-  */
-  json() {
-    return this.#cachedBody("text").then((text) => JSON.parse(text));
-  }
-  /**
-  * `.text()` can parse Request body of type `text/plain`
-  *
-  * @see {@link https://hono.dev/docs/api/request#text}
-  *
-  * @example
-  * ```ts
-  * app.post('/entry', async (c) => {
-  *   const body = await c.req.text()
-  * })
-  * ```
-  */
-  text() {
-    return this.#cachedBody("text");
-  }
-  /**
-  * `.arrayBuffer()` parse Request body as an `ArrayBuffer`
-  *
-  * @see {@link https://hono.dev/docs/api/request#arraybuffer}
-  *
-  * @example
-  * ```ts
-  * app.post('/entry', async (c) => {
-  *   const body = await c.req.arrayBuffer()
-  * })
-  * ```
-  */
-  arrayBuffer() {
-    return this.#cachedBody("arrayBuffer");
-  }
-  /**
-  * `.bytes()` parses the request body as a `Uint8Array`.
-  *
-  * @see {@link https://hono.dev/docs/api/request#bytes}
-  *
-  * @example
-  * ```ts
-  * app.post('/entry', async (c) => {
-  *   const body = await c.req.bytes()
-  * })
-  * ```
-  */
-  bytes() {
-    return this.#cachedBody("arrayBuffer").then((buffer) => new Uint8Array(buffer));
-  }
-  /**
-  * Parses the request body as a `Blob`.
-  * @example
-  * ```ts
-  * app.post('/entry', async (c) => {
-  *   const body = await c.req.blob();
-  * });
-  * ```
-  * @see https://hono.dev/docs/api/request#blob
-  */
-  blob() {
-    return this.#cachedBody("blob");
-  }
-  /**
-  * Parses the request body as `FormData`.
-  * @example
-  * ```ts
-  * app.post('/entry', async (c) => {
-  *   const body = await c.req.formData();
-  * });
-  * ```
-  * @see https://hono.dev/docs/api/request#formdata
-  */
-  formData() {
-    return this.#cachedBody("formData");
-  }
-  /**
-  * Adds validated data to the request.
-  *
-  * @param target - The target of the validation.
-  * @param data - The validated data to add.
-  */
-  addValidatedData(target, data) {
-    (this.#validatedData ??= {})[target] = data;
-  }
-  valid(target) {
-    return this.#validatedData?.[target];
-  }
-  /**
-  * `.url` can get the request url strings.
-  *
-  * @see {@link https://hono.dev/docs/api/request#url}
-  *
-  * @example
-  * ```ts
-  * app.get('/about/me', (c) => {
-  *   const url = c.req.url // `http://localhost:8787/about/me`
-  *   ...
-  * })
-  * ```
-  */
-  get url() {
-    return this.raw.url;
-  }
-  /**
-  * `.method` can get the method name of the request.
-  *
-  * @see {@link https://hono.dev/docs/api/request#method}
-  *
-  * @example
-  * ```ts
-  * app.get('/about/me', (c) => {
-  *   const method = c.req.method // `GET`
-  * })
-  * ```
-  */
-  get method() {
-    return this.raw.method;
-  }
-  get [GET_MATCH_RESULT]() {
-    return this.#matchResult;
-  }
-  /**
-  * `.matchedRoutes` can return a matched route in the handler
-  *
-  * @deprecated
-  *
-  * Use matchedRoutes helper defined in "hono/route" instead.
-  *
-  * @see {@link https://hono.dev/docs/api/request#matchedroutes}
-  *
-  * @example
-  * ```ts
-  * app.use('*', async function logger(c, next) {
-  *   await next()
-  *   c.req.matchedRoutes.forEach(({ handler, method, path }, i) => {
-  *     const name = handler.name || (handler.length < 2 ? '[handler]' : '[middleware]')
-  *     console.log(
-  *       method,
-  *       ' ',
-  *       path,
-  *       ' '.repeat(Math.max(10 - path.length, 0)),
-  *       name,
-  *       i === c.req.routeIndex ? '<- respond from here' : ''
-  *     )
-  *   })
-  * })
-  * ```
-  */
-  get matchedRoutes() {
-    return this.#matchResult[0].map(([[, route]]) => route);
-  }
-  /**
-  * `.routePath` can retrieve the path registered within the handler
-  *
-  * @deprecated
-  *
-  * Use routePath helper defined in "hono/route" instead.
-  *
-  * @see {@link https://hono.dev/docs/api/request#routepath}
-  *
-  * @example
-  * ```ts
-  * app.get('/posts/:id', (c) => {
-  *   return c.json({ path: c.req.routePath })
-  * })
-  * ```
-  */
-  get routePath() {
-    return this.#matchResult[0].map(([[, route]]) => route)[this.routeIndex].path;
-  }
-};
-
-// node_modules/hono/dist/utils/html.js
-var HtmlEscapedCallbackPhase = {
-  Stringify: 1,
-  BeforeStream: 2,
-  Stream: 3
-};
-var raw = (value, callbacks) => {
-  const escapedString = new String(value);
-  escapedString.isEscaped = true;
-  escapedString.callbacks = callbacks;
-  return escapedString;
-};
-var resolveCallback = async (str2, phase, preserveCallbacks, context, buffer) => {
-  if (typeof str2 === "object" && !(str2 instanceof String)) {
-    if (!(str2 instanceof Promise)) str2 = str2.toString();
-    if (str2 instanceof Promise) str2 = await str2;
-  }
-  const callbacks = str2.callbacks;
-  if (!callbacks?.length) return Promise.resolve(str2);
-  if (buffer) buffer[0] += str2;
-  else buffer = [str2];
-  const resStr = Promise.all(callbacks.map((c2) => c2({
-    phase,
-    buffer,
-    context
-  }))).then((res) => Promise.all(res.filter(Boolean).map((str3) => resolveCallback(str3, phase, false, context, buffer))).then(() => buffer[0]));
-  if (preserveCallbacks) return raw(await resStr, callbacks);
-  else return resStr;
-};
-
-// node_modules/hono/dist/context.js
-var TEXT_PLAIN = "text/plain; charset=UTF-8";
-var setDefaultContentType = (contentType, headers) => {
-  return {
-    "Content-Type": contentType,
-    ...headers
-  };
-};
-var createResponseInstance = (body, init) => new Response(body, init);
-var Context = class {
-  #rawRequest;
-  #req;
-  /**
-  * `.env` can get bindings (environment variables, secrets, KV namespaces, D1 database, R2 bucket etc.) in Cloudflare Workers.
-  *
-  * @see {@link https://hono.dev/docs/api/context#env}
-  *
-  * @example
-  * ```ts
-  * // Environment object for Cloudflare Workers
-  * app.get('*', async c => {
-  *   const counter = c.env.COUNTER
-  * })
-  * ```
-  */
-  env = {};
-  #var;
-  finalized = false;
-  /**
-  * `.error` can get the error object from the middleware if the Handler throws an error.
-  *
-  * @see {@link https://hono.dev/docs/api/context#error}
-  *
-  * @example
-  * ```ts
-  * app.use('*', async (c, next) => {
-  *   await next()
-  *   if (c.error) {
-  *     // do something...
-  *   }
-  * })
-  * ```
-  */
-  error;
-  #status;
-  #executionCtx;
-  #res;
-  #layout;
-  #renderer;
-  #notFoundHandler;
-  #preparedHeaders;
-  #matchResult;
-  #path;
-  /**
-  * Creates an instance of the Context class.
-  *
-  * @param req - The Request object.
-  * @param options - Optional configuration options for the context.
-  */
-  constructor(req, options) {
-    this.#rawRequest = req;
-    if (options) {
-      this.#executionCtx = options.executionCtx;
-      this.env = options.env;
-      this.#notFoundHandler = options.notFoundHandler;
-      this.#path = options.path;
-      this.#matchResult = options.matchResult;
-    }
-  }
-  /**
-  * `.req` is the instance of {@link HonoRequest}.
-  */
-  get req() {
-    this.#req ??= new HonoRequest(this.#rawRequest, this.#path, this.#matchResult);
-    return this.#req;
-  }
-  /**
-  * @see {@link https://hono.dev/docs/api/context#event}
-  * The FetchEvent associated with the current request.
-  *
-  * @throws Will throw an error if the context does not have a FetchEvent.
-  */
-  get event() {
-    if (this.#executionCtx && "respondWith" in this.#executionCtx) return this.#executionCtx;
-    else throw Error("This context has no FetchEvent");
-  }
-  /**
-  * @see {@link https://hono.dev/docs/api/context#executionctx}
-  * The ExecutionContext associated with the current request.
-  *
-  * @throws Will throw an error if the context does not have an ExecutionContext.
-  */
-  get executionCtx() {
-    if (this.#executionCtx) return this.#executionCtx;
-    else throw Error("This context has no ExecutionContext");
-  }
-  /**
-  * @see {@link https://hono.dev/docs/api/context#res}
-  * The Response object for the current request.
-  */
-  get res() {
-    return this.#res ||= createResponseInstance(null, { headers: this.#preparedHeaders ??= new Headers() });
-  }
-  /**
-  * Sets the Response object for the current request.
-  *
-  * @param _res - The Response object to set.
-  */
-  set res(_res) {
-    if (this.#res && _res) {
-      _res = createResponseInstance(_res.body, _res);
-      for (const [k2, v] of this.#res.headers.entries()) {
-        if (k2 === "content-type") continue;
-        if (k2 === "set-cookie") {
-          const cookies = this.#res.headers.getSetCookie();
-          _res.headers.delete("set-cookie");
-          for (const cookie of cookies) _res.headers.append("set-cookie", cookie);
-        } else _res.headers.set(k2, v);
-      }
-    }
-    this.#res = _res;
-    this.finalized = true;
-  }
-  /**
-  * `.render()` can create a response within a layout.
-  *
-  * @see {@link https://hono.dev/docs/api/context#render-setrenderer}
-  *
-  * @example
-  * ```ts
-  * app.get('/', (c) => {
-  *   return c.render('Hello!')
-  * })
-  * ```
-  */
-  render = (...args) => {
-    this.#renderer ??= (content) => this.html(content);
-    return this.#renderer(...args);
-  };
-  /**
-  * Sets the layout for the response.
-  *
-  * @param layout - The layout to set.
-  * @returns The layout function.
-  */
-  setLayout = (layout) => this.#layout = layout;
-  /**
-  * Gets the current layout for the response.
-  *
-  * @returns The current layout function.
-  */
-  getLayout = () => this.#layout;
-  /**
-  * `.setRenderer()` can set the layout in the custom middleware.
-  *
-  * @see {@link https://hono.dev/docs/api/context#render-setrenderer}
-  *
-  * @example
-  * ```tsx
-  * app.use('*', async (c, next) => {
-  *   c.setRenderer((content) => {
-  *     return c.html(
-  *       <html>
-  *         <body>
-  *           <p>{content}</p>
-  *         </body>
-  *       </html>
-  *     )
-  *   })
-  *   await next()
-  * })
-  * ```
-  */
-  setRenderer = (renderer) => {
-    this.#renderer = renderer;
-  };
-  /**
-  * `.header()` can set headers.
-  *
-  * @see {@link https://hono.dev/docs/api/context#header}
-  *
-  * @example
-  * ```ts
-  * app.get('/welcome', (c) => {
-  *   // Set headers
-  *   c.header('X-Message', 'Hello!')
-  *   c.header('Content-Type', 'text/plain')
-  *
-  *   // Append multiple headers using the append option (e.g. Vary)
-  *   c.header('Vary', 'Accept-Encoding', { append: true })
-  *   c.header('Vary', 'User-Agent', { append: true })
-  *
-  *   return c.body('Thank you for coming')
-  * })
-  * ```
-  */
-  header = (name, value, options) => {
-    if (this.finalized && !this.#res.bodyUsed) this.#res = createResponseInstance(this.#res.body, this.#res);
-    const headers = this.#res ? this.#res.headers : this.#preparedHeaders ??= new Headers();
-    if (value === void 0) headers.delete(name);
-    else if (options?.append) headers.append(name, value);
-    else headers.set(name, value);
-  };
-  status = (status) => {
-    this.#status = status;
-  };
-  /**
-  * `.set()` can set the value specified by the key.
-  *
-  * @see {@link https://hono.dev/docs/api/context#set-get}
-  *
-  * @example
-  * ```ts
-  * app.use('*', async (c, next) => {
-  *   c.set('message', 'Hono is hot!!')
-  *   await next()
-  * })
-  * ```
-  */
-  set = (key, value) => {
-    this.#var ??= /* @__PURE__ */ new Map();
-    this.#var.set(key, value);
-  };
-  /**
-  * `.get()` can use the value specified by the key.
-  *
-  * @see {@link https://hono.dev/docs/api/context#set-get}
-  *
-  * @example
-  * ```ts
-  * app.get('/', (c) => {
-  *   const message = c.get('message')
-  *   return c.text(`The message is "${message}"`)
-  * })
-  * ```
-  */
-  get = (key) => {
-    return this.#var ? this.#var.get(key) : void 0;
-  };
-  /**
-  * `.var` can access the value of a variable.
-  *
-  * @see {@link https://hono.dev/docs/api/context#var}
-  *
-  * @example
-  * ```ts
-  * const result = c.var.client.oneMethod()
-  * ```
-  */
-  get var() {
-    if (!this.#var) return {};
-    return Object.fromEntries(this.#var);
-  }
-  #newResponse(data, arg, headers) {
-    let responseHeaders = this.#res ? new Headers(this.#res.headers) : this.#preparedHeaders;
-    if (typeof arg === "object" && arg.headers) {
-      responseHeaders ??= new Headers();
-      for (const [key, value] of new Headers(arg.headers)) if (key === "set-cookie") responseHeaders.append(key, value);
-      else responseHeaders.set(key, value);
-    }
-    if (headers) {
-      if (!responseHeaders) {
-        let count = 0;
-        for (const k2 in headers) if (++count > 1 || typeof headers[k2] !== "string") {
-          responseHeaders = new Headers();
-          break;
-        }
-      }
-      if (responseHeaders) for (const k2 in headers) {
-        const v = headers[k2];
-        if (typeof v === "string") responseHeaders.set(k2, v);
-        else {
-          responseHeaders.delete(k2);
-          for (const v2 of v) responseHeaders.append(k2, v2);
-        }
-      }
-    }
-    const status = typeof arg === "number" ? arg : arg?.status ?? this.#status;
-    return createResponseInstance(data, {
-      status,
-      headers: responseHeaders ?? headers
-    });
-  }
-  newResponse = (...args) => this.#newResponse(...args);
-  /**
-  * `.body()` can return the HTTP response.
-  * You can set headers with `.header()` and set HTTP status code with `.status`.
-  * This can also be set in `.text()`, `.json()` and so on.
-  *
-  * @see {@link https://hono.dev/docs/api/context#body}
-  *
-  * @example
-  * ```ts
-  * app.get('/welcome', (c) => {
-  *   // Set headers
-  *   c.header('X-Message', 'Hello!')
-  *   c.header('Content-Type', 'text/plain')
-  *   // Set HTTP status code
-  *   c.status(201)
-  *
-  *   // Return the response body
-  *   return c.body('Thank you for coming')
-  * })
-  * ```
-  */
-  body = (data, arg, headers) => this.#newResponse(data, arg, headers);
-  /**
-  * `.text()` can render text as `Content-Type:text/plain`.
-  *
-  * @see {@link https://hono.dev/docs/api/context#text}
-  *
-  * @example
-  * ```ts
-  * app.get('/say', (c) => {
-  *   return c.text('Hello!')
-  * })
-  * ```
-  */
-  text = (text, arg, headers) => {
-    return !this.#preparedHeaders && !this.#status && !arg && !headers && !this.finalized ? new Response(text) : this.#newResponse(text, arg, setDefaultContentType(TEXT_PLAIN, headers));
-  };
-  /**
-  * `.json()` can render JSON as `Content-Type:application/json`.
-  *
-  * @see {@link https://hono.dev/docs/api/context#json}
-  *
-  * @example
-  * ```ts
-  * app.get('/api', (c) => {
-  *   return c.json({ message: 'Hello!' })
-  * })
-  * ```
-  */
-  json = (object, arg, headers) => {
-    return this.#newResponse(JSON.stringify(object), arg, setDefaultContentType("application/json", headers));
-  };
-  html = (html, arg, headers) => {
-    const res = (html2) => this.#newResponse(html2, arg, setDefaultContentType("text/html; charset=UTF-8", headers));
-    return typeof html === "object" ? resolveCallback(html, HtmlEscapedCallbackPhase.Stringify, false, {}).then(res) : res(html);
-  };
-  /**
-  * `.redirect()` can Redirect, default status code is 302.
-  *
-  * @see {@link https://hono.dev/docs/api/context#redirect}
-  *
-  * @example
-  * ```ts
-  * app.get('/redirect', (c) => {
-  *   return c.redirect('/')
-  * })
-  * app.get('/redirect-permanently', (c) => {
-  *   return c.redirect('/', 301)
-  * })
-  * ```
-  */
-  redirect = (location2, status) => {
-    const locationString = String(location2);
-    this.header("Location", !/[^\x00-\xFF]/.test(locationString) ? locationString : encodeURI(locationString));
-    return this.newResponse(null, status ?? 302);
-  };
-  /**
-  * `.notFound()` can return the Not Found Response.
-  *
-  * @see {@link https://hono.dev/docs/api/context#notfound}
-  *
-  * @example
-  * ```ts
-  * app.get('/notfound', (c) => {
-  *   return c.notFound()
-  * })
-  * ```
-  */
-  notFound = () => {
-    this.#notFoundHandler ??= () => createResponseInstance();
-    return this.#notFoundHandler(this);
-  };
-};
-
-// node_modules/hono/dist/helper/route/index.js
-var matchedRoutes = (c2) => c2.req[GET_MATCH_RESULT][0].map(([[, route]]) => route);
-var routePath = (c2, index) => matchedRoutes(c2).at(index ?? c2.req.routeIndex)?.path ?? "";
-
-// node_modules/hono/dist/router.js
-var METHODS = [
-  "get",
-  "post",
-  "put",
-  "delete",
-  "options",
-  "patch",
-  "query"
-];
-var MESSAGE_MATCHER_IS_ALREADY_BUILT = "Can not add a route since the matcher is already built.";
-var UnsupportedPathError = class extends Error {
-};
-
-// node_modules/hono/dist/utils/constants.js
-var COMPOSED_HANDLER = "__COMPOSED_HANDLER";
-
-// node_modules/hono/dist/utils/mount.js
-var countTrailingSlashes = (path) => {
-  let index = path.length;
-  while (index > 0 && path.charCodeAt(index - 1) === 47) index--;
-  return path.length - index;
-};
-var getPathPrefixLength = (c2, pathPrefix, routePath2) => {
-  if (!/[:*]/.test(pathPrefix)) return pathPrefix.length;
-  const path = c2.req.path;
-  const matchResult = c2.req[GET_MATCH_RESULT];
-  const paramNames = /* @__PURE__ */ new Set();
-  let length = 0;
-  for (const part of splitRoutingPath(pathPrefix)) {
-    if (part[0] === ":" && part.endsWith("}?")) throw new Error(`mount(): Optional regular expression parameters are not supported in "${routePath2}".`);
-    const pattern = getPattern(part);
-    if (pattern && pattern !== "*") {
-      const name = pattern[1];
-      if (paramNames.has(name)) throw new Error(`mount(): Duplicate path parameter "${name}" in "${routePath2}".`);
-      paramNames.add(name);
-    }
-    if (pattern && pattern !== "*" && pattern[2] !== true) {
-      const value = matchResult.length === 2 ? matchResult[1][matchResult[0][c2.req.routeIndex][1][pattern[1]]] : matchResult[0][c2.req.routeIndex][1][pattern[1]];
-      length += value.length + 1;
-    } else if (pattern || part.endsWith("*")) {
-      const end = path.indexOf("/", length + 1);
-      length = end === -1 ? path.length : end;
-    } else length += part.length + 1;
-  }
-  return length;
-};
-var createMountedRequest = (c2, pathPrefix, routePath2) => {
-  if (/[^/]\*$/.test(routePath2)) throw new Error(`mount(): Wildcard must follow "/" in "${routePath2}".`);
-  const prefixLength = getPathPrefixLength(c2, pathPrefix, routePath2);
-  const path = c2.req.path.slice(prefixLength) || "/";
-  if (prefixLength > c2.req.path.length || path[0] !== "/" || /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(path)) throw new HTTPException(400, { message: "Invalid mounted path" });
-  const rawUrl = c2.req.raw.url;
-  if (/^[^/?#]*\/\/[^/?#\\]*[?#\\]/.test(rawUrl)) throw new HTTPException(400, { message: "Invalid mounted path" });
-  const rawPathEnd = rawUrl.search(/[?#]/);
-  const rawTrailingSlashes = countTrailingSlashes(rawPathEnd === -1 ? rawUrl : rawUrl.slice(0, rawPathEnd));
-  if (rawTrailingSlashes > 1 && countTrailingSlashes(c2.req.path) === rawTrailingSlashes - 1) throw new HTTPException(400, { message: "Invalid mounted path" });
-  const url = new URL(rawUrl);
-  url.pathname = path.replace(/[\\\t\n\r]/g, encodeURIComponent);
-  if (path.includes("%")) {
-    let decoded;
-    try {
-      decoded = decodeURI(path);
-    } catch {
-    }
-    if (decoded === void 0) {
-      if (tryDecode(url.pathname, (value) => decodeURI(value.replace(/%25/g, "%2525"))) !== path) throw new HTTPException(400, { message: "Invalid mounted path" });
-    }
-  }
-  return new Request(url, c2.req.raw);
-};
-
-// node_modules/hono/dist/hono-base.js
-var notFoundHandler = (c2) => {
-  return c2.text("404 Not Found", 404);
-};
-var errorHandler = (err2, c2) => {
-  if ("getResponse" in err2) {
-    const res = err2.getResponse();
-    return c2.newResponse(res.body, res);
-  }
-  console.error(err2);
-  return c2.text("Internal Server Error", 500);
-};
-var Hono = class Hono2 {
-  get;
-  post;
-  put;
-  delete;
-  options;
-  patch;
-  query;
-  all;
-  on;
-  use;
-  router;
-  getPath;
-  _basePath = "/";
-  #path = "/";
-  routes = [];
-  constructor(options = {}) {
-    [...METHODS, "all"].forEach((method) => {
-      this[method] = (args1, ...args) => {
-        const methodName = method.toUpperCase();
-        if (typeof args1 === "string") this.#path = args1;
-        else this.#addRoute(methodName, this.#path, args1);
-        args.forEach((handler) => {
-          this.#addRoute(methodName, this.#path, handler);
-        });
-        return this;
-      };
-    });
-    this.on = (method, path, ...handlers) => {
-      for (const p of [path].flat()) {
-        this.#path = p;
-        for (const m of [method].flat()) {
-          const methodName = m.toUpperCase();
-          for (const handler of handlers) this.#addRoute(methodName, this.#path, handler);
-        }
-      }
-      return this;
-    };
-    this.use = (arg1, ...handlers) => {
-      if (typeof arg1 === "string") this.#path = arg1;
-      else {
-        this.#path = "*";
-        handlers.unshift(arg1);
-      }
-      handlers.forEach((handler) => {
-        this.#addRoute("ALL", this.#path, handler);
-      });
-      return this;
-    };
-    const { strict, ...optionsWithoutStrict } = options;
-    Object.assign(this, optionsWithoutStrict);
-    this.getPath = strict ?? true ? options.getPath ?? getPath : getPathNoStrict;
-  }
-  #clone() {
-    const clone = new Hono2({
-      router: this.router,
-      getPath: this.getPath
-    });
-    clone.errorHandler = this.errorHandler;
-    clone.#notFoundHandler = this.#notFoundHandler;
-    clone.routes = this.routes;
-    return clone;
-  }
-  #notFoundHandler = notFoundHandler;
-  errorHandler = errorHandler;
-  /**
-  * `.route()` allows grouping other Hono instance in routes.
-  *
-  * @see {@link https://hono.dev/docs/api/routing#grouping}
-  *
-  * @param {string} path - base Path
-  * @param {Hono} app - other Hono instance
-  * @returns {Hono} routed Hono instance
-  *
-  * @example
-  * ```ts
-  * const app = new Hono()
-  * const app2 = new Hono()
-  *
-  * app2.get("/user", (c) => c.text("user"))
-  * app.route("/api", app2) // GET /api/user
-  * ```
-  */
-  route(path, app) {
-    const subApp = this.basePath(path);
-    app.routes.map((r3) => {
-      let handler;
-      if (app.errorHandler === errorHandler) handler = r3.handler;
-      else {
-        handler = async (c2, next2) => (await compose([], app.errorHandler)(c2, () => r3.handler(c2, next2))).res;
-        handler[COMPOSED_HANDLER] = r3.handler;
-      }
-      subApp.#addRoute(r3.method, r3.path, handler, r3.basePath);
-    });
-    return this;
-  }
-  /**
-  * `.basePath()` allows base paths to be specified.
-  *
-  * @see {@link https://hono.dev/docs/api/routing#base-path}
-  *
-  * @param {string} path - base Path
-  * @returns {Hono} changed Hono instance
-  *
-  * @example
-  * ```ts
-  * const api = new Hono().basePath('/api')
-  * ```
-  */
-  basePath(path) {
-    const subApp = this.#clone();
-    subApp._basePath = mergePath(this._basePath, path);
-    return subApp;
-  }
-  /**
-  * `.onError()` handles an error and returns a customized Response.
-  *
-  * @see {@link https://hono.dev/docs/api/hono#error-handling}
-  *
-  * @param {ErrorHandler} handler - request Handler for error
-  * @returns {Hono} changed Hono instance
-  *
-  * @example
-  * ```ts
-  * app.onError((err, c) => {
-  *   console.error(`${err}`)
-  *   return c.text('Custom Error Message', 500)
-  * })
-  * ```
-  */
-  onError = (handler) => {
-    this.errorHandler = handler;
-    return this;
-  };
-  /**
-  * `.notFound()` allows you to customize a Not Found Response.
-  *
-  * @see {@link https://hono.dev/docs/api/hono#not-found}
-  *
-  * @param {NotFoundHandler} handler - request handler for not-found
-  * @returns {Hono} changed Hono instance
-  *
-  * @example
-  * ```ts
-  * app.notFound((c) => {
-  *   return c.text('Custom 404 Message', 404)
-  * })
-  * ```
-  */
-  notFound = (handler) => {
-    this.#notFoundHandler = handler;
-    return this;
-  };
-  /**
-  * `.mount()` allows you to mount applications built with other frameworks into your Hono application.
-  *
-  * @deprecated Use `mount()` from `hono/mount` instead. `.mount()` will be removed in v5.
-  *
-  * @see {@link https://hono.dev/docs/api/hono#mount}
-  *
-  * @param {string} path - base Path
-  * @param {Function} applicationHandler - other Request Handler
-  * @param {MountOptions} [options] - options of `.mount()`
-  * @returns {Hono} mounted Hono instance
-  * @throws {Error} If automatic request rewriting encounters duplicate path parameter names or an optional regular expression parameter.
-  * @throws {HTTPException} With status 400 if automatic request rewriting cannot safely preserve the routed path.
-  *
-  * @example
-  * ```ts
-  * import { Router as IttyRouter } from 'itty-router'
-  * import { Hono } from 'hono'
-  * // Create itty-router application
-  * const ittyRouter = IttyRouter()
-  * // GET /itty-router/hello
-  * ittyRouter.get('/hello', () => new Response('Hello from itty-router'))
-  *
-  * const app = new Hono()
-  * app.mount('/itty-router', ittyRouter.handle)
-  * ```
-  *
-  * @example
-  * ```ts
-  * const app = new Hono()
-  * // Send the request to another application without modification.
-  * app.mount('/app', anotherApp, {
-  *   replaceRequest: (req) => req,
-  * })
-  * ```
-  */
-  mount(path, applicationHandler, options) {
-    let replaceRequest;
-    let optionHandler;
-    if (options) {
-      if (typeof options === "function") optionHandler = options;
-      else {
-        optionHandler = options.optionHandler;
-        if (options.replaceRequest === false) replaceRequest = (request) => request;
-        else replaceRequest = options.replaceRequest;
-      }
-    }
-    const getOptions = optionHandler ? (c2) => {
-      const options2 = optionHandler(c2);
-      return Array.isArray(options2) ? options2 : [options2];
-    } : (c2) => {
-      let executionContext = void 0;
-      try {
-        executionContext = c2.executionCtx;
-      } catch {
-      }
-      return [c2.env, executionContext];
-    };
-    const defaultReplaceRequest = (c2) => {
-      const mountedRoutePath = routePath(c2);
-      return createMountedRequest(c2, mountedRoutePath.replace(/\/?\*$/, ""), mountedRoutePath);
-    };
-    const handler = async (c2, next2) => {
-      const res = await applicationHandler(replaceRequest ? replaceRequest(c2.req.raw) : defaultReplaceRequest(c2), ...getOptions(c2));
-      if (res) return res;
-      await next2();
-    };
-    this.#addRoute("ALL", mergePath(path, "*"), handler);
-    return this;
-  }
-  #addRoute(method, path, handler, baseRoutePath) {
-    path = mergePath(this._basePath, path);
-    const r3 = {
-      basePath: baseRoutePath !== void 0 ? mergePath(this._basePath, baseRoutePath) : this._basePath,
-      path,
-      method,
-      handler
-    };
-    this.router.add(method, path, [handler, r3]);
-    this.routes.push(r3);
-  }
-  #handleError(err2, c2) {
-    if (err2 instanceof Error) return this.errorHandler(err2, c2);
-    throw err2;
-  }
-  #dispatch(request, executionCtx, env, method) {
-    if (method === "HEAD") return (async () => new Response(null, await this.#dispatch(request, executionCtx, env, "GET")))();
-    const path = this.getPath(request, { env });
-    const matchResult = this.router.match(method, path);
-    const c2 = new Context(request, {
-      path,
-      matchResult,
-      env,
-      executionCtx,
-      notFoundHandler: this.#notFoundHandler
-    });
-    if (matchResult[0].length === 1) {
-      let res;
-      try {
-        res = matchResult[0][0][0][0](c2, async () => {
-          c2.res = await this.#notFoundHandler(c2);
-        });
-      } catch (err2) {
-        return this.#handleError(err2, c2);
-      }
-      return res instanceof Promise ? res.then((resolved) => resolved || (c2.finalized ? c2.res : this.#notFoundHandler(c2))).catch((err2) => this.#handleError(err2, c2)) : res ?? this.#notFoundHandler(c2);
-    }
-    const composed = compose(matchResult[0], this.errorHandler, this.#notFoundHandler);
-    return (async () => {
-      try {
-        const context = await composed(c2);
-        if (!context.finalized) throw new Error("Context is not finalized. Did you forget to return a Response object or `await next()`?");
-        return context.res;
-      } catch (err2) {
-        return this.#handleError(err2, c2);
-      }
-    })();
-  }
-  /**
-  * `.fetch()` will be entry point of your app.
-  *
-  * @see {@link https://hono.dev/docs/api/hono#fetch}
-  *
-  * @param {Request} request - request Object of request
-  * @param {Env} env - env Object
-  * @param {ExecutionContext} executionCtx - context of execution
-  * @returns {Response | Promise<Response>} response of request
-  *
-  */
-  fetch = (request, ...rest) => {
-    return this.#dispatch(request, rest[1], rest[0], request.method);
-  };
-  /**
-  * `.request()` is a useful method for testing.
-  * You can pass a URL or pathname to send a GET request.
-  * app will return a Response object.
-  * ```ts
-  * test('GET /hello is ok', async () => {
-  *   const res = await app.request('/hello')
-  *   expect(res.status).toBe(200)
-  * })
-  * ```
-  * @see https://hono.dev/docs/api/hono#request
-  */
-  request = (input2, requestInit, Env, executionCtx) => {
-    if (input2 instanceof Request) return this.fetch(requestInit ? new Request(input2, requestInit) : input2, Env, executionCtx);
-    input2 = input2.toString();
-    return this.fetch(new Request(/^https?:\/\//.test(input2) ? input2 : `http://localhost${mergePath("/", input2)}`, requestInit), Env, executionCtx);
-  };
-  /**
-  * `.fire()` automatically adds a global fetch event listener.
-  * This can be useful for environments that adhere to the Service Worker API, such as non-ES module Cloudflare Workers.
-  * @deprecated
-  * Use `fire` from `hono/service-worker` instead.
-  * ```ts
-  * import { Hono } from 'hono'
-  * import { fire } from 'hono/service-worker'
-  *
-  * const app = new Hono()
-  * // ...
-  * fire(app)
-  * ```
-  * @see https://hono.dev/docs/api/hono#fire
-  * @see https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API
-  * @see https://developers.cloudflare.com/workers/reference/migrate-to-module-workers/
-  */
-  fire = () => {
-    addEventListener("fetch", (event) => {
-      event.respondWith(this.#dispatch(event.request, event, void 0, event.request.method));
-    });
-  };
-};
-
-// node_modules/hono/dist/router/utils.js
-var createNullObject = () => /* @__PURE__ */ Object.create(null);
-
-// node_modules/hono/dist/router/reg-exp-router/matcher.js
-var emptyParam = [];
-function match(method, path) {
-  const matchers = this.buildAllMatchers();
-  const match3 = ((method2, path2) => {
-    const matcher = matchers[method2] || matchers["ALL"];
-    const staticMatch = matcher[2][path2];
-    if (staticMatch) return staticMatch;
-    const match4 = path2.match(matcher[0]);
-    if (!match4) return [[], emptyParam];
-    const index = match4.indexOf("", 1);
-    return [matcher[1][index], match4];
-  });
-  this.match = match3;
-  return match3(method, path);
-}
-
-// node_modules/hono/dist/router/reg-exp-router/node.js
-var LABEL_REG_EXP_STR = "[^/]+";
-var ONLY_WILDCARD_REG_EXP_STR = "[^]*";
-var TAIL_WILDCARD_REG_EXP_STR = "(?:|/[^]*)";
-var PATH_ERROR = /* @__PURE__ */ Symbol();
-var regExpMetaChars = /* @__PURE__ */ new Set(".\\+*[^]$()");
-function compareKey(a2, b3) {
-  if (a2.length === 1) return b3.length === 1 ? a2 < b3 ? -1 : 1 : -1;
-  if (b3.length === 1) return 1;
-  if (a2 === "[^]*" || a2 === "(?:|/[^]*)") return b3 === "[^]*" ? -1 : 1;
-  else if (b3 === "[^]*" || b3 === "(?:|/[^]*)") return -1;
-  if (a2 === "[^/]+") return 1;
-  else if (b3 === "[^/]+") return -1;
-  return a2.length === b3.length ? a2 < b3 ? -1 : 1 : b3.length - a2.length;
-}
-var Node = class Node2 {
-  #index;
-  #varIndex;
-  #children = createNullObject();
-  insert(tokens, index, paramMap, context, keys2) {
-    let node = this;
-    for (let i4 = 0, len2 = tokens.length; i4 < len2; i4++) {
-      const token = tokens[i4];
-      const pattern = token.length === 1 ? token === "*" ? i4 === len2 - 1 ? [
-        "",
-        "",
-        ONLY_WILDCARD_REG_EXP_STR
-      ] : [
-        "",
-        "",
-        LABEL_REG_EXP_STR
-      ] : null : token === "/*" ? [
-        "",
-        "",
-        TAIL_WILDCARD_REG_EXP_STR
-      ] : token.match(/^\:([^\{\}]+)(?:\{(.+)\})?$/);
-      let nextNode;
-      if (pattern) {
-        const name = pattern[1];
-        let regexpStr = pattern[2] || "[^/]+";
-        if (name && pattern[2]) {
-          if (new RegExp(regexpStr).test("")) throw PATH_ERROR;
-          regexpStr = regexpStr.replace(/^\((?!\?:)(?=[^)]+\)$)/, "(?:");
-          if (/\((?!\?:)/.test(regexpStr)) throw PATH_ERROR;
-          if (regexpStr.length === 1 && regExpMetaChars.has(regexpStr)) throw PATH_ERROR;
-        }
-        keys2.push(regexpStr);
-        nextNode = node.#children[regexpStr];
-        if (!nextNode) {
-          if (regexpStr !== "[^]*" && regexpStr !== "(?:|/[^]*)") {
-            for (const k2 in node.#children) if ((regexpStr.length > 1 || k2.length > 1) && k2 !== "[^]*" && k2 !== "(?:|/[^]*)") throw PATH_ERROR;
-          }
-          nextNode = node.#children[regexpStr] = new Node2();
-        }
-        if (name !== "") {
-          nextNode.#varIndex ??= context.varIndex++;
-          paramMap.push([name, nextNode.#varIndex]);
-        }
-      } else {
-        keys2.push(token);
-        nextNode = node.#children[token];
-        if (!nextNode) {
-          for (const k2 in node.#children) if (k2.length > 1 && k2 !== "[^]*" && k2 !== "(?:|/[^]*)") throw PATH_ERROR;
-          nextNode = node.#children[token] = new Node2();
-        }
-      }
-      node = nextNode;
-    }
-    if (node.#index !== void 0) throw PATH_ERROR;
-    node.#index = index;
-  }
-  buildRegExpStr() {
-    const strList = Object.keys(this.#children).sort(compareKey).map((k2) => {
-      const c2 = this.#children[k2];
-      const childStr = c2.buildRegExpStr();
-      return childStr === "" ? "" : (typeof c2.#varIndex === "number" ? `(${k2})@${c2.#varIndex}` : regExpMetaChars.has(k2) ? `\\${k2}` : k2) + childStr;
-    }).filter(Boolean);
-    if (typeof this.#index === "number" && this.#index !== -1) strList.unshift(`#${this.#index}`);
-    if (strList.length === 0) return "";
-    if (strList.length === 1) return strList[0];
-    return "(?:" + strList.join("|") + ")";
-  }
-};
-
-// node_modules/hono/dist/router/reg-exp-router/trie.js
-var Trie = class {
-  #context = { varIndex: 0 };
-  #root = new Node();
-  #index = 0;
-  paths = createNullObject();
-  insert(path, isStatic) {
-    const keys2 = [];
-    if (isStatic) {
-      this.#root.insert(path.split(""), -1, [], this.#context, keys2);
-      this.paths[path] = [
-        -1,
-        [],
-        keys2
-      ];
-      return;
-    }
-    const paramAssoc = [];
-    const groups = [];
-    let markedPath = path;
-    for (let i4 = 0; ; ) {
-      let replaced = false;
-      markedPath = markedPath.replace(/\{(?:\{[\d,]+\}|[^}])+\}/g, (m) => {
-        const mark = `@\\${i4}`;
-        groups[i4] = [mark, m];
-        i4++;
-        replaced = true;
-        return mark;
-      });
-      if (!replaced) break;
-    }
-    const tokens = markedPath.match(/(?::[^\/]+)|(?:\/\*$)|./gs) || [];
-    for (let i4 = groups.length - 1; i4 >= 0; i4--) {
-      const [mark] = groups[i4];
-      for (let j = tokens.length - 1; j >= 0; j--) if (tokens[j].indexOf(mark) !== -1) {
-        tokens[j] = tokens[j].replace(mark, groups[i4][1]);
-        break;
-      }
-    }
-    this.#root.insert(tokens, this.#index, paramAssoc, this.#context, keys2);
-    this.paths[path] = [
-      this.#index++,
-      paramAssoc,
-      keys2
-    ];
-  }
-  buildRegExp() {
-    let regexp = this.#root.buildRegExpStr();
-    if (regexp === "") return [
-      /^$/,
-      [],
-      []
-    ];
-    let captureIndex = 0;
-    const indexReplacementMap = [];
-    const paramReplacementMap = [];
-    regexp = regexp.replace(/#(\d+)|@(\d+)|\.\*\$/g, (_, handlerIndex, paramIndex) => {
-      if (handlerIndex !== void 0) {
-        indexReplacementMap[++captureIndex] = Number(handlerIndex);
-        return "$()";
-      }
-      if (paramIndex !== void 0) {
-        paramReplacementMap[Number(paramIndex)] = ++captureIndex;
-        return "";
-      }
-      return "";
-    });
-    return [
-      new RegExp(`^${regexp}`),
-      indexReplacementMap,
-      paramReplacementMap
-    ];
-  }
-};
-
-// node_modules/hono/dist/router/reg-exp-router/router.js
-function endsWithWildcard(keys2) {
-  const tail = keys2[keys2.length - 1];
-  return tail === "[^]*" || tail === "(?:|/[^]*)";
-}
-function covers(wildcard, target) {
-  const last = wildcard.length - 1;
-  for (let i4 = 0; i4 < last; i4++) if (wildcard[i4] !== target[i4]) return false;
-  return wildcard[last] === "[^]*" || target.length === last || target[last] === "/";
-}
-var RegExpRouter = class {
-  name = "RegExpRouter";
-  #handlers;
-  #tries;
-  constructor() {
-    this.#handlers = { ["ALL"]: [] };
-    this.#tries = { ["ALL"]: new Trie() };
-  }
-  #insertPath(method, path) {
-    try {
-      this.#tries[method].insert(path, !/\*|\/:/.test(path));
-    } catch (e3) {
-      throw e3 === PATH_ERROR ? new UnsupportedPathError(path) : e3;
-    }
-  }
-  add(method, path, handler) {
-    const handlers = this.#handlers;
-    if (!handlers) throw new Error(MESSAGE_MATCHER_IS_ALREADY_BUILT);
-    const tries = this.#tries;
-    if (!handlers[method]) {
-      tries[method] = new Trie();
-      handlers[method] = [...handlers["ALL"]];
-      for (const p in tries["ALL"].paths) this.#insertPath(method, p);
-    }
-    if (path === "/*") path = "*";
-    const methods = method === "ALL" ? Object.keys(handlers) : [method];
-    const paths = checkOptionalParameter(path) || [path];
-    for (const path2 of paths) for (const m of methods) {
-      if (!tries[m].paths[path2]) this.#insertPath(m, path2);
-      handlers[m].push([handler, path2]);
-    }
-  }
-  match = match;
-  buildAllMatchers() {
-    const matchers = createNullObject();
-    for (const method of Object.keys(this.#handlers)) matchers[method] = this.#buildMatcher(method);
-    this.#handlers = this.#tries = void 0;
-    return matchers;
-  }
-  #buildMatcher(method) {
-    const handlers = this.#handlers[method];
-    const trie = this.#tries[method];
-    const staticMap = createNullObject();
-    const handlerData = [];
-    const [regexp, indexReplacementMap, paramReplacementMap] = trie.buildRegExp();
-    const own = createNullObject();
-    const entries = handlers.map(([h, p], i4) => {
-      (own[p] ??= []).push(i4);
-      return [h, trie.paths[p][1].reduceRight((map, [key, varIndex]) => {
-        map[key] = paramReplacementMap[varIndex];
-        return map;
-      }, createNullObject())];
-    });
-    const wildcards = Object.keys(own).filter((p) => endsWithWildcard(trie.paths[p][2]));
-    for (const path in trie.paths) {
-      const [index, , keys2] = trie.paths[path];
-      const indexes = [...own[path]];
-      for (const p of wildcards) if (p !== path && covers(trie.paths[p][2], keys2)) indexes.push(...own[p]);
-      const data = indexes.sort((a2, b3) => a2 - b3).map((i4) => entries[i4]);
-      if (index === -1) {
-        const last = Math.max(-1, ...data.flatMap(([, map]) => Object.values(map)));
-        staticMap[path] = [data, last === -1 ? emptyParam : path.match(regexp).slice(0, last + 1)];
-      } else handlerData[index] = data;
-    }
-    return [
-      regexp,
-      indexReplacementMap.map((i4) => handlerData[i4]),
-      staticMap
-    ];
-  }
-};
-
-// node_modules/hono/dist/router/smart-router/router.js
-var SmartRouter = class {
-  name = "SmartRouter";
-  #routers = [];
-  #routes = [];
-  constructor(init) {
-    this.#routers = init.routers;
-  }
-  add(method, path, handler) {
-    if (!this.#routes) throw new Error(MESSAGE_MATCHER_IS_ALREADY_BUILT);
-    this.#routes.push([
-      method,
-      path,
-      handler
-    ]);
-  }
-  match(method, path) {
-    if (!this.#routes) throw new Error("Fatal error");
-    const routers = this.#routers;
-    const routes = this.#routes;
-    const len2 = routers.length;
-    let i4 = 0;
-    let res;
-    for (; i4 < len2; i4++) {
-      const router = routers[i4];
-      try {
-        for (let i5 = 0, len3 = routes.length; i5 < len3; i5++) router.add(...routes[i5]);
-        res = router.match(method, path);
-      } catch (e3) {
-        if (e3 instanceof UnsupportedPathError) continue;
-        throw e3;
-      }
-      this.match = router.match.bind(router);
-      this.#routers = [router];
-      this.#routes = void 0;
-      break;
-    }
-    if (i4 === len2) throw new Error("Fatal error");
-    this.name = `SmartRouter + ${this.activeRouter.name}`;
-    return res;
-  }
-  get activeRouter() {
-    if (this.#routes || this.#routers.length !== 1) throw new Error("No active router has been determined yet.");
-    return this.#routers[0];
-  }
-};
-
-// node_modules/hono/dist/router/trie-router/node.js
-var emptyParams = createNullObject();
-var order = 0;
-var Node3 = class Node4 {
-  #methods = [];
-  #children = createNullObject();
-  #patterns = [];
-  #pattern;
-  #params = emptyParams;
-  insert(method, path, handler) {
-    let curNode = this;
-    const parts = splitRoutingPath(path);
-    const possibleKeys = /* @__PURE__ */ new Set();
-    let i4 = 0;
-    for (const p of parts) {
-      const nextP = parts[++i4];
-      const pattern = getPattern(p, nextP) || (nextP === void 0 && p && p.indexOf("*") === p.length - 1 ? p : null);
-      const isParam = Array.isArray(pattern);
-      const key = isParam ? pattern[0] : pattern || p;
-      const child = curNode.#children[key] ||= new Node4();
-      if (pattern && !child.#pattern) {
-        child.#pattern = pattern;
-        curNode.#patterns.push(child);
-      }
-      curNode = child;
-      if (isParam) possibleKeys.add(pattern[1]);
-    }
-    const methodMap = createNullObject();
-    methodMap[method] = {
-      handler,
-      possibleKeys: [...possibleKeys],
-      score: ++order
-    };
-    curNode.#methods.push(methodMap);
-  }
-  #pushHandlerSets(handlerSets, node, method, nodeParams, params) {
-    for (let i4 = 0, len2 = node.#methods.length; i4 < len2; i4++) {
-      const m = node.#methods[i4];
-      const handlerSet = m[method] || m["ALL"];
-      if (handlerSet) {
-        handlerSet.params = createNullObject();
-        handlerSets.push(handlerSet);
-        for (let i5 = 0, len3 = handlerSet.possibleKeys.length; i5 < len3; i5++) {
-          const key = handlerSet.possibleKeys[i5];
-          handlerSet.params[key] = params?.[key] && !i5 ? params[key] : nodeParams[key] ?? params?.[key];
-        }
-      }
-    }
-  }
-  search(method, path) {
-    const handlerSets = [];
-    this.#params = emptyParams;
-    let curNodes = [this];
-    const parts = splitPath(path);
-    const curNodesQueue = [];
-    const len2 = parts.length;
-    let partOffsets = null;
-    for (let i4 = 0; i4 < len2; i4++) {
-      const part = parts[i4];
-      const isLast = i4 === len2 - 1;
-      const tempNodes = [];
-      for (let j = 0, len22 = curNodes.length; j < len22; j++) {
-        const node = curNodes[j];
-        const nextNode = node.#children[part];
-        if (nextNode) {
-          nextNode.#params = node.#params;
-          if (isLast) {
-            if (nextNode.#children["*"]) this.#pushHandlerSets(handlerSets, nextNode.#children["*"], method, node.#params);
-            this.#pushHandlerSets(handlerSets, nextNode, method, node.#params);
-          } else tempNodes.push(nextNode);
-        }
-        for (const child of node.#patterns) {
-          const pattern = child.#pattern;
-          const params = node.#params === emptyParams ? {} : { ...node.#params };
-          if (typeof pattern === "string") {
-            if (pattern === "*" || part.startsWith(pattern.slice(0, -1))) {
-              this.#pushHandlerSets(handlerSets, child, method, node.#params);
-              if (pattern === "*") {
-                child.#params = params;
-                tempNodes.push(child);
-              }
-            }
-            continue;
-          }
-          const [, name, matcher] = pattern;
-          if (!part && matcher === true) continue;
-          if (matcher !== true) {
-            if (!partOffsets) {
-              partOffsets = [];
-              let offset = path[0] === "/" ? 1 : 0;
-              for (let p = 0; p < len2; p++) {
-                partOffsets[p] = offset;
-                offset += parts[p].length + 1;
-              }
-            }
-            const restPathString = path.slice(partOffsets[i4]);
-            const m = matcher.exec(restPathString);
-            if (m) {
-              if (!Object.hasOwn(params, name)) params[name] = m[0];
-              this.#pushHandlerSets(handlerSets, child, method, node.#params, params);
-              if (m[0].length === restPathString.length && child.#children["*"]) this.#pushHandlerSets(handlerSets, child.#children["*"], method, node.#params, params);
-              for (const _ in child.#children) {
-                child.#params = params;
-                const componentCount = m[0].match(/\//g)?.length ?? 0;
-                (curNodesQueue[componentCount] ||= []).push(child);
-                break;
-              }
-              continue;
-            }
-          }
-          if (matcher === true || matcher.test(part)) {
-            if (!Object.hasOwn(params, name)) params[name] = part;
-            if (isLast) {
-              this.#pushHandlerSets(handlerSets, child, method, params, node.#params);
-              if (child.#children["*"]) this.#pushHandlerSets(handlerSets, child.#children["*"], method, params, node.#params);
-            } else {
-              child.#params = params;
-              tempNodes.push(child);
-            }
-          }
-        }
-      }
-      const shifted = curNodesQueue.shift();
-      curNodes = shifted ? tempNodes.concat(shifted) : tempNodes;
-    }
-    if (handlerSets[1]) handlerSets.sort((a2, b3) => {
-      return a2.score - b3.score;
-    });
-    return [handlerSets.map(({ handler, params }) => [handler, params])];
-  }
-};
-
-// node_modules/hono/dist/router/trie-router/router.js
-var TrieRouter = class {
-  name = "TrieRouter";
-  #node = new Node3();
-  add(method, path, handler) {
-    for (const result of checkOptionalParameter(path) || [path]) this.#node.insert(method, result, handler);
-  }
-  match(method, path) {
-    return this.#node.search(method, path);
-  }
-};
-
-// node_modules/hono/dist/hono.js
-var Hono3 = class extends Hono {
-  /**
-  * Creates an instance of the Hono class.
-  *
-  * @param options - Optional configuration options for the Hono instance.
-  */
-  constructor(options = {}) {
-    super(options);
-    this.router = options.router ?? new SmartRouter({ routers: [new RegExpRouter(), new TrieRouter()] });
-  }
-};
-
-// worker/kernel/env.ts
-var testMode = (env) => env.SPIKE_ROUTES === "1";
-var EMBED_PREFIX = "OS_";
-var KERNEL_ENV_NAMES = [
-  "LOADER",
-  "PLUGINS",
-  "APPROVAL_QUEUE",
-  "TICKETS",
-  "PLUGIN_WORKFLOWS",
-  "EVENT_DELIVERY",
-  "DB",
-  "VAULT_KEY",
-  "SETUP_TOKEN",
-  "PUBLIC_ORIGIN",
-  "FORM_CLIENT_GATE",
-  "FORM_GATE",
-  "EMAIL"
-];
-var mappedEnvs = /* @__PURE__ */ new WeakMap();
-function embeddedKernelEnv(env) {
-  const known = mappedEnvs.get(env);
-  if (known) return known;
-  const from = env;
-  const out = {};
-  for (const name of KERNEL_ENV_NAMES) {
-    const value = from[EMBED_PREFIX + name];
-    if (value !== void 0) out[name] = value;
-  }
-  const mapped = Object.freeze(out);
-  mappedEnvs.set(env, mapped);
-  return mapped;
-}
-var plugins = (env, name) => env.PLUGINS.getByName(name);
-async function sha2562(text) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b3) => b3.toString(16).padStart(2, "0")).join("");
-}
-var errorMessage = (err2) => err2 instanceof Error ? err2.message : String(err2);
-
-// contract/v0/manifest.schema.json
-var manifest_schema_default = {
-  $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: "https://github.com/morshedgit/opensignoff/contract/v0/manifest.schema.json",
-  title: "opensignoff plugin manifest, contract v0",
-  $comment: "Only the keywords listed in contract/v0/jsonschema.ts are allowed in this file; a test fails on any other keyword. Rules that span fields (for example http.read needs allowedHosts) live in contract/v0/validate.ts.",
-  type: "object",
-  required: ["contractVersion", "name", "displayName", "version", "description", "author", "scopes", "actions"],
-  additionalProperties: false,
-  properties: {
-    $schema: { type: "string" },
-    contractVersion: {
-      description: 'Contract version this plugin was written against, "<major>.<minor>". A kernel that implements 0.N accepts any 0.M with M <= N.',
-      type: "string",
-      pattern: "^0\\.(0|[1-9][0-9]*)$"
-    },
-    name: {
-      description: "Plugin id. Lowercase, digits and hyphens. Also the prefix of every event the plugin emits.",
-      type: "string",
-      pattern: "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
-    },
-    displayName: { type: "string", minLength: 1, maxLength: 60 },
-    version: {
-      description: "Plugin version, semver 2.0 without build metadata.",
-      type: "string",
-      pattern: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
-    },
-    description: { type: "string", minLength: 1, maxLength: 280 },
-    author: {
-      type: "object",
-      required: ["name"],
-      additionalProperties: false,
-      properties: {
-        name: { type: "string", minLength: 1, maxLength: 64 },
-        url: { type: "string", pattern: "^https://[^\\s]+$", maxLength: 200 }
-      }
-    },
-    scopes: {
-      description: "Scope names from contract/v0/scopes.json. Plain strings only: approval behavior is fixed by the scope, not set here.",
-      type: "array",
-      uniqueItems: true,
-      maxItems: 32,
-      items: {
-        type: "string",
-        enum: [
-          "crm.contacts.read",
-          "crm.contacts.write",
-          "crm.timeline.read",
-          "crm.timeline.write",
-          "crm.consent.write",
-          "crm.fields.write",
-          "crm.segments.read",
-          "crm.segments.write",
-          "crm.deals.read",
-          "crm.deals.write",
-          "events.emit",
-          "events.subscribe",
-          "workflows.run",
-          "approvals.request",
-          "notify.team",
-          "notify.contact",
-          "http.read",
-          "http.write",
-          "pages.manage",
-          "pages.publish",
-          "forms.collect"
-        ]
-      }
-    },
-    http: {
-      description: "Required when the plugin holds http.read or http.write. Calls go through the kernel gateway, which checks the host and injects credentials.",
-      type: "object",
-      required: ["allowedHosts"],
-      additionalProperties: false,
-      properties: {
-        allowedHosts: {
-          type: "array",
-          minItems: 1,
-          maxItems: 16,
-          uniqueItems: true,
-          items: { $ref: "#/$defs/host" }
-        },
-        credentials: {
-          description: "Keys the owner connects at install. The plugin names a credential on a call; it never sees the secret.",
-          type: "array",
-          maxItems: 8,
-          items: {
-            type: "object",
-            required: ["name", "description", "hosts"],
-            additionalProperties: false,
-            properties: {
-              name: { type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$" },
-              description: { type: "string", minLength: 1, maxLength: 200 },
-              hosts: { type: "array", minItems: 1, uniqueItems: true, items: { $ref: "#/$defs/host" } },
-              header: {
-                description: "Contract 0.3: the request header the gateway puts the secret in. Omitted: Authorization. Headers that frame, route or log the request (Host, Cookie, Content-Length and the like) are refused.",
-                type: "string",
-                pattern: "^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$"
-              },
-              scheme: {
-                description: 'Contract 0.3: the word sent before the secret, such as Bearer, Basic or Token, or "" for the secret alone. Omitted: Bearer in the Authorization header, nothing in any other header. The secret is sent as connected (for Basic, connect the base64 of user:password).',
-                type: "string",
-                pattern: "^([!#$%&'*+.^_`|~0-9A-Za-z-]{1,32})?$"
-              }
-            }
-          }
-        }
-      }
-    },
-    events: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        emits: {
-          description: 'Events this plugin announces. Each type starts with "<name>.".',
-          type: "array",
-          maxItems: 32,
-          items: {
-            type: "object",
-            required: ["type", "description"],
-            additionalProperties: false,
-            properties: {
-              type: { $ref: "#/$defs/eventType" },
-              description: { type: "string", minLength: 1, maxLength: 200 },
-              payloadSchema: { type: "object" },
-              readScopes: {
-                description: "Contract 0.3: the read scopes a subscriber must hold to receive this event, because its payload carries that data. The kernel refuses to install a subscriber without them and never delivers the event to one.",
-                type: "array",
-                minItems: 1,
-                maxItems: 3,
-                uniqueItems: true,
-                items: { enum: ["crm.contacts.read", "crm.timeline.read", "crm.deals.read"] }
-              }
-            }
-          }
-        },
-        subscribes: {
-          description: "Event types this plugin wants delivered to its events handler.",
-          type: "array",
-          maxItems: 32,
-          uniqueItems: true,
-          items: { $ref: "#/$defs/eventType" }
-        }
-      }
-    },
-    crons: {
-      type: "array",
-      maxItems: 8,
-      items: {
-        type: "object",
-        required: ["name", "schedule", "description"],
-        additionalProperties: false,
-        properties: {
-          name: { $ref: "#/$defs/identifier" },
-          schedule: { description: "Five-field cron expression, UTC, numbers only.", type: "string", minLength: 9, maxLength: 100 },
-          description: { type: "string", minLength: 1, maxLength: 200 }
-        }
-      }
-    },
-    actions: {
-      description: "Every action the plugin offers. The MCP server lists these as tools; ui.json points at them.",
-      type: "array",
-      maxItems: 64,
-      items: {
-        type: "object",
-        required: ["name", "kind", "description", "inputSchema"],
-        additionalProperties: false,
-        properties: {
-          name: { $ref: "#/$defs/identifier" },
-          kind: {
-            description: "query: reads only, safe to call any time. command: changes data or asks for something to happen.",
-            enum: ["query", "command"]
-          },
-          title: { type: "string", minLength: 1, maxLength: 60 },
-          description: { type: "string", minLength: 1, maxLength: 500 },
-          destructive: { description: "Hint for MCP clients that the action removes or overwrites data.", type: "boolean" },
-          roles: {
-            description: "Contract 0.3: the workspace roles whose people may run this action, from the shell or an AI client. Must include owner. Omitted: every role.",
-            type: "array",
-            minItems: 1,
-            maxItems: 3,
-            uniqueItems: true,
-            items: { enum: ["owner", "marketer", "staff"] }
-          },
-          inputSchema: { description: "JSON Schema for the input, root type object, same keyword subset as this file.", type: "object" }
-        }
-      }
-    },
-    workflows: {
-      description: "Declared follow-up sequences the kernel runs durably. Started with WORKFLOWS.start.",
-      type: "array",
-      maxItems: 16,
-      items: {
-        type: "object",
-        required: ["name", "description", "steps"],
-        additionalProperties: false,
-        properties: {
-          name: { $ref: "#/$defs/identifier" },
-          description: { type: "string", minLength: 1, maxLength: 200 },
-          steps: {
-            type: "array",
-            minItems: 1,
-            maxItems: 32,
-            items: {
-              oneOf: [
-                {
-                  type: "object",
-                  required: ["sleep"],
-                  additionalProperties: false,
-                  properties: {
-                    sleep: {
-                      description: 'How long to wait, for example "24 hours" or "18 days".',
-                      type: "string",
-                      pattern: "^[1-9][0-9]{0,3} (second|minute|hour|day|week)s?$"
-                    }
-                  }
-                },
-                {
-                  type: "object",
-                  required: ["call"],
-                  additionalProperties: false,
-                  properties: {
-                    call: { description: "Name of one of this plugin's command actions. It receives the workflow input.", $ref: "#/$defs/identifier" }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    transactionalMessages: {
-      description: "Contract 0.3. Message classes this plugin may send to a contact without marketing consent, such as an appointment reminder or a receipt. The Owner approves each one at install (shown on the consent screen); a new or changed class needs consent again. A NOTIFY.contact message names one with messageClass; a message without one is marketing and needs the contact's consent for its channel. Needs the scope notify.contact.",
-      type: "array",
-      minItems: 1,
-      maxItems: 16,
-      items: {
-        type: "object",
-        required: ["name", "title", "description"],
-        additionalProperties: false,
-        properties: {
-          name: { $ref: "#/$defs/identifier" },
-          title: { description: `Shown to the Owner at install and on every message's sign-off card, for example "Appointment reminder".`, type: "string", minLength: 1, maxLength: 80 },
-          description: { description: "What these messages say and why the contact expects them, without marketing.", type: "string", minLength: 1, maxLength: 300 }
-        }
-      }
-    },
-    automations: {
-      description: "Contract 0.4. Automated follow-ups an Owner or a Marketer approves as a whole: one of this plugin's workflows, what starts it, and the exact text of every message its steps send. Declaring one turns nothing on: a person asks for it to be turned on with a daily cap and an end date, and once that is approved, a message a step sends that names the automation and matches one of its texts exactly is sent without a ticket of its own (still checked for consent, suppression and the daily sending limit). Any other message gets its own ticket. Needs the scopes notify.contact and workflows.run.",
-      type: "array",
-      minItems: 1,
-      maxItems: 16,
-      items: {
-        type: "object",
-        required: ["name", "title", "description", "workflow", "trigger", "messages"],
-        additionalProperties: false,
-        properties: {
-          name: { $ref: "#/$defs/identifier" },
-          title: { description: 'Shown on the sign-off card, for example "Aftercare and refill follow-up".', type: "string", minLength: 1, maxLength: 80 },
-          description: { description: "What the automation does and for whom, in plain words.", type: "string", minLength: 1, maxLength: 300 },
-          workflow: { description: "The name of one of this plugin's workflows. Its steps and their timing are part of what is approved.", $ref: "#/$defs/identifier" },
-          trigger: {
-            description: "What starts the workflow: a run started from this command action, from a handler of this subscribed event, or from this cron. A run started any other way sends no message under the automation.",
-            oneOf: [
-              { type: "object", required: ["action"], additionalProperties: false, properties: { action: { $ref: "#/$defs/identifier" } } },
-              { type: "object", required: ["event"], additionalProperties: false, properties: { event: { $ref: "#/$defs/eventType" } } },
-              { type: "object", required: ["cron"], additionalProperties: false, properties: { cron: { $ref: "#/$defs/identifier" } } }
-            ]
-          },
-          messages: {
-            description: "Every message the automation sends, exactly as sent: the call step that sends it, the channel, either the subject (email only) and the body or a template, and the transactional class if it has one. A text or template that differs in any character is not covered. A template may use only the blanks the kernel fills (contact.name, contact.firstName, business.name, business.address), never values.",
-            type: "array",
-            minItems: 1,
-            maxItems: 16,
-            items: {
-              type: "object",
-              required: ["action", "channel"],
-              oneOf: [{ required: ["body"] }, { required: ["template"] }],
-              additionalProperties: false,
-              properties: {
-                action: { description: "The command action, a call step of the workflow, whose call sends this message.", $ref: "#/$defs/identifier" },
-                channel: { enum: ["email", "sms"] },
-                subject: { type: "string", minLength: 1, maxLength: 200 },
-                body: { type: "string", minLength: 1, maxLength: 1e4 },
-                template: {
-                  description: "The template the step sends with NOTIFY.contact (contract 0.4, issue #159), byte for byte.",
-                  type: "object",
-                  required: ["body"],
-                  additionalProperties: false,
-                  properties: { subject: { type: "string", minLength: 1, maxLength: 200 }, body: { type: "string", minLength: 1, maxLength: 1e4 } }
-                },
-                messageClass: { description: "One of transactionalMessages. Omitted: a marketing message, which needs the contact's consent.", $ref: "#/$defs/identifier" }
-              }
-            }
-          }
-        }
-      }
-    },
-    contactFields: {
-      description: `Contract 0.4. Details this plugin keeps on contacts, such as a favourite nail shade or a membership level. The kernel stores the values with the contact under "<name>.<field>", shows them on the contact under this plugin's name, and lets segments and templates use them. The plugin reads and writes only its own fields (CRM.getContactFields, CRM.setContactFields). The Owner sees each field at install; a new or changed field needs consent again. Needs the scope crm.fields.write.`,
-      type: "array",
-      minItems: 1,
-      maxItems: 20,
-      items: {
-        type: "object",
-        required: ["name", "title", "type"],
-        additionalProperties: false,
-        properties: {
-          name: { $ref: "#/$defs/identifier" },
-          title: { description: 'The label on the contact and the consent screen, for example "Nail shade".', type: "string", minLength: 1, maxLength: 80 },
-          description: { description: "What the value means and where it comes from.", type: "string", minLength: 1, maxLength: 300 },
-          type: {
-            description: "text: 1 to 500 characters. number: a finite number. boolean: true or false. date: a calendar day, YYYY-MM-DD. choice: one of options.",
-            enum: ["text", "number", "boolean", "date", "choice"]
-          },
-          options: {
-            description: "The values of a choice field, and only of one.",
-            type: "array",
-            minItems: 1,
-            maxItems: 50,
-            uniqueItems: true,
-            items: { type: "string", minLength: 1, maxLength: 80 }
-          }
-        }
-      }
-    },
-    provider: {
-      description: "Contract 0.4. Makes this plugin a message provider for one channel: a description the kernel carries out, never plugin code. When an Owner picks it for the channel in Settings, the kernel sends every approved message on that channel with one HTTPS request built from this description, through the gateway, after its own checks (consent, suppression, do-not-contact, footer, daily limits). Needs http with the endpoint's host and, when a key is sent, the credential.",
-      type: "object",
-      required: ["channel", "request", "response"],
-      additionalProperties: false,
-      properties: {
-        channel: { description: "The channel this provider carries.", enum: ["email", "sms"] },
-        request: {
-          type: "object",
-          required: ["url", "method", "format", "fields"],
-          additionalProperties: false,
-          properties: {
-            url: { description: "The endpoint: an https URL on a host in http.allowedHosts, default port, no user info.", type: "string", pattern: "^https://[^\\s]+$", maxLength: 500 },
-            method: { enum: ["POST", "PUT"] },
-            credential: { description: "The http.credentials entry sent with each request, in its declared header.", type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$" },
-            format: { description: "json: a JSON object (a dotted name nests). form: application/x-www-form-urlencoded.", enum: ["json", "form"] },
-            fields: {
-              description: "The request body, field by field. Each field is either one of the kernel's message fields (from) or a fixed text (value). Nothing else reaches the provider.",
-              type: "array",
-              minItems: 1,
-              maxItems: 24,
-              items: {
-                type: "object",
-                required: ["name"],
-                additionalProperties: false,
-                properties: {
-                  name: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}(\\.[A-Za-z][A-Za-z0-9_-]{0,63}){0,3}$" },
-                  from: { description: "to: the recipient's address. text: the message text as sent (for email, the approved body and the kernel's footer). subject: email only. from: the Owner's sender (Settings). fromName, replyTo, unsubscribeUrl: email only, left out when there is none.", enum: ["to", "text", "subject", "from", "fromName", "replyTo", "unsubscribeUrl"] },
-                  value: { description: "A fixed text sent as is.", type: "string", minLength: 1, maxLength: 200 }
-                }
-              }
-            },
-            unsubscribe: {
-              description: "Email only. Where the provider takes the one-click unsubscribe pair. You name the two targets; the kernel fills the values: List-Unsubscribe as <the person's https unsubscribe link> and List-Unsubscribe-Post as List-Unsubscribe=One-Click. Sent for marketing email whose link is https, and left out otherwise. in headers: HTTP request headers named as the provider documents them (never a header that could carry a key or change how the request is sent). in fields: body fields.",
-              type: "object",
-              required: ["in", "listUnsubscribe", "listUnsubscribePost"],
-              additionalProperties: false,
-              properties: {
-                in: { enum: ["headers", "fields"] },
-                listUnsubscribe: { description: "The header or body field name that takes List-Unsubscribe.", type: "string", pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}(\\.[A-Za-z][A-Za-z0-9_-]{0,63}){0,3}$" },
-                listUnsubscribePost: { description: "The header or body field name that takes List-Unsubscribe-Post.", type: "string", pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}(\\.[A-Za-z][A-Za-z0-9_-]{0,63}){0,3}$" }
-              }
-            }
-          }
-        },
-        response: {
-          type: "object",
-          required: ["messageId"],
-          additionalProperties: false,
-          properties: {
-            messageId: { description: "JSON Pointer to the provider's message id in a 2xx JSON answer, for example /id.", type: "string", pattern: "^(/[A-Za-z0-9_-]{1,64}){1,8}$" }
-          }
-        },
-        errors: {
-          description: "Which 4xx answers mean what, in the kernel's own words. The provider's text is never shown. Unlisted: 401 and 403 auth, 429 rate_limited, any other 4xx rejected; every 5xx is unavailable.",
-          type: "array",
-          maxItems: 20,
-          items: {
-            type: "object",
-            required: ["status", "reason"],
-            additionalProperties: false,
-            properties: {
-              status: { type: "integer", minimum: 400, maximum: 499 },
-              reason: { enum: ["invalid_recipient", "rejected", "auth", "rate_limited", "account", "unavailable"] }
-            }
-          }
-        },
-        dailyLimit: { description: "The provider's own limit of messages a UTC day, when lower than the Owner's. Messages over it wait for the next day.", type: "integer", minimum: 1, maximum: 1e6 },
-        events: {
-          description: "Delivery callbacks the provider posts to /_os/p/<plugin name>, signed with HMAC-SHA-256 under a secret the Owner pastes in Settings. Only the event type and the address are read.",
-          type: "object",
-          required: ["signature", "type", "address", "types"],
-          additionalProperties: false,
-          properties: {
-            signature: {
-              type: "object",
-              required: ["header", "encoding"],
-              additionalProperties: false,
-              properties: {
-                header: { description: "The header holding the signature.", type: "string", pattern: "^[A-Za-z0-9-]{1,64}$" },
-                prefix: { description: "Text before the signature in that header, such as sha256=.", type: "string", pattern: "^[A-Za-z0-9=:_-]{1,16}$" },
-                encoding: { enum: ["hex", "base64"] },
-                timestampHeader: { description: "A header with the Unix time in seconds; when given, the signed text is <timestamp>.<body> and the time must be within 5 minutes.", type: "string", pattern: "^[A-Za-z0-9-]{1,64}$" }
-              }
-            },
-            list: { description: "JSON Pointer to the list of events; left out, the body is one event.", type: "string", pattern: "^(/[A-Za-z0-9_-]{1,64}){1,8}$" },
-            type: { description: "JSON Pointer, inside one event, to its type.", type: "string", pattern: "^(/[A-Za-z0-9_-]{1,64}){1,8}$" },
-            address: { description: "JSON Pointer, inside one event, to the recipient's address.", type: "string", pattern: "^(/[A-Za-z0-9_-]{1,64}){1,8}$" },
-            types: {
-              description: "Which provider event types the kernel acts on. Any other type is ignored.",
-              type: "array",
-              minItems: 1,
-              maxItems: 16,
-              items: {
-                type: "object",
-                required: ["value", "event"],
-                additionalProperties: false,
-                properties: {
-                  value: { type: "string", minLength: 1, maxLength: 64 },
-                  event: { description: "hard_bounce (email or sms), complaint (email), stop (sms).", enum: ["hard_bounce", "complaint", "stop"] }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    public: {
-      description: "Contract 0.2. What the plugin offers on the business's public website. Page HTML is runtime data passed to PAGES, not part of the bundle; only forms are declared here.",
-      type: "object",
-      required: ["forms"],
-      additionalProperties: false,
-      properties: {
-        forms: {
-          description: 'Forms the kernel renders where a published page places <os-form ref="<id>">. Needs the scope forms.collect. The kernel writes the form markup, the honeypot and the consent checkbox; the plugin never writes form HTML.',
-          type: "array",
-          minItems: 1,
-          maxItems: 16,
-          items: { $ref: "#/$defs/publicForm" }
-        }
-      }
-    }
-  },
-  $defs: {
-    publicForm: {
-      type: "object",
-      required: ["id", "title", "submitLabel", "fields"],
-      additionalProperties: false,
-      properties: {
-        id: { description: "Form id, unique in the manifest. Lowercase letters, digits and hyphens, at most 40 characters. Posts go to /_os/f/<plugin>/<id>.", type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$" },
-        title: { type: "string", minLength: 1, maxLength: 80 },
-        submitLabel: { type: "string", minLength: 1, maxLength: 80 },
-        fields: {
-          type: "array",
-          minItems: 1,
-          maxItems: 20,
-          items: {
-            type: "object",
-            required: ["name", "type", "label"],
-            additionalProperties: false,
-            properties: {
-              name: { description: "Posted field name. Lowercase letters, digits and underscores; not starting with _os_ or utm_, which the kernel uses.", type: "string", pattern: "^[a-z][a-z0-9_]{0,39}$" },
-              type: { enum: ["text", "email", "tel", "textarea", "select", "checkbox"] },
-              label: { type: "string", minLength: 1, maxLength: 200 },
-              required: { type: "boolean" },
-              maxLength: { description: "Longest accepted value in characters. Default 200.", type: "integer", minimum: 1, maximum: 5e3 },
-              contactField: { description: "The contact field this value fills. Each at most once per form.", enum: ["name", "email", "phone"] },
-              options: {
-                description: "Only on select fields, which need them.",
-                type: "array",
-                minItems: 1,
-                maxItems: 50,
-                uniqueItems: true,
-                items: { type: "string", minLength: 1, maxLength: 80 }
-              }
-            }
-          }
-        },
-        tags: { description: "Added to the contact on every submission.", type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 40 } },
-        consent: {
-          description: "An unticked checkbox with exactly this text; ticking it stores a consent record for email (contract 0.3: pending until confirmed, unless doubleOptIn is false).",
-          type: "object",
-          required: ["purpose", "text"],
-          additionalProperties: false,
-          properties: {
-            purpose: { enum: ["marketing"] },
-            text: { type: "string", minLength: 1, maxLength: 500 },
-            doubleOptIn: { description: "Contract 0.3. Email consent from this form stays pending until the person confirms it from a confirmation email the kernel sends. Omitted: true.", type: "boolean" },
-            confirmText: { description: "Contract 0.3. The opening of the confirmation email, approved with the form. The kernel adds the confirm link, the business identity and that nothing more is sent without confirming. Omitted: the kernel's own wording.", type: "string", minLength: 1, maxLength: 500 }
-          }
-        },
-        event: { description: 'Emitted by the kernel on each submission. Starts with "<name>." and is listed in events.emits.', $ref: "#/$defs/eventType" },
-        thanksPath: { description: "Path of the published page a visitor is sent to after a submission. Page path rules (docs/public.md section 6).", type: "string", maxLength: 100 }
-      }
-    },
-    identifier: { type: "string", pattern: "^[a-z][a-zA-Z0-9]{0,47}$" },
-    eventType: { type: "string", pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_]*)+$", maxLength: 100 },
-    host: {
-      description: 'Bare hostname, optionally starting with "*." to include subdomains. No scheme, port, path or IP address.',
-      type: "string",
-      maxLength: 253,
-      pattern: "^(\\*\\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
-    }
-  }
-};
-
-// contract/v0/ui.schema.json
-var ui_schema_default = {
-  $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: "https://github.com/morshedgit/opensignoff/contract/v0/ui.schema.json",
-  title: "opensignoff plugin UI, contract v0",
-  $comment: "Declarative UI that the shell renders with its own components. Plugins ship no HTML, CSS or client script. Data comes from the plugin's query actions; buttons and forms call its command actions. Cross-file checks (the action exists and has the right kind) live in contract/v0/validate.ts.",
-  type: "object",
-  required: ["contractVersion", "pages"],
-  additionalProperties: false,
-  properties: {
-    $schema: { type: "string" },
-    contractVersion: { type: "string", pattern: "^0\\.(0|[1-9][0-9]*)$" },
-    pages: {
-      type: "array",
-      maxItems: 16,
-      items: {
-        type: "object",
-        required: ["id", "title", "components"],
-        additionalProperties: false,
-        properties: {
-          id: { $ref: "#/$defs/id" },
-          title: { $ref: "#/$defs/label" },
-          group: { description: "Contract 0.4 (issue #154): the sidebar group this page appears under. A group with no page is not shown.", enum: ["marketing", "workflows", "sales", "library", "analytics"] },
-          components: {
-            type: "array",
-            minItems: 1,
-            maxItems: 32,
-            items: {
-              oneOf: [
-                { $ref: "#/$defs/Form" },
-                { $ref: "#/$defs/DataTable" },
-                { $ref: "#/$defs/Kanban" },
-                { $ref: "#/$defs/StatCard" },
-                { $ref: "#/$defs/ApprovalCard" }
-              ]
-            }
-          }
-        }
-      }
-    }
-  },
-  $defs: {
-    id: { type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$" },
-    label: { type: "string", minLength: 1, maxLength: 80 },
-    actionRef: { description: "Name of an action in manifest.json.", type: "string", pattern: "^[a-z][a-zA-Z0-9]{0,47}$" },
-    fieldRef: { description: "Key in each row returned by the source action.", type: "string", pattern: "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$" },
-    format: { enum: ["text", "number", "currency", "date", "datetime", "badge"] },
-    Form: {
-      type: "object",
-      required: ["type", "id", "action", "fields"],
-      additionalProperties: false,
-      properties: {
-        type: { const: "Form" },
-        id: { $ref: "#/$defs/id" },
-        title: { $ref: "#/$defs/label" },
-        action: { description: "Command action that receives the submitted values as its input.", $ref: "#/$defs/actionRef" },
-        submitLabel: { $ref: "#/$defs/label" },
-        fields: {
-          type: "array",
-          minItems: 1,
-          maxItems: 40,
-          items: {
-            type: "object",
-            required: ["name", "label", "input"],
-            additionalProperties: false,
-            properties: {
-              name: { description: "Property name in the action's inputSchema.", $ref: "#/$defs/fieldRef" },
-              label: { $ref: "#/$defs/label" },
-              input: { enum: ["text", "textarea", "email", "phone", "number", "date", "select", "checkbox"] },
-              required: { type: "boolean" },
-              placeholder: { type: "string", maxLength: 80 },
-              options: {
-                description: "Required for input select, not allowed otherwise.",
-                type: "array",
-                minItems: 1,
-                maxItems: 50,
-                items: {
-                  type: "object",
-                  required: ["value", "label"],
-                  additionalProperties: false,
-                  properties: {
-                    value: { type: "string", maxLength: 80 },
-                    label: { $ref: "#/$defs/label" }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    DataTable: {
-      type: "object",
-      required: ["type", "id", "source", "columns"],
-      additionalProperties: false,
-      properties: {
-        type: { const: "DataTable" },
-        id: { $ref: "#/$defs/id" },
-        title: { $ref: "#/$defs/label" },
-        source: { description: "Query action that returns { rows: object[] }.", $ref: "#/$defs/actionRef" },
-        pageSize: { type: "integer", minimum: 5, maximum: 100 },
-        columns: {
-          type: "array",
-          minItems: 1,
-          maxItems: 12,
-          items: {
-            type: "object",
-            required: ["field", "label"],
-            additionalProperties: false,
-            properties: {
-              field: { $ref: "#/$defs/fieldRef" },
-              label: { $ref: "#/$defs/label" },
-              format: { $ref: "#/$defs/format" }
-            }
-          }
-        }
-      }
-    },
-    Kanban: {
-      type: "object",
-      required: ["type", "id", "source", "groupBy", "lanes", "card"],
-      additionalProperties: false,
-      properties: {
-        type: { const: "Kanban" },
-        id: { $ref: "#/$defs/id" },
-        title: { $ref: "#/$defs/label" },
-        source: { description: "Query action that returns { rows: object[] }.", $ref: "#/$defs/actionRef" },
-        groupBy: { $ref: "#/$defs/fieldRef" },
-        lanes: {
-          type: "array",
-          minItems: 1,
-          maxItems: 12,
-          items: {
-            type: "object",
-            required: ["value", "label"],
-            additionalProperties: false,
-            properties: {
-              value: { type: "string", maxLength: 80 },
-              label: { $ref: "#/$defs/label" }
-            }
-          }
-        },
-        card: {
-          type: "object",
-          required: ["title"],
-          additionalProperties: false,
-          properties: {
-            title: { $ref: "#/$defs/fieldRef" },
-            subtitle: { $ref: "#/$defs/fieldRef" }
-          }
-        },
-        move: { description: "Command action called with { id, to } when a card is dragged to another lane.", $ref: "#/$defs/actionRef" }
-      }
-    },
-    StatCard: {
-      type: "object",
-      required: ["type", "id", "label", "source", "field"],
-      additionalProperties: false,
-      properties: {
-        type: { const: "StatCard" },
-        id: { $ref: "#/$defs/id" },
-        label: { $ref: "#/$defs/label" },
-        source: { description: "Query action that returns one object.", $ref: "#/$defs/actionRef" },
-        field: { $ref: "#/$defs/fieldRef" },
-        format: { $ref: "#/$defs/format" },
-        home: { description: "Contract 0.4 (issue #154): also show this card on the Home screen, marked as written by the plugin. At most 4 per plugin.", type: "boolean" }
-      }
-    },
-    ApprovalCard: {
-      description: "Lists the approval requests this plugin created and their status. Approvers see the full request content, not a summary.",
-      type: "object",
-      required: ["type", "id"],
-      additionalProperties: false,
-      properties: {
-        type: { const: "ApprovalCard" },
-        id: { $ref: "#/$defs/id" },
-        title: { $ref: "#/$defs/label" },
-        status: { enum: ["pending", "approved", "rejected", "changes_requested", "expired", "all"] }
-      }
-    }
-  }
-};
-
-// contract/v0/scopes.json
-var scopes_default = {
-  $comment: "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
-  contractVersion: "0.4",
-  reservedNames: ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
-  coreEvents: [
-    { type: "crm.contact.created", requires: "crm.contacts.read", description: "A contact was added." },
-    { type: "crm.contact.updated", requires: "crm.contacts.read", description: "A contact's details changed." },
-    { type: "crm.contact.deleted", requires: "crm.contacts.read", description: "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion." },
-    { type: "crm.timeline.appended", requires: "crm.timeline.read", description: "An entry was added to a contact's history." },
-    { type: "crm.deal.created", requires: "crm.deals.read", description: "A deal or order was created." },
-    { type: "crm.deal.updated", requires: "crm.deals.read", description: "A deal or order changed stage or amount." }
-  ],
-  scopes: [
-    {
-      name: "crm.contacts.read",
-      binding: "CRM",
-      methods: ["getContact", "findContacts"],
-      implies: [],
-      effect: "read",
-      requiresApproval: false,
-      title: "Read contacts",
-      consent: "See the names, emails, phone numbers and notes of the people in your contact list."
-    },
-    {
-      name: "crm.contacts.write",
-      binding: "CRM",
-      methods: ["upsertContact"],
-      implies: ["crm.contacts.read"],
-      effect: "write",
-      requiresApproval: false,
-      title: "Add and update contacts",
-      consent: "Add new people to your contact list and change details of existing contacts. It cannot delete contacts. Includes reading contacts."
-    },
-    {
-      name: "crm.timeline.read",
-      binding: "CRM",
-      methods: ["getHistory"],
-      implies: [],
-      effect: "read",
-      requiresApproval: false,
-      title: "Read contact history",
-      consent: "See the activity history of your contacts, such as visits, messages and notes recorded by any module."
-    },
-    {
-      name: "crm.timeline.write",
-      binding: "CRM",
-      methods: ["appendHistory"],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Add to contact history",
-      consent: "Add new entries to a contact's activity history. Entries are marked with this plugin's name and cannot be edited or removed by it later."
-    },
-    {
-      name: "crm.consent.write",
-      binding: "CRM",
-      methods: ["recordImpliedConsent"],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Record that a contact did business with you",
-      consent: "Record that a contact bought from you or asked you something, which lets you send them marketing messages by email or text message for a limited time that you set in your settings (implied consent). Each record names this plugin. It cannot record that someone asked for your messages, and it cannot undo an unsubscribe."
-    },
-    {
-      name: "crm.fields.write",
-      binding: "CRM",
-      methods: ["getContactFields", "setContactFields"],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Keep its own details on your contacts",
-      consent: "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. It cannot see or change other contact details or other plugins' details."
-    },
-    {
-      name: "crm.segments.read",
-      binding: "CRM",
-      methods: ["listSegments", "countSegment"],
-      implies: [],
-      effect: "read",
-      requiresApproval: false,
-      title: "See your segments and how many contacts are in each",
-      consent: 'See your saved segments (groups of contacts picked by a rule, such as "tagged salon, last visit over 30 days ago") and count how many contacts are in each. It sees only segments whose rules use details it may read and do not ask about consent; it cannot see who may get your marketing messages, and it cannot list the contacts in them.'
-    },
-    {
-      name: "crm.segments.write",
-      binding: "CRM",
-      methods: ["saveSegment", "deleteSegment"],
-      implies: ["crm.segments.read"],
-      effect: "write",
-      requiresApproval: false,
-      title: "Save segments of your contacts",
-      consent: "Save segments of your contacts, each a rule that picks contacts, and change or delete the ones it saved. A segment holds only its rule, never a list of people. Its rules may use only this plugin's own details on contacts and what else it may read. Includes seeing your segments."
-    },
-    {
-      name: "crm.deals.read",
-      binding: "CRM",
-      methods: ["getDeal", "findDeals"],
-      implies: [],
-      effect: "read",
-      requiresApproval: false,
-      title: "Read deals and orders",
-      consent: "See your deals and orders, including their amounts, stages and the contacts they belong to."
-    },
-    {
-      name: "crm.deals.write",
-      binding: "CRM",
-      methods: ["upsertDeal"],
-      implies: ["crm.deals.read"],
-      effect: "write",
-      requiresApproval: false,
-      title: "Create and update deals and orders",
-      consent: "Create deals and orders and change their stage or amount. It cannot charge anyone or delete deals. Includes reading deals."
-    },
-    {
-      name: "events.emit",
-      binding: "EVENTS",
-      methods: ["emit"],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Announce its own events",
-      consent: 'Announce the events listed in its manifest (for example "a walk-in checked in") so that your workflows and other plugins can react to them.'
-    },
-    {
-      name: "events.subscribe",
-      binding: null,
-      methods: [],
-      implies: [],
-      effect: "read",
-      requiresApproval: false,
-      title: "React to events",
-      consent: "Be told when the events listed in its manifest happen, and receive the details that come with each event. An event that its plugin marks as carrying contact, timeline or deal details reaches it only if it may also read those. Other events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
-    },
-    {
-      name: "workflows.run",
-      binding: "WORKFLOWS",
-      methods: ["start", "get", "cancel"],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Run its own scheduled follow-ups",
-      consent: "Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval, unless an Owner or a Marketer turned on an automation that covers exactly that message."
-    },
-    {
-      name: "approvals.request",
-      binding: "APPROVALS",
-      methods: ["request", "get", "list"],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Ask for your sign-off",
-      consent: "Put items in your approval queue and see whether they were approved, rejected or sent back with changes. It cannot approve anything itself."
-    },
-    {
-      name: "notify.team",
-      binding: "NOTIFY",
-      methods: ["team"],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Notify your team",
-      consent: "Send notifications to you and your staff inside opensignoff. It cannot contact your customers with this permission."
-    },
-    {
-      name: "notify.contact",
-      binding: "NOTIFY",
-      methods: ["contact"],
-      implies: [],
-      effect: "send",
-      requiresApproval: true,
-      title: "Message your contacts (with your approval)",
-      consent: "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it: either the message itself, or an automation that covers that exact text. In an approved automation, only the contact's name and the business's name and address are filled in for each person."
-    },
-    {
-      name: "http.read",
-      binding: "HTTP",
-      methods: ["get"],
-      implies: [],
-      effect: "read",
-      requiresApproval: false,
-      title: "Read from listed websites",
-      consent: "Fetch information from the websites listed below, using keys you connect. It can include details in its requests to those websites, so only allow websites you trust. It cannot reach any other website."
-    },
-    {
-      name: "http.write",
-      binding: "HTTP",
-      methods: ["send"],
-      implies: [],
-      effect: "send",
-      requiresApproval: true,
-      title: "Send to listed websites (with your approval)",
-      consent: "Prepare changes on the websites listed below, such as posting, booking or paying, using keys you connect. Nothing is sent until you approve it in your approval queue."
-    },
-    {
-      name: "pages.manage",
-      binding: "PAGES",
-      methods: ["check", "list", "unpublish"],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Check and take down its own web pages",
-      consent: "Check draft web pages, list the pages it has published on your website, and take its own pages down at once. It cannot publish anything with this permission."
-    },
-    {
-      name: "pages.publish",
-      binding: "PAGES",
-      methods: ["requestPublish"],
-      implies: ["pages.manage"],
-      effect: "publish",
-      requiresApproval: true,
-      title: "Publish web pages (with your approval)",
-      consent: "Prepare web pages to be shown to the public on your website. Nothing is published until you approve it in your approval queue, where you see the page itself. Includes checking, listing and taking down its own pages."
-    },
-    {
-      name: "forms.collect",
-      binding: null,
-      methods: [],
-      implies: [],
-      effect: "write",
-      requiresApproval: false,
-      title: "Collect details through forms on your pages",
-      consent: "Collect the details listed below from visitors through forms on your published pages. Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval."
-    }
-  ]
-};
-
-// contract/v0/jsonschema.ts
-var ANNOTATIONS = /* @__PURE__ */ new Set(["$schema", "$id", "$comment", "title", "description", "examples", "default"]);
-var SUPPORTED_KEYWORDS = /* @__PURE__ */ new Set([
-  "$defs",
-  "$ref",
-  "type",
-  "enum",
-  "const",
-  "properties",
-  "required",
-  "additionalProperties",
-  "minProperties",
-  "maxProperties",
-  "items",
-  "minItems",
-  "maxItems",
-  "uniqueItems",
-  "minLength",
-  "maxLength",
-  "pattern",
-  "minimum",
-  "maximum",
-  "oneOf"
-]);
-var MAX_DEPTH = 64;
-function deeperThan(value, max2) {
-  const stack = [[value, 0]];
-  while (stack.length > 0) {
-    const [v, d] = stack.pop();
-    if (typeof v !== "object" || v === null) continue;
-    if (d >= max2) return true;
-    for (const child of Array.isArray(v) ? v : Object.values(v)) stack.push([child, d + 1]);
-  }
-  return false;
-}
-var TYPES = /* @__PURE__ */ new Set(["object", "array", "string", "number", "integer", "boolean", "null"]);
-var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var pointer = (base, token) => `${base}/${String(token).replace(/~/g, "~0").replace(/\//g, "~1")}`;
-function typeOf(v) {
-  if (v === null) return "null";
-  if (Array.isArray(v)) return "array";
-  if (typeof v === "number") return Number.isInteger(v) ? "integer" : "number";
-  return typeof v;
-}
-function matchesType(v, t4) {
-  const actual = typeOf(v);
-  return actual === t4 || t4 === "number" && actual === "integer";
-}
-function deepEqual(a2, b3) {
-  if (a2 === b3) return true;
-  if (Array.isArray(a2) && Array.isArray(b3)) return a2.length === b3.length && a2.every((x2, i4) => deepEqual(x2, b3[i4]));
-  if (isObject(a2) && isObject(b3)) {
-    const ka = Object.keys(a2);
-    return ka.length === Object.keys(b3).length && ka.every((k2) => Object.hasOwn(b3, k2) && deepEqual(a2[k2], b3[k2]));
-  }
-  return false;
-}
-function unsupportedKeywords(schema, options = {}) {
-  const allowRefs = !options.pluginSchema;
-  const out = scan(schema, "", allowRefs, 0);
-  if (allowRefs && isObject(schema)) {
-    const defs = isObject(schema.$defs) ? schema.$defs : {};
-    for (const ref of collectRefs(schema)) {
-      if (!Object.hasOwn(defs, ref.slice("#/$defs/".length))) out.push(`${ref}: unresolved reference`);
-    }
-  }
-  return out;
-}
-function collectRefs(node) {
-  if (Array.isArray(node)) return node.flatMap(collectRefs);
-  if (!isObject(node)) return [];
-  return Object.entries(node).flatMap(([k2, v]) => k2 === "$ref" && typeof v === "string" && v.startsWith("#/$defs/") ? [v] : collectRefs(v));
-}
-function scan(schema, at, allowRefs, depth) {
-  if (depth > MAX_DEPTH) return [`${at}: schema nests deeper than ${MAX_DEPTH} levels`];
-  if (typeof schema === "boolean") return [];
-  if (!isObject(schema)) return [`${at || "/"}: schema must be an object or boolean`];
-  const out = [];
-  for (const [key, value] of Object.entries(schema)) {
-    const here = pointer(at, key);
-    if (ANNOTATIONS.has(key)) continue;
-    if (!SUPPORTED_KEYWORDS.has(key) || !allowRefs && (key === "$ref" || key === "$defs" || key === "pattern")) {
-      out.push(`${here}: unsupported keyword "${key}"`);
-      continue;
-    }
-    switch (key) {
-      case "$defs":
-      case "properties":
-        if (!isObject(value)) out.push(`${here}: must be an object`);
-        else for (const [k2, sub] of Object.entries(value)) out.push(...scan(sub, pointer(here, k2), allowRefs, depth + 1));
-        break;
-      case "items":
-      case "additionalProperties":
-        out.push(...scan(value, here, allowRefs, depth + 1));
-        break;
-      case "oneOf":
-        if (!Array.isArray(value) || value.length === 0) out.push(`${here}: must be a non-empty array`);
-        else value.forEach((sub, i4) => out.push(...scan(sub, pointer(here, i4), allowRefs, depth + 1)));
-        break;
-      case "$ref":
-        if (typeof value !== "string" || !/^#\/\$defs\/[A-Za-z0-9_-]+$/.test(value)) out.push(`${here}: only local "#/$defs/<name>" references are supported`);
-        break;
-      case "type":
-        if (!(typeof value === "string" && TYPES.has(value))) out.push(`${here}: must be one type name (type arrays are not supported)`);
-        break;
-      case "enum":
-        if (!Array.isArray(value) || value.length === 0) out.push(`${here}: must be a non-empty array`);
-        break;
-      case "required":
-        if (!Array.isArray(value) || !value.every((x2) => typeof x2 === "string")) out.push(`${here}: must be an array of strings`);
-        break;
-      case "pattern":
-        if (typeof value !== "string") out.push(`${here}: must be a string`);
-        else {
-          try {
-            new RegExp(value, "u");
-          } catch {
-            out.push(`${here}: invalid regular expression`);
-          }
-        }
-        break;
-      case "uniqueItems":
-        if (typeof value !== "boolean") out.push(`${here}: must be a boolean`);
-        break;
-      case "const":
-        break;
-      default:
-        if (typeof value !== "number") out.push(`${here}: must be a number`);
-    }
-  }
-  return out;
-}
-function validateSchema(schema, instance, root = schema) {
-  const errors = [];
-  if (deeperThan(instance, MAX_DEPTH)) return [{ keyword: "depth", path: "", message: `value nests deeper than ${MAX_DEPTH} levels` }];
-  if (deeperThan(schema, MAX_DEPTH)) return [{ keyword: "depth", path: "", message: `schema nests deeper than ${MAX_DEPTH} levels` }];
-  check(schema, instance, "", root, errors);
-  return errors;
-}
-function resolve(ref, root) {
-  const name = ref.slice("#/$defs/".length);
-  const defs = isObject(root) && isObject(root.$defs) ? root.$defs : {};
-  const target = Object.hasOwn(defs, name) ? defs[name] : void 0;
-  if (target === void 0) throw new Error(`unresolved $ref ${ref}`);
-  return target;
-}
-function check(schema, v, path, root, errors) {
-  if (schema === true) return;
-  if (schema === false) {
-    errors.push({ keyword: "false", path, message: "no value is allowed here" });
-    return;
-  }
-  const s3 = schema;
-  const fail = (keyword, message2, at = path) => errors.push({ keyword, path: at, message: message2 });
-  if (typeof s3.$ref === "string") check(resolve(s3.$ref, root), v, path, root, errors);
-  if (typeof s3.type === "string" && !matchesType(v, s3.type)) {
-    fail("type", `must be ${s3.type}, got ${typeOf(v)}`);
-    return;
-  }
-  if (Array.isArray(s3.enum) && !s3.enum.some((e3) => deepEqual(e3, v))) fail("enum", `must be one of ${s3.enum.map((e3) => JSON.stringify(e3)).join(", ")}`);
-  if (Object.hasOwn(s3, "const") && !deepEqual(s3.const, v)) fail("const", `must be ${JSON.stringify(s3.const)}`);
-  if (typeof v === "string") {
-    const length = [...v].length;
-    if (typeof s3.minLength === "number" && length < s3.minLength) fail("minLength", `must be at least ${s3.minLength} characters`);
-    if (typeof s3.maxLength === "number" && length > s3.maxLength) fail("maxLength", `must be at most ${s3.maxLength} characters`);
-    if (typeof s3.pattern === "string" && !new RegExp(s3.pattern, "u").test(v)) fail("pattern", `must match ${s3.pattern}`);
-  }
-  if (typeof v === "number") {
-    if (typeof s3.minimum === "number" && v < s3.minimum) fail("minimum", `must be >= ${s3.minimum}`);
-    if (typeof s3.maximum === "number" && v > s3.maximum) fail("maximum", `must be <= ${s3.maximum}`);
-  }
-  if (Array.isArray(v)) {
-    if (typeof s3.minItems === "number" && v.length < s3.minItems) fail("minItems", `must have at least ${s3.minItems} items`);
-    if (typeof s3.maxItems === "number" && v.length > s3.maxItems) fail("maxItems", `must have at most ${s3.maxItems} items`);
-    if (s3.uniqueItems === true) {
-      v.forEach((x2, i4) => {
-        if (v.findIndex((y) => deepEqual(x2, y)) !== i4) fail("uniqueItems", "duplicate item", pointer(path, i4));
-      });
-    }
-    if (s3.items !== void 0) v.forEach((x2, i4) => check(s3.items, x2, pointer(path, i4), root, errors));
-  }
-  if (isObject(v)) {
-    const keys2 = Object.keys(v);
-    if (typeof s3.minProperties === "number" && keys2.length < s3.minProperties) fail("minProperties", `must have at least ${s3.minProperties} properties`);
-    if (typeof s3.maxProperties === "number" && keys2.length > s3.maxProperties) fail("maxProperties", `must have at most ${s3.maxProperties} properties`);
-    if (Array.isArray(s3.required)) {
-      for (const k2 of s3.required) if (!Object.hasOwn(v, k2)) fail("required", `missing required property "${k2}"`);
-    }
-    const props = isObject(s3.properties) ? s3.properties : {};
-    for (const k2 of keys2) {
-      if (Object.hasOwn(props, k2)) check(props[k2], v[k2], pointer(path, k2), root, errors);
-      else if (s3.additionalProperties !== void 0) {
-        if (s3.additionalProperties === false) fail("additionalProperties", `property "${k2}" is not allowed`, pointer(path, k2));
-        else check(s3.additionalProperties, v[k2], pointer(path, k2), root, errors);
-      }
-    }
-  }
-  if (Array.isArray(s3.oneOf)) checkOneOf(s3.oneOf, v, path, root, errors);
-}
-function checkOneOf(branches, v, path, root, errors) {
-  const resolved = branches.map((b3) => isObject(b3) && typeof b3.$ref === "string" ? resolve(b3.$ref, root) : b3);
-  const discriminator = (b3) => isObject(b3) && isObject(b3.properties) && isObject(b3.properties.type) ? b3.properties.type.const : void 0;
-  if (isObject(v) && typeof v.type === "string" && resolved.every((b3) => typeof discriminator(b3) === "string")) {
-    const named = resolved.find((b3) => discriminator(b3) === v.type);
-    if (!named) {
-      errors.push({ keyword: "oneOf", path: pointer(path, "type"), message: `unknown component type "${v.type}"; expected one of ${resolved.map(discriminator).join(", ")}` });
-      return;
-    }
-    check(named, v, path, root, errors);
-    return;
-  }
-  const results = resolved.map((b3) => validateSchema(b3, v, root));
-  const passing = results.filter((r3) => r3.length === 0).length;
-  if (passing === 1) return;
-  if (passing === 0) {
-    const best = results.reduce((a2, b3) => b3.length < a2.length ? b3 : a2);
-    errors.push({ keyword: "oneOf", path, message: `matches none of the allowed shapes; closest: ${best.map((e3) => `${e3.path || "/"} ${e3.message}`).join("; ")}` });
-  } else {
-    errors.push({ keyword: "oneOf", path, message: "matches more than one allowed shape" });
-  }
-}
-
-// contract/v0/validate.ts
-var CONTRACT_VERSION = "0.4";
-var CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
-var MAX_BUNDLE_BYTES = 1024 * 1024;
-var SCOPES = scopes_default.scopes;
-var SCOPE_BY_NAME = new Map(SCOPES.map((s3) => [s3.name, s3]));
-var CORE_EVENTS = scopes_default.coreEvents;
-var RESERVED_NAMES = scopes_default.reservedNames;
-function credentialWire(cred) {
-  const header = (cred.header ?? "Authorization").toLowerCase();
-  return { header, scheme: cred.scheme ?? (header === "authorization" ? "Bearer" : "") };
-}
-var credentialPlaceholder = (cred) => {
-  const { scheme } = credentialWire(cred);
-  return `${scheme ? `${scheme} ` : ""}<credential ${cred.name}>`;
-};
-var FORBIDDEN_CREDENTIAL_HEADERS = [
-  "accept-charset",
-  "accept-encoding",
-  "access-control-request-headers",
-  "access-control-request-method",
-  "connection",
-  "content-length",
-  "cookie",
-  "cookie2",
-  "date",
-  "dnt",
-  "expect",
-  "host",
-  "keep-alive",
-  "origin",
-  "referer",
-  "set-cookie",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-  "via",
-  "x-http-method",
-  "x-http-method-override",
-  "x-method-override",
-  "content-type",
-  "content-encoding",
-  "user-agent",
-  "forwarded",
-  "x-forwarded-for",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "x-test-original-host",
-  "x-real-ip",
-  "true-client-ip",
-  "client-ip",
-  "x-original-url",
-  "x-rewrite-url",
-  "accept",
-  "range",
-  "if-match",
-  "if-none-match",
-  "if-modified-since"
-];
-var FORBIDDEN_CREDENTIAL_HEADER_PREFIXES = ["proxy-", "sec-", "cf-", "content-", "x-forwarded-"];
-var credentialHeaderForbidden = (header) => {
-  const h = header.toLowerCase();
-  return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
-};
-var KERNEL_PROVIDER_NAMES = ["generic"];
-var PROVIDER_FORBIDDEN_SEGMENTS = ["constructor", "prototype", "__proto__"];
-var PROVIDER_SOURCES = {
-  email: ["to", "text", "subject", "from", "fromName", "replyTo", "unsubscribeUrl"],
-  sms: ["to", "text", "from"]
-};
-var PROVIDER_EVENT_CHANNELS = { hard_bounce: ["email", "sms"], complaint: ["email"], stop: ["sms"] };
-var PROVIDER_HEADERS_DROPPED = ["authorization", "proxy-authorization", "cookie", "host"];
-var providerHeaderRefused = (name) => PROVIDER_HEADERS_DROPPED.includes(name.toLowerCase()) || credentialHeaderForbidden(name);
-function providerEndpointProblem(m) {
-  const p = m.provider;
-  if (!p) return null;
-  let url;
-  try {
-    url = new URL(p.request.url);
-  } catch {
-    return "request.url is not a URL";
-  }
-  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "" || url.hash !== "") return "request.url must be https on the default port, with no user info and no #fragment";
-  const host = url.hostname.toLowerCase();
-  if (!m.http || !m.http.allowedHosts.some((a2) => hostCovers(a2, host))) return `the endpoint host ${host} is not in http.allowedHosts`;
-  if (p.request.credential !== void 0) {
-    const cred = (m.http.credentials ?? []).find((c2) => c2.name === p.request.credential);
-    if (!cred) return `credential ${p.request.credential} is not declared in http.credentials`;
-    if (!cred.hosts.some((a2) => hostCovers(a2, host))) return `credential ${p.request.credential} may not be sent to ${host}`;
-  }
-  return null;
-}
-var CONTACT_FIELD_TEXT_MAX = 500;
-var isCalendarDay = (v) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-  const t4 = Date.parse(`${v}T00:00:00Z`);
-  return !Number.isNaN(t4) && new Date(t4).toISOString().slice(0, 10) === v;
-};
-function contactFieldProblem(field, value) {
-  switch (field.type) {
-    case "text":
-      return typeof value === "string" && value.length >= 1 && value.length <= CONTACT_FIELD_TEXT_MAX ? null : `${field.name} is a text field: 1 to ${CONTACT_FIELD_TEXT_MAX} characters`;
-    case "number":
-      return typeof value === "number" && Number.isFinite(value) ? null : `${field.name} is a number field: a finite number`;
-    case "boolean":
-      return typeof value === "boolean" ? null : `${field.name} is a boolean field: true or false`;
-    case "date":
-      return typeof value === "string" && isCalendarDay(value) ? null : `${field.name} is a date field: a calendar day as YYYY-MM-DD`;
-    case "choice":
-      return typeof value === "string" && (field.options ?? []).includes(value) ? null : `${field.name} is a choice field: one of ${(field.options ?? []).map((o3) => JSON.stringify(o3)).join(", ")}`;
-    default:
-      return `${field.name} has an unknown type`;
-  }
-}
-function automationDefinition(m, name) {
-  const a2 = (m.automations ?? []).find((x2) => x2.name === name);
-  if (!a2) return null;
-  const steps = (m.workflows ?? []).find((w) => w.name === a2.workflow)?.steps ?? [];
-  const classes = new Set(a2.messages.map((x2) => x2.messageClass).filter((x2) => typeof x2 === "string"));
-  return { automation: a2, steps, messageClasses: (m.transactionalMessages ?? []).filter((c2) => classes.has(c2.name)) };
-}
-var automationDefinitionJson = (d) => canonicalJson(d);
-var DEFAULT_CONFIRM_TEXT = "Please confirm that you want to get marketing email from us.";
-var FORM_FIELD_DEFAULT_MAX_LENGTH = 200;
-var FORM_MAX_TOTAL_LENGTH = 6e3;
-var RESERVED_FIELD_PREFIXES = ["_os_", "utm_"];
-var MAX_HOME_CARDS_PER_PLUGIN = 4;
-function effectiveScopes(declared) {
-  const out = /* @__PURE__ */ new Set();
-  const visit = (name) => {
-    if (out.has(name)) return;
-    out.add(name);
-    for (const implied of SCOPE_BY_NAME.get(name)?.implies ?? []) visit(implied);
-  };
-  declared.forEach(visit);
-  return [...out].sort();
-}
-function bindingsFor(declared) {
-  const out = {};
-  for (const name of effectiveScopes(declared)) {
-    const scope = SCOPE_BY_NAME.get(name);
-    if (!scope?.binding) continue;
-    out[scope.binding] = [.../* @__PURE__ */ new Set([...out[scope.binding] ?? [], ...scope.methods])].sort();
-  }
-  return out;
-}
-var APPROVAL_SOURCES = () => SCOPES.filter((s3) => s3.requiresApproval || s3.name === "approvals.request").map((s3) => s3.name);
-var MIGRATION_FILE = /^migrations\/(\d{4})_[a-z0-9_]{1,60}\.sql$/;
-function validateBundle(files) {
-  const errors = [];
-  const add = (code, file, path, message2) => errors.push({ code, file, path, message: message2 });
-  let bytes = 0;
-  for (const [file, text] of Object.entries(files)) {
-    bytes += new TextEncoder().encode(text).length;
-    const base = file.split("/").pop() ?? file;
-    if (file.startsWith("/") || file.includes("\\") || file.split("/").some((p) => p === ".." || p === "." || p === "")) {
-      add("bundle.path", file, "", "paths must be relative POSIX paths inside the bundle");
-    } else if (base === "package.json" || base === "package-lock.json" || file.startsWith("node_modules/")) {
-      add("bundle.package-json", file, "", "plugins cannot declare npm dependencies in contract v0; the build would fetch them from the npm registry. Use core stubs instead.");
-    } else if (base === "schema.sql") {
-      add("bundle.schema-sql", file, "", "contract v0 has no schema.sql; put each schema change in a new migrations/NNNN_name.sql file");
-    } else if (file.startsWith("migrations/")) {
-      if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
-    } else if (!["manifest.json", "ui.json", "worker.ts"].includes(file)) {
-      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts and migrations/NNNN_name.sql");
-    }
-  }
-  if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
-  for (const required of ["manifest.json", "ui.json", "worker.ts"]) {
-    if (typeof files[required] !== "string") add("bundle.missing-file", required, "", `${required} is required`);
-  }
-  const manifest = parseJson(files["manifest.json"], "manifest.json", errors);
-  let manifestOk = false;
-  if (manifest !== void 0) {
-    const schemaErrors = validateSchema(manifest_schema_default, manifest);
-    for (const e3 of schemaErrors) add(`schema.${e3.keyword}`, "manifest.json", e3.path, e3.message);
-    manifestOk = schemaErrors.length === 0;
-    if (manifestOk) checkManifest(manifest, add);
-  }
-  const ui = parseJson(files["ui.json"], "ui.json", errors);
-  if (ui !== void 0) {
-    const schemaErrors = validateSchema(ui_schema_default, ui);
-    for (const e3 of schemaErrors) add(`schema.${e3.keyword}`, "ui.json", e3.path, e3.message);
-    if (schemaErrors.length === 0 && manifestOk) checkUi(ui, manifest, add);
-  }
-  checkMigrations(files, add);
-  if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
-  return { ok: errors.length === 0, errors, manifest: manifestOk ? manifest : void 0 };
-}
-function parseJson(text, file, errors) {
-  if (typeof text !== "string") return void 0;
-  try {
-    return JSON.parse(text);
-  } catch (err2) {
-    errors.push({ code: "json.parse", file, path: "", message: err2 instanceof Error ? err2.message : String(err2) });
-    return void 0;
-  }
-}
-function checkManifest(m, add) {
-  const F = "manifest.json";
-  if (!versionSupported(m.contractVersion)) {
-    add("manifest.contract-version", F, "/contractVersion", `contract ${m.contractVersion} is newer than this kernel supports (${CONTRACT_VERSION})`);
-  }
-  const scopes = new Set(effectiveScopes(m.scopes));
-  const needScope = (scope, path, what2) => {
-    if (!scopes.has(scope)) add("manifest.scope-missing", F, path, `${what2} requires the scope "${scope}"`);
-  };
-  const holdsHttp = scopes.has("http.read") || scopes.has("http.write");
-  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read and http.write need http.allowedHosts");
-  if (!holdsHttp && m.http && !m.provider) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds neither http.read nor http.write");
-  for (const [i4, cred] of (m.http?.credentials ?? []).entries()) {
-    for (const [j, host] of cred.hosts.entries()) {
-      if (!m.http.allowedHosts.some((allowed) => hostCovers(allowed, host))) {
-        add("manifest.credential-host", F, `/http/credentials/${i4}/hosts/${j}`, `credential host ${host} is not in http.allowedHosts`);
-      }
-    }
-    if (cred.header !== void 0 && credentialHeaderForbidden(cred.header)) {
-      add("manifest.credential-header", F, `/http/credentials/${i4}/header`, `a credential cannot be sent in the ${cred.header} header`);
-    }
-  }
-  for (const [i4, e3] of (m.events?.emits ?? []).entries()) {
-    if (!e3.type.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `/events/emits/${i4}/type`, `emitted event types start with "${m.name}."`);
-    if (e3.payloadSchema) checkPluginSchema(e3.payloadSchema, `/events/emits/${i4}/payloadSchema`, add);
-  }
-  if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
-  if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
-  (m.events?.subscribes ?? []).forEach((type, i4) => {
-    const area = type.split(".")[0];
-    if (!RESERVED_NAMES.includes(area)) return;
-    const core = CORE_EVENTS.find((e3) => e3.type === type);
-    if (!core) add("manifest.event-unknown", F, `/events/subscribes/${i4}`, `"${type}" is not a core event; core events are ${CORE_EVENTS.map((e3) => e3.type).join(", ")}`);
-    else needScope(core.requires, `/events/subscribes/${i4}`, `subscribing to ${type}`);
-  });
-  if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
-  if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
-  const unique = (list, path, key) => {
-    const seen = /* @__PURE__ */ new Set();
-    (list ?? []).forEach((item, i4) => {
-      const v = item[key];
-      if (seen.has(v)) add("manifest.duplicate-name", F, `${path}/${i4}/${key}`, `"${v}" is declared twice`);
-      seen.add(v);
-    });
-  };
-  unique(m.actions, "/actions", "name");
-  unique(m.crons, "/crons", "name");
-  unique(m.workflows, "/workflows", "name");
-  unique(m.events?.emits, "/events/emits", "type");
-  m.actions.forEach((a2, i4) => checkPluginSchema(a2.inputSchema, `/actions/${i4}/inputSchema`, add, true));
-  (m.crons ?? []).forEach((c2, i4) => {
-    const problem2 = cronProblem(c2.schedule);
-    if (problem2) add("manifest.cron-schedule", F, `/crons/${i4}/schedule`, problem2);
-  });
-  const actions = new Map(m.actions.map((a2) => [a2.name, a2]));
-  (m.workflows ?? []).forEach(
-    (w, i4) => w.steps.forEach((step, j) => {
-      if (!("call" in step)) return;
-      const target = actions.get(step.call);
-      if (!target) add("manifest.workflow-call", F, `/workflows/${i4}/steps/${j}/call`, `no action named "${step.call}"`);
-      else if (target.kind !== "command") add("manifest.workflow-call", F, `/workflows/${i4}/steps/${j}/call`, `"${step.call}" is a query; workflow steps call command actions`);
-    })
-  );
-  if (m.public) checkForms(m, scopes, add);
-  if (m.transactionalMessages) {
-    needScope("notify.contact", "/transactionalMessages", "transactionalMessages");
-    unique(m.transactionalMessages, "/transactionalMessages", "name");
-  }
-  if (m.contactFields) {
-    needScope("crm.fields.write", "/contactFields", "contactFields");
-    unique(m.contactFields, "/contactFields", "name");
-    m.contactFields.forEach((f3, i4) => {
-      if (f3.type === "choice" && !f3.options) add("manifest.contact-field", F, `/contactFields/${i4}`, `field ${f3.name} is a choice field and needs options`);
-      if (f3.type !== "choice" && f3.options) add("manifest.contact-field", F, `/contactFields/${i4}/options`, "options are only for choice fields");
-    });
-  } else if (scopes.has("crm.fields.write")) {
-    add("manifest.contact-field", F, "/scopes", "crm.fields.write is declared but the manifest lists no contactFields");
-  }
-  if (minorOf(m.contractVersion) < 2) {
-    const why = (what2) => `${what2} is new in contract 0.2; set "contractVersion": "0.2" in manifest.json and ui.json`;
-    if (m.public) add("manifest.contract-feature", F, "/public", why("public"));
-    m.scopes.forEach((s3, i4) => {
-      if (SCOPES_SINCE_0_2.includes(s3)) add("manifest.contract-feature", F, `/scopes/${i4}`, why(`the scope ${s3}`));
-    });
-  }
-  if (minorOf(m.contractVersion) < 3) {
-    (m.http?.credentials ?? []).forEach((cred, i4) => {
-      for (const field of ["header", "scheme"]) {
-        if (cred[field] !== void 0) add("manifest.contract-feature", F, `/http/credentials/${i4}/${field}`, `${field} is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json`);
-      }
-    });
-  }
-  m.actions.forEach((a2, i4) => {
-    if (a2.roles === void 0) return;
-    if (minorOf(m.contractVersion) < 3) add("manifest.contract-feature", F, `/actions/${i4}/roles`, 'roles is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
-    if (!a2.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i4}/roles`, 'roles must include "owner": an Owner may run every action');
-  });
-  if (minorOf(m.contractVersion) < 3) {
-    const why = (what2) => `${what2} is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json`;
-    if (m.transactionalMessages) add("manifest.contract-feature", F, "/transactionalMessages", why("transactionalMessages"));
-    m.scopes.forEach((s3, i4) => {
-      if (SCOPES_SINCE_0_3.includes(s3)) add("manifest.contract-feature", F, `/scopes/${i4}`, why(`the scope ${s3}`));
-    });
-    (m.public?.forms ?? []).forEach((f3, i4) => {
-      for (const k2 of ["doubleOptIn", "confirmText"]) {
-        if (f3.consent && f3.consent[k2] !== void 0) add("manifest.contract-feature", F, `/public/forms/${i4}/consent/${k2}`, why(`consent.${k2}`));
-      }
-    });
-    (m.events?.subscribes ?? []).forEach((t4, i4) => {
-      if (EVENTS_SINCE_0_3.includes(t4)) add("manifest.contract-feature", F, `/events/subscribes/${i4}`, why(`the core event ${t4}`));
-    });
-  }
-  (m.events?.emits ?? []).forEach((e3, i4) => {
-    if (e3.readScopes !== void 0 && minorOf(m.contractVersion) < 3)
-      add("manifest.contract-feature", F, `/events/emits/${i4}/readScopes`, 'readScopes is new in contract 0.3; set "contractVersion": "0.3" in manifest.json and ui.json');
-  });
-  if (minorOf(m.contractVersion) < 4) {
-    const why = (what2) => `${what2} is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json`;
-    if (m.contactFields) add("manifest.contract-feature", F, "/contactFields", why("contactFields"));
-    m.scopes.forEach((s3, i4) => {
-      if (SCOPES_SINCE_0_4.includes(s3)) add("manifest.contract-feature", F, `/scopes/${i4}`, why(`the scope ${s3}`));
-    });
-  }
-  if (m.automations) {
-    if (minorOf(m.contractVersion) < 4) add("manifest.contract-feature", F, "/automations", 'automations is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json');
-    needScope("notify.contact", "/automations", "automations");
-    needScope("workflows.run", "/automations", "automations");
-    unique(m.automations, "/automations", "name");
-    checkAutomations(m, add);
-  }
-  if (m.provider) {
-    if (minorOf(m.contractVersion) < 4) add("manifest.contract-feature", F, "/provider", 'provider is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json');
-    checkProvider(m, add);
-  }
-}
-function checkProvider(m, add) {
-  const p = m.provider;
-  const bad7 = (path, message2) => add("manifest.provider", "manifest.json", `/provider${path}`, message2);
-  if (KERNEL_PROVIDER_NAMES.includes(m.name)) bad7("", `"${m.name}" is the kernel's own provider events path; a provider plugin needs another name`);
-  const problem2 = providerEndpointProblem(m);
-  if (problem2) bad7(problem2.startsWith("credential") ? "/request/credential" : "/request/url", problem2);
-  const allowed = PROVIDER_SOURCES[p.channel];
-  const names = /* @__PURE__ */ new Set();
-  const sources = /* @__PURE__ */ new Set();
-  p.request.fields.forEach((f3, i4) => {
-    if (f3.from === void 0 === (f3.value === void 0)) bad7(`/request/fields/${i4}`, `field ${f3.name} needs exactly one of from (a kernel field) or value (a fixed text)`);
-    if (f3.from !== void 0 && !allowed.includes(f3.from)) bad7(`/request/fields/${i4}/from`, `${f3.from} is not a field of the ${p.channel} channel; it has ${allowed.join(", ")}`);
-    if (f3.value !== void 0 && /[\u0000-\u001f\u007f]/.test(f3.value)) bad7(`/request/fields/${i4}/value`, "a fixed value has no control characters");
-    if (f3.name.split(".").some((part) => PROVIDER_FORBIDDEN_SEGMENTS.includes(part))) bad7(`/request/fields/${i4}/name`, `field ${f3.name} uses a name part (${PROVIDER_FORBIDDEN_SEGMENTS.join(", ")}) that a JSON body cannot hold safely`);
-    if (names.has(f3.name)) bad7(`/request/fields/${i4}/name`, `field ${f3.name} is declared twice`);
-    names.add(f3.name);
-    if (f3.from !== void 0) {
-      if (sources.has(f3.from)) bad7(`/request/fields/${i4}/from`, `the kernel field ${f3.from} is sent twice`);
-      sources.add(f3.from);
-    }
-  });
-  if (p.request.format === "json") {
-    p.request.fields.forEach((f3, i4) => {
-      for (const other of names) if (other.startsWith(`${f3.name}.`)) bad7(`/request/fields/${i4}/name`, `field ${f3.name} is also the parent of ${other}`);
-    });
-  }
-  const u2 = p.request.unsubscribe;
-  if (u2) {
-    const ub = (path, message2) => bad7(`/request/unsubscribe${path}`, message2);
-    if (p.channel !== "email") ub("", "the one-click unsubscribe pair is for email providers only");
-    if (u2.listUnsubscribe.toLowerCase() === u2.listUnsubscribePost.toLowerCase()) ub("/listUnsubscribePost", "the two unsubscribe targets need different names");
-    const cred = p.request.credential !== void 0 ? (m.http?.credentials ?? []).find((c2) => c2.name === p.request.credential) : void 0;
-    const credHeader = cred ? credentialWire(cred).header : null;
-    const targets = [["/listUnsubscribe", u2.listUnsubscribe], ["/listUnsubscribePost", u2.listUnsubscribePost]];
-    for (const [at, name] of targets) {
-      if (u2.in === "headers") {
-        if (providerHeaderRefused(name)) ub(at, `${name} is a header a provider description may not set (it could carry a key or change how the request is sent)`);
-        else if (credHeader !== null && name.toLowerCase() === credHeader) ub(at, `${name} is the header that carries the key; the unsubscribe pair may not use it`);
-      } else {
-        if (name.split(".").some((part) => PROVIDER_FORBIDDEN_SEGMENTS.includes(part))) ub(at, `${name} uses a name part (${PROVIDER_FORBIDDEN_SEGMENTS.join(", ")}) that a JSON body cannot hold safely`);
-        if (names.has(name)) ub(at, `${name} is already a body field`);
-        else if (p.request.format === "json") {
-          for (const other of names) if (other.startsWith(`${name}.`) || name.startsWith(`${other}.`)) ub(at, `${name} and the body field ${other} would nest in each other`);
-        }
-        names.add(name);
-      }
-    }
-  }
-  for (const need of p.channel === "email" ? ["to", "text", "subject", "from"] : ["to", "text"]) {
-    if (!sources.has(need)) bad7("/request/fields", `a ${p.channel} provider must send the kernel field ${need}`);
-  }
-  const statuses = /* @__PURE__ */ new Set();
-  (p.errors ?? []).forEach((e3, i4) => {
-    if (statuses.has(e3.status)) bad7(`/errors/${i4}/status`, `status ${e3.status} is listed twice`);
-    statuses.add(e3.status);
-  });
-  const values = /* @__PURE__ */ new Set();
-  (p.events?.types ?? []).forEach((t4, i4) => {
-    if (!PROVIDER_EVENT_CHANNELS[t4.event].includes(p.channel)) bad7(`/events/types/${i4}/event`, `${t4.event} is not an event of the ${p.channel} channel`);
-    if (values.has(t4.value)) bad7(`/events/types/${i4}/value`, `type ${t4.value} is listed twice`);
-    values.add(t4.value);
-  });
-}
-var AUTOMATION_BLANKS = ["contact.name", "contact.firstName", "business.name", "business.address"];
-function templatePlaceholders(text) {
-  const out = [];
-  let i4 = 0;
-  for (; ; ) {
-    const open = text.indexOf("{{", i4);
-    if (open < 0) return out;
-    const close = text.indexOf("}}", open + 2);
-    if (close < 0) return [...out, text.slice(open, open + 60)];
-    const inner = text.slice(open + 2, close);
-    const bar = inner.indexOf("|");
-    out.push((bar < 0 ? inner : inner.slice(0, bar)).trim());
-    i4 = close + 2;
-  }
-}
-function checkAutomations(m, add) {
-  const F = "manifest.json";
-  const actions = new Map(m.actions.map((a2) => [a2.name, a2]));
-  const classes = new Set((m.transactionalMessages ?? []).map((c2) => c2.name));
-  (m.automations ?? []).forEach((a2, i4) => {
-    const at = `/automations/${i4}`;
-    const wf = (m.workflows ?? []).find((w) => w.name === a2.workflow);
-    if (!wf) add("manifest.automation-workflow", F, `${at}/workflow`, `no workflow named "${a2.workflow}"`);
-    const t4 = a2.trigger;
-    if (typeof t4.action === "string") {
-      const target = actions.get(t4.action);
-      if (!target || target.kind !== "command") add("manifest.automation-trigger", F, `${at}/trigger/action`, `"${t4.action}" is not one of this plugin's command actions`);
-    } else if (typeof t4.event === "string") {
-      if (!(m.events?.subscribes ?? []).includes(t4.event)) add("manifest.automation-trigger", F, `${at}/trigger/event`, `"${t4.event}" is not in events.subscribes`);
-    } else if (typeof t4.cron === "string") {
-      if (!(m.crons ?? []).some((c2) => c2.name === t4.cron)) add("manifest.automation-trigger", F, `${at}/trigger/cron`, `no cron named "${t4.cron}"`);
-    }
-    const calls = new Set((wf?.steps ?? []).flatMap((s3) => "call" in s3 ? [s3.call] : []));
-    const seen = /* @__PURE__ */ new Set();
-    a2.messages.forEach((msg, j) => {
-      const mat = `${at}/messages/${j}`;
-      if (wf && !calls.has(msg.action)) add("manifest.automation-message", F, `${mat}/action`, `"${msg.action}" is not a call step of workflow ${a2.workflow}`);
-      if (msg.channel === "sms" && msg.subject !== void 0) add("manifest.automation-message", F, `${mat}/subject`, "a text message (sms) has no subject");
-      if (msg.template !== void 0) {
-        if (msg.subject !== void 0) add("manifest.automation-message", F, `${mat}/subject`, "a message with a template puts its subject in template.subject");
-        if (msg.channel === "sms" && msg.template.subject !== void 0) add("manifest.automation-message", F, `${mat}/template/subject`, "a text message (sms) has no subject");
-        for (const k2 of ["subject", "body"]) {
-          const bad7 = templatePlaceholders(msg.template[k2] ?? "").find((n3) => !AUTOMATION_BLANKS.includes(n3));
-          if (bad7 !== void 0)
-            add("manifest.automation-message", F, `${mat}/template/${k2}`, `"${bad7.slice(0, 60)}": an automation's template may use only ${AUTOMATION_BLANKS.join(", ")}, never values or contact.fields: text the plugin writes per person needs its own sign-off`);
-        }
-      }
-      if (msg.messageClass !== void 0 && !classes.has(msg.messageClass)) add("manifest.automation-message", F, `${mat}/messageClass`, `"${msg.messageClass}" is not one of transactionalMessages`);
-      const key = canonicalJson(msg);
-      if (seen.has(key)) add("manifest.duplicate-name", F, mat, "this message is declared twice");
-      seen.add(key);
-    });
-  });
-}
-function eventReadScopes(type, emitters) {
-  const core = CORE_EVENTS.find((e3) => e3.type === type);
-  if (core) return [core.requires];
-  const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
-  if (!emitter) return [];
-  const declared = emitter.events?.emits?.find((e3) => e3.type === type)?.readScopes ?? [];
-  const formEvent = (emitter.public?.forms ?? []).some((f3) => f3.event === type);
-  return formEvent && !declared.includes(FORM_EVENT_SCOPE) ? [...declared, FORM_EVENT_SCOPE] : declared;
-}
-var FORM_EVENT_SCOPE = "crm.contacts.read";
-function missingEventScopes(subscriber, emitters) {
-  const held = effectiveScopes(subscriber.scopes);
-  return (subscriber.events?.subscribes ?? []).map((type) => ({ type, missing: eventReadScopes(type, emitters).filter((s3) => !held.includes(s3)) })).filter((x2) => x2.missing.length > 0);
-}
-var roleMayRun = (action, role) => action.roles === void 0 || action.roles.includes(role);
-var SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
-var SCOPES_SINCE_0_3 = ["crm.consent.write"];
-var EVENTS_SINCE_0_3 = ["crm.contact.deleted"];
-var SCOPES_SINCE_0_4 = ["crm.fields.write", "crm.segments.read", "crm.segments.write"];
-var minorOf = (v) => Number(v.split(".")[1]);
-var CONTACT_FIELD_TYPE = { name: "text", email: "email", phone: "tel" };
-var CONTACT_FIELD_MAX_LENGTH = { name: 200, email: 254, phone: 40 };
-function formFieldMaxLength(field) {
-  if (field.maxLength !== void 0) return field.maxLength;
-  const cap = field.contactField ? CONTACT_FIELD_MAX_LENGTH[field.contactField] : void 0;
-  return cap === void 0 ? FORM_FIELD_DEFAULT_MAX_LENGTH : Math.min(cap, FORM_FIELD_DEFAULT_MAX_LENGTH);
-}
-function checkForms(m, scopes, add) {
-  const F = "manifest.json";
-  const forms = m.public?.forms ?? [];
-  if (!scopes.has("forms.collect")) add("manifest.scope-missing", F, "/public/forms", 'public.forms requires the scope "forms.collect"');
-  const emits = new Set((m.events?.emits ?? []).map((e3) => e3.type));
-  const ids = /* @__PURE__ */ new Set();
-  forms.forEach((form, i4) => {
-    const at = `/public/forms/${i4}`;
-    if (ids.has(form.id)) add("manifest.duplicate-name", F, `${at}/id`, `form "${form.id}" is declared twice`);
-    ids.add(form.id);
-    const names = /* @__PURE__ */ new Set();
-    const mapped = /* @__PURE__ */ new Set();
-    let total = 0;
-    form.fields.forEach((field, j) => {
-      const fat = `${at}/fields/${j}`;
-      if (names.has(field.name)) add("manifest.duplicate-name", F, `${fat}/name`, `field "${field.name}" is declared twice in form ${form.id}`);
-      names.add(field.name);
-      const prefix = RESERVED_FIELD_PREFIXES.find((p) => field.name.startsWith(p));
-      if (prefix) add("manifest.form-field-name", F, `${fat}/name`, `field names starting with ${prefix} are the kernel's own form fields`);
-      if (field.type === "select" && !field.options) add("manifest.form-options", F, fat, "a select field needs options");
-      if (field.type !== "select" && field.options) add("manifest.form-options", F, `${fat}/options`, "options are only for select fields");
-      if (field.contactField) {
-        if (field.type !== CONTACT_FIELD_TYPE[field.contactField]) {
-          add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" goes on a field of type "${CONTACT_FIELD_TYPE[field.contactField]}", not "${field.type}"`);
-        }
-        const cap = CONTACT_FIELD_MAX_LENGTH[field.contactField];
-        if (field.maxLength !== void 0 && field.maxLength > cap) {
-          add("manifest.form-length", F, `${fat}/maxLength`, `a field that fills the contact's ${field.contactField} accepts at most ${cap} characters, the contact list's own limit`);
-        }
-        if (mapped.has(field.contactField)) add("manifest.form-contact-field", F, `${fat}/contactField`, `contactField "${field.contactField}" is used twice in form ${form.id}`);
-        mapped.add(field.contactField);
-      }
-      total += formFieldMaxLength(field);
-    });
-    if (!mapped.has("email") && !mapped.has("phone")) {
-      add("manifest.form-contact-field", F, `${at}/fields`, `form ${form.id} needs a field with contactField "email" or "phone", so every submission reaches one contact`);
-    }
-    if (total > FORM_MAX_TOTAL_LENGTH) {
-      add("manifest.form-length", F, `${at}/fields`, `the fields of form ${form.id} accept ${total} characters in all (maxLength, default ${FORM_FIELD_DEFAULT_MAX_LENGTH} each); the limit is ${FORM_MAX_TOTAL_LENGTH}`);
-    }
-    if (form.event !== void 0) {
-      if (!form.event.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `${at}/event`, `a form's event starts with "${m.name}."`);
-      else if (!emits.has(form.event)) add("manifest.form-event", F, `${at}/event`, `"${form.event}" is not listed in events.emits; list it there so subscribers see it at install`);
-    }
-    if (form.thanksPath !== void 0) {
-      const problem2 = pagePathProblem(form.thanksPath);
-      if (problem2) add("manifest.form-path", F, `${at}/thanksPath`, problem2);
-    }
-  });
-}
-var MAX_PAGE_PATH = 100;
-function pagePathProblem(path) {
-  if (!path.startsWith("/")) return "a page path starts with /";
-  if (path === "/") return "a page path cannot be / itself";
-  if (path.length > MAX_PAGE_PATH) return `a page path is at most ${MAX_PAGE_PATH} characters`;
-  if (!/^[a-z0-9\/-]+$/.test(path)) return "a page path uses only lowercase letters, digits, - and /";
-  if (path.includes("//")) return "a page path has no //";
-  if (path.endsWith("/")) return "a page path does not end with /";
-  return null;
-}
-function checkPluginSchema(schema, path, add, isInput = false) {
-  const F = "manifest.json";
-  for (const problem2 of unsupportedKeywords(schema, { pluginSchema: true })) add("manifest.plugin-schema", F, path, problem2);
-  if (isInput) {
-    if (schema.type !== "object") add("manifest.plugin-schema", F, `${path}/type`, 'an action inputSchema has root "type": "object"');
-    if (schema.additionalProperties !== false) add("manifest.plugin-schema", F, `${path}/additionalProperties`, 'an action inputSchema sets "additionalProperties": false');
-  }
-}
-function versionSupported(v) {
-  const [major, minor] = v.split(".").map(Number);
-  const [kMajor, kMinor] = CONTRACT_VERSION.split(".").map(Number);
-  return major === kMajor && minor <= kMinor;
-}
-function hostCovers(allowed, host) {
-  if (allowed === host) return true;
-  if (!allowed.startsWith("*.")) return false;
-  const base = allowed.slice(2);
-  return host === base || host.endsWith(`.${base}`);
-}
-var CRON_FIELDS = [
-  ["minute", 0, 59],
-  ["hour", 0, 23],
-  ["day of month", 1, 31],
-  ["month", 1, 12],
-  ["day of week", 0, 6]
-];
-function cronProblem(expr) {
-  const parts = expr.trim().split(/\s+/);
-  if (parts.length !== 5) return `cron needs 5 fields (minute hour day-of-month month day-of-week), got ${parts.length}`;
-  for (const [i4, part] of parts.entries()) {
-    const [field, lo, hi] = CRON_FIELDS[i4];
-    for (const item of part.split(",")) {
-      const m = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(item);
-      if (!m) return `${field}: "${item}" is not a number, range, list or step`;
-      const nums = [m[2], m[3]].filter((x2) => x2 !== void 0).map(Number);
-      if (nums.some((n3) => n3 < lo || n3 > hi)) return `${field}: values must be ${lo}-${hi}`;
-      if (nums.length === 2 && nums[0] > nums[1]) return `${field}: range "${item}" is backwards`;
-      if (m[4] !== void 0 && Number(m[4]) === 0) return `${field}: step cannot be 0`;
-    }
-  }
-  return null;
-}
-function checkUi(ui, m, add) {
-  const F = "ui.json";
-  if (ui.contractVersion !== m.contractVersion) add("ui.contract-version", F, "/contractVersion", `ui.json says ${ui.contractVersion}, manifest.json says ${m.contractVersion}`);
-  const actions = new Map(m.actions.map((a2) => [a2.name, a2]));
-  const scopes = new Set(effectiveScopes(m.scopes));
-  const ids = /* @__PURE__ */ new Set();
-  const claim = (id, path) => {
-    if (ids.has(id)) add("ui.duplicate-id", F, path, `id "${id}" is used twice`);
-    ids.add(id);
-  };
-  const ref = (name, kind, path) => {
-    if (typeof name !== "string") return void 0;
-    const a2 = actions.get(name);
-    if (!a2) add("ui.action-unknown", F, path, `no action named "${name}" in manifest.json`);
-    else if (a2.kind !== kind) add("ui.action-kind", F, path, `"${name}" is a ${a2.kind}; this needs a ${kind} action`);
-    return a2;
-  };
-  const since04 = minorOf(m.contractVersion) >= 4;
-  const why04 = (what2) => `${what2} is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json`;
-  let homeCards = 0;
-  ui.pages.forEach((page, p) => {
-    claim(page.id, `/pages/${p}/id`);
-    if (page.group !== void 0 && !since04) add("manifest.contract-feature", F, `/pages/${p}/group`, why04("group"));
-    page.components.forEach((c2, i4) => {
-      const at = `/pages/${p}/components/${i4}`;
-      claim(c2.id, `${at}/id`);
-      if (c2.type === "StatCard" && c2.home !== void 0) {
-        if (!since04) add("manifest.contract-feature", F, `${at}/home`, why04("home"));
-        else if (c2.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
-      }
-      switch (c2.type) {
-        case "Form": {
-          const action = ref(c2.action, "command", `${at}/action`);
-          checkFormFields(c2, action, at, add);
-          break;
-        }
-        case "DataTable":
-        case "StatCard":
-          ref(c2.source, "query", `${at}/source`);
-          break;
-        case "Kanban":
-          ref(c2.source, "query", `${at}/source`);
-          if (c2.move !== void 0) ref(c2.move, "command", `${at}/move`);
-          break;
-        case "ApprovalCard":
-          if (!APPROVAL_SOURCES().some((s3) => scopes.has(s3))) {
-            add("ui.approval-scope", F, at, `ApprovalCard lists approvals this plugin creates; it needs one of ${APPROVAL_SOURCES().join(", ")}`);
-          }
-          break;
-      }
-    });
-  });
-}
-function checkFormFields(form, action, at, add) {
-  const F = "ui.json";
-  const fields = form.fields;
-  fields.forEach((f3, i4) => {
-    if (f3.input === "select" && !f3.options) add("ui.form-options", F, `${at}/fields/${i4}`, "a select field needs options");
-    if (f3.input !== "select" && f3.options) add("ui.form-options", F, `${at}/fields/${i4}/options`, "options are only for select fields");
-  });
-  if (!action || action.kind !== "command") return;
-  const props = action.inputSchema.properties ?? {};
-  const required = action.inputSchema.required ?? [];
-  const names = new Set(fields.map((f3) => f3.name));
-  fields.forEach((f3, i4) => {
-    if (!Object.hasOwn(props, f3.name)) add("ui.form-field-unknown", F, `${at}/fields/${i4}/name`, `"${f3.name}" is not a property of ${action.name}'s inputSchema`);
-  });
-  for (const r3 of required) {
-    if (!names.has(r3)) add("ui.form-field-missing", F, `${at}/fields`, `${action.name} requires "${r3}" but the form has no field for it`);
-  }
-}
-var RESERVED_SQL_NAME = /\b(_os_[a-z0-9_]*|_cf_[a-z0-9_]*|sqlite_[a-z0-9_]*)\b/i;
-var FORBIDDEN_SQL = /^\s*(ATTACH|DETACH|PRAGMA|VACUUM|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
-function migrationFiles(files) {
-  return Object.keys(files).filter((f3) => MIGRATION_FILE.test(f3)).sort();
-}
-function checkMigrations(files, add) {
-  const list = migrationFiles(files);
-  list.forEach((file, i4) => {
-    const n3 = Number(MIGRATION_FILE.exec(file)[1]);
-    if (n3 !== i4 + 1) add("migrations.sequence", file, "", `expected migration number ${String(i4 + 1).padStart(4, "0")}; numbers start at 0001 with no gaps or repeats`);
-    const sql = stripSql(files[file]);
-    const statements = sql.split(";").filter((s3) => s3.trim() !== "");
-    if (statements.length === 0) add("migrations.empty", file, "", "migration has no SQL statements");
-    const reserved = RESERVED_SQL_NAME.exec(sql);
-    if (reserved) add("migrations.reserved", file, "", `"${reserved[1]}" uses a reserved prefix (_os_, _cf_, sqlite_)`);
-    for (const s3 of statements) {
-      const bad7 = FORBIDDEN_SQL.exec(s3);
-      if (bad7) add("migrations.statement", file, "", `${bad7[1].toUpperCase()} is not allowed in a migration`);
-    }
-  });
-}
-function stripSql(sql) {
-  return sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, (m) => {
-    if (m.startsWith("'")) return "''";
-    if (m.startsWith("--") || m.startsWith("/*")) return " ";
-    return ` ${m.slice(1, -1).replace(/[^A-Za-z0-9_]/g, "_")} `;
-  });
-}
-function checkWorker(source, add) {
-  const F = "worker.ts";
-  const code = stripJsComments(source);
-  const lineOf = (index) => `line ${code.slice(0, index).split("\n").length}`;
-  const staticImport = /(?:^|[^\w$.])(import|export)\b\s*(type\b\s*)?([\w*{}\s,$]*?)\s*from\s*(["'])([^"'\n]*)\4/g;
-  for (const m of code.matchAll(staticImport)) {
-    const [, keyword, typeKeyword, clause, , specifier] = m;
-    const at = lineOf(m.index + m[0].indexOf(keyword));
-    if (specifier !== CONTRACT_TYPES_MODULE) {
-      add("worker.import", F, at, importMessage(specifier));
-    } else if (!typeKeyword && !allInlineTypes(clause)) {
-      add("worker.value-import", F, at, `${keyword} from "${CONTRACT_TYPES_MODULE}" must be type-only: write "${keyword} type { ... }"`);
-    }
-  }
-  for (const m of code.matchAll(/(?:^|[^\w$.])import\s*(["'])([^"'\n]*)\1/g)) {
-    add("worker.import", F, lineOf(m.index), importMessage(m[2]));
-  }
-  for (const m of code.matchAll(/\bimport\s*\(/g)) add("worker.dynamic-import", F, lineOf(m.index), "dynamic import() is not allowed");
-  for (const m of code.matchAll(/\brequire\s*\(/g)) add("worker.require", F, lineOf(m.index), "require() is not allowed");
-  if (!/(?:^|[\s;{}])export\s+default\b/.test(code)) add("worker.default-export", F, "", "worker.ts must `export default { actions: { ... } } satisfies Plugin<Scopes>`");
-}
-function allInlineTypes(clause) {
-  const inner = /^\{([\s\S]*)\}$/.exec(clause.trim());
-  if (!inner) return false;
-  const names = inner[1].split(",").map((s3) => s3.trim()).filter(Boolean);
-  return names.length > 0 && names.every((n3) => n3.startsWith("type "));
-}
-function importMessage(specifier) {
-  const why = specifier.startsWith("node:") ? "Node built-ins do not exist in the sandbox" : specifier.startsWith("cloudflare:") ? "the kernel wraps the plugin in its own Worker classes, so plugins do not import Workers runtime modules" : /^(\.|\/)/.test(specifier) ? "a v0 bundle has a single worker.ts" : /^[a-z]+:/i.test(specifier) ? "URL imports are not allowed" : "npm packages are not allowed in contract v0 (the build would fetch them from the registry); use core stubs";
-  return `import of "${specifier}" is not allowed: ${why}. The only allowed import is \`import type { ... } from "${CONTRACT_TYPES_MODULE}"\`.`;
-}
-function stripJsComments(src) {
-  let out = "";
-  let i4 = 0;
-  while (i4 < src.length) {
-    const c2 = src[i4];
-    const next2 = src[i4 + 1];
-    if (c2 === "/" && next2 === "/") {
-      while (i4 < src.length && src[i4] !== "\n") out += " ", i4++;
-    } else if (c2 === "/" && next2 === "*") {
-      const end = src.indexOf("*/", i4 + 2);
-      const stop = end === -1 ? src.length : end + 2;
-      out += src.slice(i4, stop).replace(/[^\n]/g, " ");
-      i4 = stop;
-    } else if (c2 === '"' || c2 === "'" || c2 === "`") {
-      let j = i4 + 1;
-      while (j < src.length && src[j] !== c2) {
-        if (src[j] === "\\") j++;
-        else if (c2 !== "`" && src[j] === "\n") break;
-        j++;
-      }
-      out += src.slice(i4, j + 1);
-      i4 = j + 1;
-    } else {
-      out += c2;
-      i4++;
-    }
-  }
-  return out;
-}
-function validateUpgrade(installed, next2) {
-  const report = validateBundle(next2);
-  const errors = [...report.errors];
-  const add = (code, file, path, message2) => errors.push({ code, file, path, message: message2 });
-  const before2 = safeManifest(installed);
-  const after = report.manifest;
-  const oldMigrations = migrationFiles(installed);
-  const newMigrations = migrationFiles(next2);
-  for (const file of oldMigrations) {
-    if (!Object.hasOwn(next2, file)) add("upgrade.migration-removed", file, "", "applied migrations cannot be removed; add a new migration that undoes the change");
-    else if (normalizeText(installed[file]) !== normalizeText(next2[file])) add("upgrade.migration-changed", file, "", "applied migrations cannot be edited; add a new migration instead");
-  }
-  if (before2 && after) {
-    if (before2.name !== after.name) add("upgrade.name-changed", "manifest.json", "/name", `name changed from ${before2.name} to ${after.name}`);
-    if (compareSemver(after.version, before2.version) <= 0) add("upgrade.version-not-greater", "manifest.json", "/version", `version ${after.version} must be greater than the installed ${before2.version}`);
-  }
-  const oldScopes = new Set(effectiveScopes(before2?.scopes ?? []));
-  const newScopes = effectiveScopes(after?.scopes ?? []);
-  const oldHosts = new Set(before2?.http?.allowedHosts ?? []);
-  const addedScopes = newScopes.filter((s3) => !oldScopes.has(s3));
-  const addedHosts = (after?.http?.allowedHosts ?? []).filter((h) => !oldHosts.has(h));
-  const wire = (c2) => JSON.stringify(credentialWire(c2));
-  const oldCredentials = new Map((before2?.http?.credentials ?? []).map((c2) => [c2.name, { hosts: new Set(c2.hosts), wire: wire(c2) }]));
-  const newCredentials = after?.http?.credentials ?? [];
-  const addedCredentials = newCredentials.map((c2) => c2.name).filter((n3) => !oldCredentials.has(n3));
-  const changedCredentials = newCredentials.filter((c2) => {
-    const old = oldCredentials.get(c2.name);
-    return old !== void 0 && (c2.hosts.some((h) => !old.hosts.has(h)) || wire(c2) !== old.wire);
-  }).map((c2) => c2.name);
-  const oldSubscriptions = new Set(before2?.events?.subscribes ?? []);
-  const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t4) => !oldSubscriptions.has(t4));
-  const oldForms = new Map((before2?.public?.forms ?? []).map((f3) => [f3.id, canonicalJson(f3)]));
-  const changedForms = (after?.public?.forms ?? []).filter((f3) => oldForms.get(f3.id) !== canonicalJson(f3)).map((f3) => f3.id);
-  const oldClasses = new Map((before2?.transactionalMessages ?? []).map((c2) => [c2.name, canonicalJson(c2)]));
-  const changedMessageClasses = (after?.transactionalMessages ?? []).filter((c2) => oldClasses.get(c2.name) !== canonicalJson(c2)).map((c2) => c2.name);
-  const ALL_ROLES = ["owner", "marketer", "staff"];
-  const oldRoles = new Map((before2?.actions ?? []).map((a2) => [a2.name, new Set(a2.roles ?? ALL_ROLES)]));
-  const newNames = new Set((after?.actions ?? []).map((a2) => a2.name));
-  const removedLimits = (before2?.actions ?? []).filter((a2) => !newNames.has(a2.name) && a2.roles !== void 0).map((a2) => new Set(a2.roles));
-  const wider = (roles, than) => roles.some((r3) => !than.has(r3));
-  const widenedRoles = (after?.actions ?? []).filter((a2) => {
-    const roles = a2.roles ?? ALL_ROLES;
-    const old = oldRoles.get(a2.name);
-    return old ? wider(roles, old) : removedLimits.some((limit) => wider(roles, limit));
-  }).map((a2) => a2.name);
-  const oldFields = new Map((before2?.contactFields ?? []).map((f3) => [f3.name, canonicalJson(f3)]));
-  const changedFields = (after?.contactFields ?? []).filter((f3) => oldFields.get(f3.name) !== canonicalJson(f3)).map((f3) => f3.name);
-  const removedFields = [...oldFields.keys()].filter((n3) => !(after?.contactFields ?? []).some((f3) => f3.name === n3));
-  const changedProvider = !!before2 && canonicalJson(before2.provider ?? null) !== canonicalJson(after?.provider ?? null);
-  const loosenedEvents = !before2 || !after ? [] : (before2.events?.emits ?? []).map((e3) => e3.type).filter((type) => (after.events?.emits ?? []).some((e3) => e3.type === type) && eventReadScopes(type, [before2]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
-  return {
-    ok: errors.length === 0,
-    errors,
-    manifest: after,
-    addedScopes,
-    removedScopes: [...oldScopes].filter((s3) => !newScopes.includes(s3)).sort(),
-    addedHosts,
-    addedCredentials,
-    changedCredentials,
-    addedSubscriptions,
-    addedMigrations: newMigrations.filter((f3) => !oldMigrations.includes(f3)),
-    changedForms,
-    removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f3) => f3.id === id)),
-    changedMessageClasses,
-    widenedRoles,
-    loosenedEvents,
-    changedAutomations: !before2 ? [] : (before2.automations ?? []).map((a2) => a2.name).filter((n3) => {
-      const old = automationDefinition(before2, n3);
-      const now = after ? automationDefinition(after, n3) : null;
-      return !now || canonicalJson(old) !== canonicalJson(now);
-    }),
-    changedFields,
-    removedFields,
-    changedProvider,
-    needsConsent: changedProvider || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0
-  };
-}
-function safeManifest(files) {
-  try {
-    return JSON.parse(files["manifest.json"]);
-  } catch {
-    return void 0;
-  }
-}
-function canonicalJson(v) {
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
-  if (v !== null && typeof v === "object") {
-    return `{${Object.keys(v).sort().map((k2) => `${JSON.stringify(k2)}:${canonicalJson(v[k2])}`).join(",")}}`;
-  }
-  return JSON.stringify(v);
-}
-var normalizeText = (s3) => s3.replace(/\r\n/g, "\n");
-function compareSemver(a2, b3) {
-  const parse4 = (v) => {
-    const [core, pre] = v.split("-", 2);
-    return { nums: core.split(".").map(Number), pre };
-  };
-  const x2 = parse4(a2);
-  const y = parse4(b3);
-  for (let i4 = 0; i4 < 3; i4++) if (x2.nums[i4] !== y.nums[i4]) return x2.nums[i4] - y.nums[i4];
-  if (x2.pre === y.pre) return 0;
-  if (x2.pre === void 0) return 1;
-  if (y.pre === void 0) return -1;
-  return x2.pre < y.pre ? -1 : 1;
-}
-
-// worker/kernel/schema.ts
-var KERNEL_MIGRATIONS = [
-  {
-    name: "0001_identity",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        email TEXT NOT NULL UNIQUE,
-        name TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('owner', 'marketer', 'staff')),
-        pw_hash TEXT,
-        pw_salt TEXT,
-        pw_iterations INTEGER,
-        invite_hash TEXT UNIQUE,
-        invite_expires_at TEXT,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS sessions (
-        token_hash TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users (id),
-        created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id)`
-    ]
-  },
-  {
-    name: "0002_vault",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS vault (
-        plugin TEXT NOT NULL,
-        name TEXT NOT NULL,
-        iv TEXT NOT NULL,
-        ciphertext TEXT NOT NULL,
-        key_version INTEGER NOT NULL,
-        updated_at TEXT NOT NULL,
-        updated_by TEXT NOT NULL,
-        PRIMARY KEY (plugin, name)
-      )`
-    ]
-  },
-  {
-    name: "0003_business_graph",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS companies (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        domain TEXT UNIQUE,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS contacts (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        email TEXT UNIQUE,
-        phone TEXT UNIQUE,
-        notes TEXT,
-        tags TEXT NOT NULL DEFAULT '[]',
-        company_id TEXT REFERENCES companies (id),
-        created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS deals (
-        id TEXT PRIMARY KEY,
-        contact_id TEXT NOT NULL REFERENCES contacts (id),
-        title TEXT NOT NULL,
-        stage TEXT NOT NULL,
-        amount INTEGER,
-        currency TEXT,
-        created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS deals_contact ON deals (contact_id, updated_at)`,
-      // The one chronological activity timeline. Append only: the kernel has
-      // no code that updates or deletes a row, except the deletion of a
-      // contact on an Owner's request (issue #163, deletion.ts).
-      `CREATE TABLE IF NOT EXISTS timeline (
-        id TEXT PRIMARY KEY,
-        contact_id TEXT NOT NULL REFERENCES contacts (id),
-        source TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        data TEXT,
-        at TEXT NOT NULL,
-        seq INTEGER NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS timeline_contact ON timeline (contact_id, at, seq)`
-    ]
-  },
-  {
-    name: "0004_plugin_registry",
-    statements: [
-      // A read copy of what each PluginSupervisor holds, so the kernel can
-      // list installed plugins (shell, event fan-out, cron). The supervisor
-      // Durable Object stays the source of truth.
-      `CREATE TABLE IF NOT EXISTS plugins (
-        name TEXT PRIMARY KEY,
-        display_name TEXT NOT NULL,
-        version TEXT NOT NULL,
-        manifest TEXT NOT NULL,
-        installed_at TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    name: "0005_events_workflows_notify",
-    statements: [
-      // In-app notifications to workspace users (core.notify team).
-      `CREATE TABLE IF NOT EXISTS notifications (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users (id),
-        source TEXT NOT NULL,
-        title TEXT NOT NULL,
-        body TEXT NOT NULL,
-        link TEXT,
-        created_at TEXT NOT NULL,
-        read_at TEXT
-      )`,
-      `CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, created_at)`,
-      // Every event emitted by a plugin or the core.
-      // Every event emitted by a plugin or the core, with its causation:
-      // `root_id` is the first event of the chain, `depth` the number of
-      // handler hops before it, `chain` the plugins whose handlers are on the
-      // path, `caused_by` the plugin whose call produced it (for rate limits),
-      // `status` "delivering" or "cut" (not delivered, see events.ts).
-      `CREATE TABLE IF NOT EXISTS events (
-        id TEXT PRIMARY KEY,
-        type TEXT NOT NULL,
-        source TEXT NOT NULL,
-        payload TEXT NOT NULL,
-        occurred_at TEXT NOT NULL,
-        root_id TEXT NOT NULL,
-        depth INTEGER NOT NULL,
-        chain TEXT NOT NULL,
-        caused_by TEXT,
-        status TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS events_caused_by ON events (caused_by, occurred_at)`,
-      // A plain-English log per plugin of what the kernel did about it
-      // (CLAUDE.md risk 1), starting with event chains the kernel cut.
-      `CREATE TABLE IF NOT EXISTS plugin_log (
-        id TEXT PRIMARY KEY,
-        plugin TEXT NOT NULL,
-        at TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        message TEXT NOT NULL,
-        data TEXT
-      )`,
-      `CREATE INDEX IF NOT EXISTS plugin_log_plugin ON plugin_log (plugin, at)`,
-      // Plugin workflow runs. `phase` is the kernel's own record of where the
-      // run is parked, because the local runtime reports "running" for a
-      // parked instance (docs/spike.md, issue #10).
-      `CREATE TABLE IF NOT EXISTS workflow_runs (
-        instance_id TEXT PRIMARY KEY,
-        plugin TEXT NOT NULL,
-        workflow TEXT NOT NULL,
-        phase TEXT NOT NULL,
-        outcome TEXT,
-        started_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS workflow_runs_plugin ON workflow_runs (plugin, started_at)`,
-      // Files a person uploads so a plugin can ask for sign-off on them
-      // (approval items of kind "asset"). Served same-origin from
-      // /api/assets/:id.
-      `CREATE TABLE IF NOT EXISTS assets (
-        id TEXT PRIMARY KEY,
-        content_type TEXT NOT NULL,
-        bytes BLOB NOT NULL,
-        size INTEGER NOT NULL,
-        created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    // Issue #7: tokens for the MCP endpoint (/mcp). An Owner creates one for
-    // a workspace user; the token is shown once and only its SHA-256 is
-    // stored. Revoking keeps the row (revoked_at) so the list shows it.
-    name: "0006_mcp_tokens",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS mcp_tokens (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users (id),
-        token_hash TEXT NOT NULL UNIQUE,
-        label TEXT NOT NULL,
-        created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        last_used_at TEXT,
-        revoked_at TEXT
-      )`,
-      `CREATE INDEX IF NOT EXISTS mcp_tokens_user ON mcp_tokens (user_id)`
-    ]
-  },
-  {
-    // Issue #27: live plugin previews per user, and every preview code load
-    // in the last hour, for the caps in preview-cap.ts.
-    name: "0007_previews",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS previews (
-        id TEXT PRIMARY KEY,
-        created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS previews_user ON previews (created_by, expires_at)`,
-      `CREATE TABLE IF NOT EXISTS preview_loads (
-        id TEXT PRIMARY KEY,
-        created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS preview_loads_user ON preview_loads (created_by, created_at)`
-    ]
-  },
-  {
-    // Issue #21: disabled users, the password hash algorithm per user (rows
-    // with a password before this can only be PBKDF2-SHA256), the login rate
-    // limit, and an index for purging expired sessions. ADD COLUMN has no IF
-    // NOT EXISTS; migrate() handles two isolates racing on it.
-    name: "0008_user_disable_login_limit",
-    statements: [
-      `ALTER TABLE users ADD COLUMN pw_algorithm TEXT`,
-      `UPDATE users SET pw_algorithm = 'pbkdf2-sha256' WHERE pw_hash IS NOT NULL AND pw_algorithm IS NULL`,
-      `ALTER TABLE users ADD COLUMN disabled_at TEXT`,
-      `ALTER TABLE users ADD COLUMN disabled_by TEXT`,
-      `CREATE INDEX IF NOT EXISTS sessions_expires ON sessions (expires_at)`,
-      `CREATE TABLE IF NOT EXISTS login_attempts (
-        id INTEGER PRIMARY KEY,
-        key TEXT NOT NULL,
-        at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS login_attempts_key ON login_attempts (key, at)`,
-      `CREATE INDEX IF NOT EXISTS login_attempts_at ON login_attempts (at)`
-    ]
-  },
-  {
-    // Issue #25: the plugin log is read by kind and pruned by age.
-    name: "0009_plugin_log_indexes",
-    statements: [
-      `CREATE INDEX IF NOT EXISTS plugin_log_kind ON plugin_log (plugin, kind, at)`,
-      `CREATE INDEX IF NOT EXISTS plugin_log_at ON plugin_log (at)`
-    ]
-  },
-  {
-    // Issue #76 (docs/public.md sections 6 and 9a): the pages store, the
-    // business identity settings and the one-hour draft previews. One live
-    // page per path (`pages`); every approved version is kept in
-    // `page_versions`, with who approved it and, once taken down, who
-    // unpublished it. The kernel serves the stored `document`, never the
-    // plugin's bytes.
-    name: "0010_pages",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS page_versions (
-        id TEXT PRIMARY KEY,
-        path TEXT NOT NULL,
-        plugin TEXT NOT NULL,
-        title TEXT NOT NULL,
-        description TEXT,
-        fragment TEXT NOT NULL,
-        css TEXT NOT NULL,
-        document TEXT NOT NULL,
-        style_hash TEXT NOT NULL,
-        assets TEXT NOT NULL,
-        forms TEXT NOT NULL,
-        links TEXT NOT NULL,
-        approval_id TEXT NOT NULL UNIQUE,
-        approved_by TEXT NOT NULL,
-        published_at TEXT NOT NULL,
-        unpublished_at TEXT,
-        unpublished_by TEXT
-      )`,
-      `CREATE INDEX IF NOT EXISTS page_versions_path ON page_versions (path, published_at)`,
-      `CREATE TABLE IF NOT EXISTS pages (
-        path TEXT PRIMARY KEY,
-        plugin TEXT NOT NULL,
-        version_id TEXT NOT NULL REFERENCES page_versions (id),
-        published_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS pages_plugin ON pages (plugin)`,
-      `CREATE TABLE IF NOT EXISTS page_previews (
-        id TEXT PRIMARY KEY,
-        plugin TEXT NOT NULL,
-        created_by TEXT,
-        path TEXT NOT NULL,
-        url TEXT NOT NULL,
-        document TEXT NOT NULL,
-        assets TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS page_previews_plugin ON page_previews (plugin, expires_at)`,
-      `CREATE TABLE IF NOT EXISTS business_identity (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        name TEXT NOT NULL,
-        address TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        updated_by TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    // Issue #78 (docs/public.md section 7): the public form endpoint.
-    // - page_versions.form_snapshots: each placed form as the kernel rendered
-    //   it into the stored document at publish (its declaration, that
-    //   declaration's hash, the consent text and identity line shown).
-    // - form_counters: fixed-window counters, one row per key and window,
-    //   with that key's limit; `ends_at` (ms) lets the cron delete ended
-    //   windows. Client keys hold a SHA-256 of the client IP, never the IP.
-    // - consents: what a visitor agreed to, with the exact text shown.
-    // - timeline.origin: "form" for entries the kernel wrote from a public
-    //   form, so they come back as untrusted text with source "form".
-    name: "0011_forms",
-    statements: [
-      `ALTER TABLE page_versions ADD COLUMN form_snapshots TEXT NOT NULL DEFAULT '[]'`,
-      `ALTER TABLE timeline ADD COLUMN origin TEXT`,
-      `CREATE TABLE IF NOT EXISTS form_counters (
-        key TEXT NOT NULL,
-        window_start INTEGER NOT NULL,
-        lim INTEGER NOT NULL,
-        n INTEGER NOT NULL,
-        ends_at INTEGER NOT NULL,
-        PRIMARY KEY (key, window_start)
-      )`,
-      `CREATE INDEX IF NOT EXISTS form_counters_ends ON form_counters (ends_at)`,
-      `CREATE TABLE IF NOT EXISTS consents (
-        id TEXT PRIMARY KEY,
-        contact_id TEXT NOT NULL REFERENCES contacts (id),
-        purpose TEXT NOT NULL,
-        text TEXT NOT NULL,
-        text_sha256 TEXT NOT NULL,
-        method TEXT NOT NULL,
-        plugin TEXT NOT NULL,
-        form_id TEXT NOT NULL,
-        page_path TEXT NOT NULL,
-        page_version_id TEXT NOT NULL,
-        given_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS consents_contact ON consents (contact_id, given_at)`
-    ]
-  },
-  {
-    // Issue #97: the images the live pages use, one row per image and path,
-    // with the SHA-256 recorded when that page was published. The public
-    // router looks an image up here by key instead of reading the asset list
-    // of every live page. Every change to `pages` rewrites its path's rows in
-    // the same D1 batch (pages.ts liveAssetStatements), so the two always
-    // agree. Filled here from the pages already live.
-    name: "0012_live_page_assets",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS live_page_assets (
-        asset_id TEXT NOT NULL,
-        path TEXT NOT NULL,
-        sha256 TEXT NOT NULL,
-        PRIMARY KEY (asset_id, path)
-      )`,
-      `CREATE INDEX IF NOT EXISTS live_page_assets_path ON live_page_assets (path)`,
-      `INSERT OR IGNORE INTO live_page_assets (asset_id, path, sha256)
-        SELECT json_extract(j.value, '$.assetId'), p.path, json_extract(j.value, '$.sha256')
-        FROM pages p JOIN page_versions v ON v.id = p.version_id JOIN json_each(v.assets) j`
-    ]
-  },
-  {
-    // Issue #157 (consent.ts): consent per purpose and channel. One row per
-    // consent given (express or implied) or withdrawn; `consents` keeps the
-    // exact text a public form showed, under the same id. `state` is
-    // "pending" for a form sign-up waiting for its confirmation (double
-    // opt-in). Implied rows carry the plugin that wrote them (`source`), the
-    // reason and the expiry the kernel set. The Owner's expiry periods are in
-    // `consent_settings` (defaults in consent.ts when there is no row).
-    // Every form consent recorded before this had no confirmation step; it is
-    // carried over as active express email consent, the channel those forms
-    // asked about.
-    name: "0013_contact_consents",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS contact_consents (
-        id TEXT PRIMARY KEY,
-        contact_id TEXT NOT NULL REFERENCES contacts (id),
-        purpose TEXT NOT NULL,
-        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
-        basis TEXT NOT NULL CHECK (basis IN ('express', 'implied', 'withdrawn')),
-        state TEXT NOT NULL CHECK (state IN ('active', 'pending')),
-        reason TEXT,
-        source TEXT NOT NULL,
-        recorded_by TEXT,
-        given_at TEXT NOT NULL,
-        expires_at TEXT,
-        confirmed_at TEXT,
-        confirm_sent_at TEXT,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS contact_consents_key ON contact_consents (contact_id, purpose, channel)`,
-      `INSERT OR IGNORE INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, created_at)
-        SELECT k.id, k.contact_id, k.purpose, 'email', 'express', 'active', 'public form', k.plugin, k.given_at, k.given_at
-        FROM consents k JOIN contacts c ON c.id = k.contact_id WHERE c.email IS NOT NULL`,
-      `CREATE TABLE IF NOT EXISTS consent_settings (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        implied_purchase_days INTEGER NOT NULL,
-        implied_enquiry_days INTEGER NOT NULL,
-        updated_at TEXT NOT NULL,
-        updated_by TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    // Issue #166: the uninstalled plugins whose database is kept, a read
-    // copy of each supervisor's own record, for the shell's Plugins screen.
-    name: "0015_uninstall_kept_data",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS kept_plugin_data (
-        name TEXT PRIMARY KEY,
-        display_name TEXT NOT NULL,
-        version TEXT NOT NULL,
-        uninstalled_at TEXT NOT NULL,
-        delete_after TEXT NOT NULL,
-        uninstalled_by TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    // Issue #156 (email-channel.ts): the sender of every email the kernel
-    // sends through Cloudflare Email Service, an Owner setting. One row; no
-    // row means no from address, and every email is refused until there is.
-    name: "0016_email_sender",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS email_sender (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        from_address TEXT NOT NULL,
-        from_name TEXT,
-        reply_to TEXT,
-        updated_at TEXT NOT NULL,
-        updated_by TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    // Issue #164 (send-limits.ts): the Owner's sending limits, one row
-    // (defaults in send-limits.ts when there is none); every change to them,
-    // so raising a limit is always on record; and the per-UTC-day counters of
-    // messages sent, with the once-a-day notice markers.
-    name: "0018_sending_limits",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS sending_settings (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        campaign_recipients INTEGER NOT NULL,
-        daily_messages INTEGER NOT NULL,
-        pending_per_plugin INTEGER NOT NULL,
-        updated_at TEXT NOT NULL,
-        updated_by TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS sending_limit_changes (
-        id TEXT PRIMARY KEY,
-        at TEXT NOT NULL,
-        by TEXT NOT NULL,
-        setting TEXT NOT NULL,
-        from_value INTEGER NOT NULL,
-        to_value INTEGER NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS sending_limit_changes_at ON sending_limit_changes (at)`,
-      `CREATE TABLE IF NOT EXISTS send_counters (
-        key TEXT NOT NULL,
-        day INTEGER NOT NULL,
-        n INTEGER NOT NULL,
-        PRIMARY KEY (key, day)
-      )`
-    ]
-  },
-  {
-    // Issue #162: the suppression list (suppression.ts). One row per channel,
-    // address and reason. `fingerprint` is an HMAC of the normalized address
-    // under a key derived from VAULT_KEY, and every lookup goes by it;
-    // `address` is the normalized address itself, shown to the Owner, and may
-    // be cleared (a contact deletion, #163) without losing the entry. A
-    // removal by the Owner is recorded, not deleted; a new event for the same
-    // address and reason puts it back.
-    name: "0017_suppressions",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS suppressions (
-        id TEXT PRIMARY KEY,
-        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
-        fingerprint TEXT NOT NULL,
-        address TEXT,
-        reason TEXT NOT NULL CHECK (reason IN ('hard_bounce', 'complaint', 'stop')),
-        source TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        removed_at TEXT,
-        removed_by TEXT,
-        UNIQUE (channel, fingerprint, reason)
-      )`,
-      `CREATE INDEX IF NOT EXISTS suppressions_active ON suppressions (removed_at, created_at)`
-    ]
-  },
-  {
-    // Issue #163 (deletion.ts): contact deletion on request.
-    // - contact_deletions: one row per deletion, with no personal detail:
-    //   who deleted, when, the event that told the plugins, and counts.
-    // - contact_deletion_plugins: per deletion, each plugin that could hold
-    //   the contact's data and whether it confirmed (handled the
-    //   crm.contact.deleted event without an error).
-    // - do_not_contact: a keyed one-way fingerprint (HMAC-SHA-256 under a key
-    //   derived from VAULT_KEY) of each deleted email and phone. A contact
-    //   holding a listed address gets no marketing message, whatever consent
-    //   a later import or form records. Never the address itself.
-    // This is the one place the kernel deletes timeline rows (docs/kernel.md
-    // section 20); the timeline stays append only for every other caller.
-    name: "0019_contact_deletion",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS contact_deletions (
-        id TEXT PRIMARY KEY,
-        deleted_by TEXT NOT NULL,
-        deleted_at TEXT NOT NULL,
-        event_id TEXT,
-        counts TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS contact_deletions_at ON contact_deletions (deleted_at)`,
-      `CREATE TABLE IF NOT EXISTS contact_deletion_plugins (
-        deletion_id TEXT NOT NULL REFERENCES contact_deletions (id),
-        plugin TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('waiting', 'confirmed', 'failed', 'not_subscribed', 'kept_data')),
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (deletion_id, plugin)
-      )`,
-      `CREATE TABLE IF NOT EXISTS do_not_contact (
-        fingerprint TEXT PRIMARY KEY,
-        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
-        added_at TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    // Issue #183: phone numbers in full international form. One row: the
-    // Owner's default country calling code ("1", "44"), NULL when none is set.
-    // Stored rows are not rewritten (phone.ts).
-    name: "0020_phone_settings",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS phone_settings (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        default_country_code TEXT,
-        updated_at TEXT NOT NULL,
-        updated_by TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    // Issue #168 (contract 0.4, contact-fields.ts, docs/kernel.md section 22).
-    // - contact_field_values: the values of the contact fields plugins
-    //   declare (manifest contactFields), one row per contact, plugin and
-    //   field, kept by the kernel so segments and templates can use them.
-    //   text, choice and date (YYYY-MM-DD) values are in text_value; number
-    //   and boolean (0 or 1) in num_value. `type` is the declared type when
-    //   the value was written: a value whose type no longer matches the
-    //   installed declaration is never read; it is kept (a rollback may
-    //   bring it back) and deleted only with the plugin's data or the contact.
-    // - contact_tags: one row per contact and tag, a copy of contacts.tags
-    //   kept in step by crm.ts, so a segment can find contacts by tag through
-    //   an index instead of reading every contact's JSON.
-    name: "0021_contact_fields",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS contact_field_values (
-        contact_id TEXT NOT NULL REFERENCES contacts (id),
-        plugin TEXT NOT NULL,
-        field TEXT NOT NULL,
-        type TEXT NOT NULL CHECK (type IN ('text', 'number', 'boolean', 'date', 'choice')),
-        text_value TEXT,
-        num_value REAL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (contact_id, plugin, field)
-      )`,
-      `CREATE INDEX IF NOT EXISTS contact_field_values_text ON contact_field_values (plugin, field, text_value)`,
-      `CREATE INDEX IF NOT EXISTS contact_field_values_num ON contact_field_values (plugin, field, num_value)`,
-      `CREATE TABLE IF NOT EXISTS contact_tags (
-        contact_id TEXT NOT NULL REFERENCES contacts (id),
-        tag TEXT NOT NULL,
-        PRIMARY KEY (contact_id, tag)
-      )`,
-      `CREATE INDEX IF NOT EXISTS contact_tags_tag ON contact_tags (tag, contact_id)`,
-      `INSERT OR IGNORE INTO contact_tags (contact_id, tag) SELECT c.id, j.value FROM contacts c, json_each(c.tags) j WHERE j.type = 'text'`
-    ]
-  },
-  {
-    // Issue #167 (automations.ts): automations turned on by an approval.
-    // - automations: one row per approval that turned one on, keyed by that
-    //   ticket's id, with the definition it covers (canonical JSON, compared
-    //   with the installed manifest's at every send), the daily cap and the
-    //   end date the approver saw, and its state. At most one row per plugin
-    //   and automation is active or paused; a new approval stops the old one.
-    // - automation_sends: one row per message a covered call step tried to
-    //   send, so a run step sends each message to one contact at most once and
-    //   the daily cap is counted (`counted` = 1 while the row holds a place
-    //   for its UTC day).
-    name: "0023_automations",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS automations (
-        id TEXT PRIMARY KEY,
-        plugin TEXT NOT NULL,
-        name TEXT NOT NULL,
-        definition TEXT NOT NULL,
-        daily_cap INTEGER NOT NULL,
-        ends_at TEXT NOT NULL,
-        state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'stopped', 'ended')),
-        requested_by TEXT,
-        approved_by TEXT NOT NULL,
-        approved_at TEXT NOT NULL,
-        changed_at TEXT,
-        changed_by TEXT,
-        reason TEXT
-      )`,
-      `CREATE INDEX IF NOT EXISTS automations_plugin ON automations (plugin, name, state)`,
-      `CREATE TABLE IF NOT EXISTS automation_sends (
-        id TEXT PRIMARY KEY,
-        automation_id TEXT NOT NULL,
-        day INTEGER NOT NULL,
-        run_id TEXT NOT NULL,
-        step INTEGER NOT NULL,
-        message INTEGER NOT NULL,
-        contact_id TEXT NOT NULL,
-        counted INTEGER NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'not_sent', 'ticketed')),
-        at TEXT NOT NULL,
-        UNIQUE (automation_id, run_id, step, message)
-      )`,
-      `CREATE INDEX IF NOT EXISTS automation_sends_day ON automation_sends (automation_id, day, counted)`
-    ]
-  },
-  {
-    // Issue #189 (do-not-contact.ts): an Owner may remove an address from the
-    // do-not-contact list. The entry leaves do_not_contact; this table keeps
-    // the record: who, when and the fingerprint, never the address.
-    name: "0024_do_not_contact_removals",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS do_not_contact_removals (
-        id TEXT PRIMARY KEY,
-        fingerprint TEXT NOT NULL,
-        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
-        listed_at TEXT NOT NULL,
-        removed_by TEXT NOT NULL,
-        removed_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS do_not_contact_removals_at ON do_not_contact_removals (removed_at)`
-    ]
-  },
-  {
-    // Issue #158 (contract 0.4, segments.ts, docs/kernel.md section 24).
-    // - segments: saved filters over contacts. `rule` is the checked rule as
-    //   JSON (src/shell/segment-rule.ts): tags, plugin field values, timeline
-    //   kinds and a consent channel, never an address or a name. `plugin` is
-    //   the plugin that made it, null for a workspace user. No membership is
-    //   stored: a segment is evaluated when it is read.
-    // - timeline_contact_kind: a segment's event clause looks for one kind of
-    //   entry from one source on each contact.
-    name: "0025_segments",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS segments (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        rule TEXT NOT NULL,
-        plugin TEXT,
-        created_by TEXT,
-        updated_by TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE INDEX IF NOT EXISTS segments_plugin ON segments (plugin)`,
-      `CREATE INDEX IF NOT EXISTS timeline_contact_kind ON timeline (contact_id, source, kind, at)`
-    ]
-  },
-  {
-    // Issue #155 (providers.ts): the provider plugin an Owner picked per
-    // channel, and the SMS sender it sends as. No row: the kernel's default
-    // (Cloudflare Email Service for email when bound, nothing for SMS).
-    name: "0026_channel_providers",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS channel_providers (
-        channel TEXT PRIMARY KEY CHECK (channel IN ('email', 'sms')),
-        plugin TEXT NOT NULL,
-        sender TEXT,
-        updated_at TEXT NOT NULL,
-        updated_by TEXT NOT NULL
-      )`
-    ]
-  },
-  {
-    // Issue #160 (contract 0.4, campaigns.ts, docs/kernel.md section 26): a
-    // message to a segment with one sign-off.
-    // - campaigns: one row per campaign, the message as written (template
-    //   text with kernel blanks only), the segment's rule as it was, the
-    //   state and who approved or stopped it. No contact data.
-    // - campaign_recipients: the frozen list, written once when the ticket
-    //   is made (each contact's id, the address and name the approver saw),
-    //   and each recipient's outcome. Rows are only ever removed (a contact
-    //   deleted on request, a campaign that was not approved), never added,
-    //   so the list can only shrink.
-    name: "0028_campaigns",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS campaigns (
-        id TEXT PRIMARY KEY,
-        approval_id TEXT,
-        name TEXT NOT NULL,
-        segment_id TEXT,
-        channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
-        subject TEXT,
-        body TEXT NOT NULL,
-        open_tracking INTEGER NOT NULL DEFAULT 0,
-        state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'done', 'stopped', 'rejected', 'expired', 'withdrawn', 'failed')),
-        reason TEXT,
-        created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        approved_by TEXT,
-        approved_at TEXT,
-        stopped_by TEXT,
-        finished_at TEXT,
-        waiting_until TEXT,
-        failure_noticed INTEGER NOT NULL DEFAULT 0
-      )`,
-      `CREATE INDEX IF NOT EXISTS campaigns_state ON campaigns (state, approved_at)`,
-      `CREATE INDEX IF NOT EXISTS campaigns_approval ON campaigns (approval_id)`,
-      `CREATE TABLE IF NOT EXISTS campaign_recipients (
-        campaign_id TEXT NOT NULL,
-        contact_id TEXT NOT NULL,
-        address TEXT NOT NULL,
-        name TEXT,
-        status TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'sent', 'skipped', 'failed', 'unknown', 'cancelled')),
-        reason TEXT,
-        lease TEXT,
-        provider_ref TEXT,
-        at TEXT,
-        PRIMARY KEY (campaign_id, contact_id)
-      )`,
-      `CREATE INDEX IF NOT EXISTS campaign_recipients_status ON campaign_recipients (campaign_id, status, contact_id)`,
-      `CREATE INDEX IF NOT EXISTS campaign_recipients_contact ON campaign_recipients (contact_id)`
-    ]
-  },
-  {
-    // Issue #194 (automations.ts, docs/kernel.md section 23): an event can be
-    // delivered twice, and each delivery starts its own run. `event_id` is the
-    // triggering event of the run ('' for a run not started by an event, or
-    // started before this version); at most one covered send per automation
-    // approval, declared message, contact and event.
-    name: "0029_automation_sends_event",
-    statements: [
-      `ALTER TABLE automation_sends ADD COLUMN event_id TEXT NOT NULL DEFAULT ''`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS automation_sends_event ON automation_sends (automation_id, message, contact_id, event_id) WHERE event_id <> ''`
-    ]
-  }
-];
-var SchemaAheadError = class extends Error {
-  unknown;
-  constructor(unknown) {
-    super(`the database has kernel migrations this version does not know (${unknown.join(", ")}); was opensignoff rolled back?`);
-    this.name = "SchemaAheadError";
-    this.unknown = unknown;
-  }
-};
-var ready = /* @__PURE__ */ new WeakMap();
-async function migrate(db, migrations = KERNEL_MIGRATIONS) {
-  await db.prepare("CREATE TABLE IF NOT EXISTS _kernel_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)").run();
-  const applied = async () => new Set((await db.prepare("SELECT name FROM _kernel_migrations").all()).results.map((r3) => r3.name));
-  const done = await applied();
-  const known = new Set(migrations.map((m) => m.name));
-  const unknown = [...done].filter((n3) => !known.has(n3)).sort();
-  if (unknown.length > 0) throw new SchemaAheadError(unknown);
-  for (const m of migrations) {
-    if (done.has(m.name)) continue;
-    try {
-      await db.batch([
-        ...m.statements.map((s3) => db.prepare(s3)),
-        db.prepare("INSERT OR IGNORE INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").bind(m.name, (/* @__PURE__ */ new Date()).toISOString())
-      ]);
-    } catch (err2) {
-      if (!(await applied()).has(m.name)) throw err2;
-    }
-  }
-}
-async function database(env) {
-  let p = ready.get(env.DB);
-  if (!p) {
-    p = migrate(env.DB).catch((err2) => {
-      ready.delete(env.DB);
-      throw err2;
-    });
-    ready.set(env.DB, p);
-  }
-  await p;
-  return env.DB;
-}
-var SCHEMA_AHEAD_TEXT = "opensignoff is unavailable: its database is newer than this version. Please try again later.\n";
-async function schemaRefusal(env) {
-  try {
-    await database(env);
-    return null;
-  } catch (err2) {
-    if (!(err2 instanceof SchemaAheadError)) return null;
-    console.error(`opensignoff: refusing /api, /mcp and the public routes: ${err2.message}`);
-    return new Response(SCHEMA_AHEAD_TEXT, {
-      status: 503,
-      headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" }
-    });
-  }
-}
-
-// worker/kernel/identity.ts
-var ROLES = ["owner", "marketer", "staff"];
-var PW_ALGORITHM = "pbkdf2-sha256";
-var PBKDF2_ITERATIONS = 1e5;
-var PASSWORD_MIN = 12;
-var PASSWORD_MAX = 256;
-var SESSION_COOKIE = "__Host-os_session";
-var SESSION_HOURS = 12;
-var INVITE_HOURS = 72;
-var enc = new TextEncoder();
-function b64(bytes) {
-  let s3 = "";
-  for (const b3 of bytes) s3 += String.fromCharCode(b3);
-  return btoa(s3);
-}
-function unb64(text) {
-  const s3 = atob(text);
-  const out = new Uint8Array(s3.length);
-  for (let i4 = 0; i4 < s3.length; i4++) out[i4] = s3.charCodeAt(i4);
-  return out;
-}
-var b64url = (bytes) => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-var randomToken = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
-function sameBytes(a2, b3) {
-  if (a2.length !== b3.length) return false;
-  let diff = 0;
-  for (let i4 = 0; i4 < a2.length; i4++) diff |= a2[i4] ^ b3[i4];
-  return diff === 0;
-}
-async function sameSecret(a2, b3) {
-  const [x2, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(a2)), crypto.subtle.digest("SHA-256", enc.encode(b3))]);
-  return sameBytes(new Uint8Array(x2), new Uint8Array(y));
-}
-async function hashPassword(password, salt, iterations) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256));
-}
-function passwordProblem(password) {
-  if (typeof password !== "string") return "password must be a string";
-  if (password.length < PASSWORD_MIN) return `password must be at least ${PASSWORD_MIN} characters`;
-  if (password.length > PASSWORD_MAX) return `password must be at most ${PASSWORD_MAX} characters`;
-  return null;
-}
-var EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-function normalizeEmail(email) {
-  if (typeof email !== "string") return null;
-  const e3 = email.trim().toLowerCase();
-  return e3.length <= 254 && EMAIL.test(e3) ? e3 : null;
-}
-var toUser = (r3) => ({
-  id: r3.id,
-  email: r3.email,
-  name: r3.name,
-  role: r3.role,
-  createdAt: r3.created_at,
-  active: r3.pw_hash !== null && r3.disabled_at === null,
-  disabled: r3.disabled_at !== null
-});
-async function getUser(env, id) {
-  const db = await database(env);
-  const row = await db.prepare("SELECT * FROM users WHERE id = ?").bind(id).first();
-  return row ? toUser(row) : null;
-}
-async function listUsers(env, filter = {}) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM users ORDER BY created_at, id").all()).results;
-  return rows.map(toUser).filter((u2) => !filter.roles || filter.roles.includes(u2.role));
-}
-var refuse = (status, code, message2) => ({ ok: false, status, code, message: message2 });
-async function storePassword(password) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const hash = await hashPassword(password, salt, PBKDF2_ITERATIONS);
-  return { pw_hash: b64(hash), pw_salt: b64(salt), pw_iterations: PBKDF2_ITERATIONS, pw_algorithm: PW_ALGORITHM };
-}
-async function setupOwner(env, input2) {
-  if (!env.SETUP_TOKEN) return refuse(503, "setup.unavailable", "Setup is not configured on this server.");
-  if (typeof input2.token !== "string" || !await sameSecret(input2.token, env.SETUP_TOKEN)) return refuse(403, "setup.token", "The setup token is not valid.");
-  const email = normalizeEmail(input2.email);
-  if (!email) return refuse(400, "input.invalid", "A valid email is required.");
-  if (typeof input2.name !== "string" || input2.name.trim() === "" || input2.name.length > 120) return refuse(400, "input.invalid", "A name of 1 to 120 characters is required.");
-  const pw = passwordProblem(input2.password);
-  if (pw) return refuse(400, "input.invalid", pw);
-  const db = await database(env);
-  const id = crypto.randomUUID();
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const stored = await storePassword(input2.password);
-  const res = await db.prepare(
-    "INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, pw_algorithm, created_at) SELECT ?, ?, ?, 'owner', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)"
-  ).bind(id, email, input2.name.trim(), stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, now).run();
-  if (res.meta.changes !== 1) return refuse(409, "setup.done", "This workspace already has an owner.");
-  return { ok: true, user: await getUser(env, id) };
-}
-async function inviteUser(env, input2) {
-  const email = normalizeEmail(input2.email);
-  if (!email) return refuse(400, "input.invalid", "A valid email is required.");
-  if (typeof input2.name !== "string" || input2.name.trim() === "" || input2.name.length > 120) return refuse(400, "input.invalid", "A name of 1 to 120 characters is required.");
-  if (!ROLES.includes(input2.role)) return refuse(400, "input.invalid", "role must be owner, marketer or staff.");
-  const db = await database(env);
-  const token = randomToken();
-  const id = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + INVITE_HOURS * 36e5).toISOString();
-  try {
-    await db.prepare("INSERT INTO users (id, email, name, role, invite_hash, invite_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, email, input2.name.trim(), input2.role, await sha2562(token), expiresAt, (/* @__PURE__ */ new Date()).toISOString()).run();
-  } catch (err2) {
-    if (/UNIQUE/i.test(String(err2))) return refuse(409, "user.exists", "A user with this email already exists.");
-    throw err2;
-  }
-  return { ok: true, user: await getUser(env, id), inviteToken: token, expiresAt };
-}
-async function acceptInvite(env, input2) {
-  if (typeof input2.token !== "string" || input2.token === "") return refuse(400, "input.invalid", "token is required.");
-  const pw = passwordProblem(input2.password);
-  if (pw) return refuse(400, "input.invalid", pw);
-  const db = await database(env);
-  const tokenHash = await sha2562(input2.token);
-  const found = await db.prepare("SELECT id FROM users WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL AND disabled_at IS NULL").bind(tokenHash, (/* @__PURE__ */ new Date()).toISOString()).first();
-  if (!found) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
-  const stored = await storePassword(input2.password);
-  const row = await db.prepare(
-    "UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, pw_algorithm = ?, invite_hash = NULL, invite_expires_at = NULL WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL AND disabled_at IS NULL RETURNING *"
-  ).bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, tokenHash, (/* @__PURE__ */ new Date()).toISOString()).first();
-  if (!row) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
-  return { ok: true, user: toUser(row) };
-}
-async function reissueInvite(env, userId) {
-  const db = await database(env);
-  const token = randomToken();
-  const expiresAt = new Date(Date.now() + INVITE_HOURS * 36e5).toISOString();
-  const row = await db.prepare("UPDATE users SET invite_hash = ?, invite_expires_at = ? WHERE id = ? AND pw_hash IS NULL AND disabled_at IS NULL RETURNING *").bind(await sha2562(token), expiresAt, userId).first();
-  if (!row) return refuse(404, "invite.unknown", "No pending invite for this user.");
-  return { ok: true, user: toUser(row), inviteToken: token, expiresAt };
-}
-var DUMMY_SALT = new Uint8Array(16);
-var LOGIN_WINDOW_MINUTES = 15;
-var LOGIN_MAX_PER_EMAIL = 5;
-var LOGIN_MAX_PER_IP = 30;
-var WINDOW_MS = LOGIN_WINDOW_MINUTES * 6e4;
-async function recordAttempt(db, key, max2, now) {
-  const since = new Date(now - WINDOW_MS).toISOString();
-  const row = await db.prepare("INSERT INTO login_attempts (key, at) SELECT ?, ? WHERE (SELECT COUNT(*) FROM login_attempts WHERE key = ? AND at > ?) < ? RETURNING id").bind(key, new Date(now).toISOString(), key, since, max2).first();
-  if (row) return { ok: true, id: row.id };
-  const oldest = await db.prepare("SELECT MIN(at) AS at FROM login_attempts WHERE key = ? AND at > ?").bind(key, since).first();
-  const until = (oldest?.at ? Date.parse(oldest.at) : now) + WINDOW_MS;
-  return { ok: false, retryAfter: Math.max(1, Math.ceil((until - now) / 1e3)) };
-}
-var tooMany = (retryAfter) => ({
-  ...refuse(429, "auth.rate_limited", "Too many failed sign-in attempts. Wait a few minutes and try again."),
-  retryAfter
-});
-async function checkLogin(env, input2, from = {}) {
-  const email = normalizeEmail(input2.email);
-  const password = typeof input2.password === "string" && input2.password.length <= PASSWORD_MAX ? input2.password : "";
-  const db = await database(env);
-  const now = Date.now();
-  const ipKey = from.ip ? `ip:${await sha2562(from.ip)}` : null;
-  const emailKey = email ? `email:${await sha2562(email)}` : null;
-  let emailAttempt = null;
-  if (emailKey) {
-    const a2 = await recordAttempt(db, emailKey, LOGIN_MAX_PER_EMAIL, now);
-    if (!a2.ok) return tooMany(a2.retryAfter);
-    emailAttempt = a2.id;
-  }
-  let ipAttempt = null;
-  if (ipKey) {
-    const a2 = await recordAttempt(db, ipKey, LOGIN_MAX_PER_IP, now);
-    if (!a2.ok) {
-      if (emailAttempt !== null) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(emailAttempt).run();
-      return tooMany(a2.retryAfter);
-    }
-    ipAttempt = a2.id;
-  }
-  const failed3 = refuse(401, "auth.failed", "The email or password is not correct.");
-  const row = email ? await db.prepare("SELECT * FROM users WHERE email = ?").bind(email).first() : null;
-  const algorithm = row?.pw_algorithm ?? PW_ALGORITHM;
-  if (row && row.pw_hash !== null && algorithm !== PW_ALGORITHM) console.error(`user ${row.id} has a password hash with unknown algorithm ${algorithm}`);
-  if (!row || row.pw_hash === null || row.pw_salt === null || row.pw_iterations === null || row.disabled_at !== null || algorithm !== PW_ALGORITHM) {
-    await hashPassword(password, DUMMY_SALT, PBKDF2_ITERATIONS);
-    return failed3;
-  }
-  const got = await hashPassword(password, unb64(row.pw_salt), row.pw_iterations);
-  if (!sameBytes(got, unb64(row.pw_hash))) {
-    if (row.pw_iterations < PBKDF2_ITERATIONS) await hashPassword(password, DUMMY_SALT, PBKDF2_ITERATIONS - row.pw_iterations);
-    return failed3;
-  }
-  if (emailKey) await db.prepare("DELETE FROM login_attempts WHERE key = ?").bind(emailKey).run();
-  if (ipAttempt !== null) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(ipAttempt).run();
-  if (row.pw_algorithm !== PW_ALGORITHM || row.pw_iterations !== PBKDF2_ITERATIONS) {
-    const stored = await storePassword(password);
-    await db.prepare("UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, pw_algorithm = ? WHERE id = ? AND pw_hash = ?").bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, row.id, row.pw_hash).run();
-  }
-  return { ok: true, user: toUser(row) };
-}
-async function disableUser(env, actor, targetId) {
-  if (targetId === actor.id) return refuse(409, "user.self", "You cannot disable your own account. Another Owner can.");
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const row = await db.prepare(
-    `UPDATE users SET disabled_at = ?, disabled_by = ?, invite_hash = NULL, invite_expires_at = NULL
-       WHERE id = ? AND disabled_at IS NULL
-         AND (role <> 'owner' OR pw_hash IS NULL
-              OR EXISTS (SELECT 1 FROM users o WHERE o.id <> users.id AND o.role = 'owner' AND o.pw_hash IS NOT NULL AND o.disabled_at IS NULL))
-       RETURNING *`
-  ).bind(now, actor.id, targetId).first();
-  if (!row) {
-    const current = await db.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first();
-    if (!current) return refuse(404, "user.unknown", "No user with this id.");
-    if (current.disabled_at !== null) return refuse(409, "user.disabled", "This user is already disabled.");
-    return refuse(409, "user.last_owner", "This is the last active Owner, so it cannot be disabled.");
-  }
-  const sessions = await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetId).run();
-  const tokens = await db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, targetId).run();
-  return { ok: true, user: toUser(row), sessionsEnded: sessions.meta.changes, tokensRevoked: tokens.meta.changes };
-}
-async function enableUser(env, targetId) {
-  const db = await database(env);
-  const row = await db.prepare("UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = ? AND disabled_at IS NOT NULL RETURNING *").bind(targetId).first();
-  if (!row) {
-    const current = await db.prepare("SELECT id FROM users WHERE id = ?").bind(targetId).first();
-    if (!current) return refuse(404, "user.unknown", "No user with this id.");
-    return refuse(409, "user.not_disabled", "This user is not disabled.");
-  }
-  return { ok: true, user: toUser(row) };
-}
-var PURGE_BATCH = 1e3;
-async function purgeExpired(env, at = /* @__PURE__ */ new Date(), limit = PURGE_BATCH) {
-  const db = await database(env);
-  const sessions = await db.prepare("DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ?)").bind(at.toISOString(), limit).run();
-  const attempts = await db.prepare("DELETE FROM login_attempts WHERE id IN (SELECT id FROM login_attempts WHERE at <= ? LIMIT ?)").bind(new Date(at.getTime() - WINDOW_MS).toISOString(), limit).run();
-  return { sessions: sessions.meta.changes, loginAttempts: attempts.meta.changes };
-}
-async function createSession(env, userId) {
-  const db = await database(env);
-  const token = randomToken();
-  const now = Date.now();
-  const expiresAt = new Date(now + SESSION_HOURS * 36e5).toISOString();
-  const r3 = await db.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) SELECT ?, id, ?, ? FROM users WHERE id = ? AND disabled_at IS NULL").bind(await sha2562(token), new Date(now).toISOString(), expiresAt, userId).run();
-  return r3.meta.changes > 0 ? { token, expiresAt } : null;
-}
-async function sessionUser(env, token) {
-  const db = await database(env);
-  const row = await db.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.pw_hash IS NOT NULL AND u.disabled_at IS NULL").bind(await sha2562(token), (/* @__PURE__ */ new Date()).toISOString()).first();
-  return row ? toUser(row) : null;
-}
-async function endSession(env, token) {
-  const db = await database(env);
-  await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha2562(token)).run();
-}
-var sessionCookie = (token) => `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}`;
-var clearedCookie = () => `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
-function cookieToken(header) {
-  if (!header) return null;
-  for (const part of header.split(";")) {
-    const [k2, ...v] = part.trim().split("=");
-    if (k2 === SESSION_COOKIE) return v.join("=") || null;
-  }
-  return null;
-}
-
-// worker/kernel/team.ts
-var NotifyInputError = class extends Error {
-};
-async function notifyTeam(env, source, message2) {
-  if (typeof message2 !== "object" || message2 === null) throw new NotifyInputError("message must be an object");
-  for (const k2 of Object.keys(message2)) if (!["title", "body", "roles"].includes(k2)) throw new NotifyInputError(`unknown field ${k2}`);
-  const { title, body } = message2;
-  if (typeof title !== "string" || title === "" || title.length > 120) throw new NotifyInputError("title must be 1 to 120 characters");
-  if (typeof body !== "string" || body.length > 2e3) throw new NotifyInputError("body must be at most 2000 characters");
-  let roles = ["owner"];
-  if (message2.roles !== void 0) {
-    if (!Array.isArray(message2.roles) || message2.roles.length === 0 || !message2.roles.every((r3) => ROLES.includes(r3))) throw new NotifyInputError("roles must be a non-empty list of owner, marketer, staff");
-    roles = message2.roles;
-  }
-  const users = (await listUsers(env, { roles })).filter((u2) => u2.active);
-  return notifyUsers(env, source, users.map((u2) => u2.id), { title, body, link: null });
-}
-async function notifyUsers(env, source, userIds, n3) {
-  if (userIds.length === 0) return 0;
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.batch(
-    userIds.map(
-      (u2) => db.prepare("INSERT INTO notifications (id, user_id, source, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), u2, source, n3.title, n3.body, n3.link, now)
-    )
-  );
-  return userIds.length;
-}
-async function listNotifications(env, userId, unreadOnly) {
-  const db = await database(env);
-  const rows = (await db.prepare(`SELECT * FROM notifications WHERE user_id = ? ${unreadOnly ? "AND read_at IS NULL" : ""} ORDER BY created_at DESC, id LIMIT 200`).bind(userId).all()).results;
-  return rows.map((r3) => ({ id: r3.id, source: r3.source, title: r3.title, body: r3.body, link: r3.link, createdAt: r3.created_at, readAt: r3.read_at }));
-}
-async function markRead(env, userId, id) {
-  const db = await database(env);
-  const r3 = await db.prepare("UPDATE notifications SET read_at = COALESCE(read_at, ?) WHERE id = ? AND user_id = ?").bind((/* @__PURE__ */ new Date()).toISOString(), id, userId).run();
-  return r3.meta.changes > 0;
-}
-
-// worker/kernel/registry.ts
-async function register(env, manifest, installedAt) {
-  const db = await database(env);
-  const displayName = manifest.displayName ?? manifest.name;
-  await db.prepare(
-    "INSERT INTO plugins (name, display_name, version, manifest, installed_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET display_name = excluded.display_name, version = excluded.version, manifest = excluded.manifest, installed_at = excluded.installed_at"
-  ).bind(manifest.name, displayName, manifest.version, JSON.stringify(manifest), installedAt).run();
-}
-async function installedPlugins(env) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM plugins ORDER BY name").all()).results;
-  return rows.map((r3) => ({ name: r3.name, displayName: r3.display_name, version: r3.version, manifest: JSON.parse(r3.manifest), installedAt: r3.installed_at }));
-}
-async function registryEntry(env, name) {
-  return (await installedPlugins(env)).find((p) => p.name === name) ?? null;
-}
-async function unregister(env, name) {
-  const db = await database(env);
-  await db.prepare("DELETE FROM plugins WHERE name = ?").bind(name).run();
-}
-var KEEP_DATA_DAYS = 30;
-async function recordKeptData(env, e3) {
-  const db = await database(env);
-  await db.prepare(
-    "INSERT INTO kept_plugin_data (name, display_name, version, uninstalled_at, delete_after, uninstalled_by) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET display_name = excluded.display_name, version = excluded.version, uninstalled_at = excluded.uninstalled_at, delete_after = excluded.delete_after, uninstalled_by = excluded.uninstalled_by"
-  ).bind(e3.name, e3.displayName, e3.version, e3.uninstalledAt, e3.deleteAfter, e3.uninstalledBy).run();
-}
-async function forgetKeptData(env, name) {
-  const db = await database(env);
-  await db.prepare("DELETE FROM kept_plugin_data WHERE name = ?").bind(name).run();
-}
-async function keptPluginData(env) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM kept_plugin_data ORDER BY name").all()).results;
-  return rows.map((r3) => ({ name: r3.name, displayName: r3.display_name, version: r3.version, uninstalledAt: r3.uninstalled_at, deleteAfter: r3.delete_after, uninstalledBy: r3.uninstalled_by }));
-}
-
-// worker/kernel/events.ts
-var EventInputError = class extends Error {
-};
-var MAX_HOPS = 5;
-var EMIT_LIMIT_PER_MINUTE = 60;
-var WRITE_EVENT_LIMIT_PER_MINUTE = 1e3;
-var MAX_PAYLOAD = 64 * 1024;
-function emitLimit(env) {
-  if (testMode(env) && env.TEST_EMIT_LIMIT) return Number(env.TEST_EMIT_LIMIT);
-  return EMIT_LIMIT_PER_MINUTE;
-}
-async function pluginLog(env, plugin, kind, message2, data) {
-  const db = await database(env);
-  await db.prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), plugin, (/* @__PURE__ */ new Date()).toISOString(), kind, message2, data === void 0 ? null : JSON.stringify(data)).run();
-}
-var LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "automation.failed"];
-var LOG_ROUTINE_DAYS = 30;
-var LOG_ATTENTION_DAYS = 365;
-var LOG_TEXT_CAP = 2e3;
-var LOG_PAGE = 200;
-function pluginText(text) {
-  return { kind: "untrusted_text", text: text.length > LOG_TEXT_CAP ? `${text.slice(0, LOG_TEXT_CAP)} [cut: ${text.length} characters in all]` : text, source: "plugin" };
-}
-var isLogCursor = (s3) => /^\d{4}-\d\d-\d\dT[\d:.]+Z\|[\w-]{1,64}$/.test(s3);
-async function readPluginLog(env, plugin, opts = {}) {
-  const db = await database(env);
-  const limit = Math.min(Math.max(Math.floor(opts.limit ?? LOG_PAGE), 1), LOG_PAGE);
-  const where = ["plugin = ?"];
-  const args = [plugin];
-  if (opts.before !== void 0) {
-    const bar = opts.before.indexOf("|");
-    const at = opts.before.slice(0, bar);
-    where.push("(at < ? OR (at = ? AND id < ?))");
-    args.push(at, at, opts.before.slice(bar + 1));
-  }
-  if (opts.kinds && opts.kinds.length > 0) {
-    where.push(`kind IN (${opts.kinds.map(() => "?").join(", ")})`);
-    args.push(...opts.kinds);
-  }
-  const rows = (await db.prepare(`SELECT * FROM plugin_log WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).bind(...args, limit + 1).all()).results;
-  const page = rows.slice(0, limit);
-  const last = page[page.length - 1];
-  return {
-    log: page.map((r3) => ({ id: r3.id, at: r3.at, kind: r3.kind, message: r3.message, data: r3.data === null ? null : JSON.parse(r3.data) })),
-    next: rows.length > limit && last ? `${last.at}|${last.id}` : null
-  };
-}
-var LOG_PRUNE_BATCH = 1e3;
-async function prunePluginLog(env, at = /* @__PURE__ */ new Date(), limit = LOG_PRUNE_BATCH) {
-  const db = await database(env);
-  const day = 864e5;
-  const keep = LOG_ATTENTION_KINDS.map(() => "?").join(", ");
-  const routine = await db.prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${keep}) AND at <= ? LIMIT ?)`).bind(...LOG_ATTENTION_KINDS, new Date(at.getTime() - LOG_ROUTINE_DAYS * day).toISOString(), limit).run();
-  const left = limit - routine.meta.changes;
-  if (left <= 0) return routine.meta.changes;
-  const old = await db.prepare("DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE at <= ? LIMIT ?)").bind(new Date(at.getTime() - LOG_ATTENTION_DAYS * day).toISOString(), left).run();
-  return routine.meta.changes + old.meta.changes;
-}
-async function recordEcho(env, plugin, data) {
-  try {
-    await pluginLog(env, plugin, "event.echo", `The event ${data.type} was not delivered back to plugin ${plugin}, whose own handler caused it.`, data);
-  } catch (err2) {
-    console.error(`could not log an echo for ${plugin}: ${errorMessage(err2)}`);
-  }
-}
-async function recordCut(env, plugin, reason, data) {
-  try {
-    const db = await database(env);
-    const since = new Date(Date.now() - 10 * 6e4).toISOString();
-    const recent = await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = 'event.cut' AND at > ? LIMIT 1").bind(plugin, since).first();
-    await pluginLog(env, plugin, "event.cut", reason, data);
-    if (!recent) {
-      await notifyTeam(env, "core", { title: `Stopped an event chain from plugin ${plugin}`, body: `${reason} Details are in the plugin's log.` });
-    }
-  } catch (err2) {
-    console.error(`could not record a cut event chain for ${plugin}: ${errorMessage(err2)}`);
-  }
-}
-async function emitEvent(env, source, type, payload, causedBy, cause) {
-  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) throw new EventInputError("payload must be an object");
-  const text = JSON.stringify(payload);
-  if (text.length > MAX_PAYLOAD) throw new EventInputError(`payload must be at most ${MAX_PAYLOAD} characters as JSON`);
-  const db = await database(env);
-  const eventId = crypto.randomUUID();
-  const now = Date.now();
-  const depth = cause ? cause.depth + 1 : 0;
-  const chain = cause?.chain ?? [];
-  let cut;
-  if (depth >= MAX_HOPS) cut = `The event ${type} was ${depth} handler steps away from the event that started the chain; the limit is ${MAX_HOPS}. It was not delivered.`;
-  if (!cut && causedBy) {
-    const since = new Date(now - 6e4).toISOString();
-    const writes = source === "core" && depth === 0;
-    const sql = writes ? "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND source = 'core' AND depth = 0" : "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND NOT (source = 'core' AND depth = 0)";
-    const { n: n3 } = await db.prepare(sql).bind(causedBy, since).first();
-    if (writes && n3 >= WRITE_EVENT_LIMIT_PER_MINUTE) cut = `The CRM writes of plugin ${causedBy} caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the write itself was saved.`;
-    if (!writes && n3 >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
-  }
-  await db.prepare("INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(eventId, type, source, text, new Date(now).toISOString(), cause?.rootId ?? eventId, depth, JSON.stringify(chain), causedBy, cut ? "cut" : "delivering").run();
-  if (cut) {
-    await recordCut(env, causedBy ?? source, cut, { eventId, type, depth, chain, rootId: cause?.rootId ?? eventId });
-    return { eventId, delivered: false, cut };
-  }
-  await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
-  return { eventId, delivered: true };
-}
-async function emitCoreEvent(env, type, payload, causedBy, cause) {
-  try {
-    await emitEvent(env, "core", type, payload, causedBy, cause);
-  } catch (err2) {
-    console.error(`core event ${type} was not emitted: ${errorMessage(err2)}`);
-  }
-}
-async function loadEvent(env, eventId) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT * FROM events WHERE id = ? AND status = 'delivering'").bind(eventId).first();
-  if (!r3) return null;
-  return {
-    event: { eventId: r3.id, type: r3.type, source: r3.source, occurredAt: r3.occurred_at, payload: { kind: "untrusted_data", value: JSON.parse(r3.payload), source: "event" } },
-    rootId: r3.root_id,
-    depth: r3.depth,
-    chain: JSON.parse(r3.chain)
-  };
-}
-var causeForHandler = (ev, plugin) => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin] });
-async function subscribersOf(env, type, chain = []) {
-  const installed = await installedPlugins(env);
-  const needs = eventReadScopes(type, installed.map((p) => p.manifest));
-  return installed.filter((p) => !chain.includes(p.name) && mayReceive(p.manifest, type, needs)).map((p) => p.name);
-}
-var mayReceive = (m, type, needs) => {
-  const scopes = effectiveScopes(m.scopes);
-  return scopes.includes("events.subscribe") && (m.events?.subscribes ?? []).includes(type) && needs.every((s3) => scopes.includes(s3));
-};
-async function mayReceiveNow(env, m, type) {
-  const installed = await installedPlugins(env);
-  return mayReceive(m, type, eventReadScopes(type, installed.map((p) => p.manifest)));
-}
-async function noticeWithheld(env, type) {
-  try {
-    const installed = await installedPlugins(env);
-    const needs = eventReadScopes(type, installed.map((p) => p.manifest));
-    if (needs.length === 0) return;
-    const db = await database(env);
-    const fresh = [];
-    for (const p of installed) {
-      const scopes = effectiveScopes(p.manifest.scopes);
-      if (!scopes.includes("events.subscribe") || !(p.manifest.events?.subscribes ?? []).includes(type)) continue;
-      const missing = needs.filter((s3) => !scopes.includes(s3));
-      if (missing.length === 0) continue;
-      const told = await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = 'event.withheld' AND instr(message, ?) > 0 LIMIT 1").bind(p.name, `event ${type} `).first();
-      if (told) continue;
-      fresh.push({ name: p.name, missing });
-    }
-    if (fresh.length === 0) return;
-    await notifyTeam(env, "core", {
-      title: `Some plugins no longer receive the event ${type}`,
-      body: `The event ${type} carries contact details, so a plugin needs the scope it requires to receive it. Not receiving it now: ${fresh.map((f3) => `${f3.name} (lacks ${f3.missing.join(", ")})`).join("; ")}. Upgrade the plugin with that scope, through a sign-off, to receive it again.`
-    });
-    for (const f3 of fresh) await pluginLog(env, f3.name, "event.withheld", `The event ${type} is not delivered to plugin ${f3.name}, which lacks ${f3.missing.join(", ")}.`, { type, missing: f3.missing });
-  } catch (err2) {
-    console.error(`could not record withheld event ${type}: ${errorMessage(err2)}`);
-  }
-}
-
-// worker/kernel/phone.ts
-var PhoneSettingsError = class extends Error {
-};
-var strip = (s3) => s3.trim().replace(/[\s().-]/g, "");
-var INTERNATIONAL = /^[1-9][0-9]{6,14}$/;
-function normalizeCountryCode(raw2) {
-  if (typeof raw2 !== "string") return null;
-  const m = /^\+?([1-9][0-9]{0,2})$/.exec(strip(raw2));
-  return m ? m[1] : null;
-}
-function parsePhone(phone, defaultCode = null) {
-  if (typeof phone !== "string") return null;
-  const p = strip(phone);
-  const inter = /^\+[0-9]+$/.test(p) ? p.slice(1) : /^00[0-9]+$/.test(p) ? p.slice(2) : null;
-  if (inter !== null) return INTERNATIONAL.test(inter) ? { e164: `+${inter}`, local: p } : null;
-  if (!/^[0-9]{7,15}$/.test(p)) return null;
-  if (defaultCode === null) return { e164: null, local: p };
-  const full = `${defaultCode}${p.startsWith("0") ? p.slice(1) : p}`;
-  return INTERNATIONAL.test(full) ? { e164: `+${full}`, local: p } : { e164: null, local: p };
-}
-function normalizePhone(phone, defaultCode = null) {
-  const parts = parsePhone(phone, defaultCode);
-  return parts === null ? null : parts.e164 ?? parts.local;
-}
-function phoneForms(phone, defaultCode = null) {
-  const parts = parsePhone(phone, defaultCode);
-  if (parts === null) return [];
-  const out = /* @__PURE__ */ new Set();
-  if (parts.e164 !== null) {
-    const digits = parts.e164.slice(1);
-    out.add(parts.e164).add(digits).add(`00${digits}`);
-    if (defaultCode !== null && digits.startsWith(defaultCode)) {
-      const national = digits.slice(defaultCode.length);
-      out.add(national).add(`0${national}`);
-    }
-  }
-  out.add(parts.local);
-  return [...out];
-}
-function e164Candidates(phone, defaultCode = null) {
-  const parts = parsePhone(phone, defaultCode);
-  if (parts === null) return [];
-  const out = [];
-  if (parts.e164 !== null) out.push(parts.e164);
-  if (defaultCode !== null && /^[0-9]+$/.test(parts.local) && parts.local.startsWith(defaultCode) && INTERNATIONAL.test(parts.local)) out.push(`+${parts.local}`);
-  return [...new Set(out)];
-}
-async function defaultCountryCode(env) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT default_country_code AS c FROM phone_settings WHERE id = 1").first();
-  return r3?.c ?? null;
-}
-async function phoneSettings(env) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT default_country_code, updated_at, updated_by FROM phone_settings WHERE id = 1").first();
-  return r3 ? { defaultCountryCode: r3.default_country_code, updatedAt: r3.updated_at, updatedBy: r3.updated_by } : { defaultCountryCode: null, updatedAt: null, updatedBy: null };
-}
-async function setPhoneSettings(env, input2, userId) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) throw new PhoneSettingsError("settings must be an object");
-  const i4 = input2;
-  for (const k2 of Object.keys(i4)) if (k2 !== "defaultCountryCode") throw new PhoneSettingsError(`unknown field ${k2}`);
-  let code = null;
-  if (i4.defaultCountryCode !== null) {
-    code = normalizeCountryCode(i4.defaultCountryCode);
-    if (code === null) throw new PhoneSettingsError("defaultCountryCode must be a country calling code such as +1 or 44, or null");
-  }
-  const db = await database(env);
-  const current = await defaultCountryCode(env);
-  if (current !== null && code !== null && code !== current && await db.prepare("SELECT 1 FROM contacts WHERE phone IS NOT NULL AND phone NOT LIKE '+%' LIMIT 1").first()) {
-    throw new PhoneSettingsError("Some contacts have phone numbers written without a country code, so changing the default country would change which numbers they are. Clear the default country first, or rewrite those numbers with a + and the country code.");
-  }
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare("INSERT INTO phone_settings (id, default_country_code, updated_at, updated_by) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET default_country_code = excluded.default_country_code, updated_at = excluded.updated_at, updated_by = excluded.updated_by").bind(code, now, userId).run();
-  return { defaultCountryCode: code, updatedAt: now, updatedBy: userId };
-}
-
-// worker/kernel/crm.ts
-var CrmInputError = class extends Error {
-};
-var bad = (message2) => {
-  throw new CrmInputError(message2);
-};
-var MAX_FUTURE_MS = 24 * 36e5;
-var LIMITS = { name: 200, notes: 5e3, tag: 40, tags: 20, summary: 1e3, title: 200, data: 16384 };
-var PHONE_BAD = "phone must be 7 to 15 digits, optionally starting with + or 00";
-async function contactByPhone(db, phone, cc) {
-  const forms = phoneForms(phone, cc);
-  if (forms.length === 0) return null;
-  return db.prepare(`SELECT * FROM contacts WHERE phone IN (${forms.map(() => "?").join(", ")}) ORDER BY (phone = ?) DESC, created_at LIMIT 1`).bind(...forms, forms[0]).first();
-}
-function optText(v, field, max2) {
-  if (v === void 0) return void 0;
-  if (typeof v !== "string") return bad(`${field} must be a string`);
-  if (v.length > max2) return bad(`${field} must be at most ${max2} characters`);
-  return v;
-}
-function checkTags(v) {
-  if (v === void 0) return void 0;
-  if (!Array.isArray(v) || v.length > LIMITS.tags) return bad(`tags must be an array of at most ${LIMITS.tags} strings`);
-  for (const t4 of v) if (typeof t4 !== "string" || t4 === "" || t4.length > LIMITS.tag) bad(`each tag must be 1 to ${LIMITS.tag} characters`);
-  return [...new Set(v)];
-}
-function checkTimestamp(v, field) {
-  if (v === void 0) return void 0;
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) || Number.isNaN(Date.parse(v))) return bad(`${field} must be an ISO 8601 UTC timestamp`);
-  return new Date(v).toISOString();
-}
-function checkLimit(v, dflt = 50) {
-  if (v === void 0) return dflt;
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 100) return bad("limit must be an integer from 1 to 100");
-  return v;
-}
-function tagStatements(db, contactId, tags) {
-  return [db.prepare("DELETE FROM contact_tags WHERE contact_id = ?").bind(contactId), ...tags.map((t4) => db.prepare("INSERT OR IGNORE INTO contact_tags (contact_id, tag) VALUES (?, ?)").bind(contactId, t4))];
-}
-var isPlainObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var wrap = (text, source) => text === null ? null : { kind: "untrusted_text", text, source };
-var toContact = (r3) => ({
-  id: r3.id,
-  name: wrap(r3.name, "plugin"),
-  email: r3.email,
-  phone: r3.phone,
-  notes: wrap(r3.notes, "plugin"),
-  tags: JSON.parse(r3.tags),
-  createdAt: r3.created_at,
-  updatedAt: r3.updated_at
-});
-async function getContact(env, id) {
-  if (typeof id !== "string") return bad("id must be a string");
-  const db = await database(env);
-  const row = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first();
-  return row ? toContact(row) : null;
-}
-async function getContacts(env, ids) {
-  if (ids.length === 0) return [];
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM contacts WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all()).results;
-  const byId = new Map(rows.map((r3) => [r3.id, r3]));
-  return ids.flatMap((id) => byId.has(id) ? [toContact(byId.get(id))] : []);
-}
-var likeEscape = (s3) => s3.replace(/[\\%_]/g, (c2) => `\\${c2}`);
-async function findContacts(env, query) {
-  const q = query ?? {};
-  if (!isPlainObject(q)) return bad("query must be an object");
-  const where = [];
-  const args = [];
-  if (q.email !== void 0) {
-    const e3 = normalizeEmail(q.email);
-    if (!e3) return [];
-    where.push("email = ?"), args.push(e3);
-  }
-  if (q.phone !== void 0) {
-    const forms = phoneForms(q.phone, await defaultCountryCode(env));
-    if (forms.length === 0) return [];
-    where.push(`phone IN (${forms.map(() => "?").join(", ")})`), args.push(...forms);
-  }
-  if (q.text !== void 0) {
-    const t4 = optText(q.text, "text", 200);
-    where.push("(name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')"), args.push(`%${likeEscape(t4)}%`, `%${likeEscape(t4)}%`);
-  }
-  const limit = checkLimit(q.limit);
-  const db = await database(env);
-  const sql = `SELECT * FROM contacts ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated_at DESC, id LIMIT ${limit}`;
-  return (await db.prepare(sql).bind(...args).all()).results.map(toContact);
-}
-async function upsertContact(env, source, input2, cause = null) {
-  const { contact: contact2, created } = await saveContact(env, source, input2, cause);
-  return { contact: contact2, created };
-}
-var AddressKept = class extends Error {
-  channel;
-  constructor(channel) {
-    super(`the contact's stored ${channel === "sms" ? "phone" : "email"} is kept`);
-    this.channel = channel;
-  }
-};
-async function saveContact(env, source, input2, cause = null, guard) {
-  return onceMore(() => upsertContactOnce(env, source, input2, cause, { guard }));
-}
-async function addContact(env, source, input2, cause = null) {
-  return onceMore(() => upsertContactOnce(env, source, input2, cause, { addOnly: true }));
-}
-async function onceMore(write) {
-  try {
-    return await write();
-  } catch (err2) {
-    if (err2 instanceof CrmInputError || !/UNIQUE/i.test(String(err2))) throw err2;
-    return write();
-  }
-}
-var ContactUnknown = class extends CrmInputError {
-  constructor() {
-    super("no such contact");
-  }
-};
-async function updateContact(env, source, id, input2, cause = null, guard) {
-  return onceMore(() => upsertContactOnce(env, source, input2, cause, { guard, id }));
-}
-var CONTACT_FIELDS = ["email", "name", "notes", "phone", "tags"];
-async function upsertContactOnce(env, source, input2, cause, how = {}) {
-  const { guard, id } = how;
-  if (!isPlainObject(input2)) return bad("input must be an object");
-  for (const k2 of Object.keys(input2)) if (!["email", "phone", "name", "notes", "tags"].includes(k2)) bad(`unknown field ${k2}`);
-  const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad("email is not a valid address");
-  const cc = await defaultCountryCode(env);
-  const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone, cc) ?? bad(PHONE_BAD);
-  if (id === void 0 && email === void 0 && phone === void 0) bad("a contact needs an email or a phone");
-  const name = optText(input2.name, "name", LIMITS.name);
-  const notes = optText(input2.notes, "notes", LIMITS.notes);
-  const tags = checkTags(input2.tags);
-  const db = await database(env);
-  const byEmail = email ? await db.prepare("SELECT * FROM contacts WHERE email = ?").bind(email).first() : null;
-  const byPhone = phone ? await contactByPhone(db, input2.phone, cc) : null;
-  let existing = byEmail ?? byPhone;
-  if (id === void 0) {
-    if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
-  } else {
-    existing = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first();
-    if (!existing) throw new ContactUnknown();
-    if (byEmail && byEmail.id !== id) bad("another contact has this email");
-    if (byPhone && byPhone.id !== id) bad("another contact has this phone");
-  }
-  const matched = id === void 0 && existing ? [...byEmail ? ["email"] : [], ...byPhone ? ["phone"] : []] : [];
-  if (how.addOnly && existing) return { contact: toContact(existing), created: false, changed: false, fields: [], before: toContact(existing), matched, phoneKept: false };
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const causedBy = source === "core" ? null : source;
-  if (!existing) {
-    const id2 = crypto.randomUUID();
-    await db.batch([
-      db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id2, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now),
-      ...tagStatements(db, id2, tags ?? [])
-    ]);
-    await emitCoreEvent(env, "crm.contact.created", { contactId: id2, by: source }, causedBy, cause);
-    const given = { email: email !== void 0, name: name !== void 0, notes: notes !== void 0, phone: phone !== void 0, tags: (tags ?? []).length > 0 };
-    return { contact: await getContact(env, id2), created: true, changed: true, fields: CONTACT_FIELDS.filter((k2) => given[k2]), before: null, matched, phoneKept: false };
-  }
-  const mergedTags = [.../* @__PURE__ */ new Set([...JSON.parse(existing.tags), ...tags ?? []])].slice(0, LIMITS.tags * 2);
-  const next2 = { name: name ?? existing.name, email: email ?? existing.email, phone: phone ?? existing.phone, notes: notes ?? existing.notes, tags: JSON.stringify(mergedTags) };
-  let phoneKept = false;
-  if (guard) {
-    if (existing.email !== null && next2.email !== existing.email && await guard({ contactId: existing.id, channel: "email", same: false })) throw new AddressKept("email");
-    if (existing.phone !== null && next2.phone !== existing.phone) {
-      const same = phoneForms(input2.phone, cc).includes(existing.phone);
-      if (await guard({ contactId: existing.id, channel: "sms", same })) {
-        if (!same) throw new AddressKept("sms");
-        next2.phone = existing.phone;
-        phoneKept = true;
-      }
-    }
-  }
-  const fields = CONTACT_FIELDS.filter((k2) => next2[k2] !== existing[k2]);
-  const before2 = toContact(existing);
-  if (fields.length === 0) return { contact: before2, created: false, changed: false, fields, before: before2, matched, phoneKept };
-  await db.batch([
-    db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next2.name, next2.email, next2.phone, next2.notes, next2.tags, now, existing.id),
-    ...next2.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []
-  ]);
-  await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, causedBy, cause);
-  return { contact: toContact({ ...existing, ...next2, updated_at: now }), created: false, changed: true, fields, before: before2, matched, phoneKept };
-}
-async function publicFormContact(env, plugin, input2) {
-  try {
-    return await publicFormContactOnce(env, plugin, input2);
-  } catch (err2) {
-    if (err2 instanceof CrmInputError || !/UNIQUE/i.test(String(err2))) throw err2;
-    return publicFormContactOnce(env, plugin, input2);
-  }
-}
-async function publicFormContactOnce(env, plugin, input2) {
-  const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad("email is not a valid address");
-  const cc = await defaultCountryCode(env);
-  const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone, cc) ?? bad(PHONE_BAD);
-  if (email === void 0 && phone === void 0) bad("a contact needs an email or a phone");
-  const name = input2.name === void 0 || input2.name.trim() === "" ? void 0 : optText(input2.name, "name", LIMITS.name);
-  const tags = checkTags([...input2.tags]) ?? [];
-  const db = await database(env);
-  const byEmail = email ? await db.prepare("SELECT * FROM contacts WHERE email = ?").bind(email).first() : null;
-  const byPhone = phone ? await contactByPhone(db, input2.phone, cc) : null;
-  const existing = byEmail ?? byPhone;
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  if (!existing) {
-    const id = crypto.randomUUID();
-    await db.batch([
-      db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, JSON.stringify(tags), plugin, now, now),
-      ...tagStatements(db, id, tags)
-    ]);
-    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: plugin }, plugin, null);
-    return { contactId: id, created: true, differences: [] };
-  }
-  const differences = [];
-  if (email !== void 0 && email !== existing.email) {
-    differences.push({ field: "email", submitted: email, stored: existing.email, note: existing.email ? `submitted email ${email}, stored email ${existing.email}` : `submitted email ${email}, not added to the contact` });
-  }
-  if (phone !== void 0 && !(existing.phone !== null && phoneForms(input2.phone, cc).includes(existing.phone))) {
-    const other = byPhone && byPhone.id !== existing.id ? " (it belongs to another contact)" : "";
-    differences.push({ field: "phone", submitted: phone, stored: existing.phone, note: existing.phone ? `submitted phone ${phone}${other}, stored phone ${existing.phone}` : `submitted phone ${phone}${other}, not added to the contact` });
-  }
-  const storedName = existing.name !== null && existing.name.trim() !== "" ? existing.name : null;
-  if (name !== void 0 && storedName !== null && name !== storedName) differences.push({ field: "name", submitted: name, stored: storedName, note: `submitted name ${name}, stored name ${storedName}` });
-  const nextName = storedName === null && name !== void 0 ? name : existing.name;
-  const mergedList = [.../* @__PURE__ */ new Set([...JSON.parse(existing.tags), ...tags])].slice(0, LIMITS.tags * 2);
-  const mergedTags = JSON.stringify(mergedList);
-  if (nextName !== existing.name || mergedTags !== existing.tags) {
-    await db.batch([
-      db.prepare("UPDATE contacts SET name = ?, tags = ?, updated_at = ? WHERE id = ?").bind(nextName, mergedTags, now, existing.id),
-      ...mergedTags !== existing.tags ? tagStatements(db, existing.id, mergedList) : []
-    ]);
-    await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: plugin }, plugin, null);
-  }
-  return { contactId: existing.id, created: false, differences };
-}
-var toHistory = (r3) => {
-  const from = r3.origin === "form" ? "form" : r3.source === "core" ? "event" : "plugin";
-  return {
-    id: r3.id,
-    contactId: r3.contact_id,
-    source: r3.source,
-    kind: r3.kind,
-    summary: { kind: "untrusted_text", text: r3.summary, source: from },
-    data: r3.data === null ? null : { kind: "untrusted_data", value: JSON.parse(r3.data), source: r3.origin === "form" ? "form" : "plugin" },
-    at: r3.at
-  };
-};
-async function appendHistory(env, source, contactId, entry, cause = null, origin = null) {
-  if (typeof contactId !== "string") return bad("contactId must be a string");
-  if (!isPlainObject(entry)) return bad("entry must be an object");
-  for (const k2 of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k2)) bad(`unknown field ${k2}`);
-  if (typeof entry.kind !== "string" || !/^[a-z][a-z0-9_-]{0,39}(\.[a-z][a-z0-9_-]{0,39}){0,3}$/.test(entry.kind)) bad("kind must be a short machine label such as salon.visit");
-  if (typeof entry.summary !== "string" || entry.summary === "" || entry.summary.length > LIMITS.summary) bad(`summary must be 1 to ${LIMITS.summary} characters`);
-  if (entry.data !== void 0 && !isPlainObject(entry.data)) bad("data must be an object");
-  const data = entry.data === void 0 ? null : JSON.stringify(entry.data);
-  if (data !== null && data.length > LIMITS.data) bad(`data must be at most ${LIMITS.data} characters as JSON`);
-  const at = checkTimestamp(entry.at, "at") ?? (/* @__PURE__ */ new Date()).toISOString();
-  if (Date.parse(at) > Date.now() + MAX_FUTURE_MS) bad("at must not be more than one day in the future");
-  const db = await database(env);
-  if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) bad(`contact ${contactId} does not exist`);
-  const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO timeline (id, contact_id, source, kind, summary, data, at, seq, origin) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline), ?)").bind(id, contactId, source, entry.kind, entry.summary, data, at, origin).run();
-  const row = await db.prepare("SELECT * FROM timeline WHERE id = ?").bind(id).first();
-  await emitCoreEvent(env, "crm.timeline.appended", { contactId, entryId: id, kind: entry.kind, by: source }, source === "core" ? null : source, cause);
-  return toHistory(row);
-}
-async function getHistory(env, contactId, options) {
-  if (typeof contactId !== "string") return bad("contactId must be a string");
-  const o3 = options ?? {};
-  if (!isPlainObject(o3)) return bad("options must be an object");
-  const limit = checkLimit(o3.limit);
-  const before2 = checkTimestamp(o3.before, "before");
-  const db = await database(env);
-  const rows = before2 ? await db.prepare(`SELECT * FROM timeline WHERE contact_id = ? AND at < ? ORDER BY at DESC, seq DESC LIMIT ${limit}`).bind(contactId, before2).all() : await db.prepare(`SELECT * FROM timeline WHERE contact_id = ? ORDER BY at DESC, seq DESC LIMIT ${limit}`).bind(contactId).all();
-  return rows.results.map(toHistory);
-}
-var toDeal = (r3) => ({
-  id: r3.id,
-  contactId: r3.contact_id,
-  title: { kind: "untrusted_text", text: r3.title, source: "plugin" },
-  stage: r3.stage,
-  amount: r3.amount,
-  currency: r3.currency,
-  updatedAt: r3.updated_at
-});
-async function getDeal(env, id) {
-  if (typeof id !== "string") return bad("id must be a string");
-  const db = await database(env);
-  const row = await db.prepare("SELECT * FROM deals WHERE id = ?").bind(id).first();
-  return row ? toDeal(row) : null;
-}
-async function findDeals(env, query) {
-  const q = query ?? {};
-  if (!isPlainObject(q)) return bad("query must be an object");
-  const where = [];
-  const args = [];
-  if (q.contactId !== void 0) where.push("contact_id = ?"), args.push(optText(q.contactId, "contactId", 100));
-  if (q.stage !== void 0) where.push("stage = ?"), args.push(optText(q.stage, "stage", 40));
-  const limit = checkLimit(q.limit);
-  const db = await database(env);
-  const sql = `SELECT * FROM deals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated_at DESC, id LIMIT ${limit}`;
-  return (await db.prepare(sql).bind(...args).all()).results.map(toDeal);
-}
-async function upsertDeal(env, source, input2, cause = null) {
-  if (!isPlainObject(input2)) return bad("input must be an object");
-  for (const k2 of Object.keys(input2)) if (!["id", "contactId", "title", "stage", "amount", "currency"].includes(k2)) bad(`unknown field ${k2}`);
-  if (typeof input2.contactId !== "string") bad("contactId must be a string");
-  if (typeof input2.title !== "string" || input2.title === "" || input2.title.length > LIMITS.title) bad(`title must be 1 to ${LIMITS.title} characters`);
-  if (typeof input2.stage !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(input2.stage)) bad("stage must be a short label: lowercase letters, digits, - and _");
-  if (input2.amount !== void 0 && (!Number.isSafeInteger(input2.amount) || input2.amount < 0)) bad("amount must be a whole number of minor units (for example cents), 0 or more");
-  if (input2.currency !== void 0 && (typeof input2.currency !== "string" || !/^[A-Z]{3}$/.test(input2.currency))) bad("currency must be a three-letter ISO 4217 code");
-  const db = await database(env);
-  if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(input2.contactId).first()) bad(`contact ${input2.contactId} does not exist`);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  if (input2.id === void 0) {
-    const id = crypto.randomUUID();
-    await db.prepare("INSERT INTO deals (id, contact_id, title, stage, amount, currency, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, input2.contactId, input2.title, input2.stage, input2.amount ?? null, input2.currency ?? null, source, now, now).run();
-    await emitCoreEvent(env, "crm.deal.created", { dealId: id, contactId: input2.contactId, by: source }, source, cause);
-    return { deal: await getDeal(env, id), created: true, stageChanged: false };
-  }
-  if (typeof input2.id !== "string") bad("id must be a string");
-  const old = await db.prepare("SELECT * FROM deals WHERE id = ?").bind(input2.id).first();
-  if (!old) return bad(`deal ${input2.id} does not exist`);
-  await db.prepare("UPDATE deals SET contact_id = ?, title = ?, stage = ?, amount = ?, currency = ?, updated_at = ? WHERE id = ?").bind(input2.contactId, input2.title, input2.stage, input2.amount ?? old.amount, input2.currency ?? old.currency, now, input2.id).run();
-  const stageChanged = old.stage !== input2.stage;
-  const amountChanged = input2.amount !== void 0 && input2.amount !== old.amount;
-  if (stageChanged || amountChanged) await emitCoreEvent(env, "crm.deal.updated", { dealId: input2.id, contactId: input2.contactId, stageChanged, amountChanged, by: source }, source, cause);
-  return { deal: await getDeal(env, input2.id), created: false, stageChanged };
-}
-
-// worker/kernel/vault.ts
-var KEY_VERSION = 1;
-var enc2 = new TextEncoder();
-async function vaultKey(env) {
-  if (!env.VAULT_KEY) throw new Error("the vault key (VAULT_KEY) is not configured; credentials cannot be stored or used");
-  let raw2;
-  try {
-    raw2 = unb64(env.VAULT_KEY.trim());
-  } catch {
-    throw new Error("VAULT_KEY must be base64 of 32 bytes");
-  }
-  if (raw2.length !== 32) throw new Error("VAULT_KEY must be base64 of 32 bytes");
-  return crypto.subtle.importKey("raw", raw2, "AES-GCM", false, ["encrypt", "decrypt"]);
-}
-var aad = (plugin, name, version) => enc2.encode(`opensignoff-vault-v${version}
-${plugin}
-${name}`);
-var VaultInputError = class extends Error {
-};
-var HIDDEN_IN_SECRET = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
-var SECRET_HIDDEN_CHARS_MESSAGE = "This key contains a line break, tab or other hidden character, so it could never be sent. Copy the key again without spaces or line breaks around it and paste it again.";
-function checkSecret(secret) {
-  if (typeof secret !== "string" || secret === "" || secret.length > 8192) throw new VaultInputError("A key must be 1 to 8192 characters.");
-  if (HIDDEN_IN_SECRET.test(secret)) throw new VaultInputError(SECRET_HIDDEN_CHARS_MESSAGE);
-}
-async function putSecret(env, plugin, name, secret, by) {
-  checkSecret(secret);
-  const key = await vaultKey(env);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(plugin, name, KEY_VERSION) }, key, enc2.encode(secret)));
-  const db = await database(env);
-  await db.prepare(
-    "INSERT INTO vault (plugin, name, iv, ciphertext, key_version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (plugin, name) DO UPDATE SET iv = excluded.iv, ciphertext = excluded.ciphertext, key_version = excluded.key_version, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-  ).bind(plugin, name, b64(iv), b64(ct), KEY_VERSION, (/* @__PURE__ */ new Date()).toISOString(), by.userId).run();
-}
-async function readSecret(env, plugin, name) {
-  const db = await database(env);
-  const row = await db.prepare("SELECT iv, ciphertext, key_version FROM vault WHERE plugin = ? AND name = ?").bind(plugin, name).first();
-  if (!row) return null;
-  const key = await vaultKey(env);
-  try {
-    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: aad(plugin, name, row.key_version) }, key, unb64(row.ciphertext));
-    return new TextDecoder().decode(pt);
-  } catch {
-    throw new Error(`credential ${name} of plugin ${plugin} could not be decrypted`);
-  }
-}
-async function deleteSecret(env, plugin, name) {
-  const db = await database(env);
-  return (await db.prepare("DELETE FROM vault WHERE plugin = ? AND name = ?").bind(plugin, name).run()).meta.changes > 0;
-}
-async function listSecrets(env, plugin) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT name, updated_at, updated_by FROM vault WHERE plugin = ? ORDER BY name").bind(plugin).all()).results;
-  return rows.map((r3) => ({ name: r3.name, updatedAt: r3.updated_at, updatedBy: r3.updated_by }));
-}
-
-// worker/kernel/suppression.ts
-var REASONS = { hard_bounce: ["email", "sms"], complaint: ["email"], stop: ["sms"] };
-var FINGERPRINT_LABEL = "opensignoff-suppression-v1";
-var hex = (b3) => [...new Uint8Array(b3)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
-function normalizeAddress(channel, raw2, cc = null) {
-  return channel === "email" ? normalizeEmail(raw2) : parsePhone(raw2, cc)?.e164 ?? null;
-}
-async function addressFingerprint(env, channel, address) {
-  const sig = await crypto.subtle.sign("HMAC", await derivedKey(env, FINGERPRINT_LABEL), new TextEncoder().encode(`${channel}
-${address}`));
-  return hex(sig);
-}
-function suppressedText(reason, channel) {
-  if (reason === "hard_bounce") {
-    return channel === "email" ? "Email to this address bounced permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the address works again." : "Text messages to this number failed permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the number works again.";
-  }
-  return reason === "complaint" ? "This person marked an earlier email as spam, so no marketing email is sent to this address." : "This person replied STOP, so no marketing text messages are sent to this number.";
-}
-function suppressionAddresses(channel, address, cc) {
-  const a2 = normalizeAddress(channel, address, cc);
-  if (!a2) return [];
-  return channel === "sms" ? e164Candidates(address, cc) : [a2];
-}
-async function activeSuppression(env, channel, address, purpose = "marketing") {
-  const reasons = (await entriesInForce(env, channel, address)).map((r3) => r3.reason);
-  if (reasons.includes("hard_bounce")) return "hard_bounce";
-  if (purpose === "transactional") return null;
-  return reasons.find((r3) => r3 === "complaint" || r3 === "stop") ?? null;
-}
-async function entriesInForce(env, channel, address) {
-  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-  const addrs = suppressionAddresses(channel, address, cc);
-  if (addrs.length === 0) return [];
-  const fps = await Promise.all(addrs.map((x2) => addressFingerprint(env, channel, x2)));
-  const db = await database(env);
-  return (await db.prepare(`SELECT id, reason, created_at FROM suppressions WHERE channel = ? AND fingerprint IN (${fps.map(() => "?").join(", ")}) AND removed_at IS NULL`).bind(channel, ...fps).all()).results;
-}
-async function suppressionsFor(env, channel, address) {
-  return (await entriesInForce(env, channel, address)).map((r3) => ({ id: r3.id, reason: r3.reason, since: r3.created_at })).sort((a2, b3) => Number(b3.reason === "hard_bounce") - Number(a2.reason === "hard_bounce") || (a2.since < b3.since ? 1 : -1));
-}
-async function addSuppression(env, o3, now = Date.now()) {
-  if (!REASONS[o3.reason].includes(o3.channel)) throw new Error(`a ${o3.reason} cannot be on the ${o3.channel} list`);
-  const cc = o3.channel === "sms" ? await defaultCountryCode(env) : null;
-  const address = normalizeAddress(o3.channel, o3.address, cc);
-  if (!address) throw new Error("the address does not normalize");
-  const fp = await addressFingerprint(env, o3.channel, address);
-  const db = await database(env);
-  const at = new Date(now).toISOString();
-  const r3 = await db.prepare(
-    "INSERT INTO suppressions (id, channel, fingerprint, address, reason, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (channel, fingerprint, reason) DO UPDATE SET address = excluded.address, source = excluded.source, created_at = excluded.created_at, removed_at = NULL, removed_by = NULL WHERE suppressions.removed_at IS NOT NULL"
-  ).bind(crypto.randomUUID(), o3.channel, fp, address, o3.reason, o3.source, at).run();
-  const changed = r3.meta.changes > 0;
-  const forms = o3.channel === "email" ? [address] : phoneForms(address, cc);
-  const contact2 = await db.prepare(`SELECT id FROM contacts WHERE ${o3.channel === "email" ? "email" : "phone"} IN (${forms.map(() => "?").join(", ")}) ORDER BY created_at LIMIT 1`).bind(...forms).first();
-  if (contact2 && changed) {
-    await appendHistory(env, "core", contact2.id, {
-      kind: "suppression.added",
-      summary: `${o3.channel === "email" ? "This email address" : "This phone number"} is on the suppression list: ${SUMMARY[o3.reason]}`,
-      data: { channel: o3.channel, reason: o3.reason, source: o3.source }
-    });
-    if (o3.reason === "complaint") await withdrawFor(env, contact2.id, "email", "complaint");
-    if (o3.reason === "stop") await withdrawFor(env, contact2.id, "sms", "stop");
-  }
-  return changed;
-}
-var SUMMARY = {
-  hard_bounce: "messages to it failed permanently, so nothing more is sent to it",
-  complaint: "the person marked an email as spam, so no marketing email is sent to it",
-  stop: "the person replied STOP, so no marketing text messages are sent to it"
-};
-async function listSuppressions(env, o3 = {}) {
-  const db = await database(env);
-  let where = "s.removed_at IS NULL";
-  const binds = [];
-  if (o3.address !== void 0) {
-    const fps = [];
-    const cc2 = await defaultCountryCode(env);
-    for (const ch of ["email", "sms"]) {
-      const a2 = normalizeAddress(ch, o3.address, cc2);
-      if (a2) fps.push(await addressFingerprint(env, ch, a2));
-    }
-    if (fps.length === 0) return [];
-    where += ` AND s.fingerprint IN (${fps.map(() => "?").join(", ")})`;
-    binds.push(...fps);
-  }
-  const rows = (await db.prepare(
-    `SELECT s.id, s.channel, s.address, s.reason, s.source, s.created_at, c.id AS contact_id, c.name AS contact_name FROM suppressions s LEFT JOIN contacts c ON s.address IS NOT NULL AND s.channel = 'email' AND c.email = s.address WHERE ${where} ORDER BY s.created_at DESC LIMIT 500`
-  ).bind(...binds).all()).results;
-  const cc = await defaultCountryCode(env);
-  const out = [];
-  for (const r3 of rows) {
-    let contact2 = r3.contact_id ? { id: r3.contact_id, name: r3.contact_name } : null;
-    if (!contact2 && r3.channel === "sms" && r3.address !== null) {
-      const forms = phoneForms(r3.address, cc);
-      const c2 = forms.length === 0 ? null : await db.prepare(`SELECT id, name FROM contacts WHERE phone IN (${forms.map(() => "?").join(", ")}) ORDER BY created_at LIMIT 1`).bind(...forms).first();
-      if (c2) contact2 = { id: c2.id, name: c2.name };
-    }
-    out.push({ id: r3.id, channel: r3.channel, address: r3.address, reason: r3.reason, source: r3.source, createdAt: r3.created_at, contact: contact2 });
-  }
-  return out;
-}
-async function removeSuppression(env, id, userId) {
-  const db = await database(env);
-  const r3 = await db.prepare("UPDATE suppressions SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL").bind((/* @__PURE__ */ new Date()).toISOString(), userId, id).run();
-  return r3.meta.changes > 0;
-}
-var PROVIDER_PATH = "/_os/p/";
-var PROVIDERS = ["generic"];
-var PROVIDER_BODY_MAX = 64 * 1024;
-var PROVIDER_MAX_EVENTS = 100;
-var PROVIDER_SKEW_S = 300;
-var VAULT_OWNER = "_kernel";
-var vaultName = (p) => `provider-events:${p}`;
-var isProvider = (p) => PROVIDERS.includes(p);
-async function rotateProviderSecret(env, provider, userId) {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const secret = `whsec_${btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
-  await putSecret(env, VAULT_OWNER, vaultName(provider), secret, { userId });
-  return secret;
-}
-var deleteProviderSecret = (env, provider) => deleteSecret(env, VAULT_OWNER, vaultName(provider));
-async function providerStatus(env) {
-  const rows = await listSecrets(env, VAULT_OWNER);
-  return PROVIDERS.map((p) => {
-    const r3 = rows.find((x2) => x2.name === vaultName(p));
-    return { provider: p, connected: !!r3, updatedAt: r3?.updatedAt ?? null };
-  });
-}
-var PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
-var PROVIDER_REFUSED_TEXT = "Not accepted.\n";
-var refused = () => new Response(PROVIDER_REFUSED_TEXT, { status: 401, headers: PLAIN });
-var plain = (status, text) => new Response(text, { status, headers: PLAIN });
-var SIG_RE = /^v1=([0-9a-f]{64})$/;
-var TS_RE = /^\d{1,12}$/;
-var fromHex = (h) => new Uint8Array(h.match(/../g).map((x2) => parseInt(x2, 16)));
-var ACTS = { hard_bounce: "hard_bounce", complaint: "complaint", stop: "stop" };
-function eventOf(e3) {
-  if (typeof e3 !== "object" || e3 === null || Array.isArray(e3)) return null;
-  const v = e3;
-  const reason = typeof v.type === "string" ? ACTS[v.type] : void 0;
-  if (!reason || v.channel !== "email" && v.channel !== "sms") return null;
-  const channel = v.channel;
-  if (!REASONS[reason].includes(channel)) return null;
-  if (typeof v.address !== "string" || v.address.length > 320) return null;
-  const address = normalizeAddress(channel, v.address);
-  return address ? { channel, address, reason } : null;
-}
-async function handleProviderEvents(request, env, provider, now = Date.now()) {
-  if (!isProvider(provider)) return refused();
-  const ts = request.headers.get("x-opensignoff-timestamp") ?? "";
-  const sig = SIG_RE.exec(request.headers.get("x-opensignoff-signature") ?? "");
-  if (!TS_RE.test(ts) || !sig) return refused();
-  if (Math.abs(Math.floor(now / 1e3) - Number(ts)) > PROVIDER_SKEW_S) return refused();
-  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  if (type !== "application/json") return plain(415, "Send the events as application/json.\n");
-  const declared = request.headers.get("content-length");
-  if (declared !== null && !(Number(declared) <= PROVIDER_BODY_MAX)) return plain(413, "Too large.\n");
-  const body = await readCapped(request, PROVIDER_BODY_MAX);
-  if (!body) return plain(413, "Too large.\n");
-  let secret;
-  try {
-    secret = await readSecret(env, VAULT_OWNER, vaultName(provider));
-  } catch (err2) {
-    console.error(`provider events: the ${provider} secret could not be read: ${errorMessage(err2)}`);
-    return refused();
-  }
-  if (!secret) return refused();
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const prefix = new TextEncoder().encode(`${ts}.`);
-  const signed = new Uint8Array(prefix.length + body.length);
-  signed.set(prefix), signed.set(body, prefix.length);
-  if (!await crypto.subtle.verify("HMAC", key, fromHex(sig[1]), signed)) return refused();
-  let parsed;
-  try {
-    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body));
-  } catch {
-    return plain(400, "The body is not JSON.\n");
-  }
-  const events = parsed?.events;
-  if (typeof parsed !== "object" || parsed === null || !Array.isArray(events) || events.length < 1 || events.length > PROVIDER_MAX_EVENTS) {
-    return plain(400, `The body must be an object with "events", a list of 1 to ${PROVIDER_MAX_EVENTS} events.
-`);
-  }
-  let accepted = 0;
-  for (const e3 of events) {
-    const ev = eventOf(e3);
-    if (!ev) continue;
-    await addSuppression(env, { ...ev, source: provider }, now);
-    accepted++;
-  }
-  return Response.json({ accepted, ignored: events.length - accepted }, { headers: { "cache-control": "no-store" } });
-}
-
-// worker/kernel/do-not-contact.ts
-async function fingerprints(env, channel, value) {
-  return Promise.all((await addressForms(env, channel, value)).map((a2) => addressFingerprint(env, channel, a2)));
-}
-async function addressForms(env, channel, value) {
-  return listForms(channel, value, channel === "sms" ? await defaultCountryCode(env) : null);
-}
-function listForms(channel, value, cc) {
-  if (channel === "email") return [normalizeAddress("email", value)].filter((a2) => a2 !== null);
-  return [.../* @__PURE__ */ new Set([...phoneForms(value, cc), ...e164Candidates(value, cc).flatMap((c2) => phoneForms(c2, cc))])];
-}
-async function listStatements(db, env, addresses, at) {
-  const out = [];
-  for (const a2 of addresses) {
-    if (a2.value === null) continue;
-    for (const fp of await fingerprints(env, a2.channel, a2.value)) {
-      out.push(db.prepare("INSERT OR IGNORE INTO do_not_contact (fingerprint, channel, added_at) VALUES (?, ?, ?)").bind(fp, a2.channel, at));
-      out.push(db.prepare("UPDATE suppressions SET address = NULL WHERE channel = ? AND fingerprint = ?").bind(a2.channel, fp));
-    }
-  }
-  return out;
-}
-async function listedAt(env, channel, value) {
-  if (value === null) return null;
-  const fps = await fingerprints(env, channel, value);
-  if (fps.length === 0) return null;
-  const db = await database(env);
-  const r3 = await db.prepare(`SELECT MIN(added_at) AS added_at FROM do_not_contact WHERE channel = ? AND fingerprint IN (${fps.map(() => "?").join(", ")})`).bind(channel, ...fps).first();
-  return r3?.added_at ?? null;
-}
-var DncInputError = class extends Error {
-};
-var CHANNELS = ["email", "sms"];
-function addressInput(address) {
-  if (typeof address !== "string" || address.trim() === "") throw new DncInputError("address must be a non-empty string");
-  if (address.length > 320) throw new DncInputError("address must be at most 320 characters");
-  return address;
-}
-async function checkAddress(env, address) {
-  const value = addressInput(address);
-  const out = [];
-  for (const channel of CHANNELS) {
-    if ((await fingerprints(env, channel, value)).length === 0) continue;
-    const at = await listedAt(env, channel, value);
-    out.push({ channel, listed: at !== null, addedAt: at });
-  }
-  if (out.length === 0) throw new DncInputError("That is not an email address or a phone number.");
-  return out;
-}
-async function removeAddress(env, address, by) {
-  const value = addressInput(address);
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const removed = [];
-  const statements = [];
-  for (const channel of CHANNELS) {
-    let first = null;
-    for (const fp of await fingerprints(env, channel, value)) {
-      const row = await db.prepare("SELECT added_at FROM do_not_contact WHERE fingerprint = ? AND channel = ?").bind(fp, channel).first();
-      if (!row) continue;
-      if (first === null || row.added_at < first) first = row.added_at;
-      statements.push(
-        db.prepare("DELETE FROM do_not_contact WHERE fingerprint = ? AND channel = ?").bind(fp, channel),
-        db.prepare("INSERT INTO do_not_contact_removals (id, fingerprint, channel, listed_at, removed_by, removed_at) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), fp, channel, row.added_at, by.userId, now)
-      );
-    }
-    if (first !== null) {
-      removed.push({ channel, listed: false, addedAt: first });
-      const forms = await addressForms(env, channel, value);
-      const column = channel === "email" ? "email" : "phone";
-      const contacts = (await db.prepare(`SELECT id FROM contacts WHERE ${column} IN (${forms.map(() => "?").join(", ")})`).bind(...forms).all()).results;
-      for (const c2 of contacts) {
-        const purposes = /* @__PURE__ */ new Set(["marketing"]);
-        for (const r3 of (await db.prepare("SELECT DISTINCT purpose FROM contact_consents WHERE contact_id = ? AND channel = ?").bind(c2.id, channel).all()).results) purposes.add(r3.purpose);
-        for (const purpose of purposes) {
-          statements.push(
-            db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, ?, ?, 'withdrawn', 'active', 'removed from the do-not-contact list', 'core', ?, ?, ?)").bind(crypto.randomUUID(), c2.id, purpose, channel, by.userId, now, now)
-          );
-        }
-      }
-    }
-  }
-  if (statements.length > 0) await db.batch(statements);
-  return removed;
-}
-async function listRemovals(env) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT r.id, r.channel, r.listed_at, r.removed_by, r.removed_at, u.name AS user_name FROM do_not_contact_removals r LEFT JOIN users u ON u.id = r.removed_by ORDER BY r.removed_at DESC, r.id DESC LIMIT 50").all()).results;
-  return rows.map((r3) => ({ id: r3.id, channel: r3.channel, listedAt: r3.listed_at, removedBy: r3.removed_by, removedByName: r3.user_name, removedAt: r3.removed_at }));
-}
-
-// worker/kernel/consent.ts
-var CHANNELS2 = ["email", "sms"];
-var ConsentInputError = class extends Error {
-};
-var bad2 = (m) => {
-  throw new ConsentInputError(m);
-};
-var DEFAULT_CONSENT_SETTINGS = { impliedPurchaseDays: 730, impliedEnquiryDays: 183 };
-var MAX_IMPLIED_DAYS = 3650;
-async function consentSettings(env) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT implied_purchase_days, implied_enquiry_days, updated_at, updated_by FROM consent_settings WHERE id = 1").first();
-  if (!r3) return { ...DEFAULT_CONSENT_SETTINGS, updatedAt: null, updatedBy: null };
-  return { impliedPurchaseDays: r3.implied_purchase_days, impliedEnquiryDays: r3.implied_enquiry_days, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
-}
-var days = (v, name) => Number.isInteger(v) && v >= 1 && v <= MAX_IMPLIED_DAYS ? v : bad2(`${name} must be a whole number of days from 1 to ${MAX_IMPLIED_DAYS}`);
-async function setConsentSettings(env, input2, userId) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad2("settings must be an object");
-  const i4 = input2;
-  for (const k2 of Object.keys(i4)) if (k2 !== "impliedPurchaseDays" && k2 !== "impliedEnquiryDays") bad2(`unknown field ${k2}`);
-  const purchase = days(i4.impliedPurchaseDays, "impliedPurchaseDays");
-  const enquiry = days(i4.impliedEnquiryDays, "impliedEnquiryDays");
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare(
-    "INSERT INTO consent_settings (id, implied_purchase_days, implied_enquiry_days, updated_at, updated_by) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET implied_purchase_days = excluded.implied_purchase_days, implied_enquiry_days = excluded.implied_enquiry_days, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-  ).bind(purchase, enquiry, now, userId).run();
-  return { impliedPurchaseDays: purchase, impliedEnquiryDays: enquiry, updatedAt: now, updatedBy: userId };
-}
-var channelOf = (v) => CHANNELS2.includes(v) ? v : bad2("channel must be email or sms");
-async function contactExists(db, contactId) {
-  if (typeof contactId !== "string" || contactId === "") bad2("contactId must be a string");
-  if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) bad2(`contact ${contactId} does not exist`);
-  return contactId;
-}
-async function recordImplied(env, plugin, input2, now = Date.now()) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad2("input must be an object");
-  const i4 = input2;
-  for (const k2 of Object.keys(i4)) if (!["contactId", "channel", "reason", "at"].includes(k2)) bad2(`unknown field ${k2}`);
-  const channel = channelOf(i4.channel);
-  if (i4.reason !== "purchase" && i4.reason !== "enquiry") bad2("reason must be purchase or enquiry");
-  const reason = i4.reason;
-  let at = now;
-  if (i4.at !== void 0) {
-    const t4 = typeof i4.at === "string" && /^\d{4}-\d{2}-\d{2}T/.test(i4.at) ? Date.parse(i4.at) : NaN;
-    if (Number.isNaN(t4)) bad2("at must be an ISO 8601 timestamp");
-    if (t4 > now + 5 * 6e4) bad2("at must not be in the future");
-    at = t4;
-  }
-  const db = await database(env);
-  const contactId = await contactExists(db, i4.contactId);
-  const s3 = await consentSettings(env);
-  const expiresAt = new Date(at + (reason === "purchase" ? s3.impliedPurchaseDays : s3.impliedEnquiryDays) * 864e5).toISOString();
-  const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, expires_at, created_at) VALUES (?, ?, 'marketing', ?, 'implied', 'active', ?, ?, ?, ?, ?)").bind(id, contactId, channel, reason, plugin, new Date(at).toISOString(), expiresAt, new Date(now).toISOString()).run();
-  await appendHistory(env, plugin, contactId, {
-    kind: "consent.implied",
-    summary: `Implied consent to marketing ${channelWords(channel)} recorded: the contact ${reason === "purchase" ? "bought from you" : "asked you something"}; it expires on ${expiresAt.slice(0, 10)}`,
-    data: { consentId: id, channel, reason, expiresAt }
-  });
-  return { consentId: id, expiresAt };
-}
-var addressWords = (channel) => channel === "sms" ? "phone number" : "email address";
-var noAddress = (channel) => `This contact has no ${addressWords(channel)}, so consent to marketing ${channelWords(channel)} has nothing to be recorded for.`;
-async function noAddressFor(env, channel, address) {
-  if (!address) return noAddress(channel);
-  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-  return normalizeAddress(channel, address, cc) === null ? notAnAddress(channel, cc) : null;
-}
-var ConsentRefused = class extends Error {
-};
-async function recordByUser(env, contactId, input2, user) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad2("input must be an object");
-  const i4 = input2;
-  for (const k2 of Object.keys(i4)) if (!["channel", "basis"].includes(k2)) bad2(`unknown field ${k2}`);
-  const channel = channelOf(i4.channel);
-  if (i4.basis !== "express" && i4.basis !== "withdrawn") bad2("basis must be express or withdrawn");
-  const db = await database(env);
-  const id = await contactExists(db, contactId);
-  if (i4.basis === "express") {
-    if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
-    const now = await consentFor(env, id, channel);
-    if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
-    if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
-      throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
-    }
-    const contact2 = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(id).first();
-    const why = await noAddressFor(env, channel, (channel === "email" ? contact2?.email : contact2?.phone) ?? null);
-    if (why !== null) throw new ConsentRefused(why);
-  }
-  if (i4.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
-  const consentId = await insertExpress(db, env, id, channel, user.id, "app");
-  if (consentId === null) throw new Error("the consent record was not written");
-  return { consentId };
-}
-var BY_USER = "recorded by a workspace user";
-var BY_USER_MCP = "recorded by a workspace user through an MCP client";
-async function insertExpress(db, env, contactId, channel, userId, via) {
-  const consentId = crypto.randomUUID();
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const insert2 = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at)";
-  const row = "?, ?, 'marketing', ?, 'express', 'active', ?, 'core', ?, ?, ?";
-  const values = [consentId, contactId, channel, via === "mcp" ? BY_USER_MCP : BY_USER, userId, now, now];
-  const written = via === "mcp" ? await db.prepare(`${insert2} SELECT ${row} WHERE NOT EXISTS (SELECT 1 FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ? AND basis = 'withdrawn')`).bind(...values, contactId, channel).run() : await db.prepare(`${insert2} VALUES (${row})`).bind(...values).run();
-  if (written.meta.changes !== 1) return null;
-  await appendHistory(env, "core", contactId, {
-    kind: "consent.express",
-    summary: via === "mcp" ? `A workspace user recorded through an MCP client that the contact agreed to marketing ${channelWords(channel)}` : `A workspace user recorded that the contact asked for marketing ${channelWords(channel)}`,
-    data: { consentId, channel, recordedBy: userId, ...via === "mcp" ? { via } : {} }
-  });
-  return consentId;
-}
-var WITHDRAWAL = {
-  byUser: { reason: BY_USER, summary: (ch) => `A workspace user recorded that the contact withdrew consent to marketing ${ch}` },
-  byUserMcp: { reason: BY_USER_MCP, summary: (ch) => `A workspace user recorded through an MCP client that the contact asked to stop getting marketing ${ch}` },
-  link: { reason: "unsubscribe link", summary: (ch) => `The contact unsubscribed from marketing ${ch} with the unsubscribe link` },
-  complaint: { reason: "spam complaint", summary: (ch) => `The email provider reported that the contact marked an email as spam, so consent to marketing ${ch} is withdrawn` },
-  stop: { reason: "STOP reply", summary: (ch) => `The contact replied STOP, so consent to marketing ${ch} is withdrawn` }
-};
-async function insertWithdrawal(db, env, contactId, channel, how, recordedBy) {
-  const w = WITHDRAWAL[how];
-  const consentId = crypto.randomUUID();
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'withdrawn', 'active', ?, 'core', ?, ?, ?)").bind(consentId, contactId, channel, w.reason, recordedBy, now, now).run();
-  await appendHistory(env, "core", contactId, {
-    kind: "consent.withdrawn",
-    summary: w.summary(channelWords(channel)),
-    data: { consentId, channel, how: w.reason, ...recordedBy ? { recordedBy } : {}, ...how === "byUserMcp" ? { via: "mcp" } : {} }
-  });
-  return consentId;
-}
-var MCP_AGREED_ROLES = "Only an Owner or a Marketer can record that a contact agreed to marketing messages.";
-var MCP_NO_LIFT = "An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.";
-async function ownRows(db, contactId, channel) {
-  return (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all()).results;
-}
-async function ownRecords(db, contactId, channel) {
-  return decide(await ownRows(db, contactId, channel), Date.now());
-}
-function onlyThroughMcp(rows, now) {
-  return decide(rows, now).valid && !decide(rows.filter((r3) => !(r3.basis === "express" && r3.reason === BY_USER_MCP)), now).valid;
-}
-async function consentOnlyThroughMcp(env, contactId, channel, now = Date.now()) {
-  return onlyThroughMcp(await ownRows(await database(env), contactId, channel), now);
-}
-async function stoppedOn(env, contactId, channel) {
-  const now = await ownRecords(await database(env), contactId, channel);
-  return !now.valid && now.status === "withdrawn";
-}
-async function standingStop(env, contactId, channel) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = 'marketing' AND cc.channel = ?").bind(contactId, channel).all()).results;
-  const now = decide(rows, Date.now());
-  if (now.valid || now.status !== "withdrawn") return null;
-  const last = rows.filter((r3) => r3.basis === "withdrawn").sort((a2, b3) => a2.given_at < b3.given_at ? 1 : -1)[0];
-  return { at: last.given_at, how: last.reason ?? "", recordedBy: recorder(last) };
-}
-function notAnAddress(channel, cc) {
-  if (channel === "email") return "This contact's email address is not a valid address, so there is no address to record consent to marketing email for.";
-  return cc === null ? "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for." : "This contact's phone number cannot be put in full international form, so there is no address to record consent to marketing text messages for.";
-}
-async function recordThroughMcp(env, contactId, channel, statement, user) {
-  const db = await database(env);
-  const contact2 = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(contactId).first();
-  if (!contact2) return bad2(`contact ${contactId} does not exist`);
-  const now = await ownRecords(db, contactId, channel);
-  const stopped = !now.valid && now.status === "withdrawn";
-  const ch = channelWords(channel);
-  if (statement === "asked_to_stop") {
-    if (stopped) return { consentId: null, already: true };
-    return { consentId: await insertWithdrawal(db, env, contactId, channel, "byUserMcp", user.id), already: false };
-  }
-  if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused(MCP_AGREED_ROLES);
-  const address = channel === "email" ? contact2.email : contact2.phone;
-  if (!address) throw new ConsentRefused(noAddress(channel));
-  if (await listedAt(env, channel, address) !== null) {
-    throw new ConsentRefused(`This contact's ${addressWords(channel)} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
-  }
-  const suppressed = await activeSuppression(env, channel, address, "marketing");
-  if (suppressed) throw new ConsentRefused(`This contact's ${addressWords(channel)} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
-  if (!stopped) {
-    const why = await noAddressFor(env, channel, address);
-    if (why !== null) throw new ConsentRefused(why);
-  }
-  if (now.valid && now.basis === "express") return { consentId: now.consentId, already: true };
-  const consentId = await insertExpress(db, env, contactId, channel, user.id, "mcp");
-  if (consentId === null) throw new ConsentRefused(`This contact asked to stop getting marketing ${ch}. ${MCP_NO_LIFT}`);
-  return { consentId, already: false };
-}
-async function withdrawFor(env, contactId, channel, how) {
-  const db = await database(env);
-  if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) return null;
-  const now = await consentFor(env, contactId, channel);
-  if (!now.valid && now.status === "withdrawn") return null;
-  return insertWithdrawal(db, env, contactId, channel, how, null);
-}
-function formConsentStatement(db, o3) {
-  return db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'express', ?, 'public form', ?, ?, ?)").bind(o3.id, o3.contactId, o3.pending ? "pending" : "active", o3.plugin, o3.at, o3.at);
-}
-var effectiveAt = (r3) => r3.confirmed_at ?? r3.given_at;
-var recorder = (r3) => r3.recorded_by ? { userId: r3.recorded_by, name: r3.recorder_name ?? null } : null;
-function decide(rows, now) {
-  const withdrawals = rows.filter((r3) => r3.basis === "withdrawn").map((r3) => r3.given_at).sort();
-  const lastWithdrawal = withdrawals.at(-1) ?? null;
-  const express = rows.filter((r3) => r3.basis === "express" && r3.state === "active" && (lastWithdrawal === null || effectiveAt(r3) > lastWithdrawal)).sort((a2, b3) => effectiveAt(a2) < effectiveAt(b3) ? 1 : -1)[0];
-  if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", confirmedAt: express.confirmed_at, recordedBy: recorder(express) };
-  if (lastWithdrawal !== null) return { valid: false, status: "withdrawn", at: lastWithdrawal };
-  const nowIso = new Date(now).toISOString();
-  const implied = rows.filter((r3) => r3.basis === "implied" && r3.expires_at !== null && r3.expires_at > nowIso).sort((a2, b3) => a2.expires_at < b3.expires_at ? 1 : -1)[0];
-  if (implied) return { valid: true, basis: "implied", consentId: implied.id, givenAt: implied.given_at, source: implied.source, how: implied.reason ?? "", expiresAt: implied.expires_at, recordedBy: recorder(implied) };
-  const pending = rows.find((r3) => r3.basis === "express" && r3.state === "pending");
-  if (pending) return { valid: false, status: "pending", at: pending.given_at };
-  const expired = rows.filter((r3) => r3.basis === "implied").map((r3) => r3.expires_at).sort().at(-1);
-  if (expired) return { valid: false, status: "expired", at: expired };
-  return { valid: false, status: "none", at: null };
-}
-async function consentFor(env, contactId, channel, purpose = "marketing", now = Date.now()) {
-  const db = await database(env);
-  const contact2 = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(contactId).first();
-  const listed = contact2 ? await listedAt(env, channel, channel === "email" ? contact2.email : contact2.phone) : null;
-  if (listed !== null) return { valid: false, status: "do_not_contact", at: listed };
-  const rows = (await db.prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = ? AND cc.channel = ?").bind(contactId, purpose, channel).all()).results;
-  return decide(rows, now);
-}
-var channelWords = (channel) => channel === "sms" ? "text messages" : "email";
-function noConsentText(c2, channel) {
-  const ch = channelWords(channel);
-  switch (c2.status) {
-    case "withdrawn":
-      return `This contact withdrew consent to marketing ${ch}, so a marketing message cannot be sent to them.`;
-    case "pending":
-      return `This contact has not yet confirmed their sign-up for marketing ${ch}, so a marketing message cannot be sent to them.`;
-    case "expired":
-      return `This contact's implied consent to marketing ${ch} has expired, so a marketing message cannot be sent to them.`;
-    case "do_not_contact":
-      return `This contact's ${channel === "sms" ? "phone number" : "email address"} belonged to a contact deleted on request and is on the do-not-contact list, so a marketing message cannot be sent to it.`;
-    default:
-      return `This contact has not consented to marketing ${ch}, so a marketing message cannot be sent to them.`;
-  }
-}
-var CONFIRM_LABEL = "opensignoff-consent-confirm-v1";
-var CONFIRM_PATH = "/_os/c/";
-var CONFIRM_MAX_AGE_MS = 30 * 864e5;
-var CONFIRM_RESEND_MS = 864e5;
-var CONFIRM_RE = /^v1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{13})\.([A-Za-z0-9_-]{43})$/;
-var confirmMessage = (id, at) => new TextEncoder().encode(`v1
-${id}
-${at}`);
-async function signConfirm(env, consentId, at) {
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, CONFIRM_LABEL), confirmMessage(consentId, at)));
-  return `v1.${consentId}.${at}.${b64url2(sig)}`;
-}
-async function verifyConfirm(env, token, now = Date.now()) {
-  const m = token.length <= 200 ? CONFIRM_RE.exec(token) : null;
-  if (!m) return null;
-  const at = Number(m[2]);
-  if (now - at > CONFIRM_MAX_AGE_MS || at - now > 6e4) return null;
-  const sig = unb64url(m[3]);
-  if (!sig) return null;
-  return await crypto.subtle.verify("HMAC", await derivedKey(env, CONFIRM_LABEL), sig, confirmMessage(m[1], at)) ? m[1] : null;
-}
-async function pendingConsent(env, consentId) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT state, contact_id FROM contact_consents WHERE id = ? AND basis = 'express'").bind(consentId).first();
-  return r3 ? { state: r3.state, contactId: r3.contact_id } : null;
-}
-async function confirmConsent(env, consentId, now = Date.now()) {
-  const db = await database(env);
-  const r3 = await db.prepare("UPDATE contact_consents SET state = 'active', confirmed_at = ? WHERE id = ? AND basis = 'express' AND state = 'pending'").bind(new Date(now).toISOString(), consentId).run();
-  return r3.meta.changes > 0;
-}
-async function claimConfirmSend(env, consentId, contactId, now = Date.now()) {
-  const db = await database(env);
-  const since = new Date(now - CONFIRM_RESEND_MS).toISOString();
-  const r3 = await db.prepare(
-    "UPDATE contact_consents SET confirm_sent_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM contact_consents WHERE contact_id = ? AND channel = 'email' AND confirm_sent_at IS NOT NULL AND confirm_sent_at > ?)"
-  ).bind(new Date(now).toISOString(), consentId, contactId, since).run();
-  return r3.meta.changes > 0;
-}
-
-// src/shell/visible.ts
-var LS = String.fromCharCode(8232);
-var PS = String.fromCharCode(8233);
-var HIDDEN = new RegExp(`[\\p{Cc}\\p{Cf}${LS}${PS}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]`, "gu");
-var ZWJ = 8205;
-var VS16 = 65039;
-var KEYCAP = 8419;
-var MAX_JOINERS = 10;
-var PICTO = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}]$/u;
-var EMOJI_ALONE = /^[\p{Emoji_Presentation}\p{Emoji_Modifier_Base}\p{Emoji_Modifier}]$/u;
-var KEYCAP_BASE = /^[0-9#*]$/;
-function before(s3, i4) {
-  const lo = s3.charCodeAt(i4 - 1);
-  if (i4 >= 2 && lo >= 56320 && lo <= 57343) {
-    const hi = s3.charCodeAt(i4 - 2);
-    if (hi >= 55296 && hi <= 56319) return s3.codePointAt(i4 - 2);
-  }
-  return i4 >= 1 ? lo : void 0;
-}
-function isPicto(cp) {
-  return cp !== void 0 && PICTO.test(String.fromCodePoint(cp));
-}
-function isEmojiSide(cp, withVs16) {
-  if (cp === void 0) return false;
-  if (EMOJI_ALONE.test(String.fromCodePoint(cp))) return true;
-  return withVs16 && isPicto(cp);
-}
-function len(cp) {
-  return cp > 65535 ? 2 : 1;
-}
-function chainLength(s3, i4) {
-  let n3 = 1;
-  let pos = i4;
-  for (; ; ) {
-    const cp = before(s3, pos);
-    if (cp === void 0) return n3;
-    if (cp === ZWJ) n3++;
-    else if (cp !== VS16 && !isPicto(cp)) return n3;
-    if (n3 > MAX_JOINERS) return n3;
-    pos -= len(cp);
-  }
-}
-function inEmoji(s3, i4) {
-  const prev = before(s3, i4);
-  const left = prev === VS16 ? isEmojiSide(before(s3, i4 - 1), true) : isEmojiSide(prev, false);
-  if (!left) return false;
-  const next2 = s3.codePointAt(i4 + 1);
-  if (!isEmojiSide(next2, next2 !== void 0 && s3.codePointAt(i4 + 1 + len(next2)) === VS16)) return false;
-  return chainLength(s3, i4) <= MAX_JOINERS;
-}
-function vsOk(ch, s3, i4) {
-  const prev = before(s3, i4);
-  if (isPicto(prev)) return true;
-  return ch.codePointAt(0) === VS16 && prev !== void 0 && KEYCAP_BASE.test(String.fromCodePoint(prev)) && s3.codePointAt(i4 + 1) === KEYCAP;
-}
-function counts(ch, newlines, s3, i4) {
-  if (ch === "	" || ch === "\n" && newlines) return false;
-  const cp = ch.codePointAt(0);
-  if (cp === ZWJ) return !inEmoji(s3, i4);
-  if (cp >= 65024 && cp <= 65039 || cp >= 917760 && cp <= 917999) return !vsOk(ch, s3, i4);
-  return true;
-}
-function marker(ch) {
-  return `<U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}>`;
-}
-function hiddenChars(s3, opts = {}) {
-  const keepNewlines = opts.newlines !== false;
-  const t4 = s3.replace(/\r\n/g, "\n");
-  return [...t4.matchAll(HIDDEN)].filter((m) => counts(m[0], keepNewlines, t4, m.index)).map((m) => marker(m[0]));
-}
-function reveal(s3, opts = {}) {
-  const keepNewlines = opts.newlines !== false;
-  return s3.replace(/\r\n/g, "\n").replace(HIDDEN, (ch, i4, t4) => counts(ch, keepNewlines, t4, i4) ? marker(ch) : ch);
-}
-function hiddenPositions(s3, opts = {}) {
-  const keepNewlines = opts.newlines !== false;
-  const t4 = s3.replace(/\r\n/g, "\n");
-  const out = [];
-  let line = 1;
-  let lineStart = 0;
-  let scanned = 0;
-  for (const m of t4.matchAll(HIDDEN)) {
-    if (!counts(m[0], keepNewlines, t4, m.index)) continue;
-    for (let i4 = scanned; i4 < m.index; i4++) if (t4.charCodeAt(i4) === 10) line++, lineStart = i4 + 1;
-    scanned = m.index;
-    out.push({ index: m.index, line, column: m.index - lineStart + 1, marker: marker(m[0]) });
-  }
-  return out;
-}
-
-// worker/kernel/page-sanitizer.ts
-var PAGE_LIMITS = {
-  fragmentBytes: 200 * 1024,
-  elements: 5e3,
-  depth: 64,
-  cssBytes: 50 * 1024,
-  titleChars: 200,
-  descriptionChars: 500,
-  problems: 50,
-  // Distinct links, images and forms on one page (security review of #94).
-  // The sign-off lists each one, and the kernel looks each up in the store,
-  // so a page cannot ask for an unbounded number of lookups.
-  links: 200,
-  images: 50,
-  forms: 10
-};
-var ASSET_PATH = "/_os/a/";
-var ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var FORM_ID = /^[a-z][a-z0-9-]{0,39}$/;
-var NAME_TOKEN = /^[A-Za-z0-9_-]+$/;
-var VOID = /* @__PURE__ */ new Set(["br", "hr", "img"]);
-var PHRASING = /* @__PURE__ */ new Set(["a", "strong", "em", "b", "i", "u", "s", "small", "mark", "sub", "sup", "abbr", "q", "cite", "code", "br", "img", "span", "time"]);
-var PHRASING_ONLY = /* @__PURE__ */ new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "summary", ...[...PHRASING].filter((t4) => t4 !== "a")]);
-var FLOW = /* @__PURE__ */ new Set([
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "p",
-  "hr",
-  "blockquote",
-  "pre",
-  "ul",
-  "ol",
-  "dl",
-  "figure",
-  "table",
-  "section",
-  "article",
-  "header",
-  "footer",
-  "nav",
-  "main",
-  "aside",
-  "div",
-  "details",
-  "address",
-  "os-form"
-]);
-var STRUCTURAL = /* @__PURE__ */ new Set(["li", "dt", "dd", "figcaption", "caption", "thead", "tbody", "tfoot", "tr", "th", "td", "summary"]);
-var ALLOWED_ELEMENTS = /* @__PURE__ */ new Set([...PHRASING, ...FLOW, ...STRUCTURAL]);
-var PARENTS = {
-  li: ["ul", "ol"],
-  dt: ["dl"],
-  dd: ["dl"],
-  caption: ["table"],
-  thead: ["table"],
-  tbody: ["table"],
-  tfoot: ["table"],
-  tr: ["thead", "tbody", "tfoot"],
-  th: ["tr"],
-  td: ["tr"],
-  summary: ["details"],
-  figcaption: ["figure"]
-};
-var ONLY_CHILDREN = {
-  ul: ["li"],
-  ol: ["li"],
-  dl: ["dt", "dd"],
-  table: ["caption", "thead", "tbody", "tfoot"],
-  thead: ["tr"],
-  tbody: ["tr"],
-  tfoot: ["tr"],
-  tr: ["th", "td"]
-};
-var GLOBAL_ATTRS = /* @__PURE__ */ new Set(["class", "id", "lang", "dir", "title"]);
-var ELEMENT_ATTRS = {
-  a: ["href"],
-  img: ["src", "alt", "width", "height"],
-  td: ["colspan", "rowspan"],
-  th: ["colspan", "rowspan", "scope"],
-  time: ["datetime"],
-  details: ["open"]
-};
-var LATIN1 = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
-var NAMED = {
-  ...Object.fromEntries(LATIN1.split(" ").map((name, i4) => [name, String.fromCharCode(160 + i4)])),
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  trade: "\u2122",
-  hellip: "\u2026",
-  mdash: "\u2014",
-  ndash: "\u2013",
-  lsquo: "\u2018",
-  rsquo: "\u2019",
-  ldquo: "\u201C",
-  rdquo: "\u201D",
-  bull: "\u2022",
-  euro: "\u20AC",
-  sol: "/",
-  bsol: "\\",
-  colon: ":",
-  Tab: "	",
-  NewLine: "\n",
-  period: ".",
-  comma: ",",
-  excl: "!",
-  num: "#",
-  lpar: "(",
-  rpar: ")",
-  percnt: "%",
-  ast: "*",
-  plus: "+",
-  equals: "=",
-  quest: "?",
-  commat: "@",
-  dollar: "$",
-  larr: "\u2190",
-  rarr: "\u2192",
-  uarr: "\u2191",
-  darr: "\u2193",
-  check: "\u2713"
-};
-var Problems = class {
-  list = [];
-  add(code, message2, where) {
-    if (this.list.length < PAGE_LIMITS.problems) this.list.push({ code, message: message2, where });
-  }
-  get full() {
-    return this.list.length >= PAGE_LIMITS.problems;
-  }
-};
-function locator(text, prefix = "") {
-  const starts = [0];
-  for (let i4 = 0; i4 < text.length; i4++) if (text.charCodeAt(i4) === 10) starts.push(i4 + 1);
-  return (at) => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = lo + hi + 1 >> 1;
-      if (starts[mid] <= at) lo = mid;
-      else hi = mid - 1;
-    }
-    return `${prefix}line ${lo + 1}, column ${at - starts[lo] + 1}`;
-  };
-}
-var CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
-function utf8Length(s3) {
-  return new TextEncoder().encode(s3).length;
-}
-function decode(raw2, problems, where, base) {
-  if (!raw2.includes("&")) return raw2;
-  let out = "";
-  let ok = true;
-  for (let i4 = 0; i4 < raw2.length; ) {
-    if (problems.full) return null;
-    const c2 = raw2[i4];
-    if (c2 !== "&") {
-      out += c2;
-      i4++;
-      continue;
-    }
-    const next2 = raw2[i4 + 1] ?? "";
-    if (!/[A-Za-z0-9#]/.test(next2)) {
-      out += "&";
-      i4++;
-      continue;
-    }
-    const m = /^&(#[xX][0-9A-Fa-f]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{0,31});/.exec(raw2.slice(i4, i4 + 40));
-    if (!m) {
-      problems.add("page.entity", "A character reference must be `&name;`, `&#123;` or `&#x7b;` with its semicolon. Write a bare `&` as `&amp;`, also inside link URLs such as `?a=1&amp;b=2`.", where(base + i4));
-      ok = false;
-      i4++;
-      continue;
-    }
-    const ref = m[1];
-    let ch;
-    if (ref[0] === "#") {
-      const n3 = ref[1] === "x" || ref[1] === "X" ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
-      const allowed = n3 === 9 || n3 === 10 || n3 >= 32 && n3 < 127 || n3 > 159 && n3 <= 1114111 && !(n3 >= 55296 && n3 <= 57343);
-      if (allowed) ch = String.fromCodePoint(n3);
-      else {
-        problems.add("page.entity", `The character reference &${ref}; is a control character, a surrogate or out of range.`, where(base + i4));
-        ok = false;
-      }
-    } else if (Object.hasOwn(NAMED, ref)) ch = NAMED[ref];
-    else {
-      problems.add("page.entity", `Unknown character reference &${ref};. Write the character itself, or a numeric reference such as &#x2014;.`, where(base + i4));
-      ok = false;
-    }
-    if (ch !== void 0) out += ch;
-    i4 += m[0].length;
-  }
-  return ok ? out : null;
-}
-var ATTR_VALUE_ONLY_NAME = /^[a-z][a-z0-9-]*$/;
-var MAX_ATTRIBUTES = 16;
-var TAG_OPEN = /<(\/?)([A-Za-z][A-Za-z0-9-]*)/y;
-var END_TAG_REST = /[\t\n\f ]*>/y;
-var SPACE = /[\t\n\f ]*/y;
-var ATTRIBUTE = /([A-Za-z][A-Za-z0-9-]*)(?:[\t\n\f ]*=[\t\n\f ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f "'=<>`]+)))?/y;
-var matchAt = (re, src, i4) => {
-  re.lastIndex = i4;
-  return re.exec(src);
-};
-function parseFragment(src, ctx) {
-  const { problems, where } = ctx;
-  const root = { tag: "#root", attrs: [], children: [], at: 0 };
-  const stack = [root];
-  let elements = 0;
-  let i4 = 0;
-  let text = "";
-  let textAt = 0;
-  let afterPre = false;
-  const flushText = () => {
-    if (text === "") return;
-    const decoded = decode(text, problems, where, textAt);
-    if (decoded !== null) addText(decoded, textAt);
-    text = "";
-  };
-  const addText = (t4, at) => {
-    const parent = stack[stack.length - 1];
-    if (ONLY_CHILDREN[parent.tag] && /[^\t\n\f\r ]/.test(t4)) {
-      problems.add("page.nesting", `Text cannot stand directly inside <${parent.tag}>; a browser would move it.`, where(at));
-      return;
-    }
-    if (parent.tag === "os-form") {
-      problems.add("page.nesting", "<os-form> must be empty: the kernel writes the form.", where(at));
-      return;
-    }
-    const last = parent.children[parent.children.length - 1];
-    if (typeof last === "string") parent.children[parent.children.length - 1] = last + t4;
-    else parent.children.push(t4);
-  };
-  while (i4 < src.length && !problems.full) {
-    const c2 = src[i4];
-    if (c2 !== "<") {
-      if (text === "") textAt = i4;
-      if (afterPre && c2 === "\n") {
-        afterPre = false;
-        i4++;
-        continue;
-      }
-      afterPre = false;
-      text += c2;
-      i4++;
-      continue;
-    }
-    afterPre = false;
-    const at = i4;
-    const rest = src.slice(i4, i4 + 16);
-    if (rest.startsWith("<!--")) {
-      problems.add("page.comment", "Comments are not allowed in page HTML.", where(at));
-      const end = src.indexOf("-->", i4 + 4);
-      i4 = end < 0 ? src.length : end + 3;
-      continue;
-    }
-    if (/^<!doctype/i.test(rest)) {
-      problems.add("page.doctype", "A doctype is not allowed: the kernel writes the document around the fragment.", where(at));
-      const end = src.indexOf(">", i4);
-      i4 = end < 0 ? src.length : end + 1;
-      continue;
-    }
-    if (rest.startsWith("<!") || rest.startsWith("<?")) {
-      problems.add("page.markup", "Markup declarations, CDATA sections and processing instructions are not allowed.", where(at));
-      const end = src.indexOf(">", i4);
-      i4 = end < 0 ? src.length : end + 1;
-      continue;
-    }
-    const tag = matchAt(TAG_OPEN, src, i4);
-    if (!tag) {
-      problems.add("page.markup", "A `<` that does not start a tag must be written `&lt;`.", where(at));
-      i4++;
-      continue;
-    }
-    flushText();
-    const closing = tag[1] === "/";
-    const name = tag[2].toLowerCase();
-    i4 += tag[0].length;
-    if (closing) {
-      const m = matchAt(END_TAG_REST, src, i4);
-      if (!m) {
-        problems.add("page.markup", `The end tag </${name}> is malformed: it takes no attributes and ends with \`>\`.`, where(at));
-        const end = src.indexOf(">", i4);
-        i4 = end < 0 ? src.length : end + 1;
-        continue;
-      }
-      i4 += m[0].length;
-      const top = stack[stack.length - 1];
-      if (VOID.has(name)) {
-        problems.add("page.markup", `<${name}> has no end tag.`, where(at));
-      } else if (top.tag !== name) {
-        let open = stack.length - 1;
-        while (open > 0 && stack[open].tag !== name) open--;
-        if (open <= 0) problems.add("page.mismatch", `</${name}> has no matching open <${name}>.`, where(at));
-        else {
-          problems.add("page.mismatch", `</${name}> closes <${name}> while <${top.tag}> (opened at ${where(top.at)}) is still open. Close elements in order.`, where(at));
-          stack.length = open;
-        }
-      } else stack.pop();
-      continue;
-    }
-    const attrs = [];
-    let selfClosing = false;
-    let bad7 = false;
-    for (; ; ) {
-      if (problems.full || attrs.length > MAX_ATTRIBUTES) {
-        if (!problems.full) problems.add("page.attribute", `<${name}> has more attributes than any element allows.`, where(at));
-        bad7 = true;
-        break;
-      }
-      const ws = matchAt(SPACE, src, i4)[0];
-      i4 += ws.length;
-      if (src.startsWith("/>", i4)) {
-        selfClosing = true;
-        i4 += 2;
-        break;
-      }
-      if (src[i4] === ">") {
-        i4++;
-        break;
-      }
-      if (i4 >= src.length) {
-        problems.add("page.markup", `The start tag <${name}> is not closed with \`>\`.`, where(at));
-        bad7 = true;
-        break;
-      }
-      const a2 = matchAt(ATTRIBUTE, src, i4);
-      if (!a2 || ws === "") {
-        problems.add("page.markup", `The start tag <${name}> is malformed: attributes are \`name="value"\`, separated by spaces.`, where(i4));
-        bad7 = true;
-        const end = src.indexOf(">", i4);
-        i4 = end < 0 ? src.length : end + 1;
-        break;
-      }
-      attrs.push([a2[1].toLowerCase(), a2[2] ?? a2[3] ?? a2[4] ?? "", i4]);
-      i4 += a2[0].length;
-    }
-    if (bad7) continue;
-    if (++elements > PAGE_LIMITS.elements) {
-      problems.add("page.too-many-elements", `A page can have at most ${PAGE_LIMITS.elements} elements.`, where(at));
-      break;
-    }
-    const parent = stack[stack.length - 1];
-    const el = { tag: name, attrs: [], children: [], at };
-    let allowed = ALLOWED_ELEMENTS.has(name);
-    if (!allowed) problems.add("page.element", `<${name}> is not allowed on a public page.`, where(at));
-    if (selfClosing && !VOID.has(name)) {
-      problems.add("page.markup", `<${name}/> is not allowed: only <br>, <hr> and <img> may end with \`/>\`. Close it with </${name}>.`, where(at));
-    }
-    if (allowed) checkPlacement(name, stack, ctx, at);
-    checkAttributes(el, attrs, ctx);
-    parent.children.push(el);
-    if (!VOID.has(name) && !selfClosing) {
-      if (stack.length > PAGE_LIMITS.depth) {
-        problems.add("page.too-deep", `Elements can be nested at most ${PAGE_LIMITS.depth} levels deep.`, where(at));
-        break;
-      }
-      stack.push(el);
-      if (name === "pre") afterPre = true;
-    }
-  }
-  flushText();
-  for (let k2 = stack.length - 1; k2 > 0; k2--) problems.add("page.unclosed", `<${stack[k2].tag}> is never closed.`, where(stack[k2].at));
-  return root;
-}
-function checkPlacement(name, stack, ctx, at) {
-  const { problems, where } = ctx;
-  const parent = stack[stack.length - 1];
-  const only2 = ONLY_CHILDREN[parent.tag];
-  if (only2 && !only2.includes(name)) {
-    if (parent.tag === "table" && name === "tr") {
-      problems.add("page.nesting", "A <tr> cannot stand directly inside <table>: wrap the rows in <tbody> (or <thead> and <tfoot>).", where(at));
-      return;
-    }
-    problems.add("page.nesting", `<${parent.tag}> can contain only ${only2.map((t4) => `<${t4}>`).join(", ")}; a browser would move <${name}>.`, where(at));
-    return;
-  }
-  const parents = PARENTS[name];
-  if (parents && !parents.includes(parent.tag)) {
-    problems.add("page.nesting", `<${name}> must be directly inside ${parents.map((t4) => `<${t4}>`).join(" or ")}.`, where(at));
-    return;
-  }
-  if (parent.tag === "os-form") {
-    problems.add("page.nesting", "<os-form> must be empty: the kernel writes the form.", where(at));
-    return;
-  }
-  const phrasingOnly = stack.find((e3) => PHRASING_ONLY.has(e3.tag));
-  if (phrasingOnly && !PHRASING.has(name)) {
-    problems.add("page.nesting", `<${name}> cannot be inside <${phrasingOnly.tag}>: a browser would end the <${phrasingOnly.tag}> early. Only text-level elements go there.`, where(at));
-    return;
-  }
-  if (name === "a" && stack.some((e3) => e3.tag === "a")) problems.add("page.nesting", "A link cannot be inside another link.", where(at));
-  if (name === "os-form" && stack.some((e3) => e3.tag === "a")) problems.add("page.nesting", "<os-form> cannot be inside a link.", where(at));
-}
-function checkAttributes(el, attrs, ctx) {
-  const { problems, where } = ctx;
-  const seen = /* @__PURE__ */ new Set();
-  const allowedHere = (n3) => el.tag === "os-form" ? n3 === "ref" : GLOBAL_ATTRS.has(n3) || (ELEMENT_ATTRS[el.tag] ?? []).includes(n3);
-  for (const [name, raw2, at] of attrs) {
-    if (problems.full) return;
-    if (seen.has(name)) {
-      problems.add("page.attribute", `The attribute ${name} appears twice on <${el.tag}>.`, where(at));
-      continue;
-    }
-    seen.add(name);
-    if (!ATTR_VALUE_ONLY_NAME.test(name) || !allowedHere(name)) {
-      problems.add("page.attribute", `The attribute ${name} is not allowed on <${el.tag}>.`, where(at));
-      continue;
-    }
-    const value = decode(raw2, problems, where, at);
-    if (value === null) continue;
-    if (CONTROL.test(value.replace(/[\t\n]/g, ""))) {
-      problems.add("page.attribute", `The attribute ${name} holds a control character.`, where(at));
-      continue;
-    }
-    const v = attributeValue(el, name, value, ctx, at);
-    if (v !== null) el.attrs.push([name, v]);
-  }
-  if (el.tag === "img" && !seen.has("src")) problems.add("page.attribute", '<img> needs src="asset:<assetId>".', where(el.at));
-  if (el.tag === "os-form" && !seen.has("ref")) problems.add("page.attribute", '<os-form> needs ref="<formId>".', where(el.at));
-}
-function attributeValue(el, name, value, ctx, at) {
-  const { problems, where } = ctx;
-  switch (name) {
-    case "class": {
-      const tokens = value.split(/[\t\n\f ]+/).filter(Boolean);
-      if (tokens.length === 0 || !tokens.every((t4) => NAME_TOKEN.test(t4))) {
-        problems.add("page.class", "A class is letters, digits, `-` and `_`, separated by spaces.", where(at));
-        return null;
-      }
-      if (tokens.some((t4) => t4.toLowerCase().startsWith("os-"))) {
-        problems.add("page.class", "Classes starting with `os-` are reserved for the kernel.", where(at));
-        return null;
-      }
-      return tokens.join(" ");
-    }
-    case "id":
-      if (!NAME_TOKEN.test(value)) {
-        problems.add("page.id", "An id is letters, digits, `-` and `_`.", where(at));
-        return null;
-      }
-      if (value.toLowerCase().startsWith("os-")) {
-        problems.add("page.id", "Ids starting with `os-` are reserved for the kernel.", where(at));
-        return null;
-      }
-      return value;
-    case "open":
-      if (value !== "" && value.toLowerCase() !== "open") {
-        problems.add("page.attribute", "open takes no value.", where(at));
-        return null;
-      }
-      return "";
-    case "ref":
-      if (!FORM_ID.test(value)) {
-        problems.add("page.form", "ref must be a form id: a lowercase letter, then lowercase letters, digits and `-`, at most 40 characters.", where(at));
-        return null;
-      }
-      if (!ctx.forms.includes(value)) ctx.forms.push(value);
-      return value;
-    case "src": {
-      const m = /^asset:(.*)$/.exec(value);
-      if (!m || !ASSET_ID.test(m[1])) {
-        problems.add("page.src", "An image's src must be asset:<assetId> of an uploaded image. Outside images are not allowed.", where(at));
-        return null;
-      }
-      if (!ctx.assets.includes(m[1])) ctx.assets.push(m[1]);
-      return value;
-    }
-    case "href":
-      return resolveHref(value, ctx, at);
-    default:
-      return value;
-  }
-}
-function resolveHref(value, ctx, at) {
-  const { problems, where } = ctx;
-  let url;
-  try {
-    url = new URL(value, ctx.base);
-  } catch {
-    problems.add("page.href", "The link is not a valid URL.", where(at));
-    return null;
-  }
-  const add = (link) => {
-    const key = JSON.stringify(link);
-    if (!ctx.linkKeys.has(key)) {
-      ctx.linkKeys.add(key);
-      ctx.links.push(link);
-    }
-  };
-  if (url.protocol === "mailto:" || url.protocol === "tel:") {
-    add({ kind: url.protocol === "mailto:" ? "mailto" : "tel", url: url.href });
-    return url.href;
-  }
-  if (url.protocol !== "https:") {
-    problems.add("page.href", `Links may use https:, mailto: or tel: only; this one resolves to ${url.protocol}.`, where(at));
-    return null;
-  }
-  if (url.username !== "" || url.password !== "") {
-    problems.add("page.href", `A link cannot carry a username or password; this one resolves to host ${url.hostname}.`, where(at));
-    return null;
-  }
-  if (url.origin === ctx.origin) {
-    const path = url.pathname + url.search + url.hash;
-    let again;
-    try {
-      again = new URL(path, ctx.origin + "/").href;
-    } catch {
-    }
-    if (again !== url.href || !path.startsWith("/") || path.startsWith("//")) {
-      problems.add("page.href", `The link resolves to ${url.href}, whose path cannot be written safely. Remove the empty path segment.`, where(at));
-      return null;
-    }
-    add({ kind: "same-site", path });
-    return path;
-  }
-  add({ kind: "off-site", url: url.href, host: url.host });
-  return url.href;
-}
-var escText = (s3) => s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-var escAttr = (s3) => escText(s3).replace(/"/g, "&quot;");
-function serialize(nodes, served, origin) {
-  let out = "";
-  for (const n3 of nodes) {
-    if (typeof n3 === "string") {
-      out += escText(n3);
-      continue;
-    }
-    out += `<${n3.tag}`;
-    for (const [name, value] of n3.attrs) {
-      const v = served && name === "src" ? ASSET_PATH + value.slice("asset:".length) : value;
-      out += name === "open" ? " open" : ` ${name}="${escAttr(v)}"`;
-    }
-    if (served && n3.tag === "a") {
-      const href = n3.attrs.find(([k2]) => k2 === "href")?.[1];
-      if (href !== void 0 && /^https:/.test(href) && new URL(href).origin !== origin) out += ` rel="noopener noreferrer"`;
-    }
-    out += ">";
-    if (VOID.has(n3.tag)) continue;
-    if (n3.tag === "pre" && typeof n3.children[0] === "string" && n3.children[0].startsWith("\n")) out += "\n";
-    out += serialize(n3.children, served, origin);
-    out += `</${n3.tag}>`;
-  }
-  return out;
-}
-var LOADERS = /* @__PURE__ */ new Set(["url", "src", "image-set", "image", "cross-fade", "element", "expression"]);
-var FORM_TYPES = /* @__PURE__ */ new Set(["form", "input", "label", "button", "select", "textarea"]);
-var ALLOWED_AT = /* @__PURE__ */ new Set(["media", "supports", "container", "keyframes"]);
-var CSS_MAX_DEPTH = 16;
-var unprefixed = (name) => name.toLowerCase().replace(/^-(webkit|moz|ms|o)-/, "");
-var isNameStart = (c2) => /[A-Za-z_\u0080-￿]/.test(c2);
-var isName = (c2) => /[A-Za-z0-9_\-\u0080-￿]/.test(c2);
-function tokenizeCss(css, problems, where) {
-  const toks = [];
-  let i4 = 0;
-  const startsIdent = (k2) => {
-    const c2 = css[k2] ?? "";
-    if (c2 === "-") return isNameStart(css[k2 + 1] ?? "") || css[k2 + 1] === "-";
-    return isNameStart(c2);
-  };
-  const name = (k2) => {
-    let j = k2;
-    while (j < css.length && isName(css[j])) j++;
-    return j;
-  };
-  while (i4 < css.length) {
-    const at = i4;
-    const c2 = css[i4];
-    if (css.startsWith("/*", i4)) {
-      const end = css.indexOf("*/", i4 + 2);
-      if (end < 0) {
-        problems.add("css.syntax", "A comment is never closed.", where(at));
-        return null;
-      }
-      i4 = end + 2;
-      toks.push({ t: "comment", v: "", at, end: i4 });
-    } else if (/[\t\n\f ]/.test(c2)) {
-      while (i4 < css.length && /[\t\n\f ]/.test(css[i4])) i4++;
-      toks.push({ t: "ws", v: " ", at, end: i4 });
-    } else if (c2 === '"' || c2 === "'") {
-      let j = i4 + 1;
-      while (j < css.length && css[j] !== c2 && css[j] !== "\n") j++;
-      if (css[j] !== c2) {
-        problems.add("css.syntax", "A string is never closed on its line.", where(at));
-        return null;
-      }
-      toks.push({ t: "string", v: css.slice(i4 + 1, j), at, end: j + 1 });
-      i4 = j + 1;
-    } else if (/[0-9]/.test(c2) || (c2 === "." || c2 === "+" || c2 === "-") && /[0-9]/.test(css[i4 + 1] ?? "") || (c2 === "+" || c2 === "-") && css[i4 + 1] === "." && /[0-9]/.test(css[i4 + 2] ?? "")) {
-      const m = /^[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/.exec(css.slice(i4, i4 + 64));
-      i4 += m[0].length;
-      if (css[i4] === "%") i4++;
-      else if (startsIdent(i4)) i4 = name(i4);
-      toks.push({ t: "num", v: css.slice(at, i4), at, end: i4 });
-    } else if (startsIdent(i4)) {
-      const j = name(i4);
-      const v = css.slice(i4, j);
-      if (css[j] === "(") {
-        if (v.toLowerCase() === "url") {
-          let k2 = j + 1;
-          while (/[\t\n\f ]/.test(css[k2] ?? "")) k2++;
-          if (css[k2] !== '"' && css[k2] !== "'") {
-            const close = css.indexOf(")", j + 1);
-            const body = close < 0 ? "" : css.slice(j + 1, close).trim();
-            if (close < 0 || /["'(\t\n\f ]/.test(body)) {
-              problems.add("css.syntax", "A url( ... ) is malformed or never closed.", where(at));
-              return null;
-            }
-            toks.push({ t: "url", v: body, at, end: close + 1 });
-            i4 = close + 1;
-            continue;
-          }
-        }
-        toks.push({ t: "function", v, at, end: j + 1 });
-        i4 = j + 1;
-      } else {
-        toks.push({ t: "ident", v, at, end: j });
-        i4 = j;
-      }
-    } else if (c2 === "@" && startsIdent(i4 + 1)) {
-      const j = name(i4 + 1);
-      toks.push({ t: "at", v: css.slice(i4 + 1, j), at, end: j });
-      i4 = j;
-    } else if (c2 === "#" && isName(css[i4 + 1] ?? "")) {
-      const j = name(i4 + 1);
-      toks.push({ t: "hash", v: css.slice(i4 + 1, j), at, end: j });
-      i4 = j;
-    } else if (css.startsWith("<!--", i4)) {
-      toks.push({ t: "cdo", v: "<!--", at, end: i4 + 4 });
-      i4 += 4;
-    } else if (css.startsWith("-->", i4)) {
-      toks.push({ t: "cdc", v: "-->", at, end: i4 + 3 });
-      i4 += 3;
-    } else if (":;,()[]{}".includes(c2)) {
-      toks.push({ t: c2, v: c2, at, end: i4 + 1 });
-      i4++;
-    } else {
-      toks.push({ t: "delim", v: c2, at, end: i4 + 1 });
-      i4++;
-    }
-  }
-  return toks;
-}
-var significant = (x2) => x2 !== void 0 && x2.t !== "ws" && x2.t !== "comment";
-function nextSig(toks, k2) {
-  for (let j = k2 + 1; j < toks.length; j++) if (significant(toks[j])) return toks[j];
-  return void 0;
-}
-function prevSig(toks, k2) {
-  for (let j = k2 - 1; j >= 0; j--) if (significant(toks[j])) return toks[j];
-  return void 0;
-}
-function checkLoads(toks, ctx) {
-  for (let k2 = 0; k2 < toks.length && !ctx.problems.full; k2++) {
-    const tk = toks[k2];
-    if (tk.t === "cdo" || tk.t === "cdc") ctx.problems.add("css.syntax", "`<!--` and `-->` are not allowed in CSS.", ctx.where(tk.at));
-    if ((tk.t === "ident" || tk.t === "function") && tk.v.toLowerCase().startsWith("--os-")) ctx.problems.add("css.reserved", "Custom properties starting with `--os-` are reserved for the kernel.", ctx.where(tk.at));
-    if (tk.t === "url") assetUrl(tk.v, tk.at, tk.end, ctx);
-    else if (tk.t === "function" && LOADERS.has(unprefixed(tk.v))) {
-      if (tk.v.toLowerCase() === "url") {
-        const s3 = nextSig(toks, k2);
-        const sAt = s3 ? toks.indexOf(s3, k2 + 1) : -1;
-        const close = sAt < 0 ? void 0 : nextSig(toks, sAt);
-        if (s3?.t === "string" && close?.t === ")") {
-          assetUrl(s3.v, tk.at, close.end, ctx);
-          continue;
-        }
-      }
-      ctx.problems.add("css.url", `${tk.v}() can load an outside resource and is not allowed. Use url(asset:<assetId>) for an uploaded image.`, ctx.where(tk.at));
-    }
-  }
-}
-function assetUrl(value, at, end, ctx) {
-  const m = /^asset:(.*)$/.exec(value);
-  if (!m || !ASSET_ID.test(m[1])) {
-    ctx.problems.add("css.url", "url() may only name an uploaded image, as url(asset:<assetId>).", ctx.where(at));
-    return;
-  }
-  if (!ctx.assets.includes(m[1])) ctx.assets.push(m[1]);
-  ctx.rewrites.push({ at, end, text: `url(${ASSET_PATH}${m[1]})` });
-}
-var SELECTOR_TYPES = new Set([...ALLOWED_ELEMENTS, "html", "body"].filter((t4) => t4 !== "os-form"));
-var SELECTOR_FUNCTIONS = /* @__PURE__ */ new Set(["is", "where", "not", "matches", "any"]);
-var NTH_FUNCTIONS = /* @__PURE__ */ new Set(["nth-child", "nth-last-child"]);
-function checkSelector(toks, ctx) {
-  const { problems, where } = ctx;
-  const at = toks[0]?.at ?? 0;
-  const frames = [];
-  let anchored = false;
-  let rootOnly = true;
-  let started = false;
-  const endCompound = (k2) => {
-    if (started && !anchored && !rootOnly) problems.add("css.selector", "Each part of a selector needs a type, class or id: a part made only of pseudo-classes, such as `:checked` or `:not(.x)`, matches every element like `*`.", where(toks[k2]?.at ?? at));
-    anchored = false;
-    rootOnly = true;
-    started = false;
-  };
-  const comb = (x2) => x2?.t === "," || x2?.t === "delim" && ">+~".includes(x2.v);
-  for (let k2 = 0; k2 < toks.length && !problems.full; k2++) {
-    const tk = toks[k2];
-    const prev = toks[k2 - 1];
-    if (tk.t === "[") problems.add("css.selector", "Attribute selectors are not allowed.", where(tk.at));
-    if (tk.t === "delim" && tk.v === "*") problems.add("css.selector", "The universal selector `*` is not allowed.", where(tk.at));
-    if (tk.t === "delim" && tk.v === "|") problems.add("css.selector", "Namespace selectors are not allowed.", where(tk.at));
-    if (tk.t === "function" && unprefixed(tk.v) === "has") problems.add("css.selector", ":has() is not allowed.", where(tk.at));
-    const nameLike = tk.t === "ident" || tk.t === "hash" || tk.t === "function";
-    if (nameLike && tk.v.toLowerCase().startsWith("os-")) problems.add("css.selector", "Names starting with `os-` are reserved for the kernel.", where(tk.at));
-    const afterColon = prev?.t === ":";
-    const top = frames[frames.length - 1];
-    if (tk.t === "ident" && top?.nth && tk.v.toLowerCase() === "of") {
-      top.selectors = true;
-      continue;
-    }
-    const inSelector = top === void 0 || top.selectors;
-    const isType = tk.t === "ident" && !afterColon && !(prev?.t === "delim" && prev.v === ".");
-    if (isType) {
-      const type = tk.v.toLowerCase();
-      if (FORM_TYPES.has(type)) problems.add("css.selector", `Selectors cannot name <${type}>: the kernel owns the form.`, where(tk.at));
-      else if (inSelector && !SELECTOR_TYPES.has(type)) problems.add("css.selector", `Selectors can name only elements a page can hold; <${type}> is not one.`, where(tk.at));
-    }
-    if (tk.t === "function") {
-      const fn = unprefixed(tk.v);
-      frames.push({ selectors: inSelector && afterColon && SELECTOR_FUNCTIONS.has(fn), nth: afterColon && NTH_FUNCTIONS.has(fn) });
-    } else if (tk.t === "(") frames.push({ selectors: false, nth: false });
-    else if (tk.t === ")") frames.pop();
-    const depth = frames.length;
-    if (depth > 0 && !(tk.t === "function" && depth === 1)) continue;
-    if (tk.t === "ws" || tk.t === "comment") {
-      const next2 = nextSig(toks, k2);
-      if (started && next2 && !comb(next2) && !comb(prevSig(toks, k2))) endCompound(k2);
-      continue;
-    }
-    if (comb(tk)) {
-      endCompound(k2);
-      continue;
-    }
-    started = true;
-    if (isType || tk.t === "hash" || tk.t === "ident" && prev?.t === "delim" && prev.v === ".") anchored = true;
-    const isRoot = tk.t === "ident" && afterColon && tk.v.toLowerCase() === "root" && toks[k2 - 2]?.t !== ":";
-    if (!(tk.t === ":" || isRoot)) rootOnly = false;
-  }
-  endCompound(toks.length - 1);
-}
-function checkKeyframeSelector(toks, ctx) {
-  for (const tk of toks) {
-    if (tk.t === "ws" || tk.t === "comment" || tk.t === ",") continue;
-    if (tk.t === "num" && /%$/.test(tk.v)) continue;
-    if (tk.t === "ident" && /^(from|to)$/i.test(tk.v)) continue;
-    ctx.problems.add("css.syntax", "A keyframe selector is from, to or a percentage.", ctx.where(tk.at));
-    return;
-  }
-}
-function checkCssStructure(toks, ctx) {
-  const { problems, where } = ctx;
-  let k2 = 0;
-  const sig = (x2) => x2.t !== "ws" && x2.t !== "comment";
-  const ruleList = (nested, keyframes, depth) => {
-    for (; ; ) {
-      if (problems.full) {
-        k2 = toks.length;
-        return;
-      }
-      while (k2 < toks.length && !sig(toks[k2])) k2++;
-      if (k2 >= toks.length) {
-        if (nested) problems.add("css.braces", "A `{` is never closed.", where(toks[toks.length - 1]?.at ?? 0));
-        return;
-      }
-      const first = toks[k2];
-      if (first.t === "}") {
-        if (!nested) problems.add("css.braces", "A `}` has no matching `{`.", where(first.at));
-        k2++;
-        if (nested) return;
-        continue;
-      }
-      if (first.t === "at") {
-        const name = first.v.toLowerCase();
-        if (!ALLOWED_AT.has(unprefixed(name)) || name !== unprefixed(name) && unprefixed(name) !== "keyframes") {
-          problems.add("css.at-rule", `@${first.v} is not allowed. At-rules allowed: @media, @supports, @container, @keyframes.`, where(first.at));
-        }
-        k2++;
-        const prelude2 = readPrelude();
-        if (prelude2 === null) return;
-        if (toks[k2]?.t !== "{") {
-          problems.add("css.syntax", `@${first.v} needs a block.`, where(first.at));
-          k2++;
-          continue;
-        }
-        if (depth >= CSS_MAX_DEPTH) {
-          problems.add("css.too-deep", `At-rules can be nested at most ${CSS_MAX_DEPTH} levels deep.`, where(first.at));
-          k2 = toks.length;
-          return;
-        }
-        if (unprefixed(name) === "keyframes") {
-          const id = prelude2.find(significant);
-          if (id && (id.t === "ident" || id.t === "string") && id.v.toLowerCase().startsWith("os-")) problems.add("css.reserved", "Keyframes names starting with `os-` are reserved for the kernel.", where(id.at));
-        }
-        k2++;
-        ruleList(true, unprefixed(name) === "keyframes", depth + 1);
-        continue;
-      }
-      const start = k2;
-      const prelude = readPrelude();
-      if (prelude === null) return;
-      if (toks[k2]?.t !== "{") {
-        problems.add("css.syntax", "Expected a selector followed by `{`; declarations go inside a rule.", where(toks[start].at));
-        k2++;
-        continue;
-      }
-      if (keyframes) checkKeyframeSelector(prelude, ctx);
-      else if (prelude.filter(sig).length === 0) problems.add("css.selector", "A rule needs a selector.", where(toks[start].at));
-      else checkSelector(trim(prelude), ctx);
-      k2++;
-      declarations();
-    }
-  };
-  const trim = (p) => {
-    let a2 = 0;
-    let b3 = p.length;
-    while (a2 < b3 && !sig(p[a2])) a2++;
-    while (b3 > a2 && !sig(p[b3 - 1])) b3--;
-    return p.slice(a2, b3);
-  };
-  const readPrelude = () => {
-    const out = [];
-    const open = [];
-    while (k2 < toks.length) {
-      const tk = toks[k2];
-      if (open.length === 0 && (tk.t === "{" || tk.t === ";" || tk.t === "}")) return out;
-      if (tk.t === "(" || tk.t === "function") open.push(")");
-      else if (tk.t === "[") open.push("]");
-      else if (tk.t === ")" || tk.t === "]") {
-        if (open.pop() !== tk.t) {
-          problems.add("css.braces", `A \`${tk.t}\` has no matching opening bracket.`, where(tk.at));
-          return null;
-        }
-      } else if (tk.t === "{" || tk.t === "}") {
-        problems.add("css.braces", "Braces cannot stand inside brackets.", where(tk.at));
-        return null;
-      }
-      out.push(tk);
-      k2++;
-    }
-    if (open.length > 0) problems.add("css.braces", "A `(` or `[` is never closed.", where(toks[toks.length - 1]?.at ?? 0));
-    else problems.add("css.braces", "The stylesheet ends inside a rule.", where(toks[toks.length - 1]?.at ?? 0));
-    return null;
-  };
-  const declarations = () => {
-    const open = [];
-    while (k2 < toks.length) {
-      const tk = toks[k2];
-      if (tk.t === "(" || tk.t === "function") open.push(")");
-      else if (tk.t === "[") open.push("]");
-      else if (tk.t === ")" || tk.t === "]") {
-        if (open.pop() !== tk.t) {
-          problems.add("css.braces", `A \`${tk.t}\` has no matching opening bracket.`, where(tk.at));
-          k2 = toks.length;
-          return;
-        }
-      } else if (tk.t === "{") {
-        problems.add("css.syntax", "Nested rules and blocks inside a declaration are not allowed.", where(tk.at));
-        k2 = toks.length;
-        return;
-      } else if (tk.t === "}") {
-        if (open.length > 0) {
-          problems.add("css.braces", "A `(` or `[` is never closed.", where(tk.at));
-          k2 = toks.length;
-          return;
-        }
-        k2++;
-        return;
-      }
-      k2++;
-    }
-    problems.add("css.braces", "A `{` is never closed.", where(toks[toks.length - 1]?.at ?? 0));
-  };
-  ruleList(false, false, 0);
-}
-function checkCss(css, problems, assets) {
-  const before2 = problems.list.length;
-  const where = locator(css, "css ");
-  if (utf8Length(css) > PAGE_LIMITS.cssBytes) {
-    problems.add("css.too-large", `The stylesheet can be at most ${PAGE_LIMITS.cssBytes / 1024} KiB.`, "css");
-    return null;
-  }
-  if (CONTROL.test(css)) {
-    problems.add("css.syntax", "The stylesheet holds a control character.", where(css.search(CONTROL)));
-    return null;
-  }
-  for (const [needle, message2] of [
-    ["\\", "Backslash escapes are not allowed in CSS."],
-    ["</", "`</` is not allowed in CSS."]
-  ]) {
-    const at = css.indexOf(needle);
-    if (at >= 0) problems.add("css.syntax", message2, where(at));
-  }
-  if (problems.list.length > before2) return null;
-  const toks = tokenizeCss(css, problems, where);
-  if (!toks) return null;
-  const ctx = { problems, where, assets, rewrites: [] };
-  checkLoads(toks, ctx);
-  checkCssStructure(toks, ctx);
-  if (problems.list.length > before2) return null;
-  let served = "";
-  let last = 0;
-  for (const r3 of ctx.rewrites.sort((a2, b3) => a2.at - b3.at)) {
-    served += css.slice(last, r3.at) + r3.text;
-    last = r3.end;
-  }
-  return { served: served + css.slice(last) };
-}
-var PIN_TEXT = "display:block!important;visibility:visible!important;opacity:1!important;transform:none!important;clip-path:none!important;filter:none!important;position:static!important;width:auto!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;margin:12px 0!important;padding:8px!important;color:#1a1a1a!important;-webkit-text-fill-color:#1a1a1a!important;background:#ffffff!important;font-size:16px!important;line-height:22px!important;font-family:system-ui,sans-serif!important;font-weight:400!important;font-style:normal!important;letter-spacing:normal!important;word-spacing:normal!important;text-indent:0!important;text-transform:none!important;text-shadow:none!important;text-align:start!important;writing-mode:horizontal-tb!important;pointer-events:auto!important;cursor:default!important;user-select:text!important;";
-var PIN_CONTROL = "visibility:visible!important;opacity:1!important;transform:none!important;clip-path:none!important;filter:none!important;position:static!important;pointer-events:auto!important;";
-var OS_FORMS_CSS = `.os-form{display:block;margin:16px 0}.os-fieldset{border:0;margin:0;padding:0;min-width:0}.os-legend{font-weight:600;padding:0;margin:0 0 8px}.os-label{display:block;margin:12px 0 4px}.os-input{display:block;width:100%;max-width:480px;font:inherit;padding:6px}.os-check{display:block;margin:12px 0}.os-consent,.os-identity{${PIN_TEXT}}.os-consent-box{${PIN_CONTROL}display:inline-block!important;width:20px!important;height:20px!important;min-width:20px!important;min-height:20px!important;margin:0 8px 0 0!important;padding:0!important;appearance:auto!important;-webkit-appearance:checkbox!important;vertical-align:middle!important}.os-submit{${PIN_CONTROL}display:inline-block!important;width:auto!important;height:auto!important;min-height:32px!important;margin:16px 0 0!important;padding:8px 20px!important;font-size:16px!important;line-height:20px!important;color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;background:#1a1a1a!important;border:1px solid #1a1a1a!important;cursor:pointer!important}.os-hp{position:absolute!important;left:-10000px!important;top:auto!important;width:1px!important;height:1px!important;overflow:hidden!important}.os-form-gone{display:block;margin:16px 0;font-style:italic}`;
-var OS_BASE_CSS = "*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}img{max-width:100%;height:auto}";
-function pageStyle(pluginCss) {
-  return `@layer os-forms, os-base, plugin;
-@layer os-forms {${OS_FORMS_CSS}}
-@layer os-base {${OS_BASE_CSS}}
-@layer plugin {
-${pluginCss}
-}
-`;
-}
-function pageDocument(o3) {
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escText(o3.title)}</title>
-` + (o3.description === null ? "" : `<meta name="description" content="${escAttr(o3.description)}">
-`) + `<style>${o3.style}</style>
-</head>
-<body>
-` + o3.body + "\n</body>\n</html>\n";
-}
-async function styleHash(style) {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(style)));
-  return `'sha256-${btoa(String.fromCharCode(...digest))}'`;
-}
-var normalize = (s3) => s3.replace(/\r\n?/g, "\n");
-function plainText(field, value, max2, problems) {
-  if (typeof value !== "string") {
-    problems.add(`page.${field}`, `The ${field} must be text.`, field);
-    return null;
-  }
-  const v = normalize(value);
-  if ([...v].length > max2) problems.add(`page.${field}`, `The ${field} can be at most ${max2} characters.`, field);
-  else if (/[\n\t]/.test(v) || CONTROL.test(v)) problems.add(`page.${field}`, `The ${field} is one line of text, with no control characters.`, field);
-  else return v;
-  return null;
-}
-function acceptedOrigin(u2) {
-  if (u2.protocol === "https:") return true;
-  return u2.protocol === "http:" && (u2.hostname === "localhost" || u2.hostname.endsWith(".localhost"));
-}
-async function checkPage(input2, opts) {
-  const problems = new Problems();
-  let origin;
-  let base;
-  try {
-    const parsed = new URL(opts.publicOrigin);
-    if (!acceptedOrigin(parsed)) throw new Error("not https");
-    origin = parsed.origin;
-    base = new URL(opts.path, origin + "/");
-  } catch {
-    problems.add("page.origin", "The public origin must be an https: origin such as https://example.com (PUBLIC_ORIGIN), or http: on localhost in local development, with a page path.", "publicOrigin");
-    return { ok: false, problems: problems.list };
-  }
-  if (typeof input2.html !== "string") problems.add("page.html", "html must be text: a body fragment.", "html");
-  if (input2.css !== void 0 && typeof input2.css !== "string") problems.add("css.type", "css must be text.", "css");
-  const title = input2.title === void 0 ? "" : plainText("title", input2.title, PAGE_LIMITS.titleChars, problems);
-  const description = input2.description === void 0 ? null : plainText("description", input2.description, PAGE_LIMITS.descriptionChars, problems);
-  if (problems.list.length > 0) return { ok: false, problems: problems.list };
-  const html = normalize(input2.html);
-  const css = normalize(input2.css ?? "");
-  const where = locator(html);
-  const ctx = { problems, where, base, origin, links: [], linkKeys: /* @__PURE__ */ new Set(), assets: [], forms: [] };
-  let tree = null;
-  if (utf8Length(html) > PAGE_LIMITS.fragmentBytes) problems.add("page.too-large", `The HTML can be at most ${PAGE_LIMITS.fragmentBytes / 1024} KiB.`, "html");
-  else if (CONTROL.test(html)) problems.add("page.text", "The HTML holds a control character.", where(html.search(CONTROL)));
-  else tree = parseFragment(html, ctx);
-  const checked = problems.full ? null : checkCss(css, problems, ctx.assets);
-  if (ctx.links.length > PAGE_LIMITS.links) problems.add("page.too-many-links", `A page can have at most ${PAGE_LIMITS.links} different links; this one has ${ctx.links.length}.`, "html");
-  if (ctx.assets.length > PAGE_LIMITS.images) problems.add("page.too-many-images", `A page can use at most ${PAGE_LIMITS.images} different images; this one uses ${ctx.assets.length}.`, "html");
-  if (ctx.forms.length > PAGE_LIMITS.forms) problems.add("page.too-many-forms", `A page can place at most ${PAGE_LIMITS.forms} different forms; this one places ${ctx.forms.length}.`, "html");
-  if (problems.list.length > 0 || !tree || !checked) return { ok: false, problems: problems.list };
-  const style = pageStyle(checked.served);
-  const links = ctx.links;
-  return {
-    ok: true,
-    fragment: serialize(tree.children, false, origin),
-    css,
-    title,
-    description,
-    document: pageDocument({ title, description, style, body: serialize(tree.children, true, origin) }),
-    style,
-    styleHash: await styleHash(style),
-    links,
-    offSiteHosts: [...new Set(links.flatMap((l2) => l2.kind === "off-site" ? [l2.host] : []))].sort(),
-    assets: ctx.assets,
-    forms: ctx.forms
-  };
-}
-
-// worker/kernel/unsubscribe.ts
-var LABEL = "opensignoff-unsubscribe-v1";
-var UNSUBSCRIBE_PATH = "/_os/u/";
-var TOKEN_RE = /^v1\.(email|sms)\.([A-Za-z0-9-]{1,64})\.([A-Za-z0-9_-]{43})$/;
-var message = (channel, contactId) => new TextEncoder().encode(`v1
-${channel}
-${contactId}`);
-async function signUnsubscribe(env, contactId, channel) {
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, LABEL), message(channel, contactId)));
-  return `v1.${channel}.${contactId}.${b64url2(sig)}`;
-}
-async function verifyUnsubscribe(env, token) {
-  const m = token.length <= 200 ? TOKEN_RE.exec(token) : null;
-  if (!m) return null;
-  const sig = unb64url(m[3]);
-  if (!sig) return null;
-  const channel = m[1];
-  return await crypto.subtle.verify("HMAC", await derivedKey(env, LABEL), sig, message(channel, m[2])) ? { contactId: m[2], channel } : null;
-}
-async function unsubscribeFor(env, o3) {
-  const origin = publicOrigin(env);
-  if (!origin || !env.VAULT_KEY?.trim()) return null;
-  const url = `${origin}${UNSUBSCRIBE_PATH}${await signUnsubscribe(env, o3.contactId, o3.channel)}`;
-  const headers = url.startsWith("https:") ? { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : {};
-  return o3.channel === "email" ? { url, headers, footer: `To stop these emails, unsubscribe here: ${url}` } : { url, headers: {}, footer: `To stop these messages: ${url}` };
-}
-var PAGE = (title, body) => `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title>
-</head>
-<body>
-<h1>${title}</h1>
-${body}
-</body>
-</html>
-`;
-function unsubscribeHeaders(origin) {
-  return {
-    "content-type": "text/html; charset=utf-8",
-    "content-security-policy": `default-src 'none'; form-action ${origin}${UNSUBSCRIBE_PATH}; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`,
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    "cache-control": "no-store"
-  };
-}
-var UNSUBSCRIBED_BODY = "<p>You are unsubscribed. You will not get marketing messages from us here any more.</p>";
-async function handleUnsubscribe(request, env, token, origin) {
-  const page = (title, body) => new Response(PAGE(title, body), { status: 200, headers: unsubscribeHeaders(origin) });
-  if (request.method === "POST") {
-    const o3 = request.headers.get("origin");
-    if (o3 !== null && o3 !== "null" && o3 !== origin) {
-      return new Response("This request did not come from this site.\n", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" } });
-    }
-    const who = await verifyUnsubscribe(env, token);
-    if (who) await withdrawFor(env, who.contactId, who.channel, "link");
-    return page("Unsubscribed", UNSUBSCRIBED_BODY);
-  }
-  return page(
-    "Unsubscribe",
-    `<p>Press Unsubscribe to stop marketing messages from us.</p>
-<form method="post" action="${escAttr(`${origin}${UNSUBSCRIBE_PATH}${token}`)}"><button type="submit">Unsubscribe</button></form>`
-  );
-}
-
-// worker/kernel/email-channel.ts
-var EMAIL_CHANNEL_NAME = "cloudflare-email";
-var EmailSettingsError = class extends Error {
-};
-var ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
-async function getEmailSender(env) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT from_address, from_name, reply_to, updated_at, updated_by FROM email_sender WHERE id = 1").first();
-  return r3 ? { fromAddress: r3.from_address, fromName: r3.from_name, replyTo: r3.reply_to, updatedAt: r3.updated_at, updatedBy: r3.updated_by } : null;
-}
-async function setEmailSender(env, input2, by) {
-  for (const k2 of Object.keys(input2)) if (!["fromAddress", "fromName", "replyTo"].includes(k2)) throw new EmailSettingsError(`unknown field ${k2}`);
-  const address = (field, optional) => {
-    const v = input2[field];
-    if (optional && (v === void 0 || v === null || v === "")) return null;
-    if (typeof v !== "string" || !ADDRESS.test(v.trim())) throw new EmailSettingsError(`${field} must be a plain email address, such as hello@example.com.`);
-    return v.trim();
-  };
-  const fromAddress = address("fromAddress", false);
-  const replyTo = address("replyTo", true);
-  let fromName = null;
-  const n3 = input2.fromName;
-  if (n3 !== void 0 && n3 !== null && n3 !== "") {
-    if (typeof n3 !== "string" || n3.trim() === "" || n3.length > 100) throw new EmailSettingsError("fromName must be 1 to 100 characters.");
-    if (hiddenChars(n3, { newlines: false }).length || /[\r\n]/.test(n3)) throw new EmailSettingsError("fromName is one line of text with no hidden or control characters.");
-    fromName = n3.trim();
-  }
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare(
-    "INSERT INTO email_sender (id, from_address, from_name, reply_to, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET from_address = excluded.from_address, from_name = excluded.from_name, reply_to = excluded.reply_to, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-  ).bind(fromAddress, fromName, replyTo, now, by.userId).run();
-  return { fromAddress, fromName, replyTo, updatedAt: now, updatedBy: by.userId };
-}
-async function unsubscribeLink(env, to) {
-  try {
-    return await unsubscribeFor(env, to);
-  } catch (err2) {
-    console.error(`email channel: the unsubscribe link could not be made, so this marketing email asks for a reply instead: ${err2 instanceof Error ? err2.message : String(err2)}`);
-    return null;
-  }
-}
-var fallbackSubject = (business) => `A message from ${business.name}`;
-var FOOTER_LINK_STANDIN = "[a link made for this person when the email is sent]";
-function emailFooter(business, marketing, unsubscribeUrl) {
-  const lines = ["-- ", business.name, business.address];
-  if (marketing) {
-    lines.push(
-      "",
-      unsubscribeUrl ? `You are getting this email because you agreed to hear from ${business.name}. To stop, open ${unsubscribeUrl}` : `You are getting this email because you agreed to hear from ${business.name}. To stop, reply to this email and ask to unsubscribe.`
-    );
-  }
-  return lines.join("\n");
-}
-var NOT_SENT = "Nothing was sent.";
-var SENDER_DOMAIN = `The sender address in Settings is not on a domain set up for Cloudflare Email Sending. Onboard its domain in Cloudflare's Email Service, or change the sender address, then ask again. ${NOT_SENT}`;
-var RECIPIENT_RESTRICTED = `Cloudflare Email Service may only send to the account's verified addresses for now (the sender's domain is not onboarded for sending, or the plan allows only verified addresses). ${NOT_SENT}`;
-var LIMIT = `Cloudflare Email Service's sending limit was reached. ${NOT_SENT} Ask again later.`;
-var MALFORMED = `Cloudflare Email Service refused the message as malformed. ${NOT_SENT}`;
-var REASONS2 = {
-  E_SENDER_NOT_VERIFIED: SENDER_DOMAIN,
-  E_SENDER_DOMAIN_NOT_AVAILABLE: SENDER_DOMAIN,
-  E_SENDER_DOMAIN_NOT_CONFIGURED: SENDER_DOMAIN,
-  E_EMAIL_SENDING_NOT_READY: `Cloudflare is still setting up email sending for the sender's domain. ${NOT_SENT} Ask again later.`,
-  E_RECIPIENT_NOT_ALLOWED: RECIPIENT_RESTRICTED,
-  E_RECIPIENT_PLAN_RESTRICTED: RECIPIENT_RESTRICTED,
-  E_RECIPIENT_SUPPRESSED: `Cloudflare Email Service has this address, or the sender address, on its suppression list (an earlier bounce or complaint). ${NOT_SENT}`,
-  E_ACCOUNT_SUSPENDED: `Cloudflare has paused email sending for this account. Check Email Service in the Cloudflare dashboard. ${NOT_SENT}`,
-  E_RATE_LIMIT_EXCEEDED: LIMIT,
-  E_DAILY_LIMIT_EXCEEDED: LIMIT,
-  E_DELIVERY_FAILED: "The recipient's mail server did not accept the email, so it was not delivered.",
-  E_INTERNAL_SERVER_ERROR: "Cloudflare Email Service was unavailable, so the email may not have been sent. Check the Email Service logs before asking again.",
-  E_CONTENT_TOO_LARGE: `The email is larger than Cloudflare Email Service allows. ${NOT_SENT}`,
-  E_VALIDATION_ERROR: MALFORMED,
-  E_FIELD_MISSING: MALFORMED,
-  E_TOO_MANY_RECIPIENTS: MALFORMED,
-  E_TOO_MANY_ATTACHMENTS: MALFORMED
-};
-var UNKNOWN_REASON = `Cloudflare Email Service refused the message. ${NOT_SENT}`;
-function emailFailure(err2) {
-  const raw2 = err2 instanceof Error ? err2.code : void 0;
-  const code = typeof raw2 === "string" && /^E_[A-Z_]{1,60}$/.test(raw2) ? raw2 : null;
-  const reason = (code && REASONS2[code]) ?? (code?.startsWith("E_HEADER") ? MALFORMED : UNKNOWN_REASON);
-  const unsure = code === "E_DELIVERY_FAILED" || code === "E_INTERNAL_SERVER_ERROR";
-  return { ok: false, error: `Cloudflare Email Service refused the message (${code ?? (err2 instanceof TypeError ? "TypeError" : "no code")}); ${unsure ? "it may not have been sent" : "nothing was sent"}`, reason };
-}
-var NO_SENDER_REASON = `No sender address is set for email yet. An Owner sets it in Settings (the from address, and optionally a name and a reply-to address). ${NOT_SENT}`;
-var NO_BUSINESS_REASON = `The business name and address are not set yet, and every email carries them at the bottom. An Owner sets them in Settings, Business. ${NOT_SENT}`;
-var SUBJECT_LINE_BREAK = `The subject has a line break, which an email subject cannot have. ${NOT_SENT}`;
-async function businessIdentity(env) {
-  const db = await database(env);
-  return db.prepare("SELECT name, address FROM business_identity WHERE id = 1").first();
-}
-async function prepareEmail(env, message2, ref) {
-  const sender = await getEmailSender(env);
-  if (!sender) return { ok: false, error: "no sender address is set; nothing was sent", reason: NO_SENDER_REASON };
-  const business = await businessIdentity(env);
-  if (!business) return { ok: false, error: "the business name and address are not set; nothing was sent", reason: NO_BUSINESS_REASON };
-  const subject = message2.subject ?? fallbackSubject(business);
-  if (/[\r\n]/.test(subject)) return { ok: false, error: "the subject has a line break; nothing was sent", reason: SUBJECT_LINE_BREAK };
-  const marketing = ref.purpose === "marketing";
-  const unsubscribe2 = marketing ? await unsubscribeLink(env, { contactId: message2.contactId, channel: "email" }) : null;
-  const footer = emailFooter(business, marketing, unsubscribe2?.url ?? null);
-  return { ok: true, email: { sender, subject, text: `${message2.body}
-
-${footer}
-`, unsubscribe: unsubscribe2 } };
-}
-function cloudflareEmailChannel(env, binding) {
-  return {
-    name: EMAIL_CHANNEL_NAME,
-    fromEmailSender: true,
-    async send(to, message2, ref) {
-      const prepared = await prepareEmail(env, message2, ref);
-      if (!prepared.ok) return prepared;
-      const { sender, subject, text, unsubscribe: unsubscribe2 } = prepared.email;
-      const builder = {
-        from: sender.fromName ? { email: sender.fromAddress, name: sender.fromName } : sender.fromAddress,
-        to,
-        subject,
-        text,
-        ...sender.replyTo ? { replyTo: sender.replyTo } : {},
-        ...unsubscribe2 ? { headers: unsubscribe2.headers } : {}
-      };
-      let result;
-      try {
-        result = await binding.send(builder);
-      } catch (err2) {
-        return emailFailure(err2);
-      }
-      const id = result?.messageId;
-      if (typeof id !== "string" || id === "") {
-        return { ok: false, error: "Cloudflare Email Service returned no message id", reason: "Cloudflare Email Service returned no message id, so the kernel cannot tell whether the email was sent. Check the Email Service logs before asking again." };
-      }
-      return { ok: true, providerRef: id.slice(0, 300) };
-    }
-  };
-}
-
-// opensignoff-release:no-test-core.ts
-var fakeCoreOn = (_env) => false;
-function fakeCore(_env) {
-  throw new Error("not in this build");
-}
-
-// worker/kernel/gateway.ts
-var DROPPED_HEADERS = /* @__PURE__ */ new Set(["authorization", "proxy-authorization", "cookie", "host", "x-test-original-host"]);
-var HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/;
-var normalizeHost = (host) => host.toLowerCase().replace(/\.$/, "");
-function hostAllowed(host, patterns) {
-  const h = normalizeHost(host);
-  return patterns.some((p) => {
-    const pattern = normalizeHost(p);
-    if (pattern.startsWith("*.")) return h.endsWith(pattern.slice(1)) && h.length > pattern.length - 1;
-    return h === pattern;
-  });
-}
-function prepareRequest(plugin, http, req) {
-  if (!http) throw new Error(`plugin ${plugin} declares no http hosts`);
-  if (typeof req?.url !== "string") throw new Error("url must be a string");
-  let url;
-  try {
-    url = new URL(req.url);
-  } catch {
-    throw new Error(`invalid url: ${req.url}`);
-  }
-  if (url.protocol !== "https:") throw new Error("only https URLs are allowed");
-  if (url.port !== "") throw new Error("only the default https port is allowed");
-  if (url.username !== "" || url.password !== "") throw new Error("URLs with user info are not allowed");
-  url.hash = "";
-  const host = normalizeHost(url.hostname);
-  if (!hostAllowed(host, http.allowedHosts)) throw new Error(`host ${host} is not in the plugin's allowed hosts`);
-  let cred;
-  if (req.credential !== void 0) {
-    cred = (http.credentials ?? []).find((c2) => c2.name === req.credential);
-    if (!cred) throw new Error(`credential ${req.credential} is not declared in the manifest`);
-    if (!hostAllowed(host, cred.hosts)) throw new Error(`credential ${req.credential} may not be sent to ${host}`);
-    const { header, scheme } = credentialWire(cred);
-    if (!HEADER_NAME.test(header) || credentialHeaderForbidden(header)) throw new Error(`credential ${req.credential} cannot be sent in the ${header} header`);
-    if (scheme !== "" && !HEADER_NAME.test(scheme)) throw new Error(`credential ${req.credential} has an invalid scheme`);
-  }
-  if (req.headers !== void 0 && (typeof req.headers !== "object" || req.headers === null || Array.isArray(req.headers))) throw new Error("headers must be an object");
-  if (req.body !== void 0 && typeof req.body !== "string") throw new Error("body must be a string");
-  const headers = new Headers();
-  for (const [k2, v] of Object.entries(req.headers ?? {})) {
-    if (typeof v !== "string") throw new Error(`header ${k2} must be a string`);
-    if (!HEADER_NAME.test(k2)) throw new Error(`header name ${JSON.stringify(k2)} is not allowed`);
-    if (/[\u0000-\u001f\u007f]/.test(v)) throw new Error(`header ${k2} has a control character`);
-    if (!DROPPED_HEADERS.has(k2.toLowerCase())) headers.set(k2, v);
-  }
-  if (cred) headers.set(credentialWire(cred).header, credentialPlaceholder(cred));
-  const out = {};
-  headers.forEach((v, k2) => out[k2] = v);
-  return {
-    url: url.toString(),
-    method: req.method,
-    headers: out,
-    ...req.body !== void 0 ? { body: req.body } : {},
-    ...req.credential !== void 0 ? { credential: req.credential } : {},
-    host
-  };
-}
-function testOrigin(env, host) {
-  if (!testMode(env) || !env.TEST_HTTP_ORIGINS) return null;
-  const map = JSON.parse(env.TEST_HTTP_ORIGINS);
-  return Object.hasOwn(map, host) ? map[host] : null;
-}
-var GATEWAY_TIMEOUT_MS = 3e4;
-function gatewayTimeoutMs(env) {
-  if (testMode(env) && env.TEST_GATEWAY_TIMEOUT_MS) {
-    const ms = Number(env.TEST_GATEWAY_TIMEOUT_MS);
-    if (Number.isFinite(ms) && ms > 0) return Math.min(ms, GATEWAY_TIMEOUT_MS);
-  }
-  return GATEWAY_TIMEOUT_MS;
-}
-function setCredentialHeader(headers, credential, header, scheme, secret) {
-  if (/[\r\n]/.test(secret)) throw new Error(`credential ${credential} holds a line break and cannot be sent in a header`);
-  try {
-    headers.set(header, scheme ? `${scheme} ${secret}` : secret);
-  } catch {
-    throw new Error(`credential ${credential} cannot be sent in the ${header} header`);
-  }
-}
-async function gatewayFetch(env, plugin, http, req, expected, timeoutMs = gatewayTimeoutMs(env)) {
-  const { host, ...prepared } = prepareRequest(plugin, http, req);
-  if (expected !== void 0 && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
-  const headers = new Headers(prepared.headers);
-  if (prepared.credential !== void 0) {
-    const cred = http.credentials.find((c2) => c2.name === prepared.credential);
-    const secret = await readSecret(env, plugin, prepared.credential);
-    if (secret === null) throw new Error(`credential ${prepared.credential} is not connected yet`);
-    const { header, scheme } = credentialWire(cred);
-    setCredentialHeader(headers, prepared.credential, header, scheme, secret);
-  }
-  const url = new URL(prepared.url);
-  let target = prepared.url;
-  const local = testOrigin(env, host);
-  if (local !== null) {
-    target = `${local}${url.pathname}${url.search}`;
-    headers.set("x-test-original-host", host);
-  }
-  const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
-  const out = {};
-  const text = await res.text();
-  res.headers.forEach((v, k2) => {
-    if (k2 !== "set-cookie") out[k2] = v;
-  });
-  return { status: res.status, headers: out, body: { kind: "untrusted_text", text, source: "http" } };
-}
-
-// worker/kernel/provider-events.ts
-var VAULT_OWNER2 = "_kernel";
-var pluginEventsSecretName = (plugin) => `provider-events:plugin:${plugin}`;
-async function setPluginEventsSecret(env, plugin, given, userId) {
-  if (given !== void 0) {
-    checkSecret(given);
-    await putSecret(env, VAULT_OWNER2, pluginEventsSecretName(plugin), given, { userId });
-    return null;
-  }
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const secret = `whsec_${btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
-  await putSecret(env, VAULT_OWNER2, pluginEventsSecretName(plugin), secret, { userId });
-  return secret;
-}
-var deletePluginEventsSecret = (env, plugin) => deleteSecret(env, VAULT_OWNER2, pluginEventsSecretName(plugin));
-async function pluginEventsStatus(env, plugins2) {
-  const rows = await listSecrets(env, VAULT_OWNER2);
-  return plugins2.map((p) => {
-    const r3 = rows.find((x2) => x2.name === pluginEventsSecretName(p));
-    return { provider: p, connected: !!r3, updatedAt: r3?.updatedAt ?? null };
-  });
-}
-var PLAIN2 = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
-var refused2 = () => new Response(PROVIDER_REFUSED_TEXT, { status: 401, headers: PLAIN2 });
-var plain2 = (status, text) => new Response(text, { status, headers: PLAIN2 });
-var TS_RE2 = /^\d{1,12}$/;
-function decodeSignature(raw2, encoding) {
-  if (encoding === "hex") {
-    if (!/^[0-9a-fA-F]{64}$/.test(raw2)) return null;
-    return new Uint8Array(raw2.match(/../g).map((x2) => parseInt(x2, 16)));
-  }
-  if (!/^[A-Za-z0-9+/_-]{43}={0,1}$/.test(raw2)) return null;
-  try {
-    const bin = atob(raw2.replace(/-/g, "+").replace(/_/g, "/").replace(/=*$/, "="));
-    const out = Uint8Array.from(bin, (c2) => c2.charCodeAt(0));
-    return out.length === 32 ? out : null;
-  } catch {
-    return null;
-  }
-}
-function eventOf2(p, e3) {
-  const ev = p.events;
-  const type = pointerValue(ev.type, e3);
-  if (typeof type !== "string") return null;
-  const kind = ev.types.find((t4) => t4.value === type)?.event;
-  if (!kind) return null;
-  const raw2 = pointerValue(ev.address, e3);
-  if (typeof raw2 !== "string" || raw2.length > 320) return null;
-  const address = normalizeAddress(p.channel, raw2);
-  return address ? { address, reason: kind } : null;
-}
-async function handlePluginProviderEvents(request, env, plugin, now = Date.now()) {
-  let p;
-  try {
-    p = (await registryEntry(env, plugin))?.manifest.provider;
-  } catch (err2) {
-    console.error(`provider events: the plugin list could not be read: ${errorMessage(err2)}`);
-    return refused2();
-  }
-  const ev = p?.events;
-  if (!p || !ev) return refused2();
-  const header = request.headers.get(ev.signature.header) ?? "";
-  const prefix = ev.signature.prefix ?? "";
-  if (!header.startsWith(prefix)) return refused2();
-  const sig = decodeSignature(header.slice(prefix.length).trim(), ev.signature.encoding);
-  if (!sig) return refused2();
-  let ts = null;
-  if (ev.signature.timestampHeader) {
-    ts = request.headers.get(ev.signature.timestampHeader) ?? "";
-    if (!TS_RE2.test(ts) || Math.abs(Math.floor(now / 1e3) - Number(ts)) > PROVIDER_SKEW_S) return refused2();
-  }
-  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  if (type !== "application/json") return plain2(415, "Send the events as application/json.\n");
-  const declared = request.headers.get("content-length");
-  if (declared !== null && !(Number(declared) <= PROVIDER_BODY_MAX)) return plain2(413, "Too large.\n");
-  const body = await readCapped(request, PROVIDER_BODY_MAX);
-  if (!body) return plain2(413, "Too large.\n");
-  let secret;
-  try {
-    secret = await readSecret(env, VAULT_OWNER2, pluginEventsSecretName(plugin));
-  } catch (err2) {
-    console.error(`provider events: the ${plugin} secret could not be read: ${errorMessage(err2)}`);
-    return refused2();
-  }
-  if (!secret) return refused2();
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const lead = ts === null ? new Uint8Array(0) : new TextEncoder().encode(`${ts}.`);
-  const signed = new Uint8Array(lead.length + body.length);
-  signed.set(lead), signed.set(body, lead.length);
-  if (!await crypto.subtle.verify("HMAC", key, sig, signed)) return refused2();
-  let parsed;
-  try {
-    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body));
-  } catch {
-    return plain2(400, "The body is not JSON.\n");
-  }
-  const events = ev.list === void 0 ? [parsed] : pointerValue(ev.list, parsed);
-  if (!Array.isArray(events) || events.length < 1 || events.length > PROVIDER_MAX_EVENTS) {
-    return plain2(400, `The body must hold 1 to ${PROVIDER_MAX_EVENTS} events where the provider's description says.
-`);
-  }
-  let accepted = 0;
-  for (const e3 of events) {
-    const one = eventOf2(p, e3);
-    if (!one) continue;
-    await addSuppression(env, { channel: p.channel, ...one, source: plugin }, now);
-    accepted++;
-  }
-  return Response.json({ accepted, ignored: events.length - accepted }, { headers: { "cache-control": "no-store" } });
-}
-
-// worker/kernel/providers.ts
-var providerChannelName = (plugin) => `plugin:${plugin}`;
-var smsOptOutLine = (businessName) => `${businessName}: Reply STOP to opt out.`;
-async function smsStopProblem(env, plugin, manifest) {
-  const p = manifest?.provider;
-  if (!p || p.channel !== "sms") return null;
-  if (!p.events?.types.some((t4) => t4.event === "stop")) {
-    return `Marketing text messages are not sent through the provider ${plugin}: its description does not report STOP replies, so a person who replies STOP to the opt-out line could not be stopped. An Owner picks a provider that reports them in Settings. ${NOT_SENT2}`;
-  }
-  if (!(await listSecrets(env, "_kernel")).some((s3) => s3.name === pluginEventsSecretName(plugin))) {
-    return `Marketing text messages are not sent through the provider ${plugin} yet: its callback secret is not connected, so STOP replies to the opt-out line would not reach opensignoff. An Owner connects it in Settings. ${NOT_SENT2}`;
-  }
-  return null;
-}
-var NO_STOP_PROVIDER_REASON = `Marketing text messages are not sent: no provider that reports STOP replies is chosen for text messages, so a person who replies STOP to the opt-out line could not be stopped. An Owner picks one in Settings. Nothing was sent.`;
-async function marketingSmsProblem(env) {
-  const choice = await channelChoice(env, "sms");
-  if (!choice) return fakeCoreOn(env) ? null : NO_STOP_PROVIDER_REASON;
-  const entry = await registryEntry(env, choice.plugin);
-  return smsStopProblem(env, choice.plugin, entry?.manifest ?? null);
-}
-var what = (channel) => channel === "sms" ? "text message" : "email";
-var NOT_SENT2 = "Nothing was sent.";
-function providerBody(p, fields, unsubscribeHeaders2 = {}) {
-  const pairs = [];
-  for (const f3 of p.request.fields) {
-    const v = f3.value ?? (f3.from !== void 0 ? fields[f3.from] : void 0);
-    if (v !== void 0) pairs.push([f3.name, v]);
-  }
-  const u2 = p.request.unsubscribe;
-  if (u2?.in === "fields") for (const [name, v] of unsubscribePairs(u2, unsubscribeHeaders2)) pairs.push([name, v]);
-  if (p.request.format === "form") return { contentType: "application/x-www-form-urlencoded", body: new URLSearchParams(pairs).toString() };
-  const out = /* @__PURE__ */ Object.create(null);
-  fields: for (const [name, v] of pairs) {
-    const parts = name.split(".");
-    if (parts.some((part) => PROVIDER_FORBIDDEN_SEGMENTS.includes(part))) continue;
-    let at = out;
-    for (const part of parts.slice(0, -1)) {
-      if (!Object.hasOwn(at, part)) at[part] = /* @__PURE__ */ Object.create(null);
-      const next2 = at[part];
-      if (typeof next2 !== "object" || next2 === null) continue fields;
-      at = next2;
-    }
-    at[parts[parts.length - 1]] = v;
-  }
-  return { contentType: "application/json", body: JSON.stringify(out) };
-}
-function unsubscribePairs(u2, headers) {
-  const link = headers["List-Unsubscribe"];
-  const post = headers["List-Unsubscribe-Post"];
-  if (link === void 0 || post === void 0 || !/^<https:\/\//.test(link)) return [];
-  return [[u2.listUnsubscribe, link], [u2.listUnsubscribePost, post]];
-}
-function providerHeaders(p, unsubscribeHeaders2) {
-  const u2 = p.request.unsubscribe;
-  return u2?.in === "headers" ? Object.fromEntries(unsubscribePairs(u2, unsubscribeHeaders2)) : {};
-}
-var ID = /^[A-Za-z0-9._:@+=-]{1,200}$/;
-function pointerValue(pointer2, root) {
-  let v = root;
-  for (const key of pointer2.split("/").slice(1)) {
-    if (Array.isArray(v) && /^(0|[1-9][0-9]*)$/.test(key)) v = v[Number(key)];
-    else if (v !== null && typeof v === "object" && !Array.isArray(v) && Object.hasOwn(v, key)) v = v[key];
-    else return void 0;
-  }
-  return v;
-}
-function providerMessageId(pointer2, text) {
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const v = pointerValue(pointer2, parsed);
-  const id = typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? String(v) : v;
-  return typeof id === "string" && ID.test(id) ? id : null;
-}
-function reasonFor(p, status) {
-  if (status >= 400 && status < 500) {
-    const listed = (p.errors ?? []).find((e3) => e3.status === status);
-    if (listed) return listed.reason;
-    if (status === 401 || status === 403) return "auth";
-    if (status === 429) return "rate_limited";
-    return "rejected";
-  }
-  return status >= 500 ? "unavailable" : "rejected";
-}
-var UNSURE = ["unavailable"];
-function providerReasonText(reason, plugin, channel, status) {
-  const who = `The provider ${plugin}`;
-  switch (reason) {
-    case "invalid_recipient":
-      return `${who} refused the recipient's ${channel === "sms" ? "number" : "address"}. ${NOT_SENT2}`;
-    case "auth":
-      return `${who} did not accept its key. An Owner checks the key connected for it on the plugin's page. ${NOT_SENT2}`;
-    case "rate_limited":
-      return `${who}'s sending limit was reached. ${NOT_SENT2} Ask again later.`;
-    case "account":
-      return `${who} refused the ${what(channel)} because of the account there (for example its balance or a suspension). Check the account with the provider. ${NOT_SENT2}`;
-    case "unavailable":
-      return `${who} was unavailable (it answered ${status}), so the ${what(channel)} may not have been sent. Check with the provider before asking again.`;
-    case "rejected":
-    default:
-      return `${who} refused the ${what(channel)} (it answered ${status}). ${NOT_SENT2}`;
-  }
-}
-function providerFailure(p, plugin, channel, status) {
-  const reason = reasonFor(p, status);
-  return {
-    ok: false,
-    error: `provider ${plugin} answered ${status} (${reason}); ${UNSURE.includes(reason) ? "it may not have been sent" : "nothing was sent"}`,
-    reason: providerReasonText(reason, plugin, channel, status)
-  };
-}
-function providerChannel(env, plugin, manifest, choice) {
-  const p = manifest.provider;
-  const channel = p.channel;
-  return {
-    name: providerChannelName(plugin),
-    ...p.dailyLimit !== void 0 ? { dailyLimit: p.dailyLimit } : {},
-    // An email provider sends from the email sender setting (below).
-    ...channel === "email" ? { fromEmailSender: true } : {},
-    async send(to, message2, ref) {
-      const fields = { to };
-      let unsubscribeHeaders2 = {};
-      if (channel === "email") {
-        const prepared = await prepareEmail(env, message2, ref);
-        if (!prepared.ok) return prepared;
-        const e3 = prepared.email;
-        Object.assign(fields, {
-          from: e3.sender.fromAddress,
-          subject: e3.subject,
-          text: e3.text,
-          ...e3.sender.fromName ? { fromName: e3.sender.fromName } : {},
-          ...e3.sender.replyTo ? { replyTo: e3.sender.replyTo } : {},
-          ...e3.unsubscribe ? { unsubscribeUrl: e3.unsubscribe.url } : {}
-        });
-        if (e3.unsubscribe) unsubscribeHeaders2 = e3.unsubscribe.headers;
-      } else {
-        if (ref.purpose === "marketing") {
-          const problem2 = await smsStopProblem(env, plugin, manifest);
-          if (problem2) return { ok: false, error: `provider ${plugin} cannot carry marketing text messages (no STOP replies); nothing was sent`, reason: problem2 };
-        }
-        fields.text = message2.body;
-        if (choice.sender !== null) fields.from = choice.sender;
-        else if (p.request.fields.some((f3) => f3.from === "from")) {
-          return { ok: false, error: `no sender is set for provider ${plugin}; nothing was sent`, reason: `No sender number or name is set for the provider ${plugin} yet. An Owner sets it in Settings, where the provider for text messages is chosen. ${NOT_SENT2}` };
-        }
-      }
-      const { contentType, body } = providerBody(p, fields, unsubscribeHeaders2);
-      const req = { url: p.request.url, method: p.request.method, headers: { ...providerHeaders(p, unsubscribeHeaders2), "content-type": contentType }, body, ...p.request.credential !== void 0 ? { credential: p.request.credential } : {} };
-      try {
-        prepareRequest(plugin, manifest.http ?? null, req);
-      } catch {
-        return { ok: false, error: `provider ${plugin}'s request is not allowed by its manifest; nothing was sent`, reason: `The provider ${plugin}'s endpoint or key is not allowed by its own description. ${NOT_SENT2}` };
-      }
-      if (p.request.credential !== void 0 && !(await listSecrets(env, plugin)).some((s3) => s3.name === p.request.credential)) {
-        return { ok: false, error: `credential ${p.request.credential} of provider ${plugin} is not connected; nothing was sent`, reason: `The key ${p.request.credential} of the provider ${plugin} is not connected yet. An Owner connects it on the plugin's page. ${NOT_SENT2}` };
-      }
-      const limit = gatewayTimeoutMs(env);
-      let res;
-      try {
-        res = await gatewayFetch(env, plugin, manifest.http ?? null, req, void 0, limit);
-      } catch (err2) {
-        if (err2 instanceof Error && (err2.name === "TimeoutError" || err2.name === "AbortError")) {
-          return { ok: false, error: `provider ${plugin} did not answer within ${limit / 1e3} seconds; it may have been sent`, reason: `The provider ${plugin} did not answer within ${limit / 1e3} seconds. The ${what(channel)} may still have been sent, so check with the provider before asking again.` };
-        }
-        return { ok: false, error: `provider ${plugin} could not be reached; it may not have been sent`, reason: `The provider ${plugin} could not be reached, so the ${what(channel)} may not have been sent. Check with the provider before asking again.` };
-      }
-      if (res.status < 200 || res.status > 299) return providerFailure(p, plugin, channel, res.status);
-      const id = providerMessageId(p.response.messageId, res.body.text);
-      if (id === null) {
-        return { ok: false, error: `provider ${plugin} answered ${res.status} without a message id at ${p.response.messageId}`, reason: `The provider ${plugin} answered without a message id where its description says, so the kernel cannot tell whether the ${what(channel)} was sent. Check with the provider before asking again.` };
-      }
-      return { ok: true, providerRef: id };
-    }
-  };
-}
-var ChannelSettingsError = class extends Error {
-};
-async function channelChoice(env, channel) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT channel, plugin, sender, updated_at, updated_by FROM channel_providers WHERE channel = ?").bind(channel).first();
-  return r3 ? { channel: r3.channel, plugin: r3.plugin, sender: r3.sender, updatedAt: r3.updated_at, updatedBy: r3.updated_by } : null;
-}
-var SMS_SENDER = /^(\+[1-9][0-9]{6,14}|(?=[A-Za-z0-9 ]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9 ]{0,10})$/;
-async function setChannelChoice(env, input2, by) {
-  for (const k2 of Object.keys(input2)) if (!["channel", "plugin", "sender"].includes(k2)) throw new ChannelSettingsError(`unknown field ${k2}`);
-  const channel = input2.channel;
-  if (channel !== "email" && channel !== "sms") throw new ChannelSettingsError('channel must be "email" or "sms".');
-  const db = await database(env);
-  if (input2.plugin === null) {
-    if (input2.sender !== void 0 && input2.sender !== null) throw new ChannelSettingsError("sender is set with a provider plugin only.");
-    await db.prepare("DELETE FROM channel_providers WHERE channel = ?").bind(channel).run();
-    return null;
-  }
-  if (typeof input2.plugin !== "string") throw new ChannelSettingsError("plugin must be the name of an installed provider plugin, or null for the default.");
-  const entry = await registryEntry(env, input2.plugin);
-  if (!entry || entry.manifest.provider?.channel !== channel) throw new ChannelSettingsError(`No installed plugin named ${JSON.stringify(input2.plugin).slice(0, 60)} is a provider for ${what(channel)}s.`);
-  let sender = null;
-  if (input2.sender !== void 0 && input2.sender !== null && input2.sender !== "") {
-    if (channel === "email") throw new ChannelSettingsError("An email provider sends from the email sender address in Settings; sender is for text messages only.");
-    if (typeof input2.sender !== "string" || !SMS_SENDER.test(input2.sender)) {
-      throw new ChannelSettingsError("sender must be a number in full international form, such as +15550100100, or a sender name of 1 to 11 letters, digits and spaces with at least one letter.");
-    }
-    sender = input2.sender;
-  }
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare(
-    "INSERT INTO channel_providers (channel, plugin, sender, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT (channel) DO UPDATE SET plugin = excluded.plugin, sender = excluded.sender, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-  ).bind(channel, entry.name, sender, now, by.userId).run();
-  return { channel, plugin: entry.name, sender, updatedAt: now, updatedBy: by.userId };
-}
-async function forgetChannelChoices(env, plugin) {
-  const db = await database(env);
-  await db.prepare("DELETE FROM channel_providers WHERE plugin = ?").bind(plugin).run();
-}
-async function channelSettings(env, installed) {
-  const out = [];
-  for (const channel of ["email", "sms"]) {
-    const choice = await channelChoice(env, channel);
-    const providers = installed.filter((p) => p.manifest.provider?.channel === channel).map((p) => ({ plugin: p.name, displayName: p.displayName, host: hostOf(p.manifest.provider.request.url), sends: sentFields(p.manifest.provider) }));
-    const chosen = choice ? providers.some((p) => p.plugin === choice.plugin) : false;
-    out.push({
-      channel,
-      choice,
-      // The plugin chosen is gone or no longer serves the channel: nothing
-      // is sent on it until an Owner picks again (no quiet fallback).
-      ...choice && !chosen ? { problem: `The provider ${choice.plugin} chosen for ${what(channel)}s is not installed or no longer serves them, so no ${what(channel)} is sent until an Owner picks again.` } : {},
-      kernelDefault: channel === "email" ? env.EMAIL !== void 0 ? "cloudflare-email" : null : null,
-      providers
-    });
-  }
-  return out;
-}
-var hostOf = (url) => {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
-  }
-};
-var SOURCE_WORDS = {
-  to: "the recipient's address or number",
-  text: "the message text",
-  subject: "the subject",
-  from: "your sender",
-  fromName: "your sender name",
-  replyTo: "your reply-to address",
-  unsubscribeUrl: "the person's unsubscribe link"
-};
-function sentFields(p) {
-  return p.request.fields.filter((f3) => f3.from !== void 0).map((f3) => SOURCE_WORDS[f3.from]);
-}
-function providerConsentText(p) {
-  const fixed = p.request.fields.filter((f3) => f3.value !== void 0).map((f3) => `${f3.name}=${f3.value}`);
-  return [
-    `Once you pick it in Settings, every approved ${what(p.channel)} goes to ${p.request.method} ${p.request.url}.`,
-    `What leaves for ${hostOf(p.request.url)}: ${sentFields(p).join(", ")}.`,
-    fixed.length ? `Fixed values it adds: ${fixed.join(", ")}.` : "",
-    p.request.unsubscribe ? `For marketing email it also sends the one-click unsubscribe pair, filled by opensignoff, as ${p.request.unsubscribe.in === "headers" ? "request headers" : "body fields"} ${p.request.unsubscribe.listUnsubscribe} and ${p.request.unsubscribe.listUnsubscribePost}.` : "",
-    p.request.credential ? `Sent with the key ${p.request.credential}.` : "No key is sent.",
-    p.dailyLimit !== void 0 ? `At most ${p.dailyLimit} messages a day (UTC) through it.` : "",
-    p.events ? `It may report ${[...new Set(p.events.types.map((t4) => t4.event))].join(", ")} events, which put the address on the suppression list.` : "",
-    "opensignoff checks consent, the suppression and do-not-contact lists and the daily limits before anything is sent; the plugin runs no code to send."
-  ].filter((x2) => x2 !== "").join(" ");
-}
-
-// worker/kernel/outbound.ts
-var testChannel = (env, channel) => ({
-  name: `test-${channel}`,
-  async send(to, message2, ref) {
-    if (await fakeCore(env).channelFails()) return { ok: false, error: "the test channel refused the message" };
-    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel, approvalId: ref.approvalId, message: message2 }]);
-    return { ok: true, providerRef: `test-${seq}` };
-  }
-});
-var NOT_INTERNATIONAL = "The number is not in full international form, so it cannot be checked against the suppression list. Nothing was sent.";
-function guarded(env, channel, inner) {
-  return {
-    name: inner.name,
-    ...inner.dailyLimit !== void 0 ? { dailyLimit: inner.dailyLimit } : {},
-    ...inner.fromEmailSender ? { fromEmailSender: true } : {},
-    async send(to, message2, ref) {
-      if (channel === "sms") {
-        const full = normalizeAddress("sms", to, await defaultCountryCode(env));
-        if (full === null) return { ok: false, error: "the number is not in full international form; nothing was sent", reason: NOT_INTERNATIONAL, suppressed: true };
-        to = full;
-      }
-      const reason = await activeSuppression(env, channel, to, ref.purpose);
-      if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, channel)} Nothing was sent.`, suppressed: true };
-      return inner.send(to, message2, ref);
-    }
-  };
-}
-async function resolveChannel(env, channel) {
-  const choice = await channelChoice(env, channel);
-  if (choice) {
-    const entry = await registryEntry(env, choice.plugin);
-    if (!entry || entry.manifest.provider?.channel !== channel) {
-      return {
-        ok: false,
-        error: `the ${channel} provider ${choice.plugin} is not installed or no longer serves ${channel}; nothing was sent`,
-        reason: `The provider chosen for ${channel === "sms" ? "text messages" : "email"}, ${choice.plugin}, is not installed or no longer serves them. An Owner picks one again in Settings. Nothing was sent.`
-      };
-    }
-    return { ok: true, channel: guarded(env, channel, providerChannel(env, entry.name, entry.manifest, choice)) };
-  }
-  if (fakeCoreOn(env)) return { ok: true, channel: guarded(env, channel, testChannel(env, channel)) };
-  if (channel === "email" && env.EMAIL) return { ok: true, channel: guarded(env, channel, cloudflareEmailChannel(env, env.EMAIL)) };
-  return { ok: false, error: `no ${channel} channel is configured; nothing was sent`, reason: noChannelReason(channel) };
-}
-async function outboundChannel(env, channel) {
-  const r3 = await resolveChannel(env, channel);
-  return r3.ok ? r3.channel : null;
-}
-var noChannelReason = (channel) => `No ${channel === "sms" ? "text message (SMS)" : "email"} channel is connected yet, so nothing was sent.`;
-
-// worker/kernel/forms.ts
-var FORM_PATH = "/_os/f/";
-var BODY_MAX_BYTES = 16 * 1024;
-var MAX_NAMES = 30;
-var VALUE_MAX_CHARS = 5e3;
-var UTM_MAX_CHARS = 200;
-var MIN_AGE_MS = 3e3;
-var MAX_AGE_MS = 24 * 36e5;
-var ENTRY_MAX_CHARS = 16384;
-var UTM_NAMES = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
-var KERNEL_NAMES = /* @__PURE__ */ new Set(["_os_t", "_os_hp", "_os_consent", ...UTM_NAMES]);
-var GONE_LINE = "This form is no longer available.";
-var COLLECT_SCOPE = "forms.collect";
-function formsOf(m) {
-  return m?.public?.forms ?? [];
-}
-function canonicalJson2(v) {
-  if (Array.isArray(v)) return `[${v.map(canonicalJson2).join(",")}]`;
-  if (v !== null && typeof v === "object")
-    return `{${Object.keys(v).sort().map((k2) => `${JSON.stringify(k2)}:${canonicalJson2(v[k2])}`).join(",")}}`;
-  return JSON.stringify(v);
-}
-var hex2 = (b3) => [...new Uint8Array(b3)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
-var sha256Hex = async (text) => hex2(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-var declarationHash = (f3) => sha256Hex(canonicalJson2(f3));
-var identityLine = (i4) => `${i4.name}, ${i4.address}. You can unsubscribe at any time.`;
-function snapshotTexts(s3) {
-  const d = s3.declaration;
-  const out = [
-    [`form ${s3.id} title`, d.title],
-    [`form ${s3.id} submitLabel`, d.submitLabel]
-  ];
-  for (const f3 of d.fields) {
-    out.push([`form ${s3.id} field ${f3.name} label`, f3.label]);
-    for (const o3 of f3.options ?? []) out.push([`form ${s3.id} field ${f3.name} option`, o3]);
-  }
-  if (s3.consentText !== null) out.push([`form ${s3.id} consent`, s3.consentText]);
-  if (s3.identityLine !== null) out.push([`form ${s3.id} business identity`, s3.identityLine]);
-  return out;
-}
-var maxLengthOf = (f3) => f3.maxLength ?? (f3.contactField === "phone" ? 40 : 200);
-var AUTOCOMPLETE = { name: "name", email: "email", phone: "tel" };
-function renderForm(o3) {
-  const d = o3.snapshot.declaration;
-  const id = (name) => `os-${o3.n}-${name}`;
-  let out = `<form class="os-form" method="post" action="${escAttr(`${o3.origin}${FORM_PATH}${o3.plugin}/${d.id}`)}" accept-charset="utf-8">`;
-  out += `<fieldset class="os-fieldset"><legend class="os-legend">${escText(d.title)}</legend>`;
-  for (const f3 of d.fields) {
-    const req = f3.required ? " required" : "";
-    const label = escText(f3.label) + (f3.required ? " (required)" : "");
-    if (f3.type === "checkbox") {
-      out += `<label class="os-check" for="${id(f3.name)}"><input class="os-check-box" id="${id(f3.name)}" name="${f3.name}" type="checkbox" value="yes"${req}> ${label}</label>`;
-      continue;
-    }
-    out += `<label class="os-label" for="${id(f3.name)}">${label}</label>`;
-    const ac = f3.contactField ? ` autocomplete="${AUTOCOMPLETE[f3.contactField]}"` : "";
-    if (f3.type === "textarea") out += `<textarea class="os-input" id="${id(f3.name)}" name="${f3.name}" maxlength="${maxLengthOf(f3)}" rows="4"${req}></textarea>`;
-    else if (f3.type === "select") {
-      out += `<select class="os-input" id="${id(f3.name)}" name="${f3.name}"${req}><option value="">Choose one</option>`;
-      for (const opt2 of f3.options ?? []) out += `<option value="${escAttr(opt2)}">${escText(opt2)}</option>`;
-      out += "</select>";
-    } else out += `<input class="os-input" id="${id(f3.name)}" name="${f3.name}" type="${f3.type}" maxlength="${maxLengthOf(f3)}"${ac}${req}>`;
-  }
-  out += `<label class="os-hp" for="${id("_os_hp")}">Leave this field empty</label><input class="os-hp" id="${id("_os_hp")}" name="_os_hp" type="text" tabindex="-1" autocomplete="off">`;
-  if (o3.snapshot.consentText !== null) {
-    out += `<label class="os-consent" for="${id("_os_consent")}"><input class="os-consent-box" id="${id("_os_consent")}" name="_os_consent" type="checkbox" value="yes"> ${escText(o3.snapshot.consentText)}</label>`;
-    out += `<label class="os-identity" for="${id("_os_consent")}">${escText(o3.snapshot.identityLine ?? "")}</label>`;
-  }
-  out += `<button class="os-submit" type="submit">${escText(d.submitLabel)}</button></fieldset></form>`;
-  return out;
-}
-var placeholder = (id) => `<os-form ref="${id}"></os-form>`;
-async function renderPageForms(o3) {
-  const snapshots = [];
-  for (const id of o3.forms) {
-    const declaration = o3.declared.get(id);
-    if (!declaration) throw new Error(`form ${id} is not declared`);
-    snapshots.push({
-      id,
-      hash: await declarationHash(declaration),
-      declaration,
-      consentText: declaration.consent ? declaration.consent.text : null,
-      identityLine: declaration.consent && o3.identity ? identityLine(o3.identity) : null
-    });
-  }
-  const bySnap = new Map(snapshots.map((s3) => [s3.id, s3]));
-  const { head, body } = splitDocument(o3.document);
-  let n3 = 0;
-  const rendered = body.replace(/<os-form ref="([a-z][a-z0-9-]{0,39})"><\/os-form>/g, (_m, id) => {
-    const s3 = bySnap.get(id);
-    return s3 ? renderForm({ origin: o3.origin, plugin: o3.plugin, n: ++n3, snapshot: s3 }) : placeholder(id);
-  });
-  return { document: head + rendered, snapshots };
-}
-function splitDocument(doc) {
-  const end = doc.indexOf("</style>");
-  const at = end < 0 ? 0 : end + "</style>".length;
-  return { head: doc.slice(0, at), body: doc.slice(at) };
-}
-async function formStillValid(snapshot, manifest) {
-  if (!manifest || !effectiveScopes(manifest.scopes ?? []).includes(COLLECT_SCOPE)) return false;
-  const current = formsOf(manifest).find((f3) => f3.id === snapshot.id);
-  return current !== void 0 && await declarationHash(current) === snapshot.hash;
-}
-var FORM_TAG = /<form class="os-form" method="post" action="[^"]*\/_os\/f\/[a-z0-9-]+\/([a-z0-9-]+)" accept-charset="utf-8">([\s\S]*?)<\/form>/g;
-async function serveForms(env, o3) {
-  if (o3.snapshots.length === 0) return o3.document;
-  const now = o3.now ?? Date.now();
-  const valid = /* @__PURE__ */ new Map();
-  for (const s3 of o3.snapshots) valid.set(s3.id, await formStillValid(s3, o3.manifest));
-  const tokens = /* @__PURE__ */ new Map();
-  for (const s3 of o3.snapshots) if (valid.get(s3.id)) tokens.set(s3.id, await signToken(env, { plugin: o3.plugin, formId: s3.id, versionId: o3.versionId, at: now, thanks: s3.declaration.thanksPath ?? "" }));
-  let hidden = "";
-  for (const name of UTM_NAMES) {
-    const v = cleanUtm(o3.utm.get(name));
-    if (v) hidden += `<input type="hidden" name="${name}" value="${escAttr(v)}">`;
-  }
-  const { head, body } = splitDocument(o3.document);
-  return head + body.replace(FORM_TAG, (whole2, id) => {
-    if (!valid.get(id)) return `<p class="os-form-gone">${GONE_LINE}</p>`;
-    const open = whole2.indexOf(">") + 1;
-    return whole2.slice(0, open) + `<input type="hidden" name="_os_t" value="${escAttr(tokens.get(id))}">` + hidden + whole2.slice(open);
-  });
-}
-var CONTROL2 = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
-function cleanUtm(v) {
-  if (v === null) return null;
-  const s3 = v.replace(new RegExp(CONTROL2.source, "g"), "").slice(0, UTM_MAX_CHARS);
-  return s3 === "" ? null : s3;
-}
-var TOKEN_LABEL = "opensignoff-form-token-v1";
-var CLIENT_LABEL = "opensignoff-form-client-v1";
-var keyCache = /* @__PURE__ */ new Map();
-function derivedKey(env, label) {
-  const secret = env.VAULT_KEY?.trim();
-  if (!secret) return Promise.reject(new Error("the vault key (VAULT_KEY) is not configured; form tokens cannot be signed"));
-  const cacheKey = `${label}
-${secret}`;
-  let p = keyCache.get(cacheKey);
-  if (!p) {
-    p = (async () => {
-      const base = await crypto.subtle.importKey("raw", unb64(secret), "HKDF", false, ["deriveKey"]);
-      return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(label) }, base, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"]);
-    })();
-    p.catch(() => keyCache.delete(cacheKey));
-    keyCache.set(cacheKey, p);
-  }
-  return p;
-}
-var b64url2 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function unb64url(s3) {
-  try {
-    return unb64(s3.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s3.length % 4) % 4));
-  } catch {
-    return null;
-  }
-}
-var tokenMessage = (c2) => new TextEncoder().encode(`v1
-${c2.plugin}
-${c2.formId}
-${c2.versionId}
-${c2.at}
-${c2.thanks}`);
-var TOKEN_RE2 = /^v1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{13})\.((?:\/[a-z0-9-]+)*)\.([A-Za-z0-9_-]{43})$/;
-async function signToken(env, c2) {
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, TOKEN_LABEL), tokenMessage(c2)));
-  return `v1.${c2.versionId}.${c2.at}.${c2.thanks}.${b64url2(sig)}`;
-}
-async function verifyToken(env, plugin, formId, token) {
-  if (token === void 0 || token.length > 300) return null;
-  const m = TOKEN_RE2.exec(token);
-  if (!m) return null;
-  const sig = unb64url(m[4]);
-  if (!sig) return null;
-  const claims = { plugin, formId, versionId: m[1], at: Number(m[2]), thanks: m[3] };
-  return await crypto.subtle.verify("HMAC", await derivedKey(env, TOKEN_LABEL), sig, tokenMessage(claims)) ? claims : null;
-}
-function clientAddress(raw2) {
-  if (raw2 === null) return null;
-  const s3 = raw2.trim();
-  const v4 = (x2) => {
-    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(x2);
-    return m && m.slice(1).every((p) => Number(p) <= 255) ? m.slice(1).map(Number).join(".") : null;
-  };
-  const four = v4(s3);
-  if (four) return four;
-  if (!s3.includes(":") || !/^[0-9a-fA-F:.]+$/.test(s3) || s3.length > 45) return null;
-  let host;
-  try {
-    host = new URL(`http://[${s3}]/`).hostname.slice(1, -1);
-  } catch {
-    return null;
-  }
-  const groups = expandV6(host);
-  if (!groups) return null;
-  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 65535) return `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
-  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(":")}::/64`;
-}
-function expandV6(h) {
-  const [a2, b3] = h.split("::");
-  const part = (x2) => x2 ? x2.split(":").map((g) => parseInt(g, 16)) : [];
-  const left = part(a2);
-  const right = b3 === void 0 ? [] : part(b3);
-  const fill = 8 - left.length - right.length;
-  if (b3 === void 0 ? left.length !== 8 : fill < 0) return null;
-  const out = [...left, ...new Array(b3 === void 0 ? 0 : fill).fill(0), ...right];
-  return out.length === 8 && out.every((g) => Number.isInteger(g) && g >= 0 && g <= 65535) ? out : null;
-}
-async function gateKeys(env, plugin, formId, address) {
-  const form = await clientHash(env, `form:${plugin}/${formId}`);
-  return address === null ? { client: `n:${form}`, form: null } : { client: `c:${await clientHash(env, address)}`, form: `f:${form}` };
-}
-async function clientHash(env, address) {
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, CLIENT_LABEL), new TextEncoder().encode(address)));
-  return hex2(sig.buffer).slice(0, 32);
-}
-var FORM_LIMITS = {
-  clientForm: { lim: 5, windowSec: 600 },
-  clientAll: { lim: 20, windowSec: 3600 },
-  noIp: { lim: 30, windowSec: 3600 },
-  formHour: { lim: 300, windowSec: 3600 },
-  formDay: { lim: 2e3, windowSec: 86400 },
-  deployDay: { lim: 5e3, windowSec: 86400 }
-};
-var DEPLOY_DAY_KEY = "dd:all";
-var DEPLOY_NOTICE_KEY = "notice:deploy-day";
-function formLimits(env) {
-  const out = { ...FORM_LIMITS };
-  if (!testMode(env) || !env.TEST_FORM_LIMITS) return out;
-  const o3 = JSON.parse(env.TEST_FORM_LIMITS);
-  for (const k2 of Object.keys(out)) if (typeof o3[k2] === "number") out[k2] = { ...out[k2], lim: Math.min(out[k2].lim, o3[k2]) };
-  return out;
-}
-var windowOf = (now, windowSec) => {
-  const ms = windowSec * 1e3;
-  const start = Math.floor(now / ms) * ms;
-  return { windowStart: start, endsAt: start + ms };
-};
-function counterKeys(limits, form, clientHashHex, now) {
-  const k2 = (name, key) => ({ key, lim: limits[name].lim, ...windowOf(now, limits[name].windowSec) });
-  const client = clientHashHex === null ? [k2("noIp", `nf:${form}`)] : [k2("clientForm", `cf:${clientHashHex}:${form}`), k2("clientAll", `ca:${clientHashHex}`)];
-  return [...client, k2("formHour", `fh:${form}`), k2("formDay", `fd:${form}`), k2("deployDay", DEPLOY_DAY_KEY)];
-}
-function counterStatements(db, keys2, placed) {
-  const pairs = keys2.map(() => "(?, ?)").join(", ");
-  const pairArgs = keys2.flatMap((k2) => [k2.key, k2.windowStart]);
-  const insert2 = db.prepare(`INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES ${keys2.map(() => "(?, ?, ?, 0, ?)").join(", ")}`).bind(...keys2.flatMap((k2) => [k2.key, k2.windowStart, k2.lim, k2.endsAt]));
-  const placedSql = placed ? " AND EXISTS (SELECT 1 FROM pages p JOIN page_versions v ON v.id = p.version_id WHERE p.version_id = ? AND v.plugin = ? AND EXISTS (SELECT 1 FROM json_each(v.forms) WHERE value = ?))" : "";
-  const update = db.prepare(
-    `UPDATE form_counters SET n = n + 1 WHERE (key, window_start) IN (VALUES ${pairs}) AND NOT EXISTS (SELECT 1 FROM form_counters WHERE (key, window_start) IN (VALUES ${pairs}) AND n >= lim)${placedSql} RETURNING key`
-  ).bind(...pairArgs, ...pairArgs, ...placed ? [placed.versionId, placed.plugin, placed.formId] : []);
-  return [insert2, update];
-}
-async function counterRows(db, keys2) {
-  const pairs = keys2.map(() => "(?, ?)").join(", ");
-  return (await db.prepare(`SELECT key, window_start, lim, n, ends_at FROM form_counters WHERE (key, window_start) IN (VALUES ${pairs})`).bind(...keys2.flatMap((k2) => [k2.key, k2.windowStart])).all()).results;
-}
-async function purgeFormCounters(env, now = Date.now()) {
-  const db = await database(env);
-  return (await db.prepare("DELETE FROM form_counters WHERE ends_at <= ?").bind(now).run()).meta.changes;
-}
-var PLAIN3 = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
-var REFUSALS = {
-  "form.origin": { status: 403, text: "This form can only be sent from its own page.\n" },
-  "form.content-type": { status: 415, text: "This form must be sent as an ordinary web form.\n" },
-  "form.too-large": { status: 413, text: "The form is too large to send. Please shorten your answers and try again.\n" },
-  "form.malformed": { status: 400, text: "The form could not be read. Please reload the page and try again.\n" },
-  "form.token": { status: 400, text: "This form was not sent from its page. Please reload the page and try again.\n" },
-  "form.expired": { status: 400, text: "This form has expired. Reload the page and try again.\n" },
-  "form.rate": { status: 429, text: "Too many forms were sent. Please wait a little and try again.\n" },
-  "form.unknown": { status: 404, text: `${GONE_LINE}
-` },
-  "form.invalid": { status: 400, text: "Some answers need another look:\n" },
-  "form.entry-too-large": { status: 413, text: "Your answers are too long to save. Please shorten them and try again.\n" }
-};
-function refuse2(code, extra = "", headers = {}) {
-  const r3 = REFUSALS[code];
-  return new Response(r3.text + extra, { status: r3.status, headers: { ...PLAIN3, ...headers } });
-}
-var THANKS_HTML = '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Thank you</title>\n</head>\n<body>\n<h1>Thank you</h1>\n<p>Your form was sent.</p>\n</body>\n</html>\n';
-var THANKS_HEADERS = {
-  "content-type": "text/html; charset=utf-8",
-  "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox",
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-  "cache-control": "no-store"
-};
-var thanks = (path) => path ? new Response(null, { status: 303, headers: { location: path, "cache-control": "no-store" } }) : new Response(THANKS_HTML, { headers: THANKS_HEADERS });
-var lastNoIpLog = 0;
-var warnedNoGate = false;
-async function readCapped(request, max2 = BODY_MAX_BYTES) {
-  if (!request.body) return new Uint8Array(0);
-  const reader = request.body.getReader();
-  const chunks2 = [];
-  let size = 0;
-  for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max2) {
-      await reader.cancel().catch(() => {
-      });
-      return null;
-    }
-    chunks2.push(value);
-  }
-  const out = new Uint8Array(size);
-  let at = 0;
-  for (const c2 of chunks2) out.set(c2, at), at += c2.byteLength;
-  return out;
-}
-async function handleFormPost(request, env, plugin, formId, origin, opts = {}) {
-  const now = opts.now ?? Date.now;
-  const o3 = request.headers.get("origin");
-  if (o3 !== null && o3 !== "null" && o3 !== origin) return refuse2("form.origin");
-  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  if (type !== "application/x-www-form-urlencoded") return refuse2("form.content-type");
-  const declared = request.headers.get("content-length");
-  if (declared !== null && !(Number(declared) <= BODY_MAX_BYTES)) return refuse2("form.too-large");
-  const bytes = await readCapped(request);
-  if (bytes === null) return refuse2("form.too-large");
-  const text = new TextDecoder().decode(bytes);
-  const params = new URLSearchParams(text);
-  const values = /* @__PURE__ */ new Map();
-  for (const [k2, v] of params) {
-    if (values.has(k2) || values.size >= MAX_NAMES || v.length > VALUE_MAX_CHARS || k2.length > 64) return refuse2("form.malformed");
-    values.set(k2, v);
-  }
-  const claims = await verifyToken(env, plugin, formId, values.get("_os_t"));
-  if (!claims) return refuse2("form.token");
-  const age = now() - claims.at;
-  if (age > MAX_AGE_MS || age < -6e4) return refuse2("form.expired");
-  if ((values.get("_os_hp") ?? "") !== "" || age < MIN_AGE_MS) return thanks(claims.thanks);
-  const address = clientAddress(request.headers.get("cf-connecting-ip"));
-  const formKey = `${plugin}/${formId}`;
-  const client = address === null ? null : await clientHash(env, address);
-  if (address === null && now() - lastNoIpLog > 36e5) {
-    lastNoIpLog = now();
-    console.log("form endpoint: a post arrived without a client IP (cf-connecting-ip); it counts in the form's no-IP bucket");
-  }
-  if (env.FORM_CLIENT_GATE && env.FORM_GATE) {
-    const g = await gateKeys(env, plugin, formId, address);
-    if (!(await env.FORM_CLIENT_GATE.limit({ key: g.client })).success) return refuse2("form.rate", "", { "retry-after": "60" });
-    if (g.form !== null && !(await env.FORM_GATE.limit({ key: g.form })).success) return refuse2("form.rate", "", { "retry-after": "60" });
-  } else if (!warnedNoGate) {
-    warnedNoGate = true;
-    console.error("form endpoint: the rate limiting bindings FORM_CLIENT_GATE and FORM_GATE are missing; only the D1 counters limit posts");
-  }
-  const db = await database(env);
-  const page = await db.prepare(
-    "SELECT v.path AS path, v.forms AS forms, v.form_snapshots AS snapshots, pl.manifest AS manifest, (SELECT 1 FROM pages WHERE path = ?) AS thanks_live FROM pages p JOIN page_versions v ON v.id = p.version_id LEFT JOIN plugins pl ON pl.name = v.plugin WHERE p.version_id = ? AND v.plugin = ?"
-  ).bind(claims.thanks, claims.versionId, plugin).first();
-  if (!page || !JSON.parse(page.forms).includes(formId)) return refuse2("form.unknown");
-  const snapshot = JSON.parse(page.snapshots).find((s3) => s3.id === formId);
-  if (!snapshot || !await formStillValid(snapshot, page.manifest ? JSON.parse(page.manifest) : null)) return refuse2("form.unknown");
-  const t4 = now();
-  const keys2 = counterKeys(formLimits(env), formKey, client, t4);
-  const [, updRes] = await db.batch(counterStatements(db, keys2, { versionId: claims.versionId, plugin, formId }));
-  const moved = updRes.results.length;
-  if (moved !== keys2.length) {
-    if (moved !== 0) console.error(`form endpoint: ${moved} of ${keys2.length} counters moved for ${formKey}; refused`);
-    if (moved === 0 && !await db.prepare("SELECT 1 FROM pages WHERE version_id = ?").bind(claims.versionId).first()) return refuse2("form.unknown");
-    return overLimit(env, db, keys2, plugin, formId, t4);
-  }
-  const decl = snapshot.declaration;
-  const known = /* @__PURE__ */ new Set([...decl.fields.map((f3) => f3.name), ...KERNEL_NAMES]);
-  const problems = [];
-  for (const k2 of values.keys()) if (!known.has(k2)) return refuse2("form.malformed");
-  const consent = values.get("_os_consent");
-  if (consent !== void 0 && (consent !== "yes" || snapshot.consentText === null)) return refuse2("form.malformed");
-  const answers = {};
-  const contact2 = {};
-  for (const f3 of decl.fields) {
-    const raw2 = values.get(f3.name);
-    if (f3.type === "checkbox") {
-      if (raw2 !== void 0 && raw2 !== "yes") problems.push(`${f3.label}: tick the box or leave it empty.`);
-      else if (f3.required && raw2 === void 0) problems.push(`${f3.label}: this box must be ticked.`);
-      else answers[f3.name] = raw2 === "yes";
-      continue;
-    }
-    const v = (raw2 ?? "").trim();
-    if (v === "") {
-      if (f3.required) problems.push(`${f3.label}: this is required.`);
-      continue;
-    }
-    if (v.length > maxLengthOf(f3)) problems.push(`${f3.label}: at most ${maxLengthOf(f3)} characters.`);
-    else if (CONTROL2.test(v) || f3.type !== "textarea" && /[\r\n\t]/.test(v)) problems.push(`${f3.label}: holds characters that are not allowed.`);
-    else if (f3.type === "email" && !normalizeEmail(v)) problems.push(`${f3.label}: this is not an email address.`);
-    else if (f3.type === "tel" && !normalizePhone(v)) problems.push(`${f3.label}: a phone number has 7 to 15 digits.`);
-    else if (f3.type === "select" && !(f3.options ?? []).includes(v)) problems.push(`${f3.label}: choose one of the options.`);
-    else {
-      answers[f3.name] = v;
-      if (f3.contactField) contact2[f3.contactField] = v;
-    }
-  }
-  const utm = {};
-  for (const n3 of UTM_NAMES) {
-    const v = values.get(n3);
-    if (v === void 0 || v === "") continue;
-    if (v.length > UTM_MAX_CHARS || CONTROL2.test(v)) return refuse2("form.malformed");
-    utm[n3] = v;
-  }
-  if (problems.length === 0 && contact2.email === void 0 && contact2.phone === void 0) {
-    const ways = decl.fields.filter((f3) => f3.contactField === "email" || f3.contactField === "phone").map((f3) => f3.label);
-    problems.push(`${ways.join(" or ")}: fill in at least one, so the business can reach you.`);
-  }
-  if (problems.length) return refuse2("form.invalid", problems.map((p) => `- ${p}
-`).join(""));
-  const consented = consent === "yes";
-  const consentShown = consented ? `${snapshot.consentText}
-${snapshot.identityLine ?? ""}` : null;
-  const entryFor = (differences) => ({
-    formId,
-    pagePath: page.path,
-    pageVersionId: claims.versionId,
-    values: answers,
-    utm,
-    consent: consented,
-    ...differences.length ? { differences } : {}
-  });
-  const worst = [
-    `submitted name ${contact2.name ?? ""}, stored name ${"".repeat(200)}`,
-    `submitted email ${contact2.email ?? ""}, stored email ${'"'.repeat(254)}`,
-    `submitted phone ${contact2.phone ?? ""} (it belongs to another contact), stored phone ${"0".repeat(16)}`
-  ];
-  if (JSON.stringify(entryFor(worst)).length > ENTRY_MAX_CHARS) return refuse2("form.entry-too-large");
-  const who = await publicFormContact(env, plugin, { ...contact2, tags: decl.tags ?? [] });
-  const data = entryFor(who.differences.map((d) => d.note));
-  await appendHistory(env, plugin, who.contactId, { kind: "form.submitted", summary: `Form ${decl.title} sent from the page ${page.path}`.slice(0, 1e3), data }, null, "form");
-  if (consentShown !== null) {
-    const typed = contact2.email !== void 0 ? normalizeEmail(contact2.email) : null;
-    const stored = typed === null ? null : (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first())?.email ?? null;
-    if (typed !== null && stored === typed) {
-      const pending = decl.consent.doubleOptIn !== false || await withdrawn(env, who.contactId);
-      const id = crypto.randomUUID();
-      const at = new Date(t4).toISOString();
-      await db.batch([
-        db.prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, who.contactId, decl.consent.purpose, consentShown, await sha256Hex(consentShown), pending ? "given through a public form, not confirmed yet (double opt-in)" : "given through a public form, not confirmed", plugin, formId, page.path, claims.versionId, at),
-        formConsentStatement(db, { id, contactId: who.contactId, plugin, pending, at })
-      ]);
-      if (pending) await sendConfirmation(env, { consentId: id, contactId: who.contactId, to: typed, plugin, origin, snapshot, now: t4 });
-    }
-  }
-  if (decl.event) {
-    try {
-      await emitEvent(env, plugin, decl.event, { contactId: who.contactId, formId, pagePath: page.path, values: { kind: "untrusted_data", value: answers, source: "form" }, utm: { kind: "untrusted_data", value: utm, source: "form" }, consent: consented }, plugin, null);
-    } catch (err2) {
-      console.error(`form endpoint: the event ${decl.event} of ${formKey} was not emitted: ${errorMessage(err2)}`);
-    }
-  }
-  return thanks(page.thanks_live ? claims.thanks : "");
-}
-function confirmationMessage(o3) {
-  const body = [
-    o3.confirmText ?? DEFAULT_CONFIRM_TEXT,
-    "",
-    "To confirm, open this link and press Confirm:",
-    o3.link,
-    "",
-    "If you did not ask for this, ignore this email. Nothing more is sent to you unless you confirm.",
-    ...o3.identityLine ? ["", o3.identityLine] : []
-  ].join("\n");
-  return { contactId: o3.contactId, channel: "email", subject: "Please confirm your sign-up", body };
-}
-async function sendConfirmation(env, o3) {
-  try {
-    const ch = await outboundChannel(env, "email");
-    if (!ch) {
-      console.log("form endpoint: no email channel is connected, so the double opt-in confirmation was not sent; the consent stays pending");
-      return;
-    }
-    if (await listedAt(env, "email", o3.to) !== null) {
-      console.log("form endpoint: the address is on the do-not-contact list, so no double opt-in confirmation was sent");
-      return;
-    }
-    if (!await claimConfirmSend(env, o3.consentId, o3.contactId, o3.now)) return;
-    const link = `${o3.origin}${CONFIRM_PATH}${await signConfirm(env, o3.consentId, o3.now)}`;
-    const message2 = confirmationMessage({ contactId: o3.contactId, confirmText: o3.snapshot.declaration.consent?.confirmText, identityLine: o3.snapshot.identityLine, link });
-    const sent = await ch.send(o3.to, message2, { approvalId: null, plugin: o3.plugin, purpose: "transactional" });
-    if (!sent.ok) console.error(`form endpoint: the confirmation email was refused by ${ch.name}; the consent stays pending`);
-  } catch (err2) {
-    console.error(`form endpoint: the confirmation email was not sent: ${errorMessage(err2)}`);
-  }
-}
-var CONFIRM_PAGE = (title, body) => `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title>
-</head>
-<body>
-<h1>${title}</h1>
-${body}
-</body>
-</html>
-`;
-function confirmHeaders(origin) {
-  return {
-    "content-type": "text/html; charset=utf-8",
-    "content-security-policy": `default-src 'none'; form-action ${origin}${CONFIRM_PATH}; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`,
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    "cache-control": "no-store"
-  };
-}
-async function handleConfirm(request, env, token, origin, now = Date.now()) {
-  const page = (status, title, body) => new Response(CONFIRM_PAGE(title, body), { status, headers: confirmHeaders(origin) });
-  const gone = () => page(404, "Link not valid", "<p>This confirmation link is not valid or has expired.</p>");
-  const consentId = await verifyConfirm(env, token, now);
-  if (!consentId) return gone();
-  const found = await pendingConsent(env, consentId);
-  if (!found) return gone();
-  if (request.method === "POST") {
-    const o3 = request.headers.get("origin");
-    if (o3 !== null && o3 !== "null" && o3 !== origin) return refuse2("form.origin");
-    if (await confirmConsent(env, consentId, now)) {
-      await appendHistory(env, "core", found.contactId, { kind: "consent.confirmed", summary: "Confirmed the sign-up for marketing email (double opt-in)", data: { consentId } });
-    }
-    return page(200, "Thank you", "<p>Your sign-up is confirmed.</p>");
-  }
-  if (found.state === "active") return page(200, "Already confirmed", "<p>Your sign-up is already confirmed.</p>");
-  return page(200, "Confirm your sign-up", `<form method="post" action="${escAttr(`${origin}${CONFIRM_PATH}${token}`)}"><button type="submit">Confirm</button></form>`);
-}
-async function overLimit(env, db, keys2, plugin, formId, now) {
-  const rows = await counterRows(db, keys2);
-  const hit = rows.filter((r3) => r3.n >= r3.lim);
-  const retry = Math.max(1, ...hit.map((r3) => Math.ceil((r3.ends_at - now) / 1e3)));
-  if (hit.some((r3) => r3.key.startsWith("fh:") || r3.key.startsWith("fd:"))) {
-    try {
-      const day = Math.floor(now / 864e5) * 864e5;
-      const r3 = await db.prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, ?, 1, 1, ?)").bind(`notice:${plugin}/${formId}`, day, day + 864e5).run();
-      if (r3.meta.changes > 0) {
-        const which = hit.some((r4) => r4.key.startsWith("fd:")) ? "daily" : "hourly";
-        await notifyTeam(env, "core", {
-          title: `The form ${formId} reached its ${which} limit`,
-          body: `The form ${formId} of plugin ${plugin} received as many submissions as its ${which} limit allows, so further submissions are refused until the limit resets. This can be a flood of automated posts. You get this notice at most once a day per form.`
-        });
-      }
-    } catch (err2) {
-      console.error(`form endpoint: could not send the limit notice for ${plugin}/${formId}: ${errorMessage(err2)}`);
-    }
-  }
-  if (hit.some((r3) => r3.key === DEPLOY_DAY_KEY)) {
-    try {
-      const day = Math.floor(now / 864e5) * 864e5;
-      const r3 = await db.prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, ?, 1, 1, ?)").bind(DEPLOY_NOTICE_KEY, day, day + 864e5).run();
-      if (r3.meta.changes > 0) {
-        const lim = hit.find((r4) => r4.key === DEPLOY_DAY_KEY).lim;
-        await notifyTeam(env, "core", {
-          title: "Public forms reached the daily limit",
-          body: `Your public forms together received ${lim.toLocaleString("en-US")} submissions today (UTC), the most this workspace accepts in a day, so every form refuses further submissions until midnight UTC. This can be a flood of automated posts. You get this notice at most once a day.`
-        });
-      }
-    } catch (err2) {
-      console.error(`form endpoint: could not send the daily limit notice: ${errorMessage(err2)}`);
-    }
-  }
-  return refuse2("form.rate", "", { "retry-after": String(retry) });
-}
-async function withdrawn(env, contactId) {
-  const c2 = await consentFor(env, contactId, "email");
-  return !c2.valid && c2.status === "withdrawn";
-}
-
-// worker/kernel/page-check.ts
-var ORIGIN_NOT_CONFIGURED = "The public address of this workspace is not configured yet, so pages cannot be checked or published. The person who deploys opensignoff sets publicOrigin in deploy.local.json (docs/deploy.md).";
-var refused3 = (code, message2, where) => ({ ok: false, problems: [{ code, message: message2, where }] });
-var SERIALIZED_MAX_BYTES = 250 * 1024;
-var DOCUMENT_MAX_BYTES = 400 * 1024;
-var INPUT_KEYS = /* @__PURE__ */ new Set(["path", "title", "description", "html", "css"]);
-async function checkPageInput(env, input2) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) return refused3("page.input", "The input must be an object { path, title, description?, html, css? }.", "input");
-  const o3 = input2;
-  const unknown = Object.keys(o3).filter((k2) => !INPUT_KEYS.has(k2));
-  if (unknown.length) return refused3("page.input", `Unknown field${unknown.length === 1 ? "" : "s"}: ${unknown.slice(0, 5).join(", ")}. A page has path, title, description, html and css.`, "input");
-  if (typeof o3.path !== "string") return refused3("page.path", "path must be text, such as /holidays.", "path");
-  const pathProblem = pagePathProblem(o3.path);
-  if (pathProblem) return refused3("page.path", `The path is not allowed: ${pathProblem}.`, "path");
-  if (typeof o3.title !== "string") return refused3("page.title", "title must be text.", "title");
-  const origin = env.PUBLIC_ORIGIN?.trim();
-  if (!origin) return refused3("page.origin", ORIGIN_NOT_CONFIGURED, "publicOrigin");
-  const r3 = await checkPage({ html: o3.html, title: o3.title, description: o3.description, css: o3.css }, { publicOrigin: origin, path: o3.path });
-  if (!r3.ok) return r3;
-  const bytes = (s3) => new TextEncoder().encode(s3).length;
-  if (bytes(r3.fragment) + bytes(r3.css) > SERIALIZED_MAX_BYTES || bytes(r3.document) > DOCUMENT_MAX_BYTES) {
-    return refused3("page.too-large", `The page is too large once written out: the HTML and CSS can be at most ${SERIALIZED_MAX_BYTES / 1024} KiB together after escaping (characters such as < > & and quotes take more room).`, "html");
-  }
-  return {
-    ok: true,
-    page: {
-      path: o3.path,
-      url: new URL(o3.path, new URL(origin).origin + "/").href,
-      title: r3.title,
-      description: r3.description,
-      fragment: r3.fragment,
-      css: r3.css,
-      document: r3.document,
-      styleHash: r3.styleHash,
-      links: r3.links,
-      offSiteHosts: r3.offSiteHosts,
-      forms: r3.forms,
-      assetIds: r3.assets
-    }
-  };
-}
-
-// worker/kernel/pages.ts
-var PUBLISH_SCOPE = "pages.publish";
-var DRAFT_PREVIEW_TTL_MS = 60 * 60 * 1e3;
-var PREVIEW_LINK_TTL_MS = 15 * 60 * 1e3;
-var MAX_DRAFT_PREVIEWS = 20;
-var MAX_HIDDEN_LISTED = 200;
-var PUBLIC_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
-var problem = (code, message2, where) => ({ code, message: message2, where });
-var PageInputError = class extends Error {
-};
-async function getBusinessIdentity(env) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT name, address, updated_at, updated_by FROM business_identity WHERE id = 1").first();
-  return r3 ? { name: r3.name, address: r3.address, updatedAt: r3.updated_at, updatedBy: r3.updated_by } : null;
-}
-async function setBusinessIdentity(env, input2, by) {
-  const one = (field, max2) => {
-    const v = input2[field];
-    if (typeof v !== "string" || v.trim() === "" || v.length > max2) throw new PageInputError(`${field} must be 1 to ${max2} characters.`);
-    if (hiddenChars(v, { newlines: false }).length) throw new PageInputError(`${field} is one line of text with no hidden or control characters.`);
-    return v.trim();
-  };
-  for (const k2 of Object.keys(input2)) if (k2 !== "name" && k2 !== "address") throw new PageInputError(`unknown field ${k2}`);
-  const name = one("name", 200);
-  const address = one("address", 500);
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare("INSERT INTO business_identity (id, name, address, updated_at, updated_by) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, address = excluded.address, updated_at = excluded.updated_at, updated_by = excluded.updated_by").bind(name, address, now, by.userId).run();
-  return { name, address, updatedAt: now, updatedBy: by.userId };
-}
-var fromVersion = (r3) => ({
-  path: r3.path,
-  plugin: r3.plugin,
-  versionId: r3.id,
-  title: r3.title,
-  description: r3.description,
-  fragment: r3.fragment,
-  css: r3.css,
-  document: r3.document,
-  styleHash: r3.style_hash,
-  assets: JSON.parse(r3.assets),
-  forms: JSON.parse(r3.forms),
-  formSnapshots: JSON.parse(r3.form_snapshots ?? "[]"),
-  manifest: r3.plugin_manifest ? JSON.parse(r3.plugin_manifest) : null,
-  approvalId: r3.approval_id,
-  approvedBy: r3.approved_by,
-  publishedAt: r3.published_at
-});
-var LIVE_SQL = "SELECT v.*, pl.manifest AS plugin_manifest FROM pages p JOIN page_versions v ON v.id = p.version_id LEFT JOIN plugins pl ON pl.name = v.plugin";
-function liveAssetStatements(db, path) {
-  return [
-    db.prepare("DELETE FROM live_page_assets WHERE path = ?").bind(path),
-    db.prepare(
-      "INSERT OR IGNORE INTO live_page_assets (asset_id, path, sha256) SELECT json_extract(j.value, '$.assetId'), p.path, json_extract(j.value, '$.sha256') FROM pages p JOIN page_versions v ON v.id = p.version_id JOIN json_each(v.assets) j WHERE p.path = ?"
-    ).bind(path)
-  ];
-}
-async function livePage(env, path) {
-  const db = await database(env);
-  const r3 = await db.prepare(`${LIVE_SQL} WHERE p.path = ?`).bind(path).first();
-  return r3 ? fromVersion(r3) : null;
-}
-async function livePages(env, filter = {}) {
-  const db = await database(env);
-  const q = filter.plugin === void 0 ? db.prepare(`${LIVE_SQL} ORDER BY p.path`) : db.prepare(`${LIVE_SQL} WHERE p.plugin = ? ORDER BY p.path`).bind(filter.plugin);
-  return (await q.all()).results.map(fromVersion);
-}
-async function unpublishPage(env, path, by) {
-  if (typeof path !== "string") return null;
-  const page = await livePage(env, path);
-  if (!page) return null;
-  if ("plugin" in by && page.plugin !== by.plugin) return null;
-  const who = "userId" in by ? by.userId : `plugin:${by.plugin}`;
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const [del] = await db.batch([
-    // Only the version that was live when read: a publish in between wins.
-    db.prepare("DELETE FROM pages WHERE path = ? AND version_id = ?").bind(path, page.versionId),
-    db.prepare("UPDATE page_versions SET unpublished_at = ?, unpublished_by = ? WHERE id = ? AND unpublished_at IS NULL AND NOT EXISTS (SELECT 1 FROM pages WHERE version_id = ?)").bind(now, who, page.versionId, page.versionId),
-    ...liveAssetStatements(db, path)
-  ]);
-  if (del.meta.changes === 0) return null;
-  try {
-    const message2 = "userId" in by ? `workspace user ${by.userId}` : `the plugin, in an action run by workspace user ${by.actor}`;
-    await pluginLog(env, page.plugin, "page.unpublished", `The page at ${path} was taken down by ${message2}.`, { path, versionId: page.versionId, by: who, ..."actor" in by ? { actor: by.actor } : {} });
-  } catch (err2) {
-    console.error(`could not log the unpublish of ${path}: ${errorMessage(err2)}`);
-  }
-  return page;
-}
-async function storeProblems(env, plugin, page) {
-  const out = [];
-  const holder = await livePage(env, page.path);
-  if (holder && holder.plugin !== plugin) out.push(problem("page.path-taken", `Another plugin (${holder.plugin}) has a live page at ${page.path}. A plugin can only replace its own pages.`, "path"));
-  const declared = new Map(formsOf(await plugins(env, plugin).manifest()).map((f3) => [f3.id, f3]));
-  const placed = page.forms.map((id) => ({ id, form: declared.get(id) }));
-  for (const { id, form } of placed) {
-    if (!form) out.push(problem("page.form-unknown", `<os-form ref="${id}"> places a form this plugin does not declare under public.forms in its manifest.`, `form ${id}`));
-  }
-  const identity = placed.some((p) => p.form?.consent) ? await getBusinessIdentity(env) : null;
-  if (placed.some((p) => p.form?.consent) && !identity) {
-    out.push(problem("page.identity-missing", "This page has a form that asks for consent. An Owner must first fill in the business name and address in the workspace settings; the kernel shows them under every consent form.", "forms"));
-  }
-  for (const s3 of page.formSnapshots ?? []) {
-    const form = declared.get(s3.id);
-    if (!form) continue;
-    const line = form.consent && identity ? identityLine(identity) : null;
-    if (await declarationHash(form) !== s3.hash || line !== s3.identityLine) {
-      out.push(problem("page.form-changed", `The form ${s3.id} or the business name and address under it changed after this page was checked, so the page no longer shows the form as it is now. Ask for the page to be published again.`, `form ${s3.id}`));
-    }
-  }
-  const thanks2 = placed.flatMap(({ form }) => form?.thanksPath !== void 0 && form.thanksPath !== page.path ? [form.thanksPath] : []);
-  const liveThanks = await liveSet(env, thanks2);
-  for (const { id, form } of placed) {
-    const t4 = form?.thanksPath;
-    if (t4 === void 0 || t4 === page.path) continue;
-    if (!liveThanks.has(t4)) out.push(problem("page.thanks-path", `The form ${id} sends visitors to ${t4} after they submit it, and no page is live there. Publish that page first.`, `form ${id}`));
-  }
-  return out;
-}
-async function pageAssets(env, ids) {
-  const assets = [];
-  const problems = [];
-  if (ids.length === 0) return { assets, problems };
-  const db = await database(env);
-  for (const id of ids) {
-    const r3 = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first();
-    if (!r3) {
-      problems.push(problem("page.asset", `No uploaded file has the id ${id}.`, `asset ${id}`));
-      continue;
-    }
-    if (!PUBLIC_IMAGE_TYPES.includes(r3.content_type)) {
-      problems.push(problem("page.asset", `The file ${id} is ${r3.content_type}. Only PNG, JPEG, GIF, WebP and AVIF images can be shown on a public page.`, `asset ${id}`));
-      continue;
-    }
-    const bytes = new Uint8Array(r3.bytes instanceof ArrayBuffer ? r3.bytes : new Uint8Array(r3.bytes).buffer);
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    assets.push({ assetId: id, contentType: r3.content_type, sha256: [...digest].map((b3) => b3.toString(16).padStart(2, "0")).join("") });
-  }
-  return { assets, problems };
-}
-async function preparePage(env, plugin, input2) {
-  const pure = await checkPageInput(env, input2);
-  if (!pure.ok) return pure;
-  const { assetIds, ...rest } = pure.page;
-  const { assets, problems } = await pageAssets(env, assetIds);
-  problems.push(...await storeProblems(env, plugin, rest));
-  if (problems.length) return { ok: false, problems };
-  if (rest.forms.length === 0) return { ok: true, page: { ...rest, assets, formSnapshots: [] } };
-  const declared = new Map(formsOf(await plugins(env, plugin).manifest()).map((f3) => [f3.id, f3]));
-  const identity = await getBusinessIdentity(env);
-  const r3 = await renderPageForms({ document: rest.document, forms: rest.forms, plugin, origin: new URL(rest.url).origin, declared, identity });
-  if (new TextEncoder().encode(r3.document).length > DOCUMENT_MAX_BYTES) {
-    return { ok: false, problems: [problem("page.too-large", `The page is too large once its forms are written out: the document can be at most ${DOCUMENT_MAX_BYTES / 1024} KiB.`, "html")] };
-  }
-  return { ok: true, page: { ...rest, assets, document: r3.document, formSnapshots: r3.snapshots } };
-}
-async function publishFromTicket(env, plugin, approvalId, page, by) {
-  const problems = await storeProblems(env, plugin, page);
-  if (problems.length) return { ok: false, problems };
-  const db = await database(env);
-  const id = crypto.randomUUID();
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.batch([
-    db.prepare(
-      "INSERT INTO page_versions (id, path, plugin, title, description, fragment, css, document, style_hash, assets, forms, links, approval_id, approved_by, published_at, form_snapshots) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(id, page.path, plugin, page.title, page.description, page.fragment, page.css, page.document, page.styleHash, JSON.stringify(page.assets), JSON.stringify(page.forms), JSON.stringify(page.links), approvalId, by.userId, now, JSON.stringify(page.formSnapshots ?? [])),
-    // One live page per path, and only the plugin that holds it may replace it.
-    db.prepare("INSERT INTO pages (path, plugin, version_id, published_at) VALUES (?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET version_id = excluded.version_id, published_at = excluded.published_at WHERE pages.plugin = excluded.plugin").bind(page.path, plugin, id, now),
-    ...liveAssetStatements(db, page.path)
-  ]);
-  const live = await livePage(env, page.path);
-  if (!live || live.versionId !== id) {
-    await db.prepare("DELETE FROM page_versions WHERE id = ? AND NOT EXISTS (SELECT 1 FROM pages WHERE version_id = ?)").bind(id, id).run();
-    return { ok: false, problems: [problem("page.path-taken", `Another plugin published a page at ${page.path} first.`, "path")] };
-  }
-  return { ok: true, versionId: id, path: page.path, url: page.url };
-}
-async function pagePayload(env, approvalId, plugin, page) {
-  const live = await livePage(env, page.path);
-  const declared = new Map(formsOf(await plugins(env, plugin).manifest()).map((f3) => [f3.id, f3]));
-  const forms = page.forms.map((id) => ({ id, declaration: declared.get(id) ?? null }));
-  const sameSite = [...new Set(page.links.flatMap((l2) => l2.kind === "same-site" ? [new URL(l2.path, "https://x.invalid").pathname] : []))];
-  const livePaths = await liveSet(env, sameSite);
-  const notPublished = sameSite.filter((p) => p !== page.path && !livePaths.has(p));
-  const identity = forms.some((f3) => f3.declaration?.consent) ? await getBusinessIdentity(env) : null;
-  const hidden = hiddenCharacters(page);
-  return {
-    kind: "page_publish",
-    url: page.url,
-    path: page.path,
-    title: page.title,
-    description: page.description,
-    document: page.document,
-    fragment: page.fragment,
-    css: page.css,
-    links: page.links,
-    offSiteHosts: page.offSiteHosts,
-    sameSiteNotPublished: notPublished.sort(),
-    assets: page.assets,
-    forms,
-    ...identity ? { businessIdentity: { name: identity.name, address: identity.address } } : {},
-    live: live ? { plugin: live.plugin, title: live.title, description: live.description, fragment: live.fragment, css: live.css, document: live.document, approvalId: live.approvalId, publishedAt: live.publishedAt } : null,
-    // At most 200 listed, with the total, so the card can say "and N more".
-    hiddenCharacters: hidden.slice(0, MAX_HIDDEN_LISTED),
-    hiddenCharacterCount: hidden.length,
-    preview: `/api/pages/preview/${approvalId}`
-  };
-}
-function hiddenCharacters(page) {
-  const out = [];
-  const fields = [["title", page.title], ["description", page.description], ["html", page.fragment], ["css", page.css], ...(page.formSnapshots ?? []).flatMap(snapshotTexts)];
-  for (const [field, text] of fields) {
-    if (text === null) continue;
-    for (const p of hiddenPositions(text)) out.push({ field, line: p.line, column: p.column, marker: p.marker });
-  }
-  return out;
-}
-async function liveSet(env, paths) {
-  const unique = [...new Set(paths)];
-  if (unique.length === 0) return /* @__PURE__ */ new Set();
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT path FROM pages WHERE path IN (SELECT value FROM json_each(?))").bind(JSON.stringify(unique)).all()).results;
-  return new Set(rows.map((r3) => r3.path));
-}
-var MAX_PENDING_PUBLISH = 5;
-async function createDraftPreview(env, plugin, createdBy, page) {
-  const db = await database(env);
-  const now = Date.now();
-  const id = crypto.randomUUID();
-  await db.batch([
-    db.prepare("DELETE FROM page_previews WHERE expires_at <= ?").bind(new Date(now).toISOString()),
-    db.prepare("INSERT INTO page_previews (id, plugin, created_by, path, url, document, assets, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, plugin, createdBy, page.path, page.url, page.document, JSON.stringify(page.assets), new Date(now).toISOString(), new Date(now + DRAFT_PREVIEW_TTL_MS).toISOString()),
-    db.prepare("DELETE FROM page_previews WHERE plugin = ? AND id NOT IN (SELECT id FROM page_previews WHERE plugin = ? ORDER BY created_at DESC, id DESC LIMIT ?)").bind(plugin, plugin, MAX_DRAFT_PREVIEWS)
-  ]);
-  return id;
-}
-async function draftPreview(env, id) {
-  if (!UUID.test(id)) return null;
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT * FROM page_previews WHERE id = ? AND expires_at > ?").bind(id, (/* @__PURE__ */ new Date()).toISOString()).first();
-  return r3 ? { id: r3.id, plugin: r3.plugin, createdBy: r3.created_by, path: r3.path, url: r3.url, document: r3.document, assets: JSON.parse(r3.assets), expiresAt: r3.expires_at } : null;
-}
-async function listDraftPreviews(env, viewer) {
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const cols = "SELECT id, plugin, path, created_by, created_at, expires_at FROM page_previews WHERE expires_at > ?";
-  const q = viewer.role === "owner" ? db.prepare(`${cols} ORDER BY created_at DESC, id DESC`).bind(now) : db.prepare(`${cols} AND created_by = ? ORDER BY created_at DESC, id DESC`).bind(now, viewer.id);
-  const { results } = await q.all();
-  return results.map((r3) => ({ id: r3.id, plugin: r3.plugin, path: r3.path, createdBy: r3.created_by, createdAt: r3.created_at, expiresAt: r3.expires_at, preview: previewBase("p", r3.id) }));
-}
-var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var previewBase = (kind, id) => kind === "t" ? `/api/pages/preview/${id}` : `/api/pages/preview/p/${id}`;
-var LINK_KEY_LABEL = "opensignoff-preview-image-v1";
-var keys = /* @__PURE__ */ new Map();
-function linkKey(env) {
-  const secret = env.VAULT_KEY?.trim();
-  if (!secret) return Promise.reject(new Error("the vault key (VAULT_KEY) is not configured; preview image links cannot be signed"));
-  let p = keys.get(secret);
-  if (!p) {
-    p = (async () => {
-      const base = await crypto.subtle.importKey("raw", unb64(secret), "HKDF", false, ["deriveKey"]);
-      return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(LINK_KEY_LABEL) }, base, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"]);
-    })();
-    p.catch(() => keys.delete(secret));
-    keys.set(secret, p);
-  }
-  return p;
-}
-var linkMessage = (kind, id, assetId, exp) => new TextEncoder().encode(`${kind}:${id}:${assetId}:${exp}`);
-var b64url3 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function unb64url2(s3) {
-  if (!/^[A-Za-z0-9_-]+$/.test(s3)) return null;
-  try {
-    return unb64(s3.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s3.length % 4) % 4));
-  } catch {
-    return null;
-  }
-}
-async function signImageLink(env, kind, id, assetId, exp) {
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await linkKey(env), linkMessage(kind, id, assetId, exp)));
-  return `${exp}.${b64url3(sig)}`;
-}
-async function verifyImageLink(env, kind, id, assetId, token, now = Date.now()) {
-  const m = /^(\d{1,15})\.([A-Za-z0-9_-]{1,100})$/.exec(token ?? "");
-  if (!m) return false;
-  const exp = Number(m[1]);
-  if (!(exp > now) || exp > now + PREVIEW_LINK_TTL_MS + 6e4) return false;
-  const sig = unb64url2(m[2]);
-  if (!sig) return false;
-  return crypto.subtle.verify("HMAC", await linkKey(env), sig, linkMessage(kind, id, assetId, exp));
-}
-var IMG_SRC = new RegExp(`(<img\\b[^>]*?\\ssrc=")${ASSET_PATH.replace(/\//g, "\\/")}([0-9a-f-]{36})"`, "g");
-var CSS_URL = new RegExp(`url\\(${ASSET_PATH.replace(/\//g, "\\/")}([0-9a-f-]{36})\\)`, "g");
-async function previewResponse(env, o3) {
-  const exp = Date.now() + PREVIEW_LINK_TTL_MS;
-  const base = previewBase(o3.kind, o3.id);
-  const ids = /* @__PURE__ */ new Set();
-  for (const m of o3.document.matchAll(IMG_SRC)) ids.add(m[2]);
-  const start = o3.document.indexOf("<style>");
-  const end = o3.document.indexOf("</style>", start);
-  const style = start >= 0 && end > start ? o3.document.slice(start + "<style>".length, end) : "";
-  for (const m of style.matchAll(CSS_URL)) ids.add(m[1]);
-  const links = /* @__PURE__ */ new Map();
-  for (const id of ids) links.set(id, `${base}/a/${id}?t=${await signImageLink(env, o3.kind, o3.id, id, exp)}`);
-  const newStyle = style.replace(CSS_URL, (_m, id) => `url(${links.get(id)})`);
-  let doc = start >= 0 && end > start ? o3.document.slice(0, start + "<style>".length) + newStyle + o3.document.slice(end) : o3.document;
-  doc = doc.replace(IMG_SRC, (_m, head, id) => `${head}${links.get(id).replace(/&/g, "&amp;")}"`);
-  const publicOrigin2 = new URL(o3.pageUrl).origin;
-  const csp = [
-    "default-src 'none'",
-    `img-src ${o3.appOrigin}${base}/a/`,
-    `style-src ${await styleHash(newStyle)}`,
-    `form-action ${publicOrigin2}/_os/f/`,
-    "base-uri 'none'",
-    "frame-ancestors 'self'",
-    "sandbox"
-  ].join("; ");
-  return new Response(doc, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": csp,
-      "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
-      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
-      "cache-control": "no-store"
-    }
-  });
-}
-function bundleForms(b3) {
-  try {
-    return new Map(formsOf(JSON.parse(b3?.["manifest.json"] ?? "null")).map((f3) => [f3.id, canonicalJson2(f3)]));
-  } catch {
-    return /* @__PURE__ */ new Map();
-  }
-}
-async function affectedPages(env, plugin, installed, next2) {
-  const kept = bundleForms(next2);
-  const removed = [...bundleForms(installed)].filter(([id, json]) => kept.get(id) !== json).map(([id]) => id);
-  if (removed.length === 0) return [];
-  return (await livePages(env, { plugin })).map((p) => ({ path: p.path, forms: p.forms.filter((f3) => removed.includes(f3)) })).filter((p) => p.forms.length > 0);
-}
-
-// worker/kernel/public-site.ts
-var ASSET_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var FORM_TARGET = /^\/_os\/f\/([a-z][a-z0-9-]{0,38}[a-z0-9])\/([a-z][a-z0-9-]{0,39})$/;
-function publicTarget(pathname) {
-  if (pathname.startsWith(ASSET_PATH)) {
-    const id = pathname.slice(ASSET_PATH.length);
-    return ASSET_ID2.test(id) ? { kind: "asset", assetId: id } : null;
-  }
-  if (pathname.startsWith("/_os/") || pathname === "/_os") return null;
-  return pagePathProblem(pathname) === null ? { kind: "page", path: pathname } : null;
-}
-function publicOrigin(env) {
-  const raw2 = env.PUBLIC_ORIGIN?.trim();
-  if (!raw2) return null;
-  try {
-    const u2 = new URL(raw2);
-    return acceptedOrigin(u2) ? u2.origin : null;
-  } catch {
-    return null;
-  }
-}
-function pageHeaders(origin, styleHash2) {
-  return {
-    "content-type": "text/html; charset=utf-8",
-    "content-security-policy": `default-src 'none'; img-src ${origin}${ASSET_PATH}; style-src ${styleHash2}; form-action ${origin}/_os/f/; base-uri 'none'; frame-ancestors 'none'; sandbox allow-forms`,
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
-    "cache-control": "no-store"
-  };
-}
-function imageHeaders(contentType) {
-  return {
-    "content-type": contentType,
-    "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'none'; sandbox",
-    "cache-control": "public, max-age=300"
-  };
-}
-var PLAIN4 = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
-var NOT_FOUND_TEXT = "Not found.\n";
-var ERROR_TEXT = "Something went wrong on our side. Please try again later.\n";
-var notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, headers: PLAIN4 });
-var hex3 = (bytes) => [...new Uint8Array(bytes)].map((b3) => b3.toString(16).padStart(2, "0")).join("");
-var LIVE_IMAGE_SQL = "SELECT a.content_type AS content_type, a.bytes AS bytes, l.sha256 AS sha256 FROM live_page_assets l JOIN pages p ON p.path = l.path JOIN assets a ON a.id = l.asset_id WHERE l.asset_id = ? LIMIT 1";
-async function liveImage(env, assetId) {
-  const db = await database(env);
-  const r3 = await db.prepare(LIVE_IMAGE_SQL).bind(assetId).first();
-  if (!r3 || !PUBLIC_IMAGE_TYPES.includes(r3.content_type)) return null;
-  const bytes = r3.bytes instanceof ArrayBuffer ? r3.bytes : new Uint8Array(r3.bytes).buffer;
-  if (hex3(await crypto.subtle.digest("SHA-256", bytes)) !== r3.sha256) {
-    console.error(`public router: the bytes of asset ${assetId} differ from the SHA-256 recorded when its page was published; not served`);
-    return null;
-  }
-  return { contentType: r3.content_type, bytes };
-}
-var publicApp = new Hono3();
-publicApp.get("/_os/a/:assetId", async (c2) => {
-  const t4 = publicTarget(new URL(c2.req.url).pathname);
-  if (t4?.kind !== "asset") return notFound();
-  const img = await liveImage(c2.env, t4.assetId);
-  return img ? new Response(img.bytes, { headers: imageHeaders(img.contentType) }) : notFound();
-});
-publicApp.post("/_os/f/:plugin/:formId", async (c2) => {
-  const m = FORM_TARGET.exec(new URL(c2.req.url).pathname);
-  if (!m) return notFound();
-  const origin = publicOrigin(c2.env);
-  if (!origin) {
-    console.error("public router: PUBLIC_ORIGIN is not set to an https: origin, so no form is accepted");
-    return notFound();
-  }
-  return handleFormPost(c2.req.raw, c2.env, m[1], m[2], origin);
-});
-var CONFIRM_TARGET = /^\/_os\/c\/([A-Za-z0-9._-]{1,200})$/;
-var confirm = (c2) => {
-  const m = CONFIRM_TARGET.exec(new URL(c2.req.url).pathname);
-  if (!m) return notFound();
-  const origin = publicOrigin(c2.env);
-  if (!origin) return notFound();
-  return handleConfirm(c2.req.raw, c2.env, m[1], origin);
-};
-publicApp.get("/_os/c/:token", (c2) => confirm(c2));
-publicApp.post("/_os/c/:token", (c2) => confirm(c2));
-var UNSUBSCRIBE_TARGET = /^\/_os\/u\/([A-Za-z0-9._-]{1,200})$/;
-var unsubscribe = (c2) => {
-  const m = UNSUBSCRIBE_TARGET.exec(new URL(c2.req.url).pathname);
-  if (!m) return notFound();
-  const origin = publicOrigin(c2.env);
-  if (!origin) return notFound();
-  return handleUnsubscribe(c2.req.raw, c2.env, m[1], origin);
-};
-publicApp.get("/_os/u/:token", (c2) => unsubscribe(c2));
-publicApp.post("/_os/u/:token", (c2) => unsubscribe(c2));
-var PROVIDER_TARGET = /^\/_os\/p\/([a-z][a-z0-9-]{0,39})$/;
-publicApp.post("/_os/p/:provider", async (c2) => {
-  const m = PROVIDER_TARGET.exec(new URL(c2.req.url).pathname);
-  if (!m) return notFound();
-  return isProvider(m[1]) ? handleProviderEvents(c2.req.raw, c2.env, m[1]) : handlePluginProviderEvents(c2.req.raw, c2.env, m[1]);
-});
-publicApp.get("/*", async (c2) => {
-  const t4 = publicTarget(new URL(c2.req.url).pathname);
-  if (t4?.kind !== "page") return notFound();
-  const origin = publicOrigin(c2.env);
-  if (!origin) {
-    console.error("public router: PUBLIC_ORIGIN is not set to an https: origin, so no page is served");
-    return notFound();
-  }
-  const page = await livePage(c2.env, t4.path);
-  if (!page) return notFound();
-  const url = new URL(c2.req.url);
-  const doc = await serveForms(c2.env, { document: page.document, plugin: page.plugin, versionId: page.versionId, snapshots: page.formSnapshots, manifest: page.manifest, utm: url.searchParams });
-  return new Response(doc, { headers: pageHeaders(origin, page.styleHash) });
-});
-publicApp.notFound(() => notFound());
-publicApp.onError((err2) => {
-  console.error(`public router: ${errorMessage(err2)}`);
-  return new Response(ERROR_TEXT, { status: 500, headers: PLAIN4 });
-});
-async function servePublic(request, env, ctx) {
-  const ahead = await schemaRefusal(env);
-  if (ahead) return ahead;
-  const headers = new Headers(request.headers);
-  headers.delete("cookie");
-  headers.delete("authorization");
-  const stripped = new Request(request, { headers });
-  let res;
-  try {
-    res = await publicApp.fetch(stripped, env, ctx);
-  } catch (err2) {
-    console.error(`public router: ${errorMessage(err2)}`);
-    res = new Response(ERROR_TEXT, { status: 500, headers: PLAIN4 });
-  }
-  const out = new Response(res.body, res);
-  out.headers.delete("set-cookie");
-  return out;
-}
-
-// worker/kernel/approvals.ts
-import { DurableObject } from "cloudflare:workers";
-
-// src/shell/digest.ts
-function canonicalJson3(value) {
-  if (value === null || typeof value !== "object") {
-    const s3 = JSON.stringify(value);
-    if (s3 === void 0) throw new Error("canonicalJson: value is not JSON");
-    return s3;
-  }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson3).join(",")}]`;
-  const keys2 = Object.keys(value).filter((k2) => value[k2] !== void 0).sort();
-  return `{${keys2.map((k2) => `${JSON.stringify(k2)}:${canonicalJson3(value[k2])}`).join(",")}}`;
-}
-async function payloadDigest(payload) {
-  const bytes = new TextEncoder().encode(canonicalJson3(payload));
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(hash)].map((b3) => b3.toString(16).padStart(2, "0")).join("");
-}
-
-// worker/kernel/approval-view.ts
-var shellLookups = () => ({ users: /* @__PURE__ */ new Map() });
-async function pluginSummary(env, a2, lookups) {
-  lookups.plugins ??= installedPlugins(env);
-  const entry = (await lookups.plugins).find((p) => p.name === a2.plugin);
-  if (entry) return { name: entry.name, displayName: entry.displayName, version: entry.version };
-  const bundle = a2.request.bundle;
-  if (bundle?.["manifest.json"]) {
-    try {
-      const m = JSON.parse(bundle["manifest.json"]);
-      return { name: a2.plugin, displayName: m.displayName ?? a2.plugin, version: m.version };
-    } catch {
-    }
-  }
-  return { name: a2.plugin, displayName: a2.plugin, version: "" };
-}
-async function personOf(env, userId, viewer, lookups) {
-  let found = lookups.users.get(userId);
-  if (!found) lookups.users.set(userId, found = getUser(env, userId));
-  const u2 = await found;
-  return { userId, email: u2?.email ?? null, name: u2?.name ?? null, role: u2?.role ?? null, you: viewer?.id === userId, ...u2?.disabled ? { disabled: true } : {} };
-}
-function pageSummary(a2) {
-  const page = a2.request.page;
-  return { kind: "page_publish_summary", url: page.url, path: page.path, title: page.title };
-}
-async function shellPeople(env, a2, viewer, lookups) {
-  return {
-    plugin: await pluginSummary(env, a2, lookups),
-    requester: a2.requestedBy ? await personOf(env, a2.requestedBy.userId, viewer, lookups) : void 0,
-    runner: a2.runBy ? await personOf(env, a2.runBy.userId, viewer, lookups) : void 0
-  };
-}
-
-// worker/kernel/send-limits.ts
-var SETTING_NAMES = ["campaignRecipients", "dailyMessages", "pendingPerPlugin"];
-var DEFAULT_SENDING_SETTINGS = { campaignRecipients: 2e3, dailyMessages: 1e3, pendingPerPlugin: 50 };
-var SETTING_MAX = { campaignRecipients: 1e6, dailyMessages: 1e6, pendingPerPlugin: 1e4 };
-var SEND_SCOPES = ["notify.contact", "http.write"];
-var SendingInputError = class extends Error {
-};
-var bad3 = (m) => {
-  throw new SendingInputError(m);
-};
-var DAY_MS = 864e5;
-var utcDay = (now) => Math.floor(now / DAY_MS) * DAY_MS;
-var nextUtcDay = (now) => utcDay(now) + DAY_MS;
-async function sendingSettings(env) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT campaign_recipients, daily_messages, pending_per_plugin, updated_at, updated_by FROM sending_settings WHERE id = 1").first();
-  if (!r3) return { ...DEFAULT_SENDING_SETTINGS, updatedAt: null, updatedBy: null };
-  return { campaignRecipients: r3.campaign_recipients, dailyMessages: r3.daily_messages, pendingPerPlugin: r3.pending_per_plugin, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
-}
-async function limitChanges(env, limit = 20) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT c.at, c.by, u.name AS by_name, c.setting, c.from_value, c.to_value FROM sending_limit_changes c LEFT JOIN users u ON u.id = c.by ORDER BY c.at DESC, c.id DESC LIMIT ?").bind(limit).all()).results;
-  return rows.map((r3) => ({ at: r3.at, by: r3.by, byName: r3.by_name, setting: r3.setting, from: r3.from_value, to: r3.to_value, raised: r3.to_value > r3.from_value }));
-}
-var whole = (v, name) => Number.isInteger(v) && v >= 1 && v <= SETTING_MAX[name] ? v : bad3(`${name} must be a whole number from 1 to ${SETTING_MAX[name].toLocaleString("en-US")}`);
-async function setSendingSettings(env, input2, userId) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad3("settings must be an object");
-  const i4 = input2;
-  for (const k2 of Object.keys(i4)) if (!SETTING_NAMES.includes(k2)) bad3(`unknown field ${k2}`);
-  const before2 = await sendingSettings(env);
-  const next2 = { ...before2 };
-  for (const n3 of SETTING_NAMES) if (i4[n3] !== void 0) next2[n3] = whole(i4[n3], n3);
-  const changed = SETTING_NAMES.filter((n3) => next2[n3] !== before2[n3]);
-  if (changed.length === 0) return { settings: before2, changes: [] };
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.batch([
-    db.prepare(
-      "INSERT INTO sending_settings (id, campaign_recipients, daily_messages, pending_per_plugin, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET campaign_recipients = excluded.campaign_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-    ).bind(next2.campaignRecipients, next2.dailyMessages, next2.pendingPerPlugin, now, userId),
-    ...changed.map((n3) => db.prepare("INSERT INTO sending_limit_changes (id, at, by, setting, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), now, userId, n3, before2[n3], next2[n3]))
-  ]);
-  for (const n3 of changed) if (next2[n3] > before2[n3]) console.log(`sending limit ${n3} raised from ${before2[n3]} to ${next2[n3]} by ${userId}`);
-  return {
-    settings: { ...next2, updatedAt: now, updatedBy: userId },
-    changes: changed.map((n3) => ({ at: now, by: userId, byName: null, setting: n3, from: before2[n3], to: next2[n3], raised: next2[n3] > before2[n3] }))
-  };
-}
-function campaignRefusal(settings, recipients) {
-  if (!Number.isInteger(recipients) || recipients < 0) return "The number of recipients must be a whole number.";
-  if (recipients <= settings.campaignRecipients) return null;
-  return `This campaign has ${recipients.toLocaleString("en-US")} recipients, more than the ${settings.campaignRecipients.toLocaleString("en-US")} an Owner allows in one campaign. Nothing was created. Split it, or ask an Owner to raise the limit in Settings.`;
-}
-var pendingCapText = (plugin, cap) => `Plugin ${plugin} already has ${cap.toLocaleString("en-US")} send requests waiting for sign-off, the most an Owner allows for one plugin. Nothing was queued. Ask again once some are decided.`;
-async function noticePendingCap(env, plugin, cap, now = Date.now()) {
-  try {
-    if (!await claimMarker(env, `notice:pending:${plugin}`, now)) return;
-    await notifyTeam(env, "core", {
-      title: `Plugin ${plugin} reached its waiting send limit`,
-      body: `Plugin ${plugin} has ${cap.toLocaleString("en-US")} send requests waiting for sign-off, the most allowed for one plugin, so its new send requests are refused until some are decided. Open the approval inbox to decide them, or change the limit in Settings. You get this notice at most once a day per plugin.`
-    });
-  } catch (err2) {
-    console.error(`could not send the pending limit notice for ${plugin}: ${errorMessage(err2)}`);
-  }
-}
-async function claimMarker(env, key, now) {
-  const db = await database(env);
-  const day = utcDay(now);
-  const r3 = await db.prepare("INSERT OR IGNORE INTO send_counters (key, day, n) VALUES (?, ?, 1)").bind(key, day).run();
-  return r3.meta.changes > 0;
-}
-var SendDeferred = class extends Error {
-  until;
-  limit;
-  constructor(until, limit) {
-    super(`the daily sending limit of ${limit} messages is reached; it waits until ${until}`);
-    this.name = "SendDeferred";
-    this.until = until;
-    this.limit = limit;
-  }
-};
-var deferredText = (until, limit) => `The daily sending limit (${limit.toLocaleString("en-US")} messages a day, UTC) was reached, so this approved message waits and goes out after ${until} (UTC).`;
-var ALL_KEY = "sends:all";
-function sendKeys(settings, channel) {
-  const keys2 = [{ key: ALL_KEY, lim: settings.dailyMessages }];
-  if (typeof channel.dailyLimit === "number" && channel.dailyLimit >= 0) keys2.push({ key: `sends:channel:${channel.name}`, lim: channel.dailyLimit });
-  return keys2;
-}
-async function takeSendSlot(env, channel, now = Date.now()) {
-  const settings = await sendingSettings(env);
-  const keys2 = sendKeys(settings, channel);
-  const db = await database(env);
-  const day = utcDay(now);
-  const inList = keys2.map(() => "?").join(", ");
-  const full = keys2.map(() => "(key = ? AND n >= ?)").join(" OR ");
-  const res = await db.batch([
-    db.prepare(`INSERT OR IGNORE INTO send_counters (key, day, n) VALUES ${keys2.map(() => "(?, ?, 0)").join(", ")}`).bind(...keys2.flatMap((k2) => [k2.key, day])),
-    db.prepare(`UPDATE send_counters SET n = n + 1 WHERE day = ? AND key IN (${inList}) AND NOT EXISTS (SELECT 1 FROM send_counters WHERE day = ? AND (${full})) RETURNING key`).bind(day, ...keys2.map((k2) => k2.key), day, ...keys2.flatMap((k2) => [k2.key, k2.lim]))
-  ]);
-  if (res[1].results.length !== keys2.length) {
-    const limit = Math.min(...keys2.map((k2) => k2.lim));
-    await noticeDailyLimit(env, limit, now);
-    throw new SendDeferred(new Date(nextUtcDay(now)).toISOString(), limit);
-  }
-  return {
-    release: async () => {
-      try {
-        await db.prepare(`UPDATE send_counters SET n = n - 1 WHERE day = ? AND key IN (${inList}) AND n > 0`).bind(day, ...keys2.map((k2) => k2.key)).run();
-      } catch (err2) {
-        console.error(`could not give back a sending place: ${errorMessage(err2)}`);
-      }
-    }
-  };
-}
-async function sentToday(env, now = Date.now()) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT n FROM send_counters WHERE key = ? AND day = ?").bind(ALL_KEY, utcDay(now)).first();
-  return r3?.n ?? 0;
-}
-async function noticeDailyLimit(env, limit, now) {
-  try {
-    if (!await claimMarker(env, "notice:daily-sends", now)) return;
-    await notifyTeam(env, "core", {
-      title: "Messages reached the daily sending limit",
-      body: `Approved messages to contacts reached ${limit.toLocaleString("en-US")} today (UTC), the most this workspace sends in a day. Further approved messages are not lost: they wait and go out after midnight UTC, and each card says when. Change the limit in Settings. You get this notice at most once a day.`
-    });
-  } catch (err2) {
-    console.error(`could not send the daily sending limit notice: ${errorMessage(err2)}`);
-  }
-}
-async function purgeSendCounters(env, now = Date.now()) {
-  const db = await database(env);
-  return (await db.prepare("DELETE FROM send_counters WHERE day < ?").bind(utcDay(now)).run()).meta.changes;
-}
-
-// src/shell/template.ts
-var MAX_TEMPLATE_VALUES = 20;
-var MAX_VALUE_LENGTH = 500;
-var MAX_DEFAULT_LENGTH = 100;
-var VALUE_KEY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
-var NAME = /^(?:contact\.(?:name|firstName)|business\.(?:name|address)|values\.[A-Za-z][A-Za-z0-9_]{0,39}|contact\.fields\.[A-Za-z][A-Za-z0-9_]{0,39})$/;
-var TemplateError = class extends Error {
-};
-var LinkError = class extends TemplateError {
-  tag;
-  constructor(message2, tag) {
-    super(message2);
-    this.tag = tag;
-  }
-};
-function parseTemplate(text, field) {
-  const parts = [];
-  let i4 = 0;
-  while (i4 < text.length) {
-    const open = text.indexOf("{{", i4);
-    if (open < 0) {
-      parts.push({ kind: "text", text: text.slice(i4) });
-      break;
-    }
-    if (open > i4) parts.push({ kind: "text", text: text.slice(i4, open) });
-    const at = `${field}, character ${open + 1}`;
-    if (text[open + 2] === "{") throw new TemplateError(`${at}: "{{{" (raw output) is not supported; every value is inserted as text.`);
-    const close = text.indexOf("}}", open + 2);
-    const nl = text.indexOf("\n", open + 2);
-    if (close < 0 || nl >= 0 && nl < close) throw new TemplateError(`${at}: "{{" opens a placeholder that is not closed with "}}" on the same line.`);
-    const inner = text.slice(open + 2, close);
-    if (/^\s*[#/^>!&=]/.test(inner)) throw new TemplateError(`${at}: templates are logic-less; sections, conditions, partials, comments and raw values are not supported. Use {{ name }} or {{ name | default }}.`);
-    const bar = inner.indexOf("|");
-    const name = (bar < 0 ? inner : inner.slice(0, bar)).trim();
-    if (!NAME.test(name)) throw new TemplateError(`${at}: "${name.slice(0, 60)}" is not a placeholder. Use contact.name, contact.firstName, business.name, business.address or values.<key>.`);
-    let fallback = null;
-    if (bar >= 0) {
-      fallback = inner.slice(bar + 1).trim();
-      if (fallback === "" || fallback.length > MAX_DEFAULT_LENGTH || /[{}|]/.test(fallback)) throw new TemplateError(`${at}: the default after "|" must be 1 to ${MAX_DEFAULT_LENGTH} characters of text with no braces or "|".`);
-    }
-    parts.push({ kind: "tag", tag: fallback === null ? name : `${name}|${fallback}`, name, fallback });
-    i4 = close + 2;
-  }
-  return parts;
-}
-function valueProblem(value, what2) {
-  if (value.length > MAX_VALUE_LENGTH) return `${what2} is longer than ${MAX_VALUE_LENGTH} characters.`;
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(value) || hiddenChars(value, { newlines: false }).length) return `${what2} has a line break, a control character or a hidden character; a value is one line of plain text.`;
-  return null;
-}
-var LINKISH = [
-  /[A-Za-z][A-Za-z0-9+.-]*:\/\//,
-  /(?:^|[^A-Za-z0-9])(?:mailto|tel|sms|javascript|data|vbscript|file|ftp|news|callto|skype|whatsapp):/i,
-  /(?:^|[^A-Za-z0-9])www\./i,
-  /[^\s@]@[^\s@]/,
-  // Any script: café.example and the like are domain names too.
-  /[\p{L}\p{N}\p{M}-]\.\p{L}[\p{L}\p{M}]{1,62}(?![\p{L}\p{N}\p{M}])/u
-];
-var looksLikeLink = (run) => {
-  const n3 = run.normalize("NFKC").replace(/[\u3002\uFF61]/g, ".");
-  return LINKISH.some((r3) => r3.test(n3));
-};
-function renderField(parts, field, resolve2, vars) {
-  let out = "";
-  const spans = [];
-  for (const p of parts) {
-    if (p.kind === "text") {
-      out += p.text;
-      continue;
-    }
-    const r3 = resolve2(p);
-    if (!vars.has(p.tag)) vars.set(p.tag, { tag: p.tag, name: p.name, value: r3.value, source: r3.source });
-    if ((r3.source === "contact" || r3.source === "plugin") && r3.value !== "") spans.push({ from: out.length, to: out.length + r3.value.length, tag: p.tag });
-    out += r3.value;
-  }
-  for (const s3 of spans) {
-    let a2 = s3.from;
-    let b3 = s3.to;
-    while (a2 > 0 && !/\s/.test(out[a2 - 1])) a2--;
-    while (b3 < out.length && !/\s/.test(out[b3])) b3++;
-    if (out.slice(a2, b3).split(/\s+/).some(looksLikeLink)) {
-      throw new LinkError(`${field}: the value of {{ ${s3.tag.split("|")[0]} }} would be part of a link or an address. A value never goes into a link: put links in the template text, with a space between them and any placeholder.`, s3.tag);
-    }
-  }
-  return out;
-}
-function contextResolver(ctx, bad7) {
-  return (p) => {
-    const or = (value, source, missing) => {
-      if (value !== null && value !== void 0 && value !== "") return { value, source };
-      if (p.fallback !== null) return { value: p.fallback, source: "default" };
-      throw new TemplateError(`${missing} Give a default, for example {{ ${p.name} | there }}.`);
-    };
-    if (p.name.startsWith("contact.fields.")) {
-      const key2 = p.name.slice("contact.fields.".length);
-      if (!ctx.fields || !Object.prototype.hasOwnProperty.call(ctx.fields, key2)) throw new TemplateError(`{{ ${p.name} }}: ${key2} is not one of this plugin's contact fields (manifest contactFields).`);
-      const value = ctx.fields[key2];
-      if (value) {
-        const bad8 = valueProblem(value, `The contact field ${key2}, used by {{ ${p.name} }},`);
-        if (bad8) throw new TemplateError(bad8);
-      }
-      return or(value, "contact", `The contact has no value for ${key2}, used by {{ ${p.name} }}.`);
-    }
-    if (p.name === "contact.name" || p.name === "contact.firstName") {
-      const full = ctx.contact.name?.trim() ?? "";
-      const value = p.name === "contact.name" ? full : full.split(/\s+/)[0] ?? "";
-      if (value !== "") {
-        const problem3 = valueProblem(value, `The contact's name, used by {{ ${p.name} }},`);
-        if (problem3) {
-          if (p.fallback !== null) return { value: p.fallback, source: "default" };
-          throw new TemplateError(problem3);
-        }
-      }
-      return or(value, "contact", `The contact has no name, used by {{ ${p.name} }}.`);
-    }
-    if (p.name === "business.name" || p.name === "business.address") {
-      if (!ctx.business && p.fallback === null) throw new TemplateError(`{{ ${p.name} }}: the business name and address are not set yet (an Owner sets them in Settings, Business).`);
-      return or(ctx.business ? ctx.business[p.name === "business.name" ? "name" : "address"] : null, "business", "");
-    }
-    const key = p.name.slice("values.".length);
-    if (!Object.prototype.hasOwnProperty.call(ctx.values, key)) throw new TemplateError(`{{ ${p.name} }}: no value named ${key} was given in values.`);
-    const problem2 = bad7.get(key);
-    if (problem2 !== void 0) {
-      if (p.fallback !== null) return { value: p.fallback, source: "default" };
-      throw new TemplateError(problem2);
-    }
-    return or(ctx.values[key], "plugin", `{{ ${p.name} }}: the value ${key} is empty.`);
-  };
-}
-function renderWith(template, resolve2) {
-  const useDefault = /* @__PURE__ */ new Set();
-  const pick = (p) => useDefault.has(p.tag) ? { value: p.fallback, source: "default" } : resolve2(p);
-  for (; ; ) {
-    const vars = /* @__PURE__ */ new Map();
-    try {
-      const subject = template.subject === void 0 ? void 0 : renderField(parseTemplate(template.subject, "subject"), "subject", pick, vars);
-      const body = renderField(parseTemplate(template.body, "body"), "body", pick, vars);
-      return { ...subject !== void 0 ? { subject } : {}, body, vars: [...vars.values()] };
-    } catch (err2) {
-      const tag = err2 instanceof LinkError ? err2.tag : null;
-      if (tag === null || useDefault.has(tag) || !tag.includes("|")) throw err2;
-      useDefault.add(tag);
-    }
-  }
-}
-function renderTemplate(template, ctx) {
-  const keys2 = Object.keys(ctx.values);
-  const bad7 = /* @__PURE__ */ new Map();
-  if (keys2.length > MAX_TEMPLATE_VALUES) throw new TemplateError(`values has more than ${MAX_TEMPLATE_VALUES} entries.`);
-  for (const k2 of keys2) {
-    if (!VALUE_KEY.test(k2)) throw new TemplateError(`values: "${k2.slice(0, 60)}" is not a value name (a letter, then letters, digits or _; at most 40).`);
-    const v = ctx.values[k2];
-    if (typeof v !== "string") throw new TemplateError(`values.${k2} must be a string.`);
-    const problem2 = valueProblem(v, `values.${k2}`);
-    if (problem2) bad7.set(k2, problem2);
-  }
-  if (template.subject !== void 0 && /[\r\n]/.test(template.subject)) throw new TemplateError("subject: a subject is one line.");
-  const r3 = renderWith(template, contextResolver(ctx, bad7));
-  const asked = new Set(r3.vars.map((v) => v.name));
-  for (const [k2, problem2] of bad7) if (!asked.has(`values.${k2}`)) throw new TemplateError(problem2);
-  if (r3.body === "" || r3.body.length > 1e4) throw new TemplateError("the rendered body must be 1 to 10000 characters.");
-  if (r3.subject !== void 0 && r3.subject.length > 200) throw new TemplateError("the rendered subject is longer than 200 characters.");
-  return r3;
-}
-var templateRefusal = (err2) => `The template was not used: ${err2.message} Nothing was queued.`;
-function templateVersionProblem(contractVersion, message2) {
-  if (typeof message2 !== "object" || message2 === null || !("template" in message2 || "values" in message2)) return null;
-  const minor = Number(String(contractVersion ?? "0.0").split(".")[1]);
-  return minor >= 4 ? null : 'A message written from a template (template and values) is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json. Nothing was queued.';
-}
-function readTemplateMessage(message2) {
-  if (message2.template === void 0) {
-    if (message2.values !== void 0) throw new TemplateError("values go with a template; a message without one has no placeholders.");
-    return null;
-  }
-  if (message2.body !== void 0 || message2.subject !== void 0) throw new TemplateError("a message has either body and subject or a template, not both.");
-  const t4 = message2.template;
-  if (typeof t4 !== "object" || t4 === null || Array.isArray(t4)) throw new TemplateError("template must be an object with body and an optional subject.");
-  for (const k2 of Object.keys(t4)) if (k2 !== "body" && k2 !== "subject") throw new TemplateError(`unknown field template.${k2.slice(0, 60)}.`);
-  const { body, subject } = t4;
-  if (typeof body !== "string" || body === "" || body.length > 1e4) throw new TemplateError("template.body must be 1 to 10000 characters.");
-  if (subject !== void 0 && (typeof subject !== "string" || subject.length > 200)) throw new TemplateError("template.subject must be at most 200 characters.");
-  if (message2.channel === "sms" && subject !== void 0) throw new TemplateError("an sms has no subject.");
-  const v = message2.values ?? {};
-  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new TemplateError("values must be an object of strings.");
-  return { template: { body, ...subject !== void 0 ? { subject } : {} }, values: v };
-}
-
-// worker/kernel/contact-fields.ts
-var bad4 = (message2) => {
-  throw new CrmInputError(message2);
-};
-var declaredFields = (m) => m?.contactFields ?? [];
-function columns(decl, value) {
-  if (decl.type === "number") return { text: null, num: value };
-  if (decl.type === "boolean") return { text: null, num: value ? 1 : 0 };
-  return { text: value, num: null };
-}
-function valueOf(decl, r3) {
-  if (!decl || decl.type !== r3.type) return void 0;
-  const v = decl.type === "number" ? r3.num_value : decl.type === "boolean" ? r3.num_value === null ? null : r3.num_value !== 0 : r3.text_value;
-  return v !== null && contactFieldProblem(decl, v) === null ? v : void 0;
-}
-async function contactExists2(env, contactId) {
-  const db = await database(env);
-  return await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first() !== null;
-}
-async function getOwnFields(env, manifest, contactId) {
-  if (typeof contactId !== "string") return bad4("contactId must be a string");
-  if (!await contactExists2(env, contactId)) return null;
-  return ownValues(env, manifest, contactId);
-}
-async function ownValues(env, manifest, contactId) {
-  const db = await database(env);
-  const decls = new Map(declaredFields(manifest).map((d) => [d.name, d]));
-  const rows = (await db.prepare("SELECT * FROM contact_field_values WHERE contact_id = ? AND plugin = ? ORDER BY field").bind(contactId, manifest.name).all()).results;
-  const out = {};
-  for (const r3 of rows) {
-    const v = valueOf(decls.get(r3.field), r3);
-    if (v !== void 0) out[r3.field] = v;
-  }
-  return out;
-}
-async function setOwnFields(env, manifest, contactId, values, cause = null) {
-  if (typeof contactId !== "string") return bad4("contactId must be a string");
-  if (!isPlainObject(values)) return bad4("values must be an object of field names to values");
-  const decls = new Map(declaredFields(manifest).map((d) => [d.name, d]));
-  const entries = Object.entries(values);
-  if (entries.length === 0) return bad4("values names no field");
-  for (const [name, v] of entries) {
-    const decl = decls.get(name);
-    if (!decl) bad4(`${name} is not one of the contact fields this plugin declares (${[...decls.keys()].join(", ") || "none"})`);
-    if (v !== null) {
-      const problem2 = contactFieldProblem(decl, v);
-      if (problem2) bad4(problem2);
-    }
-  }
-  if (!await contactExists2(env, contactId)) return bad4(`contact ${contactId} does not exist`);
-  const db = await database(env);
-  const before2 = await ownValues(env, manifest, contactId);
-  const changed = entries.filter(([name, v]) => v === null ? name in before2 : before2[name] !== v).map(([name]) => name);
-  if (changed.length === 0) return before2;
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const stmts = changed.map((name) => {
-    const v = values[name];
-    if (v === null) return db.prepare("DELETE FROM contact_field_values WHERE contact_id = ? AND plugin = ? AND field = ?").bind(contactId, manifest.name, name);
-    const decl = decls.get(name);
-    const c2 = columns(decl, v);
-    return db.prepare(
-      "INSERT INTO contact_field_values (contact_id, plugin, field, type, text_value, num_value, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (contact_id, plugin, field) DO UPDATE SET type = excluded.type, text_value = excluded.text_value, num_value = excluded.num_value, updated_at = excluded.updated_at"
-    ).bind(contactId, manifest.name, name, decl.type, c2.text, c2.num, now);
-  });
-  await db.batch([...stmts, db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").bind(now, contactId)]);
-  await emitCoreEvent(env, "crm.contact.updated", { contactId, by: manifest.name, fields: changed.map((n3) => `${manifest.name}.${n3}`) }, manifest.name, cause);
-  return ownValues(env, manifest, contactId);
-}
-async function contactFieldsViews(env, contactIds) {
-  const out = new Map(contactIds.map((id) => [id, []]));
-  if (contactIds.length === 0) return out;
-  const db = await database(env);
-  const rows = [];
-  for (let i4 = 0; i4 < contactIds.length; i4 += 90) {
-    const ids = contactIds.slice(i4, i4 + 90);
-    rows.push(...(await db.prepare(`SELECT * FROM contact_field_values WHERE contact_id IN (${ids.map(() => "?").join(", ")})`).bind(...ids).all()).results);
-  }
-  if (rows.length === 0) return out;
-  const installed = await installedPlugins(env);
-  for (const id of contactIds) {
-    const mine = rows.filter((r3) => r3.contact_id === id);
-    for (const p of installed) {
-      for (const decl of declaredFields(p.manifest)) {
-        const r3 = mine.find((x2) => x2.plugin === p.name && x2.field === decl.name);
-        const v = r3 ? valueOf(decl, r3) : void 0;
-        if (r3 && v !== void 0) out.get(id).push({ plugin: p.name, displayName: p.displayName, name: decl.name, title: decl.title, type: decl.type, value: v, updatedAt: r3.updated_at });
-      }
-    }
-  }
-  return out;
-}
-async function contactFieldsView(env, contactId) {
-  return (await contactFieldsViews(env, [contactId])).get(contactId) ?? [];
-}
-var wrapFieldView = (f3) => ({
-  plugin: f3.plugin,
-  displayName: { kind: "untrusted_text", text: f3.displayName, source: "plugin" },
-  name: f3.name,
-  title: { kind: "untrusted_text", text: f3.title, source: "plugin" },
-  type: f3.type,
-  value: { kind: "untrusted_data", value: f3.value, source: "plugin" },
-  updatedAt: f3.updatedAt
-});
-var fieldText = (v) => typeof v === "boolean" ? v ? "yes" : "no" : String(v);
-async function templateFields(env, manifest, contactId) {
-  const own = await ownValues(env, manifest, contactId);
-  return Object.fromEntries(declaredFields(manifest).map((d) => [d.name, d.name in own ? fieldText(own[d.name]) : null]));
-}
-var clearLeftoverFields = (env, plugin) => deleteFieldValuesOf(env, plugin);
-async function deleteFieldValuesOf(env, plugin) {
-  const db = await database(env);
-  const r3 = await db.prepare("DELETE FROM contact_field_values WHERE plugin = ?").bind(plugin).run();
-  return r3.meta.changes ?? 0;
-}
-
-// worker/kernel/notify.ts
-function footerFor(business, marketing, subject) {
-  return {
-    business,
-    text: business ? emailFooter(business, marketing, FOOTER_LINK_STANDIN) : "",
-    fallbackSubject: business && subject === void 0 ? fallbackSubject(business) : null
-  };
-}
-function smsFooterFor(business) {
-  return { business, text: smsOptOutLine(business.name), fallbackSubject: null };
-}
-var NO_SMS_BUSINESS = "The business name is not set yet, and every marketing text message ends with it in its opt-out line. An Owner sets it in Settings, Business.";
-var queued = (reason) => reason.replace(/ Nothing was sent\.$/, " Nothing was queued.");
-var BODY_MAX = 1e4;
-var SMS_BODY_MAX = BODY_MAX;
-async function businessForTemplate(env) {
-  const db = await database(env);
-  return db.prepare("SELECT name, address FROM business_identity WHERE id = 1").first();
-}
-function checkText(body, subject, channel) {
-  if (typeof body !== "string" || body === "" || body.length > BODY_MAX) throw new NotifyInputError(`body must be 1 to ${BODY_MAX} characters`);
-  if (subject !== void 0 && (typeof subject !== "string" || subject.length > 200)) throw new NotifyInputError("subject must be at most 200 characters");
-  if (channel === "sms" && subject !== void 0) throw new NotifyInputError("an sms has no subject");
-}
-function templateOf(raw2) {
-  try {
-    return readTemplateMessage(raw2);
-  } catch (err2) {
-    if (err2 instanceof TemplateError) throw new NotifyInputError(templateRefusal(err2));
-    throw err2;
-  }
-}
-async function messageText(env, raw2, tpl, contactName, fields) {
-  if (!tpl) return { text: { body: raw2.body, ...raw2.subject !== void 0 ? { subject: raw2.subject } : {} } };
-  try {
-    const f3 = fields ? await fields() : void 0;
-    const r3 = renderTemplate(tpl.template, { contact: { name: contactName }, business: await businessForTemplate(env), values: tpl.values, ...f3 ? { fields: f3 } : {} });
-    return { text: { body: r3.body, ...r3.subject !== void 0 ? { subject: r3.subject } : {} }, template: { ...tpl.template, vars: r3.vars } };
-  } catch (err2) {
-    if (err2 instanceof TemplateError) throw new NotifyInputError(templateRefusal(err2));
-    throw err2;
-  }
-}
-function messagePurpose(manifest, messageClass) {
-  if (messageClass === void 0) return { kind: "marketing" };
-  const c2 = (manifest?.transactionalMessages ?? []).find((x2) => x2.name === messageClass);
-  return c2 ? { kind: "transactional", class: c2.name, title: c2.title, description: c2.description } : null;
-}
-async function prepareContactMessage(env, input2, manifest) {
-  if (typeof input2 !== "object" || input2 === null) throw new NotifyInputError("message must be an object");
-  const raw2 = input2;
-  for (const k2 of Object.keys(raw2)) if (!["contactId", "channel", "subject", "body", "messageClass", "template", "values", "automation"].includes(k2)) throw new NotifyInputError(`unknown field ${k2}`);
-  if (raw2.automation !== void 0 && (typeof raw2.automation !== "string" || !/^[a-z][a-zA-Z0-9]{0,47}$/.test(raw2.automation))) throw new NotifyInputError("automation must be the name of one of the plugin's automations");
-  const channel = raw2.channel;
-  if (typeof raw2.contactId !== "string" || !["email", "sms"].includes(channel)) throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body (or a template)");
-  const tpl = templateOf(raw2);
-  if (!tpl) {
-    if (typeof raw2.body !== "string") throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body (or a template)");
-    checkText(raw2.body, raw2.subject, channel);
-  }
-  if (raw2.messageClass !== void 0 && typeof raw2.messageClass !== "string") throw new NotifyInputError("messageClass must be a string");
-  const messageClass = raw2.messageClass;
-  const purpose = messagePurpose(manifest, messageClass);
-  if (!purpose) throw new NotifyInputError(`messageClass ${messageClass} is not one of this plugin's transactionalMessages; leave it out for a marketing message`);
-  const contact2 = await getContact(env, raw2.contactId);
-  if (!contact2) throw new NotifyInputError(`contact ${raw2.contactId} does not exist`);
-  if (channel === "email" && !contact2.email) throw new NotifyInputError("this contact has no email address");
-  if (channel === "sms" && !contact2.phone) throw new NotifyInputError("this contact has no phone number");
-  if (channel === "sms" && normalizeAddress("sms", contact2.phone, await defaultCountryCode(env)) === null) throw new NotifyInputError(`${NOT_INTERNATIONAL.replace(" Nothing was sent.", "")} Nothing was queued.`);
-  const suppressed = await activeSuppression(env, channel, channel === "email" ? contact2.email : contact2.phone, purpose.kind);
-  if (suppressed) throw new NotifyInputError(`${suppressedText(suppressed, channel)} Nothing was queued.`);
-  let smsBusiness = null;
-  if (channel === "sms" && purpose.kind === "marketing") {
-    const problem2 = await marketingSmsProblem(env);
-    if (problem2) throw new NotifyInputError(queued(problem2));
-    smsBusiness = await businessForTemplate(env);
-    if (!smsBusiness?.name) throw new NotifyInputError(`${NO_SMS_BUSINESS} Nothing was queued.`);
-  }
-  let consent = null;
-  if (purpose.kind === "marketing") {
-    const c2 = await consentFor(env, contact2.id, channel);
-    if (!c2.valid) throw new NotifyInputError(`${noConsentText(c2, channel)} Nothing was queued.`);
-    consent = c2;
-  }
-  const fields = manifest?.name && manifest.contactFields?.length ? () => templateFields(env, manifest, contact2.id) : void 0;
-  const { text, template } = await messageText(env, raw2, tpl, contact2.name?.text ?? null, fields);
-  const exact = {
-    contactId: raw2.contactId,
-    channel,
-    body: text.body,
-    ...text.subject !== void 0 ? { subject: text.subject } : {},
-    ...messageClass !== void 0 ? { messageClass } : {}
-  };
-  const footer = channel === "email" ? footerFor(await businessForTemplate(env), purpose.kind === "marketing", text.subject) : smsBusiness ? smsFooterFor(smsBusiness) : void 0;
-  if (footer && channel === "sms" && text.body.length + 1 + footer.text.length > BODY_MAX) {
-    throw new NotifyInputError(`body must be at most ${BODY_MAX - 1 - footer.text.length} characters for a marketing text message, so the opt-out line (${footer.text.length} characters, on a line of its own) fits in ${BODY_MAX}`);
-  }
-  return { message: exact, recipient: { contactId: contact2.id, name: contact2.name?.text ?? null, email: contact2.email, phone: contact2.phone }, purpose, consent, ...template ? { template } : {}, ...footer ? { footer } : {} };
-}
-var BUSINESS_CHANGED_SMS_REASON = "The business name in Settings, Business changed after this text message was approved, and every marketing text message ends with it in its opt-out line, so what was approved is no longer what would go out. Nothing was sent. Ask for the message again, so the new line can be approved.";
-var NO_SMS_LINE_REASON = "This marketing text message was approved without the opt-out line that every marketing text message ends with, so what was approved is not what would go out. Nothing was sent. Ask for the message again, so the line can be approved.";
-var BUSINESS_CHANGED_REASON = "The business name or address in Settings, Business changed after this email was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask for the message again, so the new footer can be approved.";
-async function deliverContactMessage(env, plugin, approvalId, stored, manifest, opts = {}) {
-  const { message: message2, recipient } = stored;
-  const contact2 = await getContact(env, recipient.contactId);
-  if (!contact2) throw new Error("the contact no longer exists; nothing was sent");
-  const to = message2.channel === "email" ? recipient.email : recipient.phone;
-  const now = message2.channel === "email" ? contact2.email : contact2.phone;
-  if (!to || to !== now) throw new Error(`the contact's ${message2.channel === "email" ? "email address" : "phone number"} changed after this was approved; nothing was sent`);
-  if (stored.footer) {
-    const now2 = await businessForTemplate(env);
-    const was = stored.footer.business;
-    if (message2.channel === "email" && (was?.name !== now2?.name || was?.address !== now2?.address)) {
-      return { ok: false, error: "the business name or address changed after this was approved; nothing was sent", reason: BUSINESS_CHANGED_REASON };
-    }
-    if (message2.channel === "sms" && (messagePurpose(manifest, message2.messageClass)?.kind ?? "marketing") === "marketing" && was?.name !== now2?.name) {
-      return { ok: false, error: "the business name changed after this was approved; nothing was sent", reason: BUSINESS_CHANGED_SMS_REASON };
-    }
-  }
-  const purpose = messagePurpose(manifest, message2.messageClass) ?? { kind: "marketing" };
-  const suppressed = await activeSuppression(env, message2.channel, to, purpose.kind);
-  if (suppressed) return { ok: false, error: `the address is on the suppression list (${suppressed}); nothing was sent`, reason: `${suppressedText(suppressed, message2.channel)} Nothing was sent.` };
-  if (purpose.kind === "marketing") {
-    const c2 = await consentFor(env, contact2.id, message2.channel);
-    if (!c2.valid) return { ok: false, error: `no consent for marketing ${message2.channel} (${c2.status}); nothing was sent`, reason: `${noConsentText(c2, message2.channel)} Nothing was sent.` };
-  }
-  let outgoing = message2;
-  if (message2.channel === "sms" && purpose.kind === "marketing") {
-    if (!stored.footer?.text) return { ok: false, error: "no opt-out line was approved with this marketing text message; nothing was sent", reason: NO_SMS_LINE_REASON };
-    const problem2 = await marketingSmsProblem(env);
-    if (problem2) return { ok: false, error: "the text message provider does not report STOP replies; nothing was sent", reason: problem2 };
-    outgoing = { ...message2, body: `${message2.body}
-${stored.footer.text}` };
-  }
-  const resolved = await resolveChannel(env, message2.channel);
-  if (!resolved.ok) return { ok: false, error: resolved.error, reason: resolved.reason };
-  const ch = resolved.channel;
-  const slot = await takeSendSlot(env, ch);
-  let sent;
-  try {
-    sent = await ch.send(to, outgoing, { approvalId, plugin, purpose: purpose.kind });
-  } catch (err2) {
-    await slot.release();
-    throw err2;
-  }
-  if (!sent.ok) {
-    await slot.release();
-    return { ok: false, error: sent.error, ...sent.reason ? { reason: sent.reason } : {} };
-  }
-  await appendHistory(env, "core", recipient.contactId, {
-    kind: "message.sent",
-    summary: opts.automation ? `Sent via ${ch.name} to ${to} by automation ${opts.automation} of plugin ${plugin}, approved in ${approvalId}` : opts.campaign ? `Sent via ${ch.name} to ${to} in campaign ${opts.campaign}, approved in ${approvalId}` : `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,
-    data: { channel: ch.name, plugin, approvalId, providerRef: sent.providerRef, ...opts.automation ? { automation: opts.automation } : {}, ...opts.campaign ? { campaign: opts.campaign } : {} }
-  });
-  return { ok: true, channel: ch.name, providerRef: sent.providerRef };
-}
-
-// worker/kernel/time.ts
-var UNIT_MS = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5 };
-function parseDuration(text) {
-  if (typeof text !== "string") return null;
-  const m = /^([1-9][0-9]{0,3}) (second|minute|hour|day|week)s?$/.exec(text);
-  return m ? Number(m[1]) * UNIT_MS[m[2]] : null;
-}
-var DAY_MS2 = UNIT_MS.day;
-function testSleepMs(ms, env) {
-  if (env.SPIKE_ROUTES !== "1" || env.TEST_TIME_SCALE === void 0) return ms;
-  const scale = Number(env.TEST_TIME_SCALE);
-  if (!Number.isFinite(scale) || scale <= 1) return ms;
-  return Math.max(1e3, Math.round(ms / scale));
-}
-var MAX_WAIT_MS = 365 * DAY_MS2;
-var FIELDS = [
-  { min: 0, max: 59 },
-  // minute
-  { min: 0, max: 23 },
-  // hour
-  { min: 1, max: 31 },
-  // day of month
-  { min: 1, max: 12 },
-  // month
-  { min: 0, max: 7 }
-  // day of week, 0 and 7 are Sunday
-];
-function parseField(text, f3) {
-  const out = /* @__PURE__ */ new Set();
-  for (const part of text.split(",")) {
-    const m = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (!m) return null;
-    let lo = f3.min;
-    let hi = f3.max;
-    if (m[1] !== "*") {
-      lo = Number(m[2]);
-      hi = m[3] !== void 0 ? Number(m[3]) : m[4] !== void 0 ? f3.max : lo;
-    }
-    const step = m[4] !== void 0 ? Number(m[4]) : 1;
-    if (lo < f3.min || hi > f3.max || lo > hi || step < 1) return null;
-    for (let v = lo; v <= hi; v += step) out.add(v);
-  }
-  return out;
-}
-function cronMatches(schedule, at) {
-  const parts = schedule.trim().split(/\s+/);
-  if (parts.length !== 5) return false;
-  const sets = parts.map((p, i4) => parseField(p, FIELDS[i4]));
-  if (sets.some((s3) => s3 === null)) return false;
-  const [min, hour, dom, mon, dow] = sets;
-  if (dow.has(7)) dow.add(0);
-  const domStar = parts[2] === "*";
-  const dowStar = parts[4] === "*";
-  const dayOk = domStar && dowStar ? true : domStar ? dow.has(at.getUTCDay()) : dowStar ? dom.has(at.getUTCDate()) : dom.has(at.getUTCDate()) || dow.has(at.getUTCDay());
-  return min.has(at.getUTCMinutes()) && hour.has(at.getUTCHours()) && mon.has(at.getUTCMonth() + 1) && dayOk;
-}
-function isWaitTimeout(err2) {
-  const e3 = err2;
-  if (typeof e3?.message !== "string") return false;
-  return e3.name === "WorkflowTimeoutError" || /^WorkflowTimeoutError: Execution timed out after \d+ms$/.test(e3.message);
-}
-
-// worker/kernel/automation-rules.ts
-var MAX_DAILY_CAP = 1e5;
-var MAX_AUTOMATION_DAYS = 365;
-var AutomationInputError = class extends Error {
-};
-function eventEntry(event) {
-  const p = event.payload;
-  const contactId = typeof p?.contactId === "string" ? p.contactId : typeof p?.value?.contactId === "string" ? p.value.contactId : void 0;
-  return { kind: "event", name: event.type, ...contactId ? { contactId } : {}, ...typeof event.eventId === "string" && event.eventId ? { eventId: event.eventId } : {} };
-}
-function repeatReason(status, byEvent) {
-  const how = status === "sending" ? "already started sending this message to this contact" : status === "not_sent" ? "already tried to send this message to this contact and it did not go" : status === "ticketed" ? "already turned this message into a ticket for its own sign-off" : "already sent this message to this contact";
-  return byEvent ? `The event that started this run was delivered more than once. An earlier run it started ${how}, so it was not sent again.` : `This step of the run ${how}, so it was not sent again.`;
-}
-var triggerMatches = (declared, run) => {
-  if (!run) return false;
-  const d = declared;
-  return d[run.kind] === run.name;
-};
-var stepsMatch = (d, run) => run.steps !== void 0 && JSON.stringify(run.steps) === JSON.stringify(d.steps);
-var kernelBlanksOnly = (s3) => !s3.template || s3.template.vars.every((v) => AUTOMATION_BLANKS.includes(v.name));
-function matchMessage(declared, action, s3) {
-  const m = s3.message;
-  return declared.findIndex((d) => {
-    if (d.action !== action || d.channel !== m.channel || d.messageClass !== m.messageClass) return false;
-    if (d.template === void 0) return s3.template === void 0 && d.body === m.body && d.subject === m.subject;
-    return s3.template !== void 0 && s3.template.body === d.template.body && s3.template.subject === d.template.subject && kernelBlanksOnly(s3);
-  });
-}
-function recipientProblem(run, contactId) {
-  const bound = run.trigger?.contactId;
-  return bound !== void 0 && bound !== contactId ? "It goes to a contact other than the one the event that started the run is about" : null;
-}
-function checkCap(v) {
-  if (!Number.isInteger(v) || v < 1 || v > MAX_DAILY_CAP) throw new AutomationInputError(`dailyCap must be a whole number from 1 to ${MAX_DAILY_CAP.toLocaleString("en-US")}`);
-  return v;
-}
-function checkEndsAt(v, now = Date.now()) {
-  if (typeof v !== "string" || v.length > 40) throw new AutomationInputError("endsAt must be a date such as 2027-03-31 or an ISO date-time");
-  const t4 = /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(`${v}T23:59:59.999Z`) : Date.parse(v);
-  if (!Number.isFinite(t4)) throw new AutomationInputError("endsAt must be a date such as 2027-03-31 or an ISO date-time");
-  if (t4 <= now) throw new AutomationInputError("endsAt must be in the future");
-  if (t4 > now + MAX_AUTOMATION_DAYS * DAY_MS2) throw new AutomationInputError(`endsAt must be at most ${MAX_AUTOMATION_DAYS} days from now`);
-  return new Date(t4).toISOString();
-}
-
-// worker/kernel/automations.ts
-async function requestAutomation(env, plugin, name, input2, by) {
-  const installed = await plugins(env, plugin).installed();
-  if (!installed) return { ok: false, status: 404, error: "plugin is not installed" };
-  const manifest = JSON.parse(installed.bundle["manifest.json"]);
-  const definition = automationDefinition(manifest, name);
-  if (!definition) return { ok: false, status: 404, error: `plugin ${plugin} declares no automation ${name}` };
-  let dailyCap;
-  let endsAt;
-  try {
-    dailyCap = checkCap(input2.dailyCap);
-    endsAt = checkEndsAt(input2.endsAt);
-  } catch (err2) {
-    if (err2 instanceof AutomationInputError) return { ok: false, status: 400, error: err2.message };
-    throw err2;
-  }
-  const queue = approvalQueue(env);
-  if ((await queue.list({ plugin, state: "pending", limit: 500 })).some((a2) => a2.scope === AUTOMATION_SCOPE && a2.request.automation === name)) {
-    return { ok: false, status: 409, error: `turning on automation ${name} of ${plugin} is already waiting for sign-off` };
-  }
-  const request = { automation: name, definition, dailyCap, endsAt, pluginVersion: installed.version, displayName: manifest.displayName ?? plugin };
-  const ticket = await queue.create({
-    plugin,
-    scope: AUTOMATION_SCOPE,
-    title: `Turn on automation ${name} of plugin ${plugin}`,
-    request,
-    ...by.via === "mcp" ? { requestedBy: by.userId } : { runBy: by.userId }
-  });
-  return { ok: true, ticket };
-}
-async function activeRow(env, plugin, name) {
-  const db = await database(env);
-  return db.prepare("SELECT * FROM automations WHERE plugin = ? AND name = ? AND state IN ('active', 'paused') ORDER BY approved_at DESC LIMIT 1").bind(plugin, name).first();
-}
-async function automationPayload(env, a2) {
-  const req = a2.request;
-  const d = req.definition;
-  const base = {
-    kind: "automation",
-    automation: d.automation.name,
-    title: d.automation.title,
-    description: d.automation.description,
-    workflow: d.automation.workflow,
-    trigger: d.automation.trigger,
-    steps: d.steps,
-    messages: d.automation.messages,
-    messageClasses: d.messageClasses,
-    dailyCap: req.dailyCap,
-    endsAt: req.endsAt,
-    pluginVersion: req.pluginVersion
-  };
-  if (a2.state !== "pending") return base;
-  const manifest = await plugins(env, a2.plugin).manifest();
-  const now = manifest ? automationDefinition(manifest, req.automation) : null;
-  const current = await activeRow(env, a2.plugin, req.automation);
-  return {
-    ...base,
-    sameAsInstalled: now !== null && automationDefinitionJson(now) === automationDefinitionJson(d),
-    ...current ? { replaces: { approvalId: current.id, state: current.state, dailyCap: current.daily_cap, endsAt: current.ends_at } } : {}
-  };
-}
-var failed = (reason) => ({ ok: false, error: reason, reason });
-async function performAutomation(env, a2) {
-  const req = a2.request;
-  const manifest = await plugins(env, a2.plugin).manifest();
-  if (!manifest) return failed(`Plugin ${a2.plugin} is not installed any more, so automation ${req.automation} was not turned on.`);
-  const now = automationDefinition(manifest, req.automation);
-  if (!now || automationDefinitionJson(now) !== automationDefinitionJson(req.definition)) {
-    return failed(`Plugin ${a2.plugin} was updated after this was asked for and automation ${req.automation} is not the one shown, so it was not turned on. Ask again to see the new version.`);
-  }
-  if (Date.parse(req.endsAt) <= Date.now()) return failed(`The end date passed before this was approved, so automation ${req.automation} was not turned on.`);
-  const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const by = a2.decidedBy?.userId ?? "unknown";
-  await db.batch([
-    db.prepare("UPDATE automations SET state = 'stopped', changed_at = ?, changed_by = ?, reason = ? WHERE plugin = ? AND name = ? AND state IN ('active', 'paused')").bind(at, by, `Replaced by the approval ${a2.approvalId}.`, a2.plugin, req.automation),
-    db.prepare("INSERT INTO automations (id, plugin, name, definition, daily_cap, ends_at, state, requested_by, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)").bind(a2.approvalId, a2.plugin, req.automation, automationDefinitionJson(req.definition), req.dailyCap, req.endsAt, a2.runBy?.userId ?? a2.requestedBy?.userId ?? null, by, at)
-  ]);
-  await log(env, a2.plugin, "automation.on", `Automation ${req.automation} was turned on in sign-off ${a2.approvalId}: at most ${req.dailyCap} messages a day until ${req.endsAt} (UTC).`, { approvalId: a2.approvalId, automation: req.automation });
-  return { ok: true, automation: req.automation, dailyCap: req.dailyCap, endsAt: req.endsAt };
-}
-async function log(env, plugin, kind, message2, data) {
-  try {
-    await pluginLog(env, plugin, kind, message2, data);
-  } catch (err2) {
-    console.error(`could not write the automation log of ${plugin}: ${errorMessage(err2)}`);
-  }
-}
-async function listAutomations(env, plugin) {
-  const manifest = await plugins(env, plugin).manifest();
-  if (!manifest) return null;
-  const pending = (await approvalQueue(env).list({ plugin, state: "pending", limit: 500 })).filter((a2) => a2.scope === AUTOMATION_SCOPE);
-  const db = await database(env);
-  const out = [];
-  for (const a2 of manifest.automations ?? []) {
-    const d = automationDefinition(manifest, a2.name);
-    const row = await activeRow(env, plugin, a2.name);
-    let current = null;
-    if (row) {
-      const same = row.definition === automationDefinitionJson(d);
-      const sent = await db.prepare("SELECT COUNT(*) AS n FROM automation_sends WHERE automation_id = ? AND day = ? AND counted = 1").bind(row.id, utcDay(Date.now())).first();
-      current = { approvalId: row.id, state: row.state, dailyCap: row.daily_cap, endsAt: row.ends_at, approvedBy: row.approved_by, approvedAt: row.approved_at, sentToday: sent?.n ?? 0, sameAsInstalled: same, covers: same && row.state === "active" && Date.parse(row.ends_at) > Date.now() };
-    }
-    out.push({ name: a2.name, title: a2.title, description: a2.description, workflow: a2.workflow, trigger: a2.trigger, steps: d.steps, messages: a2.messages, current, pendingApprovalId: pending.find((t4) => t4.request.automation === a2.name)?.approvalId ?? null });
-  }
-  return out;
-}
-var CHANGE = {
-  pause: { from: ["active"], to: "paused", verb: "paused" },
-  resume: { from: ["paused"], to: "active", verb: "resumed" },
-  stop: { from: ["active", "paused"], to: "stopped", verb: "stopped" }
-};
-async function changeAutomationState(env, approvalId, change, by) {
-  const db = await database(env);
-  const row = await db.prepare("SELECT * FROM automations WHERE id = ?").bind(approvalId).first();
-  if (!row) return { ok: false, status: 404, error: "No such automation approval." };
-  const c2 = CHANGE[change];
-  if (!c2.from.includes(row.state)) return { ok: false, status: 409, error: `This automation is ${row.state}, so it cannot be ${c2.verb}.` };
-  if (change === "resume") {
-    const manifest = await plugins(env, row.plugin).manifest();
-    const d = manifest ? automationDefinition(manifest, row.name) : null;
-    if (!d || automationDefinitionJson(d) !== row.definition) return { ok: false, status: 409, error: "The plugin was updated and this automation changed since it was approved, so it needs a new approval." };
-    if (Date.parse(row.ends_at) <= Date.now()) return { ok: false, status: 409, error: "Its end date has passed, so it needs a new approval." };
-  }
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const r3 = await db.prepare(`UPDATE automations SET state = ?, changed_at = ?, changed_by = ?, reason = NULL WHERE id = ? AND state IN (${c2.from.map(() => "?").join(", ")})`).bind(c2.to, at, by.userId, approvalId, ...c2.from).run();
-  if (r3.meta.changes === 0) return { ok: false, status: 409, error: "This automation changed at the same time. Reload and try again." };
-  await log(env, row.plugin, `automation.${change}`, `Automation ${row.name} (approval ${row.id}) was ${c2.verb} by a workspace user.`, { approvalId: row.id, automation: row.name, by: by.userId });
-  return { ok: true, state: c2.to };
-}
-async function endAutomations(env, plugin, reason, names) {
-  if (names && names.length === 0) return 0;
-  const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const r3 = await db.prepare(`UPDATE automations SET state = 'ended', changed_at = ?, changed_by = NULL, reason = ? WHERE plugin = ? AND state IN ('active', 'paused')${names ? ` AND name IN (${names.map(() => "?").join(", ")})` : ""}`).bind(at, reason, plugin, ...names ?? []).run();
-  if (r3.meta.changes > 0) await log(env, plugin, "automation.ended", `${r3.meta.changes} automation approval${r3.meta.changes === 1 ? "" : "s"} ended: ${reason}`, { names: names ?? null });
-  return r3.meta.changes;
-}
-async function endChangedAutomations(env, plugin) {
-  const manifest = await plugins(env, plugin).manifest();
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM automations WHERE plugin = ? AND state IN ('active', 'paused')").bind(plugin).all()).results;
-  const changed = rows.filter((r3) => {
-    const d = manifest ? automationDefinition(manifest, r3.name) : null;
-    return !d || automationDefinitionJson(d) !== r3.definition;
-  });
-  return endAutomations(env, plugin, "the plugin was updated and these automations changed, so each needs a new approval.", [...new Set(changed.map((r3) => r3.name))]);
-}
-async function coverage(env, plugin, manifest, name, stored, run) {
-  const no = (reason) => ({ covered: false, reason });
-  const d = manifest ? automationDefinition(manifest, name) : null;
-  if (!d) return no(`The plugin declares no automation ${name}.`);
-  if (!run || run.workflow !== d.automation.workflow) return no(`It was not sent from a step of workflow ${d.automation.workflow}, the workflow of automation ${name}.`);
-  if (!triggerMatches(d.automation.trigger, run.trigger)) return no(`The run sending it was not started the way automation ${name} says it starts.`);
-  if (!stepsMatch(d, run)) return no(`The run sending it was started with other steps or timing than automation ${name} was approved with (it began before an update, or before this version).`);
-  if (!kernelBlanksOnly(stored)) return no(`It fills a blank of its template with text the plugin writes (values or contact fields), which automation ${name} never sends without a sign-off of its own.`);
-  const messageIndex = matchMessage(d.automation.messages, run.action, stored);
-  if (messageIndex < 0) return no(`Its text, template, subject, channel or class is not exactly one of the messages approved for this step of automation ${name}.`);
-  const other = recipientProblem(run, stored.recipient.contactId);
-  if (other) return no(`${other}, so automation ${name} does not cover it.`);
-  const row = await activeRow(env, plugin, name);
-  if (!row) return no(`Automation ${name} is not turned on.`);
-  if (row.definition !== automationDefinitionJson(d)) return no(`Automation ${name} changed in an update since it was approved, so its approval no longer covers it.`);
-  if (row.state === "paused") return no(`Automation ${name} is paused.`);
-  if (Date.parse(row.ends_at) <= Date.now()) return no(`The end date of automation ${name} (${row.ends_at}) has passed.`);
-  if ((stored.purpose?.kind ?? "marketing") === "marketing" && await consentOnlyThroughMcp(env, stored.recipient.contactId, stored.message.channel)) {
-    return no(`This contact's consent to marketing ${stored.message.channel === "sms" ? "text messages" : "email"} counts only because a workspace user recorded it through an MCP client, and automation ${name} never sends on that without a sign-off of its own.`);
-  }
-  return { covered: true, row, messageIndex };
-}
-async function sendUnderAutomation(env, plugin, stored, cov, run, manifest) {
-  const { row, messageIndex } = cov;
-  const db = await database(env);
-  const now = Date.now();
-  const day = utcDay(now);
-  const id = crypto.randomUUID();
-  const contactId = stored.recipient.contactId;
-  const eventId = run.trigger?.kind === "event" && run.trigger.eventId ? run.trigger.eventId : "";
-  const out = (status, reason2) => ({ status, approvalId: row.id, automation: row.name, ...reason2 ? { reason: reason2 } : {} });
-  const claim = await db.prepare(
-    `INSERT OR IGNORE INTO automation_sends (id, automation_id, day, run_id, step, message, contact_id, counted, status, at, event_id)
-       SELECT ?, ?, ?, ?, ?, ?, ?, 1, 'sending', ?, ? WHERE (SELECT COUNT(*) FROM automation_sends WHERE automation_id = ? AND day = ? AND counted = 1) < ?`
-  ).bind(id, row.id, day, run.instanceId, run.step, messageIndex, contactId, new Date(now).toISOString(), eventId, row.id, day, row.daily_cap).run();
-  if (claim.meta.changes === 0) {
-    const was = await db.prepare("SELECT contact_id, status FROM automation_sends WHERE automation_id = ? AND run_id = ? AND step = ? AND message = ?").bind(row.id, run.instanceId, run.step, messageIndex).first();
-    if (was && was.contact_id !== contactId) return { ticket: `Automation ${row.name} covers this message for one contact per run, and this step already used it for another contact, so this one needs its own sign-off.` };
-    if (was && was.status !== "ticketed") return out("not_sent", repeatReason(was.status, false));
-    if (was) return { ticket: `This message already needed its own sign-off when this step first ran, so it needs one again.` };
-    if (eventId) {
-      const dup = await db.prepare("SELECT status FROM automation_sends WHERE automation_id = ? AND message = ? AND contact_id = ? AND event_id = ?").bind(row.id, messageIndex, contactId, eventId).first();
-      if (dup) return out("not_sent", repeatReason(dup.status, true));
-    }
-    return { ticket: `Automation ${row.name} reached its daily cap of ${row.daily_cap} messages (UTC day), so this message needs its own sign-off.` };
-  }
-  const settle = (status, counted) => db.prepare("UPDATE automation_sends SET status = ?, counted = ? WHERE id = ?").bind(status, counted, id).run();
-  let res;
-  try {
-    res = await deliverContactMessage(env, plugin, row.id, stored, manifest, { automation: row.name });
-  } catch (err2) {
-    if (err2 instanceof SendDeferred) {
-      await settle("ticketed", 0);
-      return { ticket: `The workspace's daily sending limit (${err2.limit} messages a day, UTC) was reached, so this message needs its own sign-off; once approved it waits for the next day.` };
-    }
-    res = { ok: false, reason: `It was not sent: ${errorMessage(err2)}.` };
-  }
-  if (res.ok) {
-    await settle("sent", 1);
-    await log(env, plugin, "automation.sent", `Automation ${row.name} sent message ${messageIndex + 1} (${stored.message.channel}) under sign-off ${row.id}.`, { approvalId: row.id, automation: row.name, instanceId: run.instanceId, step: run.step + 1, contactId });
-    return out("sent");
-  }
-  await settle("not_sent", 0);
-  const reason = typeof res.reason === "string" ? res.reason : "The channel did not send it.";
-  await log(env, plugin, "automation.failed", `Automation ${row.name} did not send message ${messageIndex + 1} (${stored.message.channel}): ${reason}`, { approvalId: row.id, automation: row.name, instanceId: run.instanceId, step: run.step + 1, contactId });
-  await noticeFailure(env, plugin, row, reason);
-  return out("not_sent", reason);
-}
-async function noticeFailure(env, plugin, row, reason) {
-  try {
-    const db = await database(env);
-    const title = `An automated message of plugin ${plugin} did not go through`;
-    const since = new Date(Date.now() - FAILURE_NOTICE_QUIET_MS).toISOString();
-    if (await db.prepare("SELECT 1 FROM notifications WHERE source = 'core' AND title = ? AND created_at > ? LIMIT 1").bind(title, since).first()) return;
-    const owners = (await listUsers(env, { roles: ["owner"] })).filter((u2) => u2.active).map((u2) => u2.id);
-    const approver = await getUser(env, row.approved_by);
-    const to = [.../* @__PURE__ */ new Set([...owners, ...approver?.active ? [approver.id] : []])];
-    await notifyUsers(env, "core", to, {
-      title,
-      body: `Automation ${row.name} (approved in sign-off ${row.id}) did not send a message: ${reason} Nothing will retry it. Further failures of the same plugin in the next 10 minutes are only in the plugin's log.`,
-      link: null
-    });
-  } catch (err2) {
-    console.error(`could not notify about a failed automated message of ${plugin}: ${errorMessage(err2)}`);
-  }
-}
-
-// src/shell/segment-rule.ts
-var RULE_LIMITS = {
-  clauses: 10,
-  // Values of one `in` clause.
-  values: 20,
-  // Characters of a tag, a value, a source or a kind.
-  text: 200,
-  days: 3650,
-  // The rule as JSON.
-  bytes: 4096
-};
-var SEGMENT_NAME_MAX = 80;
-var FIELD_OPS = {
-  text: ["is", "in", "set"],
-  choice: ["is", "in", "set"],
-  number: ["is", "lt", "lte", "gt", "gte", "set"],
-  boolean: ["is", "set"],
-  date: ["is", "before", "after", "olderThanDays", "withinDays", "set"]
-};
-var ALL_OPS = ["is", "in", "set", "lt", "lte", "gt", "gte", "before", "after", "olderThanDays", "withinDays"];
-var WHENS = ["ever", "withinDays", "lastOlderThanDays"];
-var DATE = /^\d{4}-\d{2}-\d{2}$/;
-var FIELD_KEY = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/;
-var SOURCE = /^[a-z][a-z0-9-]{1,39}$/;
-var KIND = /^[a-z][a-z0-9_.-]{0,79}$/;
-var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var isDays = (v) => Number.isInteger(v) && v >= 1 && v <= RULE_LIMITS.days;
-var textOk = (v) => typeof v === "string" && v.trim() !== "" && v.length <= RULE_LIMITS.text;
-var validDate = (v) => DATE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && (/* @__PURE__ */ new Date(`${v}T00:00:00Z`)).toISOString().startsWith(v);
-function readRule(input2) {
-  const problems = [];
-  if (!isObj(input2) || !Array.isArray(input2.all) || Object.keys(input2).some((k2) => k2 !== "all")) return { rule: null, problems: ['A rule is { "all": [clause, ...] }.'] };
-  if (input2.all.length === 0) return { rule: null, problems: ["A rule needs at least one clause."] };
-  if (input2.all.length > RULE_LIMITS.clauses) return { rule: null, problems: [`A rule has at most ${RULE_LIMITS.clauses} clauses.`] };
-  if (JSON.stringify(input2).length > RULE_LIMITS.bytes) return { rule: null, problems: [`A rule is at most ${RULE_LIMITS.bytes} characters as JSON.`] };
-  const out = [];
-  input2.all.forEach((c2, i4) => {
-    const at = `clause ${i4 + 1}`;
-    const p = (m) => problems.push(`${at}: ${m}`);
-    if (!isObj(c2)) return p("must be an object");
-    const keys2 = (allowed) => {
-      const extra = Object.keys(c2).filter((k2) => !allowed.includes(k2));
-      if (extra.length) p(`unknown key ${extra.join(", ")}`);
-    };
-    const not = c2.not === void 0 || c2.not === false ? void 0 : c2.not === true ? true : (p("not must be true or left out"), void 0);
-    switch (c2.type) {
-      case "tag":
-        keys2(["type", "tag", "not"]);
-        if (!textOk(c2.tag)) return p(`tag must be 1 to ${RULE_LIMITS.text} characters`);
-        out.push({ type: "tag", tag: c2.tag, ...not ? { not } : {} });
-        return;
-      case "has":
-        keys2(["type", "address", "not"]);
-        if (c2.address !== "email" && c2.address !== "phone") return p("address must be email or phone");
-        out.push({ type: "has", address: c2.address, ...not ? { not } : {} });
-        return;
-      case "consent":
-        keys2(["type", "channel"]);
-        if (c2.channel !== "email" && c2.channel !== "sms") return p("channel must be email or sms");
-        out.push({ type: "consent", channel: c2.channel });
-        return;
-      case "event": {
-        keys2(["type", "source", "kind", "when", "days", "not"]);
-        if (typeof c2.source !== "string" || !SOURCE.test(c2.source)) return p('source must be a plugin name or "core"');
-        if (typeof c2.kind !== "string" || !KIND.test(c2.kind)) return p("kind must be a timeline entry kind such as salon.visit");
-        if (!WHENS.includes(c2.when)) return p(`when must be one of ${WHENS.join(", ")}`);
-        if (c2.when === "ever") {
-          if (c2.days !== void 0) return p("days is only for withinDays and lastOlderThanDays");
-        } else if (!isDays(c2.days)) return p(`days must be a whole number from 1 to ${RULE_LIMITS.days}`);
-        out.push({ type: "event", source: c2.source, kind: c2.kind, when: c2.when, ...c2.when !== "ever" ? { days: c2.days } : {}, ...not ? { not } : {} });
-        return;
-      }
-      case "field": {
-        keys2(["type", "field", "op", "value", "values", "days", "not"]);
-        if (typeof c2.field !== "string" || !FIELD_KEY.test(c2.field)) return p('field must be "<plugin>.<field name>"');
-        if (!ALL_OPS.includes(c2.op)) return p(`op must be one of ${ALL_OPS.join(", ")}`);
-        const op = c2.op;
-        const base = { type: "field", field: c2.field, op };
-        const tail = not ? { not } : {};
-        if (op === "set") {
-          if (c2.value !== void 0 || c2.values !== void 0 || c2.days !== void 0) return p("set takes no value");
-          out.push({ ...base, ...tail });
-        } else if (op === "in") {
-          if (c2.value !== void 0 || c2.days !== void 0) return p("in takes values, a list");
-          if (!Array.isArray(c2.values) || c2.values.length === 0 || c2.values.length > RULE_LIMITS.values || !c2.values.every(textOk)) return p(`values must be 1 to ${RULE_LIMITS.values} texts of up to ${RULE_LIMITS.text} characters`);
-          out.push({ ...base, values: [...new Set(c2.values)], ...tail });
-        } else if (op === "olderThanDays" || op === "withinDays") {
-          if (c2.value !== void 0 || c2.values !== void 0) return p(`${op} takes days`);
-          if (!isDays(c2.days)) return p(`days must be a whole number from 1 to ${RULE_LIMITS.days}`);
-          out.push({ ...base, days: c2.days, ...tail });
-        } else {
-          if (c2.values !== void 0 || c2.days !== void 0) return p(`${op} takes one value`);
-          const v = c2.value;
-          const okValue = typeof v === "string" && textOk(v) || typeof v === "number" && Number.isFinite(v) || typeof v === "boolean";
-          if (!okValue) return p(`value must be a text of up to ${RULE_LIMITS.text} characters, a finite number, true or false`);
-          if ((op === "before" || op === "after") && !(typeof v === "string" && validDate(v))) return p(`${op} needs a date written YYYY-MM-DD`);
-          out.push({ ...base, value: v, ...tail });
-        }
-        return;
-      }
-      default:
-        return p("type must be tag, has, field, event or consent");
-    }
-  });
-  const consents = out.filter((c2) => c2.type === "consent");
-  if (consents.length > 1) problems.push("A rule has at most one consent clause.");
-  return problems.length ? { rule: null, problems } : { rule: { all: out }, problems: [] };
-}
-function fieldClauseProblem(c2, decl) {
-  if (!decl) return `${c2.field} is not a contact field of an installed plugin`;
-  if (!FIELD_OPS[decl.type].includes(c2.op)) return `${c2.field} is a ${decl.type} field; its operators are ${FIELD_OPS[decl.type].join(", ")}`;
-  const one = (v) => {
-    switch (decl.type) {
-      case "number":
-        return typeof v === "number" ? null : `${c2.field} is a number field, so the value must be a number`;
-      case "boolean":
-        return typeof v === "boolean" ? null : `${c2.field} is a yes-or-no field, so the value must be true or false`;
-      case "date":
-        return typeof v === "string" && validDate(v) ? null : `${c2.field} is a date field, so the value must be a date written YYYY-MM-DD`;
-      case "choice":
-        return typeof v === "string" && (decl.options ?? []).includes(v) ? null : `${c2.field} has the choices ${(decl.options ?? []).join(", ")}; ${JSON.stringify(v)} is not one of them`;
-      default:
-        return typeof v === "string" ? null : `${c2.field} is a text field, so the value must be text`;
-    }
-  };
-  if (c2.op === "in") {
-    for (const v of c2.values ?? []) {
-      const p = one(v);
-      if (p) return p;
-    }
-    return null;
-  }
-  return c2.value === void 0 ? null : one(c2.value);
-}
-function ruleProblems(rule, fieldDecl) {
-  const out = [];
-  rule.all.forEach((c2, i4) => {
-    if (c2.type !== "field") return;
-    const p = fieldClauseProblem(c2, fieldDecl(c2.field));
-    if (p) out.push(`clause ${i4 + 1}: ${p}`);
-  });
-  return out;
-}
-function describeRule(rule, title = () => null) {
-  const q = (v) => typeof v === "string" ? `"${v}"` : String(v);
-  const days2 = (n3) => n3 === 1 ? "1 day" : `${n3} days`;
-  return rule.all.map((c2) => {
-    const no = "not" in c2 && c2.not === true;
-    switch (c2.type) {
-      case "tag":
-        return no ? `does not have the tag ${q(c2.tag)}` : `has the tag ${q(c2.tag)}`;
-      case "has":
-        return `${no ? "has no" : "has an"} ${c2.address === "email" ? "email address" : "phone number"}`;
-      case "consent":
-        return `can be sent marketing ${c2.channel === "sms" ? "text messages" : "email"} (consent, not unsubscribed, not suppressed, not on the do-not-contact list)`;
-      case "event": {
-        const what2 = `${q(c2.kind)} entry from ${c2.source}`;
-        if (c2.when === "ever") return no ? `has no ${what2}` : `has a ${what2}`;
-        if (c2.when === "withinDays") return no ? `has no ${what2} in the last ${days2(c2.days)}` : `has a ${what2} in the last ${days2(c2.days)}`;
-        return no ? `does not have a ${what2} whose latest is over ${days2(c2.days)} ago` : `has a ${what2}, the latest over ${days2(c2.days)} ago`;
-      }
-      case "field": {
-        const f3 = title(c2.field) ?? c2.field;
-        let s3;
-        switch (c2.op) {
-          case "set":
-            s3 = `has a value for ${f3}`;
-            break;
-          case "is":
-            s3 = `${f3} is ${q(c2.value)}`;
-            break;
-          case "in":
-            s3 = `${f3} is one of ${(c2.values ?? []).map(q).join(", ")}`;
-            break;
-          case "lt":
-            s3 = `${f3} is less than ${q(c2.value)}`;
-            break;
-          case "lte":
-            s3 = `${f3} is at most ${q(c2.value)}`;
-            break;
-          case "gt":
-            s3 = `${f3} is more than ${q(c2.value)}`;
-            break;
-          case "gte":
-            s3 = `${f3} is at least ${q(c2.value)}`;
-            break;
-          case "before":
-            s3 = `${f3} is before ${c2.value}`;
-            break;
-          case "after":
-            s3 = `${f3} is after ${c2.value}`;
-            break;
-          case "olderThanDays":
-            s3 = `${f3} is over ${days2(c2.days)} ago`;
-            break;
-          default:
-            s3 = `${f3} is in the last ${days2(c2.days)}`;
-        }
-        return no ? `not: ${s3}` : s3;
-      }
-    }
-  });
-}
-function pluginRuleProblems(manifest, rule) {
-  const has = new Set(effectiveScopes(manifest.scopes));
-  const out = [];
-  rule.all.forEach((c2, i4) => {
-    const at = `clause ${i4 + 1}`;
-    if (c2.type === "field" && !c2.field.startsWith(`${manifest.name}.`)) out.push(`${at}: a plugin's segment may use only its own contact fields (${manifest.name}.<field>)`);
-    if ((c2.type === "tag" || c2.type === "has") && !has.has("crm.contacts.read")) out.push(`${at}: a ${c2.type} clause needs the scope crm.contacts.read`);
-    if (c2.type === "event" && !has.has("crm.timeline.read")) out.push(`${at}: an event clause needs the scope crm.timeline.read`);
-    if (c2.type === "consent") out.push(`${at}: a plugin's segment cannot use a consent clause; a send checks consent itself`);
-  });
-  return out;
-}
-var consentChannel = (rule) => rule.all.find((c2) => c2.type === "consent")?.channel ?? null;
-
-// worker/kernel/segments.ts
-var MAX_COUNT = 1e5;
-var MAX_EVALUATE = 1e4;
-var MAX_SEGMENTS = 200;
-var MAX_PLUGIN_SEGMENTS = 50;
-var MAX_PAGE = 100;
-var SAMPLE_SIZE = 5;
-var CHUNK = 500;
-var SegmentInputError = class extends Error {
-  problems;
-  constructor(problems) {
-    super(problems.join(" "));
-    this.problems = problems;
-  }
-};
-var SegmentTooBroad = class extends Error {
-};
-var toSegment = (r3) => ({ id: r3.id, name: r3.name, rule: JSON.parse(r3.rule), plugin: r3.plugin, createdBy: r3.created_by, updatedBy: r3.updated_by, createdAt: r3.created_at, updatedAt: r3.updated_at });
-async function installedFields(env) {
-  const out = /* @__PURE__ */ new Map();
-  for (const p of await installedPlugins(env)) {
-    for (const d of p.manifest.contactFields ?? []) {
-      out.set(`${p.name}.${d.name}`, { key: `${p.name}.${d.name}`, plugin: p.name, displayName: p.displayName, name: d.name, title: d.title, type: d.type, ...d.options ? { options: d.options } : {} });
-    }
-  }
-  return out;
-}
-async function checkRule(env, input2, fields) {
-  const read = readRule(input2);
-  if (!read.rule) throw new SegmentInputError(read.problems);
-  const f3 = fields ?? await installedFields(env);
-  const problems = ruleProblems(read.rule, (k2) => f3.get(k2) ?? null);
-  if (problems.length) throw new SegmentInputError(problems);
-  return read.rule;
-}
-async function describe(env, rule, fields) {
-  const f3 = fields ?? await installedFields(env);
-  return describeRule(rule, (k2) => {
-    const x2 = f3.get(k2);
-    return x2 ? `${x2.title} (${x2.displayName})` : null;
-  });
-}
-var DAY_MS3 = 864e5;
-var isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
-function compile(rule, fields, now) {
-  const parts = [];
-  const binds = [];
-  for (const c2 of rule.all) {
-    const sql = clauseSql(c2, fields, now, binds);
-    if (sql === null) continue;
-    parts.push("not" in c2 && c2.not ? `NOT (${sql})` : `(${sql})`);
-  }
-  return { where: parts.length ? parts.join(" AND ") : "1", binds };
-}
-function clauseSql(c2, fields, now, binds) {
-  switch (c2.type) {
-    case "consent":
-      return null;
-    case "tag":
-      binds.push(c2.tag);
-      return "EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)";
-    case "has":
-      return c2.address === "email" ? "c.email IS NOT NULL AND c.email <> ''" : "c.phone IS NOT NULL AND c.phone <> ''";
-    case "event": {
-      const base = "SELECT 1 FROM timeline t WHERE t.contact_id = c.id AND t.source = ? AND t.kind = ?";
-      if (c2.when === "ever") {
-        binds.push(c2.source, c2.kind);
-        return `EXISTS (${base})`;
-      }
-      const cutoff = new Date(now - c2.days * DAY_MS3).toISOString();
-      if (c2.when === "withinDays") {
-        binds.push(c2.source, c2.kind, cutoff);
-        return `EXISTS (${base} AND t.at >= ?)`;
-      }
-      binds.push(c2.source, c2.kind, c2.source, c2.kind, cutoff);
-      return `EXISTS (${base}) AND NOT EXISTS (${base} AND t.at >= ?)`;
-    }
-    case "field": {
-      const f3 = fields.get(c2.field);
-      binds.push(f3.plugin, f3.name, f3.type);
-      const base = "SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ? AND v.type = ?";
-      const num = f3.type === "number" || f3.type === "boolean";
-      let cond;
-      switch (c2.op) {
-        case "set":
-          if (f3.type === "choice") {
-            binds.push(JSON.stringify(f3.options ?? []));
-            cond = "v.text_value IN (SELECT value FROM json_each(?))";
-          } else cond = num ? "v.num_value IS NOT NULL" : "v.text_value IS NOT NULL";
-          break;
-        case "is":
-          binds.push(f3.type === "boolean" ? c2.value ? 1 : 0 : c2.value);
-          cond = num ? "v.num_value = ?" : "v.text_value = ?";
-          break;
-        case "in":
-          binds.push(JSON.stringify(c2.values ?? []));
-          cond = "v.text_value IN (SELECT value FROM json_each(?))";
-          break;
-        case "lt":
-        case "lte":
-        case "gt":
-        case "gte":
-          binds.push(c2.value);
-          cond = `v.num_value ${{ lt: "<", lte: "<=", gt: ">", gte: ">=" }[c2.op]} ?`;
-          break;
-        case "before":
-          binds.push(c2.value);
-          cond = "v.text_value < ?";
-          break;
-        case "after":
-          binds.push(c2.value);
-          cond = "v.text_value > ?";
-          break;
-        case "olderThanDays":
-          binds.push(isoDay(now - c2.days * DAY_MS3));
-          cond = "v.text_value < ?";
-          break;
-        default:
-          binds.push(isoDay(now - c2.days * DAY_MS3), isoDay(now));
-          cond = "v.text_value >= ? AND v.text_value <= ?";
-      }
-      return `EXISTS (${base} AND ${cond})`;
-    }
-  }
-}
-async function matchIds(env, rule, fields, now, o3) {
-  const { where, binds } = compile(rule, fields, now);
-  const db = await database(env);
-  const rows = await db.prepare(`SELECT c.id FROM contacts c WHERE ${where}${o3.after !== void 0 ? " AND c.id > ?" : ""} ORDER BY c.id LIMIT ?`).bind(...binds, ...o3.after !== void 0 ? [o3.after] : [], o3.limit).all();
-  return rows.results.map((r3) => r3.id);
-}
-async function countMatched(env, rule, fields, now) {
-  const { where, binds } = compile(rule, fields, now);
-  const db = await database(env);
-  const r3 = await db.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM contacts c WHERE ${where} LIMIT ?)`).bind(...binds, MAX_COUNT + 1).first();
-  const n3 = r3?.n ?? 0;
-  if (n3 > MAX_COUNT) throw new SegmentTooBroad(`This rule matches more than ${MAX_COUNT.toLocaleString("en-US")} contacts, the most a segment counts. Add a clause to narrow it.`);
-  return n3;
-}
-async function candidates(env, rule, fields, now) {
-  const ids = await matchIds(env, rule, fields, now, { limit: MAX_EVALUATE + 1 });
-  if (ids.length > MAX_EVALUATE) {
-    throw new SegmentTooBroad(
-      `This rule matches more than ${MAX_EVALUATE.toLocaleString("en-US")} contacts, the most whose consent and addresses the kernel checks at once. Add a clause to narrow it.`
-    );
-  }
-  return ids;
-}
-var emptyExcluded = () => ({ noAddress: 0, suppressed: 0, doNotContact: 0, noConsent: { none: 0, withdrawn: 0, pending: 0, expired: 0 } });
-var chunks = (xs, n3) => Array.from({ length: Math.ceil(xs.length / n3) }, (_, i4) => xs.slice(i4 * n3, i4 * n3 + n3));
-async function sendability(env, ids, channel, now = Date.now(), recorders, stopped) {
-  const out = /* @__PURE__ */ new Map();
-  if (ids.length === 0) return out;
-  const db = await database(env);
-  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-  for (const part of chunks(ids, CHUNK)) {
-    const json = JSON.stringify(part);
-    const contacts = (await db.prepare("SELECT id, email, phone FROM contacts WHERE id IN (SELECT value FROM json_each(?))").bind(json).all()).results;
-    const addr = /* @__PURE__ */ new Map();
-    for (const c2 of contacts) {
-      const a2 = channel === "email" ? c2.email : c2.phone;
-      if (!a2 || channel === "sms" && normalizeAddress("sms", a2, cc) === null) out.set(c2.id, "noAddress");
-      else addr.set(c2.id, a2);
-    }
-    for (const id of part) if (!out.has(id) && !addr.has(id)) out.set(id, "noAddress");
-    const fp = /* @__PURE__ */ new Map();
-    const fingerprint = (a2) => {
-      let p = fp.get(a2);
-      if (!p) fp.set(a2, p = addressFingerprint(env, channel, a2));
-      return p;
-    };
-    const supFps = /* @__PURE__ */ new Map();
-    const dncFps = /* @__PURE__ */ new Map();
-    for (const [id, a2] of addr) {
-      supFps.set(id, await Promise.all(suppressionAddresses(channel, a2, cc).map(fingerprint)));
-      dncFps.set(id, await Promise.all(listForms(channel, a2, cc).map(fingerprint)));
-    }
-    const allSup = [...new Set([...supFps.values()].flat())];
-    const allDnc = [...new Set([...dncFps.values()].flat())];
-    const suppressed = /* @__PURE__ */ new Set();
-    for (const c2 of chunks(allSup, CHUNK)) {
-      for (const r3 of (await db.prepare("SELECT fingerprint FROM suppressions WHERE channel = ? AND removed_at IS NULL AND fingerprint IN (SELECT value FROM json_each(?))").bind(channel, JSON.stringify(c2)).all()).results) suppressed.add(r3.fingerprint);
-    }
-    const listed = /* @__PURE__ */ new Set();
-    for (const c2 of chunks(allDnc, CHUNK)) {
-      for (const r3 of (await db.prepare("SELECT fingerprint FROM do_not_contact WHERE channel = ? AND fingerprint IN (SELECT value FROM json_each(?))").bind(channel, JSON.stringify(c2)).all()).results) listed.add(r3.fingerprint);
-    }
-    const rows = (await db.prepare("SELECT * FROM contact_consents WHERE purpose = 'marketing' AND channel = ? AND contact_id IN (SELECT value FROM json_each(?))").bind(channel, json).all()).results;
-    const byContact = /* @__PURE__ */ new Map();
-    for (const r3 of rows) byContact.set(r3.contact_id, [...byContact.get(r3.contact_id) ?? [], r3]);
-    for (const id of addr.keys()) {
-      if (supFps.get(id).some((f3) => suppressed.has(f3))) out.set(id, "suppressed");
-      else if (dncFps.get(id).some((f3) => listed.has(f3))) out.set(id, "doNotContact");
-      else {
-        const d = decide(byContact.get(id) ?? [], now);
-        out.set(id, d.valid ? null : d.status === "do_not_contact" ? "doNotContact" : d.status);
-        if (d.valid && recorders) recorders.set(id, { userId: d.recordedBy?.userId ?? null, throughMcp: d.how === BY_USER_MCP });
-      }
-    }
-    if (stopped) {
-      for (const id of part) {
-        const d = decide(byContact.get(id) ?? [], now);
-        if (!d.valid && d.status === "withdrawn") stopped.add(id);
-      }
-    }
-  }
-  return out;
-}
-async function marketingSummary(env, ids, now = Date.now()) {
-  const stopped = /* @__PURE__ */ new Set();
-  const email = await sendability(env, ids, "email", now, void 0, stopped);
-  const sms = await sendability(env, ids, "sms", now, void 0, stopped);
-  return new Map(ids.map((id) => [id, { channels: [...email.get(id) === null ? ["email"] : [], ...sms.get(id) === null ? ["sms"] : []], withdrawn: stopped.has(id) }]));
-}
-function tally(ids, why) {
-  const excluded = emptyExcluded();
-  const sendable = [];
-  for (const id of ids) {
-    const w = why.has(id) ? why.get(id) : "noAddress";
-    if (w === null) sendable.push(id);
-    else if (w === "noAddress" || w === "suppressed" || w === "doNotContact") excluded[w]++;
-    else excluded.noConsent[w]++;
-  }
-  return { sendable, excluded };
-}
-function audienceChannel(rule, asked) {
-  const own = consentChannel(rule);
-  if (own && asked && own !== asked) throw new SegmentInputError([`The rule asks for consent to ${own === "sms" ? "text messages" : "email"}; count it for that channel.`]);
-  return own ?? asked ?? null;
-}
-async function countRule(env, input2, o3 = {}) {
-  const now = o3.now ?? Date.now();
-  const fields = await installedFields(env);
-  const rule = await checkRule(env, input2, fields);
-  const channel = audienceChannel(rule, o3.channel);
-  const evaluatedAt = new Date(now).toISOString();
-  if (!channel) return { count: await countMatched(env, rule, fields, now), audience: null, evaluatedAt };
-  const ids = await candidates(env, rule, fields, now);
-  const { sendable, excluded } = tally(ids, await sendability(env, ids, channel, now));
-  const hasConsent = consentChannel(rule) !== null;
-  return { count: hasConsent ? sendable.length : ids.length, audience: { channel, matched: ids.length, sendable: sendable.length, excluded }, evaluatedAt };
-}
-async function memberIds(env, input2, o3 = {}) {
-  const now = o3.now ?? Date.now();
-  const limit = Math.min(Math.max(1, o3.limit ?? 50), MAX_PAGE);
-  const fields = await installedFields(env);
-  const rule = await checkRule(env, input2, fields);
-  const channel = consentChannel(rule);
-  let ids;
-  if (!channel) ids = await matchIds(env, rule, fields, now, { ...o3.after !== void 0 ? { after: o3.after } : {}, limit: limit + 1 });
-  else {
-    const all = await candidates(env, rule, fields, now);
-    const why = await sendability(env, all, channel, now);
-    ids = all.filter((id) => why.get(id) === null && (o3.after === void 0 || id > o3.after)).slice(0, limit + 1);
-  }
-  const more = ids.length > limit;
-  const page = ids.slice(0, limit);
-  return { ids: page, next: more ? page[page.length - 1] : null };
-}
-async function resolveAudience(env, input2, channel, now = Date.now()) {
-  const fields = await installedFields(env);
-  const rule = await checkRule(env, input2, fields);
-  audienceChannel(rule, channel);
-  const ids = await candidates(env, rule, fields, now);
-  const recorders = /* @__PURE__ */ new Map();
-  const { sendable, excluded } = tally(ids, await sendability(env, ids, channel, now, recorders));
-  const digest = await sha2562(JSON.stringify({ rule, channel, contactIds: sendable }));
-  const consentRecorders = [...new Set(sendable.map((id) => recorders.get(id)?.userId).filter((u2) => typeof u2 === "string"))].sort();
-  const throughMcp = /* @__PURE__ */ new Map();
-  for (const id of sendable) {
-    const r3 = recorders.get(id);
-    if (r3?.throughMcp && r3.userId !== null) throughMcp.set(id, r3.userId);
-  }
-  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest, consentRecorders, throughMcp };
-}
-function checkName(v) {
-  if (typeof v !== "string" || v.trim() === "" || v.trim().length > SEGMENT_NAME_MAX) throw new SegmentInputError([`name must be 1 to ${SEGMENT_NAME_MAX} characters`]);
-  return v.trim();
-}
-async function listSegments(env) {
-  const db = await database(env);
-  return (await db.prepare("SELECT * FROM segments ORDER BY name, id").all()).results.map(toSegment);
-}
-async function getSegment(env, id) {
-  if (typeof id !== "string" || id === "") return null;
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT * FROM segments WHERE id = ?").bind(id).first();
-  return r3 ? toSegment(r3) : null;
-}
-async function saveSegment(env, input2, by) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) throw new SegmentInputError(["a segment is { name, rule } (and id to change one)"]);
-  const i4 = input2;
-  const extra = Object.keys(i4).filter((k2) => !["id", "name", "rule"].includes(k2));
-  if (extra.length) throw new SegmentInputError([`unknown field ${extra.join(", ")}`]);
-  const name = checkName(i4.name);
-  const rule = await checkRule(env, i4.rule);
-  if (by.kind === "plugin") {
-    const p = pluginRuleProblems(by.manifest, rule);
-    if (p.length) throw new SegmentInputError(p);
-  }
-  const plugin = by.kind === "plugin" ? by.manifest.name : null;
-  const who = by.kind === "user" ? by.userId : null;
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  if (i4.id !== void 0) {
-    const s3 = await getSegment(env, i4.id);
-    if (!s3 || s3.plugin !== plugin) {
-      if (s3 && by.kind === "user") throw new SegmentInputError([`This segment was made by the plugin ${s3.plugin}; only it can change it. You can delete it.`]);
-      return null;
-    }
-    await db.prepare("UPDATE segments SET name = ?, rule = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(name, JSON.stringify(rule), who, now, s3.id).run();
-    return getSegment(env, s3.id);
-  }
-  const id = crypto.randomUUID();
-  const r3 = await db.prepare(
-    `INSERT INTO segments (id, name, rule, plugin, created_by, updated_by, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM segments) < ? AND (? IS NULL OR (SELECT COUNT(*) FROM segments WHERE plugin = ?) < ?)`
-  ).bind(id, name, JSON.stringify(rule), plugin, who, who, now, now, MAX_SEGMENTS, plugin, plugin, MAX_PLUGIN_SEGMENTS).run();
-  if ((r3.meta.changes ?? 0) === 0) {
-    throw new SegmentInputError([plugin ? `A plugin may keep at most ${MAX_PLUGIN_SEGMENTS} segments, and the workspace ${MAX_SEGMENTS}. Delete one first.` : `The workspace may keep at most ${MAX_SEGMENTS} segments. Delete one first.`]);
-  }
-  return getSegment(env, id);
-}
-async function deleteSegment(env, id, by) {
-  if (typeof id !== "string" || id === "") return false;
-  const db = await database(env);
-  const r3 = by.kind === "user" ? await db.prepare("DELETE FROM segments WHERE id = ?").bind(id).run() : await db.prepare("DELETE FROM segments WHERE id = ? AND plugin = ?").bind(id, by.plugin).run();
-  return (r3.meta.changes ?? 0) > 0;
-}
-async function deletePluginSegments(env, plugin) {
-  const db = await database(env);
-  return (await db.prepare("DELETE FROM segments WHERE plugin = ?").bind(plugin).run()).meta.changes ?? 0;
-}
-function segmentView(s3, description) {
-  const source = s3.plugin ? "plugin" : "form";
-  return {
-    id: s3.id,
-    name: { kind: "untrusted_text", text: s3.name, source },
-    rule: { kind: "untrusted_data", value: s3.rule, source },
-    description: description.map((text) => ({ kind: "untrusted_text", text, source })),
-    plugin: s3.plugin,
-    createdBy: s3.createdBy,
-    createdAt: s3.createdAt,
-    updatedAt: s3.updatedAt
-  };
-}
-
-// worker/kernel/campaign-rules.ts
-var CAMPAIGN_BLANKS = ["contact.name", "contact.firstName", "business.name", "business.address"];
-var CampaignInputError = class extends Error {
-  status;
-  code;
-  constructor(status, code, message2) {
-    super(message2);
-    this.status = status;
-    this.code = code;
-  }
-};
-var bad5 = (message2) => {
-  throw new CampaignInputError(400, "input.invalid", message2);
-};
-function readCampaignMessage(input2, channel) {
-  const { subject, body } = input2;
-  if (typeof body !== "string" || body.trim() === "" || body.length > 1e4) bad5("body must be 1 to 10000 characters.");
-  if (subject !== void 0 && subject !== null && subject !== "") {
-    if (channel === "sms") bad5("A text message has no subject.");
-    if (typeof subject !== "string" || subject.length > 200) bad5("subject must be at most 200 characters.");
-    if (/[\r\n]/.test(subject)) bad5("A subject is one line.");
-  }
-  const t4 = { body, ...typeof subject === "string" && subject !== "" ? { subject } : {} };
-  for (const [field, text] of [["subject", t4.subject], ["body", t4.body]]) {
-    if (text === void 0) continue;
-    let parts;
-    try {
-      parts = parseTemplate(text, field);
-    } catch (err2) {
-      if (err2 instanceof TemplateError) bad5(`The message was not used: ${err2.message}`);
-      throw err2;
-    }
-    for (const p of parts) {
-      if (p.kind === "tag" && !CAMPAIGN_BLANKS.includes(p.name)) bad5(`{{ ${p.name} }} cannot be used in a campaign: only {{ contact.name }}, {{ contact.firstName }}, {{ business.name }} and {{ business.address }}, which opensignoff fills from its own records.`);
-    }
-  }
-  return t4;
-}
-function renderFor(template, name, business) {
-  return renderTemplate(template, { contact: { name }, business, values: {} });
-}
-var daysToSend = (n3, dailyMessages) => Math.max(1, Math.ceil(n3 / Math.max(1, dailyMessages)));
-function classify(error) {
-  if (error.startsWith("no consent for marketing") || error.startsWith("the address is on the suppression list") || error.startsWith("the number is not in full international form")) return "skip";
-  if (/E_RATE_LIMIT_EXCEEDED|E_DAILY_LIMIT_EXCEEDED/.test(error)) return "wait";
-  if (/may (still )?have been sent|may not have been sent|cannot tell whether|without a message id|no message id/.test(error)) return "unknown";
-  if (/^no (email|sms) channel is configured/.test(error) || error.startsWith("no sender address is set") || error.startsWith("the business name and address are not set") || error.startsWith("the business name or address changed") || error.startsWith("the subject has a line break") || // Issue #199: a marketing text message with no provider that reports STOP
-  // replies, or whose opt-out line no longer matches (every recipient alike).
-  error.startsWith("the text message provider does not report STOP replies") || /^provider .* cannot carry marketing text messages/.test(error) || error.startsWith("the business name changed") || error.startsWith("no opt-out line was approved") || /^the (email|sms) provider .* is not installed/.test(error) || /^no sender is set for provider/.test(error) || /^credential .* is not connected/.test(error) || /request is not allowed by its manifest/.test(error) || /^provider .* answered \d+ \(account\)/.test(error) || /E_SENDER_NOT_VERIFIED|E_SENDER_DOMAIN_NOT_AVAILABLE|E_SENDER_DOMAIN_NOT_CONFIGURED|E_EMAIL_SENDING_NOT_READY|E_ACCOUNT_SUSPENDED/.test(error))
-    return "stop";
-  return "fail";
-}
-
-// worker/kernel/campaigns.ts
-var CAMPAIGN_NAME_MAX = 80;
-var MAX_PENDING_CAMPAIGNS = 20;
-var CARD_SAMPLES = 3;
-var RECIPIENTS_PAGE = 100;
-var CHUNK2 = 500;
-async function smsCampaignRefusal(env, channel) {
-  if (channel !== "sms") return null;
-  return marketingSmsProblem(env);
-}
-async function createCampaign(env, input2, by) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad5("A campaign is { name, segmentId, channel, subject?, body, openTracking? }.");
-  for (const k2 of Object.keys(input2)) if (!["name", "segmentId", "channel", "subject", "body", "openTracking"].includes(k2)) bad5(`Unknown field ${k2}.`);
-  const name = typeof input2.name === "string" ? input2.name.trim() : "";
-  if (name === "" || name.length > CAMPAIGN_NAME_MAX || /[\r\n]/.test(name)) bad5(`name must be one line of 1 to ${CAMPAIGN_NAME_MAX} characters.`);
-  const channel = input2.channel;
-  if (channel !== "email" && channel !== "sms") bad5("channel must be email or sms.");
-  const ch = channel;
-  if (input2.openTracking !== void 0 && typeof input2.openTracking !== "boolean") bad5("openTracking must be true or false.");
-  const openTracking = input2.openTracking === true;
-  if (openTracking && ch !== "email") bad5("Open tracking is for email only.");
-  const template = readCampaignMessage(input2, ch);
-  const smsRefusal = await smsCampaignRefusal(env, ch);
-  if (smsRefusal) throw new CampaignInputError(422, "campaign.sms-marketing", smsRefusal.replace(" Nothing was sent.", " Nothing was created."));
-  const segment = await getSegment(env, input2.segmentId);
-  if (!segment) throw new CampaignInputError(404, "segment.unknown", "No such segment.");
-  const db = await database(env);
-  const pending = await db.prepare("SELECT COUNT(*) AS n FROM campaigns WHERE state = 'pending'").first();
-  if ((pending?.n ?? 0) >= MAX_PENDING_CAMPAIGNS) throw new CampaignInputError(409, "campaign.too-many-waiting", `${MAX_PENDING_CAMPAIGNS} campaigns already wait for sign-off. Nothing was created. Decide some first.`);
-  const business = await businessForTemplate(env);
-  if (ch === "email" && !business) throw new CampaignInputError(422, "campaign.no-business", "Every email carries the business name and address, and they are not set. Nothing was created. An Owner sets them in Settings, Business.");
-  if (ch === "sms" && !business?.name) throw new CampaignInputError(422, "campaign.no-business", `${NO_SMS_BUSINESS} Nothing was created.`);
-  if (ch === "email" && !await getEmailSender(env)) {
-    const carrier = await resolveChannel(env, "email");
-    if (carrier.ok && carrier.channel.fromEmailSender) {
-      throw new CampaignInputError(422, "campaign.no-sender", "Every email is sent from your sender address, and it is not set. Nothing was created. An Owner sets it in Settings, Business, under Email sender.");
-    }
-  }
-  const smsLine = ch === "sms" && business ? smsFooterFor(business) : null;
-  let audience;
-  try {
-    audience = await resolveAudience(env, segment.rule, ch);
-  } catch (err2) {
-    if (err2 instanceof SegmentTooBroad) throw new CampaignInputError(422, "segment.too-broad", err2.message);
-    if (err2 instanceof SegmentInputError) throw new CampaignInputError(422, "segment.invalid", `The segment's rule cannot be used now: ${err2.problems.join(" ")}`);
-    throw err2;
-  }
-  const frozen = [];
-  let templateRefused = 0;
-  let firstRefusal = null;
-  for (let i4 = 0; i4 < audience.contactIds.length; i4 += CHUNK2) {
-    const part = audience.contactIds.slice(i4, i4 + CHUNK2);
-    const rows = (await db.prepare("SELECT id, name, email, phone FROM contacts WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(part)).all()).results;
-    const byId = new Map(rows.map((r3) => [r3.id, r3]));
-    for (const id of part) {
-      const c2 = byId.get(id);
-      const address = c2 ? ch === "email" ? c2.email : c2.phone : null;
-      if (!c2 || !address) continue;
-      try {
-        const r3 = renderFor(template, c2.name, business);
-        if (smsLine && r3.body.length + 1 + smsLine.text.length > SMS_BODY_MAX) {
-          throw new TemplateError(`The message for this contact is longer than ${SMS_BODY_MAX - 1 - smsLine.text.length} characters, so the opt-out line (${smsLine.text.length} characters, on a line of its own) does not fit in ${SMS_BODY_MAX}.`);
-        }
-      } catch (err2) {
-        if (!(err2 instanceof TemplateError)) throw err2;
-        templateRefused++;
-        firstRefusal ??= err2.message;
-        continue;
-      }
-      frozen.push({ i: id, a: address, n: c2.name });
-    }
-  }
-  if (frozen.length === 0) {
-    throw new CampaignInputError(
-      422,
-      "campaign.empty",
-      firstRefusal ? `Nobody in this segment can get this message: ${firstRefusal} Nothing was created.` : "Nobody in this segment may get a marketing message on this channel now (no address, no consent, or on the suppression or do-not-contact list). Nothing was created."
-    );
-  }
-  const refusal = campaignRefusal(await sendingSettings(env), frozen.length);
-  if (refusal) throw new CampaignInputError(422, "campaign.too-many", refusal);
-  const campaignId = crypto.randomUUID();
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const statements = [
-    db.prepare("INSERT INTO campaigns (id, name, segment_id, channel, subject, body, open_tracking, state, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)").bind(campaignId, name, segment.id, ch, template.subject ?? null, template.body, openTracking ? 1 : 0, by.userId, now)
-  ];
-  for (let i4 = 0; i4 < frozen.length; i4 += CHUNK2) {
-    statements.push(
-      db.prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, address, name, status) SELECT ?, json_extract(value, '$.i'), json_extract(value, '$.a'), json_extract(value, '$.n'), 'queued' FROM json_each(?)").bind(campaignId, JSON.stringify(frozen.slice(i4, i4 + CHUNK2)))
-    );
-  }
-  await db.batch(statements);
-  const mcpCounts = /* @__PURE__ */ new Map();
-  for (const f3 of frozen) {
-    const userId = audience.throughMcp.get(f3.i);
-    if (userId !== void 0) mcpCounts.set(userId, (mcpCounts.get(userId) ?? 0) + 1);
-  }
-  const consentThroughMcp = [...mcpCounts].map(([userId, recipients]) => ({ userId, recipients })).sort((a2, b3) => a2.userId < b3.userId ? -1 : 1);
-  const request = {
-    campaignId,
-    name,
-    channel: ch,
-    template,
-    segment: { id: segment.id, name: segment.name, rule: audience.rule, description: audience.description },
-    audience: { recipients: frozen.length, matched: audience.matched, excluded: audience.excluded, templateRefused, evaluatedAt: audience.evaluatedAt },
-    business,
-    footer: ch === "email" ? footerFor(business, true, template.subject) : smsLine,
-    openTracking,
-    consentRecorders: audience.consentRecorders,
-    ...consentThroughMcp.length > 0 ? { consentThroughMcp } : {}
-  };
-  let ticket;
-  try {
-    ticket = await approvalQueue(env).create({
-      plugin: CORE_REQUESTER,
-      scope: CAMPAIGN_SCOPE,
-      title: `Send a campaign to ${frozen.length.toLocaleString("en-US")} contact${frozen.length === 1 ? "" : "s"}`,
-      request,
-      ...by.via === "mcp" ? { requestedBy: by.userId } : { runBy: by.userId }
-    });
-  } catch (err2) {
-    await db.batch([db.prepare("DELETE FROM campaign_recipients WHERE campaign_id = ?").bind(campaignId), db.prepare("DELETE FROM campaigns WHERE id = ?").bind(campaignId)]);
-    throw err2;
-  }
-  await db.prepare("UPDATE campaigns SET approval_id = ? WHERE id = ?").bind(ticket.approvalId, campaignId).run();
-  return { campaignId, ticket, recipients: frozen.length };
-}
-async function frozenRows(env, campaignId) {
-  const db = await database(env);
-  return (await db.prepare("SELECT contact_id, address, name FROM campaign_recipients WHERE campaign_id = ? ORDER BY contact_id").bind(campaignId).all()).results;
-}
-async function campaignPayload(env, a2) {
-  const req = a2.request;
-  const rows = await frozenRows(env, req.campaignId);
-  const settings = await sendingSettings(env);
-  const samples = rows.slice(0, CARD_SAMPLES).map((r3) => {
-    let rendered = null;
-    try {
-      rendered = renderFor(req.template, r3.name, req.business);
-    } catch {
-      rendered = null;
-    }
-    return { contactId: r3.contact_id, name: r3.name, address: r3.address, message: rendered ? { ...rendered.subject !== void 0 ? { subject: rendered.subject } : {}, body: rendered.body } : null, vars: rendered?.vars ?? [] };
-  });
-  const throughMcp = await Promise.all((req.consentThroughMcp ?? []).map(async (r3) => ({ userId: r3.userId, name: (await getUser(env, r3.userId))?.name ?? null, recipients: r3.recipients })));
-  return {
-    kind: "campaign",
-    campaignId: req.campaignId,
-    name: req.name,
-    channel: req.channel,
-    purpose: { kind: "marketing" },
-    template: req.template,
-    segment: req.segment,
-    audience: { ...req.audience, recipients: rows.length, frozen: req.audience.recipients, removed: req.audience.recipients - rows.length },
-    recipientsDigest: await sha2562(JSON.stringify(rows.map((r3) => [r3.contact_id, r3.address, r3.name]))),
-    samples,
-    business: req.business,
-    ...req.footer ? { footer: req.footer } : {},
-    openTracking: { on: req.openTracking, active: false },
-    limits: { campaignRecipients: settings.campaignRecipients, refusal: campaignRefusal(settings, rows.length), dailyMessages: settings.dailyMessages, days: daysToSend(rows.length, settings.dailyMessages) },
-    channelConnected: (await resolveChannel(env, req.channel)).ok,
-    ...throughMcp.length > 0 ? { consentThroughMcp: throughMcp } : {}
-  };
-}
-var failed2 = (reason) => ({ ok: false, error: reason, reason });
-async function campaignRow(env, id) {
-  const db = await database(env);
-  return db.prepare("SELECT * FROM campaigns WHERE id = ?").bind(id).first();
-}
-async function performCampaign(env, a2) {
-  const req = a2.request;
-  const db = await database(env);
-  const row = await campaignRow(env, req.campaignId);
-  if (!row || row.state !== "pending") return failed2("This campaign is no longer waiting for sign-off, so nothing was sent.");
-  const end = async (reason) => {
-    await db.batch([
-      db.prepare("UPDATE campaigns SET state = 'failed', reason = ?, finished_at = ? WHERE id = ? AND state = 'pending'").bind(reason, (/* @__PURE__ */ new Date()).toISOString(), row.id),
-      db.prepare("DELETE FROM campaign_recipients WHERE campaign_id = ?").bind(row.id)
-    ]);
-    return failed2(reason);
-  };
-  const n3 = (await db.prepare("SELECT COUNT(*) AS n FROM campaign_recipients WHERE campaign_id = ?").bind(row.id).first())?.n ?? 0;
-  if (n3 === 0) return end("Every recipient of this campaign was removed before it was approved, so nothing was sent.");
-  const refusal = campaignRefusal(await sendingSettings(env), n3);
-  if (refusal) return end(refusal.replace("Nothing was created.", "Nothing was sent."));
-  const now = await businessForTemplate(env);
-  if (req.business?.name !== now?.name || req.business?.address !== now?.address) {
-    return end("The business name or address in Settings, Business changed after this campaign was made, and its messages use them, so what was approved is no longer what would go out. Nothing was sent. Make the campaign again, so the new text can be approved.");
-  }
-  const smsRefusal = await smsCampaignRefusal(env, row.channel);
-  if (smsRefusal) return end(smsRefusal);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const r3 = await db.prepare("UPDATE campaigns SET state = 'sending', approved_by = ?, approved_at = ? WHERE id = ? AND state = 'pending'").bind(a2.decidedBy?.userId ?? null, at, row.id).run();
-  if ((r3.meta.changes ?? 0) === 0) return failed2("This campaign is no longer waiting for sign-off, so nothing was sent.");
-  return { ok: true, campaignId: row.id, recipients: n3, note: "Sending started. Progress and results are on the campaign." };
-}
-var ENDED = { rejected: "rejected", changes_requested: "rejected", expired: "expired", withdrawn: "withdrawn" };
-async function endCampaignTicket(env, a2) {
-  if (a2.scope !== CAMPAIGN_SCOPE) return false;
-  const to = ENDED[a2.state];
-  if (!to) return false;
-  const id = a2.request.campaignId;
-  const db = await database(env);
-  const [r3] = await db.batch([
-    db.prepare("UPDATE campaigns SET state = ?, finished_at = ? WHERE id = ? AND state = 'pending'").bind(to, (/* @__PURE__ */ new Date()).toISOString(), id),
-    db.prepare("DELETE FROM campaign_recipients WHERE campaign_id = ? AND EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND state = ?)").bind(id, id, to)
-  ]);
-  return (r3.meta.changes ?? 0) > 0;
-}
-var CAMPAIGN_PER_RUN = 50;
-var CAMPAIGN_RUN_MS = 5e4;
-var STALE_MS = 15 * 6e4;
-var RATE_WAIT_MS = 5 * 6e4;
-var CAMPAIGN_STALE_REASON = "The run sending this message stopped before it finished, so it may have been sent. It is not sent again.";
-var CAMPAIGN_STOPPED_REASON = "The campaign was stopped before this message went out.";
-var CAMPAIGN_THREW_REASON = "The send of this message broke off before the kernel knew how it ended, so it may have been sent. It is not sent again.";
-async function stopWith(env, campaignId, reason, by) {
-  const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const [r3] = await db.batch([
-    db.prepare("UPDATE campaigns SET state = 'stopped', reason = ?, stopped_by = ?, finished_at = ?, waiting_until = NULL WHERE id = ? AND state = 'sending'").bind(reason, by, at, campaignId),
-    db.prepare("UPDATE campaign_recipients SET status = 'cancelled', reason = ?, at = ? WHERE campaign_id = ? AND status = 'queued' AND EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND state = 'stopped')").bind(CAMPAIGN_STOPPED_REASON, at, campaignId, campaignId)
-  ]);
-  return (r3.meta.changes ?? 0) > 0;
-}
-async function stopCampaign(env, id, by) {
-  const row = await campaignRow(env, id);
-  if (!row) return { ok: false, status: 404, error: "No such campaign." };
-  if (row.state === "pending") return { ok: false, status: 409, error: "This campaign waits for sign-off; reject it in the approval inbox instead." };
-  if (row.state !== "sending") return { ok: false, status: 409, error: `This campaign is ${row.state}, so it cannot be stopped.` };
-  if (!await stopWith(env, id, "Stopped by a workspace user.", by.userId)) return { ok: false, status: 409, error: "This campaign changed at the same time. Reload and try again." };
-  await finish(env, id);
-  return { ok: true };
-}
-async function sendOne(env, c2, req, r3) {
-  const db = await database(env);
-  const settle = (status, reason2, providerRef = null) => db.prepare("UPDATE campaign_recipients SET status = ?, reason = ?, provider_ref = ?, lease = NULL, at = ? WHERE campaign_id = ? AND contact_id = ? AND status = 'sending'").bind(status, reason2, providerRef, (/* @__PURE__ */ new Date()).toISOString(), c2.id, r3.contact_id).run();
-  const requeue = () => db.prepare("UPDATE campaign_recipients SET status = 'queued', lease = NULL WHERE campaign_id = ? AND contact_id = ? AND status = 'sending'").bind(c2.id, r3.contact_id).run();
-  let text;
-  try {
-    const x2 = renderFor(req.template, r3.name, req.business);
-    text = { body: x2.body, ...x2.subject !== void 0 ? { subject: x2.subject } : {} };
-  } catch (err2) {
-    await settle("skipped", `The message could not be written for this contact: ${err2 instanceof Error ? err2.message : "the template refused it"}`);
-    return "next";
-  }
-  const stored = {
-    message: { contactId: r3.contact_id, channel: c2.channel, ...text },
-    recipient: { contactId: r3.contact_id, name: r3.name, email: c2.channel === "email" ? r3.address : null, phone: c2.channel === "sms" ? r3.address : null },
-    purpose: { kind: "marketing" },
-    consent: null,
-    ...req.footer ? { footer: req.footer } : {}
-  };
-  let res;
-  try {
-    res = await deliverContactMessage(env, CORE_REQUESTER, c2.approval_id ?? c2.id, stored, null, { campaign: c2.id });
-  } catch (err2) {
-    if (err2 instanceof SendDeferred) {
-      await requeue();
-      await db.prepare("UPDATE campaigns SET waiting_until = ? WHERE id = ? AND state = 'sending'").bind(err2.until, c2.id).run();
-      return "day-full";
-    }
-    const message2 = errorMessage(err2);
-    if (message2.startsWith("the contact no longer exists") || / changed after this was approved/.test(message2)) {
-      await settle("skipped", `Not sent: ${message2}.`);
-      return "next";
-    }
-    console.error(`campaign ${c2.id}: a send threw: ${message2}`);
-    await settle("unknown", CAMPAIGN_THREW_REASON);
-    return "next";
-  }
-  if (res.ok) {
-    await settle("sent", null, typeof res.providerRef === "string" ? res.providerRef : null);
-    return "next";
-  }
-  const error = typeof res.error === "string" ? res.error : "";
-  const reason = typeof res.reason === "string" ? res.reason : "The channel did not send it.";
-  switch (classify(error)) {
-    case "skip":
-      await settle("skipped", reason);
-      return "next";
-    case "wait": {
-      await requeue();
-      const until = /E_DAILY_LIMIT_EXCEEDED/.test(error) ? new Date(nextUtcDay(Date.now())).toISOString() : new Date(Date.now() + RATE_WAIT_MS).toISOString();
-      await db.prepare("UPDATE campaigns SET waiting_until = ? WHERE id = ? AND state = 'sending'").bind(until, c2.id).run();
-      return "campaign-waits";
-    }
-    case "unknown":
-      await settle("unknown", reason);
-      return "next";
-    case "stop":
-      await settle("cancelled", reason);
-      await stopWith(env, c2.id, reason, null);
-      return "campaign-stopped";
-    default:
-      await settle("failed", reason);
-      return "next";
-  }
-}
-async function finish(env, id) {
-  const db = await database(env);
-  await db.prepare("UPDATE campaigns SET state = 'done', finished_at = ?, waiting_until = NULL WHERE id = ? AND state = 'sending' AND NOT EXISTS (SELECT 1 FROM campaign_recipients WHERE campaign_id = ? AND status IN ('queued', 'sending'))").bind((/* @__PURE__ */ new Date()).toISOString(), id, id).run();
-  const c2 = await campaignRow(env, id);
-  if (!c2 || c2.state !== "done" && c2.state !== "stopped") return;
-  const counts2 = await recipientCounts(env, id);
-  const systemStop = c2.state === "stopped" && c2.stopped_by === null;
-  if (counts2.failed + counts2.unknown === 0 && !systemStop) return;
-  const claim = await db.prepare("UPDATE campaigns SET failure_noticed = 1 WHERE id = ? AND failure_noticed = 0").bind(id).run();
-  if ((claim.meta.changes ?? 0) === 0) return;
-  await noticeFailure2(env, c2, counts2);
-}
-async function noticeFailure2(env, c2, counts2) {
-  try {
-    const owners = (await listUsers(env, { roles: ["owner"] })).filter((u2) => u2.active).map((u2) => u2.id);
-    const extra = [];
-    for (const id of [c2.approved_by, c2.created_by]) {
-      if (!id) continue;
-      const u2 = await getUser(env, id);
-      if (u2?.active) extra.push(u2.id);
-    }
-    const n3 = (x2) => x2.toLocaleString("en-US");
-    const stopped = c2.state === "stopped" && c2.stopped_by === null ? ` It stopped before the end: ${c2.reason ?? "the channel refused it."}` : "";
-    await notifyUsers(env, "core", [.../* @__PURE__ */ new Set([...owners, ...extra])], {
-      title: "A campaign did not reach everyone",
-      body: `Campaign ${c2.id} (approved in sign-off ${c2.approval_id ?? "unknown"}): ${n3(counts2.sent)} sent, ${n3(counts2.failed)} failed, ${n3(counts2.unknown)} may or may not have been sent, ${n3(counts2.skipped)} skipped (consent, suppression or a changed address), ${n3(counts2.cancelled)} not sent.${stopped} Nothing will retry them. The campaign lists each recipient's outcome.`,
-      link: "#/campaigns"
-    });
-  } catch (err2) {
-    console.error(`could not send the failure notice of campaign ${c2.id}: ${errorMessage(err2)}`);
-  }
-}
-async function sendCampaigns(env, o3 = {}) {
-  const db = await database(env);
-  const start = Date.now();
-  const perRun = o3.perRun ?? CAMPAIGN_PER_RUN;
-  const budget = o3.budgetMs ?? CAMPAIGN_RUN_MS;
-  const staleRows = await db.prepare("UPDATE campaign_recipients SET status = 'unknown', reason = ?, lease = NULL, at = ? WHERE status = 'sending' AND lease <= ? RETURNING campaign_id").bind(CAMPAIGN_STALE_REASON, new Date(start).toISOString(), new Date(start - STALE_MS).toISOString()).all();
-  for (const id of new Set(staleRows.results.map((r3) => r3.campaign_id))) await finish(env, id);
-  const now = new Date(start).toISOString();
-  const campaigns = (await db.prepare("SELECT * FROM campaigns WHERE state = 'sending' AND (waiting_until IS NULL OR waiting_until <= ?) ORDER BY approved_at, id").bind(now).all()).results;
-  let handled = 0;
-  for (const c2 of campaigns) {
-    const a2 = c2.approval_id ? await approvalQueue(env).get(c2.approval_id) : null;
-    if (!a2 || a2.scope !== CAMPAIGN_SCOPE) {
-      await stopWith(env, c2.id, "Its sign-off could not be read, so nothing more was sent.", null);
-      await finish(env, c2.id);
-      continue;
-    }
-    const req = a2.request;
-    if (c2.waiting_until) await db.prepare("UPDATE campaigns SET waiting_until = NULL WHERE id = ?").bind(c2.id).run();
-    for (; ; ) {
-      if (handled >= perRun || Date.now() - start >= budget) return { handled, stale: staleRows.results.length };
-      const r3 = await db.prepare(
-        `UPDATE campaign_recipients SET status = 'sending', lease = ?
-           WHERE campaign_id = ? AND status = 'queued' AND contact_id = (SELECT contact_id FROM campaign_recipients WHERE campaign_id = ? AND status = 'queued' ORDER BY contact_id LIMIT 1)
-             AND EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND state = 'sending')
-           RETURNING *`
-      ).bind((/* @__PURE__ */ new Date()).toISOString(), c2.id, c2.id, c2.id).first();
-      if (!r3) {
-        await finish(env, c2.id);
-        break;
-      }
-      const next2 = await sendOne(env, c2, req, r3);
-      handled++;
-      if (next2 === "day-full") return { handled, stale: staleRows.results.length };
-      if (next2 !== "next") {
-        await finish(env, c2.id);
-        break;
-      }
-    }
-  }
-  return { handled, stale: staleRows.results.length };
-}
-async function recipientCounts(env, id) {
-  const db = await database(env);
-  const out = { queued: 0, sending: 0, sent: 0, skipped: 0, failed: 0, unknown: 0, cancelled: 0, total: 0 };
-  for (const r3 of (await db.prepare("SELECT status, COUNT(*) AS n FROM campaign_recipients WHERE campaign_id = ? GROUP BY status").bind(id).all()).results) {
-    out[r3.status] = r3.n;
-    out.total += r3.n;
-  }
-  return out;
-}
-var wrap2 = (text) => ({ kind: "untrusted_text", text, source: "form" });
-function view(c2, counts2) {
-  return {
-    campaignId: c2.id,
-    approvalId: c2.approval_id,
-    name: wrap2(c2.name),
-    channel: c2.channel,
-    message: { ...c2.subject !== null ? { subject: wrap2(c2.subject) } : {}, body: wrap2(c2.body) },
-    openTracking: { on: c2.open_tracking === 1, active: false },
-    state: c2.state,
-    reason: c2.reason,
-    createdBy: c2.created_by,
-    createdAt: c2.created_at,
-    approvedBy: c2.approved_by,
-    approvedAt: c2.approved_at,
-    stoppedBy: c2.stopped_by,
-    finishedAt: c2.finished_at,
-    waitingUntil: c2.waiting_until,
-    counts: counts2
-  };
-}
-async function listCampaigns(env, limit = 50) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM campaigns ORDER BY created_at DESC, id DESC LIMIT ?").bind(Math.min(Math.max(1, limit), 200)).all()).results;
-  return Promise.all(rows.map(async (c2) => view(c2, await recipientCounts(env, c2.id))));
-}
-async function getCampaign(env, id) {
-  const c2 = await campaignRow(env, id);
-  return c2 ? view(c2, await recipientCounts(env, c2.id)) : null;
-}
-async function campaignRecipients(env, id, o3 = {}) {
-  if (!await campaignRow(env, id)) return null;
-  const limit = Math.min(Math.max(1, o3.limit ?? 50), RECIPIENTS_PAGE);
-  const db = await database(env);
-  const rows = (await db.prepare(`SELECT * FROM campaign_recipients WHERE campaign_id = ?${o3.after !== void 0 ? " AND contact_id > ?" : ""} ORDER BY contact_id LIMIT ?`).bind(id, ...o3.after !== void 0 ? [o3.after] : [], limit + 1).all()).results;
-  const page = rows.slice(0, limit);
-  return {
-    recipients: page.map((r3) => ({ contactId: r3.contact_id, name: r3.name === null ? null : wrap2(r3.name), address: r3.address, status: r3.status, reason: r3.reason, at: r3.at })),
-    next: rows.length > limit ? page[page.length - 1].contact_id : null
-  };
-}
-
-// worker/kernel/deletion.ts
-var CONTACT_DELETED_EVENT = "crm.contact.deleted";
-var DELETED_MARKER = "[deleted contact]";
-var CONTACT_SCOPES = ["crm.contacts.read", "crm.contacts.write", "crm.timeline.read", "crm.timeline.write", "crm.consent.write", "crm.fields.write", "crm.deals.read", "crm.deals.write", "notify.contact", "events.subscribe"];
-var DeletionError = class extends Error {
-};
-async function deleteContact(env, contactId, by) {
-  if (typeof contactId !== "string" || contactId === "") throw new DeletionError("contactId must be a string");
-  const db = await database(env);
-  const contact2 = await db.prepare("SELECT id, email, phone FROM contacts WHERE id = ?").bind(contactId).first();
-  if (!contact2) return null;
-  const id = crypto.randomUUID();
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const listing = await listStatements(db, env, [{ channel: "email", value: contact2.email }, { channel: "sms", value: contact2.phone }], now);
-  const subscribers = new Set(await subscribersOf(env, CONTACT_DELETED_EVENT));
-  const expected = (await installedPlugins(env)).filter((p) => subscribers.has(p.name) || effectiveScopes(p.manifest.scopes).some((s3) => CONTACT_SCOPES.includes(s3))).map((p) => ({ plugin: p.name, status: subscribers.has(p.name) ? "waiting" : "not_subscribed" }));
-  for (const k2 of await keptPluginData(env)) {
-    if (!expected.some((e3) => e3.plugin === k2.name)) expected.push({ plugin: k2.name, status: "kept_data" });
-  }
-  const counts2 = async (table) => (await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE contact_id = ?`).bind(contact2.id).first()).n;
-  const dealIds = (await db.prepare("SELECT id FROM deals WHERE contact_id = ?").bind(contact2.id).all()).results.map((r3) => r3.id);
-  const timelineEntries = await counts2("timeline");
-  const consentRecords = await counts2("contact_consents");
-  const phoneNeedles = contact2.phone === null ? [] : [contact2.phone, ...phoneForms(contact2.phone, await defaultCountryCode(env))];
-  const needles = [...new Set([contact2.id, contact2.email, ...phoneNeedles].filter((n3) => n3 !== null && n3 !== ""))].sort((a2, b3) => b3.length - a2.length);
-  const sweep = (table, cols) => needles.map(
-    (n3) => db.prepare(`UPDATE ${table} SET ${cols.map((c2) => `${c2} = CASE WHEN ${c2} IS NULL THEN NULL ELSE replace(${c2}, ?1, ?2) END`).join(", ")} WHERE ${cols.map((c2) => `instr(COALESCE(${c2}, ''), ?1) > 0`).join(" OR ")}`).bind(n3, DELETED_MARKER)
-  );
-  await db.batch([
-    ...listing,
-    db.prepare("DELETE FROM timeline WHERE contact_id = ?").bind(contact2.id),
-    db.prepare("DELETE FROM consents WHERE contact_id = ?").bind(contact2.id),
-    db.prepare("DELETE FROM contact_consents WHERE contact_id = ?").bind(contact2.id),
-    db.prepare("DELETE FROM deals WHERE contact_id = ?").bind(contact2.id),
-    // Plugin-declared field values and the tag index (issue #168).
-    db.prepare("DELETE FROM contact_field_values WHERE contact_id = ?").bind(contact2.id),
-    db.prepare("DELETE FROM contact_tags WHERE contact_id = ?").bind(contact2.id),
-    db.prepare("DELETE FROM contacts WHERE id = ?").bind(contact2.id),
-    // An event about the contact keeps only the marker.
-    db.prepare("UPDATE events SET payload = ? WHERE instr(payload, ?) > 0").bind(JSON.stringify({ deletedContact: DELETED_MARKER }), contact2.id),
-    ...sweep("timeline", ["summary", "data"]),
-    ...sweep("contact_field_values", ["text_value"]),
-    ...sweep("events", ["payload"]),
-    ...sweep("plugin_log", ["message", "data"]),
-    ...sweep("notifications", ["title", "body"]),
-    ...sweep("workflow_runs", ["outcome"]),
-    // Issue #167: the automation send record keeps its place in the daily
-    // cap, but no longer names the contact (the row id keeps it unique).
-    db.prepare("UPDATE automation_sends SET contact_id = ? || ' ' || id WHERE contact_id = ?").bind(DELETED_MARKER, contact2.id),
-    // Issue #160: the contact leaves every campaign's frozen list (its
-    // address and name with it), whatever the campaign's state, so a
-    // campaign waiting for sign-off or still sending never reaches it.
-    db.prepare("DELETE FROM campaign_recipients WHERE contact_id = ?").bind(contact2.id),
-    db.prepare("INSERT INTO contact_deletions (id, deleted_by, deleted_at, event_id, counts) VALUES (?, ?, ?, NULL, ?)").bind(id, by.userId, now, JSON.stringify({ timelineEntries, deals: dealIds.length, consentRecords, approvalsWithdrawn: 0, sendsEnded: 0, approvalsCleaned: 0 })),
-    ...expected.map((e3) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?)").bind(id, e3.plugin, e3.status, now))
-  ]);
-  let approvalsWithdrawn = 0;
-  let approvalsCleaned = 0;
-  let sendsEnded = 0;
-  let warning;
-  try {
-    const reason = `The contact this request was about was deleted on request (deletion ${id}), so it was withdrawn and nothing was performed.`;
-    const r3 = await approvalQueue(env).forgetContact(contact2.id, needles, DELETED_MARKER, reason, deferredFailure(DEFERRED_CONTACT_DELETED_REASON));
-    approvalsWithdrawn = r3.withdrawn.length;
-    approvalsCleaned = r3.scrubbed;
-    sendsEnded = r3.ended.length;
-    for (const t4 of [...r3.withdrawn, ...r3.ended]) await signalTicket(env, t4);
-  } catch (err2) {
-    console.error(`contact deletion ${id}: the approval queue could not be cleaned: ${errorMessage(err2)}`);
-    warning = "The contact was deleted, but its details could not be removed from the approval inbox. A waiting message to it can no longer be sent.";
-  } finally {
-    await db.prepare("UPDATE contact_deletions SET counts = ? WHERE id = ?").bind(JSON.stringify({ timelineEntries, deals: dealIds.length, consentRecords, approvalsWithdrawn, sendsEnded, approvalsCleaned }), id).run();
-  }
-  for (const e3 of expected) {
-    if (e3.status === "not_subscribed") {
-      await logSafe(env, e3.plugin, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${id}), and plugin ${e3.plugin} was not told, because it does not handle the ${CONTACT_DELETED_EVENT} event. Data it keeps about that contact may remain.`, { deletionId: id, reason: "not subscribed" });
-    } else if (e3.status === "kept_data") {
-      await logSafe(env, e3.plugin, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${id}), and plugin ${e3.plugin} was not told, because it is uninstalled and its database is kept. Data it keeps about that contact may remain; a reinstall that restores the data lists this deletion.`, { deletionId: id, reason: "uninstalled, data kept" });
-    }
-  }
-  try {
-    const ev = await emitEvent(env, "core", CONTACT_DELETED_EVENT, { contactId: contact2.id, deletionId: id, dealIds }, null, null);
-    await db.prepare("UPDATE contact_deletions SET event_id = ? WHERE id = ?").bind(ev.eventId, id).run();
-  } catch (err2) {
-    console.error(`contact deletion ${id}: the ${CONTACT_DELETED_EVENT} event was not emitted: ${errorMessage(err2)}`);
-  }
-  const done = await getDeletion(env, id);
-  return warning ? { ...done, warning } : done;
-}
-async function logSafe(env, plugin, kind, message2, data) {
-  try {
-    await pluginLog(env, plugin, kind, message2, data);
-  } catch (err2) {
-    console.error(`could not log a contact deletion for ${plugin}: ${errorMessage(err2)}`);
-  }
-}
-async function recordConfirmations(env, deletionId, confirmed, failed3, notDelivered = []) {
-  if (typeof deletionId !== "string") return;
-  const db = await database(env);
-  if (!await db.prepare("SELECT 1 FROM contact_deletions WHERE id = ?").bind(deletionId).first()) return;
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const set = (plugin, status) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (deletion_id, plugin) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at").bind(deletionId, plugin, status, now);
-  if (confirmed.length + failed3.length + notDelivered.length > 0) await db.batch([...confirmed.map((p) => set(p, "confirmed")), ...failed3.map((p) => set(p, "failed")), ...notDelivered.map((p) => set(p, "not_subscribed"))]);
-  for (const p of notDelivered) {
-    await logSafe(env, p, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${deletionId}), and plugin ${p} was not told: the ${CONTACT_DELETED_EVENT} event was not delivered to it (it no longer subscribes, or it lacks the read scope). Data it keeps about that contact may remain.`, { deletionId, reason: "not delivered" });
-  }
-  for (const p of confirmed) await logSafe(env, p, "contact.deletion.confirmed", `Plugin ${p} confirmed that it handled the deletion of a contact (deletion ${deletionId}).`, { deletionId });
-  for (const p of failed3) {
-    await logSafe(env, p, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${deletionId}), and plugin ${p} did not confirm it: its ${CONTACT_DELETED_EVENT} handler failed. Data it keeps about that contact may remain.`, { deletionId, reason: "handler failed" });
-  }
-}
-async function missedDeletions(env, plugin, since) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT d.deleted_at AS at FROM contact_deletion_plugins p JOIN contact_deletions d ON d.id = p.deletion_id WHERE p.plugin = ? AND p.status = 'kept_data' AND d.deleted_at >= ? ORDER BY d.deleted_at DESC").bind(plugin, since).all()).results;
-  return { count: rows.length, dates: rows.slice(0, 50).map((r3) => r3.at) };
-}
-async function withPlugins(env, rows) {
-  if (rows.length === 0) return [];
-  const db = await database(env);
-  const out = [];
-  for (const r3 of rows) {
-    const plugins2 = (await db.prepare("SELECT plugin, status, updated_at FROM contact_deletion_plugins WHERE deletion_id = ? ORDER BY plugin").bind(r3.id).all()).results.map((p) => ({ plugin: p.plugin, status: p.status, updatedAt: p.updated_at }));
-    out.push({ id: r3.id, deletedBy: r3.deleted_by, deletedAt: r3.deleted_at, eventId: r3.event_id, counts: JSON.parse(r3.counts), plugins: plugins2 });
-  }
-  return out;
-}
-async function getDeletion(env, id) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT * FROM contact_deletions WHERE id = ?").bind(id).first();
-  return r3 ? (await withPlugins(env, [r3]))[0] : null;
-}
-async function listDeletions(env) {
-  const db = await database(env);
-  return withPlugins(env, (await db.prepare("SELECT * FROM contact_deletions ORDER BY deleted_at DESC, id DESC LIMIT 50").all()).results);
-}
-
-// worker/kernel/workflows.ts
-import { WorkflowEntrypoint } from "cloudflare:workers";
-var ONCE = { retries: { limit: 0, delay: 1e3 } };
-var waitMs = (until) => Math.max(1e3, Math.min(MAX_WAIT_MS, Date.parse(until) - Date.now()));
-async function adHocTitle(env, userId) {
-  if (!userId) return "Sign-off requested by a workspace user";
-  const u2 = await getUser(env, userId);
-  const one = (x2) => reveal(x2, { newlines: false });
-  return `Sign-off requested by workspace user ${one(u2?.email ?? userId)}${u2?.disabled ? " (this user is now disabled)" : ""}`;
-}
-var TicketWorkflow = class extends WorkflowEntrypoint {
-  async run(event, step) {
-    const { approvalId } = event.payload;
-    const queue = approvalQueue(this.env);
-    await step.do("notify approvers", ONCE, async () => {
-      const a2 = await queue.get(approvalId);
-      if (!a2 || a2.state !== "pending") return 0;
-      const roles = MARKETER_SCOPES.includes(a2.scope) ? ["owner", "marketer"] : ["owner"];
-      const to = a2.approver ? [a2.approver.userId] : (await listUsers(this.env, { roles })).filter((u2) => u2.active && !recordedOwnConsent(u2, a2)).map((u2) => u2.id);
-      return notifyUsers(this.env, "core", to, {
-        // A ticket a workspace user asked for over MCP has plugin "core".
-        // The requester is named the way the inbox card names them (issue
-        // #31): by email, or the user id if the user is gone, with hidden
-        // characters shown. Plain text; nothing the user typed as a name.
-        // A workspace user asked to turn an automation on (issue #167); its
-        // name is a manifest identifier the validator checked.
-        // A campaign (issue #160): its size only; the name is the person's.
-        title: a2.scope === CAMPAIGN_SCOPE ? `Sign-off requested: a campaign to ${Number(a2.request.audience?.recipients ?? 0).toLocaleString("en-US")} contacts` : a2.plugin === CORE_REQUESTER ? await adHocTitle(this.env, a2.requestedBy?.userId) : a2.scope === AUTOMATION_SCOPE ? `Sign-off requested: turn on automation ${a2.request.automation} of plugin ${a2.plugin}` : `Sign-off requested by plugin ${a2.plugin}`,
-        body: a2.scope === AUTOMATION_SCOPE ? "Its messages would then be sent without a sign-off each. Open the approval inbox to see every text, the trigger, the daily cap and the end date." : a2.scope === CAMPAIGN_SCOPE ? "One approval sends one message to every contact on its list. Open the approval inbox to see the message, the segment, the recipients and what was left out." : `Permission used: ${a2.scope}. Open the approval inbox to see exactly what it asks for.`,
-        link: "#/approvals"
-      });
-    });
-    const timeout = await step.do("wait time", async () => waitMs(event.payload.expiresAt));
-    try {
-      await step.waitForEvent("wait for decision", { type: "decided", timeout });
-    } catch (err2) {
-      if (!isWaitTimeout(err2)) throw err2;
-      await step.do("expire", async () => (await queue.expire(approvalId)).changed);
-      await step.do("end waiting send", async () => {
-        const a2 = await queue.get(approvalId);
-        return a2 ? endExpiredDeferred(this.env, a2) : false;
-      });
-    }
-    const state2 = await step.do("read outcome", async () => (await queue.get(approvalId))?.state ?? "missing");
-    await step.do("end campaign", ONCE, async () => {
-      const a2 = await queue.get(approvalId);
-      return a2 ? endCampaignTicket(this.env, a2) : false;
-    });
-    await step.do("tell plugin", ONCE, async () => {
-      const a2 = await queue.get(approvalId);
-      if (!a2 || a2.state === "pending" || isKernelScope(a2.scope) || a2.plugin === CORE_REQUESTER) return { called: false };
-      try {
-        return { called: await plugins(this.env, a2.plugin).approvalDecided(toStatus(a2)) };
-      } catch (err2) {
-        return { called: false, error: errorMessage(err2) };
-      }
-    });
-    return { state: state2 };
-  }
-};
-async function setPhase(env, id, phase, outcome) {
-  const db = await database(env);
-  await db.prepare(`UPDATE workflow_runs SET phase = ?, outcome = COALESCE(?, outcome), updated_at = ? WHERE instance_id = ?${phase === "done" ? "" : " AND phase != 'done'"}`).bind(phase, outcome === void 0 ? null : JSON.stringify(outcome), (/* @__PURE__ */ new Date()).toISOString(), id).run();
-}
-async function stillAllowed(env, plugin, workflow, instanceId) {
-  const db = await database(env);
-  const run = await db.prepare("SELECT phase FROM workflow_runs WHERE instance_id = ?").bind(instanceId).first();
-  if (run?.phase === "done") return "the kernel already ended this run";
-  const m = await plugins(env, plugin).manifest();
-  if (!m) return `plugin ${plugin} is not installed`;
-  if (!effectiveScopes(m.scopes).includes("workflows.run")) return `plugin ${plugin} no longer holds workflows.run`;
-  if (!(m.workflows ?? []).some((w) => w.name === workflow)) return `plugin ${plugin} no longer declares workflow ${workflow}`;
-  return null;
-}
-async function runLog(env, plugin, kind, message2, data) {
-  try {
-    await pluginLog(env, plugin, kind, message2, data);
-  } catch (err2) {
-    console.error(`could not write the run log of ${plugin}: ${errorMessage(err2)}`);
-  }
-}
-var PluginWorkflow = class extends WorkflowEntrypoint {
-  async run(event, step) {
-    const { plugin, workflow, steps, input: input2 } = event.payload;
-    const cause = event.payload.cause ?? null;
-    const startedBy = event.payload.startedBy ?? null;
-    const id = event.instanceId;
-    const n3 = steps.length;
-    const where = (i4) => `Workflow ${workflow}, step ${i4 + 1} of ${n3}`;
-    const log2 = (name, kind, message2, data = {}) => step.do(name, async () => runLog(this.env, plugin, kind, message2, { instanceId: id, workflow, ...data }));
-    await log2("log start", "workflow.started", `Workflow ${workflow} started with ${n3} steps.`);
-    for (let i4 = 0; i4 < steps.length; i4++) {
-      const s3 = steps[i4];
-      const blocked = await step.do(`check ${i4}`, async () => stillAllowed(this.env, plugin, workflow, id));
-      if (blocked !== null) {
-        const out = { outcome: "stopped", step: i4, reason: blocked };
-        await step.do(`phase ${i4} stopped`, async () => setPhase(this.env, id, "done", out));
-        await log2(`log ${i4} stopped`, "workflow.stopped", `${where(i4)}: stopped, because ${blocked}.`, { step: i4 + 1 });
-        return out;
-      }
-      if ("sleep" in s3) {
-        await step.do(`phase ${i4} sleeping`, async () => setPhase(this.env, id, "sleeping"));
-        await log2(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting ${s3.sleep}.`, { step: i4 + 1 });
-        await step.sleep(`sleep ${i4}`, testSleepMs(parseDuration(s3.sleep) ?? 1e3, this.env));
-        continue;
-      }
-      const r3 = await step.do(`call ${i4} ${s3.call}`, ONCE, async () => {
-        await setPhase(this.env, id, "running");
-        try {
-          const res = await plugins(this.env, plugin).callAction(s3.call, input2, { origin: "workflow" }, cause, startedBy, { instanceId: id, workflow, step: i4, action: s3.call, trigger: event.payload.trigger ?? null, steps });
-          return res.ok ? {} : { failed: res.error };
-        } catch (err2) {
-          return { failed: errorMessage(err2) };
-        }
-      });
-      if (r3.failed !== void 0) {
-        const out = { outcome: "failed", step: i4, error: r3.failed };
-        await step.do(`phase ${i4} failed`, async () => setPhase(this.env, id, "done", out));
-        await log2(`log ${i4} failed`, "workflow.failed", `${where(i4)}: action ${s3.call} failed, so the workflow ended. The error is in the details.`, { step: i4 + 1, error: pluginText(r3.failed) });
-        return out;
-      }
-      await log2(`log ${i4} call`, "workflow.ran", `${where(i4)}: ran action ${s3.call}.`, { step: i4 + 1, action: s3.call });
-    }
-    await step.do("phase done", async () => setPhase(this.env, id, "done", { outcome: "complete" }));
-    await log2("log done", "workflow.finished", `Workflow ${workflow} finished.`);
-    return { outcome: "complete" };
-  }
-};
-var WorkflowInputError = class extends Error {
-};
-async function startRun(env, plugin, declared, name, input2, options, cause = null, startedBy = null, trigger = null) {
-  const wf = declared.find((w) => w.name === name);
-  if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) throw new WorkflowInputError("input must be an object");
-  if (JSON.stringify(input2).length > 16384) throw new WorkflowInputError("input must be at most 16384 characters as JSON");
-  if (options?.key !== void 0 && (typeof options.key !== "string" || options.key === "" || options.key.length > 200)) throw new WorkflowInputError("key must be 1 to 200 characters");
-  const instanceId = options?.key !== void 0 ? `w-${await sha2562(`${plugin}
-${name}
-${options.key}`)}` : `w-${crypto.randomUUID()}`;
-  const db = await database(env);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const ins = await db.prepare("INSERT OR IGNORE INTO workflow_runs (instance_id, plugin, workflow, phase, started_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?)").bind(instanceId, plugin, name, now, now).run();
-  if (ins.meta.changes === 0) return { instanceId };
-  try {
-    await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input2, cause, ...startedBy ? { startedBy } : {}, ...trigger ? { trigger } : {} } });
-  } catch (err2) {
-    if (/already_exists|already exists/i.test(errorMessage(err2))) return { instanceId };
-    await db.prepare("DELETE FROM workflow_runs WHERE instance_id = ?").bind(instanceId).run();
-    throw err2;
-  }
-  return { instanceId };
-}
-async function ownRun(env, plugin, instanceId) {
-  if (typeof instanceId !== "string") return null;
-  const db = await database(env);
-  return db.prepare("SELECT * FROM workflow_runs WHERE instance_id = ? AND plugin = ?").bind(instanceId, plugin).first();
-}
-async function runStatus(env, plugin, instanceId) {
-  const row = await ownRun(env, plugin, instanceId);
-  if (!row) return null;
-  const st = (await (await env.PLUGIN_WORKFLOWS.get(row.instance_id)).status()).status;
-  const parked = row.phase === "sleeping";
-  const outcome = row.outcome === null ? null : JSON.parse(row.outcome);
-  const endedBadly = outcome?.outcome === "failed" || outcome?.outcome === "stopped";
-  const state2 = st === "complete" ? endedBadly ? "errored" : "complete" : st === "errored" ? "errored" : st === "terminated" ? "cancelled" : parked ? "waiting" : "running";
-  return {
-    instanceId: row.instance_id,
-    workflow: row.workflow,
-    state: state2,
-    startedAt: row.started_at,
-    ...row.outcome !== null ? { outcome: JSON.parse(row.outcome) } : {}
-  };
-}
-async function cancelRun(env, plugin, instanceId) {
-  const row = await ownRun(env, plugin, instanceId);
-  if (!row) throw new WorkflowInputError("no such workflow run for this plugin");
-  await (await env.PLUGIN_WORKFLOWS.get(row.instance_id)).terminate();
-  await setPhase(env, row.instance_id, "done", { outcome: "cancelled" });
-  await runLog(env, plugin, "workflow.cancelled", `Workflow ${row.workflow} was cancelled by the plugin.`, { instanceId: row.instance_id, workflow: row.workflow });
-}
-async function stopRunsOf(env, plugin, reason) {
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).all()).results;
-  for (const row of rows) {
-    try {
-      await (await env.PLUGIN_WORKFLOWS.get(row.instance_id)).terminate();
-    } catch (err2) {
-      console.error(`could not terminate workflow run ${row.instance_id} of ${plugin}: ${errorMessage(err2)}`);
-    }
-    await setPhase(env, row.instance_id, "done", { outcome: "stopped", reason });
-    await runLog(env, plugin, "workflow.stopped", `Workflow ${row.workflow} was stopped, because ${reason}.`, { instanceId: row.instance_id, workflow: row.workflow });
-  }
-  return rows.length;
-}
-var EventWorkflow = class extends WorkflowEntrypoint {
-  async run(event, step) {
-    const text = await step.do("load event", async () => JSON.stringify(await loadEvent(this.env, event.payload.eventId)));
-    const ev = JSON.parse(text);
-    if (!ev) return { delivered: [], failed: [] };
-    const subs = await step.do("find subscribers", async () => {
-      const all = await subscribersOf(this.env, ev.event.type);
-      await noticeWithheld(this.env, ev.event.type);
-      const echo = all.filter((n3) => ev.chain.includes(n3));
-      for (const n3 of echo) await recordEcho(this.env, n3, { type: ev.event.type, eventId: ev.event.eventId, rootId: ev.rootId, chain: ev.chain });
-      return all.filter((n3) => !ev.chain.includes(n3));
-    });
-    const delivered = [];
-    const failed3 = [];
-    const handled = [];
-    for (const name of subs) {
-      try {
-        const r3 = await step.do(`deliver to ${name}`, { retries: { limit: 2, delay: 1e3, backoff: "constant" } }, async () => (await plugins(this.env, name).deliverEvent(ev)).delivered);
-        if (r3) delivered.push(name);
-        if (r3) handled.push(name);
-      } catch {
-        failed3.push(name);
-      }
-    }
-    if (ev.event.type === CONTACT_DELETED_EVENT) {
-      const deletionId = ev.event.payload.value.deletionId;
-      const notDelivered = subs.filter((n3) => !handled.includes(n3) && !failed3.includes(n3));
-      await step.do("record the deletion confirmations", async () => {
-        await recordConfirmations(this.env, deletionId, handled, failed3, notDelivered);
-        return true;
-      });
-    }
-    return { delivered, failed: failed3 };
-  }
-};
-async function runCrons(env, at) {
-  const out = [];
-  for (const p of await installedPlugins(env)) {
-    for (const c2 of p.manifest.crons ?? []) {
-      if (!cronMatches(c2.schedule, at)) continue;
-      try {
-        await plugins(env, p.name).runCron(c2.name);
-        out.push({ plugin: p.name, cron: c2.name, ok: true });
-      } catch (err2) {
-        out.push({ plugin: p.name, cron: c2.name, ok: false, error: errorMessage(err2) });
-      }
-    }
-  }
-  return out;
-}
-
-// worker/kernel/uninstall.ts
-var UNINSTALL_SCOPE = "kernel.uninstall";
-var isKeptChoice = (v) => v === "restore" || v === "clean";
-async function requestUninstall(env, name, opts = {}) {
-  if (opts.deleteData !== void 0 && typeof opts.deleteData !== "boolean") return { ok: false, status: 400, error: "deleteData must be true or false" };
-  const deleteData = opts.deleteData === true;
-  const current = await plugins(env, name).installed();
-  if (!current) return { ok: false, status: 404, error: "plugin is not installed" };
-  const queue = approvalQueue(env);
-  if ((await queue.list({ plugin: name, state: "pending", limit: 500 })).some((a2) => a2.scope === UNINSTALL_SCOPE)) {
-    return { ok: false, status: 409, error: `an uninstall of ${name} is already waiting for sign-off` };
-  }
-  const manifest = JSON.parse(current.bundle["manifest.json"]);
-  const displayName = manifest.displayName ?? name;
-  const request = { fromHash: current.hash, fromVersion: current.version, displayName, deleteData };
-  const ticket = await queue.create({
-    plugin: name,
-    scope: UNINSTALL_SCOPE,
-    title: `Uninstall ${displayName} ${current.version}${deleteData ? " and delete its data now" : ""}`,
-    request
-  });
-  return { ok: true, ticket };
-}
-async function uninstallFacts(env, plugin, self2) {
-  const db = await database(env);
-  const runs = await db.prepare("SELECT COUNT(*) AS n FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).first();
-  const pending = (await approvalQueue(env).list({ plugin, state: "pending", limit: 500 })).filter((a2) => a2.approvalId !== self2);
-  return {
-    livePages: (await livePages(env, { plugin })).map((p) => p.path),
-    pendingTickets: pending.length,
-    runningWorkflows: runs?.n ?? 0,
-    credentials: (await listSecrets(env, plugin)).map((s3) => s3.name)
-  };
-}
-async function uninstallPayload(env, a2) {
-  const req = a2.request;
-  const base = { kind: "plugin_uninstall", fromVersion: req.fromVersion, deleteData: req.deleteData, keepDays: KEEP_DATA_DAYS };
-  if (a2.state !== "pending") return base;
-  const installed = await plugins(env, a2.plugin).installed();
-  return {
-    ...base,
-    // The version installed now; if it is not the one the ticket was made
-    // against, approving it is refused (the supervisor checks fromHash).
-    installedVersion: installed?.version ?? null,
-    sameVersion: installed?.hash === req.fromHash,
-    ...await uninstallFacts(env, a2.plugin, a2.approvalId)
-  };
-}
-async function keptDataView(env, plugin, choice, next2) {
-  const sup = plugins(env, plugin);
-  const kept = await sup.keptData();
-  if (!kept && !choice) return {};
-  let about = {};
-  if (kept) {
-    const old = await sup.versionBundle(kept.hash);
-    let m = {};
-    try {
-      m = JSON.parse(old?.["manifest.json"] ?? "{}");
-    } catch {
-    }
-    about = {
-      version: kept.version,
-      uninstalledAt: kept.uninstalledAt,
-      deleteAfter: kept.deleteAfter,
-      displayName: typeof m.displayName === "string" ? m.displayName : plugin,
-      author: typeof m.author?.name === "string" ? m.author.name : null,
-      sameCode: old !== null && old["worker.ts"] === next2["worker.ts"],
-      // Contacts deleted on request while it was uninstalled: it was never
-      // told, so restored data may still hold them (issue #163).
-      missedDeletions: await missedDeletions(env, plugin, kept.uninstalledAt)
-    };
-  }
-  return { keptData: { choice: choice ?? null, exists: kept !== null, ...about } };
-}
-async function withdrawLeftovers(env, name) {
-  if (await plugins(env, name).installed()) return [];
-  const reason = `The plugin ${name} was uninstalled before this request was decided, so it was withdrawn and nothing was performed.`;
-  const ids = await approvalQueue(env).withdrawPending(name, reason, "kernel.install");
-  for (const id of ids) await signalTicket(env, id);
-  return ids;
-}
-async function performUninstall(env, a2) {
-  const req = a2.request;
-  const by = a2.decidedBy?.userId ?? "unknown";
-  const keepUntil = new Date(Date.now() + KEEP_DATA_DAYS * DAY_MS2).toISOString();
-  const r3 = await plugins(env, a2.plugin).uninstall({ fromHash: req.fromHash, deleteData: req.deleteData, keepUntil });
-  if (!r3.ok) {
-    const reason2 = `The plugin was not uninstalled: ${r3.error}.`;
-    return { ok: false, error: reason2, reason: reason2 };
-  }
-  const warnings = [];
-  const step = async (what2, fn, fallback) => {
-    try {
-      return await fn();
-    } catch (err2) {
-      warnings.push(`${what2}: ${errorMessage(err2)}`);
-      return fallback;
-    }
-  };
-  const name = a2.plugin;
-  await step("remove from the plugin list", () => unregister(env, name), void 0);
-  await step("stop it carrying messages", async () => {
-    await forgetChannelChoices(env, name);
-    await deletePluginEventsSecret(env, name);
-  }, void 0);
-  const reason = `The plugin ${name} was uninstalled (sign-off ${a2.approvalId}), so this request was withdrawn and nothing was performed.`;
-  const withdrawn2 = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), []);
-  for (const id of withdrawn2) await signalTicket(env, id);
-  const pages = await step(
-    "take its public pages down",
-    async () => {
-      const out = [];
-      for (const p of await livePages(env, { plugin: name })) if (await unpublishPage(env, p.path, { userId: by })) out.push(p.path);
-      return out;
-    },
-    []
-  );
-  const runs = await step("stop its workflow runs", () => stopRunsOf(env, name, `plugin ${name} was uninstalled`), 0);
-  await step("end its automations", () => endAutomations(env, name, `the plugin was uninstalled (sign-off ${a2.approvalId}).`), 0);
-  const keys2 = await step(
-    "remove its keys",
-    async () => {
-      let n3 = 0;
-      for (const s3 of await listSecrets(env, name)) if (await deleteSecret(env, name, s3.name)) n3++;
-      return n3;
-    },
-    0
-  );
-  await step(
-    "record the kept data",
-    () => r3.dataKeptUntil ? recordKeptData(env, { name, displayName: req.displayName, version: r3.version, uninstalledAt: (/* @__PURE__ */ new Date()).toISOString(), deleteAfter: r3.dataKeptUntil, uninstalledBy: by }) : forgetKeptData(env, name),
-    void 0
-  );
-  const data = r3.dataKeptUntil ? `Its database is kept until ${r3.dataKeptUntil}.` : "Its database was deleted.";
-  await step(
-    "write the log",
-    () => pluginLog(
-      env,
-      name,
-      "plugin.uninstalled",
-      `Plugin ${name} ${r3.version} was uninstalled by workspace user ${by} (sign-off ${a2.approvalId}). ${withdrawn2.length} waiting sign-off${withdrawn2.length === 1 ? " was" : "s were"} withdrawn, ${pages.length} public page${pages.length === 1 ? " was" : "s were"} taken down, ${runs} workflow run${runs === 1 ? " was" : "s were"} stopped and ${keys2} key${keys2 === 1 ? " was" : "s were"} removed. ${data}`,
-      // A step that failed is in the log too, so the Owner can find it.
-      { approvalId: a2.approvalId, version: r3.version, withdrawn: withdrawn2, pages, workflowsStopped: runs, keysRemoved: keys2, dataKeptUntil: r3.dataKeptUntil, ...warnings.length ? { warnings: [...warnings] } : {} }
-    ),
-    void 0
-  );
-  return { ok: true, version: r3.version, withdrawn: withdrawn2.length, pagesTakenDown: pages, workflowsStopped: runs, keysRemoved: keys2, dataKeptUntil: r3.dataKeptUntil, ...warnings.length ? { warnings } : {} };
-}
-async function deleteKeptData(env, name, by) {
-  const kept = await plugins(env, name).deleteKeptData();
-  await forgetKeptData(env, name);
-  if (!kept) return false;
-  try {
-    await pluginLog(env, name, "plugin.data-deleted", `The kept database of plugin ${name} ${kept.version} was deleted by workspace user ${by.userId}.`, { version: kept.version, by: by.userId });
-  } catch (err2) {
-    console.error(`could not log the deletion of the kept data of ${name}: ${errorMessage(err2)}`);
-  }
-  return true;
-}
-
-// worker/kernel/approvals.ts
-var DEFAULT_EXPIRY_MS = 30 * DAY_MS2;
-function requesterOf(r3) {
-  if (r3.requested_by) return r3.requested_by;
-  if (r3.plugin !== CORE_REQUESTER) return null;
-  const id = JSON.parse(r3.request)?.requestedBy?.userId;
-  return typeof id === "string" ? id : null;
-}
-var fromRow = (r3) => ({
-  approvalId: r3.id,
-  plugin: r3.plugin,
-  scope: r3.scope,
-  title: r3.title,
-  request: JSON.parse(r3.request),
-  state: r3.state,
-  createdAt: r3.created_at,
-  expiresAt: r3.expires_at ?? new Date(Date.parse(r3.created_at) + DEFAULT_EXPIRY_MS).toISOString(),
-  ...r3.approver ? { approver: { userId: r3.approver } } : {},
-  ...requesterOf(r3) ? { requestedBy: { userId: requesterOf(r3) } } : {},
-  ...r3.run_by ? { runBy: { userId: r3.run_by } } : {},
-  ...r3.decided_at ? { decidedAt: r3.decided_at } : {},
-  ...r3.decided_by ? { decidedBy: { userId: r3.decided_by } } : {},
-  ...r3.comment !== null ? { comment: { kind: "untrusted_text", text: r3.comment, source: "approver_comment" } } : {},
-  ...r3.result !== null ? { result: JSON.parse(r3.result) } : {},
-  ...r3.deferred_until && r3.result === null ? { deferredUntil: r3.deferred_until } : {},
-  ...r3.withdrawn_reason ? { withdrawnReason: r3.withdrawn_reason } : {}
-});
-function toStatus(a2) {
-  return {
-    approvalId: a2.approvalId,
-    // "withdrawn" is not a contract state: as with an expired ticket, nobody
-    // decided it and nothing was performed.
-    state: a2.state === "withdrawn" ? "expired" : a2.state,
-    scope: a2.scope,
-    createdAt: a2.createdAt,
-    ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
-    ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
-    ...a2.comment ? { comment: a2.comment } : {},
-    ...a2.result ? { result: a2.result } : {}
-  };
-}
-var ApprovalQueue = class extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
-    ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS approvals (
-        id TEXT PRIMARY KEY, plugin TEXT NOT NULL, scope TEXT NOT NULL, title TEXT NOT NULL, request TEXT NOT NULL,
-        state TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, comment TEXT, result TEXT
-      );
-      CREATE INDEX IF NOT EXISTS approvals_plugin ON approvals (plugin, created_at);
-    `);
-    const cols = new Set(ctx.storage.sql.exec("PRAGMA table_info(approvals)").toArray().map((c2) => c2.name));
-    if (!cols.has("expires_at")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN expires_at TEXT");
-    if (!cols.has("approver")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN approver TEXT");
-    if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
-    if (!cols.has("run_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN run_by TEXT");
-    if (!cols.has("deferred_until")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_until TEXT");
-    if (!cols.has("deferred_lease")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN deferred_lease TEXT");
-    if (!cols.has("withdrawn_reason")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN withdrawn_reason TEXT");
-    this.backfillRequesters();
-  }
-  // Tickets created before issue #27 kept the requester inside the request.
-  // Copied into the column, so the requester can read them. Runs on
-  // every start; it touches only rows still missing the column.
-  backfillRequesters() {
-    this.ctx.storage.sql.exec(
-      "UPDATE approvals SET requested_by = json_extract(request, '$.requestedBy.userId') WHERE requested_by IS NULL AND plugin = 'core' AND json_type(request, '$.requestedBy.userId') = 'text'"
-    );
-  }
-  // Test routes only (issue #31): resets this object, so the next call runs
-  // the constructor again, as after an eviction or a deploy.
-  restartForTest() {
-    this.ctx.abort("restart for test");
-  }
-  // Stores the ticket and starts its Workflow (expiry, notifications, telling
-  // the plugin). If the Workflow cannot start, the ticket is removed again:
-  // a ticket that can never expire or be announced is not created.
-  // `maxPending`: refuse (PENDING_LIMIT_ERROR) when this plugin already has
-  // that many pending tickets of this scope, or of `pendingScopes` together
-  // when given (the send cap, issue #164). Checked and inserted with no
-  // await in between, so two calls cannot both take the last place.
-  async create(input2) {
-    if (input2.maxPending !== void 0) {
-      const scopes = input2.pendingScopes?.length ? [...input2.pendingScopes] : [input2.scope];
-      const { n: n3 } = this.ctx.storage.sql.exec(`SELECT COUNT(*) AS n FROM approvals WHERE plugin = ? AND scope IN (${scopes.map(() => "?").join(", ")}) AND state = 'pending'`, input2.plugin, ...scopes).one();
-      if (n3 >= input2.maxPending) throw new Error(`${PENDING_LIMIT_ERROR}: ${n3}`);
-    }
-    const id = crypto.randomUUID();
-    const now = Date.now();
-    const expiresAt = new Date(now + (input2.expiresInMs ?? DEFAULT_EXPIRY_MS)).toISOString();
-    this.ctx.storage.sql.exec(
-      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at, expires_at, approver, requested_by, run_by) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
-      id,
-      input2.plugin,
-      input2.scope,
-      input2.title,
-      JSON.stringify(input2.request),
-      new Date(now).toISOString(),
-      expiresAt,
-      input2.approver ?? null,
-      input2.requestedBy ?? null,
-      input2.runBy ?? null
-    );
-    try {
-      await this.env.TICKETS.create({ id, params: { approvalId: id, expiresAt } });
-    } catch (err2) {
-      this.ctx.storage.sql.exec("DELETE FROM approvals WHERE id = ?", id);
-      throw new Error(`the approval could not be queued: ${errorMessage(err2)}`);
-    }
-    return { status: "pending_approval", approvalId: id };
-  }
-  get(id) {
-    const row = this.ctx.storage.sql.exec("SELECT * FROM approvals WHERE id = ?", id).toArray()[0];
-    return row ? fromRow(row) : null;
-  }
-  // `pluginCreated` leaves out the kernel's own install and upgrade tickets.
-  // `approver` keeps only tickets that name this user as approver.
-  // `requester` keeps only tickets this user asked for (requested_by) or
-  // whose send their action queued (run_by).
-  // `decider` keeps tickets that name this user as approver or have one of
-  // these scopes (a Marketer's sends, issue #165).
-  list(filter = {}) {
-    const where = [];
-    const args = [];
-    if (filter.plugin !== void 0) where.push("plugin = ?"), args.push(filter.plugin);
-    if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
-    if (filter.state !== void 0) where.push("state = ?"), args.push(filter.state);
-    if (filter.approver !== void 0) where.push("approver = ?"), args.push(filter.approver);
-    if (filter.requester !== void 0) where.push("(requested_by = ? OR run_by = ?)"), args.push(filter.requester, filter.requester);
-    if (filter.decider !== void 0) {
-      where.push(`(approver = ?${filter.decider.scopes.map(() => " OR scope = ?").join("")})`);
-      args.push(filter.decider.userId, ...filter.decider.scopes);
-    }
-    const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
-    const order2 = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
-    const sql = `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order2} LIMIT ${limit}`;
-    return this.ctx.storage.sql.exec(sql, ...args).toArray().map(fromRow);
-  }
-  // Moves a pending ticket to a decision. `changed` is false when the ticket
-  // was no longer pending (decided or expired): the caller must then perform
-  // nothing. A ticket past its expiry cannot be decided even if its Workflow
-  // has not expired it yet. Who may decide is the API route's check (role
-  // only, issue #213); this is only the state guard.
-  decide(id, decision, by, comment) {
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?)",
-      decision,
-      now,
-      by.userId,
-      comment ?? null,
-      id,
-      now
-    );
-    return { changed: rowsWritten > 0, approval: this.get(id) };
-  }
-  // No reply: called by the ticket's Workflow when its wait times out. Only
-  // a pending ticket whose time is up (a few seconds of clock slack) expires.
-  expire(id) {
-    const now = Date.now();
-    const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET state = 'expired', decided_at = ? WHERE id = ? AND state = 'pending' AND expires_at <= ?",
-      new Date(now).toISOString(),
-      id,
-      new Date(now + 5e3).toISOString()
-    );
-    return { changed: rowsWritten > 0, approval: this.get(id) };
-  }
-  // Issue #166: closes every pending ticket of an uninstalled plugin, its own
-  // sends and sign-offs and the kernel's tickets for it alike. One guarded
-  // UPDATE: a ticket decided first keeps its decision, and a withdrawn ticket
-  // can never be decided (decide() needs 'pending'). Returns the ids.
-  // `exceptScope` leaves that scope's tickets pending (a reinstall keeps
-  // other install requests of the name).
-  withdrawPending(plugin, reason, exceptScope = null) {
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    return this.ctx.storage.sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE plugin = ? AND state = 'pending' AND scope IS NOT ? RETURNING id", now, reason, plugin, exceptScope).toArray().map((r3) => r3.id);
-  }
-  // Issue #163: a contact was deleted on request. Every ticket that holds its
-  // data loses it, and every such ticket still pending is withdrawn first, so
-  // nothing is ever performed from altered content.
-  // - A contact message to it (request.recipient.contactId) has its recipient
-  //   and its message replaced wholesale by the marker (types kept: strings
-  //   stay strings, the address fields become null). The template it was
-  //   written from, with the placeholder values (issue #159), is removed.
-  // - Then every ticket's title, request, comment and result has each of
-  //   `needles` (the contact id, its email and phone, exactly as stored)
-  //   replaced by the marker. None of them, nor the marker, holds a quote or
-  //   a backslash, so the stored JSON stays valid.
-  // Returns the ids withdrawn and how many tickets were changed.
-  // - An approved message to it still waiting for the daily sending limit
-  //   (issue #164) is ended with `endedResult`, kernel text, and is never
-  //   sent; its ids come back in `ended` so the caller wakes their Workflows.
-  forgetContact(contactId, needles, marker2, reason, endedResult) {
-    const sql = this.ctx.storage.sql;
-    const terms = needles.filter((n3) => n3 !== "");
-    const match3 = terms.map(() => "(instr(title, ?) > 0 OR instr(request, ?) > 0 OR instr(COALESCE(comment, ''), ?) > 0 OR instr(COALESCE(result, ''), ?) > 0)").join(" OR ");
-    const args = terms.flatMap((t4) => [t4, t4, t4, t4]);
-    const ids = sql.exec(`SELECT id FROM approvals WHERE json_extract(request, '$.recipient.contactId') = ?${match3 ? ` OR ${match3}` : ""}`, contactId, ...args).toArray().map((r3) => r3.id);
-    if (ids.length === 0) return { withdrawn: [], ended: [], scrubbed: 0 };
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const withdrawn2 = [];
-    const ended = [];
-    for (const id of ids) {
-      if (sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", now, reason, id).rowsWritten > 0) withdrawn2.push(id);
-      if (sql.exec(
-        "UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND json_extract(request, '$.recipient.contactId') = ?",
-        JSON.stringify(endedResult),
-        id,
-        contactId
-      ).rowsWritten > 0)
-        ended.push(id);
-      sql.exec(`UPDATE approvals SET request = json_set(request, '$.message.subject', ?) WHERE id = ? AND json_extract(request, '$.recipient.contactId') = ? AND json_type(request, '$.message.subject') = 'text'`, marker2, id, contactId);
-      sql.exec(
-        `UPDATE approvals SET request = json_remove(json_set(request, '$.recipient', json_object('contactId', ?, 'name', NULL, 'email', NULL, 'phone', NULL), '$.message.contactId', ?, '$.message.body', ?), '$.template')
-          WHERE id = ? AND json_extract(request, '$.recipient.contactId') = ?`,
-        marker2,
-        marker2,
-        marker2,
-        id,
-        contactId
-      );
-      for (const t4 of terms) {
-        sql.exec(
-          "UPDATE approvals SET title = replace(title, ?, ?), request = replace(request, ?, ?), comment = CASE WHEN comment IS NULL THEN NULL ELSE replace(comment, ?, ?) END, result = CASE WHEN result IS NULL THEN NULL ELSE replace(result, ?, ?) END WHERE id = ?",
-          t4,
-          marker2,
-          t4,
-          marker2,
-          t4,
-          marker2,
-          t4,
-          marker2,
-          id
-        );
-      }
-    }
-    return { withdrawn: withdrawn2, ended, scrubbed: ids.length };
-  }
-  setResult(id, result) {
-    this.ctx.storage.sql.exec("UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
-    return this.get(id);
-  }
-  // Issue #164: an approved send over the daily limit waits until `until`.
-  defer(id, until) {
-    this.ctx.storage.sql.exec("UPDATE approvals SET deferred_until = ?, deferred_lease = NULL WHERE id = ? AND state = 'approved' AND result IS NULL", until, id);
-    return this.get(id);
-  }
-  // The cron's claim on the oldest deferred send that is due and still
-  // inside its life, taken right before it is sent. Selected and leased with
-  // no await in between, so two cron runs never both take it. A leased
-  // ticket is never claimed again: a run that stopped part-way may have sent
-  // it, so endStaleDeferred ends it instead, and a message is never sent
-  // twice. defer() clears the lease, which is safe: the daily limit refuses
-  // (SendDeferred) before the channel is called.
-  claimDeferred() {
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const row = this.ctx.storage.sql.exec(
-      "SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_until <= ? AND deferred_lease IS NULL AND (expires_at IS NULL OR expires_at > ?) ORDER BY deferred_until, decided_at, id LIMIT 1",
-      now,
-      now
-    ).toArray()[0];
-    if (!row) return null;
-    this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", now, row.id);
-    return fromRow(row);
-  }
-  // Waiting sends whose run stopped before it finished (a lease older than
-  // DEFERRED_STALE_MS, with no result): each gets `result` as its outcome,
-  // once, and is never sent again.
-  endStaleDeferred(result) {
-    const cutoff = new Date(Date.now() - DEFERRED_STALE_MS).toISOString();
-    const rows = this.ctx.storage.sql.exec("SELECT * FROM approvals WHERE state = 'approved' AND result IS NULL AND deferred_lease IS NOT NULL AND deferred_lease <= ?", cutoff).toArray();
-    for (const r3 of rows) {
-      this.ctx.storage.sql.exec("UPDATE approvals SET result = ?, deferred_until = NULL, deferred_lease = NULL WHERE id = ? AND result IS NULL", JSON.stringify(result), r3.id);
-    }
-    return rows.map((r3) => this.get(r3.id));
-  }
-  // Called by the ticket's Workflow when its wait ends: a send still waiting
-  // for the daily limit, not leased, and past its life gets `result` and is
-  // never sent. True when it did.
-  endExpiredDeferred(id, result) {
-    const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET result = ?, deferred_until = NULL WHERE id = ? AND state = 'approved' AND result IS NULL AND deferred_until IS NOT NULL AND deferred_lease IS NULL AND expires_at <= ?",
-      JSON.stringify(result),
-      id,
-      new Date(Date.now() + 5e3).toISOString()
-    );
-    return rowsWritten > 0;
-  }
-  // Test routes only (issue #164): moves a ticket's expiry or lease into the
-  // past, as if time had gone by.
-  backdateForTest(id, what2) {
-    if (what2.expired) this.ctx.storage.sql.exec("UPDATE approvals SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1e3).toISOString(), id);
-    if (typeof what2.leaseMinutesAgo === "number") this.ctx.storage.sql.exec("UPDATE approvals SET deferred_lease = ? WHERE id = ?", new Date(Date.now() - what2.leaseMinutesAgo * 6e4).toISOString(), id);
-    return this.get(id);
-  }
-};
-var DEFERRED_STALE_MS = 15 * 6e4;
-var isKernelScope = (scope) => scope.startsWith("kernel.");
-var PENDING_LIMIT_ERROR = "pending-limit";
-var approvalQueue = (env) => env.APPROVAL_QUEUE.getByName("workspace");
-function mayDecide(user, a2) {
-  if (user.role === "owner") return true;
-  if (user.role === "marketer" && MARKETER_SCOPES.includes(a2.scope)) return true;
-  return a2.scope === "approvals.request" && a2.approver?.userId === user.id;
-}
-var AUTOMATION_SCOPE = "kernel.automation";
-var CAMPAIGN_SCOPE = "kernel.campaign";
-var MARKETER_SCOPES = ["notify.contact", AUTOMATION_SCOPE, CAMPAIGN_SCOPE];
-var recordedOwnConsent = (user, a2) => {
-  if (user.role === "owner") return false;
-  if (a2.scope === CAMPAIGN_SCOPE) return (a2.request?.consentRecorders ?? []).includes(user.id);
-  if (a2.scope !== "notify.contact") return false;
-  const consent = a2.request?.consent;
-  return consent?.recordedBy?.userId === user.id;
-};
-var CORE_REQUESTER = "core";
-var requestedBy = (user, a2) => a2.requestedBy?.userId === user.id;
-var ranBy = (user, a2) => a2.runBy?.userId === user.id;
-var mayRead = (user, a2) => mayDecide(user, a2) || requestedBy(user, a2) || ranBy(user, a2);
-var LIST_LIMIT = 200;
-async function decidableApprovals(env, user, filter = {}) {
-  const notOwner = user.role === "marketer" ? { decider: { userId: user.id, scopes: [...MARKETER_SCOPES] } } : { approver: user.id };
-  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, ...user.role !== "owner" ? notOwner : {} });
-  return rows.filter((a2) => mayDecide(user, a2));
-}
-async function requestedApprovals(env, user, filter = {}) {
-  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, requester: user.id });
-  return rows.filter((a2) => requestedBy(user, a2) || ranBy(user, a2));
-}
-async function readableApprovals(env, user, filter = {}) {
-  const out = await decidableApprovals(env, user, filter);
-  const seen = new Set(out.map((a2) => a2.approvalId));
-  for (const a2 of await requestedApprovals(env, user, filter)) if (!seen.has(a2.approvalId)) out.push(a2);
-  out.sort((x2, y) => x2.createdAt < y.createdAt ? 1 : x2.createdAt > y.createdAt ? -1 : x2.approvalId < y.approvalId ? 1 : -1);
-  return out.slice(0, LIST_LIMIT);
-}
-var FAILED_REASON = "The approved action did not complete.";
-function failureOf(a2) {
-  const v = a2.result?.value;
-  if (!v || typeof v !== "object" || v.ok !== false) return void 0;
-  const reason = typeof v.reason === "string" ? v.reason : FAILED_REASON;
-  const error = typeof v.error === "string" && v.error !== reason ? v.error : void 0;
-  return { reason, ...error !== void 0 ? { detail: pluginText(error) } : {} };
-}
-async function shellPayload(env, a2) {
-  const req = a2.request;
-  switch (a2.scope) {
-    case "notify.contact": {
-      const s3 = req;
-      return { kind: "contact_message", message: s3.message, recipient: s3.recipient, purpose: s3.purpose ?? { kind: "marketing" }, consent: s3.consent ?? null, ...s3.template ? { template: s3.template } : {}, ...s3.footer ? { footer: s3.footer } : {}, ...s3.automation ? { automation: s3.automation } : {} };
-    }
-    case AUTOMATION_SCOPE:
-      return automationPayload(env, a2);
-    case CAMPAIGN_SCOPE:
-      return campaignPayload(env, a2);
-    case "http.write":
-      return { kind: "http_send", request: req };
-    case "approvals.request":
-      return { kind: "request", title: req.title, items: req.items };
-    case "kernel.install":
-      return {
-        kind: "plugin_install",
-        next: req.bundle,
-        ...a2.state === "pending" ? await keptDataView(env, a2.plugin, req.keptData, req.bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {}
-      };
-    case UNINSTALL_SCOPE:
-      return uninstallPayload(env, a2);
-    case "kernel.upgrade": {
-      const installed = await plugins(env, a2.plugin).installed();
-      const rb = req.rollback;
-      const affected = await affectedPages(env, a2.plugin, installed?.bundle, req.bundle);
-      return {
-        kind: "plugin_upgrade",
-        installed: installed?.bundle ?? {},
-        next: req.bundle,
-        ...rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {},
-        ...affected.length ? { affectedPages: affected } : {}
-      };
-    }
-    // Issue #76: the page exactly as it will be served, the page live at that
-    // path now, the forms, links and images (docs/public.md section 6).
-    case PUBLISH_SCOPE:
-      return pagePayload(env, a2.approvalId, a2.plugin, req.page);
-    default:
-      return { kind: `unknown:${a2.scope}` };
-  }
-}
-async function toShell(env, a2, viewer, opts = {}) {
-  const lookups = opts.lookups ?? shellLookups();
-  let payload = opts.summary && a2.scope === PUBLISH_SCOPE ? pageSummary(a2) : await shellPayload(env, a2);
-  const { plugin, requester, runner } = await shellPeople(env, a2, viewer, lookups);
-  if (a2.scope === PUBLISH_SCOPE && viewer?.role !== void 0 && viewer.role !== "owner" && Array.isArray(payload.forms)) {
-    payload = { ...payload, forms: payload.forms.map((f3) => ({ id: f3.id })) };
-  }
-  const approval = {
-    approvalId: a2.approvalId,
-    state: a2.state,
-    scope: isKernelScope(a2.scope) ? null : a2.scope,
-    plugin,
-    createdAt: a2.createdAt,
-    expiresAt: a2.expiresAt,
-    ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
-    ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
-    ...a2.comment ? { comment: a2.comment.text } : {},
-    ...requester ? { requestedBy: requester } : {},
-    ...runner ? { runBy: runner } : {},
-    payload,
-    ...failureOf(a2) ? { failure: failureOf(a2) } : {},
-    ...a2.deferredUntil ? { deferredUntil: a2.deferredUntil } : {},
-    ...a2.withdrawnReason ? { withdrawnReason: a2.withdrawnReason } : {}
-  };
-  return { approval, digest: await payloadDigest(payload) };
-}
-async function stillGranted(env, a2) {
-  const manifest = await plugins(env, a2.plugin).manifest();
-  if (!manifest) throw new Error(`plugin ${a2.plugin} is not installed`);
-  if (!effectiveScopes(manifest.scopes).includes(a2.scope)) throw new Error(`plugin ${a2.plugin} no longer holds ${a2.scope}; nothing was performed`);
-  return manifest;
-}
-var PerformFailure = class extends Error {
-};
-var PERFORMERS = {
-  "kernel.install": async (env, a2) => {
-    const { bundle, keptData } = a2.request;
-    await withdrawLeftovers(env, a2.plugin);
-    return plugins(env, a2.plugin).install(bundle, { mode: "install", consent: true, ...keptData ? { keptData } : {} });
-  },
-  "kernel.upgrade": async (env, a2) => {
-    const { bundle, fromHash, rollback } = a2.request;
-    const r3 = await plugins(env, a2.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {} });
-    if (r3.ok === true) {
-      try {
-        await endChangedAutomations(env, a2.plugin);
-      } catch (err2) {
-        console.error(`could not end the changed automations of ${a2.plugin}: ${errorMessage(err2)}`);
-      }
-    }
-    return r3;
-  },
-  // Issue #167: turns the automation on with the stored cap and end date.
-  [AUTOMATION_SCOPE]: async (env, a2) => performAutomation(env, a2),
-  // Issue #160: starts the campaign; the cron sends to its frozen list.
-  [CAMPAIGN_SCOPE]: async (env, a2) => performCampaign(env, a2),
-  // Sends through an outbound channel to the recipient stored in the ticket.
-  // No real provider is connected yet (notify.ts).
-  "notify.contact": async (env, a2) => {
-    const manifest = await stillGranted(env, a2);
-    return deliverContactMessage(env, a2.plugin, a2.approvalId, a2.request, manifest);
-  },
-  // Sends exactly the stored (already normalized) request, after checking it
-  // against the plugin's current manifest: scope, host and credential.
-  "http.write": async (env, a2) => {
-    const manifest = await stillGranted(env, a2);
-    const { purpose: _purpose, ...stored } = a2.request;
-    const limit = gatewayTimeoutMs(env);
-    try {
-      const res = await gatewayFetch(env, a2.plugin, manifest.http ?? null, stored, stored, limit);
-      if (res.status >= 400) {
-        const host = (() => {
-          try {
-            return new URL(stored.url).host;
-          } catch {
-            return "the other service";
-          }
-        })();
-        const reason = `${host} answered ${res.status}. The request reached it but was not accepted; check there before asking again.`;
-        return { ok: false, error: reason, reason, ...res };
-      }
-      return { ok: true, ...res };
-    } catch (err2) {
-      if (err2 instanceof Error && (err2.name === "TimeoutError" || err2.name === "AbortError")) {
-        const host = (() => {
-          try {
-            return new URL(stored.url).host;
-          } catch {
-            return "the other service";
-          }
-        })();
-        throw new PerformFailure(`${host} did not answer within ${limit / 1e3} seconds. The request may still have reached it, so check there before asking again.`);
-      }
-      throw err2;
-    }
-  },
-  // Issue #166: stops the plugin, withdraws its tickets, takes its pages
-  // down, ends its runs; keeps or deletes its database (uninstall.ts).
-  [UNINSTALL_SCOPE]: async (env, a2) => performUninstall(env, a2),
-  // The decision is the outcome; there is nothing to perform.
-  "approvals.request": async () => ({ ok: true }),
-  // Issue #76: the ticket's own serialized page becomes the live version at
-  // its path, after the store checks run again (pages.ts publishFromTicket).
-  [PUBLISH_SCOPE]: async (env, a2) => {
-    await stillGranted(env, a2);
-    const r3 = await publishFromTicket(env, a2.plugin, a2.approvalId, a2.request.page, a2.decidedBy ?? { userId: "unknown" });
-    if (!r3.ok) throw new PerformFailure(`The page was not published: ${r3.problems.map((p) => p.message).join(" ")}`);
-    return r3;
-  }
-};
-var FAILURE_NOTICE_QUIET_MS = 10 * 6e4;
-var failureTitle = (plugin) => plugin === CORE_REQUESTER ? "An approved sign-off did not go through" : `An approved action of plugin ${plugin} did not go through`;
-async function failureNoticeSentRecently(env, plugin) {
-  try {
-    const db = await database(env);
-    const since = new Date(Date.now() - FAILURE_NOTICE_QUIET_MS).toISOString();
-    return await db.prepare("SELECT 1 FROM notifications WHERE source = 'core' AND title = ? AND created_at > ? LIMIT 1").bind(failureTitle(plugin), since).first() !== null;
-  } catch (err2) {
-    console.error(`could not read the failure throttle of plugin ${plugin}: ${errorMessage(err2)}`);
-    return false;
-  }
-}
-async function notifyFailure(env, a2, by, reason) {
-  try {
-    const owners = (await listUsers(env, { roles: ["owner"] })).filter((u2) => u2.active).map((u2) => u2.id);
-    const approver = await getUser(env, by.userId);
-    const involved = [];
-    for (const id of [a2.runBy?.userId, a2.requestedBy?.userId]) {
-      if (!id) continue;
-      const u2 = await getUser(env, id);
-      if (u2 && u2.active) involved.push(u2.id);
-    }
-    const to = [.../* @__PURE__ */ new Set([...approver && approver.active ? [approver.id] : [], ...owners, ...involved])];
-    const who = a2.plugin === CORE_REQUESTER ? "a sign-off a workspace user asked for" : `plugin ${a2.plugin}`;
-    await notifyUsers(env, "core", to, {
-      title: failureTitle(a2.plugin),
-      body: `Sign-off ${a2.approvalId} (${a2.scope}) from ${who} was approved, but it did not go through: ${reason} Nothing will retry it; it needs a new sign-off. Further failures of the same plugin in the next 10 minutes are only in the inbox and the plugin's log.`,
-      link: "#/approvals/all"
-    });
-  } catch (err2) {
-    console.error(`could not notify about the failure of approval ${a2.approvalId}: ${errorMessage(err2)}`);
-  }
-}
-async function signalTicket(env, id) {
-  try {
-    await (await env.TICKETS.get(id)).sendEvent({ type: "decided", payload: {} });
-  } catch (err2) {
-    console.error(`could not signal the workflow of approval ${id}: ${errorMessage(err2)}`);
-  }
-}
-async function decideApproval(env, id, decision, by, comment) {
-  const queue = approvalQueue(env);
-  const { changed, approval } = await queue.decide(id, decision, { userId: by.userId }, comment);
-  if (!approval) return { status: 404, approval: null };
-  if (!changed) return { status: 409, approval };
-  if (decision !== "approved") {
-    await signalTicket(env, id);
-    return { status: 200, approval };
-  }
-  return { status: 200, approval: await performApproved(env, approval, by) };
-}
-async function performApproved(env, approval, by) {
-  const queue = approvalQueue(env);
-  const id = approval.approvalId;
-  let value;
-  try {
-    const perform = PERFORMERS[approval.scope];
-    value = perform ? await perform(env, approval) : { ok: false, error: `no performer for ${approval.scope}` };
-  } catch (err2) {
-    if (err2 instanceof SendDeferred) {
-      const waiting = await queue.defer(id, err2.until);
-      try {
-        await pluginLog(env, approval.plugin, "approval.deferred", `Sign-off ${id} was approved. ${deferredText(err2.until, err2.limit)}`, { approvalId: id, scope: approval.scope, until: err2.until });
-      } catch (logErr) {
-        console.error(`could not log the deferral of approval ${id}: ${errorMessage(logErr)}`);
-      }
-      return waiting;
-    }
-    const msg = errorMessage(err2);
-    value = err2 instanceof PerformFailure ? { ok: false, error: msg, reason: msg } : { ok: false, error: msg.length > 300 ? `${msg.slice(0, 300)} [cut]` : msg };
-  }
-  if (value && typeof value === "object" && value.ok === false && typeof value.error === "string") {
-    const e3 = value.error;
-    if (e3.length > 300) value = { ...value, error: `${e3.slice(0, 300)} [cut]` };
-  }
-  const failed3 = failureOf({ ...approval, result: { kind: "untrusted_data", value, source: "plugin" } });
-  if (failed3) {
-    const quiet = await failureNoticeSentRecently(env, approval.plugin);
-    try {
-      await pluginLog(env, approval.plugin, "approval.failed", `Sign-off ${id} was approved, but it did not go through: ${failed3.reason}`, { approvalId: id, scope: approval.scope, ...failed3.detail ? { error: failed3.detail } : {} });
-    } catch (err2) {
-      console.error(`could not log the failure of approval ${id}: ${errorMessage(err2)}`);
-    }
-    if (!quiet) await notifyFailure(env, approval, by, failed3.reason);
-  }
-  const result = { kind: "untrusted_data", value, source: approval.scope === "http.write" ? "http" : "plugin" };
-  const done = await queue.setResult(id, result);
-  await signalTicket(env, id);
-  return done;
-}
-var DEFERRED_STOPPED_REASON = "The run sending this approved message stopped before it finished, so it may have been sent. It is not sent again; check before asking again.";
-var DEFERRED_EXPIRED_REASON = "Its 30-day life ended while it waited for the daily sending limit. Nothing was sent.";
-var DEFERRED_CONTACT_DELETED_REASON = "The contact was deleted on request before this message went out. Nothing was sent.";
-var deferredFailure = (reason) => ({ kind: "untrusted_data", value: { ok: false, error: reason, reason }, source: "plugin" });
-async function logDeferredEnd(env, a2, reason) {
-  try {
-    await pluginLog(env, a2.plugin, "approval.failed", `Sign-off ${a2.approvalId} was approved, but it did not go through: ${reason}`, { approvalId: a2.approvalId, scope: a2.scope });
-  } catch (err2) {
-    console.error(`could not log the end of waiting approval ${a2.approvalId}: ${errorMessage(err2)}`);
-  }
-}
-var DEFERRED_PER_RUN = 50;
-var DEFERRED_RUN_MS = 5e4;
-async function sendDeferredApprovals(env) {
-  const queue = approvalQueue(env);
-  const stale = await queue.endStaleDeferred(deferredFailure(DEFERRED_STOPPED_REASON));
-  for (const a2 of stale) {
-    await logDeferredEnd(env, a2, DEFERRED_STOPPED_REASON);
-    await signalTicket(env, a2.approvalId);
-  }
-  const start = Date.now();
-  let sent = 0;
-  for (let i4 = 0; i4 < DEFERRED_PER_RUN && Date.now() - start < DEFERRED_RUN_MS; i4++) {
-    const a2 = await queue.claimDeferred();
-    if (!a2) break;
-    const after = await performApproved(env, a2, a2.decidedBy ?? { userId: "unknown" });
-    if (after?.deferredUntil) return { sent, waiting: 1, stopped: stale.length };
-    sent++;
-  }
-  return { sent, waiting: 0, stopped: stale.length };
-}
-async function endExpiredDeferred(env, a2) {
-  const ended = await approvalQueue(env).endExpiredDeferred(a2.approvalId, deferredFailure(DEFERRED_EXPIRED_REASON));
-  if (ended) await logDeferredEnd(env, a2, DEFERRED_EXPIRED_REASON);
-  return ended;
-}
-
 // worker/kernel/stubs.ts
 import { WorkerEntrypoint } from "cloudflare:workers";
 
@@ -18604,27 +6294,27 @@ function callLimitMs(env) {
 // worker/kernel/assets.ts
 var ApprovalInputError = class extends Error {
 };
-var bad6 = (m) => {
+var bad = (m) => {
   throw new ApprovalInputError(m);
 };
 var ASSET_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
 var ASSET_MAX_BYTES = 1024 * 1024;
 async function putAsset(env, input2, by) {
-  if (typeof input2.contentType !== "string" || !ASSET_TYPES.includes(input2.contentType)) bad6(`contentType must be one of ${ASSET_TYPES.join(", ")}`);
-  if (typeof input2.data !== "string" || input2.data === "") bad6("data must be the file as base64");
+  if (typeof input2.contentType !== "string" || !ASSET_TYPES.includes(input2.contentType)) bad(`contentType must be one of ${ASSET_TYPES.join(", ")}`);
+  if (typeof input2.data !== "string" || input2.data === "") bad("data must be the file as base64");
   let bytes;
   try {
     bytes = unb64(input2.data);
   } catch {
-    return bad6("data is not valid base64");
+    return bad("data is not valid base64");
   }
-  if (bytes.length > ASSET_MAX_BYTES) bad6(`a file can be at most ${ASSET_MAX_BYTES} bytes`);
+  if (bytes.length > ASSET_MAX_BYTES) bad(`a file can be at most ${ASSET_MAX_BYTES} bytes`);
   const db = await database(env);
   const id = crypto.randomUUID();
   await db.prepare("INSERT INTO assets (id, content_type, bytes, size, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, input2.contentType, bytes, bytes.length, by.userId, (/* @__PURE__ */ new Date()).toISOString()).run();
-  return { assetId: id, url: assetUrl2(id), contentType: input2.contentType, size: bytes.length };
+  return { assetId: id, url: assetUrl(id), contentType: input2.contentType, size: bytes.length };
 }
-var assetUrl2 = (id) => `/api/assets/${id}`;
+var assetUrl = (id) => `/api/assets/${id}`;
 async function getAsset(env, id) {
   const db = await database(env);
   const row = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first();
@@ -18632,17 +6322,17 @@ async function getAsset(env, id) {
   const bytes = row.bytes instanceof ArrayBuffer ? row.bytes : new Uint8Array(row.bytes).buffer;
   return { contentType: row.content_type, bytes };
 }
-var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function str(v, field, min, max2) {
-  if (typeof v !== "string" || v.length < min || v.length > max2) bad6(`${field} must be ${min} to ${max2} characters`);
+  if (typeof v !== "string" || v.length < min || v.length > max2) bad(`${field} must be ${min} to ${max2} characters`);
   return v;
 }
-function only(o3, keys2, where) {
-  for (const k2 of Object.keys(o3)) if (!keys2.includes(k2)) bad6(`${where}: unknown field ${k2}`);
+function only(o3, keys, where) {
+  for (const k2 of Object.keys(o3)) if (!keys.includes(k2)) bad(`${where}: unknown field ${k2}`);
 }
 function shapeItem(item, i4) {
   const at = `items[${i4}]`;
-  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad6(`${at} must be an object`);
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad(`${at} must be an object`);
   const it = item;
   const label = str(it.label, `${at}.label`, 1, 120);
   switch (it.kind) {
@@ -18656,9 +6346,9 @@ function shapeItem(item, i4) {
       try {
         u2 = new URL(url);
       } catch {
-        return bad6(`${at}.url is not a valid URL`);
+        return bad(`${at}.url is not a valid URL`);
       }
-      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad6(`${at}.url must be an http or https URL`);
+      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad(`${at}.url must be an http or https URL`);
       return { kind: "link", label, url };
     }
     case "diff":
@@ -18666,30 +6356,30 @@ function shapeItem(item, i4) {
       return { kind: "diff", label, before: str(it.before, `${at}.before`, 0, 1e5), after: str(it.after, `${at}.after`, 0, 1e5) };
     case "asset":
       only(it, ["kind", "label", "assetId"], at);
-      if (typeof it.assetId !== "string" || !UUID2.test(it.assetId)) return bad6(`${at}.assetId is not an asset id`);
+      if (typeof it.assetId !== "string" || !UUID.test(it.assetId)) return bad(`${at}.assetId is not an asset id`);
       return { kind: "asset", label, assetId: it.assetId };
     default:
-      return bad6(`${at}.kind must be text, link, diff or asset`);
+      return bad(`${at}.kind must be text, link, diff or asset`);
   }
 }
 function checkApprovalShape(request) {
-  if (typeof request !== "object" || request === null || Array.isArray(request)) return bad6("the request must be an object");
+  if (typeof request !== "object" || request === null || Array.isArray(request)) return bad("the request must be an object");
   const r3 = request;
   only(r3, ["title", "items", "approver", "expiresIn"], "request");
   const title = str(r3.title, "title", 1, 200);
-  if (!Array.isArray(r3.items) || r3.items.length === 0 || r3.items.length > 50) bad6("items must be a list of 1 to 50 items");
+  if (!Array.isArray(r3.items) || r3.items.length === 0 || r3.items.length > 50) bad("items must be a list of 1 to 50 items");
   const items = r3.items.map((item, i4) => shapeItem(item, i4));
   let approver = null;
   if (r3.approver !== void 0) {
     const a2 = r3.approver;
-    if (typeof a2 !== "object" || a2 === null || typeof a2.userId !== "string") return bad6("approver must be { userId }");
+    if (typeof a2 !== "object" || a2 === null || typeof a2.userId !== "string") return bad("approver must be { userId }");
     only(a2, ["userId"], "approver");
     approver = a2.userId;
   }
   let expiresInMs;
   if (r3.expiresIn !== void 0) {
     const ms = parseDuration(r3.expiresIn);
-    if (ms === null || ms > MAX_WAIT_MS) bad6('expiresIn must look like "7 days" and be at most 365 days');
+    if (ms === null || ms > MAX_WAIT_MS) bad('expiresIn must look like "7 days" and be at most 365 days');
     expiresInMs = ms;
   }
   return { title, items, approver, expiresInMs };
@@ -18705,12 +6395,12 @@ async function checkApprovalRequest(env, request) {
     }
     const db = await database(env);
     const row = await db.prepare("SELECT content_type FROM assets WHERE id = ?").bind(it.assetId).first();
-    if (!row) return bad6(`items[${i4}].assetId: no such asset`);
-    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: assetUrl2(it.assetId), contentType: row.content_type });
+    if (!row) return bad(`items[${i4}].assetId: no such asset`);
+    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: assetUrl(it.assetId), contentType: row.content_type });
   }
   if (shaped.approver !== null) {
     const user = await getUser(env, shaped.approver);
-    if (!user || !user.active) bad6("approver must be an active workspace user");
+    if (!user || !user.active) bad("approver must be an active workspace user");
   }
   return { ...shaped, items };
 }
@@ -18723,7 +6413,8 @@ var STUB_CLASSES = {
   APPROVALS: "ApprovalsStub",
   NOTIFY: "NotifyStub",
   HTTP: "HttpStub",
-  PAGES: "PagesStub"
+  PAGES: "PagesStub",
+  STORE: "StoreStub"
 };
 function allow(props, binding, method) {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
@@ -18964,28 +6655,28 @@ async function queueSend(env, ticket) {
 }
 var NotifyStub = class extends WorkerEntrypoint {
   // In-app notification to workspace users (default: Owners).
-  async team(message2) {
+  async team(message) {
     await admit(this.env, this.ctx.props, "NOTIFY", "team");
-    await spy(this.env, this.ctx.props, "NOTIFY", "team", [message2]);
-    await notifyTeam(this.env, this.ctx.props.plugin, message2);
+    await spy(this.env, this.ctx.props, "NOTIFY", "team", [message]);
+    await notifyTeam(this.env, this.ctx.props.plugin, message);
   }
   // Gated (notify.contact requires approval): resolve the recipient, queue
   // the exact message and recipient, send nothing.
-  async contact(message2) {
+  async contact(message) {
     await admit(this.env, this.ctx.props, "NOTIFY", "contact");
-    const older = templateVersionProblem(this.ctx.props.contractVersion, message2);
+    const older = templateVersionProblem(this.ctx.props.contractVersion, message);
     if (older) throw new Error(older);
     const manifest = await plugins(this.env, this.ctx.props.plugin).manifest();
-    let stored = await prepareContactMessage(this.env, message2, manifest);
-    if (message2.automation !== void 0) {
-      const cov = await coverage(this.env, this.ctx.props.plugin, manifest, message2.automation, stored, this.ctx.props.run ?? null);
+    let stored = await prepareContactMessage(this.env, message, manifest);
+    if (message.automation !== void 0) {
+      const cov = await coverage(this.env, this.ctx.props.plugin, manifest, message.automation, stored, this.ctx.props.run ?? null);
       let reason = cov.covered ? null : cov.reason;
       if (cov.covered) {
         const sent = await sendUnderAutomation(this.env, this.ctx.props.plugin, stored, cov, this.ctx.props.run, manifest);
         if (!("ticket" in sent)) return sent;
         reason = sent.ticket;
       }
-      stored = { ...stored, automation: { name: message2.automation, reason } };
+      stored = { ...stored, automation: { name: message.automation, reason } };
     }
     return queueSend(this.env, {
       plugin: this.ctx.props.plugin,
@@ -19049,8 +6740,8 @@ var PagesStub = class extends WorkerEntrypoint {
   async unpublish(path) {
     await admit(this.env, this.ctx.props, "PAGES", "unpublish");
     await spy(this.env, this.ctx.props, "PAGES", "unpublish", [path]);
-    const refused4 = await takeDownRefusal(this.env, this.ctx.props.actor ?? null);
-    if (refused4) return refused4;
+    const refused = await takeDownRefusal(this.env, this.ctx.props.actor ?? null);
+    if (refused) return refused;
     const user = await getUser(this.env, this.ctx.props.actor);
     const done = await unpublishPage(this.env, path, { plugin: this.ctx.props.plugin, actor: user.id });
     if (!done) throw new Error(`plugin ${this.ctx.props.plugin} has no live page at ${typeof path === "string" ? path : "that path"}`);
@@ -19083,6 +6774,49 @@ var PagesStub = class extends WorkerEntrypoint {
     }
   }
 };
+async function storeCall(fn) {
+  try {
+    return await fn();
+  } catch (err2) {
+    if (err2 instanceof ThingError) throw new Error(`${err2.code}: ${err2.message}`);
+    throw err2;
+  }
+}
+var StoreStub = class extends WorkerEntrypoint {
+  async plain(t4) {
+    const kind = await kindNamed(this.env, t4.kind);
+    return { id: t4.id, kind: t4.kind, owner: t4.owner, name: t4.name, data: plainData(t4, kind), revision: t4.revision, updatedAt: t4.updatedAt };
+  }
+  async list(kind, options) {
+    await admit(this.env, this.ctx.props, "STORE", "list");
+    await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
+    if (kind === "segment") throw new Error("store.forbidden: a plugin reads segments through CRM.listSegments (crm.segments.read)");
+    return storeCall(async () => {
+      await kindNamed(this.env, kind);
+      const r3 = await listThings(this.env, kind, { order: "updated", ...options ?? {}, limit: Math.min(options?.limit ?? 50, 100) });
+      return { things: await Promise.all(r3.things.map((t4) => this.plain(t4))), next: r3.next };
+    });
+  }
+  async get(kind, id) {
+    await admit(this.env, this.ctx.props, "STORE", "get");
+    await spy(this.env, this.ctx.props, "STORE", "get", [kind, id]);
+    if (kind === "segment") throw new Error("store.forbidden: a plugin reads segments through CRM.listSegments (crm.segments.read)");
+    const t4 = await getThing(this.env, id, kind);
+    return t4 ? this.plain(t4) : null;
+  }
+  async save(kind, input2) {
+    await admit(this.env, this.ctx.props, "STORE", "save");
+    await spy(this.env, this.ctx.props, "STORE", "save", [kind, input2]);
+    const m = await installedManifest(this.env, this.ctx.props.plugin);
+    return storeCall(async () => this.plain(await saveThing(this.env, kind, input2 ?? {}, { kind: "plugin", manifest: m })));
+  }
+  async delete(kind, id) {
+    await admit(this.env, this.ctx.props, "STORE", "delete");
+    await spy(this.env, this.ctx.props, "STORE", "delete", [kind, id]);
+    const m = await installedManifest(this.env, this.ctx.props.plugin);
+    await storeCall(() => removeThing(this.env, kind, id, { kind: "plugin", manifest: m }));
+  }
+};
 
 // worker/kernel/preview.ts
 import { WorkerEntrypoint as WorkerEntrypoint2 } from "cloudflare:workers";
@@ -19099,7 +6833,8 @@ var PREVIEW_STUB_CLASSES = {
   APPROVALS: "PreviewApprovalsStub",
   NOTIFY: "PreviewNotifyStub",
   HTTP: "PreviewHttpStub",
-  PAGES: "PreviewPagesStub"
+  PAGES: "PreviewPagesStub",
+  STORE: "PreviewStoreStub"
 };
 var PREVIEW_SKIPPED_LOOKUPS = "In a preview, asset ids and the approver are checked for shape only; they are looked up when the installed plugin makes the request.";
 function previewTables(sql) {
@@ -19111,8 +6846,8 @@ function previewTables(sql) {
     CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
   `);
 }
-var wrap3 = (text) => text === null ? null : { kind: "untrusted_text", text, source: "plugin" };
-var contact = (r3) => ({ id: r3.id, name: wrap3(r3.name), email: r3.email, phone: r3.phone, notes: wrap3(r3.notes), tags: JSON.parse(r3.tags), createdAt: r3.created_at, updatedAt: r3.updated_at });
+var wrap = (text) => text === null ? null : { kind: "untrusted_text", text, source: "plugin" };
+var contact = (r3) => ({ id: r3.id, name: wrap(r3.name), email: r3.email, phone: r3.phone, notes: wrap(r3.notes), tags: JSON.parse(r3.tags), createdAt: r3.created_at, updatedAt: r3.updated_at });
 var history = (r3) => ({
   id: r3.id,
   contactId: r3.contact_id,
@@ -19122,9 +6857,9 @@ var history = (r3) => ({
   data: r3.data === null ? null : { kind: "untrusted_data", value: JSON.parse(r3.data), source: "plugin" },
   at: r3.at
 });
-var deal = (r3) => ({ id: r3.id, contactId: r3.contact_id, title: wrap3(r3.title), stage: r3.stage, amount: r3.amount, currency: r3.currency, updatedAt: r3.updated_at });
-var obj = (v, what2) => {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${what2} must be an object`);
+var deal = (r3) => ({ id: r3.id, contactId: r3.contact_id, title: wrap(r3.title), stage: r3.stage, amount: r3.amount, currency: r3.currency, updatedAt: r3.updated_at });
+var obj = (v, what) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${what} must be an object`);
   return v;
 };
 var limitOf = (v) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100 ? v : 50;
@@ -19222,8 +6957,8 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [])
         for (const [name, v] of Object.entries(values)) {
           const decl = fields.find((f3) => f3.name === name);
           if (!decl) throw new Error(`${name} is not one of the contact fields this plugin declares (${fields.map((f3) => f3.name).join(", ") || "none"})`);
-          const problem2 = v === null ? null : contactFieldProblem(decl, v);
-          if (problem2) throw new Error(problem2);
+          const problem = v === null ? null : contactFieldProblem(decl, v);
+          if (problem) throw new Error(problem);
         }
         if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length === 0) throw new Error(`contact ${id} does not exist`);
         for (const [name, v] of Object.entries(values)) {
@@ -19297,13 +7032,24 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [])
       case "PAGES.check":
         return obj(args[0], "call").result;
       case "PAGES.requestPublish": {
-        const refused4 = obj(args[0], "call").refused;
-        return refused4 ?? previewTicket();
+        const refused = obj(args[0], "call").refused;
+        return refused ?? previewTicket();
       }
       case "PAGES.list":
         return [];
       case "PAGES.unpublish":
         return obj(args[0], "call").refused ?? null;
+      // STORE (contract 0.5): a preview reads nothing real and keeps nothing.
+      case "STORE.list":
+        return { things: [], next: null };
+      case "STORE.get":
+        return null;
+      case "STORE.save": {
+        const input2 = args[1] ?? {};
+        return { id: typeof input2.id === "string" ? input2.id : `preview-${crypto.randomUUID()}`, kind: String(args[0]), owner: plugin, name: typeof input2.name === "string" ? input2.name : "", data: input2.data ?? {}, revision: 1, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      }
+      case "STORE.delete":
+        return null;
       default:
         throw new Error(`${key} is not available in a preview`);
     }
@@ -19422,17 +7168,17 @@ var PreviewApprovalsStub = class extends PreviewStub {
   }
 };
 var PreviewNotifyStub = class extends PreviewStub {
-  team(message2) {
-    return this.op("NOTIFY", "team", [message2]);
+  team(message) {
+    return this.op("NOTIFY", "team", [message]);
   }
   // Recorded with the exact message; nothing is queued or sent. A template
   // message (contract 0.4, issue #159) is rendered by the kernel's renderer
   // against the preview contact, and the effect records what it rendered.
-  contact(message2) {
+  contact(message) {
     allow(this.ctx.props, "NOTIFY", "contact");
-    const older = templateVersionProblem(this.ctx.props.contractVersion, message2);
+    const older = templateVersionProblem(this.ctx.props.contractVersion, message);
     if (older) return Promise.reject(new Error(older));
-    return this.op("NOTIFY", "contact", [message2]);
+    return this.op("NOTIFY", "contact", [message]);
   }
 };
 var PreviewHttpStub = class extends PreviewStub {
@@ -19466,13 +7212,27 @@ var PreviewPagesStub = class extends PreviewStub {
   // not looked up.
   async unpublish(path) {
     allow(this.ctx.props, "PAGES", "unpublish");
-    const refused4 = await takeDownRefusal(this.env, this.ctx.props.actor ?? null);
-    return this.op("PAGES", "unpublish", [{ path, notChecked: PREVIEW_UNPUBLISH_NOT_CHECKED, ...refused4 ? { refused: refused4 } : {} }]);
+    const refused = await takeDownRefusal(this.env, this.ctx.props.actor ?? null);
+    return this.op("PAGES", "unpublish", [{ path, notChecked: PREVIEW_UNPUBLISH_NOT_CHECKED, ...refused ? { refused } : {} }]);
   }
   async requestPublish(input2) {
     allow(this.ctx.props, "PAGES", "requestPublish");
     const r3 = await checkPageInput(this.env, input2);
     return this.op("PAGES", "requestPublish", [{ input: input2, notChecked: PREVIEW_PAGES_NOT_CHECKED, ...r3.ok ? {} : { refused: { ok: false, problems: r3.problems } } }]);
+  }
+};
+var PreviewStoreStub = class extends PreviewStub {
+  list(kind, options) {
+    return this.op("STORE", "list", [kind, options ?? {}]);
+  }
+  get(kind, id) {
+    return this.op("STORE", "get", [kind, id]);
+  }
+  save(kind, input2) {
+    return this.op("STORE", "save", [kind, input2]);
+  }
+  delete(kind, id) {
+    return this.op("STORE", "delete", [kind, id]);
   }
 };
 
@@ -19504,10 +7264,10 @@ var TomlError = class _TomlError extends Error {
   line;
   column;
   codeblock;
-  constructor(message2, options) {
+  constructor(message, options) {
     const [line, column] = getLineColFromPtr(options.toml, options.ptr);
     const codeblock = makeCodeBlock(options.toml, line, column);
-    super(`Invalid TOML document: ${message2}
+    super(`Invalid TOML document: ${message}
 
 ${codeblock}`, options);
     this.line = line;
@@ -19515,8 +7275,8 @@ ${codeblock}`, options);
     this.codeblock = codeblock;
   }
   /** @internal */
-  static x(message2, ctx, ptr) {
-    throw new _TomlError(message2, { toml: ctx.s, ptr: ptr ?? ctx.p });
+  static x(message, ctx, ptr) {
+    throw new _TomlError(message, { toml: ctx.s, ptr: ptr ?? ctx.p });
   }
 };
 
@@ -19564,16 +7324,16 @@ function parseString(ctx) {
       if (c2 === 120 || c2 === 117 || c2 === 85) {
         let errPtr = ctx.p++ - 1;
         let value = 0;
-        let len2 = c2 === 120 ? 2 : c2 === 117 ? 4 : 8;
-        for (let j = 0; j < len2; j++, ctx.p++) {
-          let hex4 = ctx.s.charCodeAt(ctx.p);
+        let len = c2 === 120 ? 2 : c2 === 117 ? 4 : 8;
+        for (let j = 0; j < len; j++, ctx.p++) {
+          let hex = ctx.s.charCodeAt(ctx.p);
           let digit = (
             /* 0-9 */
-            hex4 >= 48 && hex4 <= 57 ? hex4 - 48 : (
+            hex >= 48 && hex <= 57 ? hex - 48 : (
               /* A-F */
-              hex4 >= 65 && hex4 <= 70 ? hex4 - 65 + 10 : (
+              hex >= 65 && hex <= 70 ? hex - 65 + 10 : (
                 /* a-f */
-                hex4 >= 97 && hex4 <= 102 ? hex4 - 97 + 10 : -1
+                hex >= 97 && hex <= 102 ? hex - 97 + 10 : -1
               )
             )
           );
@@ -19655,18 +7415,18 @@ var TomlDate = class _TomlDate extends Date {
           hasTime = fasttype !== 3;
         }
       else {
-        let match3 = date.match(DATE_TIME_RE);
-        if (match3) {
-          if (!match3[1]) {
+        let match2 = date.match(DATE_TIME_RE);
+        if (match2) {
+          if (!match2[1]) {
             hasDate = false;
             date = `0000-01-01T${date}`;
           }
-          hasTime = !!match3[2];
+          hasTime = !!match2[2];
           hasTime && date[10] === " " && (date = date.replace(" ", "T"));
-          if (match3[2] && +match3[2] > 23) {
+          if (match2[2] && +match2[2] > 23) {
             date = "";
           } else {
-            offset = match3[3] || null;
+            offset = match2[3] || null;
             if (!offset && hasTime)
               date += "Z";
           }
@@ -20785,8 +8545,8 @@ async function installDependenciesPython(fileSystem, pyprojectTomlContent) {
   if (!pyodideLockfile) try {
     pyodideLockfile = await fetchPyodideLockfile(PYODIDE_VERSION);
   } catch (error) {
-    const message2 = error instanceof Error ? error.message : String(error);
-    result.warnings.push(`Could not retrieve Pyodide lockfile, attempts to retrieve packages from the Pyodide CDN may fail. Error: ${message2}`);
+    const message = error instanceof Error ? error.message : String(error);
+    result.warnings.push(`Could not retrieve Pyodide lockfile, attempts to retrieve packages from the Pyodide CDN may fail. Error: ${message}`);
   }
   const installedPackages = /* @__PURE__ */ new Set();
   const inProgress = /* @__PURE__ */ new Map();
@@ -20795,8 +8555,8 @@ async function installDependenciesPython(fileSystem, pyprojectTomlContent) {
 }
 function parsePythonDependencySpecifier(spec) {
   let head = spec.split(";", 1)[0] ?? "";
-  const match3 = head.match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/);
-  return { name: match3 ? match3[1] : head.trim() };
+  const match2 = head.match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/);
+  return { name: match2 ? match2[1] : head.trim() };
 }
 async function installPythonPackage(dependencySpecifier, result, fileSystem, installedPackages, inProgress, backupRegistry) {
   const name = parsePythonDependencySpecifier(dependencySpecifier)["name"];
@@ -20825,8 +8585,8 @@ async function installPythonPackage(dependencySpecifier, result, fileSystem, ins
       for (const [filePath, content] of Object.entries(packageFilesWheel)) fileSystem.write(`python_modules/${filePath}`, content);
       await Promise.all(dependencies.map((dep) => installPythonPackage(dep, result, fileSystem, installedPackages, inProgress, PYPI_SIMPLE_API)));
     } catch (error) {
-      const message2 = error instanceof Error ? error.message : String(error);
-      result.warnings.push(`Failed to install ${name}: ${message2}`);
+      const message = error instanceof Error ? error.message : String(error);
+      result.warnings.push(`Failed to install ${name}: ${message}`);
     }
   })();
   inProgress.set(name, installPromise);
@@ -20923,10 +8683,10 @@ function selectLatestCompatibleWheel(files) {
   const wheels = files.filter((f3) => f3.filename.endsWith(".whl"));
   if (wheels.length === 0) return null;
   const universal = wheels.filter((w) => w.filename.endsWith("-py3-none-any.whl") || w.filename.endsWith("-py2.py3-none-any.whl"));
-  const candidates2 = universal.length > 0 ? universal : wheels;
+  const candidates = universal.length > 0 ? universal : wheels;
   let latest = null;
   let latestVersion;
-  for (const wheel of candidates2) {
+  for (const wheel of candidates) {
     const version = parseVersionFromWheelName(wheel.filename);
     if (!version) continue;
     if (!latest || !latestVersion || comparePythonVersions(version, latestVersion) > 0) {
@@ -20948,8 +8708,8 @@ function comparePythonVersions(a2, b3) {
   };
   const av = parse4(a2);
   const bv = parse4(b3);
-  const len2 = Math.max(av.release.length, bv.release.length);
-  for (let i4 = 0; i4 < len2; i4++) {
+  const len = Math.max(av.release.length, bv.release.length);
+  for (let i4 = 0; i4 < len; i4++) {
     const diff = (av.release[i4] ?? 0) - (bv.release[i4] ?? 0);
     if (diff !== 0) return diff;
   }
@@ -21050,8 +8810,8 @@ async function installPackage(name, versionRange, result, fileSystem, installedP
       const deps = versionMetadata.dependencies ?? {};
       await Promise.all(Object.entries(deps).map(([depName, depVersion]) => installPackage(depName, depVersion, result, fileSystem, installedPackages, inProgress, registry)));
     } catch (error) {
-      const message2 = error instanceof Error ? error.message : String(error);
-      result.warnings.push(`Failed to install ${name}: ${message2}`);
+      const message = error instanceof Error ? error.message : String(error);
+      result.warnings.push(`Failed to install ${name}: ${message}`);
     }
   })();
   inProgress.set(name, installPromise);
@@ -21096,17 +8856,17 @@ async function decompress(data) {
   });
   writer.close().catch(() => {
   });
-  const chunks2 = [];
+  const chunks = [];
   let totalLength = 0;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    chunks2.push(value);
+    chunks.push(value);
     totalLength += value.length;
   }
   const result = new Uint8Array(totalLength);
   let offset = 0;
-  for (const chunk of chunks2) {
+  for (const chunk of chunks) {
     result.set(chunk, offset);
     offset += chunk.length;
   }
@@ -24768,7 +12528,7 @@ function expectContextual(contextualKeyword) {
   }
 }
 function canInsertSemicolon() {
-  return match2(TokenType.eof) || match2(TokenType.braceR) || hasPrecedingLineBreak();
+  return match(TokenType.eof) || match(TokenType.braceR) || hasPrecedingLineBreak();
 }
 function hasPrecedingLineBreak() {
   const prevToken = state.tokens[state.tokens.length - 1];
@@ -24805,11 +12565,11 @@ function expect(type) {
     unexpected(`Unexpected token, expected "${formatTokenType(type)}"`);
   }
 }
-function unexpected(message2 = "Unexpected token", pos = state.start) {
+function unexpected(message = "Unexpected token", pos = state.start) {
   if (state.error) {
     return;
   }
-  const err2 = new SyntaxError(message2);
+  const err2 = new SyntaxError(message);
   err2.pos = pos;
   state.error = err2;
   state.pos = input.length;
@@ -34364,7 +22124,7 @@ function popTypeContext(oldIsType) {
   state.isType = oldIsType;
 }
 function eat(type) {
-  if (match2(type)) {
+  if (match(type)) {
     next();
     return true;
   } else {
@@ -34377,7 +22137,7 @@ function eatTypeToken(tokenType) {
   eat(tokenType);
   state.isType = oldIsType;
 }
-function match2(type) {
+function match(type) {
   return state.type === type;
 }
 function lookaheadType() {
@@ -34908,7 +22668,7 @@ function readTmplToken() {
     }
     const ch = input.charCodeAt(state.pos);
     if (ch === charCodes.graveAccent || ch === charCodes.dollarSign && input.charCodeAt(state.pos + 1) === charCodes.leftCurlyBrace) {
-      if (state.pos === state.start && match2(TokenType.template)) {
+      if (state.pos === state.start && match(TokenType.template)) {
         if (ch === charCodes.dollarSign) {
           state.pos += 2;
           finishToken(TokenType.dollarBraceL);
@@ -36464,11 +24224,11 @@ function insert(array2, index, value) {
 }
 function removeEmptyFinalLines(mappings) {
   const { length } = mappings;
-  let len2 = length;
-  for (let i4 = len2 - 1; i4 >= 0; len2 = i4, i4--) {
+  let len = length;
+  for (let i4 = len - 1; i4 >= 0; len = i4, i4--) {
     if (mappings[i4].length > 0) break;
   }
-  if (len2 < length) mappings.length = len2;
+  if (len < length) mappings.length = len;
 }
 function skipSourceless(line, index) {
   if (index === 0) return true;
@@ -36934,10 +24694,10 @@ function parseBindingList(close, isBlockScope, allowEmpty = false, allowModifier
         hasRemovedComma = true;
       }
     }
-    if (allowEmpty && match2(TokenType.comma)) {
+    if (allowEmpty && match(TokenType.comma)) {
     } else if (eat(close)) {
       break;
-    } else if (match2(TokenType.ellipsis)) {
+    } else if (match(TokenType.ellipsis)) {
       parseRest(isBlockScope);
       parseAssignableListItemTypes();
       eat(TokenType.comma);
@@ -36987,15 +24747,15 @@ function parseMaybeDefault(isBlockScope, leftAlreadyParsed = false) {
 
 // node_modules/sucrase/dist/esm/parser/plugins/typescript.js
 function tsIsIdentifier() {
-  return match2(TokenType.name);
+  return match(TokenType.name);
 }
 function isLiteralPropertyName() {
-  return match2(TokenType.name) || Boolean(state.type & TokenType.IS_KEYWORD) || match2(TokenType.string) || match2(TokenType.num) || match2(TokenType.bigint) || match2(TokenType.decimal);
+  return match(TokenType.name) || Boolean(state.type & TokenType.IS_KEYWORD) || match(TokenType.string) || match(TokenType.num) || match(TokenType.bigint) || match(TokenType.decimal);
 }
 function tsNextTokenCanFollowModifier() {
   const snapshot = state.snapshot();
   next();
-  const canFollowModifier = (match2(TokenType.bracketL) || match2(TokenType.braceL) || match2(TokenType.star) || match2(TokenType.ellipsis) || match2(TokenType.hash) || isLiteralPropertyName()) && !hasPrecedingLineBreak();
+  const canFollowModifier = (match(TokenType.bracketL) || match(TokenType.braceL) || match(TokenType.star) || match(TokenType.ellipsis) || match(TokenType.hash) || isLiteralPropertyName()) && !hasPrecedingLineBreak();
   if (canFollowModifier) {
     return true;
   } else {
@@ -37012,7 +24772,7 @@ function tsParseModifiers(allowedModifiers) {
   }
 }
 function tsParseModifier(allowedModifiers) {
-  if (!match2(TokenType.name)) {
+  if (!match(TokenType.name)) {
     return null;
   }
   const modifier = state.contextualKeyword;
@@ -37057,7 +24817,7 @@ function tsParseEntityName() {
 }
 function tsParseTypeReference() {
   tsParseEntityName();
-  if (!hasPrecedingLineBreak() && match2(TokenType.lessThan)) {
+  if (!hasPrecedingLineBreak() && match(TokenType.lessThan)) {
     tsParseTypeArguments();
   }
 }
@@ -37070,12 +24830,12 @@ function tsParseThisTypeNode() {
 }
 function tsParseTypeQuery() {
   expect(TokenType._typeof);
-  if (match2(TokenType._import)) {
+  if (match(TokenType._import)) {
     tsParseImportType();
   } else {
     tsParseEntityName();
   }
-  if (!hasPrecedingLineBreak() && match2(TokenType.lessThan)) {
+  if (!hasPrecedingLineBreak() && match(TokenType.lessThan)) {
     tsParseTypeArguments();
   }
 }
@@ -37087,7 +24847,7 @@ function tsParseImportType() {
   if (eat(TokenType.dot)) {
     tsParseEntityName();
   }
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     tsParseTypeArguments();
   }
 }
@@ -37096,7 +24856,7 @@ function tsParseTypeParameter() {
   const hadIn = eat(TokenType._in);
   const hadOut = eatContextual(ContextualKeyword._out);
   eat(TokenType._const);
-  if ((hadIn || hadOut) && !match2(TokenType.name)) {
+  if ((hadIn || hadOut) && !match(TokenType.name)) {
     state.tokens[state.tokens.length - 1].type = TokenType.name;
   } else {
     parseIdentifier();
@@ -37109,13 +24869,13 @@ function tsParseTypeParameter() {
   }
 }
 function tsTryParseTypeParameters() {
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     tsParseTypeParameters();
   }
 }
 function tsParseTypeParameters() {
   const oldIsType = pushTypeContext(0);
-  if (match2(TokenType.lessThan) || match2(TokenType.typeParameterStart)) {
+  if (match(TokenType.lessThan) || match(TokenType.typeParameterStart)) {
     next();
   } else {
     unexpected();
@@ -37138,7 +24898,7 @@ function tsFillSignature(returnToken) {
   state.scopeDepth--;
   if (returnTokenRequired) {
     tsParseTypeOrTypePredicateAnnotation(returnToken);
-  } else if (match2(returnToken)) {
+  } else if (match(returnToken)) {
     tsParseTypeOrTypePredicateAnnotation(returnToken);
   }
 }
@@ -37157,12 +24917,12 @@ function tsParseSignatureMember() {
 function tsIsUnambiguouslyIndexSignature() {
   const snapshot = state.snapshot();
   next();
-  const isIndexSignature = eat(TokenType.name) && match2(TokenType.colon);
+  const isIndexSignature = eat(TokenType.name) && match(TokenType.colon);
   state.restoreFromSnapshot(snapshot);
   return isIndexSignature;
 }
 function tsTryParseIndexSignature() {
-  if (!(match2(TokenType.bracketL) && tsIsUnambiguouslyIndexSignature())) {
+  if (!(match(TokenType.bracketL) && tsIsUnambiguouslyIndexSignature())) {
     return false;
   }
   const oldIsType = pushTypeContext(0);
@@ -37177,7 +24937,7 @@ function tsTryParseIndexSignature() {
 }
 function tsParsePropertyOrMethodSignature(isReadonly) {
   eat(TokenType.question);
-  if (!isReadonly && (match2(TokenType.parenL) || match2(TokenType.lessThan))) {
+  if (!isReadonly && (match(TokenType.parenL) || match(TokenType.lessThan))) {
     tsFillSignature(TokenType.colon);
     tsParseTypeMemberSemicolon();
   } else {
@@ -37186,13 +24946,13 @@ function tsParsePropertyOrMethodSignature(isReadonly) {
   }
 }
 function tsParseTypeMember() {
-  if (match2(TokenType.parenL) || match2(TokenType.lessThan)) {
+  if (match(TokenType.parenL) || match(TokenType.lessThan)) {
     tsParseSignatureMember();
     return;
   }
-  if (match2(TokenType._new)) {
+  if (match(TokenType._new)) {
     next();
-    if (match2(TokenType.parenL) || match2(TokenType.lessThan)) {
+    if (match(TokenType.parenL) || match(TokenType.lessThan)) {
       tsParseSignatureMember();
     } else {
       tsParsePropertyOrMethodSignature(false);
@@ -37235,7 +24995,7 @@ function tsIsStartOfMappedType() {
   if (isContextual(ContextualKeyword._readonly)) {
     next();
   }
-  if (!match2(TokenType.bracketL)) {
+  if (!match(TokenType.bracketL)) {
     return false;
   }
   next();
@@ -37243,7 +25003,7 @@ function tsIsStartOfMappedType() {
     return false;
   }
   next();
-  return match2(TokenType._in);
+  return match(TokenType._in);
 }
 function tsParseMappedTypeParameter() {
   parseIdentifier();
@@ -37252,7 +25012,7 @@ function tsParseMappedTypeParameter() {
 }
 function tsParseMappedType() {
   expect(TokenType.braceL);
-  if (match2(TokenType.plus) || match2(TokenType.minus)) {
+  if (match(TokenType.plus) || match(TokenType.minus)) {
     next();
     expectContextual(ContextualKeyword._readonly);
   } else {
@@ -37264,7 +25024,7 @@ function tsParseMappedType() {
     tsParseType();
   }
   expect(TokenType.bracketR);
-  if (match2(TokenType.plus) || match2(TokenType.minus)) {
+  if (match(TokenType.plus) || match(TokenType.minus)) {
     next();
     expect(TokenType.question);
   } else {
@@ -37300,7 +25060,7 @@ function tsParseParenthesizedType() {
 function tsParseTemplateLiteralType() {
   nextTemplateToken();
   nextTemplateToken();
-  while (!match2(TokenType.backQuote) && !state.error) {
+  while (!match(TokenType.backQuote) && !state.error) {
     expect(TokenType.dollarBraceL);
     tsParseType();
     nextTemplateToken();
@@ -37401,14 +25161,14 @@ function tsParseArrayTypeOrHigher() {
 function tsParseInferType() {
   expectContextual(ContextualKeyword._infer);
   parseIdentifier();
-  if (match2(TokenType._extends)) {
+  if (match(TokenType._extends)) {
     const snapshot = state.snapshot();
     expect(TokenType._extends);
     const oldInDisallowConditionalTypesContext = state.inDisallowConditionalTypesContext;
     state.inDisallowConditionalTypesContext = true;
     tsParseType();
     state.inDisallowConditionalTypesContext = oldInDisallowConditionalTypesContext;
-    if (state.error || !state.inDisallowConditionalTypesContext && match2(TokenType.question)) {
+    if (state.error || !state.inDisallowConditionalTypesContext && match(TokenType.question)) {
       state.restoreFromSnapshot(snapshot);
     }
   }
@@ -37429,7 +25189,7 @@ function tsParseTypeOperatorOrHigher() {
 function tsParseIntersectionTypeOrHigher() {
   eat(TokenType.bitwiseAND);
   tsParseTypeOperatorOrHigher();
-  if (match2(TokenType.bitwiseAND)) {
+  if (match(TokenType.bitwiseAND)) {
     while (eat(TokenType.bitwiseAND)) {
       tsParseTypeOperatorOrHigher();
     }
@@ -37438,30 +25198,30 @@ function tsParseIntersectionTypeOrHigher() {
 function tsParseUnionTypeOrHigher() {
   eat(TokenType.bitwiseOR);
   tsParseIntersectionTypeOrHigher();
-  if (match2(TokenType.bitwiseOR)) {
+  if (match(TokenType.bitwiseOR)) {
     while (eat(TokenType.bitwiseOR)) {
       tsParseIntersectionTypeOrHigher();
     }
   }
 }
 function tsIsStartOfFunctionType() {
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     return true;
   }
-  return match2(TokenType.parenL) && tsLookaheadIsUnambiguouslyStartOfFunctionType();
+  return match(TokenType.parenL) && tsLookaheadIsUnambiguouslyStartOfFunctionType();
 }
 function tsSkipParameterStart() {
-  if (match2(TokenType.name) || match2(TokenType._this)) {
+  if (match(TokenType.name) || match(TokenType._this)) {
     next();
     return true;
   }
-  if (match2(TokenType.braceL) || match2(TokenType.bracketL)) {
+  if (match(TokenType.braceL) || match(TokenType.bracketL)) {
     let depth = 1;
     next();
     while (depth > 0 && !state.error) {
-      if (match2(TokenType.braceL) || match2(TokenType.bracketL)) {
+      if (match(TokenType.braceL) || match(TokenType.bracketL)) {
         depth++;
-      } else if (match2(TokenType.braceR) || match2(TokenType.bracketR)) {
+      } else if (match(TokenType.braceR) || match(TokenType.bracketR)) {
         depth--;
       }
       next();
@@ -37478,16 +25238,16 @@ function tsLookaheadIsUnambiguouslyStartOfFunctionType() {
 }
 function tsIsUnambiguouslyStartOfFunctionType() {
   next();
-  if (match2(TokenType.parenR) || match2(TokenType.ellipsis)) {
+  if (match(TokenType.parenR) || match(TokenType.ellipsis)) {
     return true;
   }
   if (tsSkipParameterStart()) {
-    if (match2(TokenType.colon) || match2(TokenType.comma) || match2(TokenType.question) || match2(TokenType.eq)) {
+    if (match(TokenType.colon) || match(TokenType.comma) || match(TokenType.question) || match(TokenType.eq)) {
       return true;
     }
-    if (match2(TokenType.parenR)) {
+    if (match(TokenType.parenR)) {
       next();
-      if (match2(TokenType.arrow)) {
+      if (match(TokenType.arrow)) {
         return true;
       }
     }
@@ -37504,12 +25264,12 @@ function tsParseTypeOrTypePredicateAnnotation(returnToken) {
   popTypeContext(oldIsType);
 }
 function tsTryParseTypeOrTypePredicateAnnotation() {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     tsParseTypeOrTypePredicateAnnotation(TokenType.colon);
   }
 }
 function tsTryParseTypeAnnotation() {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     tsParseTypeAnnotation();
   }
 }
@@ -37525,7 +25285,7 @@ function tsParseTypePredicateOrAssertsPrefix() {
     if (eatContextual(ContextualKeyword._is)) {
       tsParseType();
       return true;
-    } else if (tsIsIdentifier() || match2(TokenType._this)) {
+    } else if (tsIsIdentifier() || match(TokenType._this)) {
       next();
       if (eatContextual(ContextualKeyword._is)) {
         tsParseType();
@@ -37535,7 +25295,7 @@ function tsParseTypePredicateOrAssertsPrefix() {
       state.restoreFromSnapshot(snapshot);
       return false;
     }
-  } else if (tsIsIdentifier() || match2(TokenType._this)) {
+  } else if (tsIsIdentifier() || match(TokenType._this)) {
     next();
     if (isContextual(ContextualKeyword._is) && !hasPrecedingLineBreak()) {
       next();
@@ -37576,7 +25336,7 @@ function tsParseNonConditionalType() {
     tsParseFunctionOrConstructorType(FunctionType.TSFunctionType);
     return;
   }
-  if (match2(TokenType._new)) {
+  if (match(TokenType._new)) {
     tsParseFunctionOrConstructorType(FunctionType.TSConstructorType);
     return;
   } else if (isAbstractConstructorSignature()) {
@@ -37596,7 +25356,7 @@ function tsTryParseJSXTypeArgument() {
   if (eat(TokenType.jsxTagStart)) {
     state.tokens[state.tokens.length - 1].type = TokenType.typeParameterStart;
     const oldIsType = pushTypeContext(1);
-    while (!match2(TokenType.greaterThan) && !state.error) {
+    while (!match(TokenType.greaterThan) && !state.error) {
       tsParseType();
       eat(TokenType.comma);
     }
@@ -37605,14 +25365,14 @@ function tsTryParseJSXTypeArgument() {
   }
 }
 function tsParseHeritageClause() {
-  while (!match2(TokenType.braceL) && !state.error) {
+  while (!match(TokenType.braceL) && !state.error) {
     tsParseExpressionWithTypeArguments();
     eat(TokenType.comma);
   }
 }
 function tsParseExpressionWithTypeArguments() {
   tsParseEntityName();
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     tsParseTypeArguments();
   }
 }
@@ -37632,7 +25392,7 @@ function tsParseTypeAliasDeclaration() {
   semicolon();
 }
 function tsParseEnumMember() {
-  if (match2(TokenType.string)) {
+  if (match(TokenType.string)) {
     parseLiteral();
   } else {
     parseIdentifier();
@@ -37669,12 +25429,12 @@ function tsParseModuleOrNamespaceDeclaration() {
 function tsParseAmbientExternalModuleDeclaration() {
   if (isContextual(ContextualKeyword._global)) {
     parseIdentifier();
-  } else if (match2(TokenType.string)) {
+  } else if (match(TokenType.string)) {
     parseExprAtom();
   } else {
     unexpected();
   }
-  if (match2(TokenType.braceL)) {
+  if (match(TokenType.braceL)) {
     tsParseModuleBlock();
   } else {
     semicolon();
@@ -37699,7 +25459,7 @@ function tsParseModuleReference() {
 function tsParseExternalModuleReference() {
   expectContextual(ContextualKeyword._require);
   expect(TokenType.parenL);
-  if (!match2(TokenType.string)) {
+  if (!match(TokenType.string)) {
     unexpected();
   }
   parseLiteral();
@@ -37734,7 +25494,7 @@ function tsTryParseDeclare() {
       return true;
     }
     case TokenType._const: {
-      if (match2(TokenType._const) && isLookaheadContextual(ContextualKeyword._enum)) {
+      if (match(TokenType._const) && isLookaheadContextual(ContextualKeyword._enum)) {
         const oldIsType = pushTypeContext(1);
         expect(TokenType._const);
         expectContextual(ContextualKeyword._enum);
@@ -37792,7 +25552,7 @@ function tsParseExpressionStatement(contextualKeyword) {
       break;
     }
     case ContextualKeyword._global:
-      if (match2(TokenType.braceL)) {
+      if (match(TokenType.braceL)) {
         tsParseModuleBlock();
         return true;
       }
@@ -37809,7 +25569,7 @@ function tsParseExpressionStatement(contextualKeyword) {
 function tsParseDeclaration(contextualKeyword, isBeforeToken) {
   switch (contextualKeyword) {
     case ContextualKeyword._abstract:
-      if (tsCheckLineTerminator(isBeforeToken) && match2(TokenType._class)) {
+      if (tsCheckLineTerminator(isBeforeToken) && match(TokenType._class)) {
         state.tokens[state.tokens.length - 1].type = TokenType._abstract;
         parseClass(
           /* isStatement */
@@ -37821,14 +25581,14 @@ function tsParseDeclaration(contextualKeyword, isBeforeToken) {
       }
       break;
     case ContextualKeyword._enum:
-      if (tsCheckLineTerminator(isBeforeToken) && match2(TokenType.name)) {
+      if (tsCheckLineTerminator(isBeforeToken) && match(TokenType.name)) {
         state.tokens[state.tokens.length - 1].type = TokenType._enum;
         tsParseEnumDeclaration();
         return true;
       }
       break;
     case ContextualKeyword._interface:
-      if (tsCheckLineTerminator(isBeforeToken) && match2(TokenType.name)) {
+      if (tsCheckLineTerminator(isBeforeToken) && match(TokenType.name)) {
         const oldIsType = pushTypeContext(isBeforeToken ? 2 : 1);
         tsParseInterfaceDeclaration();
         popTypeContext(oldIsType);
@@ -37837,12 +25597,12 @@ function tsParseDeclaration(contextualKeyword, isBeforeToken) {
       break;
     case ContextualKeyword._module:
       if (tsCheckLineTerminator(isBeforeToken)) {
-        if (match2(TokenType.string)) {
+        if (match(TokenType.string)) {
           const oldIsType = pushTypeContext(isBeforeToken ? 2 : 1);
           tsParseAmbientExternalModuleDeclaration();
           popTypeContext(oldIsType);
           return true;
-        } else if (match2(TokenType.name)) {
+        } else if (match(TokenType.name)) {
           const oldIsType = pushTypeContext(isBeforeToken ? 2 : 1);
           tsParseModuleOrNamespaceDeclaration();
           popTypeContext(oldIsType);
@@ -37851,7 +25611,7 @@ function tsParseDeclaration(contextualKeyword, isBeforeToken) {
       }
       break;
     case ContextualKeyword._namespace:
-      if (tsCheckLineTerminator(isBeforeToken) && match2(TokenType.name)) {
+      if (tsCheckLineTerminator(isBeforeToken) && match(TokenType.name)) {
         const oldIsType = pushTypeContext(isBeforeToken ? 2 : 1);
         tsParseModuleOrNamespaceDeclaration();
         popTypeContext(oldIsType);
@@ -37859,7 +25619,7 @@ function tsParseDeclaration(contextualKeyword, isBeforeToken) {
       }
       break;
     case ContextualKeyword._type:
-      if (tsCheckLineTerminator(isBeforeToken) && match2(TokenType.name)) {
+      if (tsCheckLineTerminator(isBeforeToken) && match(TokenType.name)) {
         const oldIsType = pushTypeContext(isBeforeToken ? 2 : 1);
         tsParseTypeAliasDeclaration();
         popTypeContext(oldIsType);
@@ -37902,7 +25662,7 @@ function tsParseTypeArgumentsWithPossibleBitshift() {
 function tsParseTypeArguments() {
   const oldIsType = pushTypeContext(0);
   expect(TokenType.lessThan);
-  while (!match2(TokenType.greaterThan) && !state.error) {
+  while (!match(TokenType.greaterThan) && !state.error) {
     tsParseType();
     eat(TokenType.comma);
   }
@@ -37917,7 +25677,7 @@ function tsParseTypeArguments() {
   }
 }
 function tsIsDeclarationStart() {
-  if (match2(TokenType.name)) {
+  if (match(TokenType.name)) {
     switch (state.contextualKeyword) {
       case ContextualKeyword._abstract:
       case ContextualKeyword._declare:
@@ -37934,10 +25694,10 @@ function tsIsDeclarationStart() {
   return false;
 }
 function tsParseFunctionBodyAndFinish(functionStart, funcContextId) {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     tsParseTypeOrTypePredicateAnnotation(TokenType.colon);
   }
-  if (!match2(TokenType.braceL) && isLineTerminator()) {
+  if (!match(TokenType.braceL) && isLineTerminator()) {
     let i4 = state.tokens.length - 1;
     while (i4 >= 0 && (state.tokens[i4].start >= functionStart || state.tokens[i4].type === TokenType._default || state.tokens[i4].type === TokenType._export)) {
       state.tokens[i4].isType = true;
@@ -37952,7 +25712,7 @@ function tsParseSubscript(startTokenIndex, noCalls, stopState) {
     state.tokens[state.tokens.length - 1].type = TokenType.nonNullAssertion;
     return;
   }
-  if (match2(TokenType.lessThan) || match2(TokenType.bitShiftL)) {
+  if (match(TokenType.lessThan) || match(TokenType.bitShiftL)) {
     const snapshot = state.snapshot();
     if (!noCalls && atPossibleAsync()) {
       const asyncArrowFn = tsTryParseGenericAsyncArrowFunction();
@@ -37964,8 +25724,8 @@ function tsParseSubscript(startTokenIndex, noCalls, stopState) {
     if (!noCalls && eat(TokenType.parenL)) {
       state.tokens[state.tokens.length - 1].subscriptStartIndex = startTokenIndex;
       parseCallExpressionArguments();
-    } else if (match2(TokenType.backQuote)) {
-      parseTemplate2();
+    } else if (match(TokenType.backQuote)) {
+      parseTemplate();
     } else if (
       // The remaining possible case is an instantiation expression, e.g.
       // Array<number> . Check for a few cases that would disqualify it and
@@ -37981,7 +25741,7 @@ function tsParseSubscript(startTokenIndex, noCalls, stopState) {
     } else {
       return;
     }
-  } else if (!noCalls && match2(TokenType.questionDot) && lookaheadType() === TokenType.lessThan) {
+  } else if (!noCalls && match(TokenType.questionDot) && lookaheadType() === TokenType.lessThan) {
     next();
     state.tokens[startTokenIndex].isOptionalChainStart = true;
     state.tokens[state.tokens.length - 1].subscriptStartIndex = startTokenIndex;
@@ -38019,19 +25779,19 @@ function tsTryParseExport() {
 }
 function tsParseImportSpecifier() {
   parseIdentifier();
-  if (match2(TokenType.comma) || match2(TokenType.braceR)) {
+  if (match(TokenType.comma) || match(TokenType.braceR)) {
     state.tokens[state.tokens.length - 1].identifierRole = IdentifierRole.ImportDeclaration;
     return;
   }
   parseIdentifier();
-  if (match2(TokenType.comma) || match2(TokenType.braceR)) {
+  if (match(TokenType.comma) || match(TokenType.braceR)) {
     state.tokens[state.tokens.length - 1].identifierRole = IdentifierRole.ImportDeclaration;
     state.tokens[state.tokens.length - 2].isType = true;
     state.tokens[state.tokens.length - 1].isType = true;
     return;
   }
   parseIdentifier();
-  if (match2(TokenType.comma) || match2(TokenType.braceR)) {
+  if (match(TokenType.comma) || match(TokenType.braceR)) {
     state.tokens[state.tokens.length - 3].identifierRole = IdentifierRole.ImportAccess;
     state.tokens[state.tokens.length - 1].identifierRole = IdentifierRole.ImportDeclaration;
     return;
@@ -38046,19 +25806,19 @@ function tsParseImportSpecifier() {
 }
 function tsParseExportSpecifier() {
   parseIdentifier();
-  if (match2(TokenType.comma) || match2(TokenType.braceR)) {
+  if (match(TokenType.comma) || match(TokenType.braceR)) {
     state.tokens[state.tokens.length - 1].identifierRole = IdentifierRole.ExportAccess;
     return;
   }
   parseIdentifier();
-  if (match2(TokenType.comma) || match2(TokenType.braceR)) {
+  if (match(TokenType.comma) || match(TokenType.braceR)) {
     state.tokens[state.tokens.length - 1].identifierRole = IdentifierRole.ExportAccess;
     state.tokens[state.tokens.length - 2].isType = true;
     state.tokens[state.tokens.length - 1].isType = true;
     return;
   }
   parseIdentifier();
-  if (match2(TokenType.comma) || match2(TokenType.braceR)) {
+  if (match(TokenType.comma) || match(TokenType.braceR)) {
     state.tokens[state.tokens.length - 3].identifierRole = IdentifierRole.ExportAccess;
     return;
   }
@@ -38129,7 +25889,7 @@ function tsParseExportDeclaration() {
     state.tokens[state.tokens.length - 1].type = TokenType._declare;
   }
   let matchedDeclaration = false;
-  if (match2(TokenType.name)) {
+  if (match(TokenType.name)) {
     if (isDeclare) {
       const oldIsType = pushTypeContext(2);
       matchedDeclaration = tsTryParseExportDeclaration();
@@ -38149,7 +25909,7 @@ function tsParseExportDeclaration() {
   }
 }
 function tsAfterParseClassSuper(hasSuper) {
-  if (hasSuper && (match2(TokenType.lessThan) || match2(TokenType.bitShiftL))) {
+  if (hasSuper && (match(TokenType.lessThan) || match(TokenType.bitShiftL))) {
     tsParseTypeArgumentsWithPossibleBitshift();
   }
   if (eatContextual(ContextualKeyword._implements)) {
@@ -38174,7 +25934,7 @@ function tsAfterParseVarHead() {
   popTypeContext(oldIsType);
 }
 function tsStartParseAsyncArrowFromCallExpression() {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     tsParseTypeAnnotation();
   }
 }
@@ -38186,7 +25946,7 @@ function tsParseMaybeAssign(noIn, isWithinParens) {
   }
 }
 function tsParseMaybeAssignWithJSX(noIn, isWithinParens) {
-  if (!match2(TokenType.lessThan)) {
+  if (!match(TokenType.lessThan)) {
     return baseParseMaybeAssign(noIn, isWithinParens);
   }
   const snapshot = state.snapshot();
@@ -38205,7 +25965,7 @@ function tsParseMaybeAssignWithJSX(noIn, isWithinParens) {
   return wasArrow;
 }
 function tsParseMaybeAssignWithoutJSX(noIn, isWithinParens) {
-  if (!match2(TokenType.lessThan)) {
+  if (!match(TokenType.lessThan)) {
     return baseParseMaybeAssign(noIn, isWithinParens);
   }
   const snapshot = state.snapshot();
@@ -38222,11 +25982,11 @@ function tsParseMaybeAssignWithoutJSX(noIn, isWithinParens) {
   return baseParseMaybeAssign(noIn, isWithinParens);
 }
 function tsParseArrow() {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     const snapshot = state.snapshot();
     tsParseTypeOrTypePredicateAnnotation(TokenType.colon);
     if (canInsertSemicolon()) unexpected();
-    if (!match2(TokenType.arrow)) unexpected();
+    if (!match(TokenType.arrow)) unexpected();
     if (state.error) {
       state.restoreFromSnapshot(snapshot);
     }
@@ -38240,7 +26000,7 @@ function tsParseAssignableListItemTypes() {
   popTypeContext(oldIsType);
 }
 function tsParseMaybeDecoratorArguments() {
-  if (match2(TokenType.lessThan) || match2(TokenType.bitShiftL)) {
+  if (match(TokenType.lessThan) || match(TokenType.bitShiftL)) {
     tsParseTypeArgumentsWithPossibleBitshift();
   }
   baseParseMaybeDecoratorArguments();
@@ -38323,7 +26083,7 @@ function jsxParseElementName() {
   const firstTokenIndex = state.tokens.length;
   jsxParseNamespacedName(IdentifierRole.Access);
   let hadDot = false;
-  while (match2(TokenType.dot)) {
+  while (match(TokenType.dot)) {
     hadDot = true;
     nextJSXTagToken();
     jsxParseIdentifier();
@@ -38359,7 +26119,7 @@ function jsxParseSpreadChild() {
   parseExpression();
 }
 function jsxParseOpeningElement(initialTokenIndex) {
-  if (match2(TokenType.jsxTagEnd)) {
+  if (match(TokenType.jsxTagEnd)) {
     return false;
   }
   jsxParseElementName();
@@ -38367,7 +26127,7 @@ function jsxParseOpeningElement(initialTokenIndex) {
     tsTryParseJSXTypeArgument();
   }
   let hasSeenPropSpread = false;
-  while (!match2(TokenType.slash) && !match2(TokenType.jsxTagEnd) && !state.error) {
+  while (!match(TokenType.slash) && !match(TokenType.jsxTagEnd) && !state.error) {
     if (eat(TokenType.braceL)) {
       hasSeenPropSpread = true;
       expect(TokenType.ellipsis);
@@ -38379,19 +26139,19 @@ function jsxParseOpeningElement(initialTokenIndex) {
       state.tokens[initialTokenIndex].jsxRole = JSXRole.KeyAfterPropSpread;
     }
     jsxParseNamespacedName(IdentifierRole.ObjectKey);
-    if (match2(TokenType.eq)) {
+    if (match(TokenType.eq)) {
       nextJSXTagToken();
       jsxParseAttributeValue();
     }
   }
-  const isSelfClosing = match2(TokenType.slash);
+  const isSelfClosing = match(TokenType.slash);
   if (isSelfClosing) {
     nextJSXTagToken();
   }
   return isSelfClosing;
 }
 function jsxParseClosingElement() {
-  if (match2(TokenType.jsxTagEnd)) {
+  if (match(TokenType.jsxTagEnd)) {
     return;
   }
   jsxParseElementName();
@@ -38407,7 +26167,7 @@ function jsxParseElementAt() {
       switch (state.type) {
         case TokenType.jsxTagStart:
           nextJSXTagToken();
-          if (match2(TokenType.slash)) {
+          if (match(TokenType.slash)) {
             nextJSXTagToken();
             jsxParseClosingElement();
             if (state.tokens[initialTokenIndex].jsxRole !== JSXRole.KeyAfterPropSpread) {
@@ -38432,12 +26192,12 @@ function jsxParseElementAt() {
           break;
         case TokenType.braceL:
           next();
-          if (match2(TokenType.ellipsis)) {
+          if (match(TokenType.ellipsis)) {
             jsxParseSpreadChild();
             nextJSXExprToken();
             numExplicitChildren += 2;
           } else {
-            if (!match2(TokenType.braceR)) {
+            if (!match(TokenType.braceR)) {
               numExplicitChildren++;
               parseExpression();
             }
@@ -38502,7 +26262,7 @@ function nextJSXExprToken() {
 
 // node_modules/sucrase/dist/esm/parser/plugins/types.js
 function typedParseConditional(noIn) {
-  if (match2(TokenType.question)) {
+  if (match(TokenType.question)) {
     const nextType = lookaheadType();
     if (nextType === TokenType.colon || nextType === TokenType.comma || nextType === TokenType.parenR) {
       return;
@@ -38512,7 +26272,7 @@ function typedParseConditional(noIn) {
 }
 function typedParseParenItem() {
   eatTypeToken(TokenType.question);
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     if (isTypeScriptEnabled) {
       tsParseTypeAnnotation();
     } else if (isFlowEnabled) {
@@ -38529,7 +26289,7 @@ var StopState = class {
 };
 function parseExpression(noIn = false) {
   parseMaybeAssign(noIn);
-  if (match2(TokenType.comma)) {
+  if (match(TokenType.comma)) {
     while (eat(TokenType.comma)) {
       parseMaybeAssign(noIn);
     }
@@ -38545,11 +26305,11 @@ function parseMaybeAssign(noIn = false, isWithinParens = false) {
   }
 }
 function baseParseMaybeAssign(noIn, isWithinParens) {
-  if (match2(TokenType._yield)) {
+  if (match(TokenType._yield)) {
     parseYield();
     return false;
   }
-  if (match2(TokenType.parenL) || match2(TokenType.name) || match2(TokenType._yield)) {
+  if (match(TokenType.parenL) || match(TokenType.name) || match(TokenType._yield)) {
     state.potentialArrowAt = state.start;
   }
   const wasArrow = parseMaybeConditional(noIn);
@@ -38604,7 +26364,7 @@ function parseExprOp(startTokenIndex, minPrec, noIn) {
     return;
   }
   const prec = state.type & TokenType.PRECEDENCE_MASK;
-  if (prec > 0 && (!noIn || !match2(TokenType._in))) {
+  if (prec > 0 && (!noIn || !match(TokenType._in))) {
     if (prec > minPrec) {
       const op = state.type;
       next();
@@ -38687,7 +26447,7 @@ function baseParseSubscript(startTokenIndex, noCalls, stopState) {
     parseNoCallExpr();
     stopState.stop = true;
     parseSubscripts(startTokenIndex, noCalls);
-  } else if (match2(TokenType.questionDot)) {
+  } else if (match(TokenType.questionDot)) {
     state.tokens[startTokenIndex].isOptionalChainStart = true;
     if (noCalls && lookaheadType() === TokenType.parenL) {
       stopState.stop = true;
@@ -38710,7 +26470,7 @@ function baseParseSubscript(startTokenIndex, noCalls, stopState) {
     state.tokens[state.tokens.length - 1].subscriptStartIndex = startTokenIndex;
     parseExpression();
     expect(TokenType.bracketR);
-  } else if (!noCalls && match2(TokenType.parenL)) {
+  } else if (!noCalls && match(TokenType.parenL)) {
     if (atPossibleAsync()) {
       const snapshot = state.snapshot();
       const asyncStartTokenIndex = state.tokens.length;
@@ -38735,8 +26495,8 @@ function baseParseSubscript(startTokenIndex, noCalls, stopState) {
       parseCallExpressionArguments();
       state.tokens[state.tokens.length - 1].contextId = callContextId;
     }
-  } else if (match2(TokenType.backQuote)) {
-    parseTemplate2();
+  } else if (match(TokenType.backQuote)) {
+    parseTemplate();
   } else {
     stopState.stop = true;
   }
@@ -38759,7 +26519,7 @@ function parseCallExpressionArguments() {
   }
 }
 function shouldParseAsyncArrow() {
-  return match2(TokenType.colon) || match2(TokenType.arrow);
+  return match(TokenType.colon) || match(TokenType.arrow);
 }
 function parseAsyncArrowFromCallExpression(startTokenIndex) {
   if (isTypeScriptEnabled) {
@@ -38780,10 +26540,10 @@ function parseExprAtom() {
     parseIdentifier();
     return false;
   }
-  if (match2(TokenType.jsxText) || match2(TokenType.jsxEmptyText)) {
+  if (match(TokenType.jsxText) || match(TokenType.jsxEmptyText)) {
     parseLiteral();
     return false;
-  } else if (match2(TokenType.lessThan) && isJSXEnabled) {
+  } else if (match(TokenType.lessThan) && isJSXEnabled) {
     state.type = TokenType.jsxTagStart;
     jsxParseElement();
     next();
@@ -38809,7 +26569,7 @@ function parseExprAtom() {
       return false;
     case TokenType._import:
       next();
-      if (match2(TokenType.dot)) {
+      if (match(TokenType.dot)) {
         state.tokens[state.tokens.length - 1].type = TokenType.name;
         next();
         parseIdentifier();
@@ -38823,22 +26583,22 @@ function parseExprAtom() {
       if (contextualKeyword === ContextualKeyword._await) {
         parseAwait();
         return false;
-      } else if (contextualKeyword === ContextualKeyword._async && match2(TokenType._function) && !canInsertSemicolon()) {
+      } else if (contextualKeyword === ContextualKeyword._async && match(TokenType._function) && !canInsertSemicolon()) {
         next();
         parseFunction(functionStart, false);
         return false;
-      } else if (canBeArrow && contextualKeyword === ContextualKeyword._async && !canInsertSemicolon() && match2(TokenType.name)) {
+      } else if (canBeArrow && contextualKeyword === ContextualKeyword._async && !canInsertSemicolon() && match(TokenType.name)) {
         state.scopeDepth++;
         parseBindingIdentifier(false);
         expect(TokenType.arrow);
         parseArrowExpression(startTokenIndex);
         return true;
-      } else if (match2(TokenType._do) && !canInsertSemicolon()) {
+      } else if (match(TokenType._do) && !canInsertSemicolon()) {
         next();
         parseBlock();
         return false;
       }
-      if (canBeArrow && !canInsertSemicolon() && match2(TokenType.arrow)) {
+      if (canBeArrow && !canInsertSemicolon() && match(TokenType.arrow)) {
         state.scopeDepth++;
         markPriorBindingIdentifier(false);
         expect(TokenType.arrow);
@@ -38877,7 +26637,7 @@ function parseExprAtom() {
       parseNew();
       return false;
     case TokenType.backQuote:
-      parseTemplate2();
+      parseTemplate();
       return false;
     case TokenType.doubleColon: {
       next();
@@ -38923,16 +26683,16 @@ function parseParenAndDistinguishExpression(canBeArrow) {
   const startTokenIndex = state.tokens.length;
   expect(TokenType.parenL);
   let first = true;
-  while (!match2(TokenType.parenR) && !state.error) {
+  while (!match(TokenType.parenR) && !state.error) {
     if (first) {
       first = false;
     } else {
       expect(TokenType.comma);
-      if (match2(TokenType.parenR)) {
+      if (match(TokenType.parenR)) {
         break;
       }
     }
-    if (match2(TokenType.ellipsis)) {
+    if (match(TokenType.ellipsis)) {
       parseRest(
         false
         /* isBlockScope */
@@ -38963,7 +26723,7 @@ function parseParenAndDistinguishExpression(canBeArrow) {
   return false;
 }
 function shouldParseArrow() {
-  return match2(TokenType.colon) || !canInsertSemicolon();
+  return match(TokenType.colon) || !canInsertSemicolon();
 }
 function parseArrow() {
   if (isTypeScriptEnabled) {
@@ -38997,10 +26757,10 @@ function parseNewCallee() {
   parseNoCallExpr();
   eat(TokenType.questionDot);
 }
-function parseTemplate2() {
+function parseTemplate() {
   nextTemplateToken();
   nextTemplateToken();
-  while (!match2(TokenType.backQuote) && !state.error) {
+  while (!match(TokenType.backQuote) && !state.error) {
     expect(TokenType.dollarBraceL);
     parseExpression();
     nextTemplateToken();
@@ -39023,7 +26783,7 @@ function parseObj(isPattern, isBlockScope) {
       }
     }
     let isGenerator = false;
-    if (match2(TokenType.ellipsis)) {
+    if (match(TokenType.ellipsis)) {
       const previousIndex = state.tokens.length;
       parseSpread();
       if (isPattern) {
@@ -39042,9 +26802,9 @@ function parseObj(isPattern, isBlockScope) {
     if (!isPattern && isContextual(ContextualKeyword._async)) {
       if (isGenerator) unexpected();
       parseIdentifier();
-      if (match2(TokenType.colon) || match2(TokenType.parenL) || match2(TokenType.braceR) || match2(TokenType.eq) || match2(TokenType.comma)) {
+      if (match(TokenType.colon) || match(TokenType.parenL) || match(TokenType.braceR) || match(TokenType.eq) || match(TokenType.comma)) {
       } else {
-        if (match2(TokenType.star)) {
+        if (match(TokenType.star)) {
           next();
           isGenerator = true;
         }
@@ -39058,15 +26818,15 @@ function parseObj(isPattern, isBlockScope) {
   state.tokens[state.tokens.length - 1].contextId = contextId;
 }
 function isGetterOrSetterMethod(isPattern) {
-  return !isPattern && (match2(TokenType.string) || // get "string"() {}
-  match2(TokenType.num) || // get 1() {}
-  match2(TokenType.bracketL) || // get ["string"]() {}
-  match2(TokenType.name) || // get foo() {}
+  return !isPattern && (match(TokenType.string) || // get "string"() {}
+  match(TokenType.num) || // get 1() {}
+  match(TokenType.bracketL) || // get ["string"]() {}
+  match(TokenType.name) || // get foo() {}
   !!(state.type & TokenType.IS_KEYWORD));
 }
 function parseObjectMethod(isPattern, objectContextId) {
   const functionStart = state.start;
-  if (match2(TokenType.parenL)) {
+  if (match(TokenType.parenL)) {
     if (isPattern) unexpected();
     parseMethod(
       functionStart,
@@ -39131,7 +26891,7 @@ function parsePropertyName(objectContextId) {
     expect(TokenType.bracketR);
     state.tokens[state.tokens.length - 1].contextId = objectContextId;
   } else {
-    if (match2(TokenType.num) || match2(TokenType.string) || match2(TokenType.bigint) || match2(TokenType.decimal)) {
+    if (match(TokenType.num) || match(TokenType.string) || match(TokenType.bigint) || match(TokenType.decimal)) {
       parseExprAtom();
     } else {
       parseMaybePrivateName();
@@ -39167,7 +26927,7 @@ function parseFunctionBodyAndFinish(functionStart, funcContextId = 0) {
   }
 }
 function parseFunctionBody(allowExpression, funcContextId = 0) {
-  const isExpression = allowExpression && !match2(TokenType.braceL);
+  const isExpression = allowExpression && !match(TokenType.braceL);
   if (isExpression) {
     parseMaybeAssign();
   } else {
@@ -39187,11 +26947,11 @@ function parseExprList(close, allowEmpty = false) {
   }
 }
 function parseExprListItem(allowEmpty) {
-  if (allowEmpty && match2(TokenType.comma)) {
-  } else if (match2(TokenType.ellipsis)) {
+  if (allowEmpty && match(TokenType.comma)) {
+  } else if (match(TokenType.ellipsis)) {
     parseSpread();
     parseParenItem();
-  } else if (match2(TokenType.question)) {
+  } else if (match(TokenType.question)) {
     next();
   } else {
     parseMaybeAssign(false, true);
@@ -39206,7 +26966,7 @@ function parseAwait() {
 }
 function parseYield() {
   next();
-  if (!match2(TokenType.semi) && !canInsertSemicolon()) {
+  if (!match(TokenType.semi) && !canInsertSemicolon()) {
     eat(TokenType.star);
     parseMaybeAssign();
   }
@@ -39238,11 +26998,11 @@ function flowParsePredicate() {
 function flowParseTypeAndPredicateInitialiser() {
   const oldIsType = pushTypeContext(0);
   expect(TokenType.colon);
-  if (match2(TokenType.modulo)) {
+  if (match(TokenType.modulo)) {
     flowParsePredicate();
   } else {
     flowParseType();
-    if (match2(TokenType.modulo)) {
+    if (match(TokenType.modulo)) {
       flowParsePredicate();
     }
   }
@@ -39258,7 +27018,7 @@ function flowParseDeclareClass() {
 function flowParseDeclareFunction() {
   next();
   parseIdentifier();
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     flowParseTypeParameterDeclaration();
   }
   expect(TokenType.parenL);
@@ -39268,11 +27028,11 @@ function flowParseDeclareFunction() {
   semicolon();
 }
 function flowParseDeclare() {
-  if (match2(TokenType._class)) {
+  if (match(TokenType._class)) {
     flowParseDeclareClass();
-  } else if (match2(TokenType._function)) {
+  } else if (match(TokenType._function)) {
     flowParseDeclareFunction();
-  } else if (match2(TokenType._var)) {
+  } else if (match(TokenType._var)) {
     flowParseDeclareVariable();
   } else if (eatContextual(ContextualKeyword._module)) {
     if (eat(TokenType.dot)) {
@@ -39286,7 +27046,7 @@ function flowParseDeclare() {
     flowParseDeclareOpaqueType();
   } else if (isContextual(ContextualKeyword._interface)) {
     flowParseDeclareInterface();
-  } else if (match2(TokenType._export)) {
+  } else if (match(TokenType._export)) {
     flowParseDeclareExportDeclaration();
   } else {
     unexpected();
@@ -39298,14 +27058,14 @@ function flowParseDeclareVariable() {
   semicolon();
 }
 function flowParseDeclareModule() {
-  if (match2(TokenType.string)) {
+  if (match(TokenType.string)) {
     parseExprAtom();
   } else {
     parseIdentifier();
   }
   expect(TokenType.braceL);
-  while (!match2(TokenType.braceR) && !state.error) {
-    if (match2(TokenType._import)) {
+  while (!match(TokenType.braceR) && !state.error) {
+    if (match(TokenType._import)) {
       next();
       parseImport();
     } else {
@@ -39317,19 +27077,19 @@ function flowParseDeclareModule() {
 function flowParseDeclareExportDeclaration() {
   expect(TokenType._export);
   if (eat(TokenType._default)) {
-    if (match2(TokenType._function) || match2(TokenType._class)) {
+    if (match(TokenType._function) || match(TokenType._class)) {
       flowParseDeclare();
     } else {
       flowParseType();
       semicolon();
     }
-  } else if (match2(TokenType._var) || // declare export var ...
-  match2(TokenType._function) || // declare export function ...
-  match2(TokenType._class) || // declare export class ...
+  } else if (match(TokenType._var) || // declare export var ...
+  match(TokenType._function) || // declare export function ...
+  match(TokenType._class) || // declare export class ...
   isContextual(ContextualKeyword._opaque)) {
     flowParseDeclare();
-  } else if (match2(TokenType.star) || // declare export * from ''
-  match2(TokenType.braceL) || // declare export {} ...
+  } else if (match(TokenType.star) || // declare export * from ''
+  match(TokenType.braceL) || // declare export {} ...
   isContextual(ContextualKeyword._interface) || // declare export interface ...
   isContextual(ContextualKeyword._type) || // declare export type ...
   isContextual(ContextualKeyword._opaque)) {
@@ -39357,7 +27117,7 @@ function flowParseDeclareInterface() {
 }
 function flowParseInterfaceish(isClass = false) {
   flowParseRestrictedIdentifier();
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     flowParseTypeParameterDeclaration();
   }
   if (eat(TokenType._extends)) {
@@ -39381,7 +27141,7 @@ function flowParseInterfaceish(isClass = false) {
 }
 function flowParseInterfaceExtends() {
   flowParseQualifiedTypeIdentifier(false);
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     flowParseTypeParameterInstantiation();
   }
 }
@@ -39393,7 +27153,7 @@ function flowParseRestrictedIdentifier() {
 }
 function flowParseTypeAlias() {
   flowParseRestrictedIdentifier();
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     flowParseTypeParameterDeclaration();
   }
   flowParseTypeInitialiser(TokenType.eq);
@@ -39402,10 +27162,10 @@ function flowParseTypeAlias() {
 function flowParseOpaqueType(declare) {
   expectContextual(ContextualKeyword._type);
   flowParseRestrictedIdentifier();
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     flowParseTypeParameterDeclaration();
   }
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     flowParseTypeInitialiser(TokenType.colon);
   }
   if (!declare) {
@@ -39422,26 +27182,26 @@ function flowParseTypeParameter() {
 }
 function flowParseTypeParameterDeclaration() {
   const oldIsType = pushTypeContext(0);
-  if (match2(TokenType.lessThan) || match2(TokenType.typeParameterStart)) {
+  if (match(TokenType.lessThan) || match(TokenType.typeParameterStart)) {
     next();
   } else {
     unexpected();
   }
   do {
     flowParseTypeParameter();
-    if (!match2(TokenType.greaterThan)) {
+    if (!match(TokenType.greaterThan)) {
       expect(TokenType.comma);
     }
-  } while (!match2(TokenType.greaterThan) && !state.error);
+  } while (!match(TokenType.greaterThan) && !state.error);
   expect(TokenType.greaterThan);
   popTypeContext(oldIsType);
 }
 function flowParseTypeParameterInstantiation() {
   const oldIsType = pushTypeContext(0);
   expect(TokenType.lessThan);
-  while (!match2(TokenType.greaterThan) && !state.error) {
+  while (!match(TokenType.greaterThan) && !state.error) {
     flowParseType();
-    if (!match2(TokenType.greaterThan)) {
+    if (!match(TokenType.greaterThan)) {
       expect(TokenType.comma);
     }
   }
@@ -39458,7 +27218,7 @@ function flowParseInterfaceType() {
   flowParseObjectType(false, false, false);
 }
 function flowParseObjectPropertyKey() {
-  if (match2(TokenType.num) || match2(TokenType.string)) {
+  if (match(TokenType.num) || match(TokenType.string)) {
     parseExprAtom();
   } else {
     parseIdentifier();
@@ -39478,7 +27238,7 @@ function flowParseObjectTypeInternalSlot() {
   flowParseObjectPropertyKey();
   expect(TokenType.bracketR);
   expect(TokenType.bracketR);
-  if (match2(TokenType.lessThan) || match2(TokenType.parenL)) {
+  if (match(TokenType.lessThan) || match(TokenType.parenL)) {
     flowParseObjectTypeMethodish();
   } else {
     eat(TokenType.question);
@@ -39486,13 +27246,13 @@ function flowParseObjectTypeInternalSlot() {
   }
 }
 function flowParseObjectTypeMethodish() {
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     flowParseTypeParameterDeclaration();
   }
   expect(TokenType.parenL);
-  while (!match2(TokenType.parenR) && !match2(TokenType.ellipsis) && !state.error) {
+  while (!match(TokenType.parenR) && !match(TokenType.ellipsis) && !state.error) {
     flowParseFunctionTypeParam();
-    if (!match2(TokenType.parenR)) {
+    if (!match(TokenType.parenR)) {
       expect(TokenType.comma);
     }
   }
@@ -39507,14 +27267,14 @@ function flowParseObjectTypeCallProperty() {
 }
 function flowParseObjectType(allowStatic, allowExact, allowProto) {
   let endDelim;
-  if (allowExact && match2(TokenType.braceBarL)) {
+  if (allowExact && match(TokenType.braceBarL)) {
     expect(TokenType.braceBarL);
     endDelim = TokenType.braceBarR;
   } else {
     expect(TokenType.braceL);
     endDelim = TokenType.braceR;
   }
-  while (!match2(endDelim) && !state.error) {
+  while (!match(endDelim) && !state.error) {
     if (allowProto && isContextual(ContextualKeyword._proto)) {
       const lookahead = lookaheadType();
       if (lookahead !== TokenType.colon && lookahead !== TokenType.question) {
@@ -39535,7 +27295,7 @@ function flowParseObjectType(allowStatic, allowExact, allowProto) {
       } else {
         flowParseObjectTypeIndexer();
       }
-    } else if (match2(TokenType.parenL) || match2(TokenType.lessThan)) {
+    } else if (match(TokenType.parenL) || match(TokenType.lessThan)) {
       flowParseObjectTypeCallProperty();
     } else {
       if (isContextual(ContextualKeyword._get) || isContextual(ContextualKeyword._set)) {
@@ -39551,18 +27311,18 @@ function flowParseObjectType(allowStatic, allowExact, allowProto) {
   expect(endDelim);
 }
 function flowParseObjectTypeProperty() {
-  if (match2(TokenType.ellipsis)) {
+  if (match(TokenType.ellipsis)) {
     expect(TokenType.ellipsis);
     if (!eat(TokenType.comma)) {
       eat(TokenType.semi);
     }
-    if (match2(TokenType.braceR)) {
+    if (match(TokenType.braceR)) {
       return;
     }
     flowParseType();
   } else {
     flowParseObjectPropertyKey();
-    if (match2(TokenType.lessThan) || match2(TokenType.parenL)) {
+    if (match(TokenType.lessThan) || match(TokenType.parenL)) {
       flowParseObjectTypeMethodish();
     } else {
       eat(TokenType.question);
@@ -39571,7 +27331,7 @@ function flowParseObjectTypeProperty() {
   }
 }
 function flowObjectTypeSemicolon() {
-  if (!eat(TokenType.semi) && !eat(TokenType.comma) && !match2(TokenType.braceR) && !match2(TokenType.braceBarR)) {
+  if (!eat(TokenType.semi) && !eat(TokenType.comma) && !match(TokenType.braceR) && !match(TokenType.braceBarR)) {
     unexpected();
   }
 }
@@ -39585,7 +27345,7 @@ function flowParseQualifiedTypeIdentifier(initialIdAlreadyParsed) {
 }
 function flowParseGenericType() {
   flowParseQualifiedTypeIdentifier(true);
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     flowParseTypeParameterInstantiation();
   }
 }
@@ -39595,9 +27355,9 @@ function flowParseTypeofType() {
 }
 function flowParseTupleType() {
   expect(TokenType.bracketL);
-  while (state.pos < input.length && !match2(TokenType.bracketR)) {
+  while (state.pos < input.length && !match(TokenType.bracketR)) {
     flowParseType();
-    if (match2(TokenType.bracketR)) {
+    if (match(TokenType.bracketR)) {
       break;
     }
     expect(TokenType.comma);
@@ -39615,9 +27375,9 @@ function flowParseFunctionTypeParam() {
   }
 }
 function flowParseFunctionTypeParams() {
-  while (!match2(TokenType.parenR) && !match2(TokenType.ellipsis) && !state.error) {
+  while (!match(TokenType.parenR) && !match(TokenType.ellipsis) && !state.error) {
     flowParseFunctionTypeParam();
-    if (!match2(TokenType.parenR)) {
+    if (!match(TokenType.parenR)) {
       expect(TokenType.comma);
     }
   }
@@ -39657,8 +27417,8 @@ function flowParsePrimaryType() {
       return;
     case TokenType.parenL:
       next();
-      if (!match2(TokenType.parenR) && !match2(TokenType.ellipsis)) {
-        if (match2(TokenType.name)) {
+      if (!match(TokenType.parenR) && !match(TokenType.ellipsis)) {
+        if (match(TokenType.name)) {
           const token = lookaheadType();
           isGroupedType = token !== TokenType.question && token !== TokenType.colon;
         } else {
@@ -39669,7 +27429,7 @@ function flowParsePrimaryType() {
         state.noAnonFunctionType = false;
         flowParseType();
         state.noAnonFunctionType = oldNoAnonFunctionType;
-        if (state.noAnonFunctionType || !(match2(TokenType.comma) || match2(TokenType.parenR) && lookaheadType() === TokenType.arrow)) {
+        if (state.noAnonFunctionType || !(match(TokenType.comma) || match(TokenType.parenR) && lookaheadType() === TokenType.arrow)) {
           expect(TokenType.parenR);
           return;
         } else {
@@ -39709,7 +27469,7 @@ function flowParsePrimaryType() {
 }
 function flowParsePostfixType() {
   flowParsePrimaryType();
-  while (!canInsertSemicolon() && (match2(TokenType.bracketL) || match2(TokenType.questionDot))) {
+  while (!canInsertSemicolon() && (match(TokenType.bracketL) || match(TokenType.questionDot))) {
     eat(TokenType.questionDot);
     expect(TokenType.bracketL);
     if (eat(TokenType.bracketR)) {
@@ -39754,24 +27514,24 @@ function flowParseTypeAnnotation() {
 }
 function flowParseTypeAnnotatableIdentifier() {
   parseIdentifier();
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     flowParseTypeAnnotation();
   }
 }
 function flowParseVariance() {
-  if (match2(TokenType.plus) || match2(TokenType.minus)) {
+  if (match(TokenType.plus) || match(TokenType.minus)) {
     next();
     state.tokens[state.tokens.length - 1].isType = true;
   }
 }
 function flowParseFunctionBodyAndFinish(funcContextId) {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     flowParseTypeAndPredicateInitialiser();
   }
   parseFunctionBody(false, funcContextId);
 }
 function flowParseSubscript(startTokenIndex, noCalls, stopState) {
-  if (match2(TokenType.questionDot) && lookaheadType() === TokenType.lessThan) {
+  if (match(TokenType.questionDot) && lookaheadType() === TokenType.lessThan) {
     if (noCalls) {
       stopState.stop = true;
       return;
@@ -39781,7 +27541,7 @@ function flowParseSubscript(startTokenIndex, noCalls, stopState) {
     expect(TokenType.parenL);
     parseCallExpressionArguments();
     return;
-  } else if (!noCalls && match2(TokenType.lessThan)) {
+  } else if (!noCalls && match(TokenType.lessThan)) {
     const snapshot = state.snapshot();
     flowParseTypeParameterInstantiation();
     expect(TokenType.parenL);
@@ -39795,7 +27555,7 @@ function flowParseSubscript(startTokenIndex, noCalls, stopState) {
   baseParseSubscript(startTokenIndex, noCalls, stopState);
 }
 function flowStartParseNewArguments() {
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     const snapshot = state.snapshot();
     flowParseTypeParameterInstantiation();
     if (state.error) {
@@ -39804,7 +27564,7 @@ function flowStartParseNewArguments() {
   }
 }
 function flowTryParseStatement() {
-  if (match2(TokenType.name) && state.contextualKeyword === ContextualKeyword._interface) {
+  if (match(TokenType.name) && state.contextualKeyword === ContextualKeyword._interface) {
     const oldIsType = pushTypeContext(0);
     next();
     flowParseInterface();
@@ -39825,12 +27585,12 @@ function flowTryParseExportDefaultExpression() {
 }
 function flowParseIdentifierStatement(contextualKeyword) {
   if (contextualKeyword === ContextualKeyword._declare) {
-    if (match2(TokenType._class) || match2(TokenType.name) || match2(TokenType._function) || match2(TokenType._var) || match2(TokenType._export)) {
+    if (match(TokenType._class) || match(TokenType.name) || match(TokenType._function) || match(TokenType._var) || match(TokenType._export)) {
       const oldIsType = pushTypeContext(1);
       flowParseDeclare();
       popTypeContext(oldIsType);
     }
-  } else if (match2(TokenType.name)) {
+  } else if (match(TokenType.name)) {
     if (contextualKeyword === ContextualKeyword._interface) {
       const oldIsType = pushTypeContext(1);
       flowParseInterface();
@@ -39851,13 +27611,13 @@ function flowShouldParseExportDeclaration() {
   return isContextual(ContextualKeyword._type) || isContextual(ContextualKeyword._interface) || isContextual(ContextualKeyword._opaque) || isContextual(ContextualKeyword._enum);
 }
 function flowShouldDisallowExportDefaultSpecifier() {
-  return match2(TokenType.name) && (state.contextualKeyword === ContextualKeyword._type || state.contextualKeyword === ContextualKeyword._interface || state.contextualKeyword === ContextualKeyword._opaque || state.contextualKeyword === ContextualKeyword._enum);
+  return match(TokenType.name) && (state.contextualKeyword === ContextualKeyword._type || state.contextualKeyword === ContextualKeyword._interface || state.contextualKeyword === ContextualKeyword._opaque || state.contextualKeyword === ContextualKeyword._enum);
 }
 function flowParseExportDeclaration() {
   if (isContextual(ContextualKeyword._type)) {
     const oldIsType = pushTypeContext(1);
     next();
-    if (match2(TokenType.braceL)) {
+    if (match(TokenType.braceL)) {
       parseExportSpecifiers();
       parseExportFrom();
     } else {
@@ -39879,7 +27639,7 @@ function flowParseExportDeclaration() {
   }
 }
 function flowShouldParseExportStar() {
-  return match2(TokenType.star) || isContextual(ContextualKeyword._type) && lookaheadType() === TokenType.star;
+  return match(TokenType.star) || isContextual(ContextualKeyword._type) && lookaheadType() === TokenType.star;
 }
 function flowParseExportStar() {
   if (eatContextual(ContextualKeyword._type)) {
@@ -39891,7 +27651,7 @@ function flowParseExportStar() {
   }
 }
 function flowAfterParseClassSuper(hasSuper) {
-  if (hasSuper && match2(TokenType.lessThan)) {
+  if (hasSuper && match(TokenType.lessThan)) {
     flowParseTypeParameterInstantiation();
   }
   if (isContextual(ContextualKeyword._implements)) {
@@ -39900,7 +27660,7 @@ function flowAfterParseClassSuper(hasSuper) {
     state.tokens[state.tokens.length - 1].type = TokenType._implements;
     do {
       flowParseRestrictedIdentifier();
-      if (match2(TokenType.lessThan)) {
+      if (match(TokenType.lessThan)) {
         flowParseTypeParameterInstantiation();
       }
     } while (eat(TokenType.comma));
@@ -39908,21 +27668,21 @@ function flowAfterParseClassSuper(hasSuper) {
   }
 }
 function flowStartParseObjPropValue() {
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     flowParseTypeParameterDeclaration();
-    if (!match2(TokenType.parenL)) unexpected();
+    if (!match(TokenType.parenL)) unexpected();
   }
 }
 function flowParseAssignableListItemTypes() {
   const oldIsType = pushTypeContext(0);
   eat(TokenType.question);
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     flowParseTypeAnnotation();
   }
   popTypeContext(oldIsType);
 }
 function flowStartParseImportSpecifiers() {
-  if (match2(TokenType._typeof) || isContextual(ContextualKeyword._type)) {
+  if (match(TokenType._typeof) || isContextual(ContextualKeyword._type)) {
     const lh = lookaheadTypeAndKeyword();
     if (isMaybeDefaultImport(lh) || lh.type === TokenType.braceL || lh.type === TokenType.star) {
       next();
@@ -39938,12 +27698,12 @@ function flowParseImportSpecifier() {
   }
   if (isContextual(ContextualKeyword._as) && !isLookaheadContextual(ContextualKeyword._as)) {
     parseIdentifier();
-    if (isTypeKeyword && !match2(TokenType.name) && !(state.type & TokenType.IS_KEYWORD)) {
+    if (isTypeKeyword && !match(TokenType.name) && !(state.type & TokenType.IS_KEYWORD)) {
     } else {
       parseIdentifier();
     }
   } else {
-    if (isTypeKeyword && (match2(TokenType.name) || !!(state.type & TokenType.IS_KEYWORD))) {
+    if (isTypeKeyword && (match(TokenType.name) || !!(state.type & TokenType.IS_KEYWORD))) {
       parseIdentifier();
     }
     if (eatContextual(ContextualKeyword._as)) {
@@ -39952,19 +27712,19 @@ function flowParseImportSpecifier() {
   }
 }
 function flowStartParseFunctionParams() {
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     const oldIsType = pushTypeContext(0);
     flowParseTypeParameterDeclaration();
     popTypeContext(oldIsType);
   }
 }
 function flowAfterParseVarHead() {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     flowParseTypeAnnotation();
   }
 }
 function flowStartParseAsyncArrowFromCallExpression() {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     const oldNoAnonFunctionType = state.noAnonFunctionType;
     state.noAnonFunctionType = true;
     flowParseTypeAnnotation();
@@ -39972,7 +27732,7 @@ function flowStartParseAsyncArrowFromCallExpression() {
   }
 }
 function flowParseMaybeAssign(noIn, isWithinParens) {
-  if (match2(TokenType.lessThan)) {
+  if (match(TokenType.lessThan)) {
     const snapshot = state.snapshot();
     let wasArrow = baseParseMaybeAssign(noIn, isWithinParens);
     if (state.error) {
@@ -39993,7 +27753,7 @@ function flowParseMaybeAssign(noIn, isWithinParens) {
   return baseParseMaybeAssign(noIn, isWithinParens);
 }
 function flowParseArrow() {
-  if (match2(TokenType.colon)) {
+  if (match(TokenType.colon)) {
     const oldIsType = pushTypeContext(0);
     const snapshot = state.snapshot();
     const oldNoAnonFunctionType = state.noAnonFunctionType;
@@ -40001,7 +27761,7 @@ function flowParseArrow() {
     flowParseTypeAndPredicateInitialiser();
     state.noAnonFunctionType = oldNoAnonFunctionType;
     if (canInsertSemicolon()) unexpected();
-    if (!match2(TokenType.arrow)) unexpected();
+    if (!match(TokenType.arrow)) unexpected();
     if (state.error) {
       state.restoreFromSnapshot(snapshot);
     }
@@ -40010,7 +27770,7 @@ function flowParseArrow() {
   return eat(TokenType.arrow);
 }
 function flowParseSubscripts(startTokenIndex, noCalls = false) {
-  if (state.tokens[state.tokens.length - 1].contextualKeyword === ContextualKeyword._async && match2(TokenType.lessThan)) {
+  if (state.tokens[state.tokens.length - 1].contextualKeyword === ContextualKeyword._async && match(TokenType.lessThan)) {
     const snapshot = state.snapshot();
     const wasArrow = parseAsyncArrowWithTypeParameters();
     if (wasArrow && !state.error) {
@@ -40045,12 +27805,12 @@ function flowParseEnumBody() {
   expect(TokenType.braceR);
 }
 function flowParseEnumMembers() {
-  while (!match2(TokenType.braceR) && !state.error) {
+  while (!match(TokenType.braceR) && !state.error) {
     if (eat(TokenType.ellipsis)) {
       break;
     }
     flowParseEnumMember();
-    if (!match2(TokenType.braceR)) {
+    if (!match(TokenType.braceR)) {
       expect(TokenType.comma);
     }
   }
@@ -40069,7 +27829,7 @@ function parseTopLevel() {
   if (state.scopeDepth !== 0) {
     throw new Error(`Invalid scope depth at end of file: ${state.scopeDepth}`);
   }
-  return new File2(state.tokens, state.scopes);
+  return new File(state.tokens, state.scopes);
 }
 function parseStatement(declaration) {
   if (isFlowEnabled) {
@@ -40077,7 +27837,7 @@ function parseStatement(declaration) {
       return;
     }
   }
-  if (match2(TokenType.at)) {
+  if (match(TokenType.at)) {
     parseDecorators();
   }
   parseStatementContent(declaration);
@@ -40162,7 +27922,7 @@ function parseStatementContent(declaration) {
         const functionStart = state.start;
         const snapshot = state.snapshot();
         next();
-        if (match2(TokenType._function) && !canInsertSemicolon()) {
+        if (match(TokenType._function) && !canInsertSemicolon()) {
           expect(TokenType._function);
           parseFunction(functionStart, true);
           return;
@@ -40212,7 +27972,7 @@ function startsAwaitUsing() {
     return false;
   }
   next();
-  if (!match2(TokenType.name) || hasPrecedingLineBreak()) {
+  if (!match(TokenType.name) || hasPrecedingLineBreak()) {
     state.restoreFromSnapshot(snapshot);
     return false;
   }
@@ -40220,7 +27980,7 @@ function startsAwaitUsing() {
   return true;
 }
 function parseDecorators() {
-  while (match2(TokenType.at)) {
+  while (match(TokenType.at)) {
     parseDecorator();
   }
 }
@@ -40292,7 +28052,7 @@ function parseAmbiguousForStatement() {
     next();
   }
   expect(TokenType.parenL);
-  if (match2(TokenType.semi)) {
+  if (match(TokenType.semi)) {
     if (forAwait) {
       unexpected();
     }
@@ -40300,13 +28060,13 @@ function parseAmbiguousForStatement() {
     return;
   }
   const isAwaitUsing = startsAwaitUsing();
-  if (isAwaitUsing || match2(TokenType._var) || match2(TokenType._let) || match2(TokenType._const) || isUsingInLoop()) {
+  if (isAwaitUsing || match(TokenType._var) || match(TokenType._let) || match(TokenType._const) || isUsingInLoop()) {
     if (isAwaitUsing) {
       expectContextual(ContextualKeyword._await);
     }
     next();
     parseVar(true, state.type !== TokenType._var);
-    if (match2(TokenType._in) || isContextual(ContextualKeyword._of)) {
+    if (match(TokenType._in) || isContextual(ContextualKeyword._of)) {
       parseForIn(forAwait);
       return;
     }
@@ -40314,7 +28074,7 @@ function parseAmbiguousForStatement() {
     return;
   }
   parseExpression(true);
-  if (match2(TokenType._in) || isContextual(ContextualKeyword._of)) {
+  if (match(TokenType._in) || isContextual(ContextualKeyword._of)) {
     parseForIn(forAwait);
     return;
   }
@@ -40349,9 +28109,9 @@ function parseSwitchStatement() {
   state.scopeDepth++;
   const startTokenIndex = state.tokens.length;
   expect(TokenType.braceL);
-  while (!match2(TokenType.braceR) && !state.error) {
-    if (match2(TokenType._case) || match2(TokenType._default)) {
-      const isCase = match2(TokenType._case);
+  while (!match(TokenType.braceR) && !state.error) {
+    if (match(TokenType._case) || match(TokenType._default)) {
+      const isCase = match(TokenType._case);
       next();
       if (isCase) {
         parseExpression();
@@ -40383,10 +28143,10 @@ function parseCatchClauseParam() {
 function parseTryStatement() {
   next();
   parseBlock();
-  if (match2(TokenType._catch)) {
+  if (match(TokenType._catch)) {
     next();
     let catchBindingStartTokenIndex = null;
-    if (match2(TokenType.parenL)) {
+    if (match(TokenType.parenL)) {
       state.scopeDepth++;
       catchBindingStartTokenIndex = state.tokens.length;
       expect(TokenType.parenL);
@@ -40451,11 +28211,11 @@ function parseBlockBody(end) {
 }
 function parseFor() {
   expect(TokenType.semi);
-  if (!match2(TokenType.semi)) {
+  if (!match(TokenType.semi)) {
     parseExpression();
   }
   expect(TokenType.semi);
-  if (!match2(TokenType.parenR)) {
+  if (!match(TokenType.parenR)) {
     parseExpression();
   }
   expect(TokenType.parenR);
@@ -40493,14 +28253,14 @@ function parseVarHead(isBlockScope) {
   }
 }
 function parseFunction(functionStart, isStatement, optionalId = false) {
-  if (match2(TokenType.star)) {
+  if (match(TokenType.star)) {
     next();
   }
-  if (isStatement && !optionalId && !match2(TokenType.name) && !match2(TokenType._yield)) {
+  if (isStatement && !optionalId && !match(TokenType.name) && !match(TokenType._yield)) {
     unexpected();
   }
   let nameScopeStartTokenIndex = null;
-  if (match2(TokenType.name)) {
+  if (match(TokenType.name)) {
     if (!isStatement) {
       nameScopeStartTokenIndex = state.tokens.length;
       state.scopeDepth++;
@@ -40566,10 +28326,10 @@ function parseClass(isStatement, optionalId = false) {
   }
 }
 function isClassProperty() {
-  return match2(TokenType.eq) || match2(TokenType.semi) || match2(TokenType.braceR) || match2(TokenType.bang) || match2(TokenType.colon);
+  return match(TokenType.eq) || match(TokenType.semi) || match(TokenType.braceR) || match(TokenType.bang) || match(TokenType.colon);
 }
 function isClassMethod() {
-  return match2(TokenType.parenL) || match2(TokenType.lessThan);
+  return match(TokenType.parenL) || match(TokenType.lessThan);
 }
 function parseClassBody(classContextId) {
   expect(TokenType.braceL);
@@ -40577,7 +28337,7 @@ function parseClassBody(classContextId) {
     if (eat(TokenType.semi)) {
       continue;
     }
-    if (match2(TokenType.at)) {
+    if (match(TokenType.at)) {
       parseDecorator();
       continue;
     }
@@ -40596,7 +28356,7 @@ function parseClassMember(memberStart, classContextId) {
     ]);
   }
   let isStatic = false;
-  if (match2(TokenType.name) && state.contextualKeyword === ContextualKeyword._static) {
+  if (match(TokenType.name) && state.contextualKeyword === ContextualKeyword._static) {
     parseIdentifier();
     if (isClassMethod()) {
       parseClassMethod(
@@ -40611,7 +28371,7 @@ function parseClassMember(memberStart, classContextId) {
     }
     state.tokens[state.tokens.length - 1].type = TokenType._static;
     isStatic = true;
-    if (match2(TokenType.braceL)) {
+    if (match(TokenType.braceL)) {
       state.tokens[state.tokens.length - 1].contextId = classContextId;
       parseBlock();
       return;
@@ -40647,7 +28407,7 @@ function parseClassMemberWithIsStatic(memberStart, isStatic, classContextId) {
     parseClassProperty();
   } else if (token.contextualKeyword === ContextualKeyword._async && !isLineTerminator()) {
     state.tokens[state.tokens.length - 1].type = TokenType._async;
-    const isGenerator = match2(TokenType.star);
+    const isGenerator = match(TokenType.star);
     if (isGenerator) {
       next();
     }
@@ -40658,7 +28418,7 @@ function parseClassMemberWithIsStatic(memberStart, isStatic, classContextId) {
       false
       /* isConstructor */
     );
-  } else if ((token.contextualKeyword === ContextualKeyword._get || token.contextualKeyword === ContextualKeyword._set) && !(isLineTerminator() && match2(TokenType.star))) {
+  } else if ((token.contextualKeyword === ContextualKeyword._get || token.contextualKeyword === ContextualKeyword._set) && !(isLineTerminator() && match(TokenType.star))) {
     if (token.contextualKeyword === ContextualKeyword._get) {
       state.tokens[state.tokens.length - 1].type = TokenType._get;
     } else {
@@ -40683,7 +28443,7 @@ function parseClassMethod(functionStart, isConstructor) {
   if (isTypeScriptEnabled) {
     tsTryParseTypeParameters();
   } else if (isFlowEnabled) {
-    if (match2(TokenType.lessThan)) {
+    if (match(TokenType.lessThan)) {
       flowParseTypeParameterDeclaration();
     }
   }
@@ -40704,11 +28464,11 @@ function parseClassProperty() {
     eatTypeToken(TokenType.bang);
     tsTryParseTypeAnnotation();
   } else if (isFlowEnabled) {
-    if (match2(TokenType.colon)) {
+    if (match(TokenType.colon)) {
       flowParseTypeAnnotation();
     }
   }
-  if (match2(TokenType.eq)) {
+  if (match(TokenType.eq)) {
     const equalsTokenIndex = state.tokens.length;
     next();
     parseMaybeAssign();
@@ -40720,13 +28480,13 @@ function parseClassId(isStatement, optionalId = false) {
   if (isTypeScriptEnabled && (!isStatement || optionalId) && isContextual(ContextualKeyword._implements)) {
     return;
   }
-  if (match2(TokenType.name)) {
+  if (match(TokenType.name)) {
     parseBindingIdentifier(true);
   }
   if (isTypeScriptEnabled) {
     tsTryParseTypeParameters();
   } else if (isFlowEnabled) {
-    if (match2(TokenType.lessThan)) {
+    if (match(TokenType.lessThan)) {
       flowParseTypeParameterDeclaration();
     }
   }
@@ -40756,7 +28516,7 @@ function parseExport() {
     parseExportStar();
   } else if (isExportDefaultSpecifier()) {
     parseIdentifier();
-    if (match2(TokenType.comma) && lookaheadType() === TokenType.star) {
+    if (match(TokenType.comma) && lookaheadType() === TokenType.star) {
       expect(TokenType.comma);
       expect(TokenType.star);
       expectContextual(ContextualKeyword._as);
@@ -40793,9 +28553,9 @@ function parseExportDefaultExpression() {
     eatContextual(ContextualKeyword._async);
     eat(TokenType._function);
     parseFunction(functionStart, true, true);
-  } else if (match2(TokenType._class)) {
+  } else if (match(TokenType._class)) {
     parseClass(true, true);
-  } else if (match2(TokenType.at)) {
+  } else if (match(TokenType.at)) {
     parseDecorators();
     parseClass(true, true);
   } else {
@@ -40818,10 +28578,10 @@ function isExportDefaultSpecifier() {
   } else if (isFlowEnabled && flowShouldDisallowExportDefaultSpecifier()) {
     return false;
   }
-  if (match2(TokenType.name)) {
+  if (match(TokenType.name)) {
     return state.contextualKeyword !== ContextualKeyword._async;
   }
-  if (!match2(TokenType._default)) {
+  if (!match(TokenType._default)) {
     return false;
   }
   const _next = nextTokenStart();
@@ -40852,7 +28612,7 @@ function shouldParseExportStar() {
   if (isFlowEnabled) {
     return flowShouldParseExportStar();
   } else {
-    return match2(TokenType.star);
+    return match(TokenType.star);
   }
 }
 function parseExportStar() {
@@ -40878,7 +28638,7 @@ function parseExportNamespace() {
   parseExportFrom();
 }
 function shouldParseExportDeclaration() {
-  return isTypeScriptEnabled && tsIsDeclarationStart() || isFlowEnabled && flowShouldParseExportDeclaration() || state.type === TokenType._var || state.type === TokenType._const || state.type === TokenType._let || state.type === TokenType._function || state.type === TokenType._class || isContextual(ContextualKeyword._async) || match2(TokenType.at);
+  return isTypeScriptEnabled && tsIsDeclarationStart() || isFlowEnabled && flowShouldParseExportDeclaration() || state.type === TokenType._var || state.type === TokenType._const || state.type === TokenType._let || state.type === TokenType._function || state.type === TokenType._class || isContextual(ContextualKeyword._async) || match(TokenType.at);
 }
 function parseExportSpecifiers() {
   let first = true;
@@ -40917,7 +28677,7 @@ function isImportReflection() {
       state.restoreFromSnapshot(snapshot);
       return false;
     }
-  } else if (match2(TokenType.comma)) {
+  } else if (match(TokenType.comma)) {
     state.restoreFromSnapshot(snapshot);
     return false;
   } else {
@@ -40931,7 +28691,7 @@ function parseMaybeImportReflection() {
   }
 }
 function parseImport() {
-  if (isTypeScriptEnabled && match2(TokenType.name) && lookaheadType() === TokenType.eq) {
+  if (isTypeScriptEnabled && match(TokenType.name) && lookaheadType() === TokenType.eq) {
     tsParseImportEqualsDeclaration();
     return;
   }
@@ -40947,7 +28707,7 @@ function parseImport() {
       expectContextual(ContextualKeyword._type);
     }
   }
-  if (match2(TokenType.string)) {
+  if (match(TokenType.string)) {
     parseExprAtom();
   } else {
     parseMaybeImportReflection();
@@ -40959,7 +28719,7 @@ function parseImport() {
   semicolon();
 }
 function shouldParseDefaultImport() {
-  return match2(TokenType.name);
+  return match(TokenType.name);
 }
 function parseImportSpecifierLocal() {
   parseImportedIdentifier();
@@ -40973,7 +28733,7 @@ function parseImportSpecifiers() {
     parseImportSpecifierLocal();
     if (!eat(TokenType.comma)) return;
   }
-  if (match2(TokenType.star)) {
+  if (match(TokenType.star)) {
     next();
     expectContextual(ContextualKeyword._as);
     parseImportSpecifierLocal();
@@ -41014,7 +28774,7 @@ function parseImportSpecifier() {
   }
 }
 function maybeParseImportAttributes() {
-  if (match2(TokenType._with) || isContextual(ContextualKeyword._assert) && !hasPrecedingLineBreak()) {
+  if (match(TokenType._with) || isContextual(ContextualKeyword._assert) && !hasPrecedingLineBreak()) {
     next();
     parseObj(false, false);
   }
@@ -41030,7 +28790,7 @@ function parseFile() {
 }
 
 // node_modules/sucrase/dist/esm/parser/index.js
-var File2 = class {
+var File = class {
   constructor(tokens, scopes) {
     this.tokens = tokens;
     this.scopes = scopes;
@@ -44199,16 +31959,16 @@ function parseImports(code) {
 }
 function parseImportsRegex(code) {
   const imports = [];
-  for (const match3 of code.matchAll(/\bimport\b\s+(?:(?:(?!\b(?:import|export)\b)[\w*{},])+(?:\s+(?:(?!\b(?:import|export)\b)[\w*{},])+)*\s+from\s+)?['"]([^'"]+)['"]/g)) {
-    const specifier = match3[1];
+  for (const match2 of code.matchAll(/\bimport\b\s+(?:(?:(?!\b(?:import|export)\b)[\w*{},])+(?:\s+(?:(?!\b(?:import|export)\b)[\w*{},])+)*\s+from\s+)?['"]([^'"]+)['"]/g)) {
+    const specifier = match2[1];
     if (specifier) imports.push(specifier);
   }
-  for (const match3 of code.matchAll(/import\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-    const specifier = match3[1];
+  for (const match2 of code.matchAll(/import\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    const specifier = match2[1];
     if (specifier) imports.push(specifier);
   }
-  for (const match3 of code.matchAll(/\bexport\b\s+(?:(?:(?!\b(?:import|export)\b)[\w*{},])+(?:\s+(?:(?!\b(?:import|export)\b)[\w*{},])+)*\s+)?from\s+['"]([^'"]+)['"]/g)) {
-    const specifier = match3[1];
+  for (const match2 of code.matchAll(/\bexport\b\s+(?:(?:(?!\b(?:import|export)\b)[\w*{},])+(?:\s+(?:(?!\b(?:import|export)\b)[\w*{},])+)*\s+)?from\s+['"]([^'"]+)['"]/g)) {
+    const specifier = match2[1];
     if (specifier) imports.push(specifier);
   }
   return [...new Set(imports)];
@@ -44603,29 +32363,29 @@ async function transformAndResolve(files, entryPoint, externals) {
 function rewriteImports(code, importer, files, pathMap, externals) {
   const importExportRegex = /(\bimport\b\s+(?:(?:(?!\b(?:import|export)\b)[\w*{},])+(?:\s+(?:(?!\b(?:import|export)\b)[\w*{},])+)*\s+from\s+)?|\bexport\b\s+(?:(?:(?!\b(?:import|export)\b)[\w*{},])+(?:\s+(?:(?!\b(?:import|export)\b)[\w*{},])+)*\s+)?from\s+)(['"])([^'"]+)\2/g;
   const importerOutputPath = pathMap.get(importer) ?? importer;
-  return code.replace(importExportRegex, (match3, prefix, quote, specifier) => {
-    if (externals.includes(specifier) || externals.some((e3) => specifier.startsWith(`${e3}/`) || specifier.startsWith(e3))) return match3;
+  return code.replace(importExportRegex, (match2, prefix, quote, specifier) => {
+    if (externals.includes(specifier) || externals.some((e3) => specifier.startsWith(`${e3}/`) || specifier.startsWith(e3))) return match2;
     if (!specifier.startsWith(".") && !specifier.startsWith("/")) try {
       const resolved = resolveModule(specifier, {
         files,
         importer
       });
-      if (resolved.external) return match3;
+      if (resolved.external) return match2;
       const resolvedOutputPath = pathMap.get(resolved.path) ?? resolved.path;
       if (resolved.path.startsWith("node_modules/")) return `${prefix}${quote}/${resolvedOutputPath}${quote}`;
       return `${prefix}${quote}${calculateRelativePath(importerOutputPath, resolvedOutputPath)}${quote}`;
     } catch {
-      return match3;
+      return match2;
     }
     try {
       const resolved = resolveModule(specifier, {
         files,
         importer
       });
-      if (resolved.external) return match3;
+      if (resolved.external) return match2;
       return `${prefix}${quote}${calculateRelativePath(importerOutputPath, pathMap.get(resolved.path) ?? resolved.path)}${quote}`;
     } catch {
-      return match3;
+      return match2;
     }
   });
 }
@@ -44851,202 +32611,6 @@ async function releasePreview(env, previewId) {
 }
 
 export {
-  __export,
-  Hono3 as Hono,
-  manifest_schema_default,
-  ui_schema_default,
-  validateSchema,
-  CONTRACT_VERSION,
-  SCOPES,
-  CORE_EVENTS,
-  RESERVED_NAMES,
-  credentialWire,
-  credentialPlaceholder,
-  effectiveScopes,
-  bindingsFor,
-  validateBundle,
-  missingEventScopes,
-  roleMayRun,
-  pagePathProblem,
-  migrationFiles,
-  validateUpgrade,
-  database,
-  schemaRefusal,
-  embeddedKernelEnv,
-  plugins,
-  sha2562 as sha256,
-  errorMessage,
-  randomToken,
-  normalizeEmail,
-  getUser,
-  listUsers,
-  setupOwner,
-  inviteUser,
-  acceptInvite,
-  reissueInvite,
-  checkLogin,
-  disableUser,
-  enableUser,
-  purgeExpired,
-  createSession,
-  sessionUser,
-  endSession,
-  sessionCookie,
-  clearedCookie,
-  cookieToken,
-  listNotifications,
-  markRead,
-  register,
-  installedPlugins,
-  registryEntry,
-  KEEP_DATA_DAYS,
-  forgetKeptData,
-  keptPluginData,
-  pluginLog,
-  LOG_ATTENTION_KINDS,
-  isLogCursor,
-  readPluginLog,
-  prunePluginLog,
-  causeForHandler,
-  mayReceiveNow,
-  PhoneSettingsError,
-  phoneSettings,
-  setPhoneSettings,
-  CrmInputError,
-  getContact,
-  getContacts,
-  findContacts,
-  AddressKept,
-  saveContact,
-  addContact,
-  ContactUnknown,
-  updateContact,
-  appendHistory,
-  getHistory,
-  findDeals,
-  declaredFields,
-  contactFieldsViews,
-  contactFieldsView,
-  wrapFieldView,
-  clearLeftoverFields,
-  deleteFieldValuesOf,
-  VaultInputError,
-  checkSecret,
-  putSecret,
-  deleteSecret,
-  listSecrets,
-  suppressedText,
-  suppressionsFor,
-  listSuppressions,
-  removeSuppression,
-  PROVIDER_PATH,
-  isProvider,
-  rotateProviderSecret,
-  deleteProviderSecret,
-  providerStatus,
-  DncInputError,
-  checkAddress,
-  removeAddress,
-  listRemovals,
-  CHANNELS2 as CHANNELS,
-  ConsentInputError,
-  consentSettings,
-  setConsentSettings,
-  noAddressFor,
-  ConsentRefused,
-  recordByUser,
-  MCP_AGREED_ROLES,
-  stoppedOn,
-  standingStop,
-  recordThroughMcp,
-  consentFor,
-  PUBLISH_SCOPE,
-  PageInputError,
-  getBusinessIdentity,
-  setBusinessIdentity,
-  livePages,
-  unpublishPage,
-  draftPreview,
-  listDraftPreviews,
-  UUID,
-  verifyImageLink,
-  previewResponse,
-  affectedPages,
-  publicOrigin,
-  servePublic,
-  EmailSettingsError,
-  getEmailSender,
-  setEmailSender,
-  ChannelSettingsError,
-  setChannelChoice,
-  channelSettings,
-  providerConsentText,
-  resolveChannel,
-  purgeFormCounters,
-  setPluginEventsSecret,
-  deletePluginEventsSecret,
-  pluginEventsStatus,
-  shellLookups,
-  SendingInputError,
-  sendingSettings,
-  limitChanges,
-  setSendingSettings,
-  sentToday,
-  purgeSendCounters,
-  eventEntry,
-  requestAutomation,
-  listAutomations,
-  changeAutomationState,
-  MAX_PAGE,
-  SAMPLE_SIZE,
-  SegmentInputError,
-  SegmentTooBroad,
-  installedFields,
-  checkRule,
-  describe,
-  marketingSummary,
-  countRule,
-  memberIds,
-  listSegments,
-  getSegment,
-  saveSegment,
-  deleteSegment,
-  deletePluginSegments,
-  segmentView,
-  CampaignInputError,
-  RECIPIENTS_PAGE,
-  createCampaign,
-  CAMPAIGN_RUN_MS,
-  stopCampaign,
-  sendCampaigns,
-  listCampaigns,
-  getCampaign,
-  campaignRecipients,
-  ApprovalQueue,
-  approvalQueue,
-  mayDecide,
-  recordedOwnConsent,
-  CORE_REQUESTER,
-  requestedBy,
-  ranBy,
-  mayRead,
-  decidableApprovals,
-  requestedApprovals,
-  readableApprovals,
-  toShell,
-  decideApproval,
-  sendDeferredApprovals,
-  DeletionError,
-  deleteContact,
-  listDeletions,
-  TicketWorkflow,
-  PluginWorkflow,
-  EventWorkflow,
-  runCrons,
-  isKeptChoice,
-  requestUninstall,
-  withdrawLeftovers,
-  deleteKeptData,
   ApprovalInputError,
   putAsset,
   getAsset,
@@ -45062,6 +32626,7 @@ export {
   NotifyStub,
   HttpStub,
   PagesStub,
+  StoreStub,
   compilePlugin,
   PREVIEW_TTL_MS,
   previewName,
@@ -45078,6 +32643,7 @@ export {
   PreviewNotifyStub,
   PreviewHttpStub,
   PreviewPagesStub,
+  PreviewStoreStub,
   PREVIEW_CAP,
   PREVIEW_LOADS_PER_HOUR,
   reservePreview,

@@ -1,54 +1,60 @@
 import {
-  ApprovalQueue,
   ApprovalsStub,
   CrmStub,
-  EventWorkflow,
   EventsStub,
   HttpStub,
-  KEEP_DATA_DAYS,
   NotifyStub,
   PREVIEW_STUB_CLASSES,
   PREVIEW_TTL_MS,
   PagesStub,
-  PluginWorkflow,
   PreviewApprovalsStub,
   PreviewCrmStub,
   PreviewEventsStub,
   PreviewHttpStub,
   PreviewNotifyStub,
   PreviewPagesStub,
+  PreviewStoreStub,
   PreviewWorkflowsStub,
   STUB_CLASSES,
-  TicketWorkflow,
+  StoreStub,
   WorkflowsStub,
-  bindingsFor,
   callLimitMs,
-  causeForHandler,
-  clearLeftoverFields,
   compilePlugin,
-  declaredFields,
-  deleteFieldValuesOf,
-  deletePluginSegments,
-  embeddedKernelEnv,
-  errorMessage,
-  eventEntry,
-  forgetKeptData,
-  mayReceiveNow,
-  migrationFiles,
-  pluginLog,
   previewEffects,
   previewName,
   previewOp,
   previewTables,
   refusedCallError,
+  releasePreview
+} from "./shared-LPC7U4XN.js";
+import {
+  ApprovalQueue,
+  EventWorkflow,
+  PluginWorkflow,
+  TicketWorkflow,
+  clearLeftoverFields,
+  declaredFields,
+  deleteFieldValuesOf,
+  eventEntry
+} from "./shared-VEBVGCQZ.js";
+import {
+  KEEP_DATA_DAYS,
+  bindingsFor,
+  causeForHandler,
+  deletePluginSegments,
+  embeddedKernelEnv,
+  errorMessage,
+  forgetKeptData,
+  mayReceiveNow,
+  migrationFiles,
+  pluginLog,
   register,
-  releasePreview,
   roleMayRun,
   sha256,
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-SVZGH2J5.js";
+} from "./shared-SD3RUETK.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -723,6 +729,11 @@ var PagesStub2 = class extends PagesStub {
     super(ctx, embeddedKernelEnv(env));
   }
 };
+var StoreStub2 = class extends StoreStub {
+  constructor(ctx, env) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+};
 var PreviewCrmStub2 = class extends PreviewCrmStub {
   constructor(ctx, env) {
     super(ctx, embeddedKernelEnv(env));
@@ -758,6 +769,11 @@ var PreviewPagesStub2 = class extends PreviewPagesStub {
     super(ctx, embeddedKernelEnv(env));
   }
 };
+var PreviewStoreStub2 = class extends PreviewStoreStub {
+  constructor(ctx, env) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+};
 export {
   ApprovalQueue2 as ApprovalQueue,
   ApprovalsStub2 as ApprovalsStub,
@@ -775,7 +791,9 @@ export {
   PreviewHttpStub2 as PreviewHttpStub,
   PreviewNotifyStub2 as PreviewNotifyStub,
   PreviewPagesStub2 as PreviewPagesStub,
+  PreviewStoreStub2 as PreviewStoreStub,
   PreviewWorkflowsStub2 as PreviewWorkflowsStub,
+  StoreStub2 as StoreStub,
   TicketWorkflow2 as TicketWorkflow,
   WorkflowsStub2 as WorkflowsStub
 };
