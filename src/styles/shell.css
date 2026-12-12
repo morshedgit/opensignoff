@@ -378,3 +378,7 @@ time { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Contract 0.5: a plugin View, and the HTML version of a campaign email. */
+.plugin-view, .email-frame { display: block; width: 100%; height: 480px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.plugin-view.tall { height: 900px; }

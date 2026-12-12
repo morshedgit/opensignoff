@@ -18,8 +18,8 @@
 // Versions and JSON
 // ---------------------------------------------------------------------------
 
-// A kernel that implements 0.4 accepts bundles written for 0.1, 0.2, 0.3 or 0.4.
-export type ContractVersion = "0.1" | "0.2" | "0.3" | "0.4";
+// A kernel that implements 0.5 accepts bundles written for 0.1 to 0.5.
+export type ContractVersion = "0.1" | "0.2" | "0.3" | "0.4" | "0.5";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -39,7 +39,8 @@ export type Timestamp = string;
 // it is shown as quoted data.
 // ---------------------------------------------------------------------------
 
-export type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin";
+// "user" (0.5): text a workspace user wrote in the store (STORE.list, STORE.get).
+export type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";
 
 export interface UntrustedText {
   readonly kind: "untrusted_text";
@@ -562,6 +563,34 @@ export interface PagesPublish {
 }
 export type PagesStub = PagesManage & PagesPublish;
 
+// Contract 0.5: the store (docs/store.md). A thing of any kind: the built-in
+// ones (template, segment, campaign, form, page, automation) and those
+// plugins declare under manifest store.kinds ("<plugin>.<name>"). `data`
+// holds the kind's fields; a field a plugin adds is "<plugin>.<name>".
+export interface StoredThing {
+  readonly id: string;
+  readonly kind: string;
+  // "core" for what the workspace made, else the plugin's name.
+  readonly owner: string;
+  readonly name: string;
+  readonly data: JsonObject;
+  readonly revision: number;
+  readonly updatedAt: string;
+}
+export interface StoreRead {
+  // Most recently changed first, at most 100 at a time.
+  list(kind: string, options?: { text?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;
+  get(kind: string, id: string): Promise<StoredThing | null>;
+}
+export interface StoreWrite {
+  // Makes a thing (no id) or changes one. On a thing another owner made,
+  // only this plugin's own fields may change. A key set to null is cleared.
+  // `revision` refuses the change if the thing changed since.
+  save(kind: string, input: { id?: string; name?: string; data?: JsonObject; revision?: number }): Promise<StoredThing>;
+  // Only a thing this plugin made.
+  delete(kind: string, id: string): Promise<void>;
+}
+
 // A form declared under manifest public.forms. The kernel renders it, checks
 // each post against it and writes the contact, timeline entry, consent record
 // and event; no plugin code runs on a public request.
@@ -613,6 +642,8 @@ export interface ScopeBindings {
   "pages.manage": { PAGES: PagesManage };
   "pages.publish": { PAGES: PagesManage & PagesPublish };
   "forms.collect": {};
+  "store.read": { STORE: StoreRead };
+  "store.write": { STORE: StoreRead & StoreWrite };
 }
 
 export type ScopeName = keyof ScopeBindings;

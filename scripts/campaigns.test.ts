@@ -307,13 +307,10 @@ describe("stopping, failures, limits", () => {
     assert.equal((await recipients(c.campaignId)).length, 0);
   });
 
-  test("a Marketer who recorded a recipient's consent cannot approve the campaign; an Owner can", async () => {
+  test("a Marketer who recorded a recipient's consent may approve the campaign", async () => {
     const s = await seed(2, { recordedBy: marketer2.user.id });
     const c = await create(s.segmentId);
-    const r = await decide(c.ticket.approvalId, "approve", marketer2);
-    assert.equal(r.status, 403);
-    assert.equal(r.body.error.code, "approval.own_consent");
-    await approve(c.ticket.approvalId, owner);
+    await approve(c.ticket.approvalId, marketer2);
   });
 });
 

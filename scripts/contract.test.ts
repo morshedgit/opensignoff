@@ -183,7 +183,7 @@ describe("manifest.json schema", () => {
 });
 
 describe("manifest.json cross-field rules", () => {
-  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.5"), (p.ui.contractVersion = "0.5"))), "manifest.contract-version", { path: "/contractVersion" }));
+  test("contract minor newer than the kernel", () => expectOnly(mutate((p) => ((p.manifest.contractVersion = "0.6"), (p.ui.contractVersion = "0.6"))), "manifest.contract-version", { path: "/contractVersion" }));
   test("the kernel accepts contract 0.4 and still accepts 0.3, 0.2 and 0.1", () => {
     assert.equal(JSON.parse(example()["manifest.json"]).contractVersion, "0.4", "salon-walkin is a 0.4 bundle (issue #167)");
     assert.deepEqual(validateBundle(example()).errors, []);
@@ -1297,5 +1297,36 @@ describe("contract 0.4: segment scopes", () => {
     assert.deepEqual(effectiveScopes(["crm.segments.write"]), ["crm.segments.read", "crm.segments.write"]);
     assert.deepEqual(bindingsFor(["crm.segments.write"]), { CRM: ["countSegment", "deleteSegment", "listSegments", "saveSegment"] });
     for (const s of SCOPES.filter((x) => x.name.startsWith("crm.segments."))) assert.equal(s.requiresApproval, false);
+  });
+});
+
+// Contract 0.5: the store (docs/store.md section 5) and the View component.
+describe("contract 0.5: store and View", () => {
+  const STORE = { kinds: [{ name: "shade", title: "Shade", plural: "Shades", fields: [{ name: "hex", title: "Colour", type: "text" }] }], fields: [{ kind: "template", name: "season", title: "Season", type: "choice", options: ["winter", "summer"] }] };
+  const withStore = (store: unknown, o: { version?: string; scope?: boolean } = {}) =>
+    mutate((p) => {
+      p.manifest.contractVersion = p.ui.contractVersion = o.version ?? "0.5";
+      if (o.scope !== false) p.manifest.scopes.push("store.write");
+      if (store !== undefined) p.manifest.store = store;
+    });
+  test("a 0.5 bundle may declare kinds and fields with store.write", () => assert.deepEqual(validateBundle(withStore(STORE)).errors, []));
+  test("a 0.4 bundle cannot", () => {
+    const codes = validateBundle(withStore(STORE, { version: "0.4" })).errors.map((e) => e.code);
+    assert.ok(codes.includes("manifest.contract-feature"), JSON.stringify(codes));
+  });
+  test("store needs store.write", () => assert.ok(validateBundle(withStore(STORE, { scope: false })).errors.some((e) => e.code === "manifest.scope-missing")));
+  test("a field only on a built-in kind, never required; a link to a kind that exists", () => {
+    const bad = { fields: [{ kind: "contact", name: "x", title: "X", type: "text" }, { kind: "template", name: "y", title: "Y", type: "text", required: true }, { kind: "campaign", name: "z", title: "Z", type: "link", to: "nothing" }] };
+    const paths = validateBundle(withStore(bad)).errors.filter((e) => e.code === "manifest.store").map((e) => e.path).sort();
+    assert.deepEqual(paths, ["/store/fields/0/kind", "/store/fields/1/required", "/store/fields/2/to"]);
+  });
+  test("a View needs 0.5 and a query source", () => {
+    const withView = (version: string) =>
+      mutate((p) => {
+        p.manifest.contractVersion = p.ui.contractVersion = version;
+        p.ui.pages[0].components.push({ type: "View", id: "editor", title: "Editor", source: p.manifest.actions.find((a: { kind: string }) => a.kind === "query").name });
+      });
+    assert.deepEqual(validateBundle(withView("0.5")).errors, []);
+    assert.ok(validateBundle(withView("0.4")).errors.some((e) => e.code === "manifest.contract-feature"));
   });
 });

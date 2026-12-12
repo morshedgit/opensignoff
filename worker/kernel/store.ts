@@ -1,0 +1,169 @@
+// The store's tables (docs/store.md section 2): `things` holds every thing of
+// every kind, `thing_links` the ids its link fields hold. Only this module
+// reads or writes them; what a kind means is in kinds.ts and things.ts.
+import type { KernelEnv } from "./env.ts";
+import { MAX_PER_KIND } from "./kinds.ts";
+import { database } from "./schema.ts";
+
+export type Thing = {
+  id: string;
+  kind: string;
+  // "core" for a thing people or the kernel made, else the plugin's name.
+  owner: string;
+  name: string;
+  data: Record<string, unknown>;
+  createdBy: string | null;
+  createdAt: string;
+  updatedBy: string | null;
+  updatedAt: string;
+  revision: number;
+};
+
+type Row = { id: string; kind: string; owner: string; name: string; data: string; created_by: string | null; created_at: string; updated_by: string | null; updated_at: string; revision: number };
+
+// JSON nulls (from the migration's json_object) read as absent.
+function dataOf(text: string): Record<string, unknown> {
+  const d = JSON.parse(text) as Record<string, unknown>;
+  for (const k of Object.keys(d)) if (d[k] === null) delete d[k];
+  return d;
+}
+const toThing = (r: Row): Thing => ({ id: r.id, kind: r.kind, owner: r.owner, name: r.name, data: dataOf(r.data), createdBy: r.created_by, createdAt: r.created_at, updatedBy: r.updated_by, updatedAt: r.updated_at, revision: r.revision });
+
+export class StoreFull extends Error {}
+export class StoreChanged extends Error {}
+
+export async function getThing(env: Pick<KernelEnv, "DB">, id: unknown, kind?: string): Promise<Thing | null> {
+  if (typeof id !== "string" || id === "" || id.length > 100) return null;
+  const db = await database(env);
+  const r = await db.prepare("SELECT * FROM things WHERE id = ?").bind(id).first<Row>();
+  if (!r || (kind !== undefined && r.kind !== kind)) return null;
+  return toThing(r);
+}
+
+export async function getThings(env: Pick<KernelEnv, "DB">, ids: readonly string[]): Promise<Thing[]> {
+  if (ids.length === 0) return [];
+  const db = await database(env);
+  return (await db.prepare("SELECT * FROM things WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<Row>()).results.map(toThing);
+}
+
+export type ListOptions = { owner?: string; text?: string; after?: string; limit?: number; order?: "name" | "updated" };
+
+// The things of a kind. `after` pages by id in name order, or by the change
+// time in "updated" order (newest first; `after` is then "<updated_at>|<id>").
+export async function listThings(env: Pick<KernelEnv, "DB">, kind: string, o: ListOptions = {}): Promise<{ things: Thing[]; next: string | null }> {
+  const db = await database(env);
+  const limit = Math.max(1, Math.min(o.limit ?? MAX_PER_KIND, MAX_PER_KIND));
+  const where = ["kind = ?"];
+  const binds: unknown[] = [kind];
+  if (o.owner !== undefined) {
+    where.push("owner = ?");
+    binds.push(o.owner);
+  }
+  if (o.text) {
+    where.push("name LIKE ? ESCAPE '\\'");
+    binds.push(`%${o.text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+  }
+  let order = "name, id";
+  if (o.order === "updated") {
+    order = "updated_at DESC, id DESC";
+    if (o.after) {
+      const [at, id] = o.after.split("|");
+      where.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
+      binds.push(at, at, id ?? "");
+    }
+  } else if (o.after) {
+    where.push("id > ?");
+    binds.push(o.after);
+    order = "id";
+  }
+  const rows = (await db.prepare(`SELECT * FROM things WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ?`).bind(...binds, limit + 1).all<Row>()).results;
+  const things = rows.slice(0, limit).map(toThing);
+  const last = things[things.length - 1];
+  const next = rows.length > limit && last ? (o.order === "updated" ? `${last.updatedAt}|${last.id}` : last.id) : null;
+  return { things, next };
+}
+
+const linkStatements = (db: D1Database, id: string, links: { field: string; to: string }[]) => [
+  db.prepare("DELETE FROM thing_links WHERE from_id = ?").bind(id),
+  ...(links.length ? [db.prepare("INSERT OR IGNORE INTO thing_links (from_id, field, to_id) SELECT ?, json_extract(value, '$.f'), json_extract(value, '$.t') FROM json_each(?)").bind(id, JSON.stringify(links.map((l) => ({ f: l.field, t: l.to }))))] : []),
+];
+
+// Inserts a checked thing. The caps are checked inside the insert, so two
+// writers cannot both take the last place: at most MAX_PER_KIND per kind
+// (campaigns are not capped: each is the record of a send), and `ownerCap`
+// per kind for the owner when given.
+export async function insertThing(
+  env: Pick<KernelEnv, "DB">,
+  t: { id?: string; kind: string; owner: string; name: string; data: Record<string, unknown>; by: string | null; links: { field: string; to: string }[] },
+  o: { kindCap?: number; ownerCap?: number } = {},
+): Promise<Thing> {
+  const db = await database(env);
+  const id = t.id ?? crypto.randomUUID();
+  const now = new Date().toISOString();
+  const [r] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO things (id, kind, owner, name, data, created_by, created_at, updated_by, updated_at, revision)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE (SELECT COUNT(*) FROM things WHERE kind = ?) < ? AND (? IS NULL OR (SELECT COUNT(*) FROM things WHERE kind = ? AND owner = ?) < ?)`,
+      )
+      .bind(id, t.kind, t.owner, t.name.trim(), JSON.stringify(t.data), t.by, now, t.by, now, t.kind, t.kind === "campaign" ? Number.MAX_SAFE_INTEGER : (o.kindCap ?? MAX_PER_KIND), o.ownerCap ?? null, t.kind, t.owner, o.ownerCap ?? 0),
+    // Removed again below if the insert was refused.
+    ...linkStatements(db, id, t.links),
+  ]);
+  if ((r.meta.changes ?? 0) === 0) {
+    await db.prepare("DELETE FROM thing_links WHERE from_id = ? AND NOT EXISTS (SELECT 1 FROM things WHERE id = ?)").bind(id, id).run();
+    throw new StoreFull(`there is no room for another ${t.kind}`);
+  }
+  return (await getThing(env, id))!;
+}
+
+// Replaces a thing's name and data. With `revision`, only if it is still
+// that revision (StoreChanged otherwise).
+export async function updateThing(env: Pick<KernelEnv, "DB">, id: string, t: { name: string; data: Record<string, unknown>; by: string | null; links: { field: string; to: string }[]; revision?: number }): Promise<Thing> {
+  const db = await database(env);
+  const now = new Date().toISOString();
+  const [r] = await db.batch([
+    db.prepare("UPDATE things SET name = ?, data = ?, updated_by = ?, updated_at = ?, revision = revision + 1 WHERE id = ? AND (? IS NULL OR revision = ?)").bind(t.name.trim(), JSON.stringify(t.data), t.by, now, id, t.revision ?? null, t.revision ?? null),
+    ...linkStatements(db, id, t.links),
+  ]);
+  if ((r.meta.changes ?? 0) === 0) throw new StoreChanged("this thing changed since it was read; read it again");
+  return (await getThing(env, id))!;
+}
+
+export async function deleteThing(env: Pick<KernelEnv, "DB">, id: string, o: { kind?: string; owner?: string } = {}): Promise<boolean> {
+  const db = await database(env);
+  const [r] = await db.batch([
+    db.prepare("DELETE FROM things WHERE id = ? AND (? IS NULL OR kind = ?) AND (? IS NULL OR owner = ?)").bind(id, o.kind ?? null, o.kind ?? null, o.owner ?? null, o.owner ?? null),
+    db.prepare("DELETE FROM thing_links WHERE from_id = ? AND NOT EXISTS (SELECT 1 FROM things WHERE id = ?)").bind(id, id),
+  ]);
+  return (r.meta.changes ?? 0) > 0;
+}
+
+// What links to a thing: [{ id, kind, field }].
+export async function linkedFrom(env: Pick<KernelEnv, "DB">, id: string): Promise<{ id: string; kind: string; name: string; field: string }[]> {
+  const db = await database(env);
+  return (await db.prepare("SELECT t.id AS id, t.kind AS kind, t.name AS name, l.field AS field FROM thing_links l JOIN things t ON t.id = l.from_id WHERE l.to_id = ? ORDER BY t.kind, t.name LIMIT 100").bind(id).all<{ id: string; kind: string; name: string; field: string }>()).results;
+}
+
+// A plugin's things and the values of its fields on other things, when its
+// data is deleted (supervisor #purge) or a clean install starts.
+export async function deleteOwnerThings(env: Pick<KernelEnv, "DB">, plugin: string): Promise<number> {
+  const db = await database(env);
+  const prefix = `${plugin}.`;
+  const r = await db.batch([
+    db.prepare("DELETE FROM thing_links WHERE from_id IN (SELECT id FROM things WHERE owner = ?) OR field LIKE ? ESCAPE '\\'").bind(plugin, `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`),
+    db.prepare("DELETE FROM things WHERE owner = ?").bind(plugin),
+  ]);
+  // The plugin's own fields on things it does not own.
+  const rows = (await db.prepare("SELECT id, data FROM things WHERE instr(data, ?) > 0").bind(`"${prefix}`).all<{ id: string; data: string }>()).results;
+  for (const row of rows) {
+    const d = JSON.parse(row.data) as Record<string, unknown>;
+    let changed = false;
+    for (const k of Object.keys(d)) if (k.startsWith(prefix)) {
+      delete d[k];
+      changed = true;
+    }
+    if (changed) await db.prepare("UPDATE things SET data = ? WHERE id = ?").bind(JSON.stringify(d), row.id).run();
+  }
+  return r[1].meta.changes ?? 0;
+}

@@ -754,6 +754,50 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE UNIQUE INDEX IF NOT EXISTS automation_sends_event ON automation_sends (automation_id, message, contact_id, event_id) WHERE event_id <> ''`,
     ],
   },
+  {
+    // The store (store.ts, docs/store.md): every thing of every kind in one
+    // table, the ids its link fields hold in another. Segments move in with
+    // their ids (the old table stays, unread). Each campaign becomes a
+    // campaign thing with its id; the campaigns row stays as the send's
+    // record and points at it (thing_id), and gains the HTML part a
+    // template campaign sends.
+    name: "0030_store",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS things (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        data TEXT NOT NULL,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_by TEXT,
+        updated_at TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1
+      )`,
+      `CREATE INDEX IF NOT EXISTS things_kind_name ON things (kind, name)`,
+      `CREATE INDEX IF NOT EXISTS things_kind_owner ON things (kind, owner)`,
+      `CREATE INDEX IF NOT EXISTS things_kind_updated ON things (kind, updated_at)`,
+      `CREATE TABLE IF NOT EXISTS thing_links (
+        from_id TEXT NOT NULL,
+        field TEXT NOT NULL,
+        to_id TEXT NOT NULL,
+        PRIMARY KEY (from_id, field, to_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS thing_links_to ON thing_links (to_id)`,
+      `INSERT OR IGNORE INTO things (id, kind, owner, name, data, created_by, created_at, updated_by, updated_at, revision)
+       SELECT id, 'segment', COALESCE(plugin, 'core'), name, json_object('rule', json(rule)), created_by, created_at, updated_by, updated_at, 1 FROM segments`,
+      `ALTER TABLE campaigns ADD COLUMN thing_id TEXT`,
+      `ALTER TABLE campaigns ADD COLUMN html TEXT`,
+      `INSERT OR IGNORE INTO things (id, kind, owner, name, data, created_by, created_at, updated_by, updated_at, revision)
+       SELECT id, 'campaign', 'core', name,
+         json_object('channel', channel, 'segment', segment_id, 'subject', subject, 'body', body, 'openTracking', json(CASE open_tracking WHEN 1 THEN 'true' ELSE 'false' END)),
+         created_by, created_at, created_by, created_at, 1 FROM campaigns`,
+      `INSERT OR IGNORE INTO thing_links (from_id, field, to_id) SELECT id, 'segment', segment_id FROM campaigns WHERE segment_id IS NOT NULL`,
+      `UPDATE campaigns SET thing_id = id WHERE thing_id IS NULL`,
+      `CREATE INDEX IF NOT EXISTS campaigns_thing ON campaigns (thing_id)`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

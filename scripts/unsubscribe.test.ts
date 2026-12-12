@@ -23,6 +23,8 @@ before(async () => {
   k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN } });
   A = api(k);
   owner = await A.setup();
+  // An email carries the business name and address; the ask refuses one without them.
+  assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   const res = await k.post("/test/plugins/install", {
     bundle: bundle({ name: P, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write", "crm.timeline.read"], transactionalMessages: [RECEIPT] }),

@@ -50,6 +50,7 @@ export const PREVIEW_STUB_CLASSES: Record<string, string> = {
   NOTIFY: "PreviewNotifyStub",
   HTTP: "PreviewHttpStub",
   PAGES: "PreviewPagesStub",
+  STORE: "PreviewStoreStub",
 };
 
 // Recorded with every APPROVALS.request in a preview.
@@ -289,6 +290,17 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return [];
       case "PAGES.unpublish":
         return obj(args[0], "call").refused ?? null;
+      // STORE (contract 0.5): a preview reads nothing real and keeps nothing.
+      case "STORE.list":
+        return { things: [], next: null };
+      case "STORE.get":
+        return null;
+      case "STORE.save": {
+        const input = (args[1] ?? {}) as { id?: unknown; name?: unknown; data?: unknown };
+        return { id: typeof input.id === "string" ? input.id : `preview-${crypto.randomUUID()}`, kind: String(args[0]), owner: plugin, name: typeof input.name === "string" ? input.name : "", data: input.data ?? {}, revision: 1, updatedAt: new Date().toISOString() };
+      }
+      case "STORE.delete":
+        return null;
       default:
         throw new Error(`${key} is not available in a preview`);
     }
@@ -488,5 +500,22 @@ export class PreviewPagesStub extends PreviewStub {
     allow(this.ctx.props, "PAGES", "requestPublish");
     const r = await checkPageInput(this.env, input);
     return this.op("PAGES", "requestPublish", [{ input, notChecked: PREVIEW_PAGES_NOT_CHECKED, ...(r.ok ? {} : { refused: { ok: false, problems: r.problems } }) }]);
+  }
+}
+
+// Contract 0.5: STORE in a preview reads nothing real and writes nothing; the
+// call is recorded with what it was given.
+export class PreviewStoreStub extends PreviewStub {
+  list(kind: unknown, options?: unknown) {
+    return this.op("STORE", "list", [kind, options ?? {}]);
+  }
+  get(kind: unknown, id: unknown) {
+    return this.op("STORE", "get", [kind, id]);
+  }
+  save(kind: unknown, input: unknown) {
+    return this.op("STORE", "save", [kind, input]);
+  }
+  delete(kind: unknown, id: unknown) {
+    return this.op("STORE", "delete", [kind, id]);
   }
 }

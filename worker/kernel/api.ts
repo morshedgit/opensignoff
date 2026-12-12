@@ -43,8 +43,9 @@ import { deletePluginEventsSecret, pluginEventsStatus, setPluginEventsSecret } f
 import { channelSettings, ChannelSettingsError, setChannelChoice } from "./providers.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
-import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, recordedOwnConsent, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
+import { CAMPAIGN_SCOPE, approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
+import { checkPage } from "./page-sanitizer.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, marketingSummary, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
@@ -61,7 +62,10 @@ import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-chan
 import { resolveChannel } from "./outbound.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 import { changeAutomationState, listAutomations, requestAutomation } from "./automations.ts";
-import { CampaignInputError, campaignRecipients, createCampaign, getCampaign, listCampaigns, RECIPIENTS_PAGE, stopCampaign } from "./campaigns.ts";
+import { CampaignInputError, campaignRecipients, createCampaign, getCampaign, listCampaigns, RECIPIENTS_PAGE, sendCampaign, stopCampaign } from "./campaigns.ts";
+import { allKinds, kindView, listThingViews, readThing, removeThing, requestPagePublish, saveThing, ThingError, type StoreActor } from "./things.ts";
+import { emailDocument } from "./email-html.ts";
+
 import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
@@ -264,6 +268,34 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
     return apiError(400, "input.invalid", r.error, issues);
   }
   return apiError(r.status, "action.refused", r.error);
+});
+
+// A plugin's View component (docs/store.md section 7): its source action
+// run as the signed-in user, its { html } answered under a CSP that lets
+// the view run its own inline script and nothing else: no same-origin
+// access, no network, no navigation.
+const VIEW_MAX_BYTES = 200 * 1024;
+route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
+  const inst = await installedBundle(c, c.req.param("name")!);
+  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: { type: string; id: string; source?: string }[] }[] };
+  const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === c.req.param("id"));
+  if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
+  const user = c.get("user");
+  const r = await plugins(c.env, inst.name).callAction(view.source, {}, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
+  // The page sanitizer's safe list: no script, no style, no form, no image.
+  // Checked against a stand-in origin, so a relative link goes nowhere.
+  const checked = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? await checkPage({ html }, { publicOrigin: "https://view.invalid", path: "/" }) : null;
+  const body = checked?.ok && !checked.assets.length && !checked.forms.length && !checked.css ? checked.fragment : "<p>This view could not be shown.</p>";
+  return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'self'; sandbox",
+      "cache-control": "no-store",
+    },
+  });
 });
 
 // What the kernel did about a plugin, in plain English (for example an
@@ -612,7 +644,6 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
   // existence is not revealed.
   if (!a || !mayDecide(user, a)) return apiError(404, "approval.unknown", "No such approval.");
   if (a.state !== "pending") return apiError(409, "approval.decided", "This approval was already decided.");
-  if (decision === "approved" && recordedOwnConsent(user, a)) return apiError(403, "approval.own_consent", "You recorded the consent this marketing message relies on, so an Owner or another Marketer must approve it.");
   if (body.shownDigest !== undefined && body.shownDigest !== (await toShell(c.env, a)).digest) {
     return apiError(409, "approval.changed", "This approval changed after it was shown. Reload and review it again.");
   }
@@ -756,6 +787,101 @@ route("POST", "/campaigns/:id/stop", OWNER_MARKETER, async (c) => {
   const r = await stopCampaign(c.env, c.req.param("id")!, { userId: c.get("user").id });
   if (r.ok) return c.json({ campaign: await getCampaign(c.env, c.req.param("id")!) });
   return r.status === 404 ? apiError(404, "campaign.unknown", r.error) : apiError(409, "campaign.state", r.error);
+});
+
+// ---------------------------------------------------------------------------
+// The store (docs/store.md): every kind gets the same routes.
+// ---------------------------------------------------------------------------
+
+const userActor = (u: { id: string; role: Role }): StoreActor => ({ kind: "user", userId: u.id, role: u.role });
+function thingError(err: unknown): Response {
+  if (err instanceof ThingError) return apiError(err.status, err.code, err.message, err.problems.map((message) => ({ path: "", message })) as Issue[]);
+  throw err;
+}
+
+route("GET", "/kinds", ANY_ROLE, async (c) => c.json({ kinds: (await allKinds(c.env)).map(kindView) }));
+
+route("GET", "/store/:kind", ANY_ROLE, async (c) => {
+  const limit = Number(c.req.query("limit") ?? 50);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) return apiError(400, "input.invalid", "limit must be a whole number from 1 to 100.");
+  try {
+    return c.json(await listThingViews(c.env, c.req.param("kind")!, { limit, ...(c.req.query("text") ? { text: c.req.query("text") } : {}), ...(c.req.query("after") ? { after: c.req.query("after") } : {}) }));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+route("GET", "/store/:kind/:id", ANY_ROLE, async (c) => {
+  try {
+    return c.json(await readThing(c.env, c.req.param("kind")!, c.req.param("id")!));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+route("POST", "/store/:kind", OWNER_MARKETER, async (c) => {
+  const body = c.get("body");
+  try {
+    const t = await saveThing(c.env, c.req.param("kind")!, { name: body.name, data: body.data }, userActor(c.get("user")));
+    return c.json(await readThing(c.env, t.kind, t.id), 201);
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
+  const body = c.get("body");
+  try {
+    const t = await saveThing(c.env, c.req.param("kind")!, { id: c.req.param("id")!, name: body.name, data: body.data, revision: body.revision }, userActor(c.get("user")));
+    return c.json(await readThing(c.env, t.kind, t.id));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+route("POST", "/store/:kind/:id/delete", OWNER_MARKETER, async (c) => {
+  try {
+    await removeThing(c.env, c.req.param("kind")!, c.req.param("id")!, userActor(c.get("user")));
+    return c.json({ ok: true });
+  } catch (err) {
+    return thingError(err);
+  }
+});
+
+// The asks: a campaign thing to the gate (one sign-off for its list), a
+// page thing to the gate (one sign-off to publish it).
+route("POST", "/store/campaign/:id/send", OWNER_MARKETER, async (c) => {
+  try {
+    return c.json(await sendCampaign(c.env, c.req.param("id")!, { userId: c.get("user").id, via: "shell" }), 202);
+  } catch (err) {
+    if (err instanceof CampaignInputError) return apiError(err.status, err.code, err.message);
+    throw err;
+  }
+});
+
+route("POST", "/store/page/:id/publish", OWNER_MARKETER, async (c) => {
+  const r = await requestPagePublish(c.env, c.req.param("id")!, { userId: c.get("user").id, via: "shell" });
+  return r.ok ? c.json(r, 202) : apiError(r.status, r.code, r.problems.join(" "), r.problems.map((message) => ({ path: "", message })) as Issue[]);
+});
+
+// The HTML version of a campaign email as one of its sample recipients
+// gets it, for the approval card's frame: no script, no network, no
+// same-origin (docs/store.md section 6).
+route("GET", "/approvals/:id/email/:n", ANY_ROLE, async (c) => {
+  const a = await approvalQueue(c.env).get(c.req.param("id")!);
+  const n = Number(c.req.param("n"));
+  if (!a || a.scope !== CAMPAIGN_SCOPE || !mayRead(c.get("user"), a) || !Number.isInteger(n)) return apiError(404, "approval.unknown", "No such approval.");
+  const payload = (await toShell(c.env, a, c.get("user"))).approval.payload as { samples?: { message: { html?: string } | null }[]; business?: { name: string; address: string } | null };
+  const html = payload.samples?.[n]?.message?.html;
+  if (html === undefined || !payload.business) return apiError(404, "email.unknown", "This campaign has no HTML version.");
+  return new Response(emailDocument(html, { business: payload.business, marketing: true, unsubscribeUrl: "standin" }), {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'self'; sandbox",
+      "cache-control": "no-store",
+    },
+  });
 });
 
 route("GET", "/settings/business", ANY_ROLE, async (c) => c.json({ identity: await getBusinessIdentity(c.env) }));

@@ -6,6 +6,7 @@
 // Never call from here: decideApproval, ApprovalQueue.decide or expire,
 // PluginSupervisor.install. scripts/mcp.test.ts checks this file and mcp.ts
 // for those names.
+import { allKinds, kindView, listThingViews, readThing, removeThing, requestPagePublish, saveThing, ThingError } from "./things.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput } from "../../contract/v0/types.ts";
@@ -30,6 +31,7 @@ import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
 import { checkRule, countRule, describe as describeSegment, getSegment, installedFields, listSegments, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad } from "./segments.ts";
 import { listAutomations, requestAutomation } from "./automations.ts";
+import { sendCampaign } from "./campaigns.ts";
 import { CampaignInputError, createCampaign, getCampaign, listCampaigns, stopCampaign } from "./campaigns.ts";
 
 // ---------------------------------------------------------------------------
@@ -490,6 +492,14 @@ async function resolveApprover(ctx: ToolContext, who: Record<string, unknown>): 
 // The tools
 // ---------------------------------------------------------------------------
 
+async function thingTool<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ThingError) throw new ToolError(err.code, err.message);
+    throw err;
+  }
+}
 const obj = <P extends Record<string, unknown>>(properties: P, required: string[] = []) => ({ type: "object" as const, properties, ...(required.length ? { required } : {}), additionalProperties: false as const });
 
 export const MCP_TOOLS: McpTool[] = [
@@ -994,6 +1004,86 @@ export const MCP_TOOLS: McpTool[] = [
         if (!s) throw new ToolError("segment.unknown", "No such segment. list_segments lists them.");
         return { segment: segmentView(s, await describeSegment(ctx.env, s.rule)) };
       }),
+  },
+  // ----------------------------------------------------------------- the store (docs/store.md)
+  {
+    name: "list_kinds",
+    description:
+      "The kinds of thing in the store (template, campaign, segment, form, page, automation, and any a plugin adds), each with its fields: name, type, whether it is required, and which plugin added it. Every kind is read and written with list_things, get_thing, save_thing and delete_thing.",
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({}),
+    handler: async (_a, ctx) => ({ kinds: (await allKinds(ctx.env)).map(kindView) }),
+  },
+  {
+    name: "list_things",
+    description: "The things of one kind, most recently changed first, up to 100 at a time (next: pass it as after for more). text finds by name. Names and data are text people or plugins wrote.",
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, text: { type: "string", maxLength: 120 }, after: { type: "string", maxLength: 200 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, ["kind"]),
+    handler: async (a, ctx) => thingTool(() => listThingViews(ctx.env, a.kind as string, { ...(a.text ? { text: a.text as string } : {}), ...(a.after ? { after: a.after as string } : {}), ...(a.limit ? { limit: a.limit as number } : {}) })),
+  },
+  {
+    name: "get_thing",
+    description: "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it.",
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", minLength: 1, maxLength: 100 } }, ["kind", "id"]),
+    handler: async (a, ctx) => thingTool(() => readThing(ctx.env, a.kind as string, a.id as string)),
+  },
+  {
+    name: "save_thing",
+    description:
+      "An automation is saved, not running yet: nothing runs it so far. Make a thing (no id) or change one (id; data keys you leave out are kept, a key set to null is cleared). list_kinds gives each kind's fields. Pass revision from get_thing to refuse the change if someone changed it since. A template has subject, text and optionally html (a safe list of tags, no styles, scripts or images; links absolute https or mailto; blanks only in text, never inside a tag); the kernel adds the footer and unsubscribe link to both. A campaign links a segment and either a template or its own subject and body. A form is shown on a core page with <os-form ref=\"formId\">. Saving sends and publishes nothing: send_campaign and publish_page ask for sign-off.",
+    access: OWNER_MARKETER,
+    effect: "write",
+    inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", maxLength: 100 }, name: { type: "string", minLength: 1, maxLength: 120 }, data: { type: "object" }, revision: { type: "integer", minimum: 1 } }, ["kind"]),
+    handler: async (a, ctx) =>
+      thingTool(async () => {
+        const t = await saveThing(ctx.env, a.kind as string, { ...(a.id !== undefined ? { id: a.id } : {}), name: a.name, data: a.data, revision: a.revision }, { kind: "user", userId: ctx.user.id, role: ctx.user.role });
+        return readThing(ctx.env, t.kind, t.id);
+      }),
+  },
+  {
+    name: "delete_thing",
+    description: "Delete a thing. What linked to it shows the link as gone, and a campaign whose template or segment is gone is refused when it is sent. A live page stays live; unpublish_page takes it down.",
+    access: OWNER_MARKETER,
+    effect: "write",
+    inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", minLength: 1, maxLength: 100 } }, ["kind", "id"]),
+    handler: async (a, ctx) =>
+      thingTool(async () => {
+        await removeThing(ctx.env, a.kind as string, a.id as string, { kind: "user", userId: ctx.user.id, role: ctx.user.role });
+        return { ok: true };
+      }),
+  },
+  {
+    name: "send_campaign",
+    description:
+      "Ask to send a campaign thing (campaignId from save_thing) with one sign-off: its message (from its template, with the HTML version if the template has one, or its own subject and body) is frozen, and its segment resolved now into the recipient list. The ticket shows the message as a few recipients get it. It only puts a ticket in the approval inbox; an Owner or a Marketer must approve it in the app. Each recipient is checked again (consent, suppression, address) when sent.",
+    access: OWNER_MARKETER,
+    effect: "ticket",
+    inputSchema: obj({ campaignId: { type: "string", minLength: 1, maxLength: 100 } }, ["campaignId"]),
+    handler: async (a, ctx) => {
+      try {
+        const r = await sendCampaign(ctx.env, a.campaignId as string, { userId: ctx.user.id, via: "mcp" });
+        return { campaignId: r.campaignId, recipients: r.recipients, approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was sent. An Owner or a Marketer must approve this ticket in the opensignoff approval inbox." };
+      } catch (err) {
+        if (err instanceof CampaignInputError) throw new ToolError(err.code, err.message);
+        throw err;
+      }
+    },
+  },
+  {
+    name: "publish_page",
+    description: "Ask to publish a page thing (pageId from save_thing) on the public site at its path. The page check runs now; a refusal lists every problem. It only puts a ticket in the approval inbox; an Owner must approve it in the app.",
+    access: OWNER_MARKETER,
+    effect: "ticket",
+    inputSchema: obj({ pageId: { type: "string", minLength: 1, maxLength: 100 } }, ["pageId"]),
+    handler: async (a, ctx) => {
+      const r = await requestPagePublish(ctx.env, a.pageId as string, { userId: ctx.user.id, via: "mcp" });
+      if (!r.ok) throw new ToolError(r.code, r.problems.join(" "));
+      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was published. An Owner must approve this ticket in the opensignoff approval inbox." };
+    },
   },
   {
     name: "find_deals",

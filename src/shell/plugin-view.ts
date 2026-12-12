@@ -8,9 +8,9 @@ import type { KernelClient, PluginUi, ShellApproval } from "./client.ts";
 import { failureView, headline } from "./approvals.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
-import { checkUi, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type StatCardDef } from "./ui.ts";
+import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type StatCardDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
-import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import type { FormatOptions } from "./format.ts";
 
 type FormState = { kind: "ok" | "error"; messages: string[]; values?: FormValues };
@@ -87,10 +87,28 @@ export class PluginView {
           // Only approvals the plugin caused through a scope; the kernel's own
           // install and update items for this plugin (scope null) are not.
           return this.#approvals(def, (await this.#opts.client.listApprovals({ plugin: this.#opts.plugin.name, state: def.status ?? "pending" })).filter((a) => a.scope !== null));
+        case "View":
+          return this.#view(def);
       }
     } catch (err) {
       return h("div", { class: "component" }, errorBox(`Could not load "${def.id}".`, [errorMessage(err)]));
     }
+  }
+
+  // ---------------------------------------------------------------- View
+
+  // The plugin's own HTML in a frame (contract 0.5): the kernel serves it
+  // through the page sanitizer, with no script, for previews. Editing goes
+  // through a Form.
+  #view(def: ViewDef): VNode {
+    const src = `/api/plugins/${this.#opts.plugin.name}/views/${def.id}`;
+    return h(
+      "div",
+      { class: "component card view" },
+      h("h3", {}, def.title),
+      h("p", { class: "muted" }, `Shown by the plugin ${this.#opts.plugin.displayName}.`),
+      previewFrame(src, def.title, (def.height ?? 480) > 640 ? "plugin-view tall" : "plugin-view"),
+    );
   }
 
   // ---------------------------------------------------------------- Form

@@ -46,11 +46,13 @@ export type McpTool = {
 // An expected refusal. `details` must already be wrapped if it holds text
 // that someone other than the kernel wrote.
 export class ToolError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly details?: unknown,
-  ) {
+  // Plain fields (no parameter properties), so Node's type stripping can
+  // load this module in the unit tests.
+  readonly code: string;
+  readonly details?: unknown;
+  constructor(code: string, message: string, details?: unknown) {
     super(message);
+    this.code = code;
+    this.details = details;
   }
 }

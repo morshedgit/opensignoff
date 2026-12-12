@@ -3138,7 +3138,7 @@ describe("sidebar and Home (issue #154)", () => {
     }
     assert.deepEqual(heads.filter((b) => b.attrs["aria-expanded"] === "true").map((b) => textContent(b)), ["Sales"], "only the open page's area is open");
     // Existing screens sit where the design puts them.
-    assert.deepEqual(links(byId(bar, "nav-area-marketing")), ["#/campaigns", "#/automations", "#/segments", "#/pages", "#/plugins/salon-walkin/offers"]);
+    assert.deepEqual(links(byId(bar, "nav-area-marketing")), ["#/campaigns", "#/automations", "#/segments", "#/store/template", "#/store/form", "#/store", "#/pages", "#/plugins/salon-walkin/offers"]);
     assert.deepEqual(links(byId(bar, "nav-area-sales")), ["#/sales/pipeline", "#/sales/deals", "#/contacts"]);
     assert.deepEqual(links(byId(bar, "nav-area-ads")), ["#/ads/campaigns", "#/ads/audiences", "#/ads/creatives", "#/ads/spend"]);
     assert.equal(links(byId(bar, "nav-area-analytics")).length, 4);
@@ -3150,7 +3150,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(findAll(page, (e) => /\bcrumb\b/.test(e.attrs.class ?? "")).map(textContent).join(), "Sales");
     // Staff: no Campaigns or Automations in Marketing, as before.
     const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
-    assert.deepEqual(links(byId(staff, "nav-area-marketing")).slice(0, 2), ["#/segments", "#/pages"]);
+    assert.deepEqual(links(byId(staff, "nav-area-marketing")).slice(0, 2), ["#/segments", "#/store/template"]);
   });
 
   test("the menu shows how many approvals wait, and no number when that cannot be read (issue #210)", async () => {

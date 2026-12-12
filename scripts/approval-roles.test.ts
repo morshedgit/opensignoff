@@ -110,19 +110,17 @@ describe("who is told that a send waits", () => {
     assert.equal((await waitNotes(staff, SMS_A)) - base.staff, 0, "Staff is not");
   });
 
-  test("a Marketer who recorded the consent is not told, and may not approve", async () => {
+  test("a Marketer who recorded the consent is told like any Marketer, and may approve", async () => {
     const contactId = (await runOk(owner, SMS_B, "CRM", "upsertContact", [{ phone: "+15550100103", name: "Consent Client" }])).contact.id;
     assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, marketer2)).status, 200);
-    const base = { owner: await waitNotes(owner, SMS_B), marketer: await waitNotes(marketer, SMS_B), marketer2: await waitNotes(marketer2, SMS_B) };
+    const base = { owner: await waitNotes(owner, SMS_B), marketer2: await waitNotes(marketer2, SMS_B) };
     const t = await runOk(marketer2, SMS_B, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Own consent" }]);
     await until("the Owner's notice", async () => (await waitNotes(owner, SMS_B)) === base.owner + 1);
-    await sleep(1500);
-    assert.equal((await waitNotes(marketer, SMS_B)) - base.marketer, 1, "the other Marketer is told");
-    assert.equal((await waitNotes(marketer2, SMS_B)) - base.marketer2, 0, "the Marketer who recorded the consent is not");
+    await until("the Marketer's notice", async () => (await waitNotes(marketer2, SMS_B)) === base.marketer2 + 1);
     const card = (await list(marketer2)).find((a) => a.approvalId === t.approvalId);
     assert.ok(card);
     const r = await decide(marketer2, t.approvalId, "approve", await payloadDigest(card.payload));
-    assert.equal(r.status, 403);
-    assert.equal(r.body.error.code, "approval.own_consent");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
   });
+
 });

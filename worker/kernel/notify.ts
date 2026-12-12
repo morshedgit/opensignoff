@@ -21,7 +21,8 @@ import { emailFooter, fallbackSubject, FOOTER_LINK_STANDIN } from "./email-chann
 import type { KernelEnv } from "./env.ts";
 import { NOT_INTERNATIONAL, resolveChannel, type OutboundChannel } from "./outbound.ts";
 import { takeSendSlot } from "./send-limits.ts";
-import { marketingSmsProblem, smsOptOutLine } from "./providers.ts";
+import { smsOptOutLine } from "./providers.ts";
+import { channelProblem, say } from "./gate.ts";
 import { defaultCountryCode } from "./phone.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 import { database } from "./schema.ts";
@@ -71,7 +72,9 @@ export type StoredFooter = { business: { name: string; address: string } | null;
 // `automation` (contract 0.4, issue #167): the message named an automation
 // whose approval did not cover it; `reason` is the kernel's text saying why
 // it needs its own sign-off. `message` never carries the automation name.
-export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; template?: StoredTemplate; footer?: StoredFooter; automation?: { name: string; reason: string } };
+// `html` (docs/store.md section 6): the HTML version of an email body as
+// rendered for this recipient; the text is still `message.body`.
+export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; template?: StoredTemplate; footer?: StoredFooter; automation?: { name: string; reason: string }; html?: string };
 
 // The exact footer an email will carry, from the business as it is now.
 export function footerFor(business: { name: string; address: string } | null, marketing: boolean, subject: string | undefined): StoredFooter {
@@ -87,8 +90,7 @@ export function footerFor(business: { name: string; address: string } | null, ma
 export function smsFooterFor(business: { name: string; address: string }): StoredFooter {
   return { business, text: smsOptOutLine(business.name), fallbackSubject: null };
 }
-export const NO_SMS_BUSINESS = "The business name is not set yet, and every marketing text message ends with it in its opt-out line. An Owner sets it in Settings, Business.";
-const queued = (reason: string) => reason.replace(/ Nothing was sent\.$/, " Nothing was queued.");
+export { NO_SMS_BUSINESS } from "./gate.ts";
 const BODY_MAX = 10_000;
 export const SMS_BODY_MAX = BODY_MAX;
 
@@ -165,17 +167,11 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
   // transactional message too).
   const suppressed = await activeSuppression(env, channel, (channel === "email" ? contact.email : contact.phone)!, purpose.kind);
   if (suppressed) throw new NotifyInputError(`${suppressedText(suppressed, channel)} Nothing was queued.`);
-  // Issue #199: a marketing text message ends with an opt-out line that
-  // promises "Reply STOP", so it is queued only while the provider that
-  // carries text messages reports STOP replies (and is checked again at
-  // send), and only with a business name to put in the line.
-  let smsBusiness: { name: string; address: string } | null = null;
-  if (channel === "sms" && purpose.kind === "marketing") {
-    const problem = await marketingSmsProblem(env);
-    if (problem) throw new NotifyInputError(queued(problem));
-    smsBusiness = await businessForTemplate(env);
-    if (!smsBusiness?.name) throw new NotifyInputError(`${NO_SMS_BUSINESS} Nothing was queued.`);
-  }
+  // The channel's own conditions (gate.ts): an email's business and sender,
+  // a marketing text message's STOP-capable provider and business name.
+  const cp = await channelProblem(env, channel, purpose.kind);
+  if (cp) throw new NotifyInputError(say(cp, "queued"));
+  const smsBusiness = channel === "sms" && purpose.kind === "marketing" ? await businessForTemplate(env) : null;
   let consent: ConsentShown = null;
   if (purpose.kind === "marketing") {
     const c = await consentFor(env, contact.id, channel);
@@ -260,8 +256,8 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   let outgoing = message;
   if (message.channel === "sms" && purpose.kind === "marketing") {
     if (!stored.footer?.text) return { ok: false, error: "no opt-out line was approved with this marketing text message; nothing was sent", reason: NO_SMS_LINE_REASON };
-    const problem = await marketingSmsProblem(env);
-    if (problem) return { ok: false, error: "the text message provider does not report STOP replies; nothing was sent", reason: problem };
+    const cp = await channelProblem(env, "sms", "marketing");
+    if (cp) return { ok: false, error: cp.code === "no-business" ? "the business name and address are not set; nothing was sent" : "the text message provider does not report STOP replies; nothing was sent", reason: say(cp, "sent") };
     outgoing = { ...message, body: `${message.body}\n${stored.footer.text}` };
   }
   // The Owner's provider for the channel, or the kernel's default (issue
@@ -279,7 +275,7 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   const slot = await takeSendSlot(env, ch);
   let sent: Awaited<ReturnType<OutboundChannel["send"]>>;
   try {
-    sent = await ch.send(to, outgoing, { approvalId, plugin, purpose: purpose.kind });
+    sent = await ch.send(to, outgoing, { approvalId, plugin, purpose: purpose.kind, ...(stored.html !== undefined && message.channel === "email" ? { html: stored.html } : {}) });
   } catch (err) {
     await slot.release();
     throw err;

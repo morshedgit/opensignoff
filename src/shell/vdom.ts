@@ -95,7 +95,9 @@ function flatten(children: readonly Child[]): VNode[] {
 // section 6): GET /api/pages/preview/<ticketId>, same origin. The kernel
 // serves it under its own CSP with `sandbox` (opaque origin, no script, no
 // forms) and only its own signed image links.
-const PREVIEW_PATH = /^\/api\/pages\/preview\/[A-Za-z0-9_-]{1,100}$/;
+// A page preview, the HTML version of a campaign email on its card, or a
+// plugin's View (contract 0.5). All three are sanitized HTML with no script.
+const PREVIEW_PATH = /^\/api\/(pages\/preview\/[A-Za-z0-9_-]{1,100}|approvals\/[A-Za-z0-9_-]{1,100}\/email\/[0-9]{1,2}|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39})$/;
 
 export function isPreviewPath(value: string): boolean {
   return PREVIEW_PATH.test(value);
@@ -108,6 +110,7 @@ export function previewFrame(src: string, title: string, cls: string): VElement 
   if (!isPreviewPath(src)) throw new Error("shell: a frame may only show /api/pages/preview/<id>");
   return { kind: "el", tag: "iframe", attrs: { src, sandbox: "", title, class: cls, referrerpolicy: "no-referrer", loading: "lazy" }, on: {}, children: [] };
 }
+
 
 // href and src: only http(s) URLs and same-origin absolute paths. Anything
 // else (javascript:, data:, protocol-relative //host) is dropped.

@@ -467,6 +467,13 @@ export type Invite = { readonly user: WorkspaceUser; readonly inviteToken: strin
 export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null };
 export type SetupInput = { readonly token: string; readonly email: string; readonly name: string; readonly password: string };
 
+// The store (docs/store.md). Text a person or a plugin wrote arrives
+// wrapped ({ kind: "untrusted_text" } or "untrusted_data").
+export type KindFieldInfo = { key: string; name: string; title: string; type: "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json"; required?: boolean; options?: string[]; to?: string; plugin?: string; description?: string };
+export type KindInfo = { name: string; title: string; plural: string; owner?: string; description?: string; fields: readonly KindFieldInfo[] };
+export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
+export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[] };
+
 export interface KernelClient {
   // The signed-in user. Rejects with status 401 when nobody is signed in.
   me(): Promise<WorkspaceUser>;
@@ -540,6 +547,16 @@ export interface KernelClient {
   // Segments (issue #158): anyone lists and counts them; an Owner or a
   // Marketer saves and deletes them.
   listSegments(): Promise<{ segments: readonly SegmentInfo[]; fields: readonly SegmentFieldInfo[] }>;
+  // The store (docs/store.md): every kind, the same calls. Anyone reads; an
+  // Owner or a Marketer saves, deletes, sends a campaign and asks to publish
+  // a page.
+  listKinds(): Promise<readonly KindInfo[]>;
+  listThings(kind: string, o?: { text?: string; after?: string }): Promise<{ things: readonly ThingInfo[]; next: string | null }>;
+  getThing(kind: string, id: string): Promise<ThingRead>;
+  saveThing(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown>; revision?: number }): Promise<ThingRead>;
+  deleteThing(kind: string, id: string): Promise<void>;
+  sendCampaignThing(id: string): Promise<{ campaignId: string; recipients: number; ticket: { approvalId: string } }>;
+  publishPageThing(id: string): Promise<{ ticket: { approvalId: string } }>;
   countSegment(input: { segmentId?: string; rule?: SegmentRule; channel?: "email" | "sms" }): Promise<SegmentCountInfo>;
   saveSegment(input: { id?: string; name: string; rule: SegmentRule }): Promise<SegmentInfo>;
   deleteSegment(id: string): Promise<void>;
@@ -756,6 +773,32 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async setEmailSender(input) {
       return call<EmailSettings>("POST", "/settings/email", { fromAddress: input.fromAddress, fromName: input.fromName, replyTo: input.replyTo });
+    },
+    async listKinds() {
+      return (await call<{ kinds: KindInfo[] }>("GET", "/kinds")).kinds;
+    },
+    async listThings(kind, o = {}) {
+      const q = new URLSearchParams();
+      if (o.text) q.set("text", o.text);
+      if (o.after) q.set("after", o.after);
+      const qs = q.toString();
+      return call<{ things: ThingInfo[]; next: string | null }>("GET", `/store/${seg(kind)}${qs ? `?${qs}` : ""}`);
+    },
+    async getThing(kind, id) {
+      return call<ThingRead>("GET", `/store/${seg(kind)}/${seg(id)}`);
+    },
+    async saveThing(kind, input) {
+      const { id, ...body } = input;
+      return call<ThingRead>("POST", id ? `/store/${seg(kind)}/${seg(id)}` : `/store/${seg(kind)}`, body);
+    },
+    async deleteThing(kind, id) {
+      await call("POST", `/store/${seg(kind)}/${seg(id)}/delete`, {});
+    },
+    async sendCampaignThing(id) {
+      return call("POST", `/store/campaign/${seg(id)}/send`, {});
+    },
+    async publishPageThing(id) {
+      return call("POST", `/store/page/${seg(id)}/publish`, {});
     },
     async listSegments() {
       return call<{ segments: SegmentInfo[]; fields: SegmentFieldInfo[] }>("GET", "/segments");

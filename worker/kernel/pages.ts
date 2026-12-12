@@ -15,6 +15,7 @@
 // - Unpublish is immediate and recorded with who did it.
 // - Previews show the stored document with only the image URLs changed (to
 //   signed capability links) under the preview CSP of section 6.
+import { coreManifest } from "./things.ts";
 import type { Bundle, Manifest } from "../../contract/v0/validate.ts";
 import { hiddenChars, hiddenPositions } from "../../src/shell/visible.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
@@ -205,6 +206,11 @@ export async function unpublishPage(env: KernelEnv, path: string, by: { userId: 
 // The publish check
 // ---------------------------------------------------------------------------
 
+// The installed manifest, or for "core" the one made from the form things.
+async function manifestOf(env: KernelEnv, plugin: string): Promise<Manifest | null> {
+  return plugin === "core" ? coreManifest(env) : plugins(env, plugin).manifest();
+}
+
 // The checks that read the store and the plugin's installed manifest. Run when
 // the plugin asks (check, requestPublish) and again when a ticket is approved;
 // on approval the page carries the forms as rendered into its document
@@ -215,7 +221,7 @@ async function storeProblems(env: KernelEnv, plugin: string, page: { path: strin
   const out: PageProblem[] = [];
   const holder = await livePage(env, page.path);
   if (holder && holder.plugin !== plugin) out.push(problem("page.path-taken", `Another plugin (${holder.plugin}) has a live page at ${page.path}. A plugin can only replace its own pages.`, "path"));
-  const declared = new Map(formsOf(await plugins(env, plugin).manifest()).map((f) => [f.id, f]));
+  const declared = new Map(formsOf(await manifestOf(env, plugin)).map((f) => [f.id, f]));
   const placed = page.forms.map((id) => ({ id, form: declared.get(id) }));
   for (const { id, form } of placed) {
     if (!form) out.push(problem("page.form-unknown", `<os-form ref="${id}"> places a form this plugin does not declare under public.forms in its manifest.`, `form ${id}`));
@@ -276,7 +282,7 @@ export async function preparePage(env: KernelEnv, plugin: string, input: unknown
   // The kernel renders each placed form into the document now, from the
   // installed declaration and the business identity, so the stored document
   // (what the approver sees and the digest covers) is what visitors get.
-  const declared = new Map(formsOf(await plugins(env, plugin).manifest()).map((f) => [f.id, f]));
+  const declared = new Map(formsOf(await manifestOf(env, plugin)).map((f) => [f.id, f]));
   const identity = await getBusinessIdentity(env);
   const r = await renderPageForms({ document: rest.document, forms: rest.forms, plugin, origin: new URL(rest.url).origin, declared, identity });
   if (new TextEncoder().encode(r.document).length > DOCUMENT_MAX_BYTES) {
@@ -328,7 +334,7 @@ export async function publishFromTicket(env: KernelEnv, plugin: string, approval
 // depends on the viewer or the time.
 export async function pagePayload(env: KernelEnv, approvalId: string, plugin: string, page: PreparedPage): Promise<Record<string, unknown>> {
   const live = await livePage(env, page.path);
-  const declared = new Map(formsOf(await plugins(env, plugin).manifest()).map((f) => [f.id, f]));
+  const declared = new Map(formsOf(await manifestOf(env, plugin)).map((f) => [f.id, f]));
   const forms = page.forms.map((id) => ({ id, declaration: declared.get(id) ?? null }));
   const sameSite = [...new Set(page.links.flatMap((l) => (l.kind === "same-site" ? [new URL(l.path, "https://x.invalid").pathname] : [])))];
   // One query for every link (security review of #94): never one per link.
