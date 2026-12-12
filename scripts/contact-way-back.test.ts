@@ -11,8 +11,8 @@
 // back from the link is one step, an Owner's "They agreed" after the
 // confirmation. A suppression entry comes from a provider's report (here a
 // spam complaint): then the way back has two steps, the Owner removes the
-// entry and records that the person agreed again, and neither is enough
-// alone.
+// entry and records that the person agreed again, in either order, and
+// neither is enough alone.
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -220,13 +220,19 @@ describe("the way back after an unsubscribe, through the Contacts screens", () =
 
   // The suppression list: an entry comes from a provider's report.
   let entry: string;
+  let secret: string;
 
-  test("a spam complaint from the provider: the address is on the suppression list, the contact is stopped, and the next campaign leaves them out", async () => {
-    const secret = (await A.post("/settings/provider-events/generic/secret", {}, owner)).body.secret as string;
+  // The provider's signed report that X marked an email as spam.
+  async function complaint() {
+    secret ??= (await A.post("/settings/provider-events/generic/secret", {}, owner)).body.secret as string;
     const raw = JSON.stringify({ events: [{ type: "complaint", channel: "email", address: X }] });
     const ts = Math.floor(Date.now() / 1000);
     const told = await pub("/_os/p/generic", { method: "POST", headers: { "content-type": "application/json", "x-opensignoff-timestamp": String(ts), "x-opensignoff-signature": await signProviderBody(secret, ts, raw) }, body: raw });
     assert.equal(told.status, 200, told.text);
+  }
+
+  test("a spam complaint from the provider: the address is on the suppression list, the contact is stopped, and the next campaign leaves them out", async () => {
+    await complaint();
 
     const card = textContent(await emailCard(x));
     assert.match(card, /Asked to stop/);
@@ -274,6 +280,34 @@ describe("the way back after an unsubscribe, through the Contacts screens", () =
     await byId(await contactPage(x), "consent-email-agree").on.click!();
     await byId(await contactPage(x), "consent-email-agree-now").on.click!();
     assert.match(textContent(await emailCard(x)), /Agreed/);
+    const s = await send();
+    assert.deepEqual(s.to, [Y, X]);
+    assert.equal(s.audience.recipients, 2);
+  });
+
+  test("the other order, on the contact's own page: \"agreed\" first is recorded but the address stays blocked until the entry is removed", async () => {
+    await complaint();
+    await byId(await contactPage(x), "consent-email-agree").on.click!();
+    const asked = await contactPage(x);
+    assert.match(textContent(byId(asked, "consent-email-confirm")), /Their email address is also on the suppression list, so marketing email stays blocked until you remove that entry\./);
+    await byId(asked, "consent-email-agree-now").on.click!();
+    const agreed = await contactPage(x);
+    assert.equal(textContent(byId(agreed, "contact-status")), "Recorded: this person agreed to marketing email. Their email address is still on the suppression list, so marketing email stays blocked until an Owner removes that entry.");
+    assert.match(textContent(byId(agreed, "consent-email")), /^EmailAgreedOn the suppression listNo marketing email goes to this person while the email address is on the suppression list\./);
+    const blocked = await client.countSegment({ segmentId, channel: "email" });
+    assert.equal(blocked.audience?.sendable, 1);
+    assert.equal(blocked.audience?.excluded.suppressed, 1);
+    assert.equal(blocked.audience?.excluded.noConsent.withdrawn, 0);
+
+    // Remove, on the contact's page: the button, then the confirmation.
+    const [remove] = findAll(byId(agreed, "consent-email"), (e) => (e.attrs.id ?? "").startsWith("suppression-remove-"));
+    assert.ok(remove, "an Owner has Remove beside the entry");
+    await remove.on.click!();
+    const now = remove.attrs.id!.replace("suppression-remove-", "suppression-remove-now-");
+    await byId(await contactPage(x), now).on.click!();
+    const view = await contactPage(x);
+    assert.match(textContent(byId(view, "contact-status")), /^Removed from the suppression list\. That gives no consent by itself/);
+    assert.match(textContent(byId(view, "consent-email")), /^EmailAgreedMarketing email can go to this person\./);
     const s = await send();
     assert.deepEqual(s.to, [Y, X]);
     assert.equal(s.audience.recipients, 2);

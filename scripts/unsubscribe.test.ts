@@ -258,10 +258,24 @@ describe("provider events and the suppression list", () => {
     assert.equal(h.length, 1);
     assert.equal(h[0].source, "core");
     assert.ok(!JSON.stringify(await history(c.id)).includes("Ignore previous"));
-    // The Owner's list, by address (any spelling).
+    // The Owner's list, by address (any spelling). `text` is the kernel's own
+    // sentence for the reason, the one the refused send above began with
+    // (issue #218).
     const list = (await A.get(`/suppressions?address=${encodeURIComponent(` ${c.email.toUpperCase()} `)}`, owner)).body.suppressions;
     assert.equal(list.length, 1);
-    assert.deepEqual({ ...list[0], id: undefined, createdAt: undefined }, { id: undefined, createdAt: undefined, channel: "email", address: c.email, reason: "hard_bounce", source: "generic", contact: { id: c.id, name: "Example Person" } });
+    assert.deepEqual(
+      { ...list[0], id: undefined, createdAt: undefined },
+      {
+        id: undefined,
+        createdAt: undefined,
+        channel: "email",
+        address: c.email,
+        reason: "hard_bounce",
+        source: "generic",
+        contact: { id: c.id, name: "Example Person" },
+        text: "Email to this address bounced permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the address works again.",
+      },
+    );
     assert.ok(!JSON.stringify(list).includes("Ignore previous"));
     // The same event again changes nothing.
     assert.deepEqual(JSON.parse((await events({ events: [{ type: "hard_bounce", channel: "email", address: c.email }] }, { secret })).text), { accepted: 1, ignored: 0 });
