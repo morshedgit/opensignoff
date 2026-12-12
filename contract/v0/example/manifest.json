@@ -1,0 +1,43 @@
+{
+  "$schema": "../manifest.schema.json",
+  "contractVersion": "0.6",
+  "name": "notes",
+  "displayName": "Notes",
+  "version": "1.0.0",
+  "description": "Keeps short notes in the store and emails one to the contacts with a tag, after your approval.",
+  "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
+  "scopes": ["store.write", "crm.contacts.read", "gate.send"],
+  "store": {
+    "kinds": [
+      {
+        "name": "note",
+        "title": "Note",
+        "plural": "Notes",
+        "description": "A short email: its subject, HTML and plain text.",
+        "fields": [
+          { "name": "subject", "title": "Subject", "type": "text", "required": true, "max": 200 },
+          { "name": "html", "title": "HTML", "type": "html", "required": true },
+          { "name": "text", "title": "Plain text", "type": "longtext", "required": true }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "sendNote",
+      "kind": "command",
+      "title": "Send a note",
+      "description": "Ask to email a note to every contact with a tag. Nothing is sent until an Owner or a Marketer approves it.",
+      "roles": ["owner", "marketer"],
+      "inputSchema": {
+        "type": "object",
+        "required": ["noteId", "tag"],
+        "additionalProperties": false,
+        "properties": {
+          "noteId": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "tag": { "type": "string", "minLength": 1, "maxLength": 60 }
+        }
+      }
+    }
+  ]
+}

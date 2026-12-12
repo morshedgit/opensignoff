@@ -1,60 +1,53 @@
 import {
+  ApprovalQueue,
   ApprovalsStub,
   CrmStub,
+  EventWorkflow,
   EventsStub,
+  GateStub,
   HttpStub,
-  NotifyStub,
+  KEEP_DATA_DAYS,
   PREVIEW_STUB_CLASSES,
   PREVIEW_TTL_MS,
-  PagesStub,
+  PluginWorkflow,
   PreviewApprovalsStub,
   PreviewCrmStub,
   PreviewEventsStub,
+  PreviewGateStub,
   PreviewHttpStub,
-  PreviewNotifyStub,
-  PreviewPagesStub,
   PreviewStoreStub,
   PreviewWorkflowsStub,
   STUB_CLASSES,
   StoreStub,
-  WorkflowsStub,
-  callLimitMs,
-  compilePlugin,
-  previewEffects,
-  previewName,
-  previewOp,
-  previewTables,
-  refusedCallError,
-  releasePreview
-} from "./shared-OZTXZLRK.js";
-import {
-  ApprovalQueue,
-  EventWorkflow,
-  PluginWorkflow,
   TicketWorkflow,
+  WorkflowsStub,
+  bindingsFor,
+  callLimitMs,
+  causeForHandler,
   clearLeftoverFields,
+  compilePlugin,
   declaredFields,
   deleteFieldValuesOf,
-  eventEntry
-} from "./shared-ODU7HVL2.js";
-import {
-  KEEP_DATA_DAYS,
-  bindingsFor,
-  causeForHandler,
-  deletePluginSegments,
+  deletePluginThings,
   embeddedKernelEnv,
   errorMessage,
   forgetKeptData,
   mayReceiveNow,
   migrationFiles,
   pluginLog,
+  previewEffects,
+  previewName,
+  previewOp,
+  previewTables,
+  refusedCallError,
   register,
+  releasePreview,
   roleMayRun,
   sha256,
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-JWKZM4ET.js";
+} from "./shared-7C7XE2DF.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -236,9 +229,9 @@ var PluginSupervisor = class extends DurableObject {
       console.error(`could not delete the contact field values of ${name}: ${errorMessage(err)}`);
     }
     try {
-      await deletePluginSegments(this.env, name);
+      await deletePluginThings(this.env, name);
     } catch (err) {
-      console.error(`could not delete the segments of ${name}: ${errorMessage(err)}`);
+      console.error(`could not delete the things of ${name}: ${errorMessage(err)}`);
     }
     this.ctx.facets.delete(FACET);
     await this.ctx.storage.deleteAlarm();
@@ -470,9 +463,9 @@ var PluginSupervisor = class extends DurableObject {
     if (!current && opts.keptData !== "restore" && !this.#preview()) {
       try {
         await clearLeftoverFields(this.env, manifest.name);
-        await deletePluginSegments(this.env, manifest.name);
+        await deletePluginThings(this.env, manifest.name);
       } catch (err) {
-        return { ok: false, status: 409, error: `could not delete the contact field values or segments an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
+        return { ok: false, status: 409, error: `could not delete the contact field values or things an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
       }
     }
     if (kept && opts.keptData === "clean") {
@@ -540,10 +533,7 @@ var PluginSupervisor = class extends DurableObject {
   // action then gets stubs that carry the causation chain (events.ts).
   // `startedBy` (workflow steps only, issue #165): the user whose action
   // started the run; it fills run_by on gated sends and nothing else.
-  // `run` (workflow steps only, issue #167): the run and step this call is,
-  // and what started the run; a message naming an automation is covered only
-  // in such a call. Ignored for any other origin.
-  async callAction(action, input, meta, cause = null, startedBy = null, run = null) {
+  async callAction(action, input, meta, cause = null, startedBy = null) {
     const row = this.#row();
     if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
     const manifest = JSON.parse(JSON.parse(row.bundle)["manifest.json"]);
@@ -555,8 +545,7 @@ var PluginSupervisor = class extends DurableObject {
     const errors = validateSchema(def.inputSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
     const actor = meta.actor?.userId ?? null;
-    const step = meta.origin === "workflow" && run && run.action === action ? run : null;
-    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy, { kind: "action", name: action }, step)));
+    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy)));
     return { ok: true, result };
   }
   // Delivers one event to the plugin's `events` handler, if the installed
@@ -569,7 +558,7 @@ var PluginSupervisor = class extends DurableObject {
     if (!m || !(m.events?.subscribes ?? []).includes(event.type)) return { delivered: false };
     if (stored.chain.includes(m.name)) return { delivered: false };
     if (!await mayReceiveNow(this.env, m, event.type)) return { delivered: false };
-    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name), null, null, eventEntry(event))));
+    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name))));
     return { delivered: true };
   }
   // Runs one manifest cron. Called by the Worker's scheduled handler.
@@ -577,7 +566,7 @@ var PluginSupervisor = class extends DurableObject {
     const m = this.manifest();
     if (!m) throw new Error("plugin is not installed");
     if (!(m.crons ?? []).some((c) => c.name === name)) throw new Error(`plugin ${m.name} has no cron ${name}`);
-    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, { kind: "cron", name })));
+    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
   }
   // Tells the plugin a ticket it caused was decided or expired. Returns
   // false when the plugin has no approvalDecided handler.
@@ -622,7 +611,7 @@ var PluginSupervisor = class extends DurableObject {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
-  #stubs(manifest, call, cause = null, actor = null, startedBy = null, entry = null, run = null) {
+  #stubs(manifest, call, cause = null, actor = null, startedBy = null) {
     const loopback = this.ctx.exports;
     const env = {};
     const p = this.#preview();
@@ -641,10 +630,7 @@ var PluginSupervisor = class extends DurableObject {
           cause,
           actor,
           ...startedBy ? { startedBy } : {},
-          ...entry ? { entry } : {},
-          ...run ? { run } : {},
           call,
-          contractVersion: manifest.contractVersion,
           ...p ? { preview: previewName(p.previewId) } : {}
         }
       });
@@ -714,17 +700,12 @@ var ApprovalsStub2 = class extends ApprovalsStub {
     super(ctx, embeddedKernelEnv(env));
   }
 };
-var NotifyStub2 = class extends NotifyStub {
+var GateStub2 = class extends GateStub {
   constructor(ctx, env) {
     super(ctx, embeddedKernelEnv(env));
   }
 };
 var HttpStub2 = class extends HttpStub {
-  constructor(ctx, env) {
-    super(ctx, embeddedKernelEnv(env));
-  }
-};
-var PagesStub2 = class extends PagesStub {
   constructor(ctx, env) {
     super(ctx, embeddedKernelEnv(env));
   }
@@ -754,17 +735,12 @@ var PreviewApprovalsStub2 = class extends PreviewApprovalsStub {
     super(ctx, embeddedKernelEnv(env));
   }
 };
-var PreviewNotifyStub2 = class extends PreviewNotifyStub {
+var PreviewGateStub2 = class extends PreviewGateStub {
   constructor(ctx, env) {
     super(ctx, embeddedKernelEnv(env));
   }
 };
 var PreviewHttpStub2 = class extends PreviewHttpStub {
-  constructor(ctx, env) {
-    super(ctx, embeddedKernelEnv(env));
-  }
-};
-var PreviewPagesStub2 = class extends PreviewPagesStub {
   constructor(ctx, env) {
     super(ctx, embeddedKernelEnv(env));
   }
@@ -780,17 +756,15 @@ export {
   CrmStub2 as CrmStub,
   EventWorkflow2 as EventWorkflow,
   EventsStub2 as EventsStub,
+  GateStub2 as GateStub,
   HttpStub2 as HttpStub,
-  NotifyStub2 as NotifyStub,
-  PagesStub2 as PagesStub,
   PluginSupervisor2 as PluginSupervisor,
   PluginWorkflow2 as PluginWorkflow,
   PreviewApprovalsStub2 as PreviewApprovalsStub,
   PreviewCrmStub2 as PreviewCrmStub,
   PreviewEventsStub2 as PreviewEventsStub,
+  PreviewGateStub2 as PreviewGateStub,
   PreviewHttpStub2 as PreviewHttpStub,
-  PreviewNotifyStub2 as PreviewNotifyStub,
-  PreviewPagesStub2 as PreviewPagesStub,
   PreviewStoreStub2 as PreviewStoreStub,
   PreviewWorkflowsStub2 as PreviewWorkflowsStub,
   StoreStub2 as StoreStub,

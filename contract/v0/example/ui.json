@@ -1,0 +1,23 @@
+{
+  "$schema": "../ui.schema.json",
+  "contractVersion": "0.6",
+  "pages": [
+    {
+      "id": "send",
+      "title": "Send a note",
+      "components": [
+        {
+          "type": "Form",
+          "id": "send-note",
+          "title": "Email a note to a tag",
+          "action": "sendNote",
+          "submitLabel": "Ask to send",
+          "fields": [
+            { "name": "noteId", "label": "Note id", "input": "text", "required": true },
+            { "name": "tag", "label": "Tag", "input": "text", "required": true }
+          ]
+        }
+      ]
+    }
+  ]
+}
