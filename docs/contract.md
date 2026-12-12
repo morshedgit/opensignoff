@@ -67,7 +67,9 @@ A detail the business may want to pick contacts by or put in a message: a member
 
 ### `store`
 
-`store.kinds` lists up to 10 kinds of thing the plugin keeps in the kernel's store (docs/store.md). Each kind has `name`, `title`, `plural`, an optional `description`, an optional `preview`, and up to 30 `fields`.
+`store.kinds` lists up to 10 kinds of thing the plugin keeps in the kernel's store (docs/store.md). Each kind has `name`, `title`, `plural`, an optional `description`, an optional `preview`, an optional `menu`, an optional `list`, and up to 30 `fields`.
+
+`menu: { section, order? }` lists the kind under a top-level menu section with that label; the same label from several plugins is one section, entries sorted by `order` (0 to 1000), then by name. Without it the kind stays under its plugin. The label is plain text, 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the app's own sections (Home, Contacts, Approvals, Plugins, Settings); otherwise `manifest.menu`. `list: { columns?, status?, actions? }` is what the kind's list shows: up to 8 of the kind's field names as columns, one field name whose values become filter tabs, and up to 4 of the plugin's action names, each a button on every row that runs the action with `{ "id": "<the thing's id>" }` as the person who pressed it (so its `inputSchema` needs an `id` property). A name that is not a field of the kind or an action of the manifest is `manifest.store`. Both: docs/store.md section 1.
 
 `preview` is the id of one of the plugin's `View` components in `ui.json` (the validator refuses any other id). The app shows that View in the Preview of a thing's edit screen, and the View's source action then gets `{ "id": "<the thing's id>" }` as its input; on the plugin's own page it gets `{}`. An `inputSchema` for such an action should allow an optional `id`. Every `html` field also gets a rendered preview there, with no declaration (docs/store.md section 8).
 
@@ -162,7 +164,7 @@ A keep rule is `{ input | param, field, keep: "first" | "latest" }`: a form inpu
 
 ## 6. ui.json
 
-`{ "contractVersion": "0.6", "pages": [ { "id", "title", "components": [...] } ] }`. The shell renders the components; a plugin writes no markup into the app.
+`{ "contractVersion": "0.6", "pages": [ { "id", "title", "menu"?, "components": [...] } ] }`. The shell renders the components; a plugin writes no markup into the app. A page's optional `menu: { section, order? }` lists it under a top-level menu section, as a store kind's does (section 3; a bad label is `ui.menu`); a page without one stays on the plugin's own screen.
 
 | Component | What it shows |
 |-----------|---------------|
@@ -206,7 +208,7 @@ Text a person or an outside system wrote (form input, contact names, notes, appr
 
 ## 10. Validator
 
-`validateBundle(files)` returns `{ errors, ... }`; each error has a stable `code`, the `file`, a JSON Pointer or line `path`, and a `message` the builder can show to the AI. Besides the schemas it checks, among others: the contract version, that each declared feature has its scope (`manifest.scope-missing`: emitting or subscribing to events, workflows, contact fields, store kinds), the http block, event prefixes and known core events, reserved names, duplicate names, cron syntax, that workflow `call` steps name command actions, contact fields and their scope, action roles, store kinds and their fields, that `ui.json` points at existing actions of the right kind, form fields against input schemas, Home card counts, the migrations, and the import lint on `worker.ts`.
+`validateBundle(files)` returns `{ errors, ... }`; each error has a stable `code`, the `file`, a JSON Pointer or line `path`, and a `message` the builder can show to the AI. Besides the schemas it checks, among others: the contract version, that each declared feature has its scope (`manifest.scope-missing`: emitting or subscribing to events, workflows, contact fields, store kinds), the http block, event prefixes and known core events, reserved names, duplicate names, cron syntax, that workflow `call` steps name command actions, contact fields and their scope, action roles, store kinds and their fields, a kind's `list` (its fields and the manifest's actions) and the menu section labels of kinds and pages, that `ui.json` points at existing actions of the right kind, form fields against input schemas, Home card counts, the migrations, and the import lint on `worker.ts`.
 
 `validateUpgrade(installed, next)` also checks a higher version, the same name, and applied migrations unchanged, and reports what needs consent again: added scopes, hosts, credentials or event subscriptions, a credential sent to a new host or in another header or scheme, new or changed contact fields and store kinds. Every upgrade waits for sign-off.
 
@@ -228,7 +230,7 @@ From 0.5:
 - **Removed manifest fields:** `transactionalMessages`, `automations`, `provider`, `public`. A message's purpose is now given on each send.
 - **Removed core events:** `crm.deal.created`, `crm.deal.updated`.
 - **Store kinds come only from plugins.** The kernel has no kinds of its own.
-- **Added since, without a new version** (an optional field: every valid bundle stays valid, and a change to it needs consent like any store change): a kind's `preview` (section 3).
+- **Added since, without a new version** (an optional field: every valid bundle stays valid, and a change to it needs consent like any store change): a kind's `preview` (section 3); a kind's `menu` and `list`, and a `ui.json` page's `menu` (sections 3 and 6).
 - **Added:** the `GATE` stub with `gate.send` (`send`, `sendStatus`, `rule`, `ruleStatus`) and `gate.publish` (`publish`, `unpublish`); `CRM.searchContacts`; the core event `form.sent`; the reserved names `gate` and `form`.
 
 ## 13. Plugin tests

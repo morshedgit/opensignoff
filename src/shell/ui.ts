@@ -40,7 +40,8 @@ export type CheckedComponent =
   // `type` is the plugin's value, shown as text in the error box.
   | { ok: false; type: string; id: string; problems: string[] };
 
-export type CheckedPage = { id: string; title: string; components: CheckedComponent[] };
+// `menu` places the page in a top-level menu section (docs/shell.md section 1).
+export type CheckedPage = { id: string; title: string; menu?: { section: string; order?: number }; components: CheckedComponent[] };
 
 export type CheckedUi = { ok: true; pages: CheckedPage[] } | { ok: false; problems: string[] };
 
@@ -59,10 +60,10 @@ const KNOWN = new Set<string>(COMPONENT_TYPES);
 export function checkUi(doc: unknown): CheckedUi {
   const envelopeErrors = validateSchema(ENVELOPE, doc, ENVELOPE);
   if (envelopeErrors.length) return { ok: false, problems: envelopeErrors.map(describe) };
-  const pages = (doc as { pages: { id: string; title: string; components: Record<string, unknown>[] }[] }).pages;
+  const pages = (doc as { pages: { id: string; title: string; menu?: { section: string; order?: number }; components: Record<string, unknown>[] }[] }).pages;
   return {
     ok: true,
-    pages: pages.map((page) => ({ id: page.id, title: page.title, components: page.components.map(checkComponent) })),
+    pages: pages.map((page) => ({ id: page.id, title: page.title, ...(page.menu ? { menu: page.menu } : {}), components: page.components.map(checkComponent) })),
   };
 }
 

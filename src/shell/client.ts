@@ -268,7 +268,13 @@ export type SetupInput = { readonly token: string; readonly email: string; reado
 // wrapped ({ kind: "untrusted_text" } or "untrusted_data").
 // A kind is named "<plugin>.<name>"; its titles are the plugin's text.
 export type KindFieldInfo = { name: string; title: string; type: "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json"; required?: boolean; options?: string[]; to?: string; description?: string };
-export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; fields: readonly KindFieldInfo[] };
+// `menu` places the kind in a top-level menu section; `list` is what its list
+// shows besides the name: field columns, a status field for filter tabs, and
+// the plugin's actions as a button on each row (docs/store.md section 1).
+export type MenuPlace = { section: string; order?: number };
+export type KindListAction = { name: string; title: string; roles?: readonly string[] };
+export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[] };
+export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; fields: readonly KindFieldInfo[] };
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[] };
 

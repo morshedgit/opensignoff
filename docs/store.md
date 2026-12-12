@@ -9,13 +9,28 @@ The kernel has one store for things people and plugins make (a template, a list,
 | `worker/kernel/store.ts` | The store's tables; only this module reads or writes them |
 | `worker/kernel/sends.ts`, `pages.ts`, `forms.ts` | The gate (section 4) |
 
-Tests: `scripts/slim-core.test.ts` (plugins for templates, segments and campaigns, written as an AI client would, use the store and the gate), `scripts/thing-preview.test.ts` (section 8), `scripts/kernel.test.ts`, `scripts/contract.test.ts`.
+Tests: `scripts/slim-core.test.ts` (plugins for templates, segments and campaigns, written as an AI client would, use the store and the gate), `scripts/thing-preview.test.ts` (section 8, and a kind's `menu` and `list`), `scripts/shell.test.ts` (the menu sections and the list screen), `scripts/kernel.test.ts`, `scripts/contract.test.ts`.
 
 ## 1. Kinds
 
 A kind is declared in a plugin's manifest under `store.kinds` (docs/contract.md section 3) and named `<plugin>.<name>`. A plugin that holds `store.write` may declare up to 10 kinds. `GET /api/kinds` and MCP `list_kinds` list every kind of every installed plugin, empty until a plugin declares one.
 
 Each kind has a title, a plural, an optional description and up to 30 fields. Field types: `text`, `longtext`, `html`, `json`, `number`, `boolean`, `date`, `choice`, `link`. Every write is checked against the kind as installed now: required fields, types, lengths, choices, and that a link points at an existing thing of the right kind.
+
+### Where a kind appears, and what its list shows
+
+Two optional declarations on a kind, both for the app; neither changes what the store keeps or who may do what.
+
+- **`menu: { section, order? }`** puts the kind's list in a top-level menu section with that label, so templates, segments and campaigns from several plugins can sit under one "Marketing". The same label from any plugin is one section. A `ui.json` page may declare the same (docs/contract.md section 6). Where sections go and how they sort: docs/shell.md section 1. A kind without `menu` stays under "From your plugins".
+  - The label is plain text, 1 to 40 characters, with no hidden characters (controls, bidi controls, zero-width characters, line separators, variation selectors) and no spaces at either end. It may not be one of the app's own sections: Home, Contacts, Approvals, Plugins, Settings (any case). The app shows it as text.
+  - `order` is a whole number from 0 to 1000.
+- **`list: { columns?, status?, actions? }`** is what the kind's list shows besides the name, who made it and when it changed:
+  - `columns`: up to 8 of the kind's own field names, each a column after the name.
+  - `status`: one of its field names. The list shows it as a column, and tabs above the table: All, then each value present on the page (a choice field's values in the order of its options). The list is the 50 most recently changed things, so the tabs filter those.
+  - `actions`: up to 4 names of the plugin's own actions. Each is a button on every row, labelled with the action's `title`, shown only to the roles the action allows. Pressing it runs the action through the plugin action route (`POST /api/plugins/<plugin>/actions/<action>` with `{ "input": { "id": "<the thing's id>" } }`) as the person who pressed it. The row then shows what the action returned, or why it failed. An action that asks to send or publish returns its ticket, and the send waits for sign-off as any other.
+  - The validator refuses a column or a status that is not one of the kind's fields, and an action the manifest does not declare (`manifest.store`), and a bad label (`manifest.menu`, `ui.menu` for a page). An action's `inputSchema` is a closed object, so an action used on a row needs an `id` property.
+
+`GET /api/kinds` gives both: `menu` as declared, and `list` with `columns`, `status`, and each action as `{ name, title, roles? }`.
 
 ## 2. The store
 
@@ -97,7 +112,7 @@ A manifest field `store` (docs/contract.md section 3):
 
 - Needs `store.write` (stub `STORE`: `list`, `get`, `save`, `delete`). Neither store scope needs approval: nothing in the store leaves the system.
 - The install and update cards show the declaration. `validateUpgrade` reports a kind added, changed or removed, which needs consent again.
-- The app gives every kind an entry in the sidebar under "From your plugins", a list and an edit screen built from its fields (docs/shell.md section 3b).
+- The app gives every kind an entry in the sidebar, under its `menu` section or else under "From your plugins", a list and an edit screen built from its fields (section 1, docs/shell.md section 3b).
 - A kind may add `"preview": "<View id>"`, one of the plugin's Views, shown in the Preview of a thing's edit screen (section 8).
 
 ## 6. Email as HTML with a plain-text version
@@ -117,7 +132,7 @@ A component in `ui.json`, `View`, for something the other components cannot show
 { "type": "View", "id": "preview", "title": "Preview", "source": "renderPreview", "height": 480 }
 ```
 
-- `source` is a query action that returns `{ html }` (at most 200 KiB). The kernel runs it as the signed-in user and answers `GET /api/plugins/:name/views/:id` with the HTML as the plugin wrote it, under `content-security-policy: sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`. So a view runs no script, has no same-origin access and sends no form; images, styles and fonts load from any address.
+- `source` is a query action that returns `{ html }` (at most 200 KiB). The kernel runs it as the signed-in user and answers `GET /api/plugins/:name/views/:id` with the HTML as the plugin wrote it, under `content-security-policy: sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'` and `referrer-policy: no-referrer`. So a view runs no script, has no same-origin access and sends no form; images, styles and fonts load from any address.
 - A view only shows. Editing goes through a `Form`.
 
 ## 8. Previews on a thing's edit screen

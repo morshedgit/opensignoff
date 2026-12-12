@@ -28,7 +28,8 @@ import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
 import { findAll, h, hOn, previewFrame, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
-import { createFakeKernel, exampleEmailPayload, examplePagePayload, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
+import { createFakeKernel, exampleEmailPayload, examplePagePayload, exampleUpgrade, FAKE_OWNER, marketingBundles, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
+import { menuSections } from "../src/shell/nav.ts";
 import { startKernel } from "./harness.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -2529,6 +2530,125 @@ describe("sidebar and Home (issue #154)", () => {
   test("a thing's preview frames come only from their own kernel paths (issue #242)", () => {
     for (const good of ["/api/store/event-checkin.invite/t-1/html/body", "/api/drafts/event-checkin.invite/body", "/api/store/event-checkin.invite/t-1/view"]) assert.equal(previewFrame(good, "t", "c").attrs.sandbox, "", good);
     for (const bad of ["/api/store/event-checkin.invite/t-1/html/../x", "/api/store/x/t-1/view", "/api/drafts/event-checkin.invite/body/x", "/api/store/event-checkin.invite/t-1"]) assert.throws(() => previewFrame(bad, "t", "c"), /only show/, bad);
+  });
+
+  // Issue #245: menu sections and list declarations.
+  async function marketing(role: "owner" | "marketer" | "staff" = "owner") {
+    const kernel = await createFakeKernel({ seed: false, role });
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    return { kernel, shell };
+  }
+  const sectionsOf = (bar: VNode) =>
+    findAll(bar, (e) => /^nav-section-/.test(e.attrs.id ?? "")).map((s) => [textContent(findAll(s, (e) => e.attrs.class === "navlabel")[0]), findAll(s, (e) => e.tag === "a").map((a) => [textContent(a), a.attrs.href])]);
+
+  test("two plugins that both name Marketing show one Marketing section, entries by order; an undeclared kind stays under its plugin (issue #245)", async () => {
+    const { shell } = await marketing();
+    const bar = byId(await shell.render(parseHash("#/")), "sidebar");
+    assert.deepEqual(sectionsOf(bar), [
+      [
+        "Marketing",
+        [
+          ["Campaigns", "#/store/campaigns.campaign"],
+          ["Segments", "#/store/audiences.segment"],
+          ["Templates", "#/store/audiences.template"],
+          ["Campaign report", "#/plugins/audiences/report"],
+        ],
+      ],
+    ]);
+    // Each entry names its plugin.
+    assert.match(textContent(byId(bar, "nav-section-0")), /Campaigns plugin: campaigns.*Segments plugin: audiences/);
+    // Notes declares no menu: under "From your plugins".
+    assert.deepEqual(links(byId(bar, "nav-kinds")), ["#/store/campaigns.note"]);
+    // The section sits after the kernel's Approvals and before Plugins.
+    const order = links(bar);
+    assert.ok(order.indexOf("#/approvals") < order.indexOf("#/store/campaigns.campaign") && order.indexOf("#/plugins/audiences/report") < order.indexOf("#/plugins"), order.join());
+    // A placed page is marked in its section; the plugin's own entry keeps
+    // only the pages with no section.
+    const report = await shell.render(parseHash("#/plugins/audiences/report"));
+    assert.deepEqual(findAll(byId(report, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href), ["#/plugins/audiences/report"]);
+    assert.match(textContent(report), /Campaign report/);
+    const own = await shell.render(parseHash("#/plugins/audiences"));
+    const tabs = findAll(own, (e) => e.attrs["aria-label"] === "Plugin pages")[0];
+    assert.deepEqual(links(tabs), ["#/plugins/audiences/overview"]);
+  });
+
+  test("entries sort by order, then by name; sections by label; labels are text (issue #245)", () => {
+    const k = (name: string, plural: string, section?: string, order?: number) => ({ name, title: plural, plural, owner: name.split(".")[0], fields: [], ...(section ? { menu: { section, ...(order !== undefined ? { order } : {}) } } : {}) });
+    const sections = menuSections({
+      kinds: [k("b.z", "Zeta", "Sales"), k("a.y", "Alpha", "Sales"), k("a.x", "Beta", "Sales", 5), k("c.w", "Ads", "Ads <b>x</b>"), k("c.v", "Loose")],
+      pages: [{ section: "Sales", order: 1, label: "Board", href: "#/plugins/c/board", plugin: "c" }],
+    });
+    assert.deepEqual(
+      sections.map((s) => [s.label, s.entries.map((e) => e.label)]),
+      [
+        ["Ads <b>x</b>", ["Ads"]],
+        ["Sales", ["Board", "Beta", "Alpha", "Zeta"]],
+      ],
+    );
+  });
+
+  test("a kind's list shows its columns and status tabs, and a row's Send calls the plugin's action with the id and shows what it returned (issue #245)", async () => {
+    const { kernel, shell } = await marketing();
+    const add = (id: string, name: string, subject: string, audience: string, status?: string) =>
+      kernel.things.push({ id, kind: "campaigns.campaign", owner: "core", name, data: { subject, audience, ...(status ? { status } : {}) }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    add("c-1", "Spring", "Hello spring", "Locals", "draft");
+    add("c-2", "Winter", "Hello winter", "Regulars", "sent");
+    add("c-3", "Autumn", "Hello autumn", "Everyone", "draft");
+    const page = () => shell.render(parseHash("#/store/campaigns.campaign"));
+    let view = await page();
+    const head = findAll(byId(view, "store-list"), (e) => e.tag === "th").map(textContent);
+    assert.deepEqual(head, ["Name", "Subject", "Audience", "Status", "Made by", "Changed", "Actions"]);
+    assert.deepEqual(findAll(byId(view, "row-c-2"), (e) => e.tag === "td").slice(0, 4).map(textContent), ["Winter", "Hello winter", "Regulars", "sent"]);
+    // Tabs: All, then each value present, in the field's option order.
+    const tabs = (n: VNode) => findAll(byId(n, "store-status"), (e) => e.tag === "button").map((b) => [textContent(b), b.attrs["aria-pressed"]]);
+    assert.deepEqual(tabs(view), [["All", "true"], ["draft", "false"], ["sent", "false"]]);
+    const rows = (n: VNode) => findAll(byId(n, "store-list"), (e) => e.tag === "tr" && /^row-/.test(e.attrs.id ?? "")).map((r) => r.attrs.id);
+    assert.equal(rows(view).length, 3);
+    await byId(view, "status-0").on.click!();
+    view = await page();
+    assert.deepEqual(tabs(view), [["All", "false"], ["draft", "true"], ["sent", "false"]]);
+    assert.deepEqual(rows(view).sort(), ["row-c-1", "row-c-3"]);
+    await byId(view, "status-all").on.click!();
+    view = await page();
+    assert.equal(rows(view).length, 3);
+
+    // Send on a row: the action gets { id } and the row shows its answer.
+    const before = kernel.requests.length;
+    await byId(view, "act-sendCampaign-c-2").on.click!();
+    assert.ok(kernel.requests.slice(before).some((r) => /POST \/api\/plugins\/campaigns\/actions\/sendCampaign/.test(r)), kernel.requests.slice(before).join());
+    view = await page();
+    assert.match(textContent(byId(view, "result-c-2")), /pending_approval.*ap-c-2/);
+    assert.equal(findAll(view, (e) => /^result-/.test(e.attrs.id ?? "")).length, 1);
+
+    // An action that fails shows its error on the row.
+    kernel.installInline(marketingBundles()[0].files, { sendCampaign: () => { throw new Error("no audience"); } });
+    await byId(view, "act-sendCampaign-c-1").on.click!();
+    view = await page();
+    assert.match(textContent(byId(view, "result-c-1")), /no audience/);
+    assert.equal(byId(view, "result-c-1").attrs.role, "alert");
+
+    // A kind with no list shows only the name, maker and date.
+    const segments = await shell.render(parseHash("#/store/campaigns.note"));
+    assert.equal(findAll(segments, (e) => e.attrs.id === "store-status").length, 0);
+  });
+
+  test("a row's button shows only to roles that may run the action (issue #245)", async () => {
+    const { kernel, shell } = await marketing("staff");
+    kernel.things.push({ id: "c-1", kind: "campaigns.campaign", owner: "core", name: "Spring", data: { subject: "Hi", status: "draft" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    const view = await shell.render(parseHash("#/store/campaigns.campaign"));
+    assert.equal(findAll(view, (e) => /^act-/.test(e.attrs.id ?? "")).length, 0);
+    assert.ok(!findAll(byId(view, "store-list"), (e) => e.tag === "th").map(textContent).includes("Actions"));
+  });
+
+  test("the install card lists each kind's menu section and list, and the pages placed in the menu (issue #245)", () => {
+    const [campaigns, audiences] = marketingBundles();
+    const card = textContent(bundleView(null, campaigns.files));
+    assert.match(card, /In the menu under Marketing \(order 1\)/);
+    assert.match(card, /Its list shows the fields subject, audience/);
+    assert.match(card, /a tab for each value of status/);
+    assert.match(card, /button that runs its action sendCampaign with the row's id/);
+    assert.match(textContent(bundleView(null, audiences.files)), /Its pages in your menuCampaign report \(report\) under Marketing \(order 4\)/);
   });
 
   test("the sidebar still shows the fixed sections when plugins cannot be read, and marks the open page", async () => {
