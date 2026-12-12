@@ -6,12 +6,12 @@
 //    per plugin every 10 minutes.
 // 2. The person who ran a plugin action that queued a send (here Staff) can
 //    follow that ticket and its outcome, read only: the inbox's "Requested by
-//    you" view and MCP list_approvals / get_approval. They can never decide
-//    it, and an Owner can still approve a send their own action queued.
+//    you" view and MCP list_approvals / get_approval. Staff cannot decide
+//    it; an Owner or a Marketer who ran it may (issue #213).
 // 3. The vault refuses a key with a control or hidden character, without
 //    echoing it.
-// 4. Marketers decide sends to contacts, but not a send they ran themselves,
-//    and nothing else an Owner decides (issue #165).
+// 4. Marketers decide sends to contacts, their own included, and nothing
+//    else an Owner decides (issues #165, #213).
 // 5. Per-action roles (contract 0.3, issue #22) on the shell route and MCP.
 //
 // Local runtime only. FakeCore is off, so no SMS or email channel is
@@ -275,7 +275,7 @@ describe("the vault refuses a key with a control or hidden character (issue #52)
   });
 });
 
-describe("Marketers approve sends to contacts, never their own (issue #165)", () => {
+describe("Marketers approve sends to contacts, their own included (issues #165, #213)", () => {
   test("a Marketer sees and approves a send a Staff member's action queued", async () => {
     const id = await queueSms(staff);
     const r = await approveInShell(marketer, id);
@@ -284,17 +284,17 @@ describe("Marketers approve sends to contacts, never their own (issue #165)", ()
     assert.deepEqual(r.body.approval.decidedBy, { userId: marketer.user.id });
   });
 
-  test("a Marketer cannot approve a send their own action queued, in the API or the queue; they may reject it", async () => {
+  test("a Marketer approves a send their own action queued (role decides, issue #213); they may reject one too", async () => {
     const id = await queueSms(marketer);
     const card = (await list(marketer, "state=pending")).find((a) => a.approvalId === id);
     assert.ok(card, "it is in their inbox");
+    assert.equal(card.runBy.you, true);
     const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, marketer);
-    assert.equal(r.status, 403, JSON.stringify(r.body));
-    assert.equal(r.body.error.code, "approval.own_send");
-    const q = await k.post(`/test/approvals/${id}/approve`, { userId: marketer.user.id });
-    assert.equal(q.status, 409, "the queue refuses it for any caller");
-    assert.equal(q.body.approval.state, "pending");
-    const no = await A.post(`/approvals/${id}/decision`, { decision: "reject" }, marketer);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.approval.state, "approved");
+    assert.deepEqual(r.body.approval.decidedBy, { userId: marketer.user.id });
+    const id2 = await queueSms(marketer);
+    const no = await A.post(`/approvals/${id2}/decision`, { decision: "reject" }, marketer);
     assert.equal(no.status, 200, JSON.stringify(no.body));
     assert.equal(no.body.approval.state, "rejected");
   });

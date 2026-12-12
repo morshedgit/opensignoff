@@ -62,7 +62,7 @@ export type StubProps = {
   actor?: string | null;
   // Set on stubs handed to a workflow step: the workspace user whose action
   // started the run (issue #165 review). It only fills run_by on a gated
-  // send, so a Marketer cannot approve a send their check-in queued days
+  // send, so that person can follow a send their check-in queued days
   // later. It is not the actor: the step is not a person's command, so it
   // neither names a requester (issue #27) nor allows a take-down (#109).
   startedBy?: string | null;
@@ -340,8 +340,8 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       title: r.title,
       request: { title: r.title, items: r.items },
       approver: r.approver,
-      // Issue #27: the person who ran the action is the requester, so they
-      // cannot approve a sign-off their own action asked for.
+      // Issue #27: the person who ran the action is the requester; it
+      // does not decide who may approve (issue #213).
       requestedBy: this.ctx.props.actor ?? null,
       expiresInMs: r.expiresInMs,
     });
@@ -413,8 +413,8 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       title: `Send ${stored.purpose?.kind === "transactional" ? "transactional" : "marketing"} ${stored.message.channel} to contact ${stored.message.contactId}`,
       request: stored,
       // Issue #52: the person who ran the action (or whose action started
-      // the workflow run, issue #165) may follow the ticket. It stops a
-      // Marketer, never an Owner, from approving it.
+      // the workflow run, issue #165) may follow the ticket. It does not decide who may
+      // approve (issue #213).
       runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null,
     });
   }

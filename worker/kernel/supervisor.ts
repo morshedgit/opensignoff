@@ -554,8 +554,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const errors = validateSchema(def.inputSchema as JsonSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
     // An action a person runs gets stubs that know who ran it, so a sign-off
-    // the action asks for records that person as requester and they cannot
-    // approve it themselves (issue #27). Kernel-known, never from the input.
+    // the action asks for records that person as requester (issue #27).
+    // Kernel-known, never from the input. It does not decide who may approve.
     const actor = meta.actor?.userId ?? null;
     const step = meta.origin === "workflow" && run && run.action === action ? run : null;
     const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy, { kind: "action", name: action }, step)));

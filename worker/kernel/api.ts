@@ -43,13 +43,13 @@ import { deletePluginEventsSecret, pluginEventsStatus, setPluginEventsSecret } f
 import { channelSettings, ChannelSettingsError, setChannelChoice } from "./providers.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
-import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, ranOwnSend, recordedOwnConsent, requestedApprovals, requestedBy, shellLookups, toShell, type Decision } from "./approvals.ts";
+import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, recordedOwnConsent, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, marketingSummary, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings, standingStop, type Channel } from "./consent.ts";
-import { addContactByUser, saveContactByUser, StopKept } from "./contact-save.ts";
+import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
 import { PhoneSettingsError, phoneSettings, setPhoneSettings } from "./phone.ts";
@@ -421,7 +421,7 @@ function contactInput(body: Record<string, unknown>): ContactInput | Response {
   return unknown === undefined ? (body as ContactInput) : apiError(400, "input.invalid", `unknown field ${unknown}`);
 }
 function contactSaveError(err: unknown): Response {
-  if (err instanceof StopKept) {
+  if (err instanceof crm.AddressKept) {
     const [messages, address] = err.channel === "sms" ? ["text messages", "phone number"] : ["email", "email address"];
     return apiError(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Their ${address} cannot be changed, because the stop would be left behind. Nothing was saved.`);
   }
@@ -445,8 +445,10 @@ route("POST", "/contacts/:id", ANY_ROLE, async (c) => {
   const input = contactInput(c.get("body"));
   if (input instanceof Response) return input;
   try {
-    const { contact, changed } = await saveContactByUser(c.env, input, { userId: c.get("user").id, via: "app" }, c.req.param("id")!);
-    return c.json({ contact, changed });
+    const { contact, changed, phoneKept } = await saveContactByUser(c.env, input, { userId: c.get("user").id, via: "app" }, { id: c.req.param("id")! });
+    // `phoneKept`: the number that was sent is the stored one written another
+    // way, and the stored one was left as it is for the contact's stop.
+    return c.json({ contact, changed, ...(phoneKept ? { phoneKept: true } : {}) });
   } catch (err) {
     return contactSaveError(err);
   }
@@ -597,12 +599,6 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
   // existence is not revealed.
   if (!a || !mayDecide(user, a)) return apiError(404, "approval.unknown", "No such approval.");
   if (a.state !== "pending") return apiError(409, "approval.decided", "This approval was already decided.");
-  // Issue #27: whoever asked for a sign-off cannot approve it themselves,
-  // even as an Owner. They may still reject it (withdraw the request).
-  if (decision === "approved" && requestedBy(user, a)) return apiError(403, "approval.own_request", "You asked for this sign-off, so someone else must approve it.");
-  // Issue #165: a Marketer cannot approve a send their own action queued; an
-  // Owner can. They may still reject it.
-  if (decision === "approved" && ranOwnSend(user, a)) return apiError(403, "approval.own_send", "You ran the action that asked for this send, so an Owner or another Marketer must approve it.");
   if (decision === "approved" && recordedOwnConsent(user, a)) return apiError(403, "approval.own_consent", "You recorded the consent this marketing message relies on, so an Owner or another Marketer must approve it.");
   if (body.shownDigest !== undefined && body.shownDigest !== (await toShell(c.env, a)).digest) {
     return apiError(409, "approval.changed", "This approval changed after it was shown. Reload and review it again.");
@@ -713,7 +709,7 @@ route("POST", "/automations/:id/:change", OWNER_MARKETER, async (c) => {
 // ---------------------------------------------------------------------------
 // Campaigns (issue #160, docs/kernel.md section 26): one message to a saved
 // segment with one sign-off. An Owner or a Marketer makes one (a
-// kernel.campaign ticket that an Owner, or another Marketer, approves),
+// kernel.campaign ticket that an Owner or a Marketer approves),
 // follows it and stops it. Names, messages and recipients' names are text
 // people wrote, so they go out wrapped.
 // ---------------------------------------------------------------------------

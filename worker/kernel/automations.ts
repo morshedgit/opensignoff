@@ -9,7 +9,7 @@
 // (the shell's plugin page, or MCP request_automation); that becomes a
 // `kernel.automation` ticket whose card shows the trigger, every step with
 // its timing, every exact text, the cap and the end date. An Owner or a
-// Marketer approves it (Q7: a Marketer not their own request). From then on
+// Marketer approves it (Q7; who asked does not matter, issue #213). From then on
 // a NOTIFY.contact call that names the automation is sent without a ticket
 // of its own when, and only when:
 //   - the call is a call step of the automation's workflow, in a run its
@@ -20,6 +20,11 @@
 //   - the approval is active (not paused, stopped or ended), before its end
 //     date, and the definition installed now (declaration, workflow steps,
 //     the transactional classes it names) is the one that was approved;
+//   - for a marketing message, the contact's consent does not count only
+//     because of a record made through an MCP client (issue #214; the
+//     manager's working decision of 2026-12-12, which the owner has not
+//     reviewed yet): consent recorded in the app or through a form, and a
+//     plugin's implied consent, are covered as before;
 //   - its own daily cap is not reached, and this run step has not already
 //     sent this message to this contact.
 // The message is then checked and sent exactly like an approved ticket:
@@ -30,6 +35,7 @@
 import { automationDefinition, automationDefinitionJson, type AutomationDefinition, type AutomationMessage, type AutomationTrigger, type Manifest } from "../../contract/v0/validate.ts";
 import type { AutomatedSend } from "../../contract/v0/types.ts";
 import { approvalQueue, AUTOMATION_SCOPE, FAILURE_NOTICE_QUIET_MS, type Approval } from "./approvals.ts";
+import { consentOnlyThroughMcp } from "./consent.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { getUser, listUsers } from "./identity.ts";
@@ -67,9 +73,8 @@ export type AutomationRequest = { automation: string; definition: AutomationDefi
 
 export type AutomationRequestResult = { ok: true; ticket: { status: "pending_approval"; approvalId: string } } | { ok: false; status: 400 | 404 | 409; error: string };
 
-// `via`: "shell" records the person as run_by (a Marketer cannot approve
-// their own request, an Owner can, Q7); "mcp" records them as requested_by
-// (nobody approves a sign-off they asked for over MCP, issue #27).
+// `via`: "shell" records the person as run_by; "mcp" records them as
+// requested_by. Neither stops them approving it (issue #213).
 export async function requestAutomation(env: KernelEnv, plugin: string, name: string, input: { dailyCap?: unknown; endsAt?: unknown }, by: { userId: string; via: "shell" | "mcp" }): Promise<AutomationRequestResult> {
   const installed = await plugins(env, plugin).installed();
   if (!installed) return { ok: false, status: 404, error: "plugin is not installed" };
@@ -303,6 +308,17 @@ export async function coverage(env: KernelEnv, plugin: string, manifest: Manifes
   if (row.definition !== automationDefinitionJson(d)) return no(`Automation ${name} changed in an update since it was approved, so its approval no longer covers it.`);
   if (row.state === "paused") return no(`Automation ${name} is paused.`);
   if (Date.parse(row.ends_at) <= Date.now()) return no(`The end date of automation ${name} (${row.ends_at}) has passed.`);
+  // Issue #214 (the manager's working decision of 2026-12-12, which the
+  // owner has not reviewed yet): consent that counts only because an MCP
+  // client recorded it is a workspace user's word as an AI client passed it
+  // on. So a marketing message that relies on it is not sent under the
+  // automation's approval: a person signs off on that message, and its card
+  // names the record and who made it. Consent recorded in the app or through
+  // a form, and a plugin's implied consent, are covered as before. A
+  // transactional message relies on no consent.
+  if ((stored.purpose?.kind ?? "marketing") === "marketing" && (await consentOnlyThroughMcp(env, stored.recipient.contactId, stored.message.channel))) {
+    return no(`This contact's consent to marketing ${stored.message.channel === "sms" ? "text messages" : "email"} counts only because a workspace user recorded it through an MCP client, and automation ${name} never sends on that without a sign-off of its own.`);
+  }
   return { covered: true, row, messageIndex };
 }
 

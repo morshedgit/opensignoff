@@ -6,10 +6,14 @@
 //   record the kernel makes for a workspace user: the same checks, and the
 //   phone kept in full international form;
 // - a contact's "stop" is kept with the contact, not with the address. So
-//   the email or phone of a contact who asked to stop marketing on that
-//   channel is not replaced by another one: the stop would be left behind,
-//   and "agreed" could then be recorded for the old address on a new
-//   contact. The whole save is refused (StopKept) and nothing is written;
+//   the stored email or phone of a contact who asked to stop marketing on
+//   that channel is never changed (crm.ts saveContact and its guard).
+//   Another address refuses the whole save (crm.ts AddressKept) and nothing
+//   is written: the stop would be left behind, and "agreed" could then be
+//   recorded for the old address on a new contact. A number that is the
+//   stored one written another way leaves the stored number as it is while
+//   the rest is saved (`phoneKept`): the lookup matches loosely, so
+//   rewriting it could move the contact to another number just the same;
 // - a save that changed something is noted on the contact's timeline with
 //   who did it, how it reached the kernel ("app" or "mcp") and what it
 //   changed: the fields whose stored value is different afterwards, and for
@@ -30,19 +34,10 @@ import { stoppedOn, type Channel } from "./consent.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
 
-// The save would have moved a stopped contact's address. Each caller words
-// the refusal for its own reader.
-export class StopKept extends Error {
-  readonly channel: Channel;
-  constructor(channel: Channel) {
-    super(`the contact asked to stop marketing on ${channel}, so the address there is kept`);
-    this.channel = channel;
-  }
-}
-
 export type SavedBy = { userId: string; via: "app" | "mcp" };
 // What the save did (crm.ts ContactWrite): the contact as it is now, whether
-// it was made or changed, the fields that changed, and the contact as it was.
+// it was made or changed, the fields that changed, the contact as it was,
+// and whether the stored phone number was left as it is for a stop.
 export type SavedContact = crm.ContactWrite;
 
 // The timeline entry's sentence names the fields that changed, never a value.
@@ -64,11 +59,16 @@ function addressChanges(saved: SavedContact): AddressChanges | null {
   return Object.keys(changes).length > 0 ? changes : null;
 }
 
-export async function saveContactByUser(env: KernelEnv, input: ContactInput, by: SavedBy, id?: string): Promise<SavedContact> {
-  const keepStoppedAddress: crm.AddressGuard = async (change) => {
-    if (await stoppedOn(env, change.contactId, change.channel)) throw new StopKept(change.channel);
-  };
-  const saved = id === undefined ? await crm.saveContact(env, CORE_REQUESTER, input, null, keepStoppedAddress) : await crm.updateContact(env, CORE_REQUESTER, id, input, null, keepStoppedAddress);
+// `how.id`: the one contact to change (a contact's page in the app).
+// `how.stopping`: the channels the same call records a stop on (the MCP
+// tool). That stop is said for the number in the call, so a number that
+// found the contact in another form is left as it is stored for it too.
+// Throws crm.AddressKept when the save would give a contact who asked to
+// stop another address on that channel; each caller words the refusal for
+// its own reader.
+export async function saveContactByUser(env: KernelEnv, input: ContactInput, by: SavedBy, how: { id?: string; stopping?: ReadonlySet<Channel> } = {}): Promise<SavedContact> {
+  const keepsAddress: crm.AddressGuard = async ({ contactId, channel, same }) => (same && how.stopping?.has(channel) === true) || (await stoppedOn(env, contactId, channel));
+  const saved = how.id === undefined ? await crm.saveContact(env, CORE_REQUESTER, input, null, keepsAddress) : await crm.updateContact(env, CORE_REQUESTER, how.id, input, null, keepsAddress);
   await noteOnTimeline(env, saved, by);
   return saved;
 }

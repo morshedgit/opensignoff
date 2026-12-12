@@ -5,8 +5,7 @@
 // - Declared, nothing is on: each text is its own ticket, which says why.
 // - A Marketer asks to turn it on with a daily cap and an end date; the card
 //   shows the trigger, every step, every exact text, the cap and the end
-//   date; the Marketer cannot approve their own request; another Marketer
-//   approves it.
+//   date; the Marketer who asked approves it.
 // - Covered sends go out with no ticket each, logged per contact; over the
 //   automation's own cap each message gets its own ticket.
 // - A new approval replaces the old one; a message sent outside a step of
@@ -111,7 +110,7 @@ describe("automations: approve a follow-up once, then its texts go out without a
     assert.equal((await list())[0].pendingApprovalId, first);
   });
 
-  test("the card shows the trigger, every step, every exact text, the cap and the end date; the Marketer who asked cannot approve it", async () => {
+  test("the card shows the trigger, every step, every exact text, the cap and the end date; the Marketer who asked approves it", async () => {
     const one = await t.A.get(`/approvals/${first}`, t.owner);
     const p = one.body.approval.payload;
     assert.equal(one.body.approval.scope, null, "a kernel ticket");
@@ -140,15 +139,12 @@ describe("automations: approve a follow-up once, then its texts go out without a
     assert.equal(optOut.length, 1, "one note, for the one marketing text");
     assert.match(textContent(optOut[0]), /your business name from Settings, then "Reply STOP to opt out\."/);
     assert.match(textContent(byId(card, "automation-ends")), new RegExp(p.endsAt.slice(0, 10)));
-    // Q7: a Marketer may approve automations, but not their own request.
-    const own = await t.decide(first, "approve", { as: marketer });
-    assert.equal(own.status, 403);
-    assert.equal(own.body.error.code, "approval.own_send");
-    // The other Marketer finds it in their inbox, with the same card.
+    // Q7: a Marketer may approve automations; who asked does not matter (issue #213).
+    // The other Marketer finds it in their inbox too, with the same card.
     assert.ok((await t.approvals(marketer2)).some((a) => a.approvalId === first), "in the other Marketer's inbox");
     const theirs = new Shell(t.shellClient(marketer2), () => {}, FORMAT);
     assert.ok(textContent(byId(await theirs.render(parseHash("#/approvals")), `approval-${first}`)).includes(REFILL));
-    const r = await t.decide(first, "approve", { as: marketer2 });
+    const r = await t.decide(first, "approve", { as: marketer });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.approval.state, "approved");
     const [a] = await list();

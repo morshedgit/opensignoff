@@ -108,7 +108,9 @@ export async function phoneSettings(env: Pick<KernelEnv, "DB">): Promise<PhoneSe
 
 // Owner only (api.ts). `defaultCountryCode`: "+1", "44", or null to clear.
 // Stored rows are not rewritten: lookups match every form (phoneForms), and a
-// number is stored in full form the next time it is written.
+// number is stored in full form the next time it is written. One write leaves
+// it as stored: save_contact for a contact who asked to stop text messages
+// (crm.ts saveContact and its guard).
 export async function setPhoneSettings(env: Pick<KernelEnv, "DB">, input: unknown, userId: string): Promise<PhoneSettings> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new PhoneSettingsError("settings must be an object");
   const i = input as Record<string, unknown>;
