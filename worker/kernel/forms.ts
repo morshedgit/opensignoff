@@ -19,9 +19,12 @@
 //      `form.sent` goes to the page's plugin with every answer as untrusted
 //      data.
 // No plugin code runs on a public request.
+import type { KeepRule, VisitContext } from "../../contract/v0/types.ts";
+import { contactFieldProblem } from "../../contract/v0/validate.ts";
+import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
 import { emitEvent } from "./events.ts";
-import { errorMessage, testMode, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";
 import { livePage } from "./pages.ts";
 import { database } from "./schema.ts";
@@ -34,7 +37,12 @@ export const VALUE_MAX_CHARS = 5000;
 export const MIN_AGE_MS = 3000;
 export const MAX_AGE_MS = 24 * 3600_000;
 export const FORM_SENT_EVENT = "form.sent";
-const KERNEL_NAMES = new Set(["_os_t", "_os_hp"]);
+const KERNEL_NAMES = new Set(["_os_t", "_os_hp", "_os_u", "_os_r"]);
+// The query parameter the kernel adds to links to the business site in the
+// marketing email it sends, naming the send (sends.ts markLinks).
+export const SEND_MARKER = "os_s";
+const CONTEXT_MAX = 2000;
+const cut = (v: string | null | undefined) => (v ? v.slice(0, CONTEXT_MAX) : null);
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -95,13 +103,18 @@ export async function verifyToken(env: Pick<KernelEnv, "VAULT_KEY">, path: strin
 // The served page: the approved document with the render token added as a
 // hidden field right after the opening tag of each form that posts to this
 // page's endpoint. Nothing else changes.
-export async function withTokens(env: Pick<KernelEnv, "VAULT_KEY">, path: string, document: string, now = Date.now()): Promise<string> {
+// The token and the visit (the page address as requested and the referrer)
+// go into each form that posts to this page as hidden inputs, so the post
+// carries them: a page sends no referrer of its own (pageHeaders).
+export async function withTokens(env: Pick<KernelEnv, "VAULT_KEY">, path: string, document: string, visit: { url: string; referrer: string | null } = { url: "", referrer: null }, now = Date.now()): Promise<string> {
   const action = `${FORM_PATH}${path}`;
   const re = /<form\b[^>]*>/gi;
   if (!document.includes(action)) return document;
   const token = await signToken(env, path, now);
-  return document.replace(re, (tag) => (tag.includes(`"${action}"`) || tag.includes(`'${action}'`) || tag.includes(`=${action}`) ? `${tag}<input type="hidden" name="_os_t" value="${token}">` : tag));
+  const hidden = `<input type="hidden" name="_os_t" value="${token}"><input type="hidden" name="_os_u" value="${attr(cut(visit.url) ?? "")}"><input type="hidden" name="_os_r" value="${attr(cut(visit.referrer) ?? "")}">`;
+  return document.replace(re, (tag) => (tag.includes(`"${action}"`) || tag.includes(`'${action}'`) || tag.includes(`=${action}`) ? `${tag}${hidden}` : tag));
 }
+const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // ---------------------------------------------------------------------------
 // Who counts as one client
@@ -383,8 +396,15 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   } catch (err) {
     return refuse("form.invalid", `- ${errorMessage(err)}\n`);
   }
+  // The visit as it came: never read for meaning, only kept.
+  const pageUrl = cut(values.get("_os_u"));
+  let query: URLSearchParams | null = null;
+  try {
+    query = pageUrl ? new URL(pageUrl).searchParams : null;
+  } catch {}
+  const context: VisitContext = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
   const consented = page.form.consentText !== null && answers.consent !== undefined && answers.consent !== "";
-  await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, consent: consented, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, null, "form");
+  await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, null, "form");
   if (consented) {
     // Express consent to marketing email, with the exact statement shown,
     // when the contact's email is the one typed.
@@ -402,8 +422,9 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
       ]);
     }
   }
+  await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query);
   // To the page's plugin only (events.ts: caused_by names it).
-  await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers }, page.plugin, null);
+  await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context }, page.plugin, null);
   return thanks(page.form.thanksPath);
 }
 
@@ -455,4 +476,29 @@ async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], path:
     }
   }
   return refuse("form.rate", "", { "retry-after": String(retry) });
+}
+
+// The page's keep rules: each named input or query parameter goes into the
+// plugin's contact field, the first value ever kept or the latest. A value
+// the field's type refuses is left on the timeline entry only.
+async function keepValues(env: KernelEnv, plugin: string, rules: readonly KeepRule[], contactId: string, answers: Record<string, string>, params: URLSearchParams | null): Promise<void> {
+  if (rules.length === 0) return;
+  try {
+    const manifest = await plugins(env, plugin).manifest();
+    if (!manifest) return;
+    const have = (await getOwnFields(env, manifest, contactId)) ?? {};
+    const out: Record<string, string | number | boolean> = {};
+    for (const r of rules) {
+      const raw = (r.input !== undefined ? answers[r.input] : params?.get(r.param!))?.trim();
+      if (!raw) continue;
+      if (r.keep === "first" && (r.field in have || r.field in out)) continue;
+      const decl = (manifest.contactFields ?? []).find((d) => d.name === r.field);
+      if (!decl) continue;
+      const v = decl.type === "number" ? Number(raw) : decl.type === "boolean" ? raw === "true" || raw === "on" || raw === "yes" : raw;
+      if (contactFieldProblem(decl, v) === null) out[r.field] = v;
+    }
+    if (Object.keys(out).length) await setOwnFields(env, manifest, contactId, out);
+  } catch (err) {
+    console.error(`form keep rules of ${plugin}: ${errorMessage(err)}`);
+  }
 }

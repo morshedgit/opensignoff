@@ -17,6 +17,8 @@
 // The card shows exactly what goes out (approvals.ts shellPayload): the
 // email as a whole document with the footer, the recipient count and a few
 // of them. Its digest covers all of it, so what is approved is what is sent.
+import { SEND_MARKER } from "./forms.ts";
+import { publicOrigin } from "./public-site.ts";
 import type { ApprovalTicket, EmailContent, RuleStatus, SendStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, type Approval } from "./approvals.ts";
@@ -268,7 +270,8 @@ async function sendOne(env: KernelEnv, s: SendRow, r: RecipientRow): Promise<"ne
   }
   let res;
   try {
-    res = await ch.channel.send(r.address, { contactId: contact.id, subject: s.subject, body: s.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: s.html });
+    const mark = (x: string) => (s.purpose === "marketing" ? markLinks(x, publicOrigin(env), s.id) : x);
+    res = await ch.channel.send(r.address, { contactId: contact.id, subject: s.subject, body: mark(s.text) }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: mark(s.html) });
   } catch (err) {
     console.error(`send ${s.id}: the channel threw: ${errorMessage(err)}`);
     await settle("unknown", THREW_REASON);
@@ -450,4 +453,17 @@ export async function fireRules(env: KernelEnv, plugin: string, event: { eventId
     n++;
   }
   return n;
+}
+
+// Marketing email only: every link to the business site's own address gets
+// one query parameter naming the send (forms.ts SEND_MARKER), so a form post
+// from a visitor who came from the email says which send brought them. Links
+// to any other address are left as written.
+export function markLinks(text: string, origin: string | null, sendId: string): string {
+  if (!origin) return text;
+  const esc = origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`${esc}(?![\\w.-])([^\\s"'<>#]*)(#[^\\s"'<>]*)?`, "g"), (_m, rest: string, hash: string | undefined) => {
+    const sep = rest.includes("?") ? (rest.endsWith("?") || rest.endsWith("&") ? "" : "&") : "?";
+    return `${origin}${rest}${sep}${SEND_MARKER}=${encodeURIComponent(sendId)}${hash ?? ""}`;
+  });
 }

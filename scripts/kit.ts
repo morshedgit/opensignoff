@@ -42,8 +42,6 @@ export default {
 
 export type BundleOpts = {
   name: string;
-  // Default "0.1"; a bundle that uses a 0.2, 0.3 or 0.4 scope or field must say so.
-  contractVersion?: "0.1" | "0.2" | "0.3" | "0.4" | "0.5";
   version?: string;
   scopes?: string[];
   http?: unknown;
@@ -53,14 +51,13 @@ export type BundleOpts = {
   roles?: Record<string, string[]>;
   migrations?: string[];
   events?: unknown;
-  transactionalMessages?: { name: string; title: string; description: string }[];
   // Contract 0.4 (issue #168).
   contactFields?: { name: string; title: string; type: string; description?: string; options?: string[] }[];
 };
 
 export function bundle(o: BundleOpts): Bundle {
   const manifest: Record<string, unknown> = {
-    contractVersion: o.contractVersion ?? "0.1",
+    contractVersion: "0.6",
     name: o.name,
     displayName: `Test ${o.name}`,
     version: o.version ?? "1.0.0",
@@ -71,11 +68,10 @@ export function bundle(o: BundleOpts): Bundle {
   };
   if (o.http) manifest.http = o.http;
   if (o.events) manifest.events = o.events;
-  if (o.transactionalMessages) manifest.transactionalMessages = o.transactionalMessages;
   if (o.contactFields) manifest.contactFields = o.contactFields;
   const files: Bundle = {
     "manifest.json": JSON.stringify(manifest, null, 2),
-    "ui.json": JSON.stringify({ contractVersion: o.contractVersion ?? "0.1", pages: [] }),
+    "ui.json": JSON.stringify({ contractVersion: "0.6", pages: [] }),
     "worker.ts": o.worker ?? probeWorker(),
   };
   (o.migrations ?? ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);"]).forEach((sql, i) => {
@@ -94,10 +90,9 @@ export const exampleBundle = (): Bundle => readPluginBundle("event-checkin");
 
 export type Session = { cookie: string; user: { id: string; role: string; email: string } };
 
-// Settings, Business (issue #199): a marketing text message ends with the
-// business name in its opt-out line, so it is not queued without one.
-export const BUSINESS = { name: "Nail Studio", address: "1 Main St, Example City" };
-export const SMS_OPT_OUT = `${BUSINESS.name}: Reply STOP to opt out.`;
+// Settings, Business: a marketing email carries the business name and
+// address in its footer, so it is not queued without them.
+export const BUSINESS = { name: "Example Studio", address: "1 Main St, Example City" };
 export async function setBusiness(A: ReturnType<typeof api>, owner: Session): Promise<void> {
   const r = await A.post("/settings/business", BUSINESS, owner);
   assert.equal(r.status, 200, JSON.stringify(r.body));

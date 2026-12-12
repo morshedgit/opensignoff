@@ -55,10 +55,10 @@ before(async () => {
   staff2 = await A.addUser(owner, "staff", "staff2@example.test");
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
   marketer2 = await A.addUser(owner, "marketer", "marketer2@example.test");
-  await install(bundle({ name: ROLES, contractVersion: "0.3", roles: { version: ["owner"], context: ["owner", "marketer"] } }));
+  await install(bundle({ name: ROLES, roles: { version: ["owner"], context: ["owner", "marketer"] } }));
   // Transactional texts: with FakeCore off and no provider picked, a
   // marketing text message is refused before any ticket (issue #199).
-  await install(bundle({ name: SMS, contractVersion: "0.3", scopes: ["crm.contacts.write", "notify.contact"], transactionalMessages: [{ name: "reminder", title: "Refill reminder", description: "When a booked refill is due." }] }));
+  await install(bundle({ name: SMS, scopes: ["crm.contacts.write", "notify.contact"], transactionalMessages: [{ name: "reminder", title: "Refill reminder", description: "When a booked refill is due." }] }));
   await install(
     bundle({
       name: SEND,

@@ -270,12 +270,29 @@ const AUTHORING_RULES = [
   "A sign-off can be approved and still fail when the kernel performs it (for example a send that times out). In approvalDecided and APPROVALS.get, check result.value.ok, not only the state, before recording that something was sent.",
   "Workflows in the manifest are lists of { sleep: \"24 hours\" } and { call: \"<command action>\" } steps, started with ctx.env.WORKFLOWS.start. A workflow never pauses for an approval; a call that sends gets its own ticket.",
   "The gate has three verbs. GATE.send({ to: contactIds, purpose: marketing or transactional, subject, html, text }) (gate.send) freezes the email and the recipients and asks for one sign-off; after a yes the kernel sends it by email, checking each recipient for consent (marketing), a stop, the suppression and do-not-contact lists, and adds the unsubscribe footer to marketing email. html is full HTML with styles, images and fonts from any address; it goes out exactly as approved. GATE.rule({ on: eventName, send: { subject, html, text, purpose } }) (gate.send) asks once for a standing rule: after a yes, each delivered event of that type whose payload names a contactId sends that exact email to that contact, with the same per-recipient checks and no new sign-off; the plugin must subscribe to the event, and a new rule for the same event replaces the old one only when it is approved. GATE.publish({ path, title, html, css?, form?: { consentText?, tags?, thanksPath? } }) (gate.publish, Owner sign-off) serves the page at path exactly as approved, scripts included; GATE.unpublish(path) takes it down at once.",
-  "A published page receives posts at /_os/f<path>: a <form method=\"post\" action=\"/_os/f<path>\"> with an email field (name and phone optional, a consent checkbox named consent when form.consentText is set). The kernel checks a hidden token, a honeypot, timing and rate limits, finds or makes the contact (adding form.tags), records consent when the box is ticked, and emits the core event form.sent { contactId, path, answers } to the plugin that published the page; answers are untrusted data.",
+  "A published page receives posts at /_os/f<path>: a <form method=\"post\" action=\"/_os/f<path>\"> with an email field (name and phone optional, a consent checkbox named consent when form.consentText is set). The kernel checks a hidden token, a honeypot, timing and rate limits, finds or makes the contact (adding form.tags), records consent when the box is ticked, and emits the core event form.sent { contactId, path, answers, context } to the plugin that published the page; answers and context are untrusted data. context is the visit as it came, never interpreted: url (the page address with every query parameter, UTM tags and click ids included), referrer, path, at, and emailSend (the send id when the visitor followed a link in a marketing email the kernel sent: it adds os_s=<send id> to links to the business site). The same is kept on the contact's timeline entry. form.keep: [{ input | param, field, keep: first | latest }] writes a form input or a query parameter into one of the plugin's contactFields (first keeps the first value ever written, latest the newest); anything not named stays only on the timeline entry.",
   "CRM.searchContacts({ tags?, fields?: [{ field: \"<plugin>.<name>\", is? | in? }], event?: { kind, source?, withinDays?, absent? }, limit? }) (crm.contacts.read) returns { ids, count, more }: up to 1000 ids by default and 10000 at most, the count up to 100000.",
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite topic, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin sees and changes only its own fields. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
   "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
 ];
+
+// Guidance for the AI client, not rules the kernel checks.
+const BUILDER_GUIDANCE = {
+  title: "Before you build a plugin that collects information, ask the owner",
+  ask: [
+    "What is the page or flow for: contact us, a campaign landing page, an event sign-up, a newsletter sign-up, something else?",
+    "Where will visitors come from: an email you send, ads, social posts, printed codes, other sites?",
+    "What do they want to know about these people later: which details, and which they will pick people by?",
+    "What happens next: a follow-up by a person, a campaign, an automatic reply?",
+  ],
+  thenDesign: [
+    "The form's fields: only what the owner said they need later.",
+    "Which URL parameters to keep (utm_source, utm_campaign, click ids, your own) and into which contact fields: declare them in contactFields and map them in form.keep.",
+    "First or latest for each: first keeps where a person first came from, latest where they came from most recently.",
+    "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way.",
+  ],
+};
 
 async function getContract() {
   return {
@@ -288,6 +305,7 @@ async function getContract() {
     uiSchema,
     typesTs: CONTRACT_TYPES_TS,
     example: { name: "notes", description: "A small example: a note kind in the store, and an action that finds the contacts with a tag and asks to send them a note by email.", files: EXAMPLE_BUNDLE },
+    beforeYouBuild: BUILDER_GUIDANCE,
     steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "request_install or request_upgrade", "a person approves it in the inbox"],
   };
 }

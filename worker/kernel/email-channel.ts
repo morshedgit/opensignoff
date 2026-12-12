@@ -211,6 +211,14 @@ export type PreparedEmail = {
 export async function prepareEmail(env: KernelEnv, message: OutMessage, ref: OutboundRef): Promise<{ ok: true; email: PreparedEmail } | { ok: false; error: string; reason: string }> {
   const sender = await getEmailSender(env);
   if (!sender) return { ok: false, error: "no sender address is set; nothing was sent", reason: NO_SENDER_REASON };
+  const body = await emailBody(env, message, ref);
+  return body.ok ? { ok: true, email: { sender, ...body.email } } : body;
+}
+
+// The email itself, whatever carries it (the test channel records this):
+// the approved subject, text and HTML with the kernel's footer, and for
+// marketing the personal unsubscribe link.
+export async function emailBody(env: KernelEnv, message: OutMessage, ref: OutboundRef): Promise<{ ok: true; email: Omit<PreparedEmail, "sender"> } | { ok: false; error: string; reason: string }> {
   const business = await businessIdentity(env);
   if (!business) return { ok: false, error: "the business name and address are not set; nothing was sent", reason: NO_BUSINESS_REASON };
   const subject = message.subject;
@@ -219,7 +227,7 @@ export async function prepareEmail(env: KernelEnv, message: OutMessage, ref: Out
   const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message.contactId, channel: "email" }) : null;
   const footer = emailFooter(business, marketing, unsubscribe?.url ?? null);
   const html = ref.html !== undefined ? emailHtml(ref.html, { business, marketing, unsubscribeUrl: unsubscribe?.url ?? null }) : null;
-  return { ok: true, email: { sender, subject, text: `${message.body}\n\n${footer}\n`, html, unsubscribe } };
+  return { ok: true, email: { subject, text: `${message.body}\n\n${footer}\n`, html, unsubscribe } };
 }
 
 // `binding` is env.EMAIL; outboundChannel() (outbound.ts) calls this only

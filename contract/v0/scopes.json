@@ -37,7 +37,7 @@
     {
       "type": "form.sent",
       "requires": "gate.publish",
-      "description": "A visitor sent a form on a page this plugin published. Only the plugin that published the page gets it. The payload is { contactId, path, answers }; the answers are what the visitor typed."
+      "description": "A visitor sent a form on a page this plugin published. Only the plugin that published the page gets it. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend)."
     }
   ],
   "scopes": [

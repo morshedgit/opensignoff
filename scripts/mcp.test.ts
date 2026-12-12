@@ -743,7 +743,7 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
   test("get_approval returns the declared forms wrapped as plugin text, to an Owner only (issue #84)", async () => {
     const form = (consent: string) => ({ id: "signup", title: "Sign up <b>now</b>", submitLabel: "Send", fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }], consent: { purpose: "marketing", text: consent }, event: "forms-probe.signup_submitted" });
     const mk = (version: string, forms: unknown[]) => {
-      const b = bundle({ name: "forms-probe", version, contractVersion: "0.2", scopes: forms.length ? ["forms.collect", "events.emit"] : ["events.emit"] });
+      const b = bundle({ name: "forms-probe", version, scopes: forms.length ? ["forms.collect", "events.emit"] : ["events.emit"] });
       const m = JSON.parse(b["manifest.json"]);
       m.events = { emits: [{ type: "forms-probe.signup_submitted", description: "A visitor signed up." }] };
       if (forms.length) m.public = { forms };
@@ -913,7 +913,7 @@ describe("untrusted text is always wrapped", () => {
     ];
     m.workflows = [{ name: "fail", description: "Fails.", steps: [{ call: "longBoom" }] }];
     b["ui.json"] = JSON.stringify({
-      contractVersion: "0.1",
+      contractVersion: "0.6",
       pages: [{ id: "main", title: `Page ${MARK}`, components: [{ type: "DataTable", id: "rows", title: `Table ${MARK}`, source: "rows", columns: [{ field: "x", label: `Col ${MARK}` }] }] }],
     });
     b["manifest.json"] = JSON.stringify(m);

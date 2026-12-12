@@ -106,7 +106,7 @@ const uniqueName = () => `pub-${process.pid % 1000}-${++counter}`;
 const freshPath = () => `/pub${process.pid % 1000}-${++counter}`;
 
 function pagesBundle(name: string): Bundle {
-  return bundle({ name, version: "1.0.0", contractVersion: "0.2", scopes: ["pages.publish"] });
+  return bundle({ name, version: "1.0.0", scopes: ["pages.publish"] });
 }
 
 async function install(b: Bundle) {

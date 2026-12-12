@@ -165,7 +165,7 @@ before(async () => {
   siteP = p.w;
   urlP = p.url;
   const name = `snip-${process.pid % 1000}`;
-  const res = await k.post("/test/plugins/install", { bundle: bundle({ name, version: "1.0.0", contractVersion: "0.2", scopes: ["pages.publish"] }) });
+  const res = await k.post("/test/plugins/install", { bundle: bundle({ name, version: "1.0.0", scopes: ["pages.publish"] }) });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const okr = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
   assert.equal(okr.body.approval.result?.value?.ok, true, JSON.stringify(okr.body));

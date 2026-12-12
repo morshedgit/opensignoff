@@ -553,7 +553,7 @@ describe("contacts in the app: the list says where marketing can go", () => {
   // address on the channel ("agreed" does, see the tests above).
   const plugin = `reach-${process.pid % 1000}`;
   before(async () => {
-    const res = await k.post("/test/plugins/install", { bundle: bundle({ name: plugin, contractVersion: "0.3", scopes: ["crm.consent.write"] }) });
+    const res = await k.post("/test/plugins/install", { bundle: bundle({ name: plugin, scopes: ["crm.consent.write"] }) });
     assert.equal(res.status, 202, JSON.stringify(res.body));
     const approved = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));

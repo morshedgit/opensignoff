@@ -548,7 +548,7 @@ describe("notify: team notifications and approval-gated contact messages", () =>
   let contactId: string;
   const RECEIPT = { name: "receipt", title: "Receipt", description: "What was bought and what it cost. No offers." };
   before(async () => {
-    await install(bundle({ name: p, contractVersion: "0.3", scopes: ["notify.team", "notify.contact", "crm.contacts.write", "crm.timeline.read", "crm.consent.write"], transactionalMessages: [RECEIPT] }));
+    await install(bundle({ name: p, scopes: ["notify.team", "notify.contact", "crm.contacts.write", "crm.timeline.read", "crm.consent.write"], transactionalMessages: [RECEIPT] }));
     contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550101010", name: "Client N" }])).contact.id;
     // The client told the team they want texts: a Marketer records it.
     const c = await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, marketer);

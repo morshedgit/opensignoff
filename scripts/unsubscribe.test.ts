@@ -27,7 +27,7 @@ before(async () => {
   assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   const res = await k.post("/test/plugins/install", {
-    bundle: bundle({ name: P, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write", "crm.timeline.read"], transactionalMessages: [RECEIPT] }),
+    bundle: bundle({ name: P, scopes: ["notify.contact", "crm.contacts.write", "crm.timeline.read"], transactionalMessages: [RECEIPT] }),
   });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });

@@ -26,7 +26,7 @@ before(async () => {
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
   assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
-  const res2 = await k.post("/test/plugins/install", { bundle: bundle({ name: CONSENTER, contractVersion: "0.3", scopes: ["crm.contacts.write", "crm.consent.write"] }) });
+  const res2 = await k.post("/test/plugins/install", { bundle: bundle({ name: CONSENTER, scopes: ["crm.contacts.write", "crm.consent.write"] }) });
   assert.equal(res2.status, 202, JSON.stringify(res2.body));
   const ok2 = await k.post(`/test/approvals/${res2.body.ticket.approvalId}/approve`, { userId: owner.user.id });
   assert.equal(ok2.body.approval.result?.value?.ok, true, JSON.stringify(ok2.body));

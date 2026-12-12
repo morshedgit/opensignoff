@@ -295,7 +295,7 @@ describe("only the stubs the granted scopes allow", () => {
 
   test("contract 0.2: a bundle with a public form installs, and forms.collect adds no stub", async () => {
     const name = uniqueName();
-    const files = bundle({ name, contractVersion: "0.2", scopes: ["forms.collect", "crm.contacts.read"] });
+    const files = bundle({ name, scopes: ["forms.collect", "crm.contacts.read"] });
     const manifest = JSON.parse(files["manifest.json"]);
     manifest.public = { forms: [{ id: "signup", title: "Sign up", submitLabel: "Send", fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }] }] };
     files["manifest.json"] = JSON.stringify(manifest);
@@ -306,7 +306,7 @@ describe("only the stubs the granted scopes allow", () => {
   test("every method of every scope in scopes.json is implemented by its kernel stub", async () => {
     const name = uniqueName();
     const all = SCOPES.map((sc) => sc.name);
-    await install(bundle({ name, contractVersion: "0.5", scopes: all, http: { allowedHosts: ["api.partner.test"] }, contactFields: [{ name: "x", title: "X", type: "text" }] }));
+    await install(bundle({ name, scopes: all, http: { allowedHosts: ["api.partner.test"] }, contactFields: [{ name: "x", title: "X", type: "text" }] }));
     const env = await act(name, "envKeys");
     const bindings = [...new Set(SCOPES.map((sc) => sc.binding).filter((b): b is string => b !== null))].sort();
     assert.deepEqual(env, bindings);
@@ -510,7 +510,7 @@ describe("HTTP stub: a credential's header and scheme", () => {
   };
 
   before(async () => {
-    await install(bundle({ name, contractVersion: "0.3", scopes: ["http.read", "http.write"], http }));
+    await install(bundle({ name, scopes: ["http.read", "http.write"], http }));
     const res = await k.post(`/test/plugins/${name}/credentials`, { name: "api-key", secret: SECRET });
     assert.equal(res.status, 200, JSON.stringify(res.body));
   });
@@ -558,7 +558,7 @@ const GATED: Record<string, Gated> = {
   "notify.contact": {
     // Transactional: a marketing text message also needs a business name and
     // a provider that reports STOP replies (issue #199; scripts/providers.test.ts).
-    bundle: (name) => bundle({ name, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write"], transactionalMessages: [REMINDER] }),
+    bundle: (name) => bundle({ name, scopes: ["notify.contact", "crm.contacts.write"], transactionalMessages: [REMINDER] }),
     call: async (name, marker) => callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: marker, messageClass: "reminder" }]),
     performed: async (name, marker) => (await fakeLog(name)).filter((e) => e.binding === "OUTBOUND" && JSON.stringify(e.args).includes(marker)).length,
   },
@@ -575,7 +575,7 @@ const GATED: Record<string, Gated> = {
   // Issue #76: "performed" means the page is live at its path, as the
   // plugin's own PAGES.list sees it.
   "pages.publish": {
-    bundle: (name) => bundle({ name, contractVersion: "0.2", scopes: ["pages.publish"] }),
+    bundle: (name) => bundle({ name, scopes: ["pages.publish"] }),
     call: (name, marker) => callStub(name, "PAGES", "requestPublish", [{ path: `/${marker}`, title: marker, html: `<p>${marker}</p>` }]),
     performed: async (name, marker) => {
       const r = await callStub(name, "PAGES", "list");
@@ -696,12 +696,12 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
   test("negative: a queued send does nothing once an upgrade removed its scope", async () => {
     const name = uniqueName("gate");
     const http = { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Key.", hosts: ["api.partner.test"] }] };
-    await install(bundle({ name, contractVersion: "0.3", scopes: ["http.read", "http.write", "notify.contact", "crm.contacts.write"], http, transactionalMessages: [REMINDER] }));
+    await install(bundle({ name, scopes: ["http.read", "http.write", "notify.contact", "crm.contacts.write"], http, transactionalMessages: [REMINDER] }));
     await k.post(`/test/plugins/${name}/credentials`, { name: "partner-key", secret: SECRET });
     const m = `d${++pathCounter}`;
     const send = await callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${m}`, method: "POST", purpose: "x", credential: "partner-key" }]);
     const msg = await callStub(name, "NOTIFY", "contact", [{ contactId: await contactFor(name), channel: "sms", body: m, messageClass: "reminder" }]);
-    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, contractVersion: "0.3", version: "1.0.1", scopes: ["http.read"], http }) });
+    const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, version: "1.0.1", scopes: ["http.read"], http }) });
     await approveOk(up.body.ticket.approvalId);
     for (const [id, scope] of [[send.value.approvalId, "http.write"], [msg.value.approvalId, "notify.contact"]]) {
       const res = await approve(id);
@@ -884,7 +884,7 @@ describe("FakeCore is off unless the test harness turns it on", () => {
   // message is recorded as not sent.
   test("without FAKE_CORE_ON, the stubs use the real modules, and an approved contact message is not sent (no channel configured)", async () => {
     const name = uniqueName();
-    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, contractVersion: "0.3", scopes: ["crm.contacts.write", "notify.team", "notify.contact"], transactionalMessages: [REMINDER] }) })).body.ticket;
+    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "notify.team", "notify.contact"], transactionalMessages: [REMINDER] }) })).body.ticket;
     const ok = await real.post(`/test/approvals/${ticket.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(ok.body.approval.result.value.ok, true, JSON.stringify(ok.body));
     const call = async (binding: string, method: string, args: unknown[]) => {

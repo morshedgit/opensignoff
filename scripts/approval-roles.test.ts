@@ -65,7 +65,7 @@ before(async () => {
   staff = await A.addUser(owner, "staff", "staff@example.test");
   staff2 = await A.addUser(owner, "staff", "staff2@example.test");
   await install(bundle({ name: ASK, scopes: ["approvals.request"] }));
-  for (const name of [SMS_A, SMS_B]) await install(bundle({ name, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write"] }));
+  for (const name of [SMS_A, SMS_B]) await install(bundle({ name, scopes: ["notify.contact", "crm.contacts.write"] }));
 });
 
 after(async () => {

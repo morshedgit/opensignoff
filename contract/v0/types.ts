@@ -227,7 +227,7 @@ export interface EventsEmit {
 //   request. A plugin that keeps anything about contacts subscribes to it and
 //   deletes what it keeps for that contactId; returning without an error
 //   confirms the deletion.
-// - form.sent, with the payload { contactId, path, answers }, reaches only
+// - form.sent, with the payload { contactId, path, answers, context }, reaches only
 //   the plugin that published the page the form is on. `answers` is what
 //   the visitor typed, by field name.
 export interface PluginEvent {
@@ -353,8 +353,27 @@ export interface PublishRequest {
     // Where the visitor goes after sending: a path on the site. Omitted:
     // a short thank-you page.
     readonly thanksPath?: string;
+    // Values the kernel writes onto the contact: a form input or a query
+    // parameter of the page's address, into one of this plugin's contact
+    // fields (manifest contactFields), keeping the first value ever written
+    // or the latest. Anything not named here stays only on the timeline
+    // entry. At most 20.
+    readonly keep?: readonly KeepRule[];
   };
 }
+export type KeepRule = ({ readonly input: string; readonly param?: never } | { readonly param: string; readonly input?: never }) & { readonly field: string; readonly keep: "first" | "latest" };
+// What the kernel kept about a visit, raw and untrusted, on the timeline
+// entry of a post and in form.sent: the page address as the visitor had it
+// (every query parameter as it came), the referrer, the page path, the time,
+// and the send id when the visitor came from a link in an email the kernel
+// sent (the os_s parameter it adds to links to the business site).
+export type VisitContext = {
+  readonly url: string | null;
+  readonly referrer: string | null;
+  readonly path: string;
+  readonly at: string;
+  readonly emailSend: string | null;
+};
 export interface GatePublish {
   publish(request: PublishRequest): Promise<ApprovalTicket>;
   // Takes down a page this plugin published, at once. False if none.

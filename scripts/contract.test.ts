@@ -1090,8 +1090,8 @@ describe("contract 0.3: readScopes on emitted events", () => {
   test("only the CRM read scopes", () => expectOnly(withReadScopes(["crm.contacts.write"]), "schema.enum", { path: "/events/emits/0/readScopes/0" }));
 
   test("missingEventScopes: what a subscriber of any version lacks; a write scope counts for its read", () => {
-    const emitter = { contractVersion: "0.3", name: "em", version: "1.0.0", scopes: [], actions: [], events: { emits: [{ type: "em.ping", readScopes: ["crm.contacts.read"] }, { type: "em.open" }] } };
-    const sub = (scopes: string[]) => ({ contractVersion: "0.1", name: "sub", version: "1.0.0", scopes: ["events.subscribe", ...scopes], actions: [], events: { subscribes: ["em.ping", "em.open"] } });
+    const emitter = { name: "em", version: "1.0.0", scopes: [], actions: [], events: { emits: [{ type: "em.ping", readScopes: ["crm.contacts.read"] }, { type: "em.open" }] } };
+    const sub = (scopes: string[]) => ({ name: "sub", version: "1.0.0", scopes: ["events.subscribe", ...scopes], actions: [], events: { subscribes: ["em.ping", "em.open"] } });
     assert.deepEqual(missingEventScopes(sub([]), [emitter]), [{ type: "em.ping", missing: ["crm.contacts.read"] }]);
     assert.deepEqual(missingEventScopes(sub(["crm.contacts.read"]), [emitter]), []);
     assert.deepEqual(missingEventScopes(sub(["crm.contacts.write"]), [emitter]), []);
@@ -1099,8 +1099,8 @@ describe("contract 0.3: readScopes on emitted events", () => {
   });
 
   test("a public form's event needs crm.contacts.read even when the emitter declares nothing (issue #177)", () => {
-    const emitter = { contractVersion: "0.3", name: "em", version: "1.0.0", scopes: [], actions: [], events: { emits: [{ type: "em.lead" }] }, public: { forms: [{ id: "lead", event: "em.lead" }] } };
-    const sub = { contractVersion: "0.1", name: "sub", version: "1.0.0", scopes: ["events.subscribe"], actions: [], events: { subscribes: ["em.lead"] } };
+    const emitter = { name: "em", version: "1.0.0", scopes: [], actions: [], events: { emits: [{ type: "em.lead" }] }, public: { forms: [{ id: "lead", event: "em.lead" }] } };
+    const sub = { name: "sub", version: "1.0.0", scopes: ["events.subscribe"], actions: [], events: { subscribes: ["em.lead"] } };
     assert.deepEqual(missingEventScopes(sub, [emitter as any]), [{ type: "em.lead", missing: ["crm.contacts.read"] }]);
   });
 

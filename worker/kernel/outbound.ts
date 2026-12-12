@@ -3,7 +3,7 @@
 // email-channel.ts), the test channel when the harness turns FakeCore on,
 // and nothing otherwise. Every channel is wrapped in the suppression guard,
 // so no caller can send past the suppression list.
-import { cloudflareEmailChannel } from "./email-channel.ts";
+import { cloudflareEmailChannel, emailBody } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core-access.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
@@ -29,12 +29,16 @@ export interface OutboundChannel {
   send(to: string, message: OutMessage, ref: OutboundRef): Promise<SendResult>;
 }
 
-// Test-only channel: records the message in FakeCore and says it was sent.
+// Test-only channel: records the email as the kernel would send it (the
+// footer and unsubscribe link added) in FakeCore and says it was sent.
 const testChannel = (env: KernelEnv): OutboundChannel => ({
   name: "test-email",
   async send(to, message, ref) {
     if (await fakeCore(env).channelFails()) return { ok: false, error: "the test channel refused the message" };
-    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel: "email", approvalId: ref.approvalId, purpose: ref.purpose, message, ...(ref.html !== undefined ? { html: ref.html } : {}) }]);
+    const body = await emailBody(env, message, ref);
+    if (!body.ok) return body;
+    const { html, text } = body.email;
+    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel: "email", approvalId: ref.approvalId, purpose: ref.purpose, message, text, ...(html !== null ? { html } : {}) }]);
     return { ok: true, providerRef: `test-${seq}` };
   },
 });

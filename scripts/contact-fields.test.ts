@@ -36,7 +36,7 @@ const FIELDS: Field[] = [
 ];
 
 function fieldsBundle(name: string, o: { version?: string; fields?: Field[]; scopes?: string[] } = {}): Bundle {
-  return bundle({ name, version: o.version, contractVersion: "0.4", scopes: o.scopes ?? ["crm.contacts.write", "crm.fields.write"], contactFields: o.fields ?? FIELDS });
+  return bundle({ name, version: o.version, scopes: o.scopes ?? ["crm.contacts.write", "crm.fields.write"], contactFields: o.fields ?? FIELDS });
 }
 
 async function approveOk(id: string) {
@@ -130,7 +130,7 @@ describe("a plugin sets and reads its own contact fields", () => {
 
   test("the methods need crm.fields.write", async () => {
     const plain = uniqueName();
-    await install(bundle({ name: plain, contractVersion: "0.4", scopes: ["crm.contacts.write"] }));
+    await install(bundle({ name: plain, scopes: ["crm.contacts.write"] }));
     const r = await stub(plain, "setContactFields", id, { nailShade: "red" });
     assert.equal(r.ok, false);
   });

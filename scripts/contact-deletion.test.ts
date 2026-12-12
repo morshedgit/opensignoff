@@ -43,7 +43,7 @@ const SCOPES = ["crm.contacts.write", "crm.timeline.write", "crm.deals.write", "
 function subscriber(name: string, handler: "ok" | "throw"): Bundle {
   const body = handler === "ok" ? `ctx.sql.exec("INSERT INTO notes (body) VALUES ('forgot ' || ?)", String(event.payload.value.deletionId));` : `throw new Error("cannot forget");`;
   const worker = probeWorker("v1").replace("  actions: {", `  events: {\n    "crm.contact.deleted"(event: any, ctx: any) { ${body} },\n  },\n  actions: {`);
-  return bundle({ name, contractVersion: "0.3", scopes: SCOPES, events: { subscribes: ["crm.contact.deleted"] }, worker });
+  return bundle({ name, scopes: SCOPES, events: { subscribes: ["crm.contact.deleted"] }, worker });
 }
 
 async function install(b: Bundle) {
@@ -249,7 +249,7 @@ describe("an approved message waiting for the daily sending limit (issue #164)",
   const setLimits = async (body: Record<string, unknown>) => assert.equal((await A.post("/settings/sending", body, owner)).status, 200);
 
   test("ends with the kernel's reason, is never sent, and no failure notice goes out", async () => {
-    await install(bundle({ name: waiter, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write"] }));
+    await install(bundle({ name: waiter, scopes: ["notify.contact", "crm.contacts.write"] }));
     const c = await stubOk(waiter, "CRM", "upsertContact", { phone: "+15550164777", name: "Waiting Client" });
     const id = c.contact.id as string;
     assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);

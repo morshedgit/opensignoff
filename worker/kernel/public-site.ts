@@ -157,7 +157,8 @@ publicApp.get("/*", async (c) => {
   if (!page) return notFound();
   // The stored document, exactly as approved, with only the render token
   // added to each form that posts to this page (forms.ts withTokens).
-  return new Response(await withTokens(c.env, page.path, page.document), { headers: pageHeaders() });
+  const url = new URL(c.req.url);
+  return new Response(await withTokens(c.env, page.path, page.document, { url: `${origin}${url.pathname}${url.search}`, referrer: c.req.header("referer") ?? null }), { headers: pageHeaders() });
 });
 
 publicApp.notFound(() => notFound());

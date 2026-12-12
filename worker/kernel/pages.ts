@@ -12,7 +12,7 @@
 // - GATE.unpublish takes a plugin's own page down at once; an Owner or a
 //   Marketer can take any page down (app and MCP).
 // - A form on the page posts to /_os/f<path> (forms.ts, the receive verb).
-import type { ApprovalTicket, PublishRequest } from "../../contract/v0/types.ts";
+import type { ApprovalTicket, KeepRule, PublishRequest } from "../../contract/v0/types.ts";
 import { effectiveScopes, pagePathProblem } from "../../contract/v0/validate.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { approvalQueue, type Approval } from "./approvals.ts";
@@ -66,7 +66,7 @@ export async function setBusinessIdentity(env: KernelEnv, input: Record<string, 
 // ---------------------------------------------------------------------------
 
 // What a visitor's post on the page records (forms.ts).
-export type PageForm = { consentText: string | null; tags: string[]; thanksPath: string | null };
+export type PageForm = { consentText: string | null; tags: string[]; thanksPath: string | null; keep: KeepRule[] };
 
 // What a gate.publish ticket stores: the document exactly as it will be
 // served.
@@ -98,7 +98,18 @@ function checkPublish(input: unknown): PublishTicket {
   if (o.css !== undefined && typeof o.css !== "string") bad("css must be text");
   const f = (o.form ?? {}) as Record<string, unknown>;
   if (typeof f !== "object" || f === null || Array.isArray(f)) bad("form must be an object");
-  for (const k of Object.keys(f)) if (!["consentText", "tags", "thanksPath"].includes(k)) bad(`unknown field form.${k}`);
+  for (const k of Object.keys(f)) if (!["consentText", "tags", "thanksPath", "keep"].includes(k)) bad(`unknown field form.${k}`);
+  const keep = (f.keep ?? []) as Record<string, unknown>[];
+  if (!Array.isArray(keep) || keep.length > 20) bad("form.keep must be a list of at most 20 rules");
+  keep.forEach((r, i) => {
+    const at = `form.keep[${i}]`;
+    if (typeof r !== "object" || r === null || Array.isArray(r)) bad(`${at} must be an object`);
+    for (const k of Object.keys(r)) if (!["input", "param", "field", "keep"].includes(k)) bad(`unknown field ${at}.${k}`);
+    const from = r.input ?? r.param;
+    if ((r.input === undefined) === (r.param === undefined) || typeof from !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(from)) bad(`${at} names one input or one param, of 1 to 64 letters, digits, dots, underscores or hyphens`);
+    if (typeof r.field !== "string" || r.field === "") bad(`${at}.field must name one of this plugin's contact fields`);
+    if (r.keep !== "first" && r.keep !== "latest") bad(`${at}.keep must be first or latest`);
+  });
   if (f.consentText !== undefined && (typeof f.consentText !== "string" || f.consentText.trim() === "" || f.consentText.length > 1000)) bad("form.consentText must be 1 to 1000 characters");
   if (f.tags !== undefined && (!Array.isArray(f.tags) || f.tags.length > 10 || f.tags.some((t) => typeof t !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(t)))) bad("form.tags must be at most 10 tags of lowercase letters, digits and hyphens");
   if (f.thanksPath !== undefined && (typeof f.thanksPath !== "string" || pagePathProblem(f.thanksPath))) bad("form.thanksPath must be a page path, such as /thanks");
@@ -108,7 +119,7 @@ function checkPublish(input: unknown): PublishTicket {
     path: o.path,
     title: o.title,
     document,
-    form: { consentText: (f.consentText as string | undefined) ?? null, tags: (f.tags as string[] | undefined) ?? [], thanksPath: (f.thanksPath as string | undefined) ?? null },
+    form: { consentText: (f.consentText as string | undefined) ?? null, tags: (f.tags as string[] | undefined) ?? [], thanksPath: (f.thanksPath as string | undefined) ?? null, keep: keep as unknown as KeepRule[] },
   };
 }
 
@@ -133,6 +144,8 @@ export async function livePages(env: KernelEnv): Promise<Omit<LivePage, "documen
 
 export async function askPublish(env: KernelEnv, plugin: string, input: unknown, runBy: string | null): Promise<ApprovalTicket> {
   const page = checkPublish(input);
+  const fields = (await plugins(env, plugin).manifest())?.contactFields ?? [];
+  for (const r of page.form.keep) if (!fields.some((d) => d.name === r.field)) bad(`form.keep: ${r.field} is not one of the contact fields this plugin declares (${fields.map((d) => d.name).join(", ") || "none"})`);
   const live = await livePage(env, page.path);
   if (live && live.plugin !== plugin) bad(`the path ${page.path} holds a page of plugin ${live.plugin}; it must be taken down first`);
   return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request: page, runBy, maxPending: MAX_PENDING_PUBLISH });

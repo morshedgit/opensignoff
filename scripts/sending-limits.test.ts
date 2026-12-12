@@ -111,8 +111,8 @@ describe("waiting send requests per plugin", () => {
   let contactId: string;
   before(async () => {
     const scopes = ["notify.contact", "http.write", "crm.contacts.write"];
-    await install(bundle({ name: p, contractVersion: "0.3", scopes, http: { allowedHosts: ["api.partner.test"] } }));
-    await install(bundle({ name: other, contractVersion: "0.3", scopes, http: { allowedHosts: ["api.partner.test"] } }));
+    await install(bundle({ name: p, scopes, http: { allowedHosts: ["api.partner.test"] } }));
+    await install(bundle({ name: other, scopes, http: { allowedHosts: ["api.partner.test"] } }));
     contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550164001", name: "Cap Client" }])).contact.id;
     assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
     await setLimits({ pendingPerPlugin: 2 });
@@ -157,7 +157,7 @@ describe("messages per day", () => {
   const p = "day-plugin";
   let contactId: string;
   before(async () => {
-    await install(bundle({ name: p, contractVersion: "0.3", scopes: ["notify.contact", "crm.contacts.write", "crm.timeline.read"] }));
+    await install(bundle({ name: p, scopes: ["notify.contact", "crm.contacts.write", "crm.timeline.read"] }));
     contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550164002", name: "Day Client" }])).contact.id;
     assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
     await setLimits({ pendingPerPlugin: 50 });

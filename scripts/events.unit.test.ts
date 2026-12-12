@@ -10,7 +10,7 @@ import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
 
 const manifest = (name: string, scopes: string[], subscribes: string[]) =>
-  ({ contractVersion: "0.1", name, displayName: name, version: "1.0.0", scopes, actions: [], events: { subscribes } }) as any;
+  ({ name, displayName: name, version: "1.0.0", scopes, actions: [], events: { subscribes } }) as any;
 
 test("subscribersOf: only plugins that subscribe, hold events.subscribe and, for a core event, its read scope", async () => {
   const env = { DB: fakeD1() } as any;
@@ -31,7 +31,7 @@ test("subscribersOf: only plugins that subscribe, hold events.subscribe and, for
 test("subscribersOf: a plugin event declaring readScopes skips subscribers without them", async () => {
   const env = { DB: fakeD1() } as any;
   const now = new Date().toISOString();
-  const emitter = { contractVersion: "0.3", name: "em", displayName: "em", version: "1.0.0", scopes: ["events.emit"], actions: [], events: { emits: [{ type: "em.ping", description: "x", readScopes: ["crm.contacts.read"] }, { type: "em.open", description: "y" }] } };
+  const emitter = { name: "em", displayName: "em", version: "1.0.0", scopes: ["events.emit"], actions: [], events: { emits: [{ type: "em.ping", description: "x", readScopes: ["crm.contacts.read"] }, { type: "em.open", description: "y" }] } };
   await register(env, emitter as any, now);
   await register(env, manifest("old", ["events.subscribe"], ["em.ping", "em.open"]), now);
   await register(env, manifest("reader", ["events.subscribe", "crm.contacts.read"], ["em.ping", "em.open"]), now);
@@ -74,7 +74,7 @@ test("emitEvent: core events of writes outside a chain have their own budget; em
 // moment of delivery.
 const formEmitter = (readScopes?: string[]) =>
   ({
-    contractVersion: "0.3",
+    contractVersion: "0.6",
     name: "pg",
     displayName: "pg",
     version: "1.0.0",

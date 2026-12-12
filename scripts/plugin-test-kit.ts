@@ -38,7 +38,7 @@ export async function pluginTestKernel(name: string, opts: { timeScale?: number;
   const A = api(k);
   const owner = await A.setup("owner@example.test");
   const staff = await A.addUser(owner, "staff", "front-desk@example.test");
-  // A marketing text message needs the business name (issue #199).
+  // A marketing email needs the business name and address.
   await setBusiness(A, owner);
   const bundle: Bundle = readPluginBundle(name);
 
@@ -99,7 +99,7 @@ export async function pluginTestKernel(name: string, opts: { timeScale?: number;
   async function contact(contactId: string) {
     const r = await A.get(`/contacts/${contactId}`, owner);
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    return r.body as { contact: any; history: any[]; deals: any[] };
+    return r.body as { contact: any; history: any[] };
   }
 
   // The plugin's run log (GET /api/plugins/:name/log, Owner only), newest

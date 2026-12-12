@@ -2973,14 +2973,14 @@ describe("uninstall and kept data (issue #166)", () => {
 // Issue #154: the sidebar and Home.
 describe("sidebar and Home (issue #154)", () => {
   const stat = (home: boolean) => ({ type: "StatCard", id: "booked", label: "<i>Booked</i> today", source: "booked", field: "n", ...(home ? { home: true } : {}) });
-  const uiOf = (pages: unknown[]) => ({ contractVersion: "0.4", pages });
+  const uiOf = (pages: unknown[]) => ({ pages });
   const pluginUis: Record<string, unknown> = {
     "salon-walkin": uiOf([
       { id: "offers", title: "<b>Offers</b>", group: "marketing", components: [stat(true)] },
       { id: "desk", title: "Front desk", components: [stat(false)] },
     ]),
     // Not valid: shown nowhere, and it must not stop the others.
-    broken: { contractVersion: "0.4", pages: "no" },
+    broken: { pages: "no" },
   };
   const failed = { approvalId: "a2", state: "approved", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1" }, payload: { kind: "contact_message", message: { channel: "email" } }, failure: { reason: "The partner said no." } };
   const clientFor = (role: string, over: Record<string, unknown> = {}) =>
@@ -3061,7 +3061,7 @@ describe("sidebar and Home (issue #154)", () => {
       assert.equal(links(bar).includes("#/automations"), auto, `${role} Automations`);
       assert.equal(links(bar).includes("#/campaigns"), auto, `${role} Campaigns`);
     }
-    const ui = { contractVersion: "0.4", pages: [{ id: "flows", title: "Flows", group: "workflows", components: [stat(false)] }] };
+    const ui = { pages: [{ id: "flows", title: "Flows", group: "workflows", components: [stat(false)] }] };
     const bar = byId(await new Shell(clientFor("owner", { getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui }) }), () => {}).render(parseHash("#/")), "sidebar");
     assert.match(textContent(byId(bar, "nav-group-workflows")), /^Workflows/);
     assert.equal(parseHash("#/automations").kind, "automations");

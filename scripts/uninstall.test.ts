@@ -48,7 +48,7 @@ const slowWorker = (version: string) =>
 // A probe plugin that can ask for sign-offs, start a sleeping workflow and
 // publish pages. "later" sleeps a week; "soon" sleeps 3 seconds.
 function uninstallBundle(name: string, o: { version?: string; migrations?: string[]; code?: string } = {}): Bundle {
-  const files = bundle({ name, version: o.version, contractVersion: "0.2", scopes: ["approvals.request", "workflows.run", "pages.publish"], migrations: o.migrations, actions: [...PROBE_ACTIONS, "slow"], worker: slowWorker(o.code ?? "v1") });
+  const files = bundle({ name, version: o.version, scopes: ["approvals.request", "workflows.run", "pages.publish"], migrations: o.migrations, actions: [...PROBE_ACTIONS, "slow"], worker: slowWorker(o.code ?? "v1") });
   const m = JSON.parse(files["manifest.json"]);
   m.workflows = [
     { name: "later", description: "Waits a week, then runs.", steps: [{ sleep: "1 week" }, { call: "version" }] },
