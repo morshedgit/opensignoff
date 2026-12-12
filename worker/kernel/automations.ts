@@ -9,7 +9,7 @@
 // (the shell's plugin page, or MCP request_automation); that becomes a
 // `kernel.automation` ticket whose card shows the trigger, every step with
 // its timing, every exact text, the cap and the end date. An Owner or a
-// Marketer approves it (Q7: a Marketer not their own request). From then on
+// Marketer approves it (Q7; who asked does not matter, issue #213). From then on
 // a NOTIFY.contact call that names the automation is sent without a ticket
 // of its own when, and only when:
 //   - the call is a call step of the automation's workflow, in a run its
@@ -67,9 +67,8 @@ export type AutomationRequest = { automation: string; definition: AutomationDefi
 
 export type AutomationRequestResult = { ok: true; ticket: { status: "pending_approval"; approvalId: string } } | { ok: false; status: 400 | 404 | 409; error: string };
 
-// `via`: "shell" records the person as run_by (a Marketer cannot approve
-// their own request, an Owner can, Q7); "mcp" records them as requested_by
-// (nobody approves a sign-off they asked for over MCP, issue #27).
+// `via`: "shell" records the person as run_by; "mcp" records them as
+// requested_by. Neither stops them approving it (issue #213).
 export async function requestAutomation(env: KernelEnv, plugin: string, name: string, input: { dailyCap?: unknown; endsAt?: unknown }, by: { userId: string; via: "shell" | "mcp" }): Promise<AutomationRequestResult> {
   const installed = await plugins(env, plugin).installed();
   if (!installed) return { ok: false, status: 404, error: "plugin is not installed" };

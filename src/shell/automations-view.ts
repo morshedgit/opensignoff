@@ -118,7 +118,7 @@ export class AutomationsView {
     }
     try {
       const t = await this.#o.client.requestAutomation(plugin, name, { dailyCap: cap, endsAt });
-      this.#status = { plugin, name, status: { kind: "ok", messages: [`Asked. It waits for sign-off in the inbox (${t.approvalId}); someone else must approve it, unless you are an Owner.`] } };
+      this.#status = { plugin, name, status: { kind: "ok", messages: [`Asked. It waits for sign-off in the inbox (${t.approvalId}); an Owner or a Marketer approves it.`] } };
     } catch (err) {
       this.#status = { plugin, name, status: { kind: "error", messages: errorMessages(err) } };
     }

@@ -1,7 +1,7 @@
 // Campaigns: one message to a segment with one sign-off (issue #160,
 // contract 0.4; docs/kernel.md section 26). Owner decisions 2026-12-11
-// (design review): Q7, Owners and Marketers approve campaigns (a Marketer not
-// their own; a sign-off asked for over MCP keeps the requester rule); Q8, at
+// (design review): Q7, Owners and Marketers approve campaigns (who asked
+// does not matter, issue #213); Q8, at
 // most `campaignRecipients` (default 2,000) recipients per campaign; Q9, an
 // open-tracking pixel is a switch per campaign, off by default and shown on
 // the card, with no click tracking.
@@ -121,9 +121,8 @@ type RecipientRow = { campaign_id: string; contact_id: string; address: string; 
 
 export type CampaignInput = { name?: unknown; segmentId?: unknown; channel?: unknown; subject?: unknown; body?: unknown; openTracking?: unknown };
 
-// `via`: "shell" records the person as run_by (a Marketer cannot approve
-// their own, an Owner can, Q7); "mcp" records them as requested_by (nobody
-// approves a sign-off they asked for over MCP, issue #27).
+// `via`: "shell" records the person as run_by; "mcp" records them as
+// requested_by. Neither stops them approving it (issue #213).
 export async function createCampaign(env: KernelEnv, input: CampaignInput, by: { userId: string; via: "shell" | "mcp" }): Promise<{ campaignId: string; ticket: { status: "pending_approval"; approvalId: string }; recipients: number }> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("A campaign is { name, segmentId, channel, subject?, body, openTracking? }.");
   for (const k of Object.keys(input)) if (!["name", "segmentId", "channel", "subject", "body", "openTracking"].includes(k)) bad(`Unknown field ${k}.`);

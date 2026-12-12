@@ -284,17 +284,17 @@ describe("Marketers approve sends to contacts, never their own (issue #165)", ()
     assert.deepEqual(r.body.approval.decidedBy, { userId: marketer.user.id });
   });
 
-  test("a Marketer cannot approve a send their own action queued, in the API or the queue; they may reject it", async () => {
+  test("a Marketer approves a send their own action queued (role decides, issue #213); they may reject one too", async () => {
     const id = await queueSms(marketer);
     const card = (await list(marketer, "state=pending")).find((a) => a.approvalId === id);
     assert.ok(card, "it is in their inbox");
+    assert.equal(card.runBy.you, true);
     const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, marketer);
-    assert.equal(r.status, 403, JSON.stringify(r.body));
-    assert.equal(r.body.error.code, "approval.own_send");
-    const q = await k.post(`/test/approvals/${id}/approve`, { userId: marketer.user.id });
-    assert.equal(q.status, 409, "the queue refuses it for any caller");
-    assert.equal(q.body.approval.state, "pending");
-    const no = await A.post(`/approvals/${id}/decision`, { decision: "reject" }, marketer);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.approval.state, "approved");
+    assert.deepEqual(r.body.approval.decidedBy, { userId: marketer.user.id });
+    const id2 = await queueSms(marketer);
+    const no = await A.post(`/approvals/${id2}/decision`, { decision: "reject" }, marketer);
     assert.equal(no.status, 200, JSON.stringify(no.body));
     assert.equal(no.body.approval.state, "rejected");
   });

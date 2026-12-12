@@ -227,9 +227,9 @@ function approvalView(a: Approval, detail: boolean, viewer: ToolContext["user"])
     ...(a.scope === "kernel.upgrade" && req.rollback ? { rollback: rollbackView(req.rollback as RollbackInfo & { fromVersion: string }) } : {}),
     ...(a.requestedBy ? { requestedBy: a.requestedBy } : {}),
     ...(a.runBy ? { runBy: a.runBy } : {}),
-    // Issue #52: youAskedForIt = this user requested the sign-off (they may
-    // never approve it). youRanIt = their plugin action queued it (an Owner
-    // may still decide that one). Reading a ticket never grants a decision.
+    // Issue #52: youAskedForIt = this user requested the sign-off; youRanIt =
+    // their plugin action queued it. Plain information: reading a ticket never
+    // grants a decision, and role alone decides who may (issue #213).
     ...(requestedBy(viewer, a) ? { youAskedForIt: true } : {}),
     ...(ranBy(viewer, a) ? { youRanIt: true } : {}),
     title: untrustedText(a.title, a.plugin === CORE_REQUESTER ? "form" : "plugin"),
@@ -627,7 +627,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "request_automation",
     description:
-      'Ask for a plugin\'s automation to be turned on, with a daily cap (most messages it sends in a UTC day) and an end date (for example "2027-03-31", at most 365 days ahead). It only puts a ticket in the approval inbox; an Owner or a Marketer other than you must approve it. Once approved, its messages are sent without a sign-off each, still checked for consent. You cannot approve your own request.',
+      'Ask for a plugin\'s automation to be turned on, with a daily cap (most messages it sends in a UTC day) and an end date (for example "2027-03-31", at most 365 days ahead). It only puts a ticket in the approval inbox; an Owner or a Marketer must approve it in the app. Once approved, its messages are sent without a sign-off each, still checked for consent.',
     access: OWNER_MARKETER,
     effect: "ticket",
     inputSchema: obj(
@@ -640,17 +640,16 @@ export const MCP_TOOLS: McpTool[] = [
       ["plugin", "automation", "dailyCap", "endsAt"],
     ),
     handler: async (a, ctx) => {
-      // Requested over MCP: the requester rule (issue #27), nobody approves
-      // a sign-off they asked for, Owners included.
+      // Requested over MCP: recorded as requested_by; no tool approves it.
       const r = await requestAutomation(ctx.env, pluginName(a.plugin), a.automation as string, { dailyCap: a.dailyCap, endsAt: a.endsAt }, { userId: ctx.user.id, via: "mcp" });
       if (!r.ok) throw new ToolError(r.status === 404 ? "automation.unknown" : r.status === 400 ? "input.invalid" : "automation.waiting", r.error);
-      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was turned on. An Owner or a Marketer other than you must approve this ticket in the opensignoff approval inbox." };
+      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was turned on. An Owner or a Marketer must approve this ticket in the opensignoff approval inbox." };
     },
   },
   {
     name: "request_campaign",
     description:
-      "Ask to send one marketing message to a saved segment (segmentId from list_segments) on one channel, with one sign-off. The body (and an email's subject) is plain text; the only blanks allowed are {{ contact.name }}, {{ contact.firstName }}, {{ business.name }} and {{ business.address }}, with an optional default ({{ contact.firstName | there }}). The segment is resolved now: the contacts who may get a marketing message on the channel are frozen as the recipient list, and the ticket shows the message for a few of them, the count and who was left out and why. openTracking (email only) is a switch shown on the card; no pixel is added yet. It only puts a ticket in the approval inbox; an Owner or a Marketer other than you must approve it. Each recipient is checked again (consent, suppression, address) when sent.",
+      "Ask to send one marketing message to a saved segment (segmentId from list_segments) on one channel, with one sign-off. The body (and an email's subject) is plain text; the only blanks allowed are {{ contact.name }}, {{ contact.firstName }}, {{ business.name }} and {{ business.address }}, with an optional default ({{ contact.firstName | there }}). The segment is resolved now: the contacts who may get a marketing message on the channel are frozen as the recipient list, and the ticket shows the message for a few of them, the count and who was left out and why. openTracking (email only) is a switch shown on the card; no pixel is added yet. It only puts a ticket in the approval inbox; an Owner or a Marketer must approve it in the app. Each recipient is checked again (consent, suppression, address) when sent.",
     access: OWNER_MARKETER,
     effect: "ticket",
     inputSchema: obj(
@@ -666,10 +665,9 @@ export const MCP_TOOLS: McpTool[] = [
     ),
     handler: async (a, ctx) => {
       try {
-        // Requested over MCP: the requester rule (issue #27), nobody
-        // approves a sign-off they asked for, Owners included.
+        // Requested over MCP: recorded as requested_by; no tool approves it.
         const r = await createCampaign(ctx.env, a, { userId: ctx.user.id, via: "mcp" });
-        return { campaignId: r.campaignId, recipients: r.recipients, approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was sent. An Owner or a Marketer other than you must approve this ticket in the opensignoff approval inbox." };
+        return { campaignId: r.campaignId, recipients: r.recipients, approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was sent. An Owner or a Marketer must approve this ticket in the opensignoff approval inbox." };
       } catch (err) {
         if (err instanceof CampaignInputError) throw new ToolError(err.code, err.message);
         throw err;
@@ -927,7 +925,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "list_approvals",
     description:
-      "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for (youAskedForIt: they can never approve those), and the sends their plugin actions queued (youRanIt: a Staff member can only read these, an Owner may still decide them). An approved ticket with `failure` did not go through. An approved ticket with `deferredUntil` has not been sent yet: it waits for the daily sending limit and goes out after that time (UTC). This tool cannot decide anything.",
+      "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for (youAskedForIt), and the sends their plugin actions queued (youRanIt; a Staff member can only read these). An approved ticket with `failure` did not go through. An approved ticket with `deferredUntil` has not been sent yet: it waits for the daily sending limit and goes out after that time (UTC). This tool cannot decide anything.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ state: { enum: ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn", "all"] }, plugin: { type: "string", maxLength: 40 } }),

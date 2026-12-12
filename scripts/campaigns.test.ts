@@ -152,10 +152,7 @@ describe("a campaign to 500 contacts: one sign-off, exactly the snapshot", () =>
     for (const id of s.ids.slice(0, 5)) assert.ok(!JSON.stringify(raw).includes(id));
   });
 
-  test("the card: the Marketer who asked cannot approve it; the shell shows the message for a sample, the rule, the count and the exclusions", async () => {
-    const own = await decide(c.ticket.approvalId, "approve", marketer);
-    assert.equal(own.status, 403);
-    assert.equal(own.body.error.code, "approval.own_send");
+  test("the card: the shell shows the message for a sample, the rule, the count and the exclusions", async () => {
     const shell = new Shell(shellClient(owner), () => {}, FORMAT);
     const node = byId(await shell.render(parseHash("#/approvals")), `approval-${c.ticket.approvalId}`);
     const text = textContent(node);
@@ -367,7 +364,7 @@ describe("what a campaign may be", () => {
     assert.equal((await A.get("/campaigns", staff)).status, 403);
   });
 
-  test("over MCP: the requester rule, so even an Owner cannot approve a campaign they asked for", async () => {
+  test("over MCP: an Owner approves a campaign their own token asked for (issue #213)", async () => {
     const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "campaigns" }, owner);
     assert.equal(t.status, 201, JSON.stringify(t.body));
     const client = new Client({ name: "opensignoff-test", version: "1.0.0" });
@@ -377,10 +374,9 @@ describe("what a campaign may be", () => {
       assert.ok(!r.isError, r.content[0].text);
       const out = JSON.parse(r.content[0].text);
       assert.equal(out.recipients, 3);
-      const own = await decide(out.approvalId, "approve", owner);
-      assert.equal(own.status, 403);
-      assert.equal(own.body.error.code, "approval.own_request");
-      await approve(out.approvalId, marketer);
+      const seen = JSON.parse(((await client.callTool({ name: "get_approval", arguments: { approvalId: out.approvalId } })) as { content: { text: string }[] }).content[0].text);
+      assert.equal(seen.approval.youAskedForIt, true);
+      await approve(out.approvalId, owner);
       const listed = (await client.callTool({ name: "list_campaigns", arguments: {} })) as { content: { text: string }[] };
       assert.ok(listed.content[0].text.includes(out.campaignId));
     } finally {

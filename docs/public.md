@@ -175,7 +175,7 @@ The parser: HTMLRewriter (built into workerd) as a tokenizer, feeding element, t
 
 **Paths:** lowercase letters, digits, `-` and `/`, starting with `/`, at most 100 characters, no `//`, no trailing `/` except the root, not `/` itself, not under `/_os/`. One live page per path. Publishing to a path that holds another plugin's page is refused; publishing to its own path replaces the page once approved.
 
-**Who decides.** The same rule as other scope tickets: `mayDecide` in `approvals.ts` lets Owners decide. The person who ran the action is recorded like `run_by` on a gated send (issue #52): they can read the ticket and its outcome, and it does not block them. A one-Owner business can publish its own page: the Owner may approve a publish their own action or AI client asked for, alone (owner decision 5). When an AI client asks through `request_approval` instead, the existing `requested_by` rule applies and that user cannot approve it.
+**Who decides.** The same rule as other scope tickets: `mayDecide` in `approvals.ts` lets Owners decide. The person who ran the action is recorded like `run_by` on a gated send (issue #52): they can read the ticket and its outcome, and it does not block them. A one-Owner business can publish its own page: the Owner may approve a publish their own action or AI client asked for, alone (owner decision 5). The same holds when an AI client asks through `request_approval`: the person who asked may approve it (issue #213); no MCP tool approves anything.
 
 **What the approver sees (risk 3).** The card is built by the kernel from the stored ticket:
 
