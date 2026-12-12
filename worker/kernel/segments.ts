@@ -27,6 +27,7 @@ import { sha256, type KernelEnv } from "./env.ts";
 import { defaultCountryCode } from "./phone.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
+import { deleteOwnerThings, deleteThing, getThing, insertThing, listThings, StoreFull, updateThing, type Thing } from "./store.ts";
 import { addressFingerprint, normalizeAddress, suppressionAddresses } from "./suppression.ts";
 import type { Manifest } from "../../contract/v0/validate.ts";
 import { consentChannel, describeRule, pluginRuleProblems, readRule, ruleProblems, SEGMENT_NAME_MAX, type FieldDecl, type SegmentChannel, type SegmentClause, type SegmentRule } from "../../src/shell/segment-rule.ts";
@@ -67,8 +68,6 @@ export type Segment = {
   updatedAt: string;
 };
 
-type SegmentRow = { id: string; name: string; rule: string; plugin: string | null; created_by: string | null; updated_by: string | null; created_at: string; updated_at: string };
-const toSegment = (r: SegmentRow): Segment => ({ id: r.id, name: r.name, rule: JSON.parse(r.rule) as SegmentRule, plugin: r.plugin, createdBy: r.created_by, updatedBy: r.updated_by, createdAt: r.created_at, updatedAt: r.updated_at });
 
 export { pluginRuleProblems };
 
@@ -473,16 +472,28 @@ function checkName(v: unknown): string {
   return v.trim();
 }
 
+// Segments are things of kind "segment" in the store (docs/store.md): the
+// rule is the thing's `rule` field, the plugin that made one its owner.
+const toSegment = (t: Thing): Segment => ({ id: t.id, name: t.name, rule: t.data.rule as SegmentRule, plugin: t.owner === "core" ? null : t.owner, createdBy: t.createdBy, updatedBy: t.updatedBy, createdAt: t.createdAt, updatedAt: t.updatedAt });
+
 export async function listSegments(env: KernelEnv): Promise<Segment[]> {
-  const db = await database(env);
-  return (await db.prepare("SELECT * FROM segments ORDER BY name, id").all<SegmentRow>()).results.map(toSegment);
+  return (await listThings(env, "segment")).things.map(toSegment);
 }
 
 export async function getSegment(env: KernelEnv, id: unknown): Promise<Segment | null> {
-  if (typeof id !== "string" || id === "") return null;
-  const db = await database(env);
-  const r = await db.prepare("SELECT * FROM segments WHERE id = ?").bind(id).first<SegmentRow>();
-  return r ? toSegment(r) : null;
+  const t = await getThing(env, id, "segment");
+  return t ? toSegment(t) : null;
+}
+
+// Checks a segment's rule for its author: the rule language, and for a
+// plugin the limits of what its rule may read. Throws SegmentInputError.
+export async function checkSegmentRule(env: KernelEnv, rule: unknown, by: SegmentAuthor): Promise<SegmentRule> {
+  const checked = await checkRule(env, rule);
+  if (by.kind === "plugin") {
+    const p = pluginRuleProblems(by.manifest, checked);
+    if (p.length) throw new SegmentInputError(p);
+  }
+  return checked;
 }
 
 // Creates a segment, or with `id` changes one. A workspace user (the API
@@ -494,57 +505,37 @@ export async function saveSegment(env: KernelEnv, input: unknown, by: SegmentAut
   const extra = Object.keys(i).filter((k) => !["id", "name", "rule"].includes(k));
   if (extra.length) throw new SegmentInputError([`unknown field ${extra.join(", ")}`]);
   const name = checkName(i.name);
-  const rule = await checkRule(env, i.rule);
-  if (by.kind === "plugin") {
-    const p = pluginRuleProblems(by.manifest, rule);
-    if (p.length) throw new SegmentInputError(p);
-  }
-  const plugin = by.kind === "plugin" ? by.manifest.name : null;
+  const rule = await checkSegmentRule(env, i.rule, by);
+  const owner = by.kind === "plugin" ? by.manifest.name : "core";
   const who = by.kind === "user" ? by.userId : null;
-  const db = await database(env);
-  const now = new Date().toISOString();
   if (i.id !== undefined) {
     const s = await getSegment(env, i.id);
-    if (!s || s.plugin !== plugin) {
+    if (!s || (s.plugin ?? "core") !== owner) {
       if (s && by.kind === "user") throw new SegmentInputError([`This segment was made by the plugin ${s.plugin}; only it can change it. You can delete it.`]);
       return null;
     }
-    await db.prepare("UPDATE segments SET name = ?, rule = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(name, JSON.stringify(rule), who, now, s.id).run();
-    return getSegment(env, s.id);
+    return toSegment(await updateThing(env, s.id, { name, data: { rule }, by: who, links: [] }));
   }
-  const id = crypto.randomUUID();
-  // The caps are checked in the insert itself, so two saves cannot both
-  // take the last place.
-  const r = await db
-    .prepare(
-      `INSERT INTO segments (id, name, rule, plugin, created_by, updated_by, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM segments) < ? AND (? IS NULL OR (SELECT COUNT(*) FROM segments WHERE plugin = ?) < ?)`,
-    )
-    .bind(id, name, JSON.stringify(rule), plugin, who, who, now, now, MAX_SEGMENTS, plugin, plugin, MAX_PLUGIN_SEGMENTS)
-    .run();
-  if ((r.meta.changes ?? 0) === 0) {
-    throw new SegmentInputError([plugin ? `A plugin may keep at most ${MAX_PLUGIN_SEGMENTS} segments, and the workspace ${MAX_SEGMENTS}. Delete one first.` : `The workspace may keep at most ${MAX_SEGMENTS} segments. Delete one first.`]);
+  try {
+    return toSegment(await insertThing(env, { kind: "segment", owner, name, data: { rule }, by: who, links: [] }, { kindCap: MAX_SEGMENTS, ...(owner !== "core" ? { ownerCap: MAX_PLUGIN_SEGMENTS } : {}) }));
+  } catch (err) {
+    if (!(err instanceof StoreFull)) throw err;
+    throw new SegmentInputError([owner !== "core" ? `A plugin may keep at most ${MAX_PLUGIN_SEGMENTS} segments, and the workspace ${MAX_SEGMENTS}. Delete one first.` : `The workspace may keep at most ${MAX_SEGMENTS} segments. Delete one first.`]);
   }
-  return getSegment(env, id);
 }
 
 // A workspace user may delete any segment; a plugin only its own. False
 // when there is no such segment (or it is not the plugin's).
 export async function deleteSegment(env: KernelEnv, id: unknown, by: { kind: "user" } | { kind: "plugin"; plugin: string }): Promise<boolean> {
   if (typeof id !== "string" || id === "") return false;
-  const db = await database(env);
-  const r =
-    by.kind === "user"
-      ? await db.prepare("DELETE FROM segments WHERE id = ?").bind(id).run()
-      : await db.prepare("DELETE FROM segments WHERE id = ? AND plugin = ?").bind(id, by.plugin).run();
-  return (r.meta.changes ?? 0) > 0;
+  return deleteThing(env, id, { kind: "segment", ...(by.kind === "plugin" ? { owner: by.plugin } : {}) });
 }
 
 // The segments a plugin made, when its data is deleted or a clean install
-// starts (supervisor.ts, like the contact field values).
+// starts (supervisor.ts, like the contact field values). The store deletes
+// the plugin's other things, and its fields on other things, with them.
 export async function deletePluginSegments(env: KernelEnv, plugin: string): Promise<number> {
-  const db = await database(env);
-  return (await db.prepare("DELETE FROM segments WHERE plugin = ?").bind(plugin).run()).meta.changes ?? 0;
+  return deleteOwnerThings(env, plugin);
 }
 
 // A segment as the API and MCP show it: name and rule are text a person or
