@@ -240,3 +240,18 @@ test("deliverContactMessage: a ticket without a footer still sends; a changed bu
   assert.match((refused as any).reason, /changed after this email was approved/);
   assert.equal(b.sent.length, 2);
 });
+
+// Issue #229 (docs/store.md section 6): an approved HTML version goes to the
+// binding as html next to the text, and both end with the kernel's footer.
+test("an HTML email: html and text together, each with the business footer and the unsubscribe line", async () => {
+  const env = await setup();
+  const b = fakeBinding();
+  const r = await cloudflareEmailChannel(env, b).send("jane@example.com", MESSAGE, { ...MARKETING, html: "<h1>Hi Jane</h1><p>Your refill is due.</p>" });
+  assert.equal(r.ok, true);
+  const m = b.sent[0];
+  assert.ok(m.text.startsWith("Your refill is due.\n\n-- \nNail Studio\n"), m.text);
+  assert.match(m.html, /^<!DOCTYPE html>/);
+  assert.match(m.html, /<h1>Hi Jane<\/h1><p>Your refill is due\.<\/p><\/div><hr>/);
+  assert.match(m.html, /Nail Studio<br>1 Main St, Example City/);
+  assert.match(m.html, /To stop, reply to this email and ask to unsubscribe\./);
+});

@@ -290,6 +290,17 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return [];
       case "PAGES.unpublish":
         return obj(args[0], "call").refused ?? null;
+      // STORE (contract 0.5): a preview reads nothing real and keeps nothing.
+      case "STORE.list":
+        return { things: [], next: null };
+      case "STORE.get":
+        return null;
+      case "STORE.save": {
+        const input = (args[1] ?? {}) as { id?: unknown; name?: unknown; data?: unknown };
+        return { id: typeof input.id === "string" ? input.id : `preview-${crypto.randomUUID()}`, kind: String(args[0]), owner: plugin, name: typeof input.name === "string" ? input.name : "", data: input.data ?? {}, revision: 1, updatedAt: new Date().toISOString() };
+      }
+      case "STORE.delete":
+        return null;
       default:
         throw new Error(`${key} is not available in a preview`);
     }

@@ -183,7 +183,8 @@ export async function saveThing(env: KernelEnv, kindName: string, input: SaveInp
   const before = input.id !== undefined ? await getThing(env, input.id, kind.name) : null;
   if (input.id !== undefined && !before) throw new ThingError(404, "thing.unknown", [`No ${kind.name} has that id.`]);
   const patch = (input.data ?? {}) as Record<string, unknown>;
-  const refused = mayWrite(actor, kind, before, typeof patch === "object" && patch !== null ? patch : {});
+  let refused = mayWrite(actor, kind, before, typeof patch === "object" && patch !== null ? patch : {});
+  if (!refused && actor.kind === "plugin" && before && before.owner !== actor.manifest.name && input.name !== undefined && input.name !== before.name) refused = `plugin ${actor.manifest.name} may not rename a ${kind.name} it did not make`;
   if (refused) throw new ThingError(403, "store.forbidden", [refused]);
   const name = input.name ?? before?.name;
   const problems: string[] = [];
@@ -219,8 +220,9 @@ export async function removeThing(env: KernelEnv, kindName: string, id: string, 
   if (!t) throw new ThingError(404, "thing.unknown", [`No ${kind.name} has that id.`]);
   if (actor.kind === "user" && actor.role === "staff") throw new ThingError(403, "store.forbidden", ["Only an Owner or a Marketer deletes things in the store."]);
   if (actor.kind === "plugin" && t.owner !== actor.manifest.name) throw new ThingError(403, "store.forbidden", [`plugin ${actor.manifest.name} deletes only what it made`]);
-  const users = await linkedFrom(env, id);
-  if (users.length) throw new ThingError(409, "thing.linked", [`${users.length === 1 ? "A thing links" : `${users.length} things link`} to this ${kind.name} (${users.slice(0, 3).map((u) => `${u.kind} ${u.name}`).join(", ")}). Change or delete ${users.length === 1 ? "it" : "them"} first.`]);
+  // What linked to it keeps the link; reading it shows the target as gone,
+  // and a campaign whose template or segment is gone is refused when it is
+  // asked for.
   await deleteThing(env, id);
 }
 

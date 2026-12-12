@@ -13,7 +13,10 @@ import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { unstable_startWorker } from "wrangler";
+import { httpClient, type KernelClient } from "../src/shell/client.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
+import { parseHash, Shell } from "../src/shell/routes.ts";
+import { findAll, textContent } from "../src/shell/vdom.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
 
@@ -65,6 +68,15 @@ async function toolError(name: string, args: Record<string, unknown>): Promise<s
   return r.content[0].text;
 }
 const text = (v: unknown) => (v as { text: string }).text;
+function shellClient(as: Session): KernelClient {
+  return httpClient(new URL("/api", k.url).href, (input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("cookie", as.cookie);
+    if ((init?.method ?? "GET") !== "GET") headers.set("origin", k.url.origin);
+    return fetch(input, { ...init, headers });
+  });
+}
+const shell = (as: Session) => new Shell(shellClient(as), () => {}, { locale: "en-US", timeZone: "UTC" });
 
 async function card(id: string) {
   const r = await A.get(`/approvals/${id}`, owner);
@@ -121,8 +133,6 @@ describe("an HTML template, a campaign that uses it, one sign-off, HTML plus tex
     campaignId = c.thing.id;
     const read = await tool("get_thing", { kind: "campaign", id: campaignId });
     assert.ok(read.links.some((l: { id: string }) => l.id === templateId), JSON.stringify(read.links));
-    // The template is in use: it cannot be deleted.
-    assert.match(await toolError("delete_thing", { kind: "template", id: templateId }), /links to this template/);
     const r = await tool("send_campaign", { campaignId });
     assert.equal(r.recipients, 2);
     approvalId = r.approvalId;
@@ -140,6 +150,11 @@ describe("an HTML template, a campaign that uses it, one sign-off, HTML plus tex
     assert.match(html, /<strong>winter colours<\/strong>/);
     assert.match(html, /1 Main St, Example City/);
     assert.match(html, /unsubscribe/);
+    // In the app: the card frames the HTML version and still offers Approve.
+    const page = await shell(owner).render(parseHash("#/approvals"));
+    const frames = findAll(page, (e) => e.tag === "iframe").map((e) => e.attrs.src);
+    assert.ok(frames.includes(`/api/approvals/${approvalId}/email/0`), JSON.stringify(frames));
+    assert.ok(findAll(page, (e) => e.tag === "button" && textContent(e) === "Approve").length > 0, "Approve is offered");
   });
 
   test("approved, each recipient gets the HTML and the text, each with the footer", async () => {
@@ -228,9 +243,14 @@ describe("a plugin adds a field to templates", () => {
     assert.equal(call.body.result.ok, true, JSON.stringify(call.body.result));
     const read = await tool("get_thing", { kind: "template", id: t.thing.id });
     assert.equal(read.thing.data[`${plugin}.season`], "winter");
+    // In the app: the editor shows the plugin's field, named as the plugin's.
+    const editor = textContent(await shell(owner).render(parseHash(`#/store/template/${t.thing.id}`)));
+    assert.match(editor, new RegExp(`Season \\(from ${plugin}\\)`));
     // Not the template's own text: that is the workspace's.
     const refused = await k.post(`/test/plugins/${plugin}/actions/call`, { input: { o: { method: "save", args: ["template", { id: t.thing.id, data: { text: "Changed." } }] } } });
     assert.equal(refused.body.result.ok, false);
+    const renamed = await k.post(`/test/plugins/${plugin}/actions/call`, { input: { o: { method: "save", args: ["template", { id: t.thing.id, name: "Mine now" }] } } });
+    assert.equal(renamed.body.result.ok, false, JSON.stringify(renamed.body.result));
     assert.equal(text((await tool("get_thing", { kind: "template", id: t.thing.id })).thing.data.text), "Hello.");
   });
 });

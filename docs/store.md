@@ -125,7 +125,7 @@ Text that a plugin wrote leaves the kernel wrapped as `untrusted_text` with sour
 
 ## 3. Links
 
-A `link` field holds the id of another thing. Links are live inside the store: a campaign shows the template as it is now. They are frozen at the gate: when a campaign is asked for, the template's subject, text and HTML are copied into the send record and the ticket, so changing the template while the ticket waits, or after it was approved, changes nothing that goes out. The card shows the template's id and revision as they were.
+A `link` field holds the id of another thing. Links are live inside the store: a campaign shows the template as it is now. They are frozen at the gate: when a campaign is asked for, the template's subject, text and HTML are copied into the send record and the ticket, so changing the template while the ticket waits, or after it was approved, changes nothing that goes out. The card shows the template's id and revision as they were. A thing can be deleted while others link to it; reading them shows the link as gone, and a campaign whose template or segment is gone is refused when it is asked for.
 
 ## 4. The gate
 

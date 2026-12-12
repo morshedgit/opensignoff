@@ -1046,7 +1046,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "delete_thing",
-    description: "Delete a thing. A thing another thing links to (a template a campaign uses) cannot be deleted until that link goes. A live page stays live; unpublish_page takes it down.",
+    description: "Delete a thing. What linked to it shows the link as gone, and a campaign whose template or segment is gone is refused when it is sent. A live page stays live; unpublish_page takes it down.",
     access: OWNER_MARKETER,
     effect: "write",
     inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", minLength: 1, maxLength: 100 } }, ["kind", "id"]),
