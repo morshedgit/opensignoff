@@ -53,20 +53,17 @@ test("a negative value is refused: it could pull the kernel's footer out of sigh
   await refused('<div style="margin-bottom: -2000px">x</div>', /Negative/);
 });
 
-test("text the approver cannot see is refused: display:none, zero sizes, height outside tables, a tall line-height", async () => {
+test("display:none, the font shorthand and max-height are refused; other hiding shows in the view without styles", async () => {
   await refused('<div style="display: none">x</div>', /display: none/);
-  await refused('<p style="font-size: 0">x</p>', /font-size: 0/);
-  await refused('<p style="font-size:0px">x</p>', /font-size: 0/);
-  await refused('<p style="line-height: 0">x</p>', /line-height: 0/);
-  await refused('<div style="max-height: 0">x</div>', /max-height is not allowed/);
-  await refused('<div style="height: 0">x</div>', /only on table, td, th and img/);
-  await refused('<table><tbody><tr><td style="height:0">x</td></tr></tbody></table>', /height: 0/);
-  await refused('<p style="line-height: 101px">x</p>', /at most 100px/);
-  await refused('<p style="line-height: 4">x</p>', /at most 100px/);
-  await refused('<p style="line-height: 50vh">x</p>', /at most 100px/);
   await refused('<p style="font: 0/0 serif">x</p>', /font is not allowed/);
-  const ok = await checkEmailHtml(env, '<table style="height:200px"><tbody><tr><td style="height:40px;line-height:24px">x</td></tr></tbody></table><p style="line-height:1.5;display:block">y</p>');
-  assert.equal(ok.ok, true, JSON.stringify(ok));
+  await refused('<div style="max-height: 0">x</div>', /max-height is not allowed/);
+  const r = await checkEmailHtml(env, '<p style="margin-left:99999px">Hidden by a margin</p><p style="font-size:0.0001px">Hidden by a size</p>' + DESIGNED);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  if (!r.ok) return;
+  assert.match(r.bare, /<p>Hidden by a margin<\/p><p>Hidden by a size<\/p>/);
+  assert.match(r.bare, /<p>See you soon\.<\/p>/, "<font> is reduced to its text");
+  assert.doesNotMatch(r.bare, /\s(style|bgcolor|color|align|valign|border|cellpadding|cellspacing|width|height)=|<font/);
+  assert.match(r.bare, /<a href="https:\/\/example\.com\/book" rel="noopener noreferrer">Book now<\/a>/);
 });
 
 test("a <style> block, an external image, a javascript: link and a blank in a style are refused", async () => {

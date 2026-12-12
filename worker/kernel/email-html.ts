@@ -29,7 +29,10 @@ const STAND_IN = "https://email.invalid";
 // asset:<id> (what a template stores; it checks back to itself). `sent`:
 // the same with each image at its absolute public URL (what a campaign
 // freezes and sends). `assets`: each image with the SHA-256 of its bytes.
-export type EmailHtmlCheck = { ok: true; html: string; sent: string; assets: PageAsset[] } | { ok: false; problems: string[] };
+// `bare`: `sent` with every style and old presentation attribute removed,
+// for the approval card (text a style hides there shows in a mail app that
+// drops styles).
+export type EmailHtmlCheck = { ok: true; html: string; sent: string; bare: string; assets: PageAsset[] } | { ok: false; problems: string[] };
 
 function blankInTag(html: string): boolean {
   for (let at = html.indexOf("{{"); at !== -1; at = html.indexOf("{{", at + 2)) if (html.lastIndexOf("<", at) > html.lastIndexOf(">", at)) return true;
@@ -54,7 +57,7 @@ export async function checkEmailHtml(env: KernelEnv, html: string): Promise<Emai
   if (problems.length) return { ok: false, problems };
   const checked = await publicAssets(env, r.assets);
   if (checked.problems.length) return { ok: false, problems: checked.problems.map((p) => p.message) };
-  return { ok: true, html: r.fragment, sent: r.body, assets: checked.assets };
+  return { ok: true, html: r.fragment, sent: r.body, bare: r.bare ?? "", assets: checked.assets };
 }
 
 // The approval card's frame of one email (api.ts): the document as sent,
@@ -84,7 +87,9 @@ export function renderEmailHtml(html: string, name: string | null, business: { n
 // unsubscribe link as a link).
 // `unsubscribeUrl` "standin": the approval card's view, where the link is
 // made for each person when the email is sent.
-export function emailDocument(bodyHtml: string, footer: { business: { name: string; address: string }; marketing: boolean; unsubscribeUrl: string | null | "standin" }): string {
+// `bare`: the card's view without styles, where the kernel's wrapper has
+// none either.
+export function emailDocument(bodyHtml: string, footer: { business: { name: string; address: string }; marketing: boolean; unsubscribeUrl: string | null | "standin" }, bare = false): string {
   const b = footer.business;
   const lines = [`<p>${escText(b.name)}<br>${escText(b.address)}</p>`];
   if (footer.marketing) {
@@ -96,7 +101,7 @@ export function emailDocument(bodyHtml: string, footer: { business: { name: stri
         : `<p>You are getting this email because you agreed to hear from ${escText(b.name)}. To stop, reply to this email and ask to unsubscribe.</p>`,
     );
   }
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div style="overflow:hidden">${bodyHtml}</div><hr><div>${lines.join("")}</div></body></html>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${bare ? "<div>" : '<div style="overflow:hidden">'}${bodyHtml}</div><hr><div>${lines.join("")}</div></body></html>`;
 }
 
 export { TemplateError };

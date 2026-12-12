@@ -76,6 +76,9 @@ export type CampaignRequest = {
   // SHA-256 of its bytes at the ask. Approval makes these public at
   // /_os/a/<id>, where `html` links them.
   images?: PageAsset[];
+  // `html` with its look removed (email-html.ts), shown on the card under
+  // the styled version. Older tickets have none.
+  bareHtml?: string;
   templateRef?: { id: string; name: string; revision: number };
   // The campaign thing this send is for (older tickets have none).
   thingId?: string;
@@ -188,6 +191,7 @@ export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId
   let template: MessageTemplate;
   let html: string | null = null;
   let images: PageAsset[] = [];
+  let bareHtml: string | null = null;
   let templateRef: CampaignRequest["templateRef"];
   if (typeof d.template === "string") {
     const t = await getThing(env, d.template, "template");
@@ -200,6 +204,7 @@ export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId
       // Frozen as sent: images at their absolute public URLs.
       html = checked.sent;
       images = checked.assets;
+      bareHtml = checked.bare;
     }
     templateRef = { id: t.id, name: t.name, revision: t.revision };
   } else {
@@ -301,6 +306,7 @@ export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId
     template,
     ...(html !== null ? { html } : {}),
     ...(images.length > 0 ? { images } : {}),
+    ...(bareHtml !== null ? { bareHtml } : {}),
     ...(templateRef ? { templateRef } : {}),
     thingId: thing.id,
     segment: { id: segment.id, name: segment.name, rule: audience.rule, description: audience.description },
@@ -357,14 +363,18 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
       rendered = null;
     }
     let html: string | null = null;
+    let bareHtml: string | null = null;
     if (req.html !== undefined && rendered) {
       try {
         html = renderEmailHtml(req.html, r.name, req.business);
+        if (req.bareHtml !== undefined) bareHtml = renderEmailHtml(req.bareHtml, r.name, req.business);
       } catch {
         html = null;
+        bareHtml = null;
       }
     }
-    return { contactId: r.contact_id, name: r.name, address: r.address, message: rendered ? { ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}), body: rendered.body, ...(html !== null ? { html } : {}) } : null, vars: rendered?.vars ?? [] };
+    const message = rendered ? { ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}), body: rendered.body, ...(html !== null ? { html } : {}), ...(html !== null && bareHtml !== null ? { bareHtml } : {}) } : null;
+    return { contactId: r.contact_id, name: r.name, address: r.address, message, vars: rendered?.vars ?? [] };
   });
   // Issue #214: who recorded consent through an MCP client, by name as it
   // is now (a user's own text: the shell shows it as text).

@@ -53,6 +53,10 @@ export type PageOk = {
   document: string;
   // The served fragment alone (images as their public URLs).
   body: string;
+  // Email only: `body` with every style and old presentation attribute
+  // removed and <font> reduced to its content, as a mail app that drops
+  // styles shows it.
+  bare?: string;
   style: string;
   styleHash: string;
   links: PageLink[];
@@ -571,7 +575,7 @@ function attributeValue(el: El, name: string, value: string, ctx: Ctx, at: numbe
     case "href":
       return resolveHref(value, ctx, at);
     case "style":
-      return checkStyleAttribute(value, el.tag, problems, () => where(at)) ? value : null;
+      return checkStyleAttribute(value, problems, () => where(at)) ? value : null;
     case "bgcolor":
     case "color":
       if (!COLOUR.test(value)) {
@@ -675,15 +679,23 @@ export const swapImageSrcs = (doc: string, links: Map<string, string>): string =
 // `served` writes what the public gets: images as /_os/a/<id> and off-site
 // links with rel="noopener noreferrer". Without it, the canonical fragment in
 // the plugin's own vocabulary, which checks back to itself.
-function serialize(nodes: Node[], served: boolean, origin: string, assetBase = ASSET_PATH): string {
+// `bare`: an email with its look removed (PageOk.bare): no style, no old
+// presentation attribute, and <font> reduced to its content.
+const PRESENTATION_ATTRS = new Set(["style", "bgcolor", "color", "align", "valign", "border", "cellpadding", "cellspacing", "width", "height"]);
+function serialize(nodes: Node[], served: boolean, origin: string, assetBase = ASSET_PATH, bare = false): string {
   let out = "";
   for (const n of nodes) {
     if (typeof n === "string") {
       out += escText(n);
       continue;
     }
+    if (bare && EMAIL_ELEMENTS.has(n.tag)) {
+      out += serialize(n.children, served, origin, assetBase, bare);
+      continue;
+    }
     out += `<${n.tag}`;
     for (const [name, value] of n.attrs) {
+      if (bare && PRESENTATION_ATTRS.has(name)) continue;
       const v = served && name === "src" ? assetBase + value.slice("asset:".length) : value;
       out += name === "open" ? " open" : ` ${name}="${escAttr(v)}"`;
     }
@@ -694,7 +706,7 @@ function serialize(nodes: Node[], served: boolean, origin: string, assetBase = A
     out += ">";
     if (VOID.has(n.tag)) continue;
     if (n.tag === "pre" && typeof n.children[0] === "string" && n.children[0].startsWith("\n")) out += "\n";
-    out += serialize(n.children, served, origin, assetBase);
+    out += serialize(n.children, served, origin, assetBase, bare);
     out += `</${n.tag}>`;
   }
   return out;
@@ -1117,12 +1129,11 @@ function checkCss(css: string, problems: Problems, assets: string[]): { served: 
 // no function but the colour ones (so no expression(), image-set(), var()
 // or calc()), no braces or brackets, no `!`. Properties come from
 // EMAIL_STYLE_PROPERTIES. No negative number: a negative margin could pull
-// the kernel's footer, which follows the template, out of sight. Nothing
-// that hides text from the approver while a mail app that drops styles
-// shows it: no display:none, no zero font-size, height or line-height, no
-// height but on table, td, th and img, and line-height at most 100px (or 3
-// times the font size). No `font` shorthand, which would set size and line
-// height around these checks.
+// the kernel's footer, which follows the template, out of sight. No
+// display:none and no `font` shorthand. Other ways a style can hide text
+// from the approver (a tiny size, a huge margin, a colour matching the
+// background) are not chased one by one: the card also shows the email
+// with every style removed (`bare`), as some mail apps show it.
 const EMAIL_STYLE_PROPERTIES = new Set([
   "color", "background", "background-color",
   "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-decoration", "text-transform",
@@ -1132,25 +1143,7 @@ const EMAIL_STYLE_PROPERTIES = new Set([
   "width", "max-width", "min-width", "height", "display", "vertical-align",
 ]);
 const STYLE_FUNCTIONS = new Set(["rgb", "rgba", "hsl", "hsla"]);
-const HEIGHT_ELEMENTS = new Set(["table", "td", "th", "img"]);
-const NUMBER = /^([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)([a-zA-Z%]*)$/;
-
-// What a declaration's value may not be, beyond its tokens (above).
-function hidingProblem(prop: string, values: Tok[], tag: string): string | null {
-  const nums = values.flatMap((t) => (t.t === "num" ? [NUMBER.exec(t.v)] : [])).map((m) => (m ? { n: Number(m[1]), unit: m[2].toLowerCase() } : { n: NaN, unit: "" }));
-  if (prop === "display" && values.some((t) => t.t === "ident" && t.v.toLowerCase() === "none")) return "display: none is not allowed in an email: a mail app that drops styles would show what the approver does not see.";
-  if (prop === "height" && !HEIGHT_ELEMENTS.has(tag)) return `height is allowed only on table, td, th and img, not on <${tag}>.`;
-  if ((prop === "font-size" || prop === "height" || prop === "line-height") && nums.some((x) => !(x.n > 0))) return `${prop}: 0 is not allowed in an email: it hides text from the approver that a mail app may show.`;
-  if (prop === "line-height") {
-    for (const x of nums) {
-      const max = x.unit === "px" ? 100 : x.unit === "%" ? 300 : x.unit === "" || x.unit === "em" || x.unit === "rem" ? 3 : 0;
-      if (!(x.n <= max)) return "line-height can be at most 100px, 300% or 3 (em, rem or a plain number) in an email.";
-    }
-  }
-  return null;
-}
-
-function checkStyleAttribute(value: string, tag: string, problems: Problems, here: () => string): boolean {
+function checkStyleAttribute(value: string, problems: Problems, here: () => string): boolean {
   const before = problems.list.length;
   const refuse = (message: string) => problems.add("email.style", message, here());
   if (value.length > 2000) refuse("A style can be at most 2000 characters.");
@@ -1187,8 +1180,7 @@ function checkStyleAttribute(value: string, tag: string, problems: Problems, her
       }
     }
     if (depth !== 0) return refuse("A `(` is never closed.");
-    const hiding = hidingProblem(prop.v.toLowerCase(), sig.slice(2), tag);
-    if (hiding) refuse(hiding);
+    if (prop.v.toLowerCase() === "display" && sig.some((t) => t.t === "ident" && t.v.toLowerCase() === "none")) refuse("display: none is not allowed in an email: a mail app that drops styles would show what the approver does not see.");
   };
   for (const tk of toks) {
     if (tk.t === ";") declaration();
@@ -1323,7 +1315,8 @@ export async function checkPage(input: PageInput, opts: PageOptions): Promise<Pa
 
   const style = pageStyle(checked.served);
   const links = ctx.links;
-  const body = serialize(tree.children, true, origin, opts.email ? opts.email.assetOrigin + ASSET_PATH : ASSET_PATH);
+  const assetBase = opts.email ? opts.email.assetOrigin + ASSET_PATH : ASSET_PATH;
+  const body = serialize(tree.children, true, origin, assetBase);
   return {
     ok: true,
     fragment: serialize(tree.children, false, origin),
@@ -1332,6 +1325,7 @@ export async function checkPage(input: PageInput, opts: PageOptions): Promise<Pa
     description,
     document: pageDocument({ title: title as string, description, style, body }),
     body,
+    ...(opts.email ? { bare: serialize(tree.children, true, origin, assetBase, true) } : {}),
     style,
     styleHash: await styleHash(style),
     links,

@@ -709,7 +709,13 @@ function emailFrame(p: unknown, message: unknown, i: number): (VNode | null)[] |
   if (!isPreviewPath(src)) return null;
   const by = (p as { textOnlyBy?: unknown }).textOnlyBy;
   const note = typeof by === "string" ? h("p", { class: "notice", id: `text-only-${i}` }, `Email goes out through the provider ${by}, which sends the text version only; the HTML version below is not sent.`) : null;
-  return [note, h("p", {}, h("strong", {}, "HTML version:")), previewFrame(src, `The HTML version of the email for recipient ${i + 1}`, "email-frame"), h("p", {}, h("strong", {}, "Text version:"))];
+  // Text a style hides here still shows in a mail app that drops styles,
+  // so the email is shown a second time with every style removed.
+  const bare =
+    typeof (message as { bareHtml?: unknown }).bareHtml === "string"
+      ? [h("p", {}, h("strong", {}, "Without styles: how some mail apps show it:")), previewFrame(`${src}/bare`, `The HTML version of the email for recipient ${i + 1}, without styles`, "email-frame")]
+      : [];
+  return [note, h("p", {}, h("strong", {}, "HTML version:")), previewFrame(src, `The HTML version of the email for recipient ${i + 1}`, "email-frame"), ...bare, h("p", {}, h("strong", {}, "Text version:"))];
 }
 
 function campaignView(p: Extract<ApprovalPayload, { kind: "campaign" }>): VNode {

@@ -245,6 +245,24 @@ describe("a designed HTML email: inline styles and an uploaded logo", () => {
     assert.equal((await pub(`/_os/a/${logo}`)).status, 404, "not public before approval");
   });
 
+  test("text a style hides is saved, and the card's view without styles shows it", async () => {
+    const t = await tool("save_thing", { ...save(`<p style="margin-left:99999px">Far away</p><p style="font-size:0.0001px">Very small</p><p><font color="#7a1f3d">Red</font><img src="asset:${logo}" alt="Logo" width="120"></p>`), name: "Hiding" });
+    const c = await tool("save_thing", { kind: "campaign", name: "Hiding", data: { channel: "email", segment: segmentId, template: t.thing.id } });
+    const id = (await tool("send_campaign", { campaignId: c.thing.id })).approvalId as string;
+    const p = (await card(id)).payload;
+    assert.match(p.samples[0].message.bareHtml, /<p>Far away<\/p><p>Very small<\/p>/, "in the payload, so in the digest");
+    const r = await fetch(new URL(`/api/approvals/${id}/email/0/bare`, k.url), { headers: { cookie: owner.cookie } });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-security-policy"), `default-src 'none'; img-src ${k.url.origin}/api/approvals/${id}/email-images/; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox`);
+    const html = await r.text();
+    assert.match(html, /<p>Far away<\/p><p>Very small<\/p><p>Red<img src="\/api\/approvals\/[^"]+\/email-images\/[^"]+" alt="Logo"><\/p>/);
+    assert.doesNotMatch(html, /\s(style|bgcolor|color|align|valign|border|cellpadding|cellspacing|width|height)=|<font/);
+    const page = await shell(owner).render(parseHash("#/approvals"));
+    const frames = findAll(page, (e) => e.tag === "iframe").map((e) => e.attrs.src);
+    assert.ok(frames.includes(`/api/approvals/${id}/email/0/bare`), JSON.stringify(frames));
+    assert.equal((await A.post(`/approvals/${id}/decision`, { decision: "reject" }, owner)).status, 200);
+  });
+
   test("a signed image link is for one ticket; a rejected campaign's image never goes public", async () => {
     other = await upload("image/png", Buffer.concat([PNG, Buffer.from([1])]));
     const t = await tool("save_thing", { ...save(`<p><img src="asset:${logo}" alt="Logo"><img src="asset:${other}" alt="Other"></p>`), name: "Other" });

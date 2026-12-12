@@ -866,17 +866,19 @@ route("POST", "/store/page/:id/publish", OWNER_MARKETER, async (c) => {
 
 // The HTML version of a campaign email as one of its sample recipients
 // gets it, for the approval card's frame: no script, no network but its
-// own signed image links, no same-origin (docs/store.md section 6).
-route("GET", "/approvals/:id/email/:n", ANY_ROLE, async (c) => {
+// own signed image links, no same-origin (docs/store.md section 6). `/bare`:
+// the same with every style removed, as a mail app that drops styles shows it.
+async function campaignEmail(c: C, bare: boolean): Promise<Response> {
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
   const n = Number(c.req.param("n"));
   if (!a || a.scope !== CAMPAIGN_SCOPE || !mayRead(c.get("user"), a) || !Number.isInteger(n)) return apiError(404, "approval.unknown", "No such approval.");
-  const payload = (await toShell(c.env, a, c.get("user"))).approval.payload as { samples?: { message: { html?: string } | null }[]; business?: { name: string; address: string } | null };
-  const html = payload.samples?.[n]?.message?.html;
+  const payload = (await toShell(c.env, a, c.get("user"))).approval.payload as { samples?: { message: { html?: string; bareHtml?: string } | null }[]; business?: { name: string; address: string } | null };
+  const message = payload.samples?.[n]?.message;
+  const html = bare ? message?.bareHtml : message?.html;
   if (html === undefined || !payload.business) return apiError(404, "email.unknown", "This campaign has no HTML version.");
   const base = `/api/approvals/${a.approvalId}/email-images/`;
   const exp = Date.now() + PREVIEW_LINK_TTL_MS;
-  const frame = await emailFrame(emailDocument(html, { business: payload.business, marketing: true, unsubscribeUrl: "standin" }), new URL(c.req.url).origin + base, async (assetId) => `${base}${assetId}?t=${await signImageLink(c.env, "e", a.approvalId, assetId, exp)}`);
+  const frame = await emailFrame(emailDocument(html, { business: payload.business, marketing: true, unsubscribeUrl: "standin" }, bare), new URL(c.req.url).origin + base, async (assetId) => `${base}${assetId}?t=${await signImageLink(c.env, "e", a.approvalId, assetId, exp)}`);
   return new Response(frame.body, {
     headers: {
       "content-type": "text/html; charset=utf-8",
@@ -886,7 +888,10 @@ route("GET", "/approvals/:id/email/:n", ANY_ROLE, async (c) => {
       "cache-control": "no-store",
     },
   });
-});
+}
+
+route("GET", "/approvals/:id/email/:n", ANY_ROLE, (c) => campaignEmail(c, false));
+route("GET", "/approvals/:id/email/:n/bare", ANY_ROLE, (c) => campaignEmail(c, true));
 
 // The images of that frame: no session cookie (a sandboxed frame sends
 // none), so the signed link is the permission, for one ticket and one
