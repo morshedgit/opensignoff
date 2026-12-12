@@ -28,7 +28,7 @@ import { contractDigest } from "./gen-contract-digest.ts";
 import { startKernel, TEST_SECRETS } from "./harness.ts";
 import { exampleBundle } from "./kit.ts";
 import { deployConfig, instanceRateLimitBase, readWranglerConfig } from "./predeploy-check.ts";
-import { buildPackage, bundleWorker, commitRelease, files, ROOT, scanForTestCode, type BuildResult } from "./release.ts";
+import { buildPackage, bundleWorker, commitRelease, files, filesWithCR, ROOT, scanForTestCode, type BuildResult } from "./release.ts";
 
 const work = mkdtempSync(join(tmpdir(), "opensignoff-release-test-"));
 const PKG = join(work, "pkg");
@@ -62,6 +62,7 @@ describe("the package tree", () => {
     }
     assert.ok(!tree.some((p) => p.endsWith(".map")), "no source maps");
     for (const p of tree.filter((f) => !f.endsWith(".wasm"))) assert.ok(!read(p).includes(String.fromCharCode(13)), `${p} has CR line endings`);
+    assert.deepEqual(filesWithCR(PKG), [], "filesWithCR finds no CR in the package");
     assert.ok(!tree.includes("shell/_headers"), "the dispatcher sets the shell's headers; a _headers file would be served");
     const pkg = json("package.json");
     for (const k of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "scripts"]) assert.equal(pkg[k], undefined, k);
