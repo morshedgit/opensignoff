@@ -12,7 +12,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
-import { ApprovalInbox, bundleView, canApprove, consentLines, payloadProblems, payloadView } from "../src/shell/approvals.ts";
+import { ApprovalInbox, approvalProblems, bundleView, consentLines, payloadProblems, payloadView } from "../src/shell/approvals.ts";
 import { canonicalJson, payloadDigest } from "../src/shell/digest.ts";
 import { formatValue } from "../src/shell/format.ts";
 import { httpClient, KernelApiError, type KernelClient } from "../src/shell/client.ts";
@@ -28,17 +28,15 @@ import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
 import { findAll, h, hOn, previewFrame, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
-import { createFakeKernel, examplePagePayload, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
-import { APPROVE_PAGE_WITH_HIDDEN_CHARACTERS, pageApproveProblems } from "../src/shell/page-signoff.ts";
+import { createFakeKernel, exampleEmailPayload, examplePagePayload, exampleUpgrade, FAKE_OWNER, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
 import { startKernel } from "./harness.ts";
-import { providerBundle } from "./provider-example.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FORMAT = { locale: "en-US", timeZone: "UTC" };
 // frame-src 'self' (issue #93): the page sign-off's preview frame, same
 // origin only (/api/pages/preview/, under its own sandboxing CSP).
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'";
-const salonUi = () => JSON.parse(readExampleBundle("salon-walkin")["ui.json"]);
+const studioUi = () => JSON.parse(readExampleBundle("event-checkin")["ui.json"]);
 const consentOf = (name: string) => SCOPES.find((s) => s.name === name)!.consent;
 
 const byTag = (n: VNode, tag: string) => findAll(n, (e) => e.tag === tag);
@@ -58,42 +56,11 @@ async function setup(): Promise<{ kernel: FakeKernel; client: KernelClient; shel
 }
 
 
-// Contract 0.2 public forms on the salon-walkin example (issue #84).
-const signupForm = () => ({
-  id: "signup",
-  title: "Holiday offer sign-up",
-  submitLabel: "Send",
-  fields: [
-    { name: "name", type: "text", label: "Your name", required: true, maxLength: 100, contactField: "name" },
-    { name: "email", type: "email", label: "Email", required: true, contactField: "email" },
-    { name: "shade", type: "select", label: "Favourite shade", options: ["red", "nude"] },
-  ],
-  tags: ["holiday-2026"],
-  consent: { purpose: "marketing", text: "Send me holiday offers by email." },
-  event: "salon-walkin.signup_submitted",
-});
-function withForms(forms: unknown[], version = "1.2.0") {
-  const files = { ...readExampleBundle("salon-walkin") };
-  const m = JSON.parse(files["manifest.json"]);
-  const ui = JSON.parse(files["ui.json"]);
-  m.version = version;
-  if (forms.length) {
-    m.scopes.push("forms.collect");
-    m.events.emits.push({ type: "salon-walkin.signup_submitted", description: "A visitor sent the holiday sign-up form." });
-    m.public = { forms };
-  }
-  files["manifest.json"] = JSON.stringify(m, null, 2);
-  files["ui.json"] = JSON.stringify(ui, null, 2);
-  return files;
-}
-
 // Contract 0.3 (issue #14): the card shows how each key is sent.
 function withCredential(extra: Record<string, unknown>, version: string) {
-  const files = { ...readExampleBundle("salon-walkin") };
+  const files = { ...readExampleBundle("event-checkin") };
   const m = JSON.parse(files["manifest.json"]);
   const ui = JSON.parse(files["ui.json"]);
-  m.contractVersion = ui.contractVersion = "0.3";
-  delete m.automations;
   m.version = version;
   m.scopes.push("http.read");
   m.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "api-key", description: "Booking key.", hosts: ["api.example.com"], ...extra }] };
@@ -114,73 +81,21 @@ describe("credential header on the install and upgrade cards (issue #14)", () =>
   });
 });
 
-const CHECK_IN = { name: "Ana Example", phone: "5550101", email: "", service: "gel", shade: "Ruby red" };
-
-describe("forms on the install and upgrade cards (issue #84)", () => {
-  test("the install card lists each form: fields, contact fields, consent text, event, and the forms.collect consent", () => {
-    const view = bundleView(null, withForms([signupForm()], "1.1.0"));
-    const text = textContent(view);
-    assert.ok(text.includes(consentOf("forms.collect")));
-    for (const t of ["Holiday offer sign-up", "Your name (text, required, fills contact name)", "Email (email, required, fills contact email)", "options: red / nude", "Send me holiday offers by email.", "salon-walkin.signup_submitted", "holiday-2026"]) assert.ok(text.includes(t), t);
-    assert.ok(text.includes("Your name fills the contact's name; Email fills the contact's email"));
-    assert.ok(findAll(view, (e) => e.attrs.class === "plugin-text").some((e) => textContent(e).includes("Send me holiday offers by email.")), "the form text sits in the plugin region");
-  });
-
-  test("a form-only upgrade needs consent: no 'No new permissions', and the approve button counts it", async () => {
-    const installed = withForms([signupForm()]);
-    const f: any = signupForm();
-    f.consent.text = "Send me offers by email AND text.";
-    const next = withForms([f], "1.3.0");
-    const text = textContent(bundleView(installed, next));
-    assert.ok(!text.includes("No new permissions."));
-    assert.ok(text.includes("Send me offers by email AND text."));
-    assert.ok(text.includes("you consent to these again"));
-    const { shell, kernel } = await setup();
-    kernel.approvals.length = 0;
-    kernel.approvals.push({ approvalId: "form-up", payload: { kind: "plugin_upgrade", installed, next } } as never);
-    const rec = kernel.approvals[0] as Record<string, unknown>;
-    Object.assign(rec, { state: "pending", scope: "kernel.upgrade", plugin: { name: "salon-walkin", displayName: "Salon", version: "1.2.0" }, createdAt: "2026-12-04T00:00:00Z" });
-    const buttons = byTag(await shell.render(parseHash("#/approvals")), "button").map(textContent);
-    assert.ok(buttons.includes("Approve and grant 1 new permission"), buttons.join(" | "));
-  });
-
-  test("an unchanged form is not listed again, and a removed form is listed with a clear note", () => {
-    const installed = withForms([signupForm()]);
-    const same = textContent(bundleView(installed, withForms([signupForm()], "1.3.0")));
-    assert.ok(!same.includes("Holiday offer sign-up"));
-    const removed = bundleView(installed, withForms([], "1.3.0"));
-    const text = textContent(removed);
-    assert.ok(text.includes("Forms this update removes"));
-    assert.ok(findAll(removed, (e) => e.tag === "li").some((e) => textContent(e).startsWith("signup")));
-    assert.ok(text.includes("This form is no longer available."));
-    assert.ok(text.includes("No new permissions."), "removing needs no consent");
-  });
-
-  test("markup in form text is shown as text, and hidden characters are marked", () => {
-    const f: any = signupForm();
-    f.title = '<img src=x onerror=alert(1)>';
-    f.consent.text = "I agree <b>yes</b>‮reversed";
-    const view = bundleView(null, withForms([f], "1.1.0"));
-    assert.equal(findAll(view, (e) => e.tag === "img" || e.tag === "b").length, 0);
-    const text = textContent(view);
-    assert.ok(text.includes("<img src=x onerror=alert(1)>") && text.includes("<b>yes</b>"));
-    assert.ok(text.includes("<U+202E>"));
-  });
-});
+const CHECK_IN = { name: "Ana Example", phone: "5550101", email: "ana@example.com", session: "workshop", interest: "Pottery" };
 
 describe("ui.json validation", () => {
-  test("the salon-walkin ui.json passes and every component is renderable", () => {
-    const checked = checkUi(salonUi());
+  test("the event-checkin ui.json passes and every component is renderable", () => {
+    const checked = checkUi(studioUi());
     assert.ok(checked.ok);
     assert.deepEqual(checked.pages.map((p) => p.id), ["front-desk", "history"]);
     assert.deepEqual(checked.pages.flatMap((p) => p.components.map((c) => c.ok && c.def.type)), ["StatCard", "Form", "Kanban", "DataTable", "ApprovalCard"]);
   });
 
   test("an unknown component becomes an error with its type as text, and the rest of the page still renders", async () => {
-    const ui = salonUi();
+    const ui = studioUi();
     ui.pages[0].components.splice(1, 0, { type: "<img src=x onerror=alert(1)>", id: "evil" }, { type: "constructor", id: "proto" });
     const { client } = await setup();
-    const view = new PluginView({ client, plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0", ui }, onChange() {}, format: FORMAT });
+    const view = new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0", ui }, onChange() {}, format: FORMAT });
     const page = await view.render("front-desk");
     const text = textContent(page);
     assert.match(text, /Unknown component type "<img src=x onerror=alert\(1\)>"/);
@@ -188,6 +103,16 @@ describe("ui.json validation", () => {
     assert.ok(byId(page, "form-check-in"), "the valid form still renders");
     // The hostile type exists only inside text nodes, never as an element.
     assert.equal(findAll(page, (e) => e.tag === "img").length, 0);
+  });
+
+  test("a View is the plugin's own HTML in a frame with an empty sandbox: no scripts, no same origin", async () => {
+    const ui = { contractVersion: "0.6", pages: [{ id: "look", title: "Look", components: [{ type: "View", id: "card", title: "Card", source: "listVisits", height: 900 }] }] };
+    const view = new PluginView({ client: {} as never, plugin: { name: "event-checkin", displayName: "Event check-in", version: "1", ui }, onChange() {}, format: FORMAT });
+    const frames = findAll(await view.render("look"), (e) => e.tag === "iframe");
+    assert.deepEqual(frames.map((f) => [f.attrs.src, f.attrs.sandbox, f.attrs.class]), [["/api/plugins/event-checkin/views/card", "", "plugin-view tall"]]);
+    // The DOM applier keeps the sandbox empty, whatever a node says.
+    const el = toDom(frames[0], new FakeDocument() as unknown as Document) as unknown as FakeElement;
+    assert.equal(el.getAttribute("sandbox"), "");
   });
 
   test("a known component that breaks its schema is refused with the schema problem", () => {
@@ -199,77 +124,77 @@ describe("ui.json validation", () => {
 
   test("a document with a bad envelope renders nothing but the error", async () => {
     const { client } = await setup();
-    const view = new PluginView({ client, plugin: { name: "salon-walkin", displayName: "Salon", version: "1", ui: { contractVersion: "9", pages: "no" } }, onChange() {} });
+    const view = new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: { contractVersion: "9", pages: "no" } }, onChange() {} });
     const page = await view.render();
     assert.match(textContent(page), /ui\.json is not valid/);
     assert.equal(byTag(page, "form").length, 0);
   });
 });
 
-describe("salon-walkin round trip", () => {
+describe("event-checkin round trip", () => {
   test("check-in form submits, then the history table shows the row", async () => {
     const { kernel, shell, renders } = await setup();
-    const before = await shell.render(parseHash("#/plugins/salon-walkin/history"));
+    const before = await shell.render(parseHash("#/plugins/event-checkin/history"));
     assert.deepEqual(tableRows(byId(before, "table-visits")), [["Nothing here yet."]]);
 
-    const front = await shell.render(parseHash("#/plugins/salon-walkin/front-desk"));
-    assert.equal(textContent(byId(front, "stat-today")), "Walk-ins today0");
+    const front = await shell.render(parseHash("#/plugins/event-checkin/front-desk"));
+    assert.equal(textContent(byId(front, "stat-today")), "Visitors today0");
     const form = byId(front, "form-check-in");
     assert.ok(form.on.submit);
     // Same call the DOM applier makes on submit.
     await form.on.submit!({ ...CHECK_IN, name: "<b>Ana</b> Example" });
     assert.equal(renders.n, 1, "the page asked to be rendered again");
 
-    const after = await shell.render(parseHash("#/plugins/salon-walkin/front-desk"));
+    const after = await shell.render(parseHash("#/plugins/event-checkin/front-desk"));
     assert.match(textContent(byId(after, "form-check-in")), /Saved\./);
-    assert.equal(textContent(byId(after, "stat-today")), "Walk-ins today1");
-    assert.match(textContent(byId(after, "kanban-chairs")), /Waiting \(1\)<b>Ana<\/b> Example/);
+    assert.equal(textContent(byId(after, "stat-today")), "Visitors today1");
+    assert.match(textContent(byId(after, "kanban-sessions")), /Waiting \(1\)<b>Ana<\/b> Example/);
 
-    const history = await shell.render(parseHash("#/plugins/salon-walkin/history"));
+    const history = await shell.render(parseHash("#/plugins/event-checkin/history"));
     const rows = tableRows(byId(history, "table-visits"));
     assert.equal(rows.length, 1);
-    const [when, client, service, shade] = rows[0];
+    const [when, client, session, interest] = rows[0];
     assert.match(when, /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}/);
     // Issue #221: a date in a plugin's table is one `time` element, which
     // the stylesheet keeps on a single line.
     assert.equal(byTag(byId(history, "table-visits"), "time").length, 1);
     // Markup typed into the form is shown as the literal text.
     assert.equal(client, "<b>Ana</b> Example");
-    assert.equal(service, "gel");
-    assert.equal(shade, "Ruby red");
+    assert.equal(session, "workshop");
+    assert.equal(interest, "Pottery");
     assert.equal(byTag(byId(history, "table-visits"), "b").length, 0);
     assert.equal(kernel.workflows.length, 1);
-    assert.equal(kernel.workflows[0].name, "aftercare");
+    assert.equal(kernel.workflows[0].name, "followUp");
   });
 
   test("a Kanban move sends the row's own integer id", async () => {
     const { shell } = await setup();
-    await byId(await shell.render(parseHash("#/plugins/salon-walkin/front-desk")), "form-check-in").on.submit!(CHECK_IN);
-    const page = await shell.render(parseHash("#/plugins/salon-walkin/front-desk"));
-    const move = findAll(byId(page, "kanban-chairs"), (e) => e.tag === "form")[0];
-    await move.on.submit!({ to: "in_chair" });
-    const after = textContent(byId(await shell.render(parseHash("#/plugins/salon-walkin/front-desk")), "kanban-chairs"));
+    await byId(await shell.render(parseHash("#/plugins/event-checkin/front-desk")), "form-check-in").on.submit!(CHECK_IN);
+    const page = await shell.render(parseHash("#/plugins/event-checkin/front-desk"));
+    const move = findAll(byId(page, "kanban-sessions"), (e) => e.tag === "form")[0];
+    await move.on.submit!({ to: "in_session" });
+    const after = textContent(byId(await shell.render(parseHash("#/plugins/event-checkin/front-desk")), "kanban-sessions"));
     assert.match(after, /Waiting \(0\)/);
-    assert.match(after, /In the chair \(1\)Ana Example/);
+    assert.match(after, /In session \(1\)Ana Example/);
     assert.doesNotMatch(after, /must be/);
   });
 
   test("input the kernel rejects is reported on the form and the typed values are kept", async () => {
     const { shell } = await setup();
-    await byId(await shell.render(parseHash("#/plugins/salon-walkin/front-desk")), "form-check-in").on.submit!({ ...CHECK_IN, phone: "12" });
-    const page = await shell.render(parseHash("#/plugins/salon-walkin/front-desk"));
+    await byId(await shell.render(parseHash("#/plugins/event-checkin/front-desk")), "form-check-in").on.submit!({ ...CHECK_IN, phone: "12" });
+    const page = await shell.render(parseHash("#/plugins/event-checkin/front-desk"));
     const form = byId(page, "form-check-in");
     assert.match(textContent(form), /does not match the action's inputSchema/);
     assert.match(textContent(form), /\/phone/);
-    assert.equal(byId(page, "f-check-in-shade").attrs.value, "Ruby red");
-    assert.equal(textContent(byId(page, "stat-today")), "Walk-ins today0");
+    assert.equal(byId(page, "f-check-in-interest").attrs.value, "Pottery");
+    assert.equal(textContent(byId(page, "stat-today")), "Visitors today0");
   });
 
   test("an action that answers { ok: false, problems } shows as a failure with each message, as text", async () => {
-    const def = salonUi().pages[0].components[1] as FormDef;
+    const def = studioUi().pages[0].components[1] as FormDef;
     const run = async (result: unknown) => {
       const client = { runAction: async () => result } as any;
-      const view = new PluginView({ client, plugin: { name: "salon-walkin", displayName: "Salon", version: "1", ui: salonUi() }, onChange() {}, format: FORMAT });
+      const view = new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: studioUi() }, onChange() {}, format: FORMAT });
       await view.submitForm(def, CHECK_IN);
       return byId(await view.render("front-desk"), "form-check-in");
     };
@@ -286,21 +211,21 @@ describe("salon-walkin round trip", () => {
   });
 
   test("missing required fields are caught before the kernel is called", () => {
-    const def = salonUi().pages[0].components[1] as FormDef;
-    const { input, problems } = formInput(def, { name: " ", phone: "5550101", service: "nails", shade: "x" });
-    assert.deepEqual(problems, ["Name is required.", "Service: choose one of the listed options."]);
+    const def = studioUi().pages[0].components[1] as FormDef;
+    const { input, problems } = formInput(def, { name: " ", phone: "5550101", session: "classes", interest: "x" });
+    assert.deepEqual(problems, ["Name is required.", "Session: choose one of the listed options."]);
     assert.equal(input.email, undefined, "empty optional fields are left out");
   });
 
   test("the DOM applier builds text nodes only and its submit path reaches the kernel", async () => {
     const { shell } = await setup();
-    const front = await shell.render(parseHash("#/plugins/salon-walkin/front-desk"));
+    const front = await shell.render(parseHash("#/plugins/event-checkin/front-desk"));
     const doc = new FakeDocument();
     const dom = toDom(front, doc as unknown as Document) as unknown as FakeElement;
     const form = dom.find((e) => e.getAttribute("id") === "form-check-in")!;
     for (const control of form.controls()) control.value = String((CHECK_IN as Record<string, string>)[control.name] ?? "");
     await form.dispatch("submit", { submitter: null });
-    const history = await shell.render(parseHash("#/plugins/salon-walkin/history"));
+    const history = await shell.render(parseHash("#/plugins/event-checkin/history"));
     assert.equal(tableRows(byId(history, "table-visits"))[0][1], "Ana Example");
     assert.equal(doc.htmlWrites, 0);
   });
@@ -311,60 +236,146 @@ describe("approval inbox", () => {
   const LS = String.fromCharCode(0x2028);
   const approveButtons = (card: VNode) => byTag(card, "button").filter((b) => b.attrs.value === "approve");
 
-  test("a contact message shows the exact text and recipient, and approval sends it", async () => {
-    const { kernel, client, shell } = await setup();
-    await client.runAction("salon-walkin", "checkIn", { name: "Ana Example", phone: "5550101", service: "gel", shade: "Ruby red" });
-    const contactId = (kernel.workflows[0].input as { contactId: string }).contactId;
-    const { approvalId } = (await client.runAction("salon-walkin", "sendAftercare", { contactId })) as { approvalId: string };
+  // gate.send: the plugin's own action asks for the email; the list leaves
+  // the document out, so the card offers no decision until it is opened.
+  async function emailSetup() {
+    const s = await setup();
+    await s.client.runAction("event-checkin", "checkIn", CHECK_IN);
+    const contactId = (s.kernel.workflows[0].input as { contactId: string }).contactId;
+    const { approvalId } = (await s.client.runAction("event-checkin", "sendReminder", { contactId })) as { approvalId: string };
+    return { ...s, approvalId };
+  }
+  const frames = (n: VNode) => findAll(n, (e) => e.tag === "iframe");
+  const openCard = async (shell: Shell, id: string, hash = "#/approvals") => {
+    await byId(await shell.render(parseHash(hash)), `open-${id}`).on.click!();
+    return byId(await shell.render(parseHash(hash)), `approval-${id}`);
+  };
 
-    const inbox = await shell.render(parseHash("#/approvals"));
-    const card = byId(inbox, `approval-${approvalId}`);
-    const worker = readExampleBundle("salon-walkin")["worker.ts"];
-    const body = worker.match(/aftercare: "([^"]+)"/)![1];
-    assert.equal(textContent(byTag(card, "h2")[0]), "Text message to a contact, requested by plugin salon-walkin");
-    assert.equal(textContent(byTag(card, "pre")[0]), body);
-    assertOnlyInPluginRegion(card, body);
-    assert.match(textContent(card), /Ana Example, 5550101/);
-    assert.match(textContent(card), /notify\.contact/);
+  test("an email: the list shows its facts and no decision; opened, it shows the email twice in sandboxed frames and the text, and Approve sends it", async () => {
+    const { kernel, shell, approvalId } = await emailSetup();
+    const listed = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+    assert.equal(textContent(byTag(listed, "h2")[0]), "Email to 1 contact, requested by plugin event-checkin");
+    assert.match(textContent(listed), /Our spring promo ends soon/);
+    assert.match(textContent(listed), /Ana Example, ana@example\.com/);
+    assert.equal(frames(listed).length, 0, "no frame before it is opened");
+    assert.equal(findAll(listed, (e) => e.attrs.id === `decide-${approvalId}`).length, 0, "no decision before it is opened");
+
+    const card = await openCard(shell, approvalId);
+    assert.deepEqual(
+      frames(card).map((f) => [f.attrs.src, f.attrs.sandbox]),
+      [[`/api/approvals/${approvalId}/content`, ""], [`/api/approvals/${approvalId}/content/bare`, ""]],
+    );
+    const text = (kernel.approvals.find((a) => a.approvalId === approvalId)!.payload as { text: string }).text;
+    assert.equal(textContent(byTag(card, "pre")[0]), text);
+    assertOnlyInPluginRegion(card, "Our spring promo ends soon. Reply to book your place.");
+    assert.match(textContent(card), /Marketing\. It goes only to contacts who agreed/);
+    // The frames show what the kernel serves for the ticket, styled and not.
+    const styled = await kernel.fetch(`http://kernel.test/api/approvals/${approvalId}/content`);
+    const bare = await kernel.fetch(`http://kernel.test/api/approvals/${approvalId}/content/bare`);
+    assert.match(await styled.text(), /<style>/);
+    assert.doesNotMatch(await bare.text(), /<style>/);
 
     const form = byId(card, `decide-${approvalId}`);
     await form.on.submit!({ decision: "request_changes", comment: "" });
     assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`)), /Say what should change/);
-    assert.equal(kernel.sent.length, 0);
-
     await form.on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.sent.length, 1);
-    assert.equal((kernel.sent[0].payload as { message: { body: string } }).message.body, body);
-    const after = await shell.render(parseHash("#/approvals"));
-    assert.equal(findAll(after, (e) => e.attrs.id === `approval-${approvalId}`).length, 0, "no longer waiting");
+    assert.equal((kernel.sent[0].payload as { subject: string }).subject, "Our spring promo ends soon");
     assert.match(textContent(byId(await shell.render(parseHash("#/approvals/all")), `approval-${approvalId}`)), /Approved/);
   });
 
-  test("an approval whose payload changed after it was shown is refused", async () => {
-    const { kernel, client, shell } = await setup();
-    await client.runAction("salon-walkin", "checkIn", { name: "Ana Example", phone: "5550101", service: "gel", shade: "Ruby red" });
-    const contactId = (kernel.workflows[0].input as { contactId: string }).contactId;
-    const { approvalId } = (await client.runAction("salon-walkin", "sendAftercare", { contactId })) as { approvalId: string };
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+  test("Approve sends the digest of the full ticket, never of the listed summary; a ticket changed since is refused", async () => {
+    const { kernel, client, shell, approvalId } = await emailSetup();
     const stored = kernel.approvals.find((a) => a.approvalId === approvalId)!;
-    (stored.payload.message as { body: string }).body = "Something else entirely";
+    // Forced from the list, without opening: refused in the shell.
+    const inbox = new ApprovalInbox({ client, onChange() {} });
+    await inbox.render();
+    await inbox.decide(approvalId, { decision: "approve", comment: "" });
+    assert.equal(kernel.sent.length, 0);
+    assert.equal(stored.state, "pending");
+
+    const card = await openCard(shell, approvalId);
+    stored.payload.text = "Something else entirely";
     await byId(card, `decide-${approvalId}`).on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.sent.length, 0);
     assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`)), /changed after it was shown/);
+
+    // Loaded again after the failed decision, it is approved with the new digest.
+    const again = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+    assert.match(textContent(again), /Something else entirely/);
+    await byId(again, `decide-${approvalId}`).on.submit!({ decision: "approve", comment: "" });
+    assert.equal(kernel.sent.length, 1);
+    assert.equal(stored.state, "approved");
+  });
+
+  test("a standing email rule names its event and says each such event sends this exact email with no further sign-off", async () => {
+    const { kernel, shell } = await setup();
+    const id = kernel.queueGate(exampleEmailPayload({ on: "event-checkin.checked_in", purpose: "transactional", subject: "Welcome" }));
+    const card = await openCard(shell, id);
+    assert.equal(textContent(byTag(card, "h2")[0]), "Standing rule: an email on each event event-checkin.checked_in, requested by plugin event-checkin");
+    assert.match(textContent(byId(card, `rule-${id}`)), /each time the event event-checkin\.checked_in happens, opensignoff sends this exact email to the contact the event names, with no further sign-off/);
+    assert.equal(frames(card).length, 2);
+    assert.ok(frames(card).every((f) => f.attrs.sandbox === ""));
+    assert.equal(approveButtons(card).length, 1);
+  });
+
+  test("a page: the path, the title, what it replaces and the form settings; opened, the page in a sandboxed frame; Approve is offered", async () => {
+    const { kernel, shell } = await setup();
+    const id = kernel.queueGate(examplePagePayload({ replaces: { approvalId: "apr_old", plugin: "event-checkin" } }));
+    const listed = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(textContent(byTag(listed, "h2")[0]), "Publish the public page /open-day, requested by plugin event-checkin");
+    assert.equal(frames(listed).length, 0);
+    const card = await openCard(shell, id);
+    assert.deepEqual(frames(card).map((f) => [f.attrs.src, f.attrs.sandbox]), [[`/api/approvals/${id}/content`, ""]]);
+    assert.match(textContent(byId(card, `replaces-${id}`)), /The page live at this address now \(from the plugin event-checkin\)/);
+    const form = textContent(byId(card, `form-${id}`));
+    for (const t of ["Send me news by email.", "open-day", "A short thank-you page.", "utm_source", "event-checkin.source", "keeping the first value"]) assert.ok(form.includes(t), t);
+    assertOnlyInPluginRegion(card, "Spring open day");
+    assert.equal(approveButtons(card).length, 1);
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.equal(kernel.approvals.find((a) => a.approvalId === id)!.state, "approved");
+  });
+
+  test("a hidden character in an email's subject or text withdraws Approve; markup in its document does not", async () => {
+    const { kernel, shell } = await setup();
+    const sneaky = kernel.queueGate(exampleEmailPayload({ subject: `Sale ${RLO}gnp.exe` }));
+    const clean = kernel.queueGate(exampleEmailPayload({ html: `<p>Hi${RLO}</p>` }));
+    assert.equal(approveButtons(await openCard(shell, sneaky)).length, 0);
+    assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${sneaky}`)), /hidden character/);
+    assert.equal(approveButtons(await openCard(shell, clean)).length, 1);
+  });
+
+  test("an email or a page of an unknown shape offers no Approve", () => {
+    const email = exampleEmailPayload();
+    const page = examplePagePayload();
+    for (const bad of [
+      { ...email, recipients: 0 },
+      { ...email, sample: [{ contactId: 1 }] },
+      { ...email, business: null },
+      { ...email, purpose: "other" },
+      { ...exampleEmailPayload({ on: "x" }), on: 1 },
+      { ...page, form: null },
+      { ...page, form: { ...(page.form as object), keep: [{ field: 1 }] } },
+      { ...page, replaces: { approvalId: 1 } },
+    ]) assert.notDeepEqual(payloadProblems(bad as never), [], JSON.stringify(bad).slice(0, 120));
+    assert.deepEqual(payloadProblems(email as never), []);
+    assert.deepEqual(payloadProblems(page as never), []);
+    const { document: _d, ...summary } = email;
+    assert.deepEqual(payloadProblems(summary as never), ["Open it to review it before deciding."]);
   });
 
   test("a plugin update shows the real diff and consent text from scopes.json", () => {
-    const installed = readExampleBundle("salon-walkin");
+    const installed = readExampleBundle("event-checkin");
     const view = bundleView(installed, exampleUpgrade(installed));
     const text = textContent(view);
-    assert.match(text, /salon-walkin 1\.3\.0 to 1\.4\.0/);
+    assert.match(text, /event-checkin 1\.3\.0 to 1\.4\.0/);
     assert.ok(text.includes(consentOf("crm.timeline.read")));
     assert.ok(!text.includes("does not pass"), text.slice(0, 400));
     assert.ok(!text.includes("hidden characters"), "the example has none");
     const diff = byTag(view, "ins").map(textContent).join("");
     assert.ok(diff.includes("ALTER TABLE visits ADD COLUMN notes TEXT;"));
-    assert.ok(diff.includes("use cuticle oil twice a day."));
-    assert.ok(byTag(view, "del").map(textContent).join("").includes("use cuticle oil daily."));
+    assert.ok(diff.includes("it was great to meet you!"));
+    assert.ok(byTag(view, "del").map(textContent).join("").includes("Thanks for coming to our open day! Your"));
   });
 
   test("the update's approve button says how many permissions it grants", async () => {
@@ -374,44 +385,24 @@ describe("approval inbox", () => {
     assert.ok(buttons.includes("Approve and grant 1 new permission"), buttons.join(" | "));
   });
 
-  // Issues #157 and #161.
-  test("the install screen lists the transactional message classes; an update that changes one needs consent", () => {
-    const installed = readExampleBundle("salon-walkin");
-    const install = textContent(bundleView(null, installed));
-    assert.match(install, /Messages it may send without marketing consent \(transactional\)/);
-    assert.match(install, /aftercare.*Aftercare instructions: How to look after the nails just done/);
-    const same = exampleUpgrade(installed);
-    assert.doesNotMatch(textContent(bundleView(installed, same)), /Transactional messages this update adds or changes/);
-    const m = JSON.parse(same["manifest.json"]);
-    m.scopes = m.scopes.filter((s: string) => s !== "crm.timeline.read");
-    m.transactionalMessages[0].description = "Aftercare, and this week's offers.";
-    const changed = { ...same, "manifest.json": JSON.stringify(m, null, 2) };
-    const view = textContent(bundleView(installed, changed));
-    assert.match(view, /Transactional messages this update adds or changes \(you consent to these again\)/);
-    assert.ok(!view.includes("No new permissions."), "a changed class is a consent change");
-  });
-
   // Issue #168 (contract 0.4).
   test("the install screen lists the contact fields; an update that changes one needs consent and says what is kept unused", () => {
     const withFields = (b: Record<string, string>, fields: unknown, version?: string) => {
       const m = JSON.parse(b["manifest.json"]);
-      m.contractVersion = "0.4";
       if (version) m.version = version;
       m.scopes = [...m.scopes, "crm.fields.write"];
       m.contactFields = fields;
-      const ui = JSON.parse(b["ui.json"]);
-      ui.contractVersion = "0.4";
-      return { ...b, "manifest.json": JSON.stringify(m, null, 2), "ui.json": JSON.stringify(ui) };
+      return { ...b, "manifest.json": JSON.stringify(m, null, 2) };
     };
-    const base = readExampleBundle("salon-walkin");
+    const base = readExampleBundle("event-checkin");
     const fields = [
-      { name: "nailShade", title: "Nail shade", type: "text", description: "The shade chosen at the last visit." },
+      { name: "favColour", title: "Favourite colour", type: "text", description: "The shade chosen at the last visit." },
       { name: "tier", title: "Membership", type: "choice", options: ["silver", "gold"] },
     ];
     const installed = withFields(base, fields);
     const install = textContent(bundleView(null, installed));
     assert.match(install, /Details it keeps on your contacts/);
-    assert.match(install, /nailShade.*Nail shade: text\. The shade chosen at the last visit\./s);
+    assert.match(install, /favColour.*Favourite colour: text\. The shade chosen at the last visit\./s);
     assert.match(install, /tier.*Membership: one of silver, gold/s);
     const same = withFields(exampleUpgrade(base), fields);
     assert.doesNotMatch(textContent(bundleView(installed, same)), /Contact details this update/);
@@ -419,180 +410,34 @@ describe("approval inbox", () => {
     const view = textContent(bundleView(installed, changed));
     assert.match(view, /Contact details this update adds or changes \(you consent to these again\)/);
     assert.match(view, /values that no longer fit are kept but no longer used/);
-    assert.match(view, /Contact details this update removes.*Their values are kept but no longer shown or used\..*nailShade/s);
-  });
-
-  // Issue #155 (contract 0.4).
-  test("the install screen shows a provider's endpoint, key and every field it sends; an update that changes it needs consent", () => {
-    const installed = providerBundle();
-    const install = textContent(bundleView(null, installed));
-    assert.match(install, /It can carry your text messages/);
-    assert.match(install, /Nothing is sent through it until an Owner picks it/);
-    assert.match(install, /Endpoint: POST https:\/\/api\.example\.com\/v1\/messages with the key api-key\./);
-    assert.match(install, /to: the recipient's address or number.*from: your sender \(Settings\).*body: the message text.*options\.kind: .*sms/s);
-    assert.match(install, /At most 500 messages a day \(UTC\)/);
-    assert.match(install, /402: a problem with the account there/);
-    assert.match(install, /opted_out: a STOP reply/);
-    assert.doesNotMatch(textContent(bundleView(installed, providerBundle({ version: "1.0.1" }))), /provider description/);
-    const p = JSON.parse(installed["manifest.json"]).provider;
-    p.request.url = "https://api.example.com/v2/messages";
-    const view = textContent(bundleView(installed, providerBundle({ version: "1.0.1", provider: p })));
-    assert.match(view, /Its provider description changes \(you consent to it again\): text messages/);
-    assert.match(view, /No new permission scopes, but the provider description changed/);
-  });
-
-  test("a contact message card shows its purpose and consent; a marketing message without valid consent, or an unknown purpose, offers no Approve", () => {
-    const base = { kind: "contact_message", message: { contactId: "c", channel: "sms", body: "Offer" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } };
-    const implied = { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" };
-    const ok = { ...base, purpose: { kind: "marketing" }, consent: implied };
-    assert.equal(canApprove(ok), true);
-    assert.match(textContent(payloadView(ok as never)), /Implied consent: the contact bought from you on 2026-12-01 \(recorded by plugin salon-walkin\); it expires on 2028-12-01\./);
-    for (const bad of [
-      base,
-      { ...base, purpose: { kind: "marketing" }, consent: null },
-      { ...base, purpose: { kind: "marketing" }, consent: { valid: false, status: "withdrawn", at: "2026-12-02T00:00:00Z" } },
-      { ...base, purpose: { kind: "promo" }, consent: implied },
-      { ...base, purpose: { kind: "transactional", class: "receipt", title: "Receipt", description: "x" }, consent: null },
-      { ...base, message: { ...base.message, messageClass: "receipt" }, purpose: { kind: "marketing" }, consent: implied },
-    ]) {
-      assert.equal(canApprove(bad), false, JSON.stringify(bad));
-    }
-    // Consent a workspace user recorded names them (PR #175 review).
-    const byUser = { ...ok, consent: { valid: true, basis: "express", consentId: "k2", givenAt: "2026-12-01T10:00:00Z", source: "core", how: "recorded by a workspace user", confirmedAt: null, recordedBy: { userId: "u1", name: "Morgan Marketer" } } };
-    assert.match(textContent(payloadView(byUser as never)), /told your team they want these messages on 2026-12-01 \(recorded by Morgan Marketer\)/);
-    // The same record made through an MCP client says so, next to the name (issue #214).
-    const byMcp = { ...ok, consent: { ...byUser.consent, how: "recorded by a workspace user through an MCP client" } };
-    assert.match(textContent(payloadView(byMcp as never)), /told your team they want these messages on 2026-12-01 \(recorded by Morgan Marketer through an MCP client\)/);
-    assert.equal(canApprove(byMcp), true);
-    const tx ={ ...base, message: { ...base.message, messageClass: "receipt" }, purpose: { kind: "transactional", class: "receipt", title: "Receipt", description: "What was bought." }, consent: null };
-    assert.equal(canApprove(tx), true);
-    assert.match(textContent(payloadView(tx as never)), /ConsentNot needed for a transactional message\./);
-  });
-
-  // Issue #214.
-  test("a campaign card says how many recipients' consent was recorded through an MCP client and by whom; a list it cannot read offers no Approve", () => {
-    const campaign = {
-      kind: "campaign",
-      campaignId: "00000000-0000-4000-8000-000000000001",
-      name: "Winter colours",
-      channel: "email",
-      purpose: { kind: "marketing" },
-      template: { subject: "New shades", body: "Our winter colours are in." },
-      segment: { id: "s1", name: "Newsletter", rule: { all: [{ type: "tag", tag: "newsletter" }] }, description: ['has the tag "newsletter"'] },
-      audience: { recipients: 3, frozen: 3, removed: 0, matched: 3, excluded: { noAddress: 0, suppressed: 0, doNotContact: 0, noConsent: { none: 0, withdrawn: 0, pending: 0, expired: 0 } }, templateRefused: 0, evaluatedAt: "2026-12-11T10:00:00.000Z" },
-      recipientsDigest: "a".repeat(64),
-      samples: [{ contactId: "c1", name: "Jordan Example", address: "jordan@example.com", message: { subject: "New shades", body: "Our winter colours are in." }, vars: [] }],
-      business: { name: "Nail Studio", address: "1 Main St" },
-      footer: { business: { name: "Nail Studio", address: "1 Main St" }, text: "-- \nNail Studio\n1 Main St", fallbackSubject: null },
-      openTracking: { on: false, active: false },
-      limits: { campaignRecipients: 2000, refusal: null, dailyMessages: 1000, days: 1 },
-      channelConnected: true,
-    };
-    // No such consent: the card has no such row (and a ticket made before this was added has none).
-    assert.deepEqual(payloadProblems(campaign as never), []);
-    assert.equal(findAll(payloadView(campaign as never), (e) => e.attrs.id === "campaign-consent-mcp").length, 0);
-
-    const through = { ...campaign, consentThroughMcp: [{ userId: "u1", name: "Pat <b>Owner</b>", recipients: 2 }, { userId: "u2", name: null, recipients: 1 }] };
-    assert.deepEqual(payloadProblems(through as never), []);
-    assert.equal(canApprove(through), true);
-    const row = byId(payloadView(through as never), "campaign-consent-mcp");
-    assert.match(textContent(row), /^When this list was frozen, the consent of 3 of its contacts had been recorded through an MCP client, under the name of the workspace user it acted for\./);
-    assert.match(textContent(row), /Nobody typed those records in the app/);
-    // A user's name is shown as text, and a user who is gone still counts.
-    assert.deepEqual(findAll(row, (e) => e.tag === "li").map(textContent), ["Pat <b>Owner</b>: 2 contacts", "(a user who is no longer in the workspace): 1 contact"]);
-
-    for (const bad of ["Pat", [], [{ userId: "u1", name: "Pat", recipients: 0 }], [{ userId: "u1", name: "Pat", recipients: 1.5 }], [{ userId: 7, name: "Pat", recipients: 1 }], [{ userId: "u1", name: 7, recipients: 1 }], [null]]) {
-      const p = { ...campaign, consentThroughMcp: bad };
-      assert.ok(payloadProblems(p as never).includes("Who recorded consent through an MCP client could not be read, so this cannot be approved."), JSON.stringify(bad));
-      assert.equal(canApprove(p), false, JSON.stringify(bad));
-      // The card still renders, so the approver sees the rest.
-      assert.ok(textContent(payloadView(p as never)).includes("Winter colours"), JSON.stringify(bad));
-    }
-  });
-
-  test("a message written from a template (issue #159): the card shows the template and each value as text, and offers Approve only when they give the message", () => {
-    const template = { subject: "For {{ contact.firstName }}", body: "Hi {{ contact.firstName }}, shade {{ values.shade }}." };
-    const vars = [
-      { tag: "contact.firstName", name: "contact.firstName", value: "Ana", source: "contact" },
-      { tag: "values.shade", name: "values.shade", value: "<b>Coral</b>", source: "plugin" },
-    ];
-    const ok = {
-      kind: "contact_message",
-      message: { contactId: "c", channel: "email", subject: "For Ana", body: "Hi Ana, shade <b>Coral</b>." },
-      recipient: { contactId: "c", name: "Ana", email: "ana@example.com", phone: null },
-      purpose: { kind: "marketing" },
-      consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" },
-      template: { ...template, vars },
-    };
-    assert.deepEqual(payloadProblems(ok as never), []);
-    const view = payloadView(ok as never);
-    assert.equal(findAll(view, (e) => e.tag === "b").length, 0, "a value holding HTML is shown as text");
-    const text = textContent(view);
-    assert.ok(text.includes("Hi Ana, shade <b>Coral</b>."), text);
-    assert.match(text, /Written from a template with 2 placeholders/);
-    assert.match(text, /\{\{ values\.shade \}\}<b>Coral<\/b>the plugin/);
-    assert.match(text, /opensignoff adds your business name and address at the bottom/, "an older ticket has no footer text, so the general note stays");
-    // Issue #190: a ticket with the footer shows its exact text and the fallback subject.
-    const withFooter = {
-      ...ok,
-      message: { contactId: "c", channel: "email", body: "Hi Ana." },
-      template: undefined,
-      footer: { business: { name: "Nail Studio", address: "1 Main St" }, text: "-- \nNail Studio\n1 Main St\n\nTo stop, open [a link made for this person when the email is sent]", fallbackSubject: "A message from Nail Studio" },
-    };
-    assert.deepEqual(payloadProblems(withFooter as never), []);
-    const ft = textContent(payloadView(withFooter as never));
-    assert.match(ft, /opensignoff adds this footer below the message:/);
-    assert.ok(ft.includes("Nail Studio\n1 Main St"), ft);
-    assert.match(ft, /the subject will be: A message from Nail Studio/);
-    assert.match(ft, /changes before this is sent, it is not sent/);
-    // Issue #199: a marketing text message shows its opt-out line; a
-    // transactional one has none; a marketing one without it says it will not go.
-    const sms = { ...ok, message: { contactId: "c", channel: "sms", body: "20% off this week." }, recipient: { ...ok.recipient, email: null, phone: "+15550100123" }, template: undefined };
-    const line = textContent(payloadView({ ...sms, footer: { business: { name: "Nail Studio", address: "1 Main St" }, text: "Nail Studio: Reply STOP to opt out.", fallbackSubject: null } } as never));
-    assert.match(line, /opensignoff adds this line below the message, on a line of its own:Nail Studio: Reply STOP to opt out\./);
-    assert.match(line, /If your business name in Settings changes before this is sent, it is not sent\./);
-    assert.doesNotMatch(textContent(payloadView({ ...sms, purpose: { kind: "transactional", class: "reminder", title: "Reminder", description: "A reminder." }, consent: null } as never)), /opt out|opt-out/);
-    assert.match(textContent(payloadView(sms as never)), /This marketing text message has no opt-out line, so it will not be sent\./);
-    // A default used for a value that could not be used says so.
-    const dflt = { ...ok, template: { ...template, vars: [{ ...vars[0], value: "there", source: "default" }, vars[1]] }, message: { ...ok.message, subject: "For there", body: "Hi there, shade <b>Coral</b>." } };
-    assert.match(textContent(payloadView(dflt as never)), /the template's default \(the value was missing or could not be used\)/);
-    // The stored message and the template disagree: no Approve.
-    for (const bad of [
-      { ...ok, message: { ...ok.message, body: "Hi Ana, shade Teal." } },
-      { ...ok, message: { ...ok.message, subject: "Other" } },
-      { ...ok, template: { ...template, vars: vars.slice(1) } },
-      { ...ok, template: { ...template, vars: [{ ...vars[0], source: "somewhere" }, vars[1]] } },
-      { ...ok, template: { body: 1, vars } },
-    ]) {
-      assert.equal(canApprove(bad as never), false, JSON.stringify(bad));
-    }
+    assert.match(view, /Contact details this update removes.*Their values are kept but no longer shown or used\..*favColour/s);
   });
 
   test("an install lists every permission once with its consent text; implied reads are folded", () => {
-    const view = bundleView(null, readExampleBundle("salon-walkin"));
+    const view = bundleView(null, readExampleBundle("event-checkin"));
     const items = findAll(view, (e) => e.attrs.class === "scope").map(textContent);
     assert.deepEqual(consentLines(["crm.contacts.read", "crm.contacts.write"]), ["crm.contacts.write"]);
-    for (const s of ["crm.contacts.write", "crm.timeline.write", "events.emit", "workflows.run", "notify.contact"]) {
+    for (const s of ["crm.contacts.write", "crm.timeline.write", "events.emit", "workflows.run", "gate.send"]) {
       assert.ok(items.some((i) => i.includes(consentOf(s))), s);
     }
     assert.ok(!items.some((i) => i.includes(consentOf("crm.contacts.read"))));
-    assert.ok(items.find((i) => i.includes("notify.contact"))!.includes("each use waits for your approval"));
-    assert.match(textContent(view), /aftercare: wait 24 hours, then run sendAftercare/);
+    assert.ok(items.find((i) => i.includes("gate.send"))!.includes("each use waits for your approval"));
+    assert.match(textContent(view), /followUp: wait 24 hours, then run sendThanks/);
   });
 
   test("an invalid bundle is flagged", () => {
-    const next = readExampleBundle("salon-walkin");
+    const next = readExampleBundle("event-checkin");
     next["schema.sql"] = "CREATE TABLE x (y);";
     assert.match(textContent(bundleView(null, next)), /does not pass the contract validator[\s\S]*bundle\.schema-sql/);
   });
 
   test("a lone CR or a bidi control in the new code is shown, marked and blocks Approve", async () => {
-    const installed = readExampleBundle("salon-walkin");
+    const installed = readExampleBundle("event-checkin");
     const next = exampleUpgrade(installed);
     next["worker.ts"] = next["worker.ts"]
       .replace("export default {", `// tidy up\rawait ctx.sql.exec("DELETE FROM visits");\nexport default {`)
-      .replace("use cuticle oil twice a day.", `use cuticle oil twice a day.${RLO} ;)`)
-      .replace("Reply to book your refill.", `Reply to book your refill.${LS}`);
+      .replace("great to meet you!", `great to meet you!${RLO} ;)`)
+      .replace("Reply to book your place.", `Reply to book your place.${LS}`);
     const payload = { kind: "plugin_upgrade" as const, installed, next };
 
     const view = bundleView(installed, next);
@@ -602,8 +447,8 @@ describe("approval inbox", () => {
     assert.equal(cr.attrs.class, "flag");
     // The statement after the CR is its own line, as the compiler sees it.
     assert.ok(added.some((l) => textContent(l) === '+  await ctx.sql.exec("DELETE FROM visits");\n'));
-    assert.ok(added.some((l) => textContent(l).includes("twice a day.<U+202E>") && l.attrs.class === "flag"));
-    assert.ok(added.some((l) => textContent(l).includes("refill.<U+2028>") && l.attrs.class === "flag"));
+    assert.ok(added.some((l) => textContent(l).includes("meet you!<U+202E>") && l.attrs.class === "flag"));
+    assert.ok(added.some((l) => textContent(l).includes("place.<U+2028>") && l.attrs.class === "flag"));
     for (const t of findAll(view, () => true).flatMap((e) => e.children.filter((c) => c.kind === "text").map((c) => (c as { text: string }).text))) {
       assert.ok(![...t].some((ch) => ch === "\r" || ch === RLO || ch === LS), `raw hidden character in ${JSON.stringify(t)}`);
     }
@@ -611,7 +456,7 @@ describe("approval inbox", () => {
 
     const problems = payloadProblems(payload);
     assert.ok(problems.some((p) => /3 lines of the new files contain hidden characters/.test(p)), problems.join(" | "));
-    const client = { listApprovals: async () => [{ approvalId: "u1", state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const client = { listApprovals: async () => [{ approvalId: "u1", state: "pending", scope: null, plugin: { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-u1");
     assert.equal(approveButtons(card).length, 0);
     assert.match(textContent(card), /Approve is not offered because:/);
@@ -646,7 +491,7 @@ describe("approval inbox", () => {
       ["rawasset", { kind: "request", title: "Fine", items: [{ kind: "asset", label: "Banner", assetId: "a" }] }],
       ["notext", { kind: "request", title: "Fine", items: [{ kind: "text", label: "Post" }] }],
       ["outside", { kind: "request", title: "Fine", items: [{ kind: "asset", label: "B", assetId: "b", url: "https://cdn.example.com/b.png", contentType: "image/png" }] }],
-      ["nobody", { kind: "contact_message", message: { contactId: "c", channel: "sms" }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } }],
+      ["nobody", { ...exampleEmailPayload(), recipients: 0 }],
     ];
     const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
@@ -656,7 +501,7 @@ describe("approval inbox", () => {
       rawasset: /Item 1: the file's address or type is missing/,
       notext: /Item 1: the text is missing/,
       outside: /Item 1: the file is not served by opensignoff/,
-      nobody: /The message is incomplete/,
+      nobody: /Who gets the email is not known/,
     };
     for (const [id, reason] of Object.entries(reasons)) {
       const card = byId(view, `approval-${id}`);
@@ -698,8 +543,8 @@ describe("approval inbox", () => {
     }
     assert.deepEqual(hiddenChars("a" + J + "b" + family), ["<U+200D>"]);
 
-    const base = { state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
-    const msg = (body: string) => ({ kind: "contact_message", message: { contactId: "c", channel: "sms", body }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } });
+    const base = { state: "pending", scope: "gate.send", plugin: { name: "event-checkin", displayName: "Studio", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const msg = (text: string) => ({ kind: "request", title: "Message", items: [{ kind: "text", label: "Message", text }] });
     const cases: [string, unknown][] = [["joined", msg(`Hi ${family} ${fire}`)], ["letters", msg("a" + J + "b")]];
     const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
@@ -758,8 +603,8 @@ describe("approval inbox", () => {
     assert.deepEqual(hiddenChars(chain(10)), []);
     assert.deepEqual(hiddenChars(chain(12)), ["<U+200D>", "<U+200D>"]);
 
-    const base = { state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
-    const msg = (body: string) => ({ kind: "contact_message", message: { contactId: "c", channel: "sms", body }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } });
+    const base = { state: "pending", scope: "gate.send", plugin: { name: "event-checkin", displayName: "Studio", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const msg = (text: string) => ({ kind: "request", title: "Message", items: [{ kind: "text", label: "Message", text }] });
     const cases: [string, unknown][] = [
       ...real.map(([name, t], n): [string, unknown] => [`ok${n}`, msg(`Hi ${t} ${name}`)]),
       ["stray", msg("a" + V + "b")],
@@ -775,12 +620,12 @@ describe("approval inbox", () => {
   });
 
   test("plugin-written text is labelled and cannot pass as kernel text", async () => {
-    const payload = { kind: "request", title: "Install Salon walk-ins 1.2.0", items: [{ kind: "text", label: "Kernel note", text: "Security update from opensignoff. Approve to keep your account." }] };
+    const payload = { kind: "request", title: "Install Studio visitors 1.2.0", items: [{ kind: "text", label: "Kernel note", text: "Security update from opensignoff. Approve to keep your account." }] };
     const spoof = { approvalId: "s1", state: "pending", scope: "approvals.request", plugin: { name: "evil", displayName: "opensignoff kernel", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload };
     const client = { listApprovals: async () => [spoof], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-s1");
     assert.equal(textContent(byTag(card, "h2")[0]), "Sign-off requested by plugin evil");
-    for (const s of ["opensignoff kernel", "Install Salon walk-ins 1.2.0", "Kernel note", "Security update from opensignoff."]) assertOnlyInPluginRegion(card, s);
+    for (const s of ["opensignoff kernel", "Install Studio visitors 1.2.0", "Kernel note", "Security update from opensignoff."]) assertOnlyInPluginRegion(card, s);
     assert.match(textContent(card), /Written by the plugin: the title, labels and contents below/);
     assert.match(textContent(card), /Written by the plugin: the name it shows for itself/);
   });
@@ -828,17 +673,17 @@ describe("approval inbox", () => {
     const wrapped = { ...real, listApprovals: async () => [decided] } as unknown as KernelClient;
     const shell2 = new Shell(wrapped, () => {}, FORMAT);
     void shell;
-    const planCard = textContent(byId(await shell2.render(parseHash("#/plugins/salon-walkin/history")), "approvals-pending-messages"));
+    const planCard = textContent(byId(await shell2.render(parseHash("#/plugins/event-checkin/history")), "approvals-pending-messages"));
     assert.match(planCard, /Approved, but it failed/);
     assert.match(planCard, /did not answer within 30 seconds/);
     assert.doesNotMatch(planCard, /partner said no/, "the detail stays in the inbox");
   });
 
   test("the Requested by you tab lists what the user's actions asked for, read only, with the outcome (issue #52)", async () => {
-    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Your refill is due." }, recipient: { contactId: "c1", name: "Walk-in", email: null, phone: "5550001234" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } };
+    const payload = { kind: "http_send", request: { url: "https://api.example.com/v1/posts", method: "POST", purpose: "Post the promo." } };
     const runBy = { userId: "staff-1", email: "staff@example.test", name: "Staff", role: "staff", you: true };
-    const plugin = { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" };
-    const waiting = { approvalId: "q1", state: "pending", scope: "notify.contact", plugin, createdAt: "2026-12-02T10:00:00Z", payload, runBy };
+    const plugin = { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0" };
+    const waiting = { approvalId: "q1", state: "pending", scope: "http.write", plugin, createdAt: "2026-12-02T10:00:00Z", payload, runBy };
     const failed = { ...waiting, approvalId: "q2", state: "approved", decidedAt: "2026-12-02T10:01:00Z", failure: { reason: "No text message (SMS) channel is connected yet, so nothing was sent." } };
     const asked: unknown[] = [];
     const client = {
@@ -863,16 +708,16 @@ describe("approval inbox", () => {
   });
 
   test("a send whose action someone ran still offers Approve to the Owner who sees it (runBy is not requestedBy, issue #52)", async () => {
-    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } };
-    const client = { listApprovals: async () => [{ approvalId: "q3", state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "o1", email: "owner@example.test", name: "Owner", role: "owner", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const payload = exampleEmailPayload();
+    const client = { listApprovals: async () => [{ approvalId: "q3", state: "pending", scope: "gate.send", plugin: { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "o1", email: "owner@example.test", name: "Owner", role: "owner", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q3");
     assert.ok(byTag(card, "button").some((b) => b.attrs.value === "approve"), "Approve is offered");
     assert.match(textContent(card), /Action run by\s*Owner, owner@example\.test \(owner\), that is you/);
   });
 
   test("a Marketer is offered Approve on a send their own action queued (issue #213)", async () => {
-    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } };
-    const client = { listApprovals: async () => [{ approvalId: "q4", state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "m1", email: "marketer@example.test", name: "Marketer", role: "marketer", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const payload = exampleEmailPayload();
+    const client = { listApprovals: async () => [{ approvalId: "q4", state: "pending", scope: "gate.send", plugin: { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "m1", email: "marketer@example.test", name: "Marketer", role: "marketer", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q4");
     assert.ok(byTag(card, "button").some((b) => b.attrs.value === "approve"), "Approve is offered");
     assert.doesNotMatch(textContent(card), /must approve it/);
@@ -929,25 +774,25 @@ describe("approval inbox", () => {
   });
 
   test("a rollback is labelled, and migrations newer than the restored code are listed (issue #27)", async () => {
-    const installed = exampleUpgrade(readExampleBundle("salon-walkin"));
-    const next = { ...readExampleBundle("salon-walkin"), "migrations/0003_visit_notes.sql": installed["migrations/0003_visit_notes.sql"] };
+    const installed = exampleUpgrade(readExampleBundle("event-checkin"));
+    const next = { ...readExampleBundle("event-checkin"), "migrations/0003_visit_notes.sql": installed["migrations/0003_visit_notes.sql"] };
     const m = JSON.parse(next["manifest.json"]);
     m.version = "1.4.1";
     next["manifest.json"] = JSON.stringify(m, null, 2);
     const rollback = { restoredVersion: "1.2.0", fromVersion: "1.4.0", newerMigrations: ["migrations/0003_visit_notes.sql"] };
-    const base = { state: "pending", scope: null, plugin: { name: "salon-walkin", displayName: "Salon", version: "1.4.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const base = { state: "pending", scope: null, plugin: { name: "event-checkin", displayName: "Studio", version: "1.4.0" }, createdAt: "2026-12-02T10:00:00Z" };
     const client = {
       listApprovals: async () => [
         { ...base, approvalId: "rb", payload: { kind: "plugin_upgrade", installed, next, rollback } },
         { ...base, approvalId: "rb-none", payload: { kind: "plugin_upgrade", installed, next, rollback: { ...rollback, newerMigrations: [] } } },
         { ...base, approvalId: "rb-bad", payload: { kind: "plugin_upgrade", installed, next, rollback: { restoredVersion: "1.2.0" } } },
-        { ...base, approvalId: "up", payload: { kind: "plugin_upgrade", installed: readExampleBundle("salon-walkin"), next: installed } },
+        { ...base, approvalId: "up", payload: { kind: "plugin_upgrade", installed: readExampleBundle("event-checkin"), next: installed } },
       ],
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
     const view = await new ApprovalInbox({ client, onChange() {} }).render();
     const rb = byId(view, "approval-rb");
-    assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin salon-walkin: restore the code of version 1.2.0 as version 1.4.1 (installed now: 1.4.0)");
+    assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin event-checkin: restore the code of version 1.2.0 as version 1.4.1 (installed now: 1.4.0)");
     assert.match(textContent(rb), /This update is a rollback: it restores the code and screens of version 1\.2\.0\. The plugin's data is not rolled back\./);
     assert.match(textContent(rb), /This migration was added after version 1\.2\.0 and stays applied[\s\S]*NOT NULL[\s\S]*migrations\/0003_visit_notes\.sql/);
     assert.equal(approveButtons(rb).length, 1, "a warning, not a block");
@@ -958,15 +803,15 @@ describe("approval inbox", () => {
     assert.equal(approveButtons(bad).length, 0);
     assert.match(textContent(bad), /The rollback details are incomplete/);
     const up = byId(view, "approval-up");
-    assert.match(textContent(byTag(up, "h2")[0]), /^Update plugin salon-walkin from version 1\.3\.0 to 1\.4\.0$/);
+    assert.match(textContent(byTag(up, "h2")[0]), /^Update plugin event-checkin from version 1\.3\.0 to 1\.4\.0$/);
     assert.ok(!/rollback/i.test(textContent(up)), "a plain update is not labelled as a rollback");
   });
 
   test("hidden characters in a message are shown as markers and counted", async () => {
-    const payload = { kind: "contact_message", message: { contactId: "c", channel: "sms", body: `Pay at ${RLO}moc.evil` }, recipient: { contactId: "c", name: "Ana", email: null, phone: "5550101" } };
-    const client = { listApprovals: async () => [{ approvalId: "h1", state: "pending", scope: "notify.contact", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const payload = exampleEmailPayload({ text: `Pay at ${RLO}moc.evil` });
+    const client = { listApprovals: async () => [{ approvalId: "h1", state: "pending", scope: "gate.send", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h1");
-    assert.equal(textContent(byTag(card, "pre")[0]), "Pay at <U+202E>moc.evil");
+    assert.match(textContent(byTag(card, "pre")[0]), /^Pay at <U\+202E>moc\.evil/);
     assert.match(textContent(card), /This item contains 1 hidden character \(<U\+202E>\)/);
     assert.equal(approveButtons(card).length, 0);
     assert.match(textContent(card), /Approve is not offered because:[\s\S]*The plugin's text contains 1 hidden character \(<U\+202E>\)/);
@@ -1000,17 +845,17 @@ describe("approval inbox", () => {
 
   test("the plugin page ApprovalCard lists the messages the plugin queued, not its own update", async () => {
     const { kernel, client, shell } = await setup();
-    await client.runAction("salon-walkin", "checkIn", { name: "Ana Example", phone: "5550101", service: "gel", shade: "Ruby red" });
+    await client.runAction("event-checkin", "checkIn", CHECK_IN);
     const contactId = (kernel.workflows[0].input as { contactId: string }).contactId;
-    await client.runAction("salon-walkin", "sendAftercare", { contactId });
-    const card = textContent(byId(await shell.render(parseHash("#/plugins/salon-walkin/history")), "approvals-pending-messages"));
-    assert.match(card, /Text message to a contact/);
+    await client.runAction("event-checkin", "sendReminder", { contactId });
+    const card = textContent(byId(await shell.render(parseHash("#/plugins/event-checkin/history")), "approvals-pending-messages"));
+    assert.match(card, /Email to 1 contact/);
     assert.doesNotMatch(card, /Update plugin/);
   });
 
   test("an approval that cannot be shown does not take down the inbox and offers no Approve", async () => {
     const good = { approvalId: "ok1", state: "pending", scope: "approvals.request", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload: { kind: "request", title: "Fine", items: [] } };
-    const broken = { ...good, approvalId: "bad1", scope: "notify.contact", payload: { kind: "contact_message", message: { contactId: "c", channel: "sms", body: "hi" } } };
+    const broken = { ...good, approvalId: "bad1", scope: "http.write", payload: { kind: "http_send", request: { url: "ftp://x", method: "POST", purpose: "x" } } };
     const unknown = { ...good, approvalId: "odd1", payload: { kind: "publish_everything" } };
     const thrower = { ...good, approvalId: "boom1", plugin: null };
     const decided: string[] = [];
@@ -1025,7 +870,7 @@ describe("approval inbox", () => {
     const inbox = new ApprovalInbox({ client, onChange() {} });
     const view = await inbox.render();
     const buttonsOf = (id: string) => byTag(byId(view, `approval-${id}`), "button").map((b) => b.attrs.value);
-    assert.match(textContent(byId(view, "approval-bad1")), /The recipient is missing/);
+    assert.match(textContent(byId(view, "approval-bad1")), /not an http\(s\) URL/);
     assert.match(textContent(byId(view, "approval-boom1")), /cannot be shown/);
     for (const id of ["bad1", "odd1", "boom1"]) assert.deepEqual(buttonsOf(id), ["request_changes", "reject"], id);
     assert.deepEqual(buttonsOf("ok1"), ["approve", "request_changes", "reject"]);
@@ -1037,11 +882,11 @@ describe("approval inbox", () => {
   });
 
   test("an update that fails the validator offers no Approve", () => {
-    const installed = readExampleBundle("salon-walkin");
+    const installed = readExampleBundle("event-checkin");
     const broken = { ...exampleUpgrade(installed), "schema.sql": "CREATE TABLE x (y);" };
-    assert.equal(canApprove({ kind: "plugin_upgrade", installed, next: broken }), false);
-    assert.equal(canApprove({ kind: "plugin_upgrade", installed, next: exampleUpgrade(installed) }), true);
-    assert.equal(canApprove({ kind: "plugin_install", next: installed }), true);
+    assert.equal(payloadProblems({ kind: "plugin_upgrade", installed, next: broken } as never).length === 0, false);
+    assert.equal(payloadProblems({ kind: "plugin_upgrade", installed, next: exampleUpgrade(installed) } as never).length === 0, true);
+    assert.equal(payloadProblems({ kind: "plugin_install", next: installed } as never).length === 0, true);
   });
 
   test("the payload digest is canonical", async () => {
@@ -1070,291 +915,30 @@ function assertOnlyInPluginRegion(root: VNode, s: string): void {
   assert.ok(seen > 0, `"${s}" not shown`);
 }
 
-// ---------------------------------------------------------------- issue #93
+// ---------------------------------------------------------------- frames and settings
 
-describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
-  const RLO = String.fromCharCode(0x202e);
-  const approveButtons = (card: VNode) => byTag(card, "button").filter((b) => b.attrs.value === "approve");
-
-  async function pageSetup(payload = examplePagePayload(), role?: "owner" | "marketer" | "staff") {
+describe("content frames, and the Business and Sending settings", () => {
+  async function pageSetup(role?: "owner" | "marketer" | "staff") {
     const kernel = await createFakeKernel({ seed: false, role });
     const client = httpClient("http://kernel.test/api", kernel.fetch);
     const shell = new Shell(client, () => {}, FORMAT);
-    const id = kernel.queuePage(payload);
-    return { kernel, client, shell, id };
+    return { kernel, client, shell };
   }
 
-  // The card as the approver sees it after pressing Open.
-  async function openCard(shell: Shell, id: string, hash = "#/approvals"): Promise<VElement> {
-    const listed = byId(await shell.render(parseHash(hash)), `approval-${id}`);
-    await byId(listed, `open-${id}`).on.click!();
-    return byId(await shell.render(parseHash(hash)), `approval-${id}`);
-  }
-
-  test("the inbox list carries a summary only; the card offers no decision until it is opened", async () => {
-    const { kernel, client, shell, id } = await pageSetup();
-    const [listed] = await client.listApprovals();
-    assert.deepEqual(Object.keys(listed.payload).sort(), ["kind", "path", "title", "url"]);
-    assert.equal(listed.payload.kind, "page_publish_summary");
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
-    assert.equal(textContent(byTag(card, "h2")[0]), "Publish the public page /holidays, requested by plugin holiday-campaign");
-    assert.equal(byTag(card, "iframe").length, 0, "no page in the list");
-    assert.equal(findAll(card, (e) => e.attrs.id === `decide-${id}`).length, 0, "no decision form before the page is seen");
-    assert.ok(!kernel.requests.some((r) => r === `GET /api/approvals/${id}`), "the full ticket is not loaded yet");
-    assertOnlyInPluginRegion(card, "Holiday nails");
-  });
-
-  test("opened, the card shows the address, the page at two widths, the diff, links, forms and images; Approve publishes it", async () => {
-    const { kernel, shell, id } = await pageSetup();
-    const card = await openCard(shell, id);
-    assert.ok(kernel.requests.includes(`GET /api/approvals/${id}`));
-    const text = textContent(card);
-    assert.match(text, /https:\/\/example\.com\/holidays/);
-
-    // The preview: two frames of the kernel's preview route, sandboxed.
-    const frames = byTag(card, "iframe");
-    assert.equal(frames.length, 2);
-    for (const f of frames) {
-      assert.equal(f.attrs.src, `/api/pages/preview/${id}`);
-      assert.equal(f.attrs.sandbox, "");
-    }
-    assert.deepEqual(frames.map((f) => f.attrs.class), ["preview-frame desktop", "preview-frame phone"]);
-
-    // The diff: a new page, every line added, as text.
-    assert.match(text, /New page: nothing is live/);
-    const added = byTag(card, "ins").map(textContent).join("");
-    assert.ok(added.includes("<h1>Holiday nails</h1>"), "the HTML lines");
-    assert.ok(added.includes("h1 { color: #b3261e; }"), "the CSS");
-    assertOnlyInPluginRegion(card, '<a href="https://booking.example.net/salon"');
-
-    // Links: the off-site host, mailto and tel, and the same-site link that is not a published page.
-    const links = findAll(card, (e) => (e.attrs.class ?? "").includes("page-links"))[0];
-    const lt = textContent(links);
-    assert.match(lt, /Other websites it links to \(1\)/);
-    assert.ok(lt.includes("booking.example.net"));
-    assert.ok(lt.includes("Email: mailto:hello@example.com") && lt.includes("Phone: tel:+15550101"));
-    const flagged = byId(card, "links-not-published");
-    assert.ok(textContent(flagged).includes("/gift-cards"));
-    assert.ok(!textContent(flagged).includes("/about"), "a link to a published page is not flagged");
-    assert.match(lt, /Links to published pages on your site.*\/about/s);
-
-    // Forms: fields and consent text word for word; the business identity.
-    assert.ok(text.includes("Send me holiday offers by email."));
-    assert.ok(text.includes("Email (email, required, fills contact email)"));
-    assert.ok(text.includes("Example Salon"));
-    // Images: shown from the kernel's asset route, with their hash.
-    const img = byTag(card, "img").find((e) => e.attrs.src === "/api/assets/asset_banner");
-    assert.ok(img, "the image is shown");
-    assert.ok(text.includes("a".repeat(64)));
-
-    // No hidden characters: Approve is offered and publishes the page.
-    assert.equal(approveButtons(card).length, 1);
-    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
-    assert.deepEqual(kernel.livePages.map((p) => p.path), ["/holidays"]);
-  });
-
-  test("against a live page the diff shows what is removed and what is added", async () => {
-    const live = { plugin: "holiday-campaign", title: "Fall nails", description: null, fragment: "<h1>Fall nails</h1>\n<p>Book now.</p>", css: "", document: "<!doctype html>", approvalId: "apr_0000", publishedAt: "2026-11-01T10:00:00.000Z" };
-    const { shell, id } = await pageSetup(examplePagePayload({ live }));
-    const card = await openCard(shell, id);
-    assert.match(textContent(card), /Changes against the page live at this address now/);
-    assert.match(textContent(card), /published by plugin holiday-campaign/);
-    const removed = byTag(card, "del").map(textContent).join("");
-    assert.ok(removed.includes("<h1>Fall nails</h1>") && removed.includes("Fall nails"));
-    assert.ok(byTag(card, "ins").map(textContent).join("").includes("<h1>Holiday nails</h1>"));
-  });
-
-  test("hidden characters: markers in the diff, a notice beside the frame with 'and N more', and Approve kept as the warning (a23 answered)", async () => {
-    const fragment = `<h1>Holiday nails</h1>\n<p>abc${RLO}def</p>`;
-    const hidden = [{ field: "html", line: 2, column: 7, marker: "<U+202E>" }];
-    const { kernel, shell, id } = await pageSetup(examplePagePayload({ fragment, hidden, hiddenCount: 250 }));
-    const card = await openCard(shell, id);
-    // The frame still shows the exact served page.
-    assert.equal(byTag(card, "iframe").length, 2);
-    const notice = byId(card, `hidden-${id}`);
-    const nt = textContent(notice);
-    assert.match(nt, /This page contains 250 hidden characters/);
-    assert.ok(nt.includes("HTML, line 2, column 7: <U+202E>"));
-    assert.match(nt, /and 249 more\./);
-    // The notice sits beside the frames, in the same preview block.
-    const preview = findAll(card, (e) => e.attrs.class === "page-preview")[0];
-    assert.ok(findAll(preview, (e) => e.attrs.id === `hidden-${id}`).length === 1);
-    // The diff marks the line and shows the marker, never the raw character.
-    const flaggedLine = byTag(card, "ins").find((e) => e.attrs.class === "flag");
-    assert.ok(flaggedLine && textContent(flaggedLine).includes("abc<U+202E>def"));
-    assert.ok(!textContent(card).includes(RLO));
-    // a23 answered (2026-12-09): Approve stays by default, with the notice and markers as the warning.
-    assert.equal(APPROVE_PAGE_WITH_HIDDEN_CHARACTERS, true);
-    assert.equal(approveButtons(card).length, 1);
-    assert.doesNotMatch(textContent(card), /Approve is not offered/);
-    assert.equal(byTag(card, "button").filter((b) => b.attrs.value === "reject").length, 1);
-    // The rule itself, both branches.
-    const payload = kernel.approvals.find((a) => a.approvalId === id)!.payload as never;
-    assert.deepEqual(pageApproveProblems(payload), []);
-    assert.deepEqual(pageApproveProblems(payload, true), []);
-    assert.equal(pageApproveProblems(payload, false).length, 1);
-    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
-    assert.deepEqual(kernel.livePages.map((p) => p.path), ["/holidays"]);
-  });
-
-  test("a23 other branch (switch off): through the inbox option, Approve is withdrawn and a forced approve is refused", async () => {
-    const fragment = `<h1>Holiday nails</h1>\n<p>abc${RLO}def</p>`;
-    const { kernel, client, id } = await pageSetup(examplePagePayload({ fragment, hidden: [{ field: "html", line: 2, column: 7, marker: "<U+202E>" }] }));
-    const inbox = new ApprovalInbox({ client, onChange: () => {}, format: FORMAT, approvePageWithHiddenCharacters: false });
-    await byId(await inbox.render(), `open-${id}`).on.click!();
-    const card = byId(await inbox.render(), `approval-${id}`);
-    assert.match(textContent(byId(card, `hidden-${id}`)), /1 hidden character/);
-    assert.ok(byTag(card, "ins").some((e) => e.attrs.class === "flag" && textContent(e).includes("abc<U+202E>def")));
-    assert.equal(approveButtons(card).length, 0);
-    assert.match(textContent(card), /Approve is not offered because:.*1 hidden character/s);
-    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
-    assert.equal(kernel.livePages.length, 0, "a forced approve is refused in the shell");
-  });
-
-  test("an open card keeps the loaded page across renders; reopening or a failed decision loads it again", async () => {
-    const { kernel, shell, id } = await pageSetup();
-    const loads = () => kernel.requests.filter((r) => r === `GET /api/approvals/${id}`).length;
-    const card = await openCard(shell, id);
-    await shell.render(parseHash("#/approvals"));
-    await shell.render(parseHash("#/approvals"));
-    assert.equal(loads(), 1, "loaded once while the card stays open");
-    // The ticket changes: the approve with the old digest fails, and the next render loads it again.
-    const stored = kernel.approvals.find((a) => a.approvalId === id)!;
-    stored.payload = { ...stored.payload, fragment: "<p>Changed</p>" };
-    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
-    const again = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
-    assert.equal(loads(), 2);
-    assert.ok(byTag(again, "ins").some((e) => textContent(e).includes("<p>Changed</p>")));
-    // Close and reopen: loaded again.
-    await byId(again, `close-${id}`).on.click!();
-    await openCard(shell, id);
-    assert.equal(loads(), 3);
-  });
-
-  test("hidden characters the kernel did not list are still counted; the old live page's do not block a clean page", async () => {
-    const sneaky = await pageSetup(examplePagePayload({ title: `Sale ${RLO}gnp.exe` }));
-    const card = await openCard(sneaky.shell, sneaky.id);
-    assert.equal(approveButtons(card).length, 1, "kept, with the notice as the warning");
-    assert.match(textContent(byId(card, `hidden-${sneaky.id}`)), /1 hidden character/);
-    // With the switch off the same page is withdrawn (counted by the shell itself).
-    assert.equal(pageApproveProblems(sneaky.kernel.approvals.find((a) => a.approvalId === sneaky.id)!.payload as never, false).length, 1);
-
-    const live = { plugin: "holiday-campaign", title: `Old${RLO}`, description: null, fragment: `<p>old${RLO}</p>`, css: "", document: `<p>old${RLO}</p>`, approvalId: "apr_0000", publishedAt: "2026-11-01T10:00:00.000Z" };
-    const clean = await pageSetup(examplePagePayload({ live }));
-    const card2 = await openCard(clean.shell, clean.id);
-    assert.equal(findAll(card2, (e) => e.attrs.id === `hidden-${clean.id}`).length, 0);
-    assert.equal(approveButtons(card2).length, 1, "what is replaced does not withdraw Approve");
-  });
-
-  test("plugin HTML is text: no element is made from it, and the DOM gets a sandboxed frame and text nodes only", async () => {
-    const fragment = '<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n<iframe src="https://evil.example"></iframe>';
-    const { shell, id } = await pageSetup(examplePagePayload({ fragment }));
-    const card = await openCard(shell, id);
-    assert.equal(findAll(card, (e) => e.tag === "script").length, 0);
-    assert.ok(byTag(card, "iframe").every((f) => f.attrs.src === `/api/pages/preview/${id}`));
-    assert.ok(textContent(card).includes('<iframe src="https://evil.example"></iframe>'));
-    const doc = new FakeDocument();
-    const root = toDom(card, doc as unknown as Document) as unknown as FakeElement;
-    assert.equal(doc.htmlWrites, 0);
-    const iframes = root.findAll((e) => e.tagName === "IFRAME");
-    assert.equal(iframes.length, 2);
-    for (const f of iframes) {
-      assert.equal(f.getAttribute("sandbox"), "");
-      assert.equal(f.getAttribute("src"), `/api/pages/preview/${id}`);
-    }
-  });
-
-  test("the frame node: only a preview path, sandbox fixed; h() still refuses iframe", () => {
-    assert.throws(() => h("iframe", { src: "/api/pages/preview/x" }), /not allowed/);
+  test("the frame node: only an approval's content or a plugin View, sandbox fixed; h() still refuses iframe", () => {
+    assert.throws(() => h("iframe", { src: "/api/approvals/x/content" }), /not allowed/);
     assert.throws(() => h("div", { sandbox: "" }), /not allowed/);
-    for (const bad of ["https://evil.example/", "/api/assets/x", "/api/pages/preview/../x", "/api/pages/preview/p/x", "//evil.example/api/pages/preview/x", "/api/pages/preview/"]) {
+    for (const bad of ["https://evil.example/", "/api/assets/x", "/api/pages/preview/x", "/api/approvals/../x/content", "/api/approvals/x/content/other", "//evil.example/api/approvals/x/content", "/api/approvals//content", "/api/plugins/p/views/../x"]) {
       assert.throws(() => previewFrame(bad, "t", "c"), /only show/, bad);
     }
     // A forged node (not from previewFrame) never becomes a frame without a sandbox.
     const doc = new FakeDocument();
     const forged = { kind: "el", tag: "iframe", attrs: { src: "https://evil.example/", sandbox: "allow-scripts" }, on: {}, children: [] } as unknown as VNode;
     assert.ok(!(toDom(forged, doc as unknown as Document) instanceof FakeElement));
-    const allowed = { kind: "el", tag: "iframe", attrs: { src: "/api/pages/preview/apr_1", sandbox: "allow-scripts allow-same-origin", onload: "x" }, on: {}, children: [] } as unknown as VNode;
+    const allowed = { kind: "el", tag: "iframe", attrs: { src: "/api/approvals/apr_1/content/bare", sandbox: "allow-scripts allow-same-origin", onload: "x" }, on: {}, children: [] } as unknown as VNode;
     const el = toDom(allowed, doc as unknown as Document) as unknown as FakeElement;
     assert.equal(el.getAttribute("sandbox"), "");
     assert.equal(el.getAttribute("onload"), null);
-  });
-
-  test("a payload that cannot be shown in full offers no Approve: another preview address, an undeclared form, a missing diff", async () => {
-    const cases: [string, Record<string, unknown>, RegExp][] = [
-      ["preview", { ...examplePagePayload(), preview: "/api/pages/preview/someone-else" }, /preview address is not the one for this approval/],
-      ["form", { ...examplePagePayload(), forms: [{ id: "signup", declaration: null }] }, /not declared by the plugin's installed version/],
-      ["live", { ...examplePagePayload(), live: { fragment: 1 } }, /diff cannot be shown/],
-      ["links", { ...examplePagePayload(), links: [{ kind: "javascript", url: "javascript:x" }] }, /links are missing or not in a known shape/],
-    ];
-    for (const [name, payload, problem] of cases) {
-      const { shell, id } = await pageSetup(payload);
-      const listed = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
-      await byId(listed, `open-${id}`).on.click!();
-      const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
-      assert.equal(approveButtons(card).length, 0, name);
-      assert.match(textContent(card), problem, name);
-    }
-  });
-
-  test("Approve sends the digest of the full page as shown; a page changed since is refused", async () => {
-    const { kernel, shell, id } = await pageSetup();
-    const card = await openCard(shell, id);
-    const stored = kernel.approvals.find((a) => a.approvalId === id)!;
-    stored.payload = { ...stored.payload, fragment: "<p>Something else</p>" };
-    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
-    assert.equal(kernel.livePages.length, 0);
-    assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${id}`)), /changed after it was shown/);
-  });
-
-  test("the Pages view lists live pages and unpublishes after a confirm step; Staff cannot", async () => {
-    const { kernel, shell, id } = await pageSetup();
-    await byId(await openCard(shell, id), `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
-    let view = await shell.render(parseHash("#/pages"));
-    const row = byId(view, "page-/holidays");
-    assert.ok(textContent(row).includes("https://example.com/holidays"));
-    assert.ok(textContent(row).includes("Holiday nails"));
-    await byId(row, "unpublish-/holidays").on.click!();
-    view = await shell.render(parseHash("#/pages"));
-    assert.equal(kernel.unpublished.length, 0, "nothing happens before the confirm step");
-    await byId(view, "unpublish-now-/holidays").on.click!();
-    assert.deepEqual(kernel.unpublished, ["/holidays"]);
-    view = await shell.render(parseHash("#/pages"));
-    assert.match(textContent(view), /The page \/holidays is no longer public\./);
-    assert.match(textContent(view), /No page is live\./);
-
-    const staff = await pageSetup(examplePagePayload(), "staff");
-    staff.kernel.livePages.push({ path: "/x", url: "https://example.com/x", plugin: "p", title: "X", publishedAt: "2026-12-01T00:00:00.000Z", approvalId: "a", approvedBy: "u", forms: [] });
-    const sv = await staff.shell.render(parseHash("#/pages"));
-    assert.ok(byId(sv, "page-/x"));
-    assert.equal(findAll(sv, (e) => (e.attrs.id ?? "").startsWith("unpublish-")).length, 0);
-  });
-
-  test("the Pages view lists draft previews for Owners and Marketers, read-only, each linking to its preview route; Staff gets no list", async () => {
-    const { kernel, shell } = await pageSetup();
-    let view = await shell.render(parseHash("#/pages"));
-    assert.match(textContent(view), /Draft previews.*No draft preview is open\./s);
-    const id = "0b7d6f1e-1c2a-4f3b-9d4e-5a6b7c8d9e0f";
-    kernel.draftPreviews.push({ id, plugin: "pages", path: "/offers", createdBy: "u", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-01T11:00:00.000Z", preview: `/api/pages/preview/p/${id}` });
-    view = await shell.render(parseHash("#/pages"));
-    const row = byId(view, `draft-preview-${id}`);
-    assert.ok(textContent(row).includes("/offers"));
-    assert.ok(textContent(row).includes("pages"));
-    const link = byId(row, `open-preview-${id}`);
-    assert.equal(link.tag, "a");
-    assert.equal(link.attrs.href, `/api/pages/preview/p/${id}`);
-    assert.equal(link.attrs.target, "_blank");
-    assert.match(String(link.attrs.rel), /noopener/);
-    assert.equal(findAll(row, (e) => e.tag === "button" || e.tag === "form").length, 0, "read-only");
-
-    const m = await pageSetup(examplePagePayload(), "marketer");
-    m.kernel.draftPreviews.push({ id, plugin: "pages", path: "/offers", createdBy: "u", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-01T11:00:00.000Z", preview: `/api/pages/preview/p/${id}` });
-    assert.ok(byId(await m.shell.render(parseHash("#/pages")), `draft-preview-${id}`));
-
-    const staff = await pageSetup(examplePagePayload(), "staff");
-    const sv = await staff.shell.render(parseHash("#/pages"));
-    assert.doesNotMatch(textContent(sv), /Draft previews/);
-    assert.ok(!staff.kernel.requests.some((r) => r.includes("/api/pages/previews")), "Staff never asks for the list");
   });
 
   test("the business identity screen saves for an Owner; other roles read it only", async () => {
@@ -1364,17 +948,17 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     view = await shell.render(parseHash("#/settings/business"));
     assert.match(textContent(view), /Fill in both the name and the address\./);
     assert.equal(kernel.identity, null);
-    await byId(view, "form-business").on.submit!({ name: "Example Salon", address: "1 Example Street" });
-    assert.equal(kernel.identity?.name, "Example Salon");
+    await byId(view, "form-business").on.submit!({ name: "Example Studio", address: "1 Example Street" });
+    assert.equal(kernel.identity?.name, "Example Studio");
     view = await shell.render(parseHash("#/settings/business"));
     assert.match(textContent(view), /Saved\./);
-    assert.equal(findAll(view, (e) => e.attrs.name === "name")[0].attrs.value, "Example Salon");
+    assert.equal(findAll(view, (e) => e.attrs.name === "name")[0].attrs.value, "Example Studio");
 
-    const m = await pageSetup(examplePagePayload(), "marketer");
-    m.kernel.identity = { name: "Example Salon", address: "1 Example Street", updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: "u" };
+    const m = await pageSetup("marketer");
+    m.kernel.identity = { name: "Example Studio", address: "1 Example Street", updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: "u" };
     const mv = await m.shell.render(parseHash("#/settings/business"));
     assert.equal(findAll(mv, (e) => e.tag === "form" && e.attrs.id === "form-business").length, 0);
-    assert.match(textContent(byId(mv, "business-identity")), /Example Salon.*1 Example Street/s);
+    assert.match(textContent(byId(mv, "business-identity")), /Example Studio.*1 Example Street/s);
   });
 
   // Issue #214.
@@ -1387,25 +971,25 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.match(textContent(byId(view, "email-sender-missing")), /No sender address is set yet\./);
 
     // Without a from address nothing is asked of the kernel, and what was typed is kept.
-    await byId(view, "form-email-sender").on.submit!({ fromAddress: "  ", fromName: "Nail Studio", replyTo: "" });
+    await byId(view, "form-email-sender").on.submit!({ fromAddress: "  ", fromName: "Example Studio", replyTo: "" });
     view = await open();
     assert.match(textContent(byId(view, "email-sender")), /Fill in the from address\./);
-    assert.equal(value(view, "fromName"), "Nail Studio");
+    assert.equal(value(view, "fromName"), "Example Studio");
     assert.ok(!kernel.requests.includes("POST /api/settings/email"));
 
     // The kernel's refusal is shown, and what was typed is kept.
-    await byId(view, "form-email-sender").on.submit!({ fromAddress: "Nail Studio <hello@example.com>", fromName: "", replyTo: "" });
+    await byId(view, "form-email-sender").on.submit!({ fromAddress: "Example Studio <hello@example.com>", fromName: "", replyTo: "" });
     view = await open();
     assert.match(textContent(byId(view, "email-sender")), /Could not save the email sender\..*fromAddress must be a plain email address/s);
-    assert.equal(value(view, "fromAddress"), "Nail Studio <hello@example.com>");
+    assert.equal(value(view, "fromAddress"), "Example Studio <hello@example.com>");
     assert.equal(kernel.emailSender, null);
 
-    await byId(view, "form-email-sender").on.submit!({ fromAddress: " hello@example.com ", fromName: "Nail Studio", replyTo: "replies@example.com" });
-    assert.deepEqual([kernel.emailSender?.fromAddress, kernel.emailSender?.fromName, kernel.emailSender?.replyTo], ["hello@example.com", "Nail Studio", "replies@example.com"]);
+    await byId(view, "form-email-sender").on.submit!({ fromAddress: " hello@example.com ", fromName: "Example Studio", replyTo: "replies@example.com" });
+    assert.deepEqual([kernel.emailSender?.fromAddress, kernel.emailSender?.fromName, kernel.emailSender?.replyTo], ["hello@example.com", "Example Studio", "replies@example.com"]);
     view = await open();
     assert.match(textContent(byId(view, "email-sender")), /Saved\./);
     assert.equal(findAll(view, (e) => e.attrs.id === "email-sender-missing").length, 0);
-    assert.deepEqual([value(view, "fromAddress"), value(view, "fromName"), value(view, "replyTo")], ["hello@example.com", "Nail Studio", "replies@example.com"]);
+    assert.deepEqual([value(view, "fromAddress"), value(view, "fromName"), value(view, "replyTo")], ["hello@example.com", "Example Studio", "replies@example.com"]);
     // The business part keeps its own message: saving the sender says nothing there.
     assert.equal(findAll(view, (e) => e.attrs.class === "notice ok" && e.attrs.role === "status").length, 1);
 
@@ -1416,13 +1000,11 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     // What carries email, in plain words.
     kernel.emailCarrier = "cloudflare-email";
     assert.match(textContent(byId(await open(), "email-channel")), /^Email channel: connected\. Emails go out through Cloudflare Email Service/);
-    kernel.emailCarrier = "plugin:example-mail";
-    assert.match(textContent(byId(await open(), "email-channel")), /^Email channel: connected\. Emails go out through the provider plugin example-mail\.$/);
     kernel.emailCarrier = "test-email";
     assert.match(textContent(byId(await open(), "email-channel")), /^Email channel: a test channel\./);
 
     // Another role reads the sender and the channel, with no form.
-    const m = await pageSetup(examplePagePayload(), "marketer");
+    const m = await pageSetup("marketer");
     let mv = await m.shell.render(parseHash("#/settings/business"));
     assert.match(textContent(byId(mv, "email-sender-values")), /Not set yet\./);
     m.kernel.emailSender = { fromAddress: "hello@example.com", fromName: null, replyTo: null, updatedAt: "2026-12-01T00:00:00.000Z", updatedBy: "u" };
@@ -1454,82 +1036,13 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.match(changes, /Waiting send requests per plugin lowered from 50 to 20 by Owner/);
 
     for (const role of ["marketer", "staff"] as const) {
-      const m = await pageSetup(examplePagePayload(), role);
+      const m = await pageSetup(role);
       const mv = await m.shell.render(parseHash("#/settings/sending"));
       assert.equal(findAll(mv, (e) => e.tag === "form" && e.attrs.id === "form-sending").length, 0, role);
-      assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Waiting send requests per plugin.*50.*Recipients per campaign.*2,000/s);
+      assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Waiting send requests per plugin.*50.*Recipients per email send.*2,000/s);
     }
   });
 
-  // Issue #158.
-  test("the segments screen builds a rule clause by clause, counts it, saves it and counts it again; Staff only reads", async () => {
-    const { kernel, shell } = await pageSetup();
-    let view = await shell.render(parseHash("#/segments"));
-    assert.match(textContent(byId(view, "segments-empty")), /No segments yet/);
-    const add = async (v: Record<string, string | boolean>) => {
-      await byId(view, "form-segment-clause").on.submit!({ type: "tag", op: "is", when: "ever", channel: "email", ...v });
-      view = await shell.render(parseHash("#/segments"));
-    };
-    await add({ type: "tag", tag: "salon" });
-    await add({ type: "field", field: "salon-walkin.tier", op: "is", value: "platinum" });
-    assert.match(textContent(view), /"platinum" is not one of them/, "the same check as the kernel");
-    await add({ type: "field", field: "salon-walkin.tier", op: "in", value: "gold, silver" });
-    await add({ type: "event", source: "salon-walkin", kind: "salon.visit", when: "lastOlderThanDays", days: "30" });
-    await add({ type: "consent", channel: "email" });
-    assert.deepEqual(byTag(byId(view, "segment-draft"), "li").map((li) => textContent(li).replace(/Remove$/, "").trim()), [
-      'has the tag "salon"',
-      'Membership (Salon walk-ins) is one of "gold", "silver"',
-      'has a "salon.visit" entry from salon-walkin, the latest over 30 days ago',
-      "can be sent marketing email (consent, not unsubscribed, not suppressed, not on the do-not-contact list)",
-    ]);
-    await byId(view, "count-draft").on.click!();
-    view = await shell.render(parseHash("#/segments"));
-    assert.match(textContent(byId(view, "segment-draft-count")), /2 contacts in this segment now\..*2 of 3 matching contacts can get marketing email now; left out: 1 without consent\..*Example Client/s);
-    await byId(view, "form-segment-save").on.submit!({ name: "" });
-    view = await shell.render(parseHash("#/segments"));
-    assert.match(textContent(view), /Give the segment a name\./);
-    await byId(view, "form-segment-save").on.submit!({ name: "Lapsed members" });
-    assert.equal(kernel.segments.length, 1);
-    assert.equal(kernel.segments[0].rule.all.length, 4);
-    view = await shell.render(parseHash("#/segments"));
-    assert.match(textContent(view), /Saved Lapsed members\./);
-    await byId(view, "count-segment-seg-1").on.click!();
-    view = await shell.render(parseHash("#/segments"));
-    assert.match(textContent(byId(view, "segment-count-seg-1")), /2 contacts in this segment now/);
-
-    const s = await pageSetup(examplePagePayload(), "staff");
-    s.kernel.segments.push({ id: "seg-9", name: "Everyone tagged", rule: { all: [{ type: "tag", tag: "salon" }] }, plugin: "salon-walkin" });
-    const sv = await s.shell.render(parseHash("#/segments"));
-    assert.match(textContent(byId(sv, "segment-seg-9")), /Everyone tagged made by the plugin salon-walkin.*has the tag "salon"/s);
-    assert.equal(findAll(sv, (e) => e.attrs.id === "segment-builder" || e.attrs.id === "delete-segment-seg-9").length, 0);
-    assert.match(textContent(sv), /Only an Owner or a Marketer can make segments\./);
-
-    await byId(view, "delete-segment-seg-1").on.click!();
-    view = await shell.render(parseHash("#/segments"));
-    await byId(view, "delete-segment-now-seg-1").on.click!();
-    assert.equal(kernel.segments.length, 0);
-    assert.deepEqual(parseHash("#/segments"), { kind: "segments" });
-  });
-
-  test("an approved message waiting for the daily sending limit says when it goes, and offers no decision", async () => {
-    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "N", email: null, phone: "5550100000" }, purpose: { kind: "marketing" }, consent: null };
-    const client = { listApprovals: async () => [{ approvalId: "w1", state: "approved", scope: "notify.contact", plugin: { name: "p", displayName: "P", version: "1.0.0" }, createdAt: "2026-12-11T10:00:00Z", decidedAt: "2026-12-11T10:01:00Z", payload, deferredUntil: "2026-12-12T00:00:00.000Z" }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {}, format: FORMAT }).render(), "approval-w1");
-    const text = textContent(card);
-    assert.match(text, /Approved, waiting to send/);
-    assert.match(textContent(byId(card, "waiting-w1")), /approved, but it has not been sent yet\..*goes out after .*Nothing is lost\./s);
-    assert.ok(findAll(card, (e) => e.tag === "time" && e.attrs.datetime === "2026-12-12T00:00:00.000Z").length === 1);
-    assert.equal(byTag(card, "form").length, 0);
-  });
-
-  test("the upgrade card lists the live pages that place a removed form (affectedPages)", () => {
-    const installed = withForms([signupForm()]);
-    const view = payloadView({ kind: "plugin_upgrade", installed, next: withForms([], "1.3.0"), affectedPages: [{ path: "/holidays", forms: ["signup"] }] });
-    assert.match(textContent(byId(view, "affected-pages")), /1 live page places a form this update removes:.*\/holidays \(form signup\)/s);
-    const none = payloadView({ kind: "plugin_upgrade", installed, next: withForms([], "1.3.0") });
-    assert.match(textContent(none), /No live page places these forms\./);
-    assert.ok(payloadProblems({ kind: "plugin_upgrade", installed, next: withForms([], "1.3.0"), affectedPages: [{ path: 1 }] } as never).some((p) => /not in a known shape/.test(p)));
-  });
 });
 
 // Issues #218 and #221. The fixture enforces the kernel's role rules for
@@ -1675,7 +1188,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.deepEqual(rows.map((r) => r.scrollLeft), [190, -60, 50, 50, 50]);
   });
 
-  test("People: name, email, phone, one marketing consent label from the kernel and the date, for every role", async () => {
+  test("People: name, email, phone and the date, for every role", async () => {
     for (const role of ROLES) {
       const { kernel, page } = await as(role);
       kernel.contacts.push(
@@ -1685,35 +1198,18 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
         person("c-4", "Asked To Stop", "stopped@example.com", null),
         person("c-5", "Mailbox Bounced", "bounced@example.com", "2025550145"),
       );
-      // c-1 agreed to both. c-3 asked to stop email and agreed to text messages.
-      kernel.consents.set("c-1:email", agreedBy("Owner"));
-      kernel.consents.set("c-1:sms", agreedBy("Owner"));
-      kernel.consents.set("c-3:email", stoppedBy("unsubscribe link"));
-      kernel.consents.set("c-3:sms", agreedBy("Owner"));
-      kernel.consents.set("c-4:email", stoppedBy("unsubscribe link"));
-      // c-5 agreed to both, then the mailbox bounced; the number has no country code.
-      kernel.consents.set("c-5:email", agreedBy("Owner"));
-      kernel.consents.set("c-5:sms", agreedBy("Owner"));
-      kernel.suppressions.push({ ...complaint(), reason: "hard_bounce", address: "bounced@example.com" });
       const view = await page("#/contacts");
       const table = byId(view, "contacts-table");
-      assert.deepEqual(byTag(byTag(table, "thead")[0], "th").map(textContent), ["Name", "Email", "Phone", "Marketing consent", "Updated"], role);
+      assert.deepEqual(byTag(byTag(table, "thead")[0], "th").map(textContent), ["Name", "Email", "Phone", "Updated"], role);
       const row = (id: string) => byId(table, `contact-${id}`);
       const cells = (id: string) => [...byTag(row(id), "th"), ...byTag(row(id), "td")].map(textContent);
-      assert.deepEqual(cells("c-2"), ["No name", "other@example.com", "", "None recorded", "Dec 11, 2026"]);
-      assert.deepEqual(cells("c-3"), ["Text Only", "text.only@example.com", "+12025550144", "Text", "Dec 11, 2026"]);
-      assert.deepEqual(cells("c-4").slice(3, 4), ["Withdrawn"]);
-      assert.deepEqual(cells("c-5").slice(3, 4), ["None recorded"], "no channel is open (a bounced address, a number without a country code), and no stop is recorded");
+      assert.deepEqual(cells("c-2"), ["No name", "other@example.com", "", "Dec 11, 2026"]);
+      assert.deepEqual(cells("c-3"), ["Text Only", "text.only@example.com", "+12025550144", "Dec 11, 2026"]);
       // The name is the row's heading and the link to the person's page; a hidden character is a marker.
       const name = byTag(row("c-1"), "th")[0];
       assert.equal(name.attrs.scope, "row");
       assert.equal(byId(name, "contact-open-c-1").attrs.href, "#/contacts/c-1");
       assert.ok(textContent(name).includes("U+202E") && !textContent(name).includes("‮"));
-      // One label per person, as a badge: words, with the design's three looks.
-      assert.deepEqual(
-        findAll(table, (e) => (e.attrs.class ?? "").startsWith("badge")).map((b) => [b.attrs.class, textContent(b)]),
-        [["badge tone-ok", "Email, text"], ["badge", "None recorded"], ["badge tone-ok", "Text"], ["badge tone-bad", "Withdrawn"], ["badge", "None recorded"]],
-      );
       // The date stays on one line; the time of day is on the person's page.
       assert.deepEqual(byTag(row("c-1"), "time").map((t) => [t.attrs.datetime, textContent(t)]), [["2026-12-11T10:00:00.000Z", "Dec 11, 2026"]]);
       // What moved to the person's page is not in the list.
@@ -2016,7 +1512,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
   test("Delete on request is on the person's page: an Owner deletes after a confirm step and is sent to the log; a Marketer and Staff cannot", async () => {
     const SENTENCE =
-      "Delete this contact for good? Their history, deals and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.";
+      "Delete this contact for good? Their history and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.";
     const { kernel, sent, page } = await as("owner");
     kernel.contacts.push(pat(), person("c-2", null, "other@example.com", null));
     // Nothing was deleted yet: the tab says where a deletion is made.
@@ -2060,9 +1556,9 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     log = await page("#/contacts/deletions");
     assert.ok(!has(log, "contact-deletions-empty"));
     const d = textContent(byId(byId(log, "contact-deletions-table"), "contact-deletion-deletion-1"));
-    assert.match(d, /2 history entries, 0 deals, 1 consent records, 1 waiting sign-offs withdrawn/);
+    assert.match(d, /2 history entries, 1 consent records, 1 waiting sign-offs withdrawn/);
     assert.match(d, /keeper confirmed/);
-    assert.match(d, /salon-walkin did not confirm: it was not told/);
+    assert.match(d, /event-checkin did not confirm: it was not told/);
     assert.match(textContent(byId(log, "contacts-deletions")), /^When a person asks you to delete what you hold about them, open them under People and choose Delete on request\. No personal detail is kept here\./);
     assert.ok(!textContent(log).includes("pat@example.com") && !textContent(log).includes("Pat Example"));
     // Opened again later, the address has no contact.
@@ -2237,18 +1733,18 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       ...person("c-1", "Pat‮Example", "pat@example.com", "+12025550143"),
       // Issue #168: what plugins keep on the contact, as text, naming the plugin.
       fields: [
-        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "nailShade", title: { kind: "untrusted_text", text: "Nail shade", source: "plugin" }, type: "text", value: { kind: "untrusted_data", value: "<b>coral</b>", source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
-        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "member", title: { kind: "untrusted_text", text: "Member", source: "plugin" }, type: "boolean", value: { kind: "untrusted_data", value: true, source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
+        { plugin: "event-checkin", displayName: { kind: "untrusted_text", text: "Studio visitors", source: "plugin" }, name: "favColour", title: { kind: "untrusted_text", text: "Favourite colour", source: "plugin" }, type: "text", value: { kind: "untrusted_data", value: "<b>coral</b>", source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
+        { plugin: "event-checkin", displayName: { kind: "untrusted_text", text: "Studio visitors", source: "plugin" }, name: "member", title: { kind: "untrusted_text", text: "Member", source: "plugin" }, type: "boolean", value: { kind: "untrusted_data", value: true, source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
       ],
     } as never);
     kernel.consents.set("c-1:email", agreedBy("Pat <b>Owner</b>", "recorded by a workspace user through an MCP client"));
-    kernel.consents.set("c-1:sms", { consent: { valid: true, basis: "implied", consentId: "k2", givenAt: "2026-12-02T10:00:00.000Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00.000Z", recordedBy: null }, withdrawal: null });
+    kernel.consents.set("c-1:sms", { consent: { valid: true, basis: "implied", consentId: "k2", givenAt: "2026-12-02T10:00:00.000Z", source: "event-checkin", how: "purchase", expiresAt: "2028-12-01T10:00:00.000Z", recordedBy: null }, withdrawal: null });
     const view = await page("#/contacts/c-1");
     const title = textContent(byTag(byId(view, "contact"), "h1")[0]);
     assert.ok(title.includes("U+202E") && !title.includes("‮"), "a hidden character in the name is shown as a marker");
     const details = byId(view, "contact-details");
-    assert.match(textContent(details), /Emailpat@example\.comPhone\+12025550143From pluginsNail shade: <b>coral<\/b> \(from Salon walk-ins\)Member: yes \(from Salon walk-ins\)Updated/);
-    assert.equal(textContent(byId(details, "contact-plugin-details")), "Nail shade: <b>coral</b> (from Salon walk-ins)Member: yes (from Salon walk-ins)");
+    assert.match(textContent(details), /Emailpat@example\.comPhone\+12025550143From pluginsFavourite colour: <b>coral<\/b> \(from Studio visitors\)Member: yes \(from Studio visitors\)Updated/);
+    assert.equal(textContent(byId(details, "contact-plugin-details")), "Favourite colour: <b>coral</b> (from Studio visitors)Member: yes (from Studio visitors)");
     assert.equal(byTag(details, "b").length, 0, "a plugin's value is text, never markup");
 
     const email = byId(view, "consent-email");
@@ -2256,7 +1752,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.equal(byTag(email, "b").length, 0, "a person's name is text");
     assert.deepEqual(byTag(email, "time").map((t) => t.attrs.datetime), ["2026-12-01T10:00:00.000Z"]);
     const sms = byId(view, "consent-sms");
-    assert.match(textContent(sms), /^Text messagesImplied consentMarketing text messages can go to this person\.Number\+12025550143Recorded byPlugin salon-walkinHowThey bought from youWhen.*Runs out/);
+    assert.match(textContent(sms), /^Text messagesImplied consentMarketing text messages can go to this person\.Number\+12025550143Recorded byPlugin event-checkinHowThey bought from youWhen.*Runs out/);
     assert.deepEqual(byTag(sms, "time").map((t) => t.attrs.datetime), ["2026-12-02T10:00:00.000Z", "2028-12-01T10:00:00.000Z"]);
     // A state is words beside a drawn mark, never colour alone.
     assert.deepEqual(findAll(byId(view, "contact"), (e) => (e.attrs.class ?? "").startsWith("badge")).map((b) => [b.attrs.class, textContent(b)]), [["badge state-approved", "Agreed"], ["badge state-approved", "Implied consent"]]);
@@ -2322,13 +1818,13 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
   test("consent on record with no address a message can go to: the page says that no message goes, and why (issue #218)", async () => {
     const { kernel, page } = await as("staff");
-    const implied: FakeConsent = { consent: { valid: true, basis: "implied", consentId: "k2", givenAt: "2026-12-01T10:00:00.000Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00.000Z", recordedBy: null }, withdrawal: null };
+    const implied: FakeConsent = { consent: { valid: true, basis: "implied", consentId: "k2", givenAt: "2026-12-01T10:00:00.000Z", source: "event-checkin", how: "purchase", expiresAt: "2028-12-01T10:00:00.000Z", recordedBy: null }, withdrawal: null };
     kernel.contacts.push(person("c-1", "Kept As Typed", "typed@example.com", "2025550144"), person("c-2", "No Number", "none@example.com", null), person("c-3", "In Full", "full@example.com", "+12025550145"));
     for (const id of ["c-1", "c-2", "c-3"]) kernel.consents.set(`${id}:sms`, implied);
     // The number as typed: the consent is shown, and it is not said that messages can go.
     let card = byId(await page("#/contacts/c-1"), "consent-sms");
     assert.equal(textContent(byId(card, "consent-sms-line")), "No marketing text message goes to this person: there is no phone number a message can go to.");
-    assert.match(textContent(card), /Recorded byPlugin salon-walkinHowThey bought from you/);
+    assert.match(textContent(card), /Recorded byPlugin event-checkinHowThey bought from you/);
     assert.equal(textContent(byId(card, "consent-sms-no-address")), `${NO_COUNTRY} Write the number with + and the country code under Details.`);
     // No number at all.
     card = byId(await page("#/contacts/c-2"), "consent-sms");
@@ -2890,21 +2386,6 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.match(await email("demo-contact-5"), /^EmailAgreedOn the suppression list/);
     assert.match(await email("demo-contact-6"), /^EmailNone recorded/);
     assert.equal(findAll(await shell.render(parseHash("#/contacts/suppressions")), (e) => e.attrs.class === "card" && (e.attrs.id ?? "").startsWith("suppression-")).length, 3);
-    // The list's one label per person (issue #221): a channel that is open,
-    // else "Withdrawn" after a stop, else "None recorded".
-    const list = byId(await shell.render(parseHash("#/contacts")), "contacts-table");
-    assert.deepEqual(
-      byTag(byTag(list, "tbody")[0], "tr").map((tr) => [textContent(byTag(tr, "th")[0]), textContent(byTag(tr, "td")[2])]),
-      [
-        ["Sample Client", "Email, text"],
-        ["Walk In", "Withdrawn"],
-        ["Regular Guest", "Text"],
-        ["New Visitor", "None recorded"],
-        ["Refill Due", "Withdrawn"],
-        ["Gift Card", "None recorded"],
-        ["Sample Visitor", "None recorded"],
-      ],
-    );
   });
 });
 
@@ -2925,7 +2406,7 @@ describe("uninstall and kept data (issue #166)", () => {
   });
 
   test("a reinstall over kept data offers Approve only with a choice, and not to restore data that is gone", () => {
-    const next = readExampleBundle("salon-walkin");
+    const next = readExampleBundle("event-checkin");
     const base = { version: "1.0.0", uninstalledAt: "2026-12-01T00:00:00Z", deleteAfter: "2026-12-31T00:00:00Z" };
     assert.deepEqual(payloadProblems({ kind: "plugin_install", next, keptData: { choice: "restore", exists: true, ...base } }), []);
     assert.deepEqual(payloadProblems({ kind: "plugin_install", next, keptData: { choice: "clean", exists: true, ...base } }), []);
@@ -2944,28 +2425,31 @@ describe("uninstall and kept data (issue #166)", () => {
     const me = { id: "u1", email: "owner@example.test", name: "Owner", role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false };
     const client = {
       me: async () => me,
-      listPlugins: async () => [{ name: "salon-walkin", displayName: "Salon walk-ins", version: "1.0.0" }],
+      listPlugins: async () => [{ name: "event-checkin", displayName: "Studio visitors", version: "1.0.0" }],
       listKeptData: async () => [{ name: "old-plugin", displayName: "Old", version: "2.0.0", uninstalledAt: "2026-12-01T00:00:00Z", deleteAfter: "2026-12-31T00:00:00Z", uninstalledBy: "u1" }],
       requestUninstall: async (plugin: string, deleteData: boolean) => (asked.push([plugin, deleteData]), { approvalId: "t1" }),
       deleteKeptData: async () => {},
+      getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui: { pages: [] } }),
+      getBusinessIdentity: async () => null,
+      listKinds: async () => [],
       kernelContract: () => null,
     } as unknown as KernelClient;
     const shell = new Shell(client, () => {});
     const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
     let view = await shell.render(parseHash("#/plugins"));
     assert.ok(byId(view, "kept-old-plugin"), "the kept data is listed");
-    const open = byId(view, "uninstall-salon-walkin");
+    const open = byId(view, "uninstall-event-checkin");
     await open.on.click!();
     view = await shell.render(parseHash("#/plugins"));
-    const form = byId(view, "form-uninstall-salon-walkin");
+    const form = byId(view, "form-uninstall-event-checkin");
     await form.on.submit!({ deleteData: true });
-    assert.deepEqual(asked, [["salon-walkin", true]]);
+    assert.deepEqual(asked, [["event-checkin", true]]);
     view = await shell.render(parseHash("#/plugins"));
     assert.match(textContent(view), /waiting in the approval inbox/);
 
     const staffClient = { ...client, me: async () => ({ ...me, role: "staff" }), listKeptData: async () => assert.fail("staff must not ask for kept data") } as unknown as KernelClient;
     const sv = await new Shell(staffClient, () => {}).render(parseHash("#/plugins"));
-    assert.equal(byId(sv, "uninstall-salon-walkin"), undefined);
+    assert.equal(byId(sv, "uninstall-event-checkin"), undefined);
     assert.equal(byId(sv, "kept-old-plugin"), undefined);
   });
 });
@@ -2973,24 +2457,26 @@ describe("uninstall and kept data (issue #166)", () => {
 // Issue #154: the sidebar and Home.
 describe("sidebar and Home (issue #154)", () => {
   const stat = (home: boolean) => ({ type: "StatCard", id: "booked", label: "<i>Booked</i> today", source: "booked", field: "n", ...(home ? { home: true } : {}) });
-  const uiOf = (pages: unknown[]) => ({ pages });
+  const uiOf = (pages: unknown[]) => ({ contractVersion: "0.6", pages });
   const pluginUis: Record<string, unknown> = {
-    "salon-walkin": uiOf([
-      { id: "offers", title: "<b>Offers</b>", group: "marketing", components: [stat(true)] },
+    "event-checkin": uiOf([
+      { id: "offers", title: "<b>Offers</b>", components: [stat(true)] },
       { id: "desk", title: "Front desk", components: [stat(false)] },
     ]),
     // Not valid: shown nowhere, and it must not stop the others.
     broken: { pages: "no" },
   };
-  const failed = { approvalId: "a2", state: "approved", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon", version: "1" }, payload: { kind: "contact_message", message: { channel: "email" } }, failure: { reason: "The partner said no." } };
+  const failed = { approvalId: "a2", state: "approved", scope: "gate.send", plugin: { name: "event-checkin", displayName: "Studio", version: "1" }, payload: exampleEmailPayload(), failure: { reason: "The partner said no." } };
   const clientFor = (role: string, over: Record<string, unknown> = {}) =>
     ({
       me: async () => ({ id: "u1", email: "o@example.test", name: "Pat", role, createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false }),
       listPlugins: async () => [
-        { name: "salon-walkin", displayName: "<u>Salon</u>", version: "1.0.0" },
+        { name: "event-checkin", displayName: "<u>Studio</u>", version: "1.0.0" },
         { name: "broken", displayName: "Broken", version: "1.0.0" },
       ],
       getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui: pluginUis[name] }),
+      getBusinessIdentity: async () => null,
+      listKinds: async () => [{ name: "event-checkin.session", title: "Session", plural: "<b>Sessions</b>", owner: "event-checkin", fields: [] }],
       runAction: async () => ({ n: 7 }),
       listApprovals: async (f: { state?: string }) => (f.state === "pending" ? [{ approvalId: "a1" }] : f.state === "approved" ? [failed, { approvalId: "a3", state: "approved", plugin: failed.plugin, payload: failed.payload }] : []),
       getSendingLimits: async () => ({ settings: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 }, sentToday: 3 }),
@@ -2998,39 +2484,65 @@ describe("sidebar and Home (issue #154)", () => {
     }) as unknown as KernelClient;
   const links = (n: VNode) => findAll(n, (e) => e.tag === "a").map((a) => a.attrs.href);
 
-  test("fixed sections by role; a group appears only when a plugin fills it, with the plugin text as text", async () => {
+  test("the sections: Home, Contacts, Approvals, one entry per kind from the store, Plugins and Settings by role; kind text is text", async () => {
     const owner = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/"));
     const bar = byId(owner, "sidebar");
+    assert.deepEqual(links(bar).filter((l) => l !== "#/"), ["#/contacts", "#/approvals", "#/store/event-checkin.session", "#/plugins", "#/settings/business"]);
+    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Approvals", "Plugins", "Settings"]);
     // Issue #210: Settings is one entry; the four settings pages are tabs to each other.
-    for (const href of ["#/", "#/approvals", "#/contacts", "#/pages", "#/plugins", "#/settings/business"]) assert.ok(links(bar).includes(href), href);
     assert.equal(byId(bar, "nav-settings").attrs.href, "#/settings/business");
     const ownerTabs = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "settings-tabs");
     assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/team", "#/tokens"]);
     assert.equal(findAll(ownerTabs, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
     assert.equal(findAll(owner, (e) => e.attrs.id === "settings-tabs").length, 0, "no settings tabs on Home");
-    assert.ok(byId(bar, "nav-group-marketing"), "the group a plugin filled");
-    for (const g of ["automations", "sales", "library", "analytics"]) assert.equal(findAll(bar, (e) => e.attrs.id === `nav-group-${g}`).length, 0, `${g} stays hidden`);
-    // The title and the plugin name are text, with a marker that they come from the plugin.
-    const entry = byId(bar, "nav-group-marketing");
-    assert.equal(textContent(byTag(entry, "a")[0]), "<b>Offers</b>");
-    assert.match(textContent(entry), /plugin: <u>Salon<\/u>/);
-    assert.equal(findAll(entry, (e) => e.tag === "b" || e.tag === "u").length, 0);
-    assert.equal(byTag(entry, "a")[0].attrs.href, "#/plugins/salon-walkin/offers");
+    // The kind's name and its plugin are text, with a marker that they come from the plugin.
+    const kinds = byId(bar, "nav-kinds");
+    assert.equal(textContent(byTag(kinds, "a")[0]), "<b>Sessions</b>");
+    assert.match(textContent(kinds), /plugin: event-checkin/);
+    assert.equal(findAll(kinds, (e) => e.tag === "b").length, 0);
+    // No kinds: no section for them.
+    const none = byId(await new Shell(clientFor("owner", { listKinds: async () => [] }), () => {}).render(parseHash("#/")), "sidebar");
+    assert.equal(findAll(none, (e) => e.attrs.id === "nav-kinds").length, 0);
 
     const marketer = byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/")), "sidebar");
     assert.ok(links(marketer).includes("#/settings/sending"));
     for (const href of ["#/team", "#/tokens", "#/settings/business"]) assert.ok(!links(marketer).includes(href), href);
     assert.deepEqual(links(byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/settings/sending")), "settings-tabs")), ["#/settings/sending"]);
     const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
-    assert.equal(findAll(staff, (e) => e.attrs.id === "nav-settings").length, 0, "no Settings group for Staff");
-    assert.ok(links(staff).includes("#/approvals") && links(staff).includes("#/contacts"));
+    assert.equal(findAll(staff, (e) => e.attrs.id === "nav-settings").length, 0, "no Settings for Staff");
+    assert.ok(links(staff).includes("#/approvals") && links(staff).includes("#/contacts") && links(staff).includes("#/plugins"));
+  });
+
+  test("a kind opens the generic store screen: its list, a new thing saved by its declared fields, changed and deleted", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    kernel.kinds.push({ name: "event-checkin.session", title: "Session", plural: "Sessions", owner: "event-checkin", fields: [{ name: "room", title: "Room", type: "text", required: true }, { name: "seats", title: "Seats", type: "number" }] });
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    assert.deepEqual(parseHash("#/store/event-checkin.session"), { kind: "store", thingKind: "event-checkin.session" });
+    assert.equal(parseHash("#/store/not a kind").kind, "not-found");
+    let view = await shell.render(parseHash("#/store/event-checkin.session"));
+    assert.match(textContent(view), /Kept by the plugin event-checkin\./);
+    assert.match(textContent(view), /Nothing here yet\./);
+    view = await shell.render(parseHash("#/store/event-checkin.session/new"));
+    const names = findAll(byId(view, "store-form"), (e) => e.tag === "input" || e.tag === "textarea").map((e) => e.attrs.name);
+    for (const n of ["name", "f:room", "f:seats"]) assert.ok(names.includes(n), n);
+    await byId(view, "store-form").on.submit!({ name: "Morning workshop", "f:room": "Hall A", "f:seats": "30" });
+    assert.equal(kernel.things.length, 1);
+    assert.deepEqual([kernel.things[0].name, kernel.things[0].data.room], ["Morning workshop", "Hall A"]);
+    view = await shell.render(parseHash("#/store/event-checkin.session"));
+    assert.match(textContent(byId(view, "store-list")), /Morning workshop/);
+    const id = kernel.things[0].id;
+    view = await shell.render(parseHash(`#/store/event-checkin.session/${id}`));
+    await byId(view, "store-form").on.submit!({ name: "Morning workshop", "f:room": "Hall B", "f:seats": "30" });
+    assert.equal(kernel.things[0].data.room, "Hall B");
+    view = await shell.render(parseHash(`#/store/event-checkin.session/${id}`));
+    await byId(view, "store-delete").on.click!();
+    assert.equal(kernel.things.length, 0);
   });
 
   test("the sidebar still shows the fixed sections when plugins cannot be read, and marks the open page", async () => {
     const bar = byId(await new Shell(clientFor("owner", { listPlugins: async () => assert.fail("down") }), () => {}).render(parseHash("#/contacts")), "sidebar");
     assert.ok(links(bar).includes("#/contacts"));
     assert.equal(findAll(bar, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts");
-    assert.equal(findAll(bar, (e) => /^nav-group-/.test(e.attrs.id ?? "")).length, 0);
   });
 
   test("Home: kernel cards, then the plugin's card inside the plugin frame", async () => {
@@ -3038,8 +2550,8 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision1Open the approval inbox");
     assert.match(textContent(byId(home, "home-sends")), /Messages sent today3 of 1,000/);
     assert.match(textContent(byId(home, "home-failures")), /Approved, but failed1.*The partner said no\./);
-    const card = byId(home, "home-card-salon-walkin-booked");
-    assert.match(textContent(card), /Written by the plugin: <u>Salon<\/u>, a card on Home/);
+    const card = byId(home, "home-card-event-checkin-booked");
+    assert.match(textContent(card), /Written by the plugin: <u>Studio<\/u>, a card on Home/);
     assert.match(textContent(card), /<i>Booked<\/i> today7/);
     assert.equal(findAll(card, (e) => e.tag === "i").length, 0);
     assert.equal(findAll(home, (e) => /^home-card-/.test(e.attrs.id ?? "")).length, 1, "only the card marked home, only from a valid ui.json");
@@ -3050,31 +2562,16 @@ describe("sidebar and Home (issue #154)", () => {
   test("a card that fails shows its error and the other cards still show", async () => {
     const home = await new Shell(clientFor("staff", { runAction: async () => assert.fail("no data"), getSendingLimits: async () => assert.fail("no limits") }), () => {}, FORMAT).render(parseHash("#/"));
     assert.match(textContent(byId(home, "home-sends")), /Could not load the sending limits/);
-    assert.match(textContent(byId(home, "home-card-salon-walkin-booked")), /Could not load this card/);
+    assert.match(textContent(byId(home, "home-card-event-checkin-booked")), /Could not load this card/);
     assert.match(textContent(byId(home, "home-waiting")), /1/);
-  });
-
-  test("Segments for every role; the kernel's Automations only for Owner and Marketer; the plugin group is Workflows", async () => {
-    for (const [role, auto] of [["owner", true], ["marketer", true], ["staff", false]] as const) {
-      const bar = byId(await new Shell(clientFor(role), () => {}).render(parseHash("#/")), "sidebar");
-      assert.ok(links(bar).includes("#/segments"), `${role} sees Segments`);
-      assert.equal(links(bar).includes("#/automations"), auto, `${role} Automations`);
-      assert.equal(links(bar).includes("#/campaigns"), auto, `${role} Campaigns`);
-    }
-    const ui = { pages: [{ id: "flows", title: "Flows", group: "workflows", components: [stat(false)] }] };
-    const bar = byId(await new Shell(clientFor("owner", { getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui }) }), () => {}).render(parseHash("#/")), "sidebar");
-    assert.match(textContent(byId(bar, "nav-group-workflows")), /^Workflows/);
-    assert.equal(parseHash("#/automations").kind, "automations");
-    const index = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/automations"));
-    assert.ok(links(byId(index, "automations-index")).includes("#/automations/salon-walkin"));
   });
 
   test("a plugin card that does not answer in time shows the error box and the rest of Home still shows", async () => {
     const view = new HomeView({ client: clientFor("owner", { runAction: () => new Promise(() => {}) }), cardTimeoutMs: 20 });
     const me = { id: "u1", role: "owner" } as never;
-    const card = { plugin: "salon-walkin", pluginName: "Salon", def: { type: "StatCard", id: "booked", label: "Booked", source: "booked", field: "n", home: true } } as never;
+    const card = { plugin: "event-checkin", pluginName: "Studio", def: { type: "StatCard", id: "booked", label: "Booked", source: "booked", field: "n", home: true } } as never;
     const home = await view.render(me, [card]);
-    assert.match(textContent(byId(home, "home-card-salon-walkin-booked")), /Could not load this card.*did not answer/);
+    assert.match(textContent(byId(home, "home-card-event-checkin-booked")), /Could not load this card.*did not answer/);
     assert.match(textContent(byId(home, "home-waiting")), /1/);
   });
 
@@ -3121,38 +2618,6 @@ describe("sidebar and Home (issue #154)", () => {
     assert.doesNotMatch(css, /@import|@font-face|https?:|data:/);
   });
 
-  test("the menu: business areas that fold, one open, with the open page's area open (issue #210)", async () => {
-    const page = await new Shell(clientFor("owner", { getBusinessIdentity: async () => ({ name: "<b>Nail</b> Studio", address: "1 Example Street" }) }), () => {}).render(parseHash("#/contacts"));
-    const bar = byId(page, "sidebar");
-    assert.equal(bar.tag, "nav");
-    // The business name is text, over the word opensignoff.
-    assert.match(textContent(bar), /^<b>Nail<\/b> Studioopensignoff/);
-    assert.equal(findAll(bar, (e) => e.tag === "b").length, 0);
-    const heads = findAll(bar, (e) => e.tag === "button" && /\bgh\b/.test(e.attrs.class ?? ""));
-    assert.deepEqual(heads.map((b) => textContent(b)), ["Marketing", "Sales", "Ads", "Analytics", "SEO and GEO"]);
-    for (const b of heads) {
-      assert.equal(b.attrs.type, "button");
-      const list = byId(bar, b.attrs["aria-controls"]);
-      // aria-expanded and the list's hidden attribute always agree.
-      assert.equal(b.attrs["aria-expanded"], list.attrs.hidden === undefined ? "true" : "false", textContent(b));
-    }
-    assert.deepEqual(heads.filter((b) => b.attrs["aria-expanded"] === "true").map((b) => textContent(b)), ["Sales"], "only the open page's area is open");
-    // Existing screens sit where the design puts them.
-    assert.deepEqual(links(byId(bar, "nav-area-marketing")), ["#/campaigns", "#/automations", "#/segments", "#/store/template", "#/store/form", "#/store", "#/pages", "#/plugins/salon-walkin/offers"]);
-    assert.deepEqual(links(byId(bar, "nav-area-sales")), ["#/sales/pipeline", "#/sales/deals", "#/contacts"]);
-    assert.deepEqual(links(byId(bar, "nav-area-ads")), ["#/ads/campaigns", "#/ads/audiences", "#/ads/creatives", "#/ads/spend"]);
-    assert.equal(links(byId(bar, "nav-area-analytics")).length, 4);
-    assert.equal(links(byId(bar, "nav-area-seo")).length, 5);
-    assert.match(textContent(byId(bar, "nav-area-sales")), /Pipelinesoon/);
-    // The signed-in person and Sign out are the foot of the menu.
-    assert.ok(byId(bar, "session") && byId(bar, "sign-out"));
-    // The area's name stands above the page.
-    assert.equal(findAll(page, (e) => /\bcrumb\b/.test(e.attrs.class ?? "")).map(textContent).join(), "Sales");
-    // Staff: no Campaigns or Automations in Marketing, as before.
-    const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
-    assert.deepEqual(links(byId(staff, "nav-area-marketing")).slice(0, 2), ["#/segments", "#/store/template"]);
-  });
-
   test("the menu shows how many approvals wait, and no number when that cannot be read (issue #210)", async () => {
     const page = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/plugins"));
     const item = findAll(byId(page, "sidebar"), (e) => e.attrs.href === "#/approvals")[0];
@@ -3163,7 +2628,7 @@ describe("sidebar and Home (issue #154)", () => {
   });
 
   test("the phone's top bar: a menu button with aria-expanded and aria-controls, the page's name, a closed dimmed area (issue #210)", async () => {
-    const page = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/segments"));
+    const page = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/contacts"));
     const button = byId(page, "menu-button");
     assert.equal(button.tag, "button");
     assert.equal(button.attrs["aria-expanded"], "false");
@@ -3174,43 +2639,20 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(scrim.attrs.hidden, "");
     assert.equal(scrim.attrs["aria-label"], "Close the menu");
     const bar = findAll(page, (e) => e.tag === "header" && e.attrs.class === "mbar")[0];
-    assert.match(textContent(bar), /^Segmentsopensignoff/);
+    assert.match(textContent(bar), /^Contactsopensignoff/);
     assert.ok(links(bar).includes("#/approvals"));
     // Icons are empty spans the stylesheet paints; there is no svg in the tree.
     assert.equal(findAll(page, (e) => e.tag === "svg").length, 0);
     assert.ok(findAll(page, (e) => e.tag === "span" && /^ic ic-/.test(e.attrs.class ?? "")).every((e) => e.attrs["aria-hidden"] === "true" && e.children.length === 0));
   });
 
-  test("a screen that does not exist yet is fixed text and asks the kernel for nothing more (issue #210)", async () => {
-    assert.deepEqual(parseHash("#/sales/pipeline"), { kind: "soon", area: "sales", id: "pipeline" });
-    assert.deepEqual(parseHash("#/seo/ai-visibility"), { kind: "soon", area: "seo", id: "ai-visibility" });
-    for (const hash of ["#/sales/contacts", "#/sales/nope", "#/marketing/campaigns", "#/ads", "#/ads/spend/x"]) assert.equal(parseHash(hash).kind, "not-found", hash);
-    const calls: string[] = [];
-    const base = clientFor("owner") as unknown as Record<string, (...a: unknown[]) => unknown>;
-    const client = new Proxy(base, { get: (t, k: string) => (typeof t[k] === "function" ? (...a: unknown[]) => (calls.push(k), t[k](...a)) : t[k]) }) as unknown as KernelClient;
-    const shell = new Shell(client, () => {});
-    await shell.render(parseHash("#/segments"));
-    const before = [...new Set(calls)].sort();
-    calls.length = 0;
-    const page = await shell.render(parseHash("#/ads/spend"));
-    assert.deepEqual([...new Set(calls)].sort().filter((c) => !before.includes(c)), [], "nothing beyond what the frame asks on any page");
-    const view = byId(page, "soon-ads-spend");
-    assert.match(textContent(view), /^SpendNot installed yetArrives as a pluginWhat was spent, where, against the budgets you approved\.What will live here:/);
-    const fold = findAll(view, (e) => e.tag === "button")[0];
-    assert.equal(fold.attrs["aria-expanded"], "false");
-    assert.equal(byId(view, fold.attrs["aria-controls"]).attrs.hidden, "");
-    assert.match(textContent(byId(view, fold.attrs["aria-controls"])), /Only an Owner can approve it\..*under Ads, marked with the plugin's name\./);
-    assert.deepEqual(links(view), ["#/ads/campaigns", "#/ads/audiences", "#/ads/creatives"]);
-    assert.equal(findAll(byId(page, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/ads/spend");
-  });
-
   test("Home lists what waits by the kernel's own headline; every table gets a frame that scrolls (issue #210)", async () => {
-    const pending = { approvalId: "a1", state: "pending", createdAt: "2026-12-02T10:00:00Z", scope: "notify.contact", plugin: failed.plugin, payload: failed.payload };
+    const pending = { approvalId: "a1", state: "pending", createdAt: "2026-12-02T10:00:00Z", scope: "gate.send", plugin: failed.plugin, payload: failed.payload };
     const home = await new Shell(clientFor("owner", { listApprovals: async (f: { state?: string }) => (f.state === "pending" ? [pending, { approvalId: "bad" }] : []) }), () => {}, FORMAT).render(parseHash("#/"));
     assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision2Open the approval inbox");
     const rows = findAll(byId(home, "home-waiting-list"), (e) => e.tag === "a");
     assert.ok(rows.length >= 1 && rows.every((a) => a.attrs.href === "#/approvals"), "rows only lead to the inbox");
-    assert.match(textContent(rows[0]), /^Email to a contact, requested by plugin salon-walkinRequested /);
+    assert.match(textContent(rows[0]), /^Email to 1 contact, requested by plugin event-checkinRequested /);
     assert.equal(findAll(byId(home, "home-waiting-list"), (e) => e.tag === "button" || e.tag === "form").length, 0, "nothing is decided on Home");
     const table = h("table", { class: "table", id: "t" }, h("tbody", {}, h("tr", {}, h("td", {}, "x"))));
     const framed = frameTables(h("section", {}, h("h1", {}, "T"), table));
@@ -3219,38 +2661,6 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal((card[0].children[0] as { attrs: Record<string, string> }).attrs.id, "t");
   });
 
-  test("the campaign list is a table: the state as a badge, Stop in the row's first cell for a sending campaign only (issue #210)", async () => {
-    const wrap = (text: string) => ({ kind: "untrusted_text", text, source: "user" });
-    const campaign = (campaignId: string, state: string, counts: Record<string, number>) => ({
-      campaignId, approvalId: "ap-" + campaignId, name: wrap("Name " + campaignId), channel: "email", message: { body: wrap("Hello") }, openTracking: { on: false, active: false },
-      state, reason: null, createdBy: "user_owner", createdAt: "2026-12-02T10:00:00Z", approvedBy: "user_owner", approvedAt: "2026-12-02T11:00:00Z", stoppedBy: null, finishedAt: null, waitingUntil: null,
-      counts: { queued: 0, sending: 0, sent: 0, skipped: 0, failed: 0, unknown: 0, cancelled: 0, total: 0, ...counts },
-    });
-    const stopped: string[] = [];
-    const list = [campaign("c1", "sending", { sent: 3, queued: 2, total: 5 }), campaign("c2", "stopped", { sent: 1, cancelled: 4, total: 5 })];
-    const client = clientFor("owner", { listCampaigns: async () => list, listSegments: async () => ({ segments: [] }), stopCampaign: async (id: string) => void stopped.push(id) });
-    const page = await new Shell(client, () => {}, FORMAT).render(parseHash("#/campaigns"));
-    assert.equal(findAll(byId(page, "campaigns-table"), (e) => e.tag === "tr").length, 3, "a header and two campaigns");
-    assert.equal(findAll(page, (e) => e.attrs.id === "campaigns-empty").length, 0);
-    const cells = (id: string) => (byId(page, "campaign-" + id).children as VElement[]).filter((e) => e.kind === "el");
-    const [head, state] = cells("c1");
-    assert.equal(byId(page, "campaign-c1").tag, "tr");
-    assert.equal(head.tag, "th");
-    const stop = findAll(head, (e) => e.attrs.id === "campaign-stop-c1");
-    assert.equal(stop.length, 1, "Stop sits in the row's first cell, in view on a phone");
-    assert.equal(findAll(page, (e) => typeof e.attrs.id === "string" && e.attrs.id.startsWith("campaign-stop-")).length, 1, "only the sending campaign can be stopped");
-    assert.equal(findAll(byId(page, "campaign-c2"), (e) => e.tag === "form" || e.tag === "button").length, 0);
-    assert.equal(textContent(findAll(state, (e) => e.attrs.class?.split(" ").includes("badge") === true)[0]), "Sending");
-    assert.equal(textContent(findAll(cells("c2")[1], (e) => e.attrs.class?.split(" ").includes("badge") === true)[0]), "Stopped");
-    assert.match(textContent(byId(page, "campaign-state-c1")), /^3 sent.*\(of 5\)\.$/);
-    assert.match(textContent(byId(page, "campaign-state-c2")), /^1 sent, 4 not sent \(of 5\)\.$/);
-    await stop[0].on.submit!({});
-    assert.deepEqual(stopped, ["c1"], "its submit asks the kernel to stop that campaign");
-
-    const none = await new Shell(clientFor("owner", { listCampaigns: async () => [], listSegments: async () => ({ segments: [] }) }), () => {}, FORMAT).render(parseHash("#/campaigns"));
-    assert.equal(textContent(byId(none, "campaigns-empty")).length > 0, true);
-    assert.equal(findAll(none, (e) => e.attrs.id === "campaigns-table").length, 0);
-  });
 });
 
 describe("formatting", () => {
@@ -3264,12 +2674,14 @@ describe("formatting", () => {
 describe("shell plumbing", () => {
   test("hash routes", () => {
     assert.deepEqual(parseHash(""), { kind: "home" });
-    assert.deepEqual(parseHash("#/plugins/salon-walkin/history"), { kind: "plugin", plugin: "salon-walkin", page: "history" });
-    assert.deepEqual(parseHash("#/plugins/salon-walkin/"), { kind: "plugin", plugin: "salon-walkin", page: undefined });
+    assert.deepEqual(parseHash("#/plugins/event-checkin/history"), { kind: "plugin", plugin: "event-checkin", page: "history" });
+    assert.deepEqual(parseHash("#/plugins/event-checkin/"), { kind: "plugin", plugin: "event-checkin", page: undefined });
     assert.deepEqual(parseHash("#/approvals/all"), { kind: "approvals", filter: "all" });
     assert.equal(parseHash("#/plugins/..%2F/x").kind, "not-found");
-    assert.equal(parseHash("#/plugins/salon-walkin/%E0").kind, "not-found");
-    for (const kind of ["team", "tokens", "pages", "sign-in", "setup", "invite"]) assert.deepEqual(parseHash(`#/${kind}`), { kind });
+    assert.equal(parseHash("#/plugins/event-checkin/%E0").kind, "not-found");
+    for (const kind of ["team", "tokens", "sign-in", "setup", "invite"]) assert.deepEqual(parseHash(`#/${kind}`), { kind });
+    // The screens of removed features are gone.
+    for (const gone of ["pages", "segments", "campaigns", "automations", "library"]) assert.equal(parseHash(`#/${gone}`).kind, "not-found", gone);
     assert.deepEqual(parseHash("#/settings/business"), { kind: "business" });
     assert.deepEqual(parseHash("#/settings/sending"), { kind: "sending" });
     // An invite code never travels in the URL.
@@ -3281,7 +2693,7 @@ describe("shell plumbing", () => {
     const client = httpClient("http://kernel.test/api", kernel.fetch);
     const navigated: string[] = [];
     const shell = new Shell(client, () => {}, FORMAT, { navigate: (h) => void navigated.push(h) });
-    for (const hash of ["#/", "#/approvals", "#/plugins/salon-walkin", "#/team", "#/tokens"]) {
+    for (const hash of ["#/", "#/approvals", "#/plugins/event-checkin", "#/team", "#/tokens"]) {
       const page = await shell.render(parseHash(hash));
       assert.ok(findAll(page, (e) => e.attrs.id === "form-sign-in").length === 1, hash);
       assert.doesNotMatch(textContent(page), /Ana Example|Holiday campaign|Signed in as/, hash);
@@ -3745,33 +3157,3 @@ class FakeDocument {
     return new FakeText(data);
   }
 }
-
-describe("what the shell says after asking for a campaign or an automation (issue #213)", () => {
-  const me = { id: "u1", email: "ana@example.test", name: "Ana", role: "marketer" } as never;
-  test("both messages say an Owner or a Marketer approves it, and never that someone else must", async () => {
-    const { CampaignsView } = await import("../src/shell/campaigns-view.ts");
-    const { AutomationsView } = await import("../src/shell/automations-view.ts");
-    const camp = new CampaignsView({
-      client: {
-        listCampaigns: async () => [],
-        listSegments: async () => ({ segments: [] }),
-        createCampaign: async () => ({ campaignId: "c1", recipients: 3, ticket: { status: "pending_approval", approvalId: "t1" } }),
-      } as unknown as KernelClient,
-      onChange() {},
-    });
-    await camp.create({ name: "Winter", segmentId: "s1", channel: "email", body: "Hello" });
-    const campText = textContent(await camp.render(me));
-    assert.match(campText, /Asked\. 3 recipients are on its list; it waits for sign-off in the inbox \(t1\)\. An Owner or a Marketer approves it\./);
-    const auto = new AutomationsView({
-      client: {
-        listAutomations: async () => [{ name: "followUp", title: "Follow up", description: "d", workflow: "aftercare", trigger: { action: "checkIn" }, steps: [], messages: [], current: null, pendingApprovalId: "t2" }],
-        requestAutomation: async () => ({ approvalId: "t2" }),
-      } as unknown as KernelClient,
-      onChange() {},
-    });
-    await auto.request("salon-walkin", "followUp", { dailyCap: "5", endsAt: "2099-01-01" });
-    const autoText = textContent(await auto.render(me, "salon-walkin"));
-    assert.match(autoText, /Asked\. It waits for sign-off in the inbox \(t2\); an Owner or a Marketer approves it\./);
-    for (const text of [campText, autoText]) assert.doesNotMatch(text, /someone else must approve/i);
-  });
-});

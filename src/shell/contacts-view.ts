@@ -378,7 +378,7 @@ export class ContactsView {
               "tr",
               { id: `contact-deletion-${d.id}` },
               h("td", {}, timeNode(d.deletedAt, "datetime", this.#o.format)),
-              h("td", {}, `${d.counts.timelineEntries} history entries,${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`),
+              h("td", {}, `${d.counts.timelineEntries} history entries, ${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`),
               h(
                 "td",
                 {},

@@ -6,29 +6,29 @@
 // Worker and has no security of its own: no auth, no sandbox, no gateway.
 //
 // What it does for real:
-// - loads the salon-walkin plugin bundle (plugins/salon-walkin), checks it
+// - loads the event-checkin plugin bundle (plugins/event-checkin), checks it
 //   with validateBundle, applies its migrations to an in-memory SQLite
 //   (node:sqlite), and runs the plugin's actual worker.ts handlers;
 // - checks every action input against the action's inputSchema with the
 //   contract's JSON Schema interpreter and answers 400 when it fails, so the
 //   shell cannot pass a test by sending input the kernel would reject;
 // - gives the plugin only the stub methods its scopes grant (bindingsFor);
-// - turns NOTIFY.contact into a pending approval holding the exact message.
+// - turns GATE.send into a pending approval holding the exact email, in the
+//   kernel's shape (worker/kernel/approvals.ts shellPayload).
 //
 // What it fakes: contacts live in a Map, workflows are recorded but never
 // run, events are recorded, approving a message only records it as sent.
-// Public pages (issue #93): a test queues a page sign-off with a payload it
-// writes itself (examplePagePayload); the list carries its summary, GET
-// /api/approvals/:id the whole payload, approving makes it live, and the
-// Pages view and the business identity screen have their routes.
+// Emails and pages (gate.send, gate.publish): a test queues one with a
+// payload it writes itself (exampleEmailPayload, examplePagePayload); like
+// the kernel, the list leaves out `document` and `text`, GET
+// /api/approvals/:id has the whole payload, and /content and /content/bare
+// serve the document. The store has GET /api/kinds and /api/store/:kind.
 import { DatabaseSync } from "node:sqlite";
 import { validateSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { payloadDigest } from "../../src/shell/digest.ts";
-import { readTemplateMessage, renderTemplate, type MessageTemplate } from "../../src/shell/template.ts";
 import { PLUGINS_DIR, readPluginBundle } from "../plugin-bundle.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
-import { describeRule, readRule, ruleProblems, type SegmentRule } from "../../src/shell/segment-rule.ts";
 
 // The bundle reader skips the plugin's tests/ folder (docs/contract.md
 // section 13).
@@ -58,13 +58,12 @@ export type FakeKernel = {
   readonly events: { type: string; payload: unknown }[];
   // The stored approvals, so a test can change one after it was shown.
   readonly approvals: { approvalId: string; payload: Record<string, unknown> }[];
-  // Queues a page sign-off (scope pages.publish) with this exact payload;
-  // `preview` is set to the ticket's preview path when left out.
-  queuePage(payload: Record<string, unknown>): string;
-  readonly livePages: { path: string; url: string; plugin: string; title: string; publishedAt: string; approvalId: string; approvedBy: string; forms: string[] }[];
-  readonly unpublished: string[];
-  // Draft previews as GET /api/pages/previews returns them (Owner or Marketer).
-  readonly draftPreviews: { id: string; plugin: string; path: string; createdBy: string | null; createdAt: string; expiresAt: string; preview: string }[];
+  // Queues an email or a page (scope gate.send or gate.publish) from the
+  // plugin event-checkin with this exact payload.
+  queueGate(payload: Record<string, unknown>): string;
+  // The store: the kinds GET /api/kinds lists, and the things kept per kind.
+  readonly kinds: { name: string; title: string; plural: string; owner: string; description?: string; fields: { name: string; title: string; type: string; required?: boolean; options?: string[] }[] }[];
+  readonly things: { id: string; kind: string; owner: string; name: string; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null }[];
   identity: { name: string; address: string; updatedAt: string; updatedBy: string } | null;
   // The email sender and what carries an email now (issue #214), as
   // GET /api/settings/email answers them. Nothing is set and no email
@@ -93,11 +92,6 @@ export type FakeKernel = {
   // Sending limits (issue #164), as GET /api/settings/sending answers them.
   sending: { campaignRecipients: number; dailyMessages: number; pendingPerPlugin: number };
   sendingChanges: { at: string; by: string; byName: string | null; setting: string; from: number; to: number; raised: boolean }[];
-  // Segments (issue #158) as GET /api/segments lists them. Rules are read
-  // with the kernel's own readRule and ruleProblems against one field,
-  // salon-walkin.tier (a choice of silver or gold). A count is 3 contacts;
-  // with a consent clause, 2 of 3 can get marketing and 1 has no consent.
-  readonly segments: { id: string; name: string; rule: SegmentRule; plugin: string | null }[];
   // Every request the fixture answered, as "GET /api/..." (for tests).
   readonly requests: string[];
 };
@@ -130,7 +124,6 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const approvals: ApprovalRecord[] = [];
   const contacts = new Map<string, { id: string; name: string | null; email: string | null; phone: string | null; tags: string[]; createdAt: string; updatedAt: string }>();
   const history: unknown[] = [];
-  const consents: { consentId: string; contactId: string; channel: string; reason: string; givenAt: string; expiresAt: string }[] = [];
   const sent: FakeKernel["sent"] = [];
   const workflows: FakeKernel["workflows"] = [];
   const events: FakeKernel["events"] = [];
@@ -173,13 +166,6 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
           history.push(e);
           return e;
         },
-        // Contract 0.3: remembered so a marketing message can show it.
-        async recordImpliedConsent(input: { contactId: string; channel: "sms" | "email"; reason: string; at?: string }) {
-          const at = input.at ?? iso();
-          const r = { consentId: id("cns"), contactId: input.contactId, channel: input.channel, reason: input.reason, givenAt: at, expiresAt: new Date(Date.parse(at) + 730 * 86400_000).toISOString() };
-          consents.push(r);
-          return { consentId: r.consentId, expiresAt: r.expiresAt };
-        },
       },
       EVENTS: {
         async emit(type: string, payload: unknown) {
@@ -197,29 +183,16 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         },
         async cancel() {},
       },
-      NOTIFY: {
-        async team() {},
-        // As the kernel: marketing unless a declared class is named, and a
-        // marketing message only with consent for its channel.
-        async contact(input: { contactId: string; channel: "sms" | "email"; subject?: string; body?: string; messageClass?: string; template?: MessageTemplate; values?: Record<string, string> }) {
-          const c = contacts.get(input.contactId);
-          // Contract 0.4 (issue #159): rendered with the kernel's renderer,
-          // as the kernel does when it creates the ticket.
-          const tpl = readTemplateMessage(input as Record<string, unknown>);
-          const rendered = tpl ? renderTemplate(tpl.template, { contact: { name: c?.name ?? null }, business: null, values: tpl.values }) : null;
-          const { template: _t, values: _v, ...rest } = input;
-          const message = rendered ? { ...rest, body: rendered.body, ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}) } : rest;
-          const cls = message.messageClass === undefined ? null : ((manifest as { transactionalMessages?: { name: string; title: string; description: string }[] }).transactionalMessages ?? []).find((x) => x.name === message.messageClass);
-          if (message.messageClass !== undefined && !cls) throw new Error(`messageClass ${message.messageClass} is not declared`);
-          const consent = cls ? null : consents.filter((x) => x.contactId === message.contactId && x.channel === message.channel).at(-1);
-          if (consent === undefined) throw new Error("This contact has not consented to marketing messages on this channel.");
-          const approvalId = queueApproval(manifest, "notify.contact", {
-            kind: "contact_message",
-            message,
-            recipient: { contactId: message.contactId, name: c?.name ?? null, email: c?.email ?? null, phone: c?.phone ?? null },
-            purpose: cls ? { kind: "transactional", class: cls.name, title: cls.title, description: cls.description } : { kind: "marketing" },
-            consent: consent ? { valid: true, basis: "implied", consentId: consent.consentId, givenAt: consent.givenAt, source: manifest.name, how: consent.reason, expiresAt: consent.expiresAt } : null,
-            ...(rendered && tpl ? { template: { ...tpl.template, vars: rendered.vars } } : {}),
+      GATE: {
+        // As the kernel: the email exactly as it goes out, and who gets it.
+        async send(req: { to: string[]; purpose: "marketing" | "transactional"; subject: string; html: string; text: string }) {
+          const people = req.to.map((cid) => contacts.get(cid));
+          const withEmail = people.filter((c) => c?.email);
+          const approvalId = queueApproval(manifest, "gate.send", {
+            ...exampleEmailPayload({ purpose: req.purpose, subject: req.subject, html: req.html, text: req.text }),
+            recipients: withEmail.length,
+            leftOut: req.to.length - withEmail.length,
+            sample: withEmail.slice(0, 5).map((c) => ({ contactId: c!.id, name: c!.name, email: c!.email })),
           });
           return { status: "pending_approval", approvalId };
         },
@@ -378,16 +351,14 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     return null;
   }
 
-  const livePages: FakeKernel["livePages"] = [];
-  const unpublished: string[] = [];
-  const draftPreviews: FakeKernel["draftPreviews"] = [];
+  const kinds: FakeKernel["kinds"] = [];
+  const things: FakeKernel["things"] = [];
   const listedContacts: FakeKernel["contacts"] = [];
   const contactDeletions: FakeKernel["contactDeletions"] = [];
   const doNotContact: FakeKernel["doNotContact"] = new Set();
   const dncRemovals: FakeKernel["dncRemovals"] = [];
   const contactConsents: FakeKernel["consents"] = new Map();
   const suppressions: FakeKernel["suppressions"] = [];
-  const segments: FakeKernel["segments"] = [];
   const state = {
     identity: null as FakeKernel["identity"],
     emailSender: null as FakeKernel["emailSender"],
@@ -396,76 +367,50 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     sendingChanges: [] as FakeKernel["sendingChanges"],
   };
   const requests: string[] = [];
-  const pageSummary = (a: ApprovalRecord) =>
-    a.payload.kind === "page_publish" ? { ...a, payload: { kind: "page_publish_summary", url: a.payload.url, path: a.payload.path, title: a.payload.title } } : a;
-
-  function queuePage(payload: Record<string, unknown>): string {
-    const plugin = { name: "holiday-campaign", displayName: "Holiday campaign", version: "0.1.0" } as Installed["manifest"];
-    const approvalId = queueApproval(plugin, "pages.publish", payload);
-    const a = approvals.find((x) => x.approvalId === approvalId)!;
-    if (a.payload.preview === undefined) a.payload = { ...payload, preview: `/api/pages/preview/${approvalId}` };
-    return approvalId;
+  function queueGate(payload: Record<string, unknown>): string {
+    return queueApproval(plugins.get("event-checkin")!.manifest, payload.kind === "page_publish" ? "gate.publish" : "gate.send", payload);
   }
+  // Like the kernel (approvals.ts toShell): the list leaves an email's or a
+  // page's document and text out.
+  const listed = (a: ApprovalRecord) => {
+    if (!("document" in a.payload)) return a;
+    const { document: _d, text: _t, ...rest } = a.payload;
+    return { ...a, payload: rest };
+  };
 
-  async function segmentRoutes(request: Request, path: string, role: string): Promise<Response> {
-    const wrap = (text: string, source = "form") => ({ kind: "untrusted_text", text, source });
-    const FIELD = { key: "salon-walkin.tier", plugin: "salon-walkin", displayName: wrap("Salon walk-ins", "plugin"), title: wrap("Membership", "plugin"), type: "choice", options: [wrap("silver", "plugin"), wrap("gold", "plugin")] };
-    const decl = (k: string) => (k === FIELD.key ? { type: "choice" as const, options: ["silver", "gold"] } : null);
-    const check = (rule: unknown): { rule: SegmentRule } | { problems: string[] } => {
-      const r = readRule(rule);
-      if (!r.rule) return { problems: r.problems };
-      const p = ruleProblems(r.rule, decl);
-      return p.length ? { problems: p } : { rule: r.rule };
-    };
-    const view = (x: FakeKernel["segments"][number]) => ({ id: x.id, name: wrap(x.name), rule: { kind: "untrusted_data", value: x.rule, source: "form" }, description: describeRule(x.rule).map((t) => wrap(t)), plugin: x.plugin, createdBy: x.plugin ? null : users[0].id, createdAt: iso(), updatedAt: iso() });
-    const editor = role === "owner" || role === "marketer";
-    const body = request.method === "POST" ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
-    if (request.method === "GET" && path === "/api/segments") return json(200, { segments: segments.map(view) as never, fields: [FIELD] as never });
-    if (request.method === "POST" && path === "/api/segments") {
-      if (!editor) return error(403, "auth.forbidden", "Owners and Marketers only.");
-      const c = check(body.rule);
-      if ("problems" in c) return error(400, "segment.invalid", c.problems.join(" "));
-      if (typeof body.name !== "string" || !body.name.trim()) return error(400, "segment.invalid", "name must be 1 to 80 characters");
-      const x = { id: `seg-${segments.length + 1}`, name: body.name.trim(), rule: c.rule, plugin: null };
-      segments.push(x);
-      return json(201, { segment: view(x) as never });
-    }
-    if (request.method === "POST" && path === "/api/segments/count") {
-      const saved = typeof body.segmentId === "string" ? segments.find((x) => x.id === body.segmentId) : undefined;
-      if (body.segmentId !== undefined && !saved) return error(404, "segment.unknown", "No such segment.");
-      const c = check(saved ? saved.rule : body.rule);
-      if ("problems" in c) return error(400, "segment.invalid", c.problems.join(" "));
-      const consent = c.rule.all.find((x) => x.type === "consent");
-      const audience = consent ? { channel: consent.channel, matched: 3, sendable: 2, excluded: { noAddress: 0, suppressed: 0, doNotContact: 0, noConsent: { none: 1, withdrawn: 0, pending: 0, expired: 0 } } } : null;
-      return json(200, { count: consent ? 2 : 3, audience, evaluatedAt: iso(), description: describeRule(c.rule), sample: [{ id: "c-1", name: wrap("Example Client", "plugin") }] } as never);
-    }
-    const del = request.method === "POST" ? /^\/api\/segments\/([^/]+)\/delete$/.exec(path) : null;
-    if (del) {
-      if (!editor) return error(403, "auth.forbidden", "Owners and Marketers only.");
-      const i = segments.findIndex((x) => x.id === decodeURIComponent(del[1]));
-      if (i < 0) return error(404, "segment.unknown", "No such segment.");
-      segments.splice(i, 1);
+  // The store (docs/store.md), as far as the shell uses it.
+  async function storeRoutes(request: Request, path: string): Promise<Response> {
+    if (request.method === "GET" && path === "/api/kinds") return json(200, { kinds: kinds as never });
+    const m = /^\/api\/store\/([^/]+)(?:\/([^/]+))?(\/delete)?$/.exec(path);
+    const kind = m ? kinds.find((k) => k.name === decodeURIComponent(m[1])) : undefined;
+    if (!m || !kind) return error(404, "kind.unknown", "No such kind.");
+    const view = (t: FakeKernel["things"][number]) => ({ ...t, name: { kind: "untrusted_text", text: t.name, source: "form" } });
+    const read = (t: FakeKernel["things"][number]) => json(200, { thing: view(t), links: [], linkedFrom: [] } as never);
+    const thing = m[2] ? things.find((t) => t.kind === kind.name && t.id === decodeURIComponent(m[2])) : undefined;
+    if (m[2] && !thing) return error(404, "thing.unknown", "No such thing.");
+    if (request.method === "GET" && !m[2]) return json(200, { things: things.filter((t) => t.kind === kind.name).map(view) as never, next: null });
+    if (request.method === "GET" && thing) return read(thing);
+    if (request.method !== "POST") return error(404, "route.unknown", "No such route.");
+    if (m[3] && thing) {
+      things.splice(things.indexOf(thing), 1);
       return json(200, { ok: true });
     }
-    return error(404, "route.unknown", "No such route.");
+    const body = (await request.json().catch(() => ({}))) as { name?: unknown; data?: unknown; revision?: unknown };
+    const data = (body.data && typeof body.data === "object" ? body.data : {}) as Record<string, unknown>;
+    const missing = kind.fields.find((f) => f.required && (data[f.name] === undefined || data[f.name] === ""));
+    if (missing) return error(400, "input.invalid", `${missing.name} is required`);
+    if (thing) {
+      if (body.revision !== thing.revision) return error(409, "thing.changed", "Someone changed it since you opened it.");
+      Object.assign(thing, { name: typeof body.name === "string" ? body.name : thing.name, data, revision: thing.revision + 1, updatedAt: iso(), updatedBy: users[0].id });
+      return read(thing);
+    }
+    const made = { id: id("thing"), kind: kind.name, owner: kind.owner, name: typeof body.name === "string" ? body.name : "", data, revision: 1, updatedAt: iso(), updatedBy: users[0].id };
+    things.push(made);
+    return read(made);
   }
 
-  async function pagesRoutes(request: Request, path: string): Promise<Response | null> {
+  async function appRoutes(request: Request, path: string): Promise<Response | null> {
     const role = users[0].role;
-    if (request.method === "GET" && path === "/api/pages") return json(200, { publicOrigin: "https://example.com", pages: livePages as never });
-    if (request.method === "GET" && path === "/api/pages/previews") {
-      if (role !== "owner" && role !== "marketer") return error(403, "auth.forbidden", "Owners and Marketers only.");
-      return json(200, { previews: draftPreviews as never });
-    }
-    if (request.method === "POST" && path === "/api/pages/unpublish") {
-      if (role !== "owner" && role !== "marketer") return error(403, "auth.forbidden", "Owners and Marketers only.");
-      const body = (await request.json().catch(() => ({}))) as { path?: unknown };
-      const i = livePages.findIndex((p) => p.path === body.path);
-      if (i < 0) return error(404, "page.unknown", "No page is live at this path.");
-      const [gone] = livePages.splice(i, 1);
-      unpublished.push(gone.path);
-      return json(200, { ok: true, path: gone.path, plugin: gone.plugin });
-    }
     // Issue #218: contacts in the app. Like the kernel, any role adds and
     // corrects a contact and reads its consent, recording follows the
     // kernel's role rules, and the suppression list is the Owner's.
@@ -489,23 +434,14 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (channel === "sms" && !address.startsWith("+")) return "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for.";
       return null;
     };
-    // The list (issue #221). Like the kernel, each contact carries where a
-    // marketing message may go now: a channel with an address (a phone
-    // number in full international form), no entry on the suppression list
-    // and consent that counts; and whether the person asked to stop on a
-    // channel. Like the kernel, the search ignores case and the answer holds
-    // at most `limit` contacts (50 when none is given).
+    // The list (issue #221). Like the kernel, the search ignores case and
+    // the answer holds at most `limit` contacts (50 when none is given).
     if (request.method === "GET" && path === "/api/contacts") {
       const asked = new URL(request.url).searchParams;
       const text = (asked.get("text") ?? "").toLowerCase();
       const limit = Number(asked.get("limit") ?? 50);
-      const open = (c: Listed, channel: Channel) => {
-        if (noAddressFor(c, channel) !== null) return false;
-        return !suppressions.some((s) => s.channel === channel && s.address === addressOf(c, channel)) && standing(c, channel).consent.valid === true;
-      };
-      const marketing = (c: Listed) => ({ channels: (["email", "sms"] as const).filter((channel) => open(c, channel)), withdrawn: (["email", "sms"] as const).some((channel) => contactConsents.get(`${c.id}:${channel}`)?.consent.status === "withdrawn") });
       const found = listedContacts.filter((c) => text === "" || (c.name?.text ?? "").toLowerCase().includes(text) || (c.email ?? "").toLowerCase().includes(text)).slice(0, limit);
-      return json(200, { contacts: found.map((c) => ({ ...c, marketing: marketing(c) })) as never });
+      return json(200, { contacts: found as never });
     }
     // The kernel's contact write for a workspace user in the app (worker/
     // kernel/contact-save.ts). With `target`, that contact is changed: a
@@ -586,7 +522,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     if (oneContact) {
       const c = listedContacts.find((x) => x.id === decodeURIComponent(oneContact[1]));
       if (!c) return error(404, "contact.unknown", "No such contact.");
-      if (request.method === "GET") return json(200, { contact: c, history: [], deals: [] } as never);
+      if (request.method === "GET") return json(200, { contact: c, history: [] } as never);
       if (request.method === "POST") return saveContact(c);
     }
     const consentOf = /^\/api\/contacts\/([^/]+)\/consent$/.exec(path);
@@ -667,9 +603,9 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         id: `deletion-${contactDeletions.length + 1}`,
         deletedBy: users[0].id,
         deletedAt: iso(),
-        counts: { timelineEntries: 2, deals: 0, consentRecords: 1, approvalsWithdrawn: 1, sendsEnded: 0, approvalsCleaned: 1 },
+        counts: { timelineEntries: 2, consentRecords: 1, approvalsWithdrawn: 1, sendsEnded: 0, approvalsCleaned: 1 },
         plugins: [
-          { plugin: "salon-walkin", status: "not_subscribed", updatedAt: iso() },
+          { plugin: "event-checkin", status: "not_subscribed", updatedAt: iso() },
           { plugin: "keeper", status: "confirmed", updatedAt: iso() },
         ],
       };
@@ -716,7 +652,6 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       state.emailSender = { fromAddress: (body.fromAddress as string).trim(), fromName: optional(body.fromName), replyTo: optional(body.replyTo), updatedAt: iso(), updatedBy: users[0].id };
       return json(200, emailSettings());
     }
-    if (path === "/api/segments" || path.startsWith("/api/segments/")) return segmentRoutes(request, path, role);
     if (request.method === "GET" && path === "/api/settings/sending") {
       return json(200, { settings: { ...state.sending, updatedAt: null, updatedBy: null }, sentToday: opts.demo ? 398 : 12, ...(role === "owner" ? { changes: state.sendingChanges } : {}) });
     }
@@ -733,15 +668,6 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       }
       return json(200, { settings: { ...state.sending, updatedAt: iso(), updatedBy: users[0].id }, sentToday: 12, changes: state.sendingChanges });
     }
-    let match: RegExpMatchArray | null;
-    // The stored document under the preview CSP, for a look in a browser.
-    if (request.method === "GET" && (match = path.match(/^\/api\/pages\/preview\/([^/]+)$/))) {
-      const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]) && x.payload.kind === "page_publish");
-      if (!a) return error(404, "preview.unknown", "No such page preview.");
-      return new Response(String(a.payload.document), {
-        headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'; sandbox" },
-      });
-    }
     return null;
   }
 
@@ -756,15 +682,15 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await identity(request, path);
       if (r) return r;
     }
-    if (/^\/api\/(pages|settings|contacts|contact-deletions|do-not-contact|suppressions|segments)(\/|$)/.test(path)) {
+    if (/^\/api\/(settings|contacts|contact-deletions|do-not-contact|suppressions|kinds|store)(\/|$)/.test(path)) {
       // Like the kernel, every request that changes something carries JSON,
       // and these routes answer only someone who is signed in.
       if (request.method !== "GET" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
       if (!signedIn) return error(401, "auth.required", "Sign in first.");
-      const r = await pagesRoutes(request, path);
+      if (/^\/api\/(kinds|store)(\/|$)/.test(path)) return storeRoutes(request, path);
+      const r = await appRoutes(request, path);
       if (r) return r;
     }
-    if (opts.demo && request.method === "GET" && path === "/api/campaigns") return json(200, { campaigns: demoCampaigns as never });
     if (request.method === "GET" && path === "/api/plugins") {
       return json(200, { plugins: [...plugins.values()].map(({ manifest: x }) => ({ name: x.name, displayName: x.displayName, version: x.version })) });
     }
@@ -788,13 +714,19 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       // The fake Owner asked for nothing and ran no plugin action that queued a send.
       if (url.searchParams.get("view") === "requested") return json(200, { approvals: [] });
       const list = approvals.filter((a) => (state === "all" || a.state === state) && (!plugin || a.plugin.name === plugin));
-      // Like the kernel (issue #93): a page sign-off is listed as a summary.
-      return json(200, { approvals: [...list].reverse().map(pageSummary) as never });
+      return json(200, { approvals: [...list].reverse().map(listed) as never });
     }
     if (request.method === "GET" && (match = m(/^\/api\/approvals\/([^/]+)$/))) {
       const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]));
       if (!a) return error(404, "approval.unknown", "No such approval.");
       return json(200, { approval: a as never });
+    }
+    // The document under the kernel's frame CSP: styled, or without styles.
+    if (request.method === "GET" && (match = m(/^\/api\/approvals\/([^/]+)\/content(\/bare)?$/))) {
+      const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]));
+      if (!a || typeof a.payload.document !== "string") return error(404, "approval.unknown", "No such document.");
+      const doc = match[2] ? a.payload.document.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/ style="[^"]*"/gi, "") : a.payload.document;
+      return new Response(doc, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; frame-ancestors 'self'; sandbox" } });
     }
     if (request.method === "POST" && (match = m(/^\/api\/approvals\/([^/]+)\/decision$/))) {
       if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
@@ -814,13 +746,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       a.decidedAt = iso();
       a.decidedBy = { userId: "owner" };
       if (comment) a.comment = comment;
-      if (a.state === "approved" && (a.payload.kind === "contact_message" || a.payload.kind === "http_send")) sent.push({ approvalId: a.approvalId, payload: a.payload });
-      if (a.state === "approved" && a.payload.kind === "page_publish") {
-        const p = a.payload as { path: string; url: string; title: string; forms: { id: string }[] };
-        const i = livePages.findIndex((x) => x.path === p.path);
-        if (i >= 0) livePages.splice(i, 1);
-        livePages.push({ path: p.path, url: p.url, plugin: a.plugin.name, title: p.title, publishedAt: iso(), approvalId: a.approvalId, approvedBy: users[0].id, forms: p.forms.map((f) => f.id) });
-      }
+      if (a.state === "approved" && (a.payload.kind === "email_send" || a.payload.kind === "http_send")) sent.push({ approvalId: a.approvalId, payload: a.payload });
       return json(200, { approval: a as never });
     }
     if (request.method === "GET" && (match = m(/^\/api\/assets\/([^/]+)$/))) {
@@ -831,30 +757,29 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     return error(404, "not_found", "No such route.");
   }
 
-  await install(readExampleBundle("salon-walkin"));
+  await install(readExampleBundle("event-checkin"));
 
   if (opts.seed !== false) seedApprovals({ plugins, queueApproval, assets });
 
-  const demoCampaigns: Record<string, unknown>[] = [];
   if (opts.demo) {
-    // The example plugin's first page in the menu under Sales, and its
-    // number on Home, to show how a plugin's entries look.
-    const walkin = plugins.get("salon-walkin");
-    if (walkin) {
-      const ui = structuredClone(walkin.ui) as { pages: { group?: string; components: { type: string; home?: boolean }[] }[] };
-      ui.pages[0].group = "sales";
+    // The example plugin's number on Home, and a kind it keeps in the store.
+    const visitor = plugins.get("event-checkin");
+    if (visitor) {
+      const ui = structuredClone(visitor.ui) as { pages: { components: { type: string; home?: boolean }[] }[] };
       for (const c of ui.pages[0].components) if (c.type === "StatCard") c.home = true;
-      walkin.ui = ui;
+      visitor.ui = ui;
     }
-    state.identity = { name: "Nail Studio", address: "418 Alder Street, Unit 2, Fairview", updatedAt: iso(), updatedBy: users[0].id };
-    state.emailSender = { fromAddress: "hello@example.com", fromName: "Nail Studio", replyTo: null, updatedAt: iso(), updatedBy: users[0].id };
+    kinds.push({ name: "event-checkin.session", title: "Session", plural: "Sessions", owner: "event-checkin", fields: [{ name: "room", title: "Room", type: "text", required: true }, { name: "seats", title: "Seats", type: "number" }] });
+    things.push({ id: "thing-demo-1", kind: "event-checkin.session", owner: "event-checkin", name: "Morning workshop", data: { room: "Hall A", seats: 30 }, revision: 1, updatedAt: iso(), updatedBy: null });
+    state.identity = { name: "Example Studio", address: "418 Alder Street, Unit 2, Fairview", updatedAt: iso(), updatedBy: users[0].id };
+    state.emailSender = { fromAddress: "hello@example.com", fromName: "Example Studio", replyTo: null, updatedAt: iso(), updatedBy: users[0].id };
     state.emailCarrier = "cloudflare-email";
     const people: [string, string, string | null][] = [
       ["Sample Client", "sample.client@example.com", "+12025550142"],
-      ["Walk In", "walk.in@example.com", "+12025550117"],
+      ["Visitor", "visitor@example.com", "+12025550117"],
       ["Regular Guest", "regular.guest@example.com", "+12025550163"],
       ["New Visitor", "new.visitor@example.com", null],
-      ["Refill Due", "refill.due@example.com", "+12025550108"],
+      ["Promo Due", "promo.due@example.com", "+12025550108"],
       ["Gift Card", "gift.card@example.com", "+12025550175"],
       ["Sample Visitor", "sample.visitor@example.com", null],
     ];
@@ -867,8 +792,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     const stopped = (days: number, how: string): FakeConsent => ({ consent: { valid: false, status: "withdrawn", at: at(days) }, withdrawal: { at: at(days), how, recordedBy: null } });
     // Sample Client agreed to email in person, and bought something.
     contactConsents.set("demo-contact-1:email", agreed(1, 40));
-    contactConsents.set("demo-contact-1:sms", { consent: { valid: true, basis: "implied", consentId: "demo-consent-2", givenAt: at(12), source: "salon-walkin", how: "purchase", expiresAt: at(-718), recordedBy: null }, withdrawal: null });
-    // Walk In pressed the unsubscribe link in a campaign email.
+    contactConsents.set("demo-contact-1:sms", { consent: { valid: true, basis: "implied", consentId: "demo-consent-2", givenAt: at(12), source: "event-checkin", how: "purchase", expiresAt: at(-718), recordedBy: null }, withdrawal: null });
+    // Visitor pressed the unsubscribe link in a campaign email.
     contactConsents.set("demo-contact-2:email", stopped(2, "unsubscribe link"));
     // Regular Guest marked an email as spam: a stop, and an entry on the
     // suppression list.
@@ -876,39 +801,14 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     contactConsents.set("demo-contact-3:sms", agreed(3, 90));
     // New Visitor signed up on a form and has not confirmed yet.
     contactConsents.set("demo-contact-4:email", { consent: { valid: false, status: "pending", at: at(1) }, withdrawal: null });
-    // Refill Due agreed on a form, then their mailbox bounced; they replied
+    // Promo Due agreed on a form, then their mailbox bounced; they replied
     // STOP to a text message.
     contactConsents.set("demo-contact-5:email", { consent: { valid: true, basis: "express", consentId: "demo-consent-4", givenAt: at(70), source: "pages", how: "public form", confirmedAt: at(70), recordedBy: null }, withdrawal: null });
     contactConsents.set("demo-contact-5:sms", stopped(20, "STOP reply"));
     suppressions.push(
       { id: "demo-suppression-1", channel: "email", address: "regular.guest@example.com", reason: "complaint", source: "generic", createdAt: at(6) },
-      { id: "demo-suppression-2", channel: "email", address: "refill.due@example.com", reason: "hard_bounce", source: "generic", createdAt: at(3) },
+      { id: "demo-suppression-2", channel: "email", address: "promo.due@example.com", reason: "hard_bounce", source: "generic", createdAt: at(3) },
       { id: "demo-suppression-3", channel: "sms", address: "+12025550108", reason: "stop", source: "generic", createdAt: at(20) },
-    );
-    const counts = (o: Record<string, number>) => ({ queued: 0, sending: 0, sent: 0, skipped: 0, failed: 0, unknown: 0, cancelled: 0, total: 0, ...o });
-    const campaign = (n: number, name: string, channel: string, state: string, daysAgo: number, k: Record<string, number>) => ({
-      campaignId: `00000000-0000-4000-8000-00000000000${n}`,
-      approvalId: null,
-      name: { kind: "untrusted_text", text: name, source: "form" },
-      channel,
-      message: { body: { kind: "untrusted_text", text: "Hi {{ contact.firstName | there }}", source: "form" } },
-      openTracking: { on: false, active: false },
-      state,
-      reason: null,
-      createdBy: users[0].id,
-      createdAt: new Date(now().getTime() - daysAgo * 86_400_000).toISOString(),
-      approvedBy: state === "pending" ? null : users[0].id,
-      approvedAt: state === "pending" ? null : new Date(now().getTime() - daysAgo * 86_400_000 + 3_600_000).toISOString(),
-      stoppedBy: null,
-      finishedAt: null,
-      waitingUntil: null,
-      counts: counts(k),
-    });
-    demoCampaigns.push(
-      campaign(1, "Holiday gel sets", "email", "pending", 0, { queued: 412, total: 412 }),
-      campaign(2, "December refill reminder", "email", "sending", 1, { sent: 388, skipped: 9, failed: 1, queued: 242, total: 640 }),
-      campaign(3, "November newsletter", "email", "done", 23, { sent: 506, skipped: 11, failed: 2, total: 519 }),
-      campaign(4, "Black Friday text", "sms", "stopped", 14, { sent: 117, skipped: 4, cancelled: 180, total: 301 }),
     );
   }
 
@@ -919,17 +819,15 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     workflows,
     events,
     approvals,
-    queuePage,
-    livePages,
-    unpublished,
-    draftPreviews,
+    queueGate,
+    kinds,
+    things,
     contacts: listedContacts,
     doNotContact,
     dncRemovals,
     consents: contactConsents,
     suppressions,
     contactDeletions,
-    segments,
     get identity() {
       return state.identity;
     },
@@ -958,28 +856,28 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
 // example plugin, a design sign-off from a made-up plugin (acceptance demo 2)
 // and an outbound HTTP request. All of it is fixture data.
 function seedApprovals(k: { plugins: Map<string, Installed>; queueApproval: (m: Installed["manifest"], scope: string | null, payload: Record<string, unknown>) => string; assets: Map<string, { contentType: string; body: string }> }) {
-  const salon = k.plugins.get("salon-walkin")!;
-  const installed = readExampleBundle("salon-walkin");
-  k.queueApproval(salon.manifest, null, { kind: "plugin_upgrade", installed, next: exampleUpgrade(installed) });
+  const studio = k.plugins.get("event-checkin")!;
+  const installed = readExampleBundle("event-checkin");
+  k.queueApproval(studio.manifest, null, { kind: "plugin_upgrade", installed, next: exampleUpgrade(installed) });
 
   const campaign = { name: "holiday-campaign", displayName: "Holiday campaign", version: "0.1.0" } as Installed["manifest"];
   k.assets.set("asset_banner", {
     contentType: "image/svg+xml",
-    body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="160"><rect width="480" height="160" fill="#b3261e"/><text x="24" y="92" font-size="36" fill="#fff" font-family="sans-serif">Holiday nails: 20% off</text></svg>',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="160"><rect width="480" height="160" fill="#b3261e"/><text x="24" y="92" font-size="36" fill="#fff" font-family="sans-serif">Holiday offers: 20% off</text></svg>',
   });
   k.queueApproval(campaign, "approvals.request", {
     kind: "request",
     title: "Holiday campaign banner and post",
     items: [
       { kind: "asset", label: "Banner", assetId: "asset_banner", url: "/api/assets/asset_banner", contentType: "image/svg+xml" },
-      { kind: "text", label: "Post text", text: "Holiday nails are here. 20% off gel sets until Dec 24. Book now!" },
-      { kind: "diff", label: "Landing page headline", before: "Fall colors are here", after: "Holiday nails: 20% off gel sets" },
+      { kind: "text", label: "Post text", text: "Holiday offers are here. 20% off gel sets until Dec 24. Book now!" },
+      { kind: "diff", label: "Landing page headline", before: "Fall colors are here", after: "Holiday offers: 20% off gel sets" },
       { kind: "link", label: "Preview page", url: "https://example.com/holiday-preview" },
     ],
   });
   k.queueApproval(campaign, "http.write", {
     kind: "http_send",
-    request: { url: "https://api.example.com/v1/posts", method: "POST", headers: { "content-type": "application/json" }, body: '{"text":"Holiday nails are here. 20% off gel sets until Dec 24."}', credential: "social", purpose: "Publish the approved holiday post." },
+    request: { url: "https://api.example.com/v1/posts", method: "POST", headers: { "content-type": "application/json" }, body: '{"text":"Holiday offers are here. 20% off gel sets until Dec 24."}', credential: "social", purpose: "Publish the approved holiday post." },
   });
 }
 
@@ -992,7 +890,7 @@ export function exampleUpgrade(installed: Bundle): Bundle {
   return {
     ...installed,
     "manifest.json": JSON.stringify(manifest, null, 2) + "\n",
-    "worker.ts": installed["worker.ts"].replace("use cuticle oil daily.", "use cuticle oil twice a day."),
+    "worker.ts": installed["worker.ts"].replace("Thanks for coming to our open day!", "Thanks for coming to our open day, it was great to meet you!"),
     "migrations/0003_visit_notes.sql": "ALTER TABLE visits ADD COLUMN notes TEXT;\n",
   };
 }
@@ -1007,60 +905,35 @@ function error(status: number, code: string, message: string, issues?: { path: s
   return json(status, { error: issues ? { code, message, issues } : { code, message } });
 }
 
-// A page sign-off payload in the kernel's shape (docs/kernel.md section 14),
-// made up for tests: a holiday landing page with an off-site link, a mailto
-// and a tel link, a same-site link to a page that is not published, a form
-// with consent text and an image. `live` is the page at that path now.
-export function examplePagePayload(o: { fragment?: string; css?: string; title?: string; live?: Record<string, unknown> | null; hidden?: { field: string; line: number; column: number; marker: string }[]; hiddenCount?: number } = {}): Record<string, unknown> {
-  const fragment =
-    o.fragment ??
-    [
-      "<h1>Holiday nails</h1>",
-      "<p>20% off gel sets until Dec 24.</p>",
-      '<p><a href="https://booking.example.net/salon" rel="noopener noreferrer">Book online</a></p>',
-      '<p><a href="mailto:hello@example.com">Email us</a> or <a href="tel:+15550101">call</a>.</p>',
-      '<p><a href="/gift-cards">Gift cards</a> <a href="/about">About us</a></p>',
-      '<os-form ref="signup"></os-form>',
-      '<img src="/_os/a/asset_banner" alt="Banner">',
-    ].join("\n");
-  const css = o.css ?? "h1 { color: #b3261e; }";
-  const title = o.title ?? "Holiday nails";
-  const hidden = o.hidden ?? [];
+// An email in the kernel's shape (worker/kernel/approvals.ts shellPayload),
+// made up for tests: the document with the footer, the text version, and one
+// recipient. `on` makes it a standing rule (email_rule).
+export function exampleEmailPayload(o: { purpose?: "marketing" | "transactional"; subject?: string; html?: string; text?: string; on?: string } = {}): Record<string, unknown> {
+  const business = { name: "Example Studio", address: "1 Example Street" };
+  const html = o.html ?? '<p style="color:#b3261e">Our spring promo ends soon.</p>';
+  const text = o.text ?? "Our spring promo ends soon.";
+  const common = {
+    purpose: o.purpose ?? "marketing",
+    subject: o.subject ?? "Our spring promo ends soon",
+    document: `<!doctype html><html><head><style>p { font-family: sans-serif; }</style></head><body>${html}<hr><p>${business.name}, ${business.address}</p></body></html>`,
+    text: `${text}\n\n${business.name}, ${business.address}`,
+    business,
+  };
+  return o.on !== undefined
+    ? { kind: "email_rule", on: o.on, ...common }
+    : { kind: "email_send", ...common, recipients: 1, leftOut: 0, sample: [{ contactId: "contact-1", name: "Sample Client", email: "sample.client@example.com" }] };
+}
+
+// A page in the kernel's shape, made up for tests: a landing page with a
+// form. `replaces` is the page live at that path now.
+export function examplePagePayload(o: { title?: string; document?: string; replaces?: { approvalId: string; plugin: string } | null } = {}): Record<string, unknown> {
+  const title = o.title ?? "Spring open day";
   return {
     kind: "page_publish",
-    url: "https://example.com/holidays",
-    path: "/holidays",
+    path: "/open-day",
     title,
-    description: "Holiday offers",
-    document: `<!doctype html><html><head><title>${title}</title><style>${css}</style></head><body>\n${fragment}\n</body></html>`,
-    fragment,
-    css,
-    links: [
-      { kind: "off-site", url: "https://booking.example.net/salon", host: "booking.example.net" },
-      { kind: "mailto", url: "mailto:hello@example.com" },
-      { kind: "tel", url: "tel:+15550101" },
-      { kind: "same-site", path: "/gift-cards" },
-      { kind: "same-site", path: "/about" },
-    ],
-    offSiteHosts: ["booking.example.net"],
-    sameSiteNotPublished: ["/gift-cards"],
-    assets: [{ assetId: "asset_banner", contentType: "image/png", sha256: "a".repeat(64) }],
-    forms: [
-      {
-        id: "signup",
-        declaration: {
-          id: "signup",
-          title: "Holiday offer sign-up",
-          submitLabel: "Send",
-          fields: [{ name: "email", type: "email", label: "Email", required: true, contactField: "email" }],
-          consent: { purpose: "marketing", text: "Send me holiday offers by email." },
-          event: "holiday-campaign.signup_submitted",
-        },
-      },
-    ],
-    businessIdentity: { name: "Example Salon", address: "1 Example Street" },
-    live: o.live === undefined ? null : o.live,
-    hiddenCharacters: hidden,
-    hiddenCharacterCount: o.hiddenCount ?? hidden.length,
+    document: o.document ?? `<!doctype html><html><head><title>${title}</title><style>h1 { color: #b3261e; }</style></head><body><h1>Spring open day</h1><form method="post" action="/_os/f"><input name="email"><label><input type="checkbox" name="consent"> Send me news by email.</label><button>Send</button></form></body></html>`,
+    form: { consentText: "Send me news by email.", tags: ["open-day"], thanksPath: null, keep: [{ param: "utm_source", field: "event-checkin.source", keep: "first" }] },
+    replaces: o.replaces ?? null,
   };
 }
