@@ -1,7 +1,9 @@
 import {
+  AddressKept,
   ApprovalInputError,
   CALL_LIMIT_MS,
   CAMPAIGN_RUN_MS,
+  CHANNELS,
   CONTRACT_VERSION,
   CORE_EVENTS,
   CORE_REQUESTER,
@@ -16,6 +18,7 @@ import {
   Hono,
   LOG_ATTENTION_KINDS,
   MAX_PAGE,
+  MCP_AGREED_ROLES,
   PREVIEW_CAP,
   PREVIEW_LOADS_PER_HOUR,
   PREVIEW_TTL_MS,
@@ -35,6 +38,7 @@ import {
   __export,
   acceptInvite,
   affectedPages,
+  appendHistory,
   approvalQueue,
   campaignRecipients,
   changeAutomationState,
@@ -128,11 +132,11 @@ import {
   putAsset,
   putSecret,
   ranBy,
-  ranOwnSend,
   randomToken,
   readPluginLog,
   readableApprovals,
   recordByUser,
+  recordThroughMcp,
   recordedOwnConsent,
   registryEntry,
   reissueInvite,
@@ -144,8 +148,10 @@ import {
   requestedApprovals,
   requestedBy,
   reservePreview,
+  resolveChannel,
   rotateProviderSecret,
   runCrons,
+  saveContact,
   saveSegment,
   schemaRefusal,
   segmentView,
@@ -167,6 +173,7 @@ import {
   sha256,
   shellLookups,
   stopCampaign,
+  stoppedOn,
   toShell,
   ui_schema_default,
   unpublishPage,
@@ -176,7 +183,7 @@ import {
   verifyImageLink,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-AOTKIKXF.js";
+} from "./shared-W3HVN4JJ.js";
 
 // contract/digest.ts
 var CONTRACT_DIGEST = "f846fd9a240f534a8821a5473b81dbb9bc4203eba8361010c48ed1d38425dcee";
@@ -562,8 +569,6 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
   const a = await queue.get(c.req.param("id"));
   if (!a || !mayDecide(user, a)) return apiError(404, "approval.unknown", "No such approval.");
   if (a.state !== "pending") return apiError(409, "approval.decided", "This approval was already decided.");
-  if (decision === "approved" && requestedBy(user, a)) return apiError(403, "approval.own_request", "You asked for this sign-off, so someone else must approve it.");
-  if (decision === "approved" && ranOwnSend(user, a)) return apiError(403, "approval.own_send", "You ran the action that asked for this send, so an Owner or another Marketer must approve it.");
   if (decision === "approved" && recordedOwnConsent(user, a)) return apiError(403, "approval.own_consent", "You recorded the consent this marketing message relies on, so an Owner or another Marketer must approve it.");
   if (body.shownDigest !== void 0 && body.shownDigest !== (await toShell(c.env, a)).digest) {
     return apiError(409, "approval.changed", "This approval changed after it was shown. Reload and review it again.");
@@ -679,10 +684,14 @@ route("POST", "/settings/business", OWNER, async (c) => {
     throw err;
   }
 });
-route("GET", "/settings/email", ANY_ROLE, async (c) => c.json({ sender: await getEmailSender(c.env), connected: c.env.EMAIL !== void 0 }));
+var emailCarrier = async (env) => {
+  const r = await resolveChannel(env, "email");
+  return r.ok ? r.channel.name : null;
+};
+route("GET", "/settings/email", ANY_ROLE, async (c) => c.json({ sender: await getEmailSender(c.env), connected: c.env.EMAIL !== void 0, carrier: await emailCarrier(c.env) }));
 route("POST", "/settings/email", OWNER, async (c) => {
   try {
-    return c.json({ sender: await setEmailSender(c.env, c.get("body"), { userId: c.get("user").id }), connected: c.env.EMAIL !== void 0 });
+    return c.json({ sender: await setEmailSender(c.env, c.get("body"), { userId: c.get("user").id }), connected: c.env.EMAIL !== void 0, carrier: await emailCarrier(c.env) });
   } catch (err) {
     if (err instanceof EmailSettingsError) return apiError(400, "input.invalid", err.message);
     throw err;
@@ -18237,9 +18246,9 @@ function approvalView(a, detail, viewer) {
     ...a.scope === "kernel.upgrade" && req.rollback ? { rollback: rollbackView(req.rollback) } : {},
     ...a.requestedBy ? { requestedBy: a.requestedBy } : {},
     ...a.runBy ? { runBy: a.runBy } : {},
-    // Issue #52: youAskedForIt = this user requested the sign-off (they may
-    // never approve it). youRanIt = their plugin action queued it (an Owner
-    // may still decide that one). Reading a ticket never grants a decision.
+    // Issue #52: youAskedForIt = this user requested the sign-off; youRanIt =
+    // their plugin action queued it. Plain information: reading a ticket never
+    // grants a decision, and role alone decides who may (issue #213).
     ...requestedBy(viewer, a) ? { youAskedForIt: true } : {},
     ...ranBy(viewer, a) ? { youRanIt: true } : {},
     title: untrustedText(a.title, a.plugin === CORE_REQUESTER ? "form" : "plugin"),
@@ -18563,7 +18572,7 @@ var MCP_TOOLS = [
   },
   {
     name: "request_automation",
-    description: `Ask for a plugin's automation to be turned on, with a daily cap (most messages it sends in a UTC day) and an end date (for example "2027-03-31", at most 365 days ahead). It only puts a ticket in the approval inbox; an Owner or a Marketer other than you must approve it. Once approved, its messages are sent without a sign-off each, still checked for consent. You cannot approve your own request.`,
+    description: `Ask for a plugin's automation to be turned on, with a daily cap (most messages it sends in a UTC day) and an end date (for example "2027-03-31", at most 365 days ahead). It only puts a ticket in the approval inbox; an Owner or a Marketer must approve it in the app. Once approved, its messages are sent without a sign-off each, still checked for consent.`,
     access: OWNER_MARKETER2,
     effect: "ticket",
     inputSchema: obj(
@@ -18578,12 +18587,12 @@ var MCP_TOOLS = [
     handler: async (a, ctx) => {
       const r = await requestAutomation(ctx.env, pluginName(a.plugin), a.automation, { dailyCap: a.dailyCap, endsAt: a.endsAt }, { userId: ctx.user.id, via: "mcp" });
       if (!r.ok) throw new ToolError(r.status === 404 ? "automation.unknown" : r.status === 400 ? "input.invalid" : "automation.waiting", r.error);
-      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was turned on. An Owner or a Marketer other than you must approve this ticket in the opensignoff approval inbox." };
+      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was turned on. An Owner or a Marketer must approve this ticket in the opensignoff approval inbox." };
     }
   },
   {
     name: "request_campaign",
-    description: "Ask to send one marketing message to a saved segment (segmentId from list_segments) on one channel, with one sign-off. The body (and an email's subject) is plain text; the only blanks allowed are {{ contact.name }}, {{ contact.firstName }}, {{ business.name }} and {{ business.address }}, with an optional default ({{ contact.firstName | there }}). The segment is resolved now: the contacts who may get a marketing message on the channel are frozen as the recipient list, and the ticket shows the message for a few of them, the count and who was left out and why. openTracking (email only) is a switch shown on the card; no pixel is added yet. It only puts a ticket in the approval inbox; an Owner or a Marketer other than you must approve it. Each recipient is checked again (consent, suppression, address) when sent.",
+    description: "Ask to send one marketing message to a saved segment (segmentId from list_segments) on one channel, with one sign-off. The body (and an email's subject) is plain text; the only blanks allowed are {{ contact.name }}, {{ contact.firstName }}, {{ business.name }} and {{ business.address }}, with an optional default ({{ contact.firstName | there }}). The segment is resolved now: the contacts who may get a marketing message on the channel are frozen as the recipient list, and the ticket shows the message for a few of them, the count and who was left out and why. openTracking (email only) is a switch shown on the card; no pixel is added yet. It only puts a ticket in the approval inbox; an Owner or a Marketer must approve it in the app. Each recipient is checked again (consent, suppression, address) when sent.",
     access: OWNER_MARKETER2,
     effect: "ticket",
     inputSchema: obj(
@@ -18600,7 +18609,7 @@ var MCP_TOOLS = [
     handler: async (a, ctx) => {
       try {
         const r = await createCampaign(ctx.env, a, { userId: ctx.user.id, via: "mcp" });
-        return { campaignId: r.campaignId, recipients: r.recipients, approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was sent. An Owner or a Marketer other than you must approve this ticket in the opensignoff approval inbox." };
+        return { campaignId: r.campaignId, recipients: r.recipients, approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was sent. An Owner or a Marketer must approve this ticket in the opensignoff approval inbox." };
       } catch (err) {
         if (err instanceof CampaignInputError) throw new ToolError(err.code, err.message);
         throw err;
@@ -18748,6 +18757,80 @@ var MCP_TOOLS = [
       return { contact: { ...contactView(contact), fields }, timeline, deals };
     }
   },
+  {
+    name: "save_contact",
+    description: `Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact's data. The record is kept under your user's name, marked as made through an MCP client. The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone: that message waits for its own approval. "agreed" needs an Owner or a Marketer and an address on that channel; a phone number is one only when it is in full international form (+ or 00, then the country code) or the workspace's default country completes it. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.`,
+    access: ANY,
+    effect: "write",
+    inputSchema: obj({
+      email: { type: "string", maxLength: 254 },
+      phone: { type: "string", maxLength: 40 },
+      name: { type: "string", maxLength: 200 },
+      notes: { type: "string", maxLength: 5e3 },
+      tags: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 40 } },
+      consent: {
+        type: "object",
+        description: 'What the person said about marketing messages, per channel, for example {"email": "agreed"}.',
+        properties: { email: { enum: ["agreed", "asked_to_stop"] }, sms: { enum: ["agreed", "asked_to_stop"] } },
+        minProperties: 1,
+        additionalProperties: false
+      }
+    }),
+    handler: async (a, ctx) => {
+      const { consent, ...fields } = a;
+      const statements = CHANNELS.flatMap((channel) => {
+        const statement = consent?.[channel];
+        return statement ? [{ channel, statement }] : [];
+      }).sort((x, y) => Number(x.statement === "agreed") - Number(y.statement === "agreed"));
+      const mayAgree = ctx.user.role === "owner" || ctx.user.role === "marketer";
+      if (!mayAgree && statements.some((s) => s.statement === "agreed") && !statements.some((s) => s.statement === "asked_to_stop")) throw new ToolError("consent.refused", `${MCP_AGREED_ROLES} Nothing was saved.`);
+      const messagesOn = (channel) => channel === "sms" ? "text messages" : "email";
+      const stopping = new Set(statements.filter((s) => s.statement === "asked_to_stop").map((s) => s.channel));
+      const keepsAddress = async ({ contactId, channel, same }) => same && stopping.has(channel) || await stoppedOn(ctx.env, contactId, channel);
+      const saved = await crmCall(() => saveContact(ctx.env, CORE_REQUESTER, fields, null, keepsAddress)).catch((err) => {
+        if (!(err instanceof AddressKept)) throw err;
+        throw new ToolError(
+          "contact.stop-kept",
+          `This contact asked to stop getting marketing ${messagesOn(err.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${err.channel === "sms" ? "phone number" : "email address"}, because the stop would be left behind. Nothing was saved.`
+        );
+      });
+      const phoneKept = saved.phoneKept ? "The contact's phone number stays as it is stored, because the contact asked to stop getting marketing text messages." : null;
+      const id = saved.contact.id;
+      if (saved.changed) {
+        await appendHistory(ctx.env, CORE_REQUESTER, id, {
+          kind: "contact.saved",
+          summary: saved.created ? "A workspace user added this contact through an MCP client" : "A workspace user changed this contact's details through an MCP client",
+          data: { by: ctx.user.id, via: "mcp", created: saved.created, fields: Object.keys(fields).sort() }
+        });
+      }
+      const recorded = {};
+      const refusals = [];
+      for (const s of statements) {
+        try {
+          const r = await recordThroughMcp(ctx.env, id, s.channel, s.statement, ctx.user);
+          recorded[s.channel] = { statement: s.statement, ...r.consentId !== null ? { consentId: r.consentId } : {}, ...r.already ? { alreadyRecorded: true } : {} };
+        } catch (err) {
+          if (!(err instanceof ConsentRefused)) throw err;
+          refusals.push({ channel: s.channel, reason: err.message });
+        }
+      }
+      const out = { contact: contactView(saved.contact), created: saved.created, changed: saved.changed, ...Object.keys(recorded).length > 0 ? { consent: recorded } : {} };
+      if (refusals.length > 0) {
+        const kept = [
+          ...saved.created ? ["the contact was added"] : saved.changed ? [phoneKept ? "the contact's details other than the phone number were saved" : "the contact's details were saved"] : [],
+          ...statements.flatMap((s) => {
+            const r = recorded[s.channel];
+            return r ? [`${s.statement === "asked_to_stop" ? "the contact's request to stop" : "consent to"} marketing ${messagesOn(s.channel)} was ${r.alreadyRecorded ? "already on record" : "recorded"}`] : [];
+          })
+        ];
+        const not = statements.length === 1 ? "the consent was not recorded" : `consent to marketing ${refusals.map((r) => messagesOn(r.channel)).join(" and ")} was not recorded`;
+        const lead = kept.length > 0 ? `${[kept.slice(0, -1).join(", "), kept.at(-1)].filter(Boolean).join(" and ")}, but ${not}.` : `${not}.`;
+        throw new ToolError("consent.refused", [`${lead[0].toUpperCase()}${lead.slice(1)}`, ...refusals.map((r) => r.reason), ...phoneKept ? [phoneKept] : []].join(" "), out);
+      }
+      const done = saved.created ? "The contact was added." : saved.changed ? phoneKept ? "The contact's details other than the phone number were saved." : "The contact's details were saved." : phoneKept ? null : "The contact's details were already as given.";
+      return { ...out, note: [done, phoneKept, "Nothing was sent."].filter(Boolean).join(" ") };
+    }
+  },
   // ----------------------------------------------------------------- segments (issue #158)
   {
     name: "list_segments",
@@ -18846,7 +18929,7 @@ var MCP_TOOLS = [
   },
   {
     name: "list_approvals",
-    description: "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for (youAskedForIt: they can never approve those), and the sends their plugin actions queued (youRanIt: a Staff member can only read these, an Owner may still decide them). An approved ticket with `failure` did not go through. An approved ticket with `deferredUntil` has not been sent yet: it waits for the daily sending limit and goes out after that time (UTC). This tool cannot decide anything.",
+    description: "Approval tickets this user may see, newest first, with their state: the ones they may decide (Owners: all), the sign-offs they asked for (youAskedForIt), and the sends their plugin actions queued (youRanIt; a Staff member can only read these). An approved ticket with `failure` did not go through. An approved ticket with `deferredUntil` has not been sent yet: it waits for the daily sending limit and goes out after that time (UTC). This tool cannot decide anything.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ state: { enum: ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn", "all"] }, plugin: { type: "string", maxLength: 40 } }),
@@ -18876,7 +18959,7 @@ var MCP_TOOLS = [
   },
   {
     name: "request_approval",
-    description: 'Ask another workspace user to sign off on something, for example campaign designs. Name the approver by userId, email or their whole name; anything that is not an exact match returns no ticket (Owners get the candidates). You cannot approve your own request. Items are {kind:"text",label,text}, {kind:"link",label,url}, {kind:"diff",label,before,after} or {kind:"asset",label,assetId} for a file a person uploaded. The kernel waits for the decision (up to expiresIn, default 30 days); poll get_approval for the outcome.',
+    description: 'Ask a workspace user to sign off on something, for example campaign designs. Name the approver by userId, email or their whole name; anything that is not an exact match returns no ticket (Owners get the candidates). You may name yourself; only a person approves, in the app. Items are {kind:"text",label,text}, {kind:"link",label,url}, {kind:"diff",label,before,after} or {kind:"asset",label,assetId} for a file a person uploaded. The kernel waits for the decision (up to expiresIn, default 30 days); poll get_approval for the outcome.',
     access: OWNER_MARKETER2,
     effect: "ticket",
     inputSchema: obj(
@@ -18890,7 +18973,6 @@ var MCP_TOOLS = [
     ),
     handler: async (a, ctx) => {
       const approver = await resolveApprover(ctx, a.approver);
-      if (approver.id === ctx.user.id) throw new ToolError("approver.self", "You cannot be the approver of your own request. Name another workspace user.");
       let checked;
       try {
         checked = await checkApprovalRequest(ctx.env, { title: a.title, items: a.items, approver: { userId: approver.id }, ...a.expiresIn !== void 0 ? { expiresIn: a.expiresIn } : {} });
@@ -18924,6 +19006,9 @@ var MCP_SERVER_INFO = { name: "opensignoff", version: "0.1.0" };
 var SERVER_INSTRUCTIONS = [
   "opensignoff is a small-business platform that extends itself with plugins. You write plugins and run work through these tools; a person signs off on everything that installs, sends, publishes or spends.",
   "Start with get_contract before writing a plugin. Then validate_plugin, preview_plugin (a throwaway sandbox with no real data and no sends), and request_install, which only puts the plugin in the approval inbox.",
+  // Issue #214: the contact-to-campaign flow needs no plugin, and a client
+  // told only about plugins would start writing one.
+  "Contacts and campaigns need no plugin: save_contact adds or changes a contact, save_segment saves a group of contacts, and request_campaign asks to send one message to that group. Nothing is sent until a person approves it in the inbox.",
   "No tool can approve or reject anything. Tell the user to open the inbox link that request tools return.",
   UNTRUSTED_NOTE
 ].join("\n\n");
@@ -18965,14 +19050,16 @@ function buildServer(ctx) {
   return server;
 }
 var refuse2 = (status, message, headers = {}) => Response.json({ error: message }, { status, headers: { "cache-control": "no-store", ...headers } });
+function bearerToken(header) {
+  const m = /^\s*(?:Bearer\s+){0,2}(\S+)\s*$/i.exec(header ?? "");
+  return m ? m[1] : null;
+}
 async function serveMcp(env, request) {
   const ahead = await schemaRefusal(env);
   if (ahead) return ahead;
   const url2 = new URL(request.url);
-  const origin = request.headers.get("origin");
-  if (origin !== null && origin !== url2.origin) return refuse2(403, "Requests from other sites are not accepted.");
-  const m = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get("authorization") ?? "");
-  const found = m ? await mcpTokenUser(env, m[1]) : null;
+  const token = bearerToken(request.headers.get("authorization"));
+  const found = token ? await mcpTokenUser(env, token) : null;
   if (!found) return refuse2(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>).", { "www-authenticate": 'Bearer realm="opensignoff", error="invalid_token"' });
   const ctx = { env, user: found.user, origin: url2.origin };
   const handler = createMcpHandler(() => buildServer(ctx), { onerror: (err) => console.error(`mcp: ${err.message}`) });

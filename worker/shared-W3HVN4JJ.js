@@ -11593,14 +11593,25 @@ async function findContacts(env, query) {
   return (await db.prepare(sql).bind(...args).all()).results.map(toContact);
 }
 async function upsertContact(env, source, input2, cause = null) {
+  const { contact: contact2, created } = await saveContact(env, source, input2, cause);
+  return { contact: contact2, created };
+}
+var AddressKept = class extends Error {
+  channel;
+  constructor(channel) {
+    super(`the contact's stored ${channel === "sms" ? "phone" : "email"} is kept`);
+    this.channel = channel;
+  }
+};
+async function saveContact(env, source, input2, cause = null, guard) {
   try {
-    return await upsertContactOnce(env, source, input2, cause);
+    return await upsertContactOnce(env, source, input2, cause, guard);
   } catch (err2) {
     if (err2 instanceof CrmInputError || !/UNIQUE/i.test(String(err2))) throw err2;
-    return upsertContactOnce(env, source, input2, cause);
+    return upsertContactOnce(env, source, input2, cause, guard);
   }
 }
-async function upsertContactOnce(env, source, input2, cause) {
+async function upsertContactOnce(env, source, input2, cause, guard) {
   if (!isPlainObject(input2)) return bad("input must be an object");
   for (const k2 of Object.keys(input2)) if (!["email", "phone", "name", "notes", "tags"].includes(k2)) bad(`unknown field ${k2}`);
   const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad("email is not a valid address");
@@ -11616,25 +11627,38 @@ async function upsertContactOnce(env, source, input2, cause) {
   const existing = byEmail ?? byPhone;
   if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
   const now = (/* @__PURE__ */ new Date()).toISOString();
+  const causedBy = source === "core" ? null : source;
   if (!existing) {
     const id = crypto.randomUUID();
     await db.batch([
       db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now),
       ...tagStatements(db, id, tags ?? [])
     ]);
-    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, source, cause);
-    return { contact: await getContact(env, id), created: true };
+    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, causedBy, cause);
+    return { contact: await getContact(env, id), created: true, changed: true, phoneKept: false };
   }
   const mergedTags = [.../* @__PURE__ */ new Set([...JSON.parse(existing.tags), ...tags ?? []])].slice(0, LIMITS.tags * 2);
   const next2 = { name: name ?? existing.name, email: email ?? existing.email, phone: phone ?? existing.phone, notes: notes ?? existing.notes, tags: JSON.stringify(mergedTags) };
+  let phoneKept = false;
+  if (guard) {
+    if (existing.email !== null && next2.email !== existing.email && await guard({ contactId: existing.id, channel: "email", same: false })) throw new AddressKept("email");
+    if (existing.phone !== null && next2.phone !== existing.phone) {
+      const same = phoneForms(input2.phone, cc).includes(existing.phone);
+      if (await guard({ contactId: existing.id, channel: "sms", same })) {
+        if (!same) throw new AddressKept("sms");
+        next2.phone = existing.phone;
+        phoneKept = true;
+      }
+    }
+  }
   const changed = next2.name !== existing.name || next2.email !== existing.email || next2.phone !== existing.phone || next2.notes !== existing.notes || next2.tags !== existing.tags;
-  if (!changed) return { contact: toContact(existing), created: false };
+  if (!changed) return { contact: toContact(existing), created: false, changed: false, phoneKept };
   await db.batch([
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next2.name, next2.email, next2.phone, next2.notes, next2.tags, now, existing.id),
     ...next2.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []
   ]);
-  await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, source, cause);
-  return { contact: await getContact(env, existing.id), created: false };
+  await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, causedBy, cause);
+  return { contact: await getContact(env, existing.id), created: false, changed: true, phoneKept };
 }
 async function publicFormContact(env, plugin, input2) {
   try {
@@ -12192,25 +12216,37 @@ async function recordByUser(env, contactId, input2, user) {
   const id = await contactExists(db, contactId);
   if (i4.basis === "express") {
     if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
-    const now2 = await consentFor(env, id, channel);
-    if (!now2.valid && now2.status === "do_not_contact") throw new ConsentRefused(noConsentText(now2, channel));
-    if (user.role !== "owner" && !now2.valid && now2.status === "withdrawn") {
+    const now = await consentFor(env, id, channel);
+    if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
+    if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
       throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
     }
   }
   if (i4.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
-  const consentId = crypto.randomUUID();
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'express', 'active', 'recorded by a workspace user', 'core', ?, ?, ?)").bind(consentId, id, channel, user.id, now, now).run();
-  await appendHistory(env, "core", id, {
-    kind: "consent.express",
-    summary: `A workspace user recorded that the contact asked for marketing ${channelWords(channel)}`,
-    data: { consentId, channel, recordedBy: user.id }
-  });
+  const consentId = await insertExpress(db, env, id, channel, user.id, "app");
+  if (consentId === null) throw new Error("the consent record was not written");
   return { consentId };
 }
+var BY_USER = "recorded by a workspace user";
+var BY_USER_MCP = "recorded by a workspace user through an MCP client";
+async function insertExpress(db, env, contactId, channel, userId, via) {
+  const consentId = crypto.randomUUID();
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const insert2 = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at)";
+  const row = "?, ?, 'marketing', ?, 'express', 'active', ?, 'core', ?, ?, ?";
+  const values = [consentId, contactId, channel, via === "mcp" ? BY_USER_MCP : BY_USER, userId, now, now];
+  const written = via === "mcp" ? await db.prepare(`${insert2} SELECT ${row} WHERE NOT EXISTS (SELECT 1 FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ? AND basis = 'withdrawn')`).bind(...values, contactId, channel).run() : await db.prepare(`${insert2} VALUES (${row})`).bind(...values).run();
+  if (written.meta.changes !== 1) return null;
+  await appendHistory(env, "core", contactId, {
+    kind: "consent.express",
+    summary: via === "mcp" ? `A workspace user recorded through an MCP client that the contact agreed to marketing ${channelWords(channel)}` : `A workspace user recorded that the contact asked for marketing ${channelWords(channel)}`,
+    data: { consentId, channel, recordedBy: userId, ...via === "mcp" ? { via } : {} }
+  });
+  return consentId;
+}
 var WITHDRAWAL = {
-  byUser: { reason: "recorded by a workspace user", summary: (ch) => `A workspace user recorded that the contact withdrew consent to marketing ${ch}` },
+  byUser: { reason: BY_USER, summary: (ch) => `A workspace user recorded that the contact withdrew consent to marketing ${ch}` },
+  byUserMcp: { reason: BY_USER_MCP, summary: (ch) => `A workspace user recorded through an MCP client that the contact asked to stop getting marketing ${ch}` },
   link: { reason: "unsubscribe link", summary: (ch) => `The contact unsubscribed from marketing ${ch} with the unsubscribe link` },
   complaint: { reason: "spam complaint", summary: (ch) => `The email provider reported that the contact marked an email as spam, so consent to marketing ${ch} is withdrawn` },
   stop: { reason: "STOP reply", summary: (ch) => `The contact replied STOP, so consent to marketing ${ch} is withdrawn` }
@@ -12223,9 +12259,60 @@ async function insertWithdrawal(db, env, contactId, channel, how, recordedBy) {
   await appendHistory(env, "core", contactId, {
     kind: "consent.withdrawn",
     summary: w.summary(channelWords(channel)),
-    data: { consentId, channel, how: w.reason, ...recordedBy ? { recordedBy } : {} }
+    data: { consentId, channel, how: w.reason, ...recordedBy ? { recordedBy } : {}, ...how === "byUserMcp" ? { via: "mcp" } : {} }
   });
   return consentId;
+}
+var MCP_AGREED_ROLES = "Only an Owner or a Marketer can record that a contact agreed to marketing messages.";
+var MCP_NO_LIFT = "An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.";
+async function ownRows(db, contactId, channel) {
+  return (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all()).results;
+}
+async function ownRecords(db, contactId, channel) {
+  return decide(await ownRows(db, contactId, channel), Date.now());
+}
+function onlyThroughMcp(rows, now) {
+  return decide(rows, now).valid && !decide(rows.filter((r3) => !(r3.basis === "express" && r3.reason === BY_USER_MCP)), now).valid;
+}
+async function consentOnlyThroughMcp(env, contactId, channel, now = Date.now()) {
+  return onlyThroughMcp(await ownRows(await database(env), contactId, channel), now);
+}
+async function stoppedOn(env, contactId, channel) {
+  const now = await ownRecords(await database(env), contactId, channel);
+  return !now.valid && now.status === "withdrawn";
+}
+function notAnAddress(channel, cc) {
+  if (channel === "email") return "This contact's email address is not a valid address, so there is no address to record consent to marketing email for.";
+  return cc === null ? "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for." : "This contact's phone number cannot be put in full international form, so there is no address to record consent to marketing text messages for.";
+}
+async function recordThroughMcp(env, contactId, channel, statement, user) {
+  const db = await database(env);
+  const contact2 = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(contactId).first();
+  if (!contact2) return bad2(`contact ${contactId} does not exist`);
+  const now = await ownRecords(db, contactId, channel);
+  const stopped = !now.valid && now.status === "withdrawn";
+  const ch = channelWords(channel);
+  if (statement === "asked_to_stop") {
+    if (stopped) return { consentId: null, already: true };
+    return { consentId: await insertWithdrawal(db, env, contactId, channel, "byUserMcp", user.id), already: false };
+  }
+  if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused(MCP_AGREED_ROLES);
+  const address = channel === "email" ? contact2.email : contact2.phone;
+  const addressWords = channel === "sms" ? "phone number" : "email address";
+  if (!address) throw new ConsentRefused(`This contact has no ${addressWords}, so consent to marketing ${ch} has nothing to be recorded for.`);
+  if (await listedAt(env, channel, address) !== null) {
+    throw new ConsentRefused(`This contact's ${addressWords} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
+  }
+  const suppressed = await activeSuppression(env, channel, address, "marketing");
+  if (suppressed) throw new ConsentRefused(`This contact's ${addressWords} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
+  if (!stopped) {
+    const cc = channel === "sms" ? await defaultCountryCode(env) : null;
+    if (normalizeAddress(channel, address, cc) === null) throw new ConsentRefused(notAnAddress(channel, cc));
+  }
+  if (now.valid && now.basis === "express") return { consentId: now.consentId, already: true };
+  const consentId = await insertExpress(db, env, contactId, channel, user.id, "mcp");
+  if (consentId === null) throw new ConsentRefused(`This contact asked to stop getting marketing ${ch}. ${MCP_NO_LIFT}`);
+  return { consentId, already: false };
 }
 async function withdrawFor(env, contactId, channel, how) {
   const db = await database(env);
@@ -13597,6 +13684,7 @@ ${footer}
 function cloudflareEmailChannel(env, binding) {
   return {
     name: EMAIL_CHANNEL_NAME,
+    fromEmailSender: true,
     async send(to, message2, ref) {
       const prepared = await prepareEmail(env, message2, ref);
       if (!prepared.ok) return prepared;
@@ -13967,6 +14055,8 @@ function providerChannel(env, plugin, manifest, choice) {
   return {
     name: providerChannelName(plugin),
     ...p.dailyLimit !== void 0 ? { dailyLimit: p.dailyLimit } : {},
+    // An email provider sends from the email sender setting (below).
+    ...channel === "email" ? { fromEmailSender: true } : {},
     async send(to, message2, ref) {
       const fields = { to };
       let unsubscribeHeaders2 = {};
@@ -14127,6 +14217,7 @@ function guarded(env, channel, inner) {
   return {
     name: inner.name,
     ...inner.dailyLimit !== void 0 ? { dailyLimit: inner.dailyLimit } : {},
+    ...inner.fromEmailSender ? { fromEmailSender: true } : {},
     async send(to, message2, ref) {
       if (channel === "sms") {
         const full = normalizeAddress("sms", to, await defaultCountryCode(env));
@@ -16171,6 +16262,9 @@ async function coverage(env, plugin, manifest, name, stored, run) {
   if (row.definition !== automationDefinitionJson(d)) return no(`Automation ${name} changed in an update since it was approved, so its approval no longer covers it.`);
   if (row.state === "paused") return no(`Automation ${name} is paused.`);
   if (Date.parse(row.ends_at) <= Date.now()) return no(`The end date of automation ${name} (${row.ends_at}) has passed.`);
+  if ((stored.purpose?.kind ?? "marketing") === "marketing" && await consentOnlyThroughMcp(env, stored.recipient.contactId, stored.message.channel)) {
+    return no(`This contact's consent to marketing ${stored.message.channel === "sms" ? "text messages" : "email"} counts only because a workspace user recorded it through an MCP client, and automation ${name} never sends on that without a sign-off of its own.`);
+  }
   return { covered: true, row, messageIndex };
 }
 async function sendUnderAutomation(env, plugin, stored, cov, run, manifest) {
@@ -16651,7 +16745,7 @@ async function sendability(env, ids, channel, now = Date.now(), recorders) {
       else {
         const d = decide(byContact.get(id) ?? [], now);
         out.set(id, d.valid ? null : d.status === "do_not_contact" ? "doNotContact" : d.status);
-        if (d.valid && recorders) recorders.set(id, d.recordedBy?.userId ?? null);
+        if (d.valid && recorders) recorders.set(id, { userId: d.recordedBy?.userId ?? null, throughMcp: d.how === BY_USER_MCP });
       }
     }
   }
@@ -16710,8 +16804,13 @@ async function resolveAudience(env, input2, channel, now = Date.now()) {
   const recorders = /* @__PURE__ */ new Map();
   const { sendable, excluded } = tally(ids, await sendability(env, ids, channel, now, recorders));
   const digest = await sha2562(JSON.stringify({ rule, channel, contactIds: sendable }));
-  const consentRecorders = [...new Set(sendable.map((id) => recorders.get(id)).filter((u2) => typeof u2 === "string"))].sort();
-  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest, consentRecorders };
+  const consentRecorders = [...new Set(sendable.map((id) => recorders.get(id)?.userId).filter((u2) => typeof u2 === "string"))].sort();
+  const throughMcp = /* @__PURE__ */ new Map();
+  for (const id of sendable) {
+    const r3 = recorders.get(id);
+    if (r3?.throughMcp && r3.userId !== null) throughMcp.set(id, r3.userId);
+  }
+  return { rule, description: await describe(env, rule, fields), channel, contactIds: sendable, matched: ids.length, excluded, evaluatedAt: new Date(now).toISOString(), digest, consentRecorders, throughMcp };
 }
 function checkName(v) {
   if (typeof v !== "string" || v.trim() === "" || v.trim().length > SEGMENT_NAME_MAX) throw new SegmentInputError([`name must be 1 to ${SEGMENT_NAME_MAX} characters`]);
@@ -16870,6 +16969,12 @@ async function createCampaign(env, input2, by) {
   const business = await businessForTemplate(env);
   if (ch === "email" && !business) throw new CampaignInputError(422, "campaign.no-business", "Every email carries the business name and address, and they are not set. Nothing was created. An Owner sets them in Settings, Business.");
   if (ch === "sms" && !business?.name) throw new CampaignInputError(422, "campaign.no-business", `${NO_SMS_BUSINESS} Nothing was created.`);
+  if (ch === "email" && !await getEmailSender(env)) {
+    const carrier = await resolveChannel(env, "email");
+    if (carrier.ok && carrier.channel.fromEmailSender) {
+      throw new CampaignInputError(422, "campaign.no-sender", "Every email is sent from your sender address, and it is not set. Nothing was created. An Owner sets it in Settings, Business, under Email sender.");
+    }
+  }
   const smsLine = ch === "sms" && business ? smsFooterFor(business) : null;
   let audience;
   try {
@@ -16924,6 +17029,12 @@ async function createCampaign(env, input2, by) {
     );
   }
   await db.batch(statements);
+  const mcpCounts = /* @__PURE__ */ new Map();
+  for (const f3 of frozen) {
+    const userId = audience.throughMcp.get(f3.i);
+    if (userId !== void 0) mcpCounts.set(userId, (mcpCounts.get(userId) ?? 0) + 1);
+  }
+  const consentThroughMcp = [...mcpCounts].map(([userId, recipients]) => ({ userId, recipients })).sort((a2, b3) => a2.userId < b3.userId ? -1 : 1);
   const request = {
     campaignId,
     name,
@@ -16934,7 +17045,8 @@ async function createCampaign(env, input2, by) {
     business,
     footer: ch === "email" ? footerFor(business, true, template.subject) : smsLine,
     openTracking,
-    consentRecorders: audience.consentRecorders
+    consentRecorders: audience.consentRecorders,
+    ...consentThroughMcp.length > 0 ? { consentThroughMcp } : {}
   };
   let ticket;
   try {
@@ -16969,6 +17081,7 @@ async function campaignPayload(env, a2) {
     }
     return { contactId: r3.contact_id, name: r3.name, address: r3.address, message: rendered ? { ...rendered.subject !== void 0 ? { subject: rendered.subject } : {}, body: rendered.body } : null, vars: rendered?.vars ?? [] };
   });
+  const throughMcp = await Promise.all((req.consentThroughMcp ?? []).map(async (r3) => ({ userId: r3.userId, name: (await getUser(env, r3.userId))?.name ?? null, recipients: r3.recipients })));
   return {
     kind: "campaign",
     campaignId: req.campaignId,
@@ -16984,7 +17097,8 @@ async function campaignPayload(env, a2) {
     ...req.footer ? { footer: req.footer } : {},
     openTracking: { on: req.openTracking, active: false },
     limits: { campaignRecipients: settings.campaignRecipients, refusal: campaignRefusal(settings, rows.length), dailyMessages: settings.dailyMessages, days: daysToSend(rows.length, settings.dailyMessages) },
-    channelConnected: (await resolveChannel(env, req.channel)).ok
+    channelConnected: (await resolveChannel(env, req.channel)).ok,
+    ...throughMcp.length > 0 ? { consentThroughMcp: throughMcp } : {}
   };
 }
 var failed2 = (reason) => ({ ok: false, error: reason, reason });
@@ -17401,7 +17515,7 @@ var TicketWorkflow = class extends WorkflowEntrypoint {
       const a2 = await queue.get(approvalId);
       if (!a2 || a2.state !== "pending") return 0;
       const roles = MARKETER_SCOPES.includes(a2.scope) ? ["owner", "marketer"] : ["owner"];
-      const to = a2.approver ? [a2.approver.userId] : (await listUsers(this.env, { roles })).filter((u2) => u2.active && !ranOwnSend(u2, a2) && !recordedOwnConsent(u2, a2)).map((u2) => u2.id);
+      const to = a2.approver ? [a2.approver.userId] : (await listUsers(this.env, { roles })).filter((u2) => u2.active && !recordedOwnConsent(u2, a2)).map((u2) => u2.id);
       return notifyUsers(this.env, "core", to, {
         // A ticket a workspace user asked for over MCP has plugin "core".
         // The requester is named the way the inbox card names them (issue
@@ -17850,7 +17964,7 @@ var ApprovalQueue = class extends DurableObject {
     this.backfillRequesters();
   }
   // Tickets created before issue #27 kept the requester inside the request.
-  // Copied into the column, so the guard in decide() covers them too. Runs on
+  // Copied into the column, so the requester can read them. Runs on
   // every start; it touches only rows still missing the column.
   backfillRequesters() {
     this.ctx.storage.sql.exec(
@@ -17929,26 +18043,18 @@ var ApprovalQueue = class extends DurableObject {
   // Moves a pending ticket to a decision. `changed` is false when the ticket
   // was no longer pending (decided or expired): the caller must then perform
   // nothing. A ticket past its expiry cannot be decided even if its Workflow
-  // has not expired it yet. The user who asked for a sign-off cannot approve
-  // it (issue #27), and nobody but an Owner can approve a send their own
-  // action queued (run_by, issue #165); the API route refuses both first with
-  // a clear error, and this guard holds for every other caller. `by.role` is
-  // the decider's role now, looked up by decideApproval.
+  // has not expired it yet. Who may decide is the API route's check (role
+  // only, issue #213); this is only the state guard.
   decide(id, decision, by, comment) {
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?) AND NOT (? = 'approved' AND requested_by IS NOT NULL AND requested_by = ?) AND NOT (? = 'approved' AND run_by IS NOT NULL AND run_by = ? AND ? <> 'owner')",
+      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?)",
       decision,
       now,
       by.userId,
       comment ?? null,
       id,
-      now,
-      decision,
-      by.userId,
-      decision,
-      by.userId,
-      by.role ?? ""
+      now
     );
     return { changed: rowsWritten > 0, approval: this.get(id) };
   }
@@ -18105,7 +18211,6 @@ function mayDecide(user, a2) {
 var AUTOMATION_SCOPE = "kernel.automation";
 var CAMPAIGN_SCOPE = "kernel.campaign";
 var MARKETER_SCOPES = ["notify.contact", AUTOMATION_SCOPE, CAMPAIGN_SCOPE];
-var ranOwnSend = (user, a2) => user.role !== "owner" && ranBy(user, a2);
 var recordedOwnConsent = (user, a2) => {
   if (user.role === "owner") return false;
   if (a2.scope === CAMPAIGN_SCOPE) return (a2.request?.consentRecorders ?? []).includes(user.id);
@@ -18337,8 +18442,7 @@ async function signalTicket(env, id) {
 }
 async function decideApproval(env, id, decision, by, comment) {
   const queue = approvalQueue(env);
-  const role = (await getUser(env, by.userId))?.role ?? null;
-  const { changed, approval } = await queue.decide(id, decision, { userId: by.userId, role }, comment);
+  const { changed, approval } = await queue.decide(id, decision, { userId: by.userId }, comment);
   if (!approval) return { status: 404, approval: null };
   if (!changed) return { status: 409, approval };
   if (decision !== "approved") {
@@ -18768,8 +18872,8 @@ var ApprovalsStub = class extends WorkerEntrypoint {
       title: r3.title,
       request: { title: r3.title, items: r3.items },
       approver: r3.approver,
-      // Issue #27: the person who ran the action is the requester, so they
-      // cannot approve a sign-off their own action asked for.
+      // Issue #27: the person who ran the action is the requester; it
+      // does not decide who may approve (issue #213).
       requestedBy: this.ctx.props.actor ?? null,
       expiresInMs: r3.expiresInMs
     });
@@ -18828,8 +18932,8 @@ var NotifyStub = class extends WorkerEntrypoint {
       title: `Send ${stored.purpose?.kind === "transactional" ? "transactional" : "marketing"} ${stored.message.channel} to contact ${stored.message.contactId}`,
       request: stored,
       // Issue #52: the person who ran the action (or whose action started
-      // the workflow run, issue #165) may follow the ticket. It stops a
-      // Marketer, never an Owner, from approving it.
+      // the workflow run, issue #165) may follow the ticket. It does not decide who may
+      // approve (issue #213).
       runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null
     });
   }
@@ -44751,6 +44855,9 @@ export {
   getContact,
   getContacts,
   findContacts,
+  AddressKept,
+  saveContact,
+  appendHistory,
   getHistory,
   findDeals,
   declaredFields,
@@ -44775,11 +44882,15 @@ export {
   checkAddress,
   removeAddress,
   listRemovals,
+  CHANNELS2 as CHANNELS,
   ConsentInputError,
   consentSettings,
   setConsentSettings,
   ConsentRefused,
   recordByUser,
+  MCP_AGREED_ROLES,
+  stoppedOn,
+  recordThroughMcp,
   consentFor,
   PUBLISH_SCOPE,
   PageInputError,
@@ -44802,6 +44913,7 @@ export {
   setChannelChoice,
   channelSettings,
   providerConsentText,
+  resolveChannel,
   purgeFormCounters,
   setPluginEventsSecret,
   deletePluginEventsSecret,
@@ -44844,7 +44956,6 @@ export {
   ApprovalQueue,
   approvalQueue,
   mayDecide,
-  ranOwnSend,
   recordedOwnConsent,
   CORE_REQUESTER,
   requestedBy,
