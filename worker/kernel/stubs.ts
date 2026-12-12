@@ -11,16 +11,17 @@
 // the stub was minted for is still running (issue #23): stubs are minted per
 // call, and one a plugin kept after its call ended is refused.
 //
-// Methods of scopes with requiresApproval (GATE.send, GATE.rule,
-// GATE.publish, HTTP.send) never perform anything: they store the exact
-// request in the approval queue and return a ticket. approvals.ts performs it
-// after sign-off.
+// Methods of scopes with requiresApproval (GATE.ask, GATE.publish,
+// HTTP.send) never perform anything: they store the exact request in the
+// approval queue and return a ticket. approvals.ts performs it after
+// sign-off. GATE.send sends only under an item a person already approved
+// (sends.ts).
 //
 // Every stub is backed by the real kernel modules: crm.ts, events.ts,
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, HistoryInput, JsonObject, RuleStatus, SendStatus, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -38,7 +39,7 @@ import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
-import { askRule, askSend, queueSend, ruleStatus, sendStatus } from "./sends.ts";
+import { askItem, itemStatus, queueSend, sendUnder } from "./sends.ts";
 import { askPublish, unpublishPage } from "./pages.ts";
 
 export type StubProps = {
@@ -265,31 +266,31 @@ export class ApprovalsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   }
 }
 
-// The gate (gate.send, gate.publish): sends.ts and pages.ts freeze the exact
-// request in a ticket; nothing goes out before a yes. The person whose action
+// The gate (gate.send, gate.publish): sends.ts freezes the item asked for
+// and pages.ts the exact page in a ticket; nothing goes out before a yes, and
+// a send goes only under an approved item. The person whose action
 // (or workflow run) asked may follow the ticket; it does not decide who may
 // approve.
 export class GateStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   private runBy() {
     return this.ctx.props.actor ?? this.ctx.props.startedBy ?? null;
   }
-  async send(request: unknown): Promise<ApprovalTicket> {
+  // Asks for one approval of an item of this plugin's approvable kinds.
+  async ask(request: unknown): Promise<ApprovalTicket> {
+    await admit(this.env, this.ctx.props, "GATE", "ask");
+    await spy(this.env, this.ctx.props, "GATE", "ask", [request]);
+    return askItem(this.env, this.ctx.props.plugin, request, this.runBy());
+  }
+  // One email to one contact under an approved item. The form post an
+  // automation answers comes from this call's cause, never from the input.
+  async send(request: unknown): Promise<SendResult> {
     await admit(this.env, this.ctx.props, "GATE", "send");
     await spy(this.env, this.ctx.props, "GATE", "send", [request]);
-    return askSend(this.env, this.ctx.props.plugin, request, this.runBy());
+    return sendUnder(this.env, this.ctx.props.plugin, request, this.ctx.props.cause);
   }
-  async sendStatus(approvalId: string): Promise<SendStatus | null> {
-    await admit(this.env, this.ctx.props, "GATE", "sendStatus");
-    return sendStatus(this.env, this.ctx.props.plugin, approvalId);
-  }
-  async rule(request: unknown): Promise<ApprovalTicket> {
-    await admit(this.env, this.ctx.props, "GATE", "rule");
-    await spy(this.env, this.ctx.props, "GATE", "rule", [request]);
-    return askRule(this.env, this.ctx.props.plugin, request, this.runBy());
-  }
-  async ruleStatus(approvalId: string): Promise<RuleStatus | null> {
-    await admit(this.env, this.ctx.props, "GATE", "ruleStatus");
-    return ruleStatus(this.env, this.ctx.props.plugin, approvalId);
+  async status(item: string): Promise<ItemApprovalStatus | null> {
+    await admit(this.env, this.ctx.props, "GATE", "status");
+    return itemStatus(this.env, this.ctx.props.plugin, item);
   }
   async publish(request: unknown): Promise<ApprovalTicket> {
     await admit(this.env, this.ctx.props, "GATE", "publish");

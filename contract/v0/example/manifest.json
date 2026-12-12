@@ -4,7 +4,7 @@
   "name": "notes",
   "displayName": "Notes",
   "version": "1.0.0",
-  "description": "Keeps short notes in the store and emails one to the contacts with a tag, after your approval.",
+  "description": "Keeps short emails in the store and sends one to the people it names, each with their own name, after your approval.",
   "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },
   "scopes": ["store.write", "crm.contacts.read", "gate.send"],
   "store": {
@@ -13,30 +13,57 @@
         "name": "note",
         "title": "Note",
         "plural": "Notes",
-        "description": "A short email: its subject, HTML and plain text.",
+        "description": "A short email: its subject, HTML and plain text, and who it goes to.",
         "fields": [
           { "name": "subject", "title": "Subject", "type": "text", "required": true, "max": 200 },
           { "name": "html", "title": "HTML", "type": "html", "required": true },
-          { "name": "text", "title": "Plain text", "type": "longtext", "required": true }
-        ]
+          { "name": "text", "title": "Plain text", "type": "longtext", "required": true },
+          { "name": "audience", "title": "Who it goes to", "type": "json", "required": true, "description": "Contact ids, or a search such as { \"tags\": [\"news\"] }." }
+        ],
+        "approval": {
+          "purpose": "marketing",
+          "card": { "fields": ["subject", "text"], "samples": "samples" },
+          "audience": "audience"
+        },
+        "list": { "columns": ["subject"], "actions": ["ask", "send"] }
       }
     ]
   },
   "actions": [
     {
-      "name": "sendNote",
+      "name": "ask",
       "kind": "command",
-      "title": "Send a note",
-      "description": "Ask to email a note to every contact with a tag. Nothing is sent until an Owner or a Marketer approves it.",
+      "title": "Ask for approval",
+      "description": "Ask an Owner or a Marketer to approve a note. Nothing is sent until they do.",
       "roles": ["owner", "marketer"],
       "inputSchema": {
         "type": "object",
-        "required": ["noteId", "tag"],
+        "required": ["id"],
         "additionalProperties": false,
-        "properties": {
-          "noteId": { "type": "string", "minLength": 1, "maxLength": 100 },
-          "tag": { "type": "string", "minLength": 1, "maxLength": 60 }
-        }
+        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }
+      }
+    },
+    {
+      "name": "send",
+      "kind": "command",
+      "title": "Send",
+      "description": "Send an approved note to everyone it was approved for and has not been sent it yet, each with their own name.",
+      "roles": ["owner", "marketer"],
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "additionalProperties": false,
+        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }
+      }
+    },
+    {
+      "name": "samples",
+      "kind": "query",
+      "description": "The note as the first few recipients get it, for the approval card.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }
       }
     }
   ]

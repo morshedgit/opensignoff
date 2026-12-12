@@ -202,14 +202,15 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return null;
       case "WORKFLOWS.cancel":
         return null;
-      case "GATE.send":
-      case "GATE.rule":
+      case "GATE.ask":
       case "GATE.publish":
       case "APPROVALS.request":
       case "HTTP.send":
         return previewTicket();
-      case "GATE.sendStatus":
-      case "GATE.ruleStatus":
+      // A preview approves nothing: a send is recorded, and nothing goes.
+      case "GATE.send":
+        return { sendId: `preview-${crypto.randomUUID()}`, status: "skipped", reason: "A preview sends nothing." };
+      case "GATE.status":
         return null;
       case "GATE.unpublish":
         return false;
@@ -337,17 +338,14 @@ export class PreviewApprovalsStub extends PreviewStub {
 
 // Recorded with the exact request; nothing is queued, sent or published.
 export class PreviewGateStub extends PreviewStub {
+  ask(request: unknown) {
+    return this.op("GATE", "ask", [request]);
+  }
   send(request: unknown) {
     return this.op("GATE", "send", [request]);
   }
-  sendStatus(approvalId: unknown) {
-    return this.op("GATE", "sendStatus", [approvalId]);
-  }
-  rule(request: unknown) {
-    return this.op("GATE", "rule", [request]);
-  }
-  ruleStatus(approvalId: unknown) {
-    return this.op("GATE", "ruleStatus", [approvalId]);
+  status(item: unknown) {
+    return this.op("GATE", "status", [item]);
   }
   publish(request: unknown) {
     return this.op("GATE", "publish", [request]);

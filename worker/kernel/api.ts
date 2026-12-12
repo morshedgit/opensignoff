@@ -43,7 +43,7 @@ import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
-import { activeRules, SEND_SCOPE, stopRule } from "./sends.ts";
+import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./team.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
@@ -554,6 +554,26 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
   return c.json({ approval: (await toShell(c.env, r.approval, user)).approval });
 });
 
+// An Owner or a Marketer withdraws an active send approval: nothing more is
+// sent under it, queued emails included. Immediate, with no sign-off: it
+// stops something.
+route("POST", "/approvals/:id/withdraw", ["owner", "marketer"], async (c) => {
+  const user = c.get("user");
+  const a = await approvalQueue(c.env).get(c.req.param("id")!);
+  if (!a || a.scope !== SEND_SCOPE || !mayRead(user, a)) return apiError(404, "approval.unknown", "No such approval.");
+  if (!(await withdrawItemApproval(c.env, a.approvalId, user.id))) return apiError(409, "approval.not_active", "This approval is not active, so there is nothing to withdraw.");
+  return c.json({ approval: (await toShell(c.env, a, user)).approval });
+});
+
+// The samples View an approvable kind names, for the card's sealed frame:
+// the plugin's own rendering of the item, with { id }.
+route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
+  const a = await approvalQueue(c.env).get(c.req.param("id")!);
+  const req = a?.request as ItemTicket | undefined;
+  if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.samples) return apiError(404, "approval.unknown", "No such approval.");
+  return viewFrame(c, a.plugin, req.samples, { id: req.item.id });
+});
+
 // Plugin-supplied files on the shell's origin: never sniffed, never run.
 route("GET", "/assets/:id", ANY_ROLE, async (c) => {
   const asset = await getAsset(c.env, c.req.param("id")!);
@@ -602,12 +622,6 @@ route("GET", "/pages", ANY_ROLE, async (c) => {
 });
 
 // Immediate, with no sign-off: it takes something down from the public.
-// Standing rules that are active; an Owner or a Marketer switches one off.
-route("GET", "/rules", ANY_ROLE, async (c) => c.json({ rules: await activeRules(c.env) }));
-route("POST", "/rules/:id/stop", OWNER_MARKETER, async (c) => {
-  if (!(await stopRule(c.env, c.req.param("id") ?? ""))) return apiError(404, "rule.unknown", "No active standing rule has this id.");
-  return c.json({ ok: true });
-});
 
 route("POST", "/pages/unpublish", OWNER_MARKETER, async (c) => {
   const path = c.get("body").path;
@@ -689,14 +703,14 @@ route("POST", "/store/:kind/:id/delete", OWNER_MARKETER, async (c) => {
   }
 });
 
-// What a gate ticket asks to send or publish, for the approval card's frame:
+// What a publish ticket asks to publish, for the approval card's frame:
 // the document exactly as approved (the digest covers it), under a CSP that
 // runs no script and gives it no same-origin. Images, styles and fonts load
 // from any address, as they will for the reader. `/bare`: the same document
 // with every style refused, as a mail app that drops styles shows it.
 async function contentFrame(c: C, bare: boolean): Promise<Response> {
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
-  if (!a || (a.scope !== SEND_SCOPE && a.scope !== PUBLISH_SCOPE) || !mayRead(c.get("user"), a)) return apiError(404, "approval.unknown", "No such approval.");
+  if (!a || a.scope !== PUBLISH_SCOPE || !mayRead(c.get("user"), a)) return apiError(404, "approval.unknown", "No such approval.");
   const payload = (await toShell(c.env, a, c.get("user"))).approval.payload as { document?: unknown };
   if (typeof payload.document !== "string") return apiError(404, "approval.unknown", "This approval has no document.");
   const styles = bare ? "style-src 'none'; font-src 'none'" : "style-src * data: 'unsafe-inline'; font-src * data:";

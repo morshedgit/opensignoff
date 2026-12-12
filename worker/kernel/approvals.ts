@@ -22,7 +22,7 @@ export { shellLookups } from "./approval-view.ts";
 import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
-import { cardEmail, performGateSend, SEND_SCOPE, type RuleTicket, type SendTicket } from "./sends.ts";
+import { performItemApproval, SEND_SCOPE, standingOf, type ItemTicket } from "./sends.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -290,6 +290,12 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
       .map((r) => r.id);
   }
 
+  // One pending ticket the kernel closes: the item it asks to approve was
+  // changed or deleted (sends.ts). True when it was still pending.
+  withdrawOne(id: string, reason: string): boolean {
+    return this.ctx.storage.sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", new Date().toISOString(), reason, id).rowsWritten > 0;
+  }
+
   // Issue #163: a contact was deleted on request. Every ticket that holds its
   // data loses it, and every such ticket still pending is withdrawn first, so
   // nothing is ever performed from altered content.
@@ -394,8 +400,8 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean
   return a.scope === "approvals.request" && a.approver?.userId === user.id;
 }
 
-// The ticket scopes a Marketer may decide: email to contacts (gate.send, a
-// send or a standing rule). Installs, upgrades, publishing and spending stay
+// The ticket scopes a Marketer may decide: email to contacts (gate.send, an
+// approvable item). Installs, upgrades, publishing and spending stay
 // Owner only. http.write stays Owner only: a call to a partner is the one
 // path that can spend money, and the contract cannot tell a spend from a
 // send.
@@ -476,6 +482,10 @@ export type ShellApproval = {
   failure?: { reason: string; detail?: { kind: "untrusted_text"; text: string; source: "plugin" } };
   // Kernel text, set when the kernel withdrew the ticket (issue #166).
   withdrawnReason?: string;
+  // A gate.send ticket: where the item's approval stands now (active, or
+  // why it ended) and how many emails went out under it. Outside the
+  // payload: it changes after the decision.
+  standing?: { state: string; reason: string | null; sent: number };
 };
 
 const FAILED_REASON = "The approved action did not complete.";
@@ -496,16 +506,13 @@ function failureOf(a: Approval): ShellApproval["failure"] | undefined {
 export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<string, unknown>> {
   const req = a.request as Record<string, unknown>;
   switch (a.scope) {
-    // The email exactly as it goes out: the document with the footer (the
-    // personal unsubscribe link stands in), the text with its footer, and
-    // for a send the recipients; for a standing rule the event it answers.
+    // The item as it was asked for: the fields its kind lists on the card,
+    // its purpose, who it goes to (or the event an automation answers), and
+    // whether the plugin's samples View shows it (a frame, outside the
+    // payload). The digest covers all of it.
     case SEND_SCOPE: {
-      const r = req as unknown as SendTicket | RuleTicket;
-      const email = cardEmail(r, r.business);
-      const common = { purpose: r.purpose, subject: r.subject, document: email.document, text: email.text, business: r.business };
-      return r.kind === "rule"
-        ? { kind: "email_rule", on: r.on, ...common }
-        : { kind: "email_send", ...common, recipients: r.recipients, leftOut: r.leftOut, sample: r.sample };
+      const r = req as unknown as ItemTicket;
+      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, sample: r.sample, business: r.business };
     }
     case "http.write":
       return { kind: "http_send", request: req };
@@ -559,6 +566,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     payload = rest;
   }
   const { plugin, requester, runner } = await shellPeople(env, a, viewer, lookups);
+  const standing = a.scope === SEND_SCOPE ? await standingOf(env, a.approvalId) : null;
   const approval: ShellApproval = {
     approvalId: a.approvalId,
     state: a.state,
@@ -574,6 +582,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     payload,
     ...(failureOf(a) ? { failure: failureOf(a) } : {}),
     ...(a.withdrawnReason ? { withdrawnReason: a.withdrawnReason } : {}),
+    ...(standing ? { standing } : {}),
   };
   return { approval, digest };
 }
@@ -611,8 +620,8 @@ const PERFORMERS: Record<string, Performer> = {
     const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
     return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
   },
-  // Starts the frozen send, or makes the standing rule active (sends.ts).
-  [SEND_SCOPE]: async (env, a) => performGateSend(env, a),
+  // Makes the item's approval active (sends.ts).
+  [SEND_SCOPE]: async (env, a) => performItemApproval(env, a),
   // Sends exactly the stored (already normalized) request, after checking it
   // against the plugin's current manifest: scope, host and credential.
   "http.write": async (env, a) => {

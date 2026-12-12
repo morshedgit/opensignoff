@@ -6,8 +6,9 @@
 //
 // Follow-up: checkIn starts the manifest workflow "followUp": sleep 24 hours,
 // ask to send the thank-you email, sleep 17 more days, ask to send the spring
-// promo reminder. The run never waits for a sign-off: each email is its own
-// gate.send request, sent only if it is approved. The thank-you is
+// promo reminder. The run never waits for a sign-off: each email is an item
+// of an approvable kind, asked for once and sent in approvalDecided only if
+// it is approved. The thank-you is
 // transactional; the reminder is marketing, so the kernel sends it only to a
 // visitor who agreed to marketing email, with the unsubscribe footer.
 //
@@ -16,26 +17,44 @@
 // log.
 import type { Plugin, PluginContext } from "@opensignoff/contract/v0";
 
-type Scopes = "crm.contacts.write" | "crm.timeline.write" | "events.emit" | "workflows.run" | "gate.send";
+type Scopes = "crm.contacts.write" | "crm.timeline.write" | "events.emit" | "workflows.run" | "gate.send" | "store.write";
 type Ctx = PluginContext<Scopes>;
 
 type CheckIn = { name: string; phone: string; email?: string; session: string; interest: string };
 type VisitRow = { id: number; contact_id: string; name: string; session: string; interest: string; status: string; visited_at: string };
 
+// Each email is an item of an approvable kind (manifest store.kinds): the
+// thank-you is transactional, the reminder marketing.
 const MESSAGES = {
-  thanks: { purpose: "transactional", subject: "Thanks for coming", text: "Thanks for coming to our open day! Your welcome pack has the slides from the talk." },
-  reminder: { purpose: "marketing", subject: "Our spring promo ends soon", text: "Our spring promo ends soon. Reply to book your place." },
+  thanks: { subject: "Thanks for coming", text: "Thanks for coming to our open day! Your welcome pack has the slides from the talk." },
+  reminder: { subject: "Our spring promo ends soon", text: "Our spring promo ends soon. Reply to book your place." },
 } as const;
+const KINDS = ["thanks", "reminder"] as const;
 
-// Asks for sign-off on one email and notes it on the contact's timeline.
+// Makes the email for one visitor, asks for its sign-off, and notes it on
+// the contact's timeline.
 async function prepare(ctx: Ctx, contactId: string, which: keyof typeof MESSAGES, label: string) {
   const m = MESSAGES[which];
-  const r = await ctx.env.GATE.send({ to: [contactId], purpose: m.purpose, subject: m.subject, html: `<p>${m.text}</p>`, text: m.text });
+  const item = await ctx.env.STORE.save(`event-checkin.${which}`, { name: `${label} for ${contactId}`, data: { subject: m.subject, text: m.text, to: [contactId] } });
+  const r = await ctx.env.GATE.ask({ item: item.id });
   await ctx.env.CRM.appendHistory(contactId, { kind: `visit.${which}_prepared`, summary: `${label} prepared; it waits for approval ${r.approvalId} before it is sent`, data: { approvalId: r.approvalId } });
-  return { approvalId: r.approvalId };
+  return { approvalId: r.approvalId, item: item.id };
 }
 
 export default {
+  // Once an email is approved, it goes to its visitor.
+  async approvalDecided(status, ctx: Ctx) {
+    if (status.state !== "approved" || status.scope !== "gate.send") return;
+    for (const kind of KINDS) {
+      for (const item of (await ctx.env.STORE.list(`event-checkin.${kind}`, { limit: 100 })).things) {
+        const s = await ctx.env.GATE.status(item.id);
+        if (s?.approvalId !== status.approvalId || s.state !== "active") continue;
+        const d = item.data as { subject: string; text: string };
+        for (const to of s.unsent) await ctx.env.GATE.send({ under: item.id, to, subject: d.subject, html: `<p>${d.text}</p>`, text: d.text });
+        return;
+      }
+    }
+  },
   actions: {
     async checkIn(input: CheckIn, ctx: Ctx) {
       // Input came from the front desk form: stored as data, never interpreted.

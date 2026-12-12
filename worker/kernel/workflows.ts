@@ -27,7 +27,7 @@ import { notifyUsers } from "./team.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, testSleepMs } from "./time.ts";
-import { endGateTicket, fireRules } from "./sends.ts";
+import { endGateTicket } from "./sends.ts";
 
 export { isWaitTimeout };
 
@@ -90,7 +90,7 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
     // The queue's state decides what happens next, never the event payload.
     const state = await step.do("read outcome", async () => (await queue.get(approvalId))?.state ?? "missing");
 
-    // A send or a rule whose ticket ended without approval ends too.
+    // An item approval whose ticket ended without a yes ends too.
     await step.do("end send", ONCE, async () => {
       const a = await queue.get(approvalId);
       if (a) await endGateTicket(this.env, a);
@@ -347,9 +347,6 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
       } catch {
         failed.push(name);
       }
-      // The plugin's standing rules on this event (sends.ts): once per rule
-      // and event, so a replay of this step sends nothing twice.
-      if (delivered.includes(name)) await step.do(`rules of ${name}`, ONCE, async () => fireRules(this.env, name, { eventId: ev.event.eventId, type: ev.event.type, payload: ev.event.payload.value }));
     }
     if (ev.event.type === CONTACT_DELETED_EVENT) {
       const deletionId = (ev.event.payload.value as { deletionId?: unknown }).deletionId;

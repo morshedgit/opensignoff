@@ -146,13 +146,20 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
   const p = payload as Record<string, unknown> & { kind?: string };
   const lines = [`Sign-off asked by ${a.plugin}: ${a.title}`];
   switch (p.kind) {
-    case "email_send":
-    case "email_rule":
-      if (p.kind === "email_rule") lines.push(`A standing rule: on each ${String(p.on)} event, send this email to the contact it names, with no further sign-off.`);
-      else lines.push(`An email to ${String(p.recipients)} contact(s).`);
-      if (str(p.text) === null) return null;
-      lines.push(`Purpose: ${String(p.purpose)}`, `Subject: ${String(p.subject)}`, "", String(p.text));
+    case "email_item": {
+      const item = p.item as { kindTitle?: unknown; name?: unknown } | undefined;
+      const sample = Array.isArray(p.sample) ? (p.sample as { name?: unknown; email?: unknown }[]).map((s) => (typeof s.name === "string" && s.name ? `${s.name} <${String(s.email)}>` : String(s.email))) : [];
+      lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
+      if (p.on) lines.push(`An automation: once approved, the plugin may email the contact of each later ${String(p.on)} on its pages, once per post, with no further sign-off.`);
+      else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
+      lines.push(`Purpose: ${String(p.purpose)}`);
+      for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
+        const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
+        lines.push("", `${String(f.title)}:`, v);
+      }
+      if (p.samples) lines.push("", "The plugin's samples of the email are on the card in the inbox.");
       break;
+    }
     case "page_publish":
       lines.push(`Publish the page ${String(p.path)} titled ${String(p.title)}${p.replaces ? ", replacing the page there" : ""}.`);
       break;

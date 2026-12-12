@@ -284,8 +284,8 @@ app.post("/contacts/seed", async (c) => {
   return c.json({ ids });
 });
 
-// One cron run of approved sends, optionally with a smaller batch or for one
-// send only, and a recipient's claim moved into the past as if its run had
+// One cron run of queued emails, optionally with a smaller batch or for one
+// email only, and an email's claim moved into the past as if its run had
 // stopped.
 app.post("/sends/run", async (c) => {
   const { perRun, only } = await c.req.json<{ perRun?: number; only?: string }>().catch(() => ({ perRun: undefined, only: undefined }));
@@ -295,22 +295,23 @@ app.post("/sends/:approvalId/stale", async (c) => {
   const { contactId } = await c.req.json<{ contactId: string }>();
   const db = await database(c.env);
   const r = await db
-    .prepare("UPDATE send_recipients SET status = 'sending', lease = ? WHERE contact_id = ? AND send_id = (SELECT id FROM sends WHERE approval_id = ?)")
+    .prepare("UPDATE sends SET status = 'sending', lease = ? WHERE contact_id = ? AND approval_id = ?")
     .bind(new Date(Date.now() - 20 * 60_000).toISOString(), contactId, c.req.param("approvalId"))
     .run();
   return c.json({ changed: r.meta.changes });
 });
-// A send waiting for the next day's limit made due now.
+// Emails waiting for the next day's limit made due now.
 app.post("/sends/:approvalId/due", async (c) => {
   const db = await database(c.env);
   const r = await db.prepare("UPDATE sends SET waiting_until = ? WHERE approval_id = ? AND waiting_until IS NOT NULL").bind(new Date(Date.now() - 1000).toISOString(), c.req.param("approvalId")).run();
   return c.json({ changed: r.meta.changes });
 });
+// Every email sent (or queued) under one item approval, and the approval.
 app.get("/sends/:approvalId", async (c) => {
   const db = await database(c.env);
-  const send = await db.prepare("SELECT * FROM sends WHERE approval_id = ?").bind(c.req.param("approvalId")).first<{ id: string }>();
-  const recipients = send ? (await db.prepare("SELECT * FROM send_recipients WHERE send_id = ? ORDER BY contact_id").bind(send.id).all()).results : [];
-  return c.json({ send, recipients });
+  const approval = await db.prepare("SELECT * FROM item_approvals WHERE id = ?").bind(c.req.param("approvalId")).first();
+  const sends = (await db.prepare("SELECT * FROM sends WHERE approval_id = ? ORDER BY contact_id").bind(c.req.param("approvalId")).all()).results;
+  return c.json({ approval, sends });
 });
 
 // Makes the test outbound channel fail (or work again).

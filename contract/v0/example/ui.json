@@ -3,20 +3,10 @@
   "contractVersion": "0.6",
   "pages": [
     {
-      "id": "send",
-      "title": "Send a note",
+      "id": "note-samples",
+      "title": "Samples",
       "components": [
-        {
-          "type": "Form",
-          "id": "send-note",
-          "title": "Email a note to a tag",
-          "action": "sendNote",
-          "submitLabel": "Ask to send",
-          "fields": [
-            { "name": "noteId", "label": "Note id", "input": "text", "required": true },
-            { "name": "tag", "label": "Tag", "input": "text", "required": true }
-          ]
-        }
+        { "type": "View", "id": "samples", "title": "The note as people get it", "source": "samples", "height": 480 }
       ]
     }
   ]
