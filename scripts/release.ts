@@ -90,6 +90,15 @@ export function files(dir: string): string[] {
 
 const TEXT = /\.(js|mjs|ts|json|txt|html|css|md|svg)$|LICENSE[^/]*$/;
 
+// Text files in a folder that contain a CR (a Windows line ending). The package
+// must be the same bytes on every machine, so release stops on any (issue #216).
+// The test uses this too. Binary files (.wasm) are skipped.
+export function filesWithCR(dir: string): string[] {
+  return files(dir)
+    .filter((p) => !p.endsWith(".wasm") && readFileSync(p, "utf8").includes("\r"))
+    .map((p) => toPosix(relative(dir, p)));
+}
+
 // Every forbidden finding in a folder, as "path: what".
 export function scanForTestCode(dir: string): string[] {
   const out: string[] = [];
@@ -418,6 +427,8 @@ async function main(argv: string[]): Promise<void> {
     if (version === "0.0.0") throw new Error("package.json version is 0.0.0. Set the release's version first.");
   }
   const r = await buildPackage(out);
+  const crlf = filesWithCR(r.out);
+  if (crlf.length) throw new Error(`The package has CR line endings in ${crlf.slice(0, 5).join(", ")}${crlf.length > 5 ? `, and ${crlf.length - 5} more` : ""}. Check these files out with LF (see .gitattributes), then build again. Nothing was committed or tagged.`);
   console.log(`Built opensignoff ${r.version} in ${toPosix(relative(ROOT, r.out)) || "."}: ${r.files} files, ${(r.bytes / 1048576).toFixed(2)} MiB, ${(r.ms / 1000).toFixed(1)} s.`);
   if (commit) {
     const c = commitRelease({ repo: ROOT, dir: r.out, version: r.version, source: git(["rev-parse", "HEAD"]) });
