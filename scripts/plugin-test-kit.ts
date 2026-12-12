@@ -1,11 +1,11 @@
-// The kit a plugin's own tests use (plugins/<name>/tests/*.test.ts, run by
+// The kit a plugin's own tests use (scripts/fixtures/<name>/tests/*.test.ts, run by
 // `npm test`; docs/contract.md section 13). A hand-written plugin and a
 // plugin the builder generates use the same few calls, so the builder has a
 // fixed target to write tests against.
 //
 // It starts the real kernel in Wrangler's local runtime (scripts/harness.ts),
 // signs in an Owner and a Staff user, and installs the plugin the way a
-// person would: the bundle is read from plugins/<name>/ (tests/ left out),
+// person would: the bundle is read from scripts/fixtures/<name>/ (tests/ left out),
 // the kernel makes an install ticket, and the Owner approves it through
 // POST /api/approvals/:id/decision with the digest of the payload the Owner
 // was shown. Everything after that goes through the kernel API (/api) as a

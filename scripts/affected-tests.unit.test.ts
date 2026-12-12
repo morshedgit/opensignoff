@@ -92,7 +92,7 @@ describe("the real repo", () => {
     assert.equal(s.all, false, changed);
     for (const w of wanted) assert.ok(s.picks.has(w), `${changed} should pick ${w}`);
   };
-  const integration = ["scripts/demo1.test.ts", "scripts/kernel.test.ts", "scripts/loader.test.ts", "scripts/mcp.test.ts", "scripts/flow.test.ts"];
+  const integration = ["scripts/slim-core.test.ts", "scripts/kernel.test.ts", "scripts/loader.test.ts", "scripts/mcp.test.ts", "scripts/flow.test.ts"];
   test("worker/ files pick every harness-based test", () => {
     for (const f of ["worker/index.ts", "worker/kernel/api.ts", "worker/kernel/install.ts", "worker/kernel/mcp.ts", "worker/kernel/contract-text.ts", "worker/kernel/test-routes.ts"]) {
       need(f, [...integration, "scripts/call-limit.test.ts", "scripts/event-guard.test.ts", "scripts/approved-send.test.ts"]);
