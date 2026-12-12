@@ -91,7 +91,10 @@ export type FakeKernel = {
 export const FAKE_OWNER = { email: "owner@example.test", password: "owner-password-1" };
 
 // `role`: the signed-in fixture user's role (Owner by default).
-export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date; signedIn?: boolean; role?: "owner" | "marketer" | "staff" } = {}): Promise<FakeKernel> {
+// `demo` fills the fixture with made-up data for a look in a browser (a
+// business name, contacts, campaigns, messages sent today). Only
+// serve-fake-kernel.ts sets it; tests get the fixture without it.
+export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date; signedIn?: boolean; role?: "owner" | "marketer" | "staff"; demo?: boolean } = {}): Promise<FakeKernel> {
   const now = opts.now ?? (() => new Date());
   const plugins = new Map<string, Installed>();
   const approvals: ApprovalRecord[] = [];
@@ -480,7 +483,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     }
     if (path === "/api/segments" || path.startsWith("/api/segments/")) return segmentRoutes(request, path, role);
     if (request.method === "GET" && path === "/api/settings/sending") {
-      return json(200, { settings: { ...state.sending, updatedAt: null, updatedBy: null }, sentToday: 12, ...(role === "owner" ? { changes: state.sendingChanges } : {}) });
+      return json(200, { settings: { ...state.sending, updatedAt: null, updatedBy: null }, sentToday: opts.demo ? 398 : 12, ...(role === "owner" ? { changes: state.sendingChanges } : {}) });
     }
     if (request.method === "POST" && path === "/api/settings/sending") {
       if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
@@ -523,6 +526,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await pagesRoutes(request, path);
       if (r) return r;
     }
+    if (opts.demo && request.method === "GET" && path === "/api/campaigns") return json(200, { campaigns: demoCampaigns as never });
     if (request.method === "GET" && path === "/api/plugins") {
       return json(200, { plugins: [...plugins.values()].map(({ manifest: x }) => ({ name: x.name, displayName: x.displayName, version: x.version })) });
     }
@@ -592,6 +596,46 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   await install(readExampleBundle("salon-walkin"));
 
   if (opts.seed !== false) seedApprovals({ plugins, queueApproval, assets });
+
+  const demoCampaigns: Record<string, unknown>[] = [];
+  if (opts.demo) {
+    state.identity = { name: "Nail Studio", address: "418 Alder Street, Unit 2, Fairview", updatedAt: iso(), updatedBy: users[0].id };
+    const people: [string, string, string | null][] = [
+      ["Renee Castillo", "renee.castillo@example.com", "+12025550142"],
+      ["Mei Tanaka", "mei.tanaka@example.com", "+12025550117"],
+      ["Farida Haidari", "farida.h@example.com", "+12025550163"],
+      ["Lucia Marchetti", "lucia.marchetti@example.com", null],
+      ["Agnieszka Nowak", "a.nowak@example.com", "+12025550108"],
+      ["Thandiwe Mokoena", "thandiwe.m@example.com", "+12025550175"],
+      ["Yuki Arai", "yuki.arai@example.com", null],
+    ];
+    people.forEach(([name, email, phone], i) => listedContacts.push({ id: `demo-contact-${i + 1}`, name: { kind: "untrusted_text", text: name, source: "form" }, email, phone, updatedAt: new Date(now().getTime() - i * 3 * 86_400_000).toISOString() }));
+    const counts = (o: Record<string, number>) => ({ queued: 0, sending: 0, sent: 0, skipped: 0, failed: 0, unknown: 0, cancelled: 0, total: 0, ...o });
+    const campaign = (n: number, name: string, channel: string, state: string, daysAgo: number, k: Record<string, number>) => ({
+      campaignId: `00000000-0000-4000-8000-00000000000${n}`,
+      approvalId: null,
+      name: { kind: "untrusted_text", text: name, source: "form" },
+      channel,
+      message: { body: { kind: "untrusted_text", text: "Hi {{ contact.firstName | there }}", source: "form" } },
+      openTracking: { on: false, active: false },
+      state,
+      reason: null,
+      createdBy: users[0].id,
+      createdAt: new Date(now().getTime() - daysAgo * 86_400_000).toISOString(),
+      approvedBy: state === "pending" ? null : users[0].id,
+      approvedAt: state === "pending" ? null : new Date(now().getTime() - daysAgo * 86_400_000 + 3_600_000).toISOString(),
+      stoppedBy: null,
+      finishedAt: null,
+      waitingUntil: null,
+      counts: counts(k),
+    });
+    demoCampaigns.push(
+      campaign(1, "Holiday gel sets", "email", "pending", 0, { queued: 412, total: 412 }),
+      campaign(2, "December refill reminder", "email", "sending", 1, { sent: 388, skipped: 9, failed: 1, queued: 242, total: 640 }),
+      campaign(3, "November newsletter", "email", "done", 23, { sent: 506, skipped: 11, failed: 2, total: 519 }),
+      campaign(4, "Black Friday text", "sms", "stopped", 14, { sent: 117, skipped: 4, cancelled: 180, total: 301 }),
+    );
+  }
 
   return {
     handle,

@@ -83,7 +83,7 @@ export class CampaignsView {
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
       this.#form(segments),
       h("h2", {}, "Campaigns"),
-      list.length ? list.map((c) => this.#card(c)) : h("p", { class: "muted", id: "campaigns-empty" }, "No campaigns yet."),
+      list.length ? list.map((c) => this.#card(c)) : h("p", { class: "card empty", id: "campaigns-empty" }, "No campaigns yet."),
     );
   }
 

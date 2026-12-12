@@ -89,7 +89,7 @@ export class ContactsView {
         h("button", { type: "submit" }, "Search"),
       ),
       contacts.length === 0
-        ? h("p", { class: "muted" }, this.#text ? "No contact matches." : "No contacts yet.")
+        ? h("p", { class: "card empty" }, this.#text ? "No contact matches." : "No contacts yet.")
         : h(
             "table",
             { class: "table", id: "contacts-table" },

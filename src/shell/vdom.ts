@@ -42,7 +42,7 @@ const TAGS = new Set([
 // Attributes the shell may set. No event handler attributes (on*), no style,
 // no iframe source documents, no formaction. href and src are filtered again by `safeUrl`.
 const ATTRS = new Set([
-  "alt", "aria-busy", "autocomplete", "aria-current", "aria-label", "aria-live", "checked", "class", "colspan", "datetime", "disabled",
+  "alt", "aria-busy", "aria-controls", "aria-current", "aria-expanded", "aria-hidden", "aria-label", "aria-live", "autocomplete", "checked", "class", "colspan", "datetime", "disabled",
   "for", "hidden", "href", "id", "max", "min", "name", "open", "placeholder", "referrerpolicy", "rel", "required", "role",
   "rows", "scope", "selected", "src", "step", "target", "title", "type", "value",
 ]);

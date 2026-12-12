@@ -2,6 +2,7 @@
 import { httpClient } from "./client.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import { mount } from "./dom.ts";
+import { installMenu } from "./menu.ts";
 import { Shell, parseHash } from "./routes.ts";
 
 const target = document.getElementById("app");
@@ -43,5 +44,6 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
     else location.hash = hash;
   },
 });
+installMenu(document, window);
 window.addEventListener("hashchange", () => void render());
 void render();

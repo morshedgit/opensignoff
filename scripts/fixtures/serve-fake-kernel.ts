@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
 import { createFakeKernel } from "./fake-kernel.ts";
 
 const dist = new URL("../../dist/", import.meta.url);
-const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
-const kernel = await createFakeKernel();
+const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+// With made-up data (a business name, contacts, campaigns), so the screens
+// are not empty.
+const kernel = await createFakeKernel({ demo: true });
 const port = Number(process.argv[2] ?? 8790);
 
 createServer(async (req, res) => {
