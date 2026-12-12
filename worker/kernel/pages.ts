@@ -24,7 +24,7 @@ import { unb64 } from "./identity.ts";
 import { publicAssets } from "./assets.ts";
 import { checkPageInput, DOCUMENT_MAX_BYTES, type PageAsset, type PreparedPage } from "./page-check.ts";
 import { canonicalJson, declarationHash, formsOf, identityLine, renderPageForms, snapshotTexts, type FormSnapshot } from "./forms.ts";
-import { ASSET_PATH, styleHash, type PageProblem } from "./page-sanitizer.ts";
+import { ASSET_PATH, imageSrcIds, styleHash, swapImageSrcs, type PageProblem } from "./page-sanitizer.ts";
 import { database } from "./schema.ts";
 
 export { checkPageInput, ORIGIN_NOT_CONFIGURED, type PageAsset, type PreparedPage } from "./page-check.ts";
@@ -480,7 +480,6 @@ export async function verifyImageLink(env: Pick<KernelEnv, "VAULT_KEY">, kind: P
   return crypto.subtle.verify("HMAC", await linkKey(env), sig, linkMessage(kind, id, assetId, exp));
 }
 
-const IMG_SRC = new RegExp(`(<img\\b[^>]*?\\ssrc=")${ASSET_PATH.replace(/\//g, "\\/")}([0-9a-f-]{36})"`, "g");
 const CSS_URL = new RegExp(`url\\(${ASSET_PATH.replace(/\//g, "\\/")}([0-9a-f-]{36})\\)`, "g");
 
 // The stored document with its image URLs (img src and CSS url()) changed to
@@ -491,7 +490,7 @@ export async function previewResponse(env: Pick<KernelEnv, "VAULT_KEY">, o: { ki
   const exp = Date.now() + PREVIEW_LINK_TTL_MS;
   const base = previewBase(o.kind, o.id);
   const ids = new Set<string>();
-  for (const m of o.document.matchAll(IMG_SRC)) ids.add(m[2]);
+  for (const id of imageSrcIds(o.document)) ids.add(id);
   const start = o.document.indexOf("<style>");
   const end = o.document.indexOf("</style>", start);
   const style = start >= 0 && end > start ? o.document.slice(start + "<style>".length, end) : "";
@@ -500,7 +499,7 @@ export async function previewResponse(env: Pick<KernelEnv, "VAULT_KEY">, o: { ki
   for (const id of ids) links.set(id, `${base}/a/${id}?t=${await signImageLink(env, o.kind, o.id, id, exp)}`);
   const newStyle = style.replace(CSS_URL, (_m, id: string) => `url(${links.get(id)})`);
   let doc = start >= 0 && end > start ? o.document.slice(0, start + "<style>".length) + newStyle + o.document.slice(end) : o.document;
-  doc = doc.replace(IMG_SRC, (_m, head: string, id: string) => `${head}${links.get(id)!.replace(/&/g, "&amp;")}"`);
+  doc = swapImageSrcs(doc, links);
   const publicOrigin = new URL(o.pageUrl).origin;
   const csp = [
     "default-src 'none'",

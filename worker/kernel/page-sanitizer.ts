@@ -87,8 +87,7 @@ const NAME_TOKEN = /^[A-Za-z0-9_-]+$/;
 
 const VOID = new Set(["br", "hr", "img"]);
 // Phrasing content: the only children allowed inside a phrasing-only parent.
-// <font> is for email only (EMAIL_ELEMENTS); a page cannot hold it.
-const PHRASING = new Set(["a", "strong", "em", "b", "i", "u", "s", "small", "mark", "sub", "sup", "abbr", "q", "cite", "code", "br", "img", "span", "time", "font"]);
+const PHRASING = new Set(["a", "strong", "em", "b", "i", "u", "s", "small", "mark", "sub", "sup", "abbr", "q", "cite", "code", "br", "img", "span", "time"]);
 // Elements whose content must be phrasing. `a` is not here: it takes the
 // content model of its parent, as in HTML.
 const PHRASING_ONLY = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "summary", ...[...PHRASING].filter((t) => t !== "a")]);
@@ -97,8 +96,12 @@ const FLOW = new Set([
   "section", "article", "header", "footer", "nav", "main", "aside", "div", "details", "address", "os-form",
 ]);
 const STRUCTURAL = new Set(["li", "dt", "dd", "figcaption", "caption", "thead", "tbody", "tfoot", "tr", "th", "td", "summary"]);
-export const ALLOWED_ELEMENTS = new Set([...PHRASING, ...FLOW, ...STRUCTURAL].filter((t) => t !== "font"));
+export const ALLOWED_ELEMENTS = new Set([...PHRASING, ...FLOW, ...STRUCTURAL]);
+// HTML email adds these elements (PageOptions.email), all text-level: in
+// email mode they count as phrasing and hold only phrasing.
 const EMAIL_ELEMENTS = new Set(["font"]);
+const isPhrasing = (tag: string, ctx: Ctx) => PHRASING.has(tag) || (ctx.email && EMAIL_ELEMENTS.has(tag));
+const isPhrasingOnly = (tag: string, ctx: Ctx) => PHRASING_ONLY.has(tag) || (ctx.email && EMAIL_ELEMENTS.has(tag));
 
 // Where an element may stand. A missing entry means: anywhere its content
 // model allows.
@@ -478,8 +481,8 @@ function checkPlacement(name: string, stack: El[], ctx: Ctx, at: number) {
     problems.add("page.nesting", "<os-form> must be empty: the kernel writes the form.", where(at));
     return;
   }
-  const phrasingOnly = stack.find((e) => PHRASING_ONLY.has(e.tag));
-  if (phrasingOnly && !PHRASING.has(name)) {
+  const phrasingOnly = stack.find((e) => isPhrasingOnly(e.tag, ctx));
+  if (phrasingOnly && !isPhrasing(name, ctx)) {
     problems.add("page.nesting", `<${name}> cannot be inside <${phrasingOnly.tag}>: a browser would end the <${phrasingOnly.tag}> early. Only text-level elements go there.`, where(at));
     return;
   }
@@ -568,7 +571,7 @@ function attributeValue(el: El, name: string, value: string, ctx: Ctx, at: numbe
     case "href":
       return resolveHref(value, ctx, at);
     case "style":
-      return checkStyleAttribute(value, problems, () => where(at)) ? value : null;
+      return checkStyleAttribute(value, el.tag, problems, () => where(at)) ? value : null;
     case "bgcolor":
     case "color":
       if (!COLOUR.test(value)) {
@@ -660,6 +663,14 @@ function resolveHref(value: string, ctx: Ctx, at: number): string | null {
 
 export const escText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const escAttr = (s: string) => escText(s).replace(/"/g, "&quot;");
+
+// The served `src` of each image, /_os/a/<id> on a page or the absolute
+// https://<origin>/_os/a/<id> in an email, so a preview or the approval
+// card can swap it for a signed link (pages.ts, email-html.ts). Only the
+// serializer writes an <img src>, so the match is exact.
+const IMG_ASSET_SRC = new RegExp(`(<img\\b[^>]*?\\ssrc=")[^"]*?${ASSET_PATH}([0-9a-f-]{36})"`, "g");
+export const imageSrcIds = (doc: string): string[] => [...new Set([...doc.matchAll(IMG_ASSET_SRC)].map((m) => m[2]))];
+export const swapImageSrcs = (doc: string, links: Map<string, string>): string => doc.replace(IMG_ASSET_SRC, (_m, head: string, id: string) => `${head}${escAttr(links.get(id)!)}"`);
 
 // `served` writes what the public gets: images as /_os/a/<id> and off-site
 // links with rel="noopener noreferrer". Without it, the canonical fragment in
@@ -1106,18 +1117,40 @@ function checkCss(css: string, problems: Problems, assets: string[]): { served: 
 // no function but the colour ones (so no expression(), image-set(), var()
 // or calc()), no braces or brackets, no `!`. Properties come from
 // EMAIL_STYLE_PROPERTIES. No negative number: a negative margin could pull
-// the kernel's footer, which follows the template, out of sight.
+// the kernel's footer, which follows the template, out of sight. Nothing
+// that hides text from the approver while a mail app that drops styles
+// shows it: no display:none, no zero font-size, height or line-height, no
+// height but on table, td, th and img, and line-height at most 100px (or 3
+// times the font size). No `font` shorthand, which would set size and line
+// height around these checks.
 const EMAIL_STYLE_PROPERTIES = new Set([
   "color", "background", "background-color",
-  "font", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-decoration", "text-transform",
+  "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-decoration", "text-transform",
   "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
   "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
   "border", "border-top", "border-right", "border-bottom", "border-left", "border-color", "border-style", "border-width", "border-radius", "border-collapse",
   "width", "max-width", "min-width", "height", "display", "vertical-align",
 ]);
 const STYLE_FUNCTIONS = new Set(["rgb", "rgba", "hsl", "hsla"]);
+const HEIGHT_ELEMENTS = new Set(["table", "td", "th", "img"]);
+const NUMBER = /^([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)([a-zA-Z%]*)$/;
 
-function checkStyleAttribute(value: string, problems: Problems, here: () => string): boolean {
+// What a declaration's value may not be, beyond its tokens (above).
+function hidingProblem(prop: string, values: Tok[], tag: string): string | null {
+  const nums = values.flatMap((t) => (t.t === "num" ? [NUMBER.exec(t.v)] : [])).map((m) => (m ? { n: Number(m[1]), unit: m[2].toLowerCase() } : { n: NaN, unit: "" }));
+  if (prop === "display" && values.some((t) => t.t === "ident" && t.v.toLowerCase() === "none")) return "display: none is not allowed in an email: a mail app that drops styles would show what the approver does not see.";
+  if (prop === "height" && !HEIGHT_ELEMENTS.has(tag)) return `height is allowed only on table, td, th and img, not on <${tag}>.`;
+  if ((prop === "font-size" || prop === "height" || prop === "line-height") && nums.some((x) => !(x.n > 0))) return `${prop}: 0 is not allowed in an email: it hides text from the approver that a mail app may show.`;
+  if (prop === "line-height") {
+    for (const x of nums) {
+      const max = x.unit === "px" ? 100 : x.unit === "%" ? 300 : x.unit === "" || x.unit === "em" || x.unit === "rem" ? 3 : 0;
+      if (!(x.n <= max)) return "line-height can be at most 100px, 300% or 3 (em, rem or a plain number) in an email.";
+    }
+  }
+  return null;
+}
+
+function checkStyleAttribute(value: string, tag: string, problems: Problems, here: () => string): boolean {
   const before = problems.list.length;
   const refuse = (message: string) => problems.add("email.style", message, here());
   if (value.length > 2000) refuse("A style can be at most 2000 characters.");
@@ -1153,7 +1186,9 @@ function checkStyleAttribute(value: string, problems: Problems, here: () => stri
         return refuse(`\`${tk.v}\` is not allowed in an email style.`);
       }
     }
-    if (depth !== 0) refuse("A `(` is never closed.");
+    if (depth !== 0) return refuse("A `(` is never closed.");
+    const hiding = hidingProblem(prop.v.toLowerCase(), sig.slice(2), tag);
+    if (hiding) refuse(hiding);
   };
   for (const tk of toks) {
     if (tk.t === ";") declaration();

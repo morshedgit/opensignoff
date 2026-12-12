@@ -53,6 +53,22 @@ test("a negative value is refused: it could pull the kernel's footer out of sigh
   await refused('<div style="margin-bottom: -2000px">x</div>', /Negative/);
 });
 
+test("text the approver cannot see is refused: display:none, zero sizes, height outside tables, a tall line-height", async () => {
+  await refused('<div style="display: none">x</div>', /display: none/);
+  await refused('<p style="font-size: 0">x</p>', /font-size: 0/);
+  await refused('<p style="font-size:0px">x</p>', /font-size: 0/);
+  await refused('<p style="line-height: 0">x</p>', /line-height: 0/);
+  await refused('<div style="max-height: 0">x</div>', /max-height is not allowed/);
+  await refused('<div style="height: 0">x</div>', /only on table, td, th and img/);
+  await refused('<table><tbody><tr><td style="height:0">x</td></tr></tbody></table>', /height: 0/);
+  await refused('<p style="line-height: 101px">x</p>', /at most 100px/);
+  await refused('<p style="line-height: 4">x</p>', /at most 100px/);
+  await refused('<p style="line-height: 50vh">x</p>', /at most 100px/);
+  await refused('<p style="font: 0/0 serif">x</p>', /font is not allowed/);
+  const ok = await checkEmailHtml(env, '<table style="height:200px"><tbody><tr><td style="height:40px;line-height:24px">x</td></tr></tbody></table><p style="line-height:1.5;display:block">y</p>');
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+});
+
 test("a <style> block, an external image, a javascript: link and a blank in a style are refused", async () => {
   await refused("<style>p{color:red}</style><p>x</p>", /<style> is not allowed/);
   await refused('<p><img src="https://example.com/logo.png" alt="logo"></p>', /asset:<assetId>/);

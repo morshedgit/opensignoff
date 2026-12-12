@@ -17,7 +17,8 @@
 import { publicAssets } from "./assets.ts";
 import type { KernelEnv } from "./env.ts";
 import type { PageAsset } from "./page-check.ts";
-import { acceptedOrigin, ASSET_PATH, checkPage, escAttr, escText } from "./page-sanitizer.ts";
+import { checkPage, escAttr, escText, imageSrcIds, swapImageSrcs } from "./page-sanitizer.ts";
+import { publicOrigin } from "./public-site.ts";
 import { renderTemplate, TemplateError, type MessageTemplate } from "../../src/shell/template.ts";
 
 // Links are checked against a stand-in origin: a relative link resolves to
@@ -28,16 +29,6 @@ const STAND_IN = "https://email.invalid";
 // asset:<id> (what a template stores; it checks back to itself). `sent`:
 // the same with each image at its absolute public URL (what a campaign
 // freezes and sends). `assets`: each image with the SHA-256 of its bytes.
-// The workspace's public origin (PUBLIC_ORIGIN), as public-site.ts reads it.
-function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
-  try {
-    const u = new URL(env.PUBLIC_ORIGIN?.trim() ?? "");
-    return acceptedOrigin(u) ? u.origin : null;
-  } catch {
-    return null;
-  }
-}
-
 export type EmailHtmlCheck = { ok: true; html: string; sent: string; assets: PageAsset[] } | { ok: false; problems: string[] };
 
 function blankInTag(html: string): boolean {
@@ -71,11 +62,10 @@ export async function checkEmailHtml(env: KernelEnv, html: string): Promise<Emai
 // on the app (the images go public only on approval, and a sandboxed frame
 // sends no session cookie). Its CSP allows those images and the inline
 // styles, nothing else: no script, no other network, no same-origin.
-const IMG_SRC = new RegExp(`(<img\\b[^>]*?\\ssrc=")[^"]*${ASSET_PATH.replace(/\//g, "\\/")}([0-9a-f-]{36})"`, "g");
 export async function emailFrame(document: string, imageBase: string, link: (assetId: string) => Promise<string>): Promise<{ body: string; csp: string }> {
   const links = new Map<string, string>();
-  for (const m of document.matchAll(IMG_SRC)) if (!links.has(m[2])) links.set(m[2], await link(m[2]));
-  const body = document.replace(IMG_SRC, (_m, head: string, id: string) => `${head}${escAttr(links.get(id)!)}"`);
+  for (const id of imageSrcIds(document)) links.set(id, await link(id));
+  const body = swapImageSrcs(document, links);
   return { body, csp: `default-src 'none'; img-src ${imageBase}; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox` };
 }
 

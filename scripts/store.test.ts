@@ -194,6 +194,9 @@ describe("a designed HTML email: inline styles and an uploaded logo", () => {
     '<tr><td align="center" style="font-size:12px;color:#777777">Nail Studio, open every day</td></tr></tbody></table>';
   let logo: string;
   let approvalId: string;
+  let segmentId: string;
+  let signed: string;
+  let other: string;
 
   test("refused on save: url() in a style, an outside image, a <style> block, an unknown or non-image asset, a javascript: link", async () => {
     logo = await upload("image/png", PNG);
@@ -217,6 +220,7 @@ describe("a designed HTML email: inline styles and an uploaded logo", () => {
     const tag = `de${process.pid % 1000}`;
     assert.equal((await k.post("/test/contacts/seed", { prefix: tag, count: 1, tag })).status, 200);
     const seg = await tool("save_thing", { kind: "segment", name: `Tag ${tag}`, data: { rule: { all: [{ type: "tag", tag }] } } });
+    segmentId = seg.thing.id;
     const c = await tool("save_thing", { kind: "campaign", name: "Designed", data: { channel: "email", segment: seg.thing.id, template: t.thing.id } });
     approvalId = (await tool("send_campaign", { campaignId: c.thing.id })).approvalId;
     const p = (await card(approvalId)).payload;
@@ -231,6 +235,7 @@ describe("a designed HTML email: inline styles and an uploaded logo", () => {
     assert.match(html, /<body><div style="overflow:hidden"><table /, "the template sits in a clipped box before the footer");
     const src = new RegExp(`<img src="(/api/approvals/${approvalId}/email-images/${logo}\\?t=[^"]+)"`).exec(html);
     assert.ok(src, html);
+    signed = src[1];
     // The frame sends no cookie: the signed link alone serves the image.
     const img = await fetch(new URL(src[1], k.url));
     assert.equal(img.status, 200);
@@ -238,6 +243,21 @@ describe("a designed HTML email: inline styles and an uploaded logo", () => {
     assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
     assert.equal((await fetch(new URL(`/api/approvals/${approvalId}/email-images/${logo}?t=1.abc`, k.url))).status, 403);
     assert.equal((await pub(`/_os/a/${logo}`)).status, 404, "not public before approval");
+  });
+
+  test("a signed image link is for one ticket; a rejected campaign's image never goes public", async () => {
+    other = await upload("image/png", Buffer.concat([PNG, Buffer.from([1])]));
+    const t = await tool("save_thing", { ...save(`<p><img src="asset:${logo}" alt="Logo"><img src="asset:${other}" alt="Other"></p>`), name: "Other" });
+    const c = await tool("save_thing", { kind: "campaign", name: "Other", data: { channel: "email", segment: segmentId, template: t.thing.id } });
+    const b = (await tool("send_campaign", { campaignId: c.thing.id })).approvalId as string;
+    // Ticket A's link, for the same image, on ticket B and on a page preview path.
+    const token = new URL(signed, k.url).searchParams.get("t")!;
+    assert.equal((await fetch(new URL(`/api/approvals/${b}/email-images/${logo}?t=${token}`, k.url))).status, 403);
+    assert.equal((await fetch(new URL(`/api/pages/preview/${approvalId}/a/${logo}?t=${token}`, k.url))).status, 403);
+    const r = await A.post(`/approvals/${b}/decision`, { decision: "reject" }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    await k.post("/test/campaigns/run", {});
+    assert.equal((await pub(`/_os/a/${other}`)).status, 404, "a rejected campaign's image stays private");
   });
 
   test("approved: the sent email carries the styles and the absolute image URL, and the image is public", async () => {
@@ -251,6 +271,7 @@ describe("a designed HTML email: inline styles and an uploaded logo", () => {
     assert.match(sent[0].html, /<a href="https:\/\/example\.com\/book" style="display:inline-block;/);
     assert.match(sent[0].message.body, /^Hi Guest, book your winter colours\./);
     assert.equal((await pub(`/_os/a/${logo}`)).status, 200, "public once approved");
+    assert.equal((await pub(`/_os/a/${other}`)).status, 404, "only the approved campaign's images");
   });
 });
 
