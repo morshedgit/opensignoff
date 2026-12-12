@@ -1788,6 +1788,39 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(card.length, 1);
     assert.equal((card[0].children[0] as { attrs: Record<string, string> }).attrs.id, "t");
   });
+
+  test("the campaign list is a table: the state as a badge, Stop in the row's first cell for a sending campaign only (issue #210)", async () => {
+    const wrap = (text: string) => ({ kind: "untrusted_text", text, source: "user" });
+    const campaign = (campaignId: string, state: string, counts: Record<string, number>) => ({
+      campaignId, approvalId: "ap-" + campaignId, name: wrap("Name " + campaignId), channel: "email", message: { body: wrap("Hello") }, openTracking: { on: false, active: false },
+      state, reason: null, createdBy: "user_owner", createdAt: "2026-12-02T10:00:00Z", approvedBy: "user_owner", approvedAt: "2026-12-02T11:00:00Z", stoppedBy: null, finishedAt: null, waitingUntil: null,
+      counts: { queued: 0, sending: 0, sent: 0, skipped: 0, failed: 0, unknown: 0, cancelled: 0, total: 0, ...counts },
+    });
+    const stopped: string[] = [];
+    const list = [campaign("c1", "sending", { sent: 3, queued: 2, total: 5 }), campaign("c2", "stopped", { sent: 1, cancelled: 4, total: 5 })];
+    const client = clientFor("owner", { listCampaigns: async () => list, listSegments: async () => ({ segments: [] }), stopCampaign: async (id: string) => void stopped.push(id) });
+    const page = await new Shell(client, () => {}, FORMAT).render(parseHash("#/campaigns"));
+    assert.equal(findAll(byId(page, "campaigns-table"), (e) => e.tag === "tr").length, 3, "a header and two campaigns");
+    assert.equal(findAll(page, (e) => e.attrs.id === "campaigns-empty").length, 0);
+    const cells = (id: string) => (byId(page, "campaign-" + id).children as VElement[]).filter((e) => e.kind === "el");
+    const [head, state] = cells("c1");
+    assert.equal(byId(page, "campaign-c1").tag, "tr");
+    assert.equal(head.tag, "th");
+    const stop = findAll(head, (e) => e.attrs.id === "campaign-stop-c1");
+    assert.equal(stop.length, 1, "Stop sits in the row's first cell, in view on a phone");
+    assert.equal(findAll(page, (e) => typeof e.attrs.id === "string" && e.attrs.id.startsWith("campaign-stop-")).length, 1, "only the sending campaign can be stopped");
+    assert.equal(findAll(byId(page, "campaign-c2"), (e) => e.tag === "form" || e.tag === "button").length, 0);
+    assert.equal(textContent(findAll(state, (e) => e.attrs.class?.split(" ").includes("badge") === true)[0]), "Sending");
+    assert.equal(textContent(findAll(cells("c2")[1], (e) => e.attrs.class?.split(" ").includes("badge") === true)[0]), "Stopped");
+    assert.match(textContent(byId(page, "campaign-state-c1")), /^3 sent.*\(of 5\)\.$/);
+    assert.match(textContent(byId(page, "campaign-state-c2")), /^1 sent, 4 not sent \(of 5\)\.$/);
+    await stop[0].on.submit!({});
+    assert.deepEqual(stopped, ["c1"], "its submit asks the kernel to stop that campaign");
+
+    const none = await new Shell(clientFor("owner", { listCampaigns: async () => [], listSegments: async () => ({ segments: [] }) }), () => {}, FORMAT).render(parseHash("#/campaigns"));
+    assert.equal(textContent(byId(none, "campaigns-empty")).length > 0, true);
+    assert.equal(findAll(none, (e) => e.attrs.id === "campaigns-table").length, 0);
+  });
 });
 
 describe("formatting", () => {

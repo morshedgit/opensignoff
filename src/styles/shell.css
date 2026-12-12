@@ -146,8 +146,9 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .card .table-card, .plugin-text .table-card { box-shadow: none; border-radius: var(--radius-s); margin-bottom: 12px; }
 .table-card table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 0.95rem; }
 .card .table-card table { min-width: 420px; }
-.table-card th, .table-card td { text-align: left; padding: 10px var(--pad); border-bottom: 1px solid var(--line); vertical-align: top; }
-.table-card thead th { font-size: 0.83rem; font-weight: 600; color: var(--muted); background: color-mix(in srgb, var(--fill) 40%, var(--card)); }
+.approval .table-card table { min-width: 0; }
+.table-card th, .table-card td { text-align: left; padding: 10px var(--pad); border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.table-card thead th { overflow-wrap: normal; font-size: 0.83rem; font-weight: 600; color: var(--muted); background: color-mix(in srgb, var(--fill) 40%, var(--card)); }
 .table-card tbody tr:hover > * { background: color-mix(in srgb, var(--fill) 35%, transparent); }
 .table-card tbody tr:last-child > * { border-bottom: 0; }
 .table-card tbody th, .table-card tbody td:first-child { font-weight: 500; }
@@ -223,7 +224,7 @@ details > summary:hover { background: var(--fill); }
 /* Text the plugin wrote: set apart from kernel text so it cannot pass as it. */
 .plugin-text { border: 1.5px dashed var(--muted); border-radius: 6px; padding: 10px 12px; margin: 12px 0; background: color-mix(in srgb, var(--fill) 45%, var(--card)); }
 .plugin-text pre { background: var(--card); }
-.plugin-tag { display: block; font-weight: 600; font-size: 0.8rem; margin-bottom: 6px; }
+.plugin-tag { display: block; color: var(--warn); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.75rem; margin-bottom: 6px; }
 .plugin-title { margin: 0.25rem 0 0.5rem; font-size: 1rem; }
 .headers { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; }
 .headers dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

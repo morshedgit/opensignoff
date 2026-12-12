@@ -11,7 +11,8 @@
 import { menuState } from "./nav.ts";
 
 // From this width the menu is a column beside the page (shell.css).
-const DESKTOP = "(min-width: 801px)";
+// The same query as the stylesheet's phone rules, so the two never disagree.
+const PHONE = "(max-width: 800px)";
 
 export function installMenu(doc: Document, win: Window): void {
   const frame = () => doc.getElementById("frame");
@@ -66,5 +67,8 @@ export function installMenu(doc: Document, win: Window): void {
   });
   // Turning the phone or widening the window past the phone layout: the
   // column is back, so nothing may stay inert.
-  win.matchMedia(DESKTOP).addEventListener("change", () => setOpen(false, false));
+  const mq = win.matchMedia(PHONE);
+  mq.addEventListener("change", () => {
+    if (!mq.matches) setOpen(false, false);
+  });
 }
