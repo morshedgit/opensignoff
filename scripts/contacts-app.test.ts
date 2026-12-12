@@ -75,8 +75,9 @@ describe("contacts in the app: any role adds and corrects one", () => {
     const entries = await saved(id);
     assert.equal(entries.length, 2);
     const changed = entries.find((h) => h.data?.value.created === false)!;
-    assert.equal(changed.summary.text, "A workspace user changed this contact's details");
-    assert.deepEqual(changed.data?.value, { by: marketer.user.id, via: "app", created: false, fields: ["email", "phone"] });
+    // The entry names what changed, not what was sent: the phone is as it was.
+    assert.equal(changed.summary.text, "A workspace user changed this contact's email address");
+    assert.deepEqual(changed.data?.value, { by: marketer.user.id, via: "app", created: false, fields: ["email"], changes: { email: { from: null, to: "sam@example.com" } } });
 
     const again = await A.post("/contacts", { phone: "+12025550143", email: "sam@example.com" }, marketer);
     assert.equal(again.status, 200);
@@ -127,6 +128,41 @@ describe("contacts in the app: any role adds and corrects one", () => {
     assert.equal(same.status, 200);
     assert.equal(same.body.changed, false);
     assert.equal((await saved(id)).length, 3);
+  });
+
+  // Issue #218 (review): consent and a stop stay with the contact when its
+  // address changes, so the entry is the record of the address they were
+  // said for.
+  test("the timeline entry of a change names the fields that changed, with an email or a phone as it was before and after", async () => {
+    const made = await A.post("/contacts", { name: "Casey Example", email: "casey@example.com", phone: "+12025550180" }, owner);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const casey = made.body.contact.id;
+    // Everything is sent, as a form does; only the email is different.
+    const r = await A.post(`/contacts/${casey}`, { name: "Casey Example", email: "Casey.New@Example.com", phone: "+1 202 555 0180" }, staff);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(Object.keys(r.body).sort(), ["changed", "contact"], "the answer is the contact and whether it changed");
+    let [entry] = await saved(casey);
+    assert.equal(entry.summary.text, "A workspace user changed this contact's email address");
+    assert.deepEqual(entry.data?.value, { by: staff.user.id, via: "app", created: false, fields: ["email"], changes: { email: { from: "casey@example.com", to: "casey.new@example.com" } } });
+
+    // Both addresses and the name at once.
+    const all = await A.post(`/contacts/${casey}`, { name: "Casey Q. Example", email: "casey@example.com", phone: "+12025550181" }, marketer);
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    [entry] = await saved(casey);
+    assert.equal(entry.summary.text, "A workspace user changed this contact's email address, name and phone number");
+    assert.deepEqual(entry.data?.value, {
+      by: marketer.user.id,
+      via: "app",
+      created: false,
+      fields: ["email", "name", "phone"],
+      changes: { email: { from: "casey.new@example.com", to: "casey@example.com" }, phone: { from: "+12025550180", to: "+12025550181" } },
+    });
+
+    // A name alone: no address changed, so the entry holds none.
+    assert.equal((await A.post(`/contacts/${casey}`, { name: "Casey Example", email: "casey@example.com" }, owner)).status, 200);
+    [entry] = await saved(casey);
+    assert.deepEqual(entry.data?.value, { by: owner.user.id, via: "app", created: false, fields: ["name"] });
+    assert.equal((await saved(casey)).length, 4);
   });
 
   test("negative: an unknown id, and an address another contact has, are refused; nothing is merged", async () => {

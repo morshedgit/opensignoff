@@ -431,8 +431,8 @@ route("POST", "/contacts", ANY_ROLE, async (c) => {
   const input = contactInput(c.get("body"));
   if (input instanceof Response) return input;
   try {
-    const saved = await saveContactByUser(c.env, input, { userId: c.get("user").id, via: "app" });
-    return c.json(saved, saved.created ? 201 : 200);
+    const { contact, created, changed } = await saveContactByUser(c.env, input, { userId: c.get("user").id, via: "app" });
+    return c.json({ contact, created, changed }, created ? 201 : 200);
   } catch (err) {
     return contactSaveError(err);
   }

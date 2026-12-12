@@ -11,12 +11,16 @@
 //   and "agreed" could then be recorded for the old address on a new
 //   contact. The whole save is refused (StopKept) and nothing is written;
 // - a save that changed something is noted on the contact's timeline with
-//   who did it and how it reached the kernel ("app" or "mcp").
+//   who did it, how it reached the kernel ("app" or "mcp") and what it
+//   changed: the fields whose stored value is different afterwards, and for
+//   an email or a phone the value before and after. Consent and a stop stay
+//   with the contact when its address changes, so this entry is the record
+//   of which address they were said for.
 //
 // Without `id` the contact is matched by email, then by phone, and created
 // when there is none. With `id` that one contact is changed (crm.ts
 // updateContact).
-import type { Contact, ContactInput } from "../../contract/v0/types.ts";
+import type { ContactInput } from "../../contract/v0/types.ts";
 import { CORE_REQUESTER } from "./approvals.ts";
 import { stoppedOn, type Channel } from "./consent.ts";
 import * as crm from "./crm.ts";
@@ -33,23 +37,40 @@ export class StopKept extends Error {
 }
 
 export type SavedBy = { userId: string; via: "app" | "mcp" };
-export type SavedContact = { contact: Contact; created: boolean; changed: boolean };
+// What the save did (crm.ts ContactWrite): the contact as it is now, whether
+// it was made or changed, the fields that changed, and the contact as it was.
+export type SavedContact = crm.ContactWrite;
 
-const SUMMARY = {
-  app: { added: "A workspace user added this contact", changed: "A workspace user changed this contact's details" },
-  mcp: { added: "A workspace user added this contact through an MCP client", changed: "A workspace user changed this contact's details through an MCP client" },
-} as const;
+// The timeline entry's sentence names the fields that changed, never a value.
+const FIELD_WORDS: Record<crm.ContactField, string> = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
+const listed = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
+function summary(saved: SavedContact, by: SavedBy): string {
+  const what = saved.created ? "added this contact" : `changed this contact's ${listed(saved.fields.map((f) => FIELD_WORDS[f]))}`;
+  return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : ""}`;
+}
+
+// For an email or a phone that changed on a contact that was already there:
+// the stored value before and after (null where there was none).
+type AddressChanges = Partial<Record<"email" | "phone", { from: string | null; to: string | null }>>;
+function addressChanges(saved: SavedContact): AddressChanges | null {
+  const before = saved.before;
+  if (before === null) return null;
+  const changes: AddressChanges = {};
+  for (const k of ["email", "phone"] as const) if (saved.fields.includes(k)) changes[k] = { from: before[k], to: saved.contact[k] };
+  return Object.keys(changes).length > 0 ? changes : null;
+}
 
 export async function saveContactByUser(env: KernelEnv, input: ContactInput, by: SavedBy, id?: string): Promise<SavedContact> {
   const keepStoppedAddress: crm.AddressGuard = async (change) => {
     if (await stoppedOn(env, change.contactId, change.channel)) throw new StopKept(change.channel);
   };
-  const saved: SavedContact = id === undefined ? await crm.saveContact(env, CORE_REQUESTER, input, null, keepStoppedAddress) : { ...(await crm.updateContact(env, CORE_REQUESTER, id, input, null, keepStoppedAddress)), created: false };
+  const saved = id === undefined ? await crm.saveContact(env, CORE_REQUESTER, input, null, keepStoppedAddress) : await crm.updateContact(env, CORE_REQUESTER, id, input, null, keepStoppedAddress);
   if (saved.changed) {
+    const changes = addressChanges(saved);
     await crm.appendHistory(env, CORE_REQUESTER, saved.contact.id, {
       kind: "contact.saved",
-      summary: SUMMARY[by.via][saved.created ? "added" : "changed"],
-      data: { by: by.userId, via: by.via, created: saved.created, fields: Object.keys(input).sort() },
+      summary: summary(saved, by),
+      data: { by: by.userId, via: by.via, created: saved.created, fields: saved.fields, ...(changes ? { changes } : {}) },
     });
   }
   return saved;

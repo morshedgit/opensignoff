@@ -123,18 +123,52 @@ describe("save_contact: any role saves a contact, under their own name", () => {
     assert.equal(r.contact.name.text, "Sam Q. Example");
     assert.equal(r.contact.email.text, "sam@example.com");
     assert.deepEqual(r.contact.tags.value, ["walk-in", "vip"]);
-    assert.match(r.note, /^The contact's details were saved\./);
+    // The answer says what the save put another value in the place of: the
+    // name. The email was new and the tag was added, so neither was replaced.
+    assert.deepEqual(r.replaced, { name: { kind: "untrusted_text", text: "Sam Example", source: "plugin" } });
+    assert.equal(r.note, `The contact's details were saved. This contact was already here, and the save replaced its name: "replaced" holds what was stored before. Nothing was sent.`);
     const saved = await kinds(id, "contact.saved");
     assert.equal(saved.length, 2);
     const changed = saved.find((h) => h.data?.value.created === false)!;
-    assert.equal(changed.summary.text, "A workspace user changed this contact's details through an MCP client");
-    assert.deepEqual(changed.data?.value, { by: marketer.user.id, via: "mcp", created: false, fields: ["email", "name", "phone", "tags"] });
+    // The entry names what changed, not what was sent: the phone was sent and is as it was.
+    assert.equal(changed.summary.text, "A workspace user changed this contact's email address, name and tags through an MCP client");
+    assert.deepEqual(changed.data?.value, { by: marketer.user.id, via: "mcp", created: false, fields: ["email", "name", "tags"], changes: { email: { from: null, to: "sam@example.com" } } });
 
     const again = await ok("marketer", "save_contact", { phone: "+12025550143", name: "Sam Q. Example", email: "sam@example.com", tags: ["vip"] });
     assert.equal(again.created, false);
     assert.equal(again.changed, false);
+    assert.equal(again.replaced, undefined);
     assert.match(again.note, /^The contact's details were already as given\./);
     assert.equal((await kinds(id, "contact.saved")).length, 2, "no entry for a save that changed nothing");
+  });
+
+  // Issue #218 (review): a save that matches a contact by one address and
+  // carries another name and another address turns that record into the new
+  // person. The tool still does it; the answer and the timeline say so.
+  test("a save that matches by phone and replaces the name and the email says what was there, in the answer and on the timeline", async () => {
+    const r = await ok("staff", "save_contact", { phone: "+1 (202) 555-0143", name: `Jo ${MARK}`, email: "jo@example.com" });
+    assert.equal(r.created, false);
+    assert.equal(r.contact.id, id);
+    assert.deepEqual(r.replaced, { email: { kind: "untrusted_text", text: "sam@example.com", source: "plugin" }, name: { kind: "untrusted_text", text: "Sam Q. Example", source: "plugin" } });
+    assert.equal(r.note, `The contact's details were saved. This contact was already here, and the save replaced its email address and name: "replaced" holds what was stored before. Nothing was sent.`);
+    assertWrapped(r, "save_contact result");
+    const [newest] = await kinds(id, "contact.saved");
+    assert.equal(newest.summary.text, "A workspace user changed this contact's email address and name through an MCP client");
+    assert.deepEqual(newest.data?.value, { by: staff.user.id, via: "mcp", created: false, fields: ["email", "name"], changes: { email: { from: "sam@example.com", to: "jo@example.com" } } });
+    assert.equal((await kinds(id, "contact.saved")).length, 3);
+
+    // A phone number replaced, and put back for the tests that follow: both values are on the timeline.
+    const moved = await ok("owner", "save_contact", { email: "jo@example.com", phone: "+12025550150", name: "Sam Q. Example" });
+    assert.deepEqual(moved.replaced, { name: { kind: "untrusted_text", text: `Jo ${MARK}`, source: "plugin" }, phone: "+12025550143" });
+    assert.match(moved.note, /the save replaced its name and phone number: "replaced" holds/);
+    assertWrapped(moved, "save_contact result");
+    const [phone] = await kinds(id, "contact.saved");
+    assert.deepEqual(phone.data?.value, { by: owner.user.id, via: "mcp", created: false, fields: ["name", "phone"], changes: { phone: { from: "+12025550143", to: "+12025550150" } } });
+    const back = await ok("owner", "save_contact", { email: "jo@example.com", phone: "+12025550143" });
+    assert.deepEqual(back.replaced, { phone: "+12025550150" });
+    const last = await ok("owner", "save_contact", { phone: "+12025550143", email: "sam@example.com" });
+    assert.deepEqual(last.replaced, { email: { kind: "untrusted_text", text: "jo@example.com", source: "plugin" } });
+    assert.equal((await A.get(`/contacts/${id}`, owner)).body.contact.name.text, "Sam Q. Example");
   });
 
   test("negative: arguments the kernel cannot use are refused and nothing is saved", async () => {
