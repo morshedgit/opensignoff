@@ -19,7 +19,8 @@ export function toDom(node: VNode, doc: DocLike): Node {
     el.setAttribute(name, value);
   }
   for (const child of node.children) el.appendChild(toDom(child, doc));
-  const { submit, click } = node.on;
+  const { submit, click, input } = node.on;
+  if (input) el.addEventListener("input", () => input((el as HTMLInputElement).value));
   if (submit) {
     el.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -55,6 +56,38 @@ function previewFrameDom(attrs: Readonly<Record<string, string>>, doc: DocLike):
 export function mount(target: Element, node: VNode, doc: DocLike): void {
   while (target.firstChild) target.removeChild(target.firstChild);
   target.appendChild(toDom(node, doc));
+}
+
+// Puts the rendered node in the place of the element under `root` that has
+// the node's id, and leaves every other node as it is (issue #221). A search
+// box uses it to change the list under it: the box stays the element the
+// person is typing in, with its text, its caret and the phone's keyboard,
+// which a whole new page would take away. False when the node has no id or
+// the page holds no element with it.
+type Replaceable = { replaceWith(node: Node): void };
+export function replaceById(root: { querySelector(selector: string): Replaceable | null }, node: VNode, doc: DocLike): boolean {
+  const id = node.kind === "el" ? node.attrs.id : undefined;
+  if (id === undefined || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(id)) return false;
+  const old = root.querySelector(`#${id}`);
+  if (!old) return false;
+  old.replaceWith(toDom(node, doc));
+  return true;
+}
+
+// A row of tabs scrolls sideways when it is wider than a phone (issue #221).
+// After a render each row is moved so that its open tab is in view: only the
+// row scrolls, never the page.
+type Box = { getBoundingClientRect(): { left: number; right: number } };
+type TabRow = Box & { scrollLeft: number; querySelector(selector: string): Box | null };
+export function showOpenTabs(root: { querySelectorAll(selector: string): Iterable<unknown> }): void {
+  for (const row of root.querySelectorAll(".tabs") as Iterable<TabRow>) {
+    const open = row.querySelector(".tab.active");
+    if (!open) continue;
+    const r = row.getBoundingClientRect();
+    const o = open.getBoundingClientRect();
+    if (o.left < r.left) row.scrollLeft -= r.left - o.left;
+    else if (o.right > r.right) row.scrollLeft += o.right - r.right;
+  }
 }
 
 // Named control values, like FormData: checkboxes as booleans, everything

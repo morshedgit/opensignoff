@@ -282,7 +282,15 @@ export type ContactSummary = {
   // Contract 0.4 (issue #168): details installed plugins keep on the
   // contact. Display name, title and value are plugin text.
   readonly fields?: readonly ContactFieldInfo[];
+  // Only in the list (issue #221): the channels a marketing message may go
+  // to now, by the send path's own checks, and whether the person asked to
+  // stop on at least one channel.
+  readonly marketing?: ContactMarketing;
 };
+export type ContactMarketing = { readonly channels: readonly ("email" | "sms")[]; readonly withdrawn: boolean };
+// The list asks for at most this many contacts, the kernel's own maximum;
+// they are the most recently changed ones (GET /api/contacts).
+export const CONTACT_LIST_MAX = 100;
 export type ContactFieldInfo = {
   readonly plugin: string;
   readonly displayName: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string };
@@ -291,6 +299,39 @@ export type ContactFieldInfo = {
   readonly type: "text" | "number" | "boolean" | "date" | "choice";
   readonly value: { readonly kind: "untrusted_data"; readonly value: unknown; readonly source: string };
   readonly updatedAt: string;
+};
+
+// A contact's page (issue #218). `consent` is the decision a send relies on,
+// per channel, as GET /api/contacts/:id/consent answers it. `withdrawal` is
+// the stop that stands (how it was made is the kernel's own reason, who
+// recorded it a workspace user or null), and `suppressions` the suppression
+// list's entries for the contact's address on that channel, each with the
+// kernel's words; an entry's id is sent to an Owner only. `noAddress` is the
+// kernel's sentence for why the contact has no address on the channel that
+// a message can go to and "agreed" can be recorded for (none, or a phone
+// number the kernel cannot put in full international form); null when it
+// has one.
+export type ContactConsentState = MessageConsent | { readonly valid: false; readonly status: "none" | "withdrawn" | "pending" | "expired" | "do_not_contact"; readonly at: string | null };
+export type ContactStop = { readonly at: string; readonly how: string; readonly recordedBy: ConsentRecorder };
+export type SuppressionReason = "hard_bounce" | "complaint" | "stop";
+export type ContactSuppression = { readonly id?: string; readonly reason: SuppressionReason; readonly text: string; readonly since: string };
+export type ChannelConsent = { readonly consent: ContactConsentState; readonly withdrawal: ContactStop | null; readonly suppressions: readonly ContactSuppression[]; readonly noAddress: string | null };
+export type ContactConsent = { readonly email: ChannelConsent; readonly sms: ChannelConsent };
+// What a person may type for a contact in the app: a field left out keeps
+// what is stored.
+export type ContactFieldsInput = { readonly name?: string; readonly email?: string; readonly phone?: string };
+// The suppression list (GET /api/suppressions, Owner only). `address` is null
+// once its contact was deleted on request; `text` is the kernel's sentence
+// for the reason; the contact's name is a person's or a plugin's text.
+export type SuppressionInfo = {
+  readonly id: string;
+  readonly channel: "email" | "sms";
+  readonly address: string | null;
+  readonly reason: SuppressionReason;
+  readonly text: string;
+  readonly source: string;
+  readonly createdAt: string;
+  readonly contact: { readonly id: string; readonly name: string | null } | null;
 };
 
 // The do-not-contact list (issue #189): the Owner types an address, the kernel
@@ -472,6 +513,24 @@ export interface KernelClient {
   // Contacts (issue #163). Any role lists them; only an Owner deletes one on
   // request, and only an Owner reads the deletions.
   findContacts(text?: string): Promise<readonly ContactSummary[]>;
+  // Contacts in the app (issue #218). Any role adds a contact and corrects
+  // one by its id. Adding never changes a contact: when the email or the
+  // phone finds one, `created` is false, `contact` is the one that is
+  // already there, untouched, and `matched` says what found it. Any role
+  // reads a contact and its consent; recording follows the kernel's rules (a
+  // stop: any role; "agreed": an Owner or a Marketer, and after a stop an
+  // Owner). Only an Owner changes the email or phone of a contact who asked
+  // to stop on that channel: a Marketer or Staff is refused, and
+  // `phoneKept` says that a number of theirs, the stored one written another
+  // way, was left as it is stored.
+  addContact(input: ContactFieldsInput): Promise<{ contact: ContactSummary; created: boolean; matched: readonly ("email" | "phone")[] }>;
+  updateContact(contactId: string, input: ContactFieldsInput): Promise<{ contact: ContactSummary; changed: boolean; phoneKept?: boolean }>;
+  getContact(contactId: string): Promise<ContactSummary>;
+  getContactConsent(contactId: string): Promise<ContactConsent>;
+  recordConsent(contactId: string, channel: "email" | "sms", basis: "express" | "withdrawn"): Promise<void>;
+  // The suppression list, Owner only. Removing an entry gives no consent.
+  listSuppressions(): Promise<readonly SuppressionInfo[]>;
+  removeSuppression(id: string): Promise<void>;
   deleteContact(contactId: string): Promise<ContactDeletionInfo>;
   listContactDeletions(): Promise<readonly ContactDeletionInfo[]>;
   // The do-not-contact list (issue #189), Owner only.
@@ -532,7 +591,7 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
   const seg = encodeURIComponent;
   let kernelContract: string | null = null;
 
-  async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
     let res: Response;
     try {
       res = await fetchImpl(root + path, {
@@ -643,8 +702,33 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       return call<{ path: string; plugin: string }>("POST", "/pages/unpublish", { path });
     },
     async findContacts(text) {
-      const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=100` : "?limit=100";
+      const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=${CONTACT_LIST_MAX}` : `?limit=${CONTACT_LIST_MAX}`;
       return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts${q}`)).contacts;
+    },
+    async addContact(input) {
+      return call<{ contact: ContactSummary; created: boolean; matched: ("email" | "phone")[] }>("POST", "/contacts", input);
+    },
+    async updateContact(contactId, input) {
+      return call<{ contact: ContactSummary; changed: boolean; phoneKept?: boolean }>("POST", `/contacts/${seg(contactId)}`, input);
+    },
+    async getContact(contactId) {
+      return (await call<{ contact: ContactSummary }>("GET", `/contacts/${seg(contactId)}`)).contact;
+    },
+    async getContactConsent(contactId) {
+      type Stops = { withdrawal: ContactStop | null; suppressions: ContactSuppression[]; noAddress: string | null };
+      const r = await call<{ consent: { marketing: Record<"email" | "sms", ContactConsentState> }; stops: Record<"email" | "sms", Stops> }>("GET", `/contacts/${seg(contactId)}/consent`);
+      const of = (channel: "email" | "sms"): ChannelConsent => ({ consent: r.consent.marketing[channel], ...r.stops[channel] });
+      return { email: of("email"), sms: of("sms") };
+    },
+    async recordConsent(contactId, channel, basis) {
+      await call("POST", `/contacts/${seg(contactId)}/consent`, { channel, basis });
+    },
+    async listSuppressions() {
+      return (await call<{ suppressions: SuppressionInfo[] }>("GET", "/suppressions")).suppressions;
+    },
+    async removeSuppression(id) {
+      // Every request that changes something carries a JSON object.
+      await call("DELETE", `/suppressions/${seg(id)}`, {});
     },
     async deleteContact(contactId) {
       return (await call<{ deletion: ContactDeletionInfo }>("POST", `/contacts/${seg(contactId)}/delete`, {})).deletion;

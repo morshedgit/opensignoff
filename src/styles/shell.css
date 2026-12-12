@@ -63,12 +63,17 @@
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+/* A sentence may repeat typed text (what was searched for, a name): a word
+   longer than its line breaks, so it never widens the page. A word that
+   fits stays whole. */
+body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.5; -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
 a { color: var(--accent); text-underline-offset: 0.15em; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 h1, h2, h3, h4 { line-height: 1.3; font-weight: 600; margin: 0 0 0.6em; }
-h1 { font-size: 1.7rem; line-height: 1.25; letter-spacing: -0.01em; text-wrap: balance; margin-bottom: 0.2em; }
+/* A page heading may carry typed text (a contact's name, a campaign's): a
+   word longer than the line breaks, so it never widens the page. */
+h1 { font-size: 1.7rem; line-height: 1.25; letter-spacing: -0.01em; text-wrap: balance; margin-bottom: 0.2em; overflow-wrap: anywhere; }
 h2 { font-size: 1.07rem; line-height: 1.4; margin-top: 1.6em; }
 h3 { font-size: 0.95rem; }
 h4 { font-size: 0.95rem; }
@@ -109,6 +114,13 @@ button + .field { margin-top: 16px; }
 :not(.buttons, .confirm, .move, .pager) > button + button { margin-left: 8px; }
 .field > label, .field > span { font-weight: 500; font-size: 0.93rem; }
 .field.check { grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
+/* A search box with a button beside it; on a narrow screen the button goes
+   under the box. The box has no button of its own: the list under it
+   changes as the person types. The box is as tall as the button. */
+.searchbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0 0 var(--gap); }
+.searchbar > form { flex: 0 1 420px; margin: 0; }
+.searchbar .field { margin: 0; }
+.searchbar input { min-height: var(--row); }
 input, select, textarea, button { font: inherit; color: inherit; }
 input, select, textarea { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); width: 100%; }
 input:hover, select:hover, textarea:hover { border-color: var(--fg); }
@@ -141,17 +153,30 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .notice a { color: inherit; font-weight: 600; }
 .attention { font-weight: 600; }
 /* Every table sits in a frame of its own (routes.ts frameTables) that scrolls
-   sideways, so a wide table never widens the page. */
+   sideways, so a wide table never widens the page. A cell wraps between
+   words only, so a name, an address or a number stays whole and the table
+   scrolls instead. By its own content a cell is at most about 32 characters
+   wide: only a word longer than that is broken. A badge never wraps, so the
+   cell that holds one is as wide as the badge. */
 .table-card { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin: 0 0 var(--gap); }
 .card .table-card, .plugin-text .table-card { box-shadow: none; border-radius: var(--radius-s); margin-bottom: 12px; }
 .table-card table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 0.95rem; }
 .card .table-card table { min-width: 420px; }
 .approval .table-card table { min-width: 0; }
-.table-card th, .table-card td { text-align: left; padding: 10px var(--pad); border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.table-card th, .table-card td { text-align: left; padding: 10px var(--pad); border-bottom: 1px solid var(--line); vertical-align: top; max-width: calc(32ch + 2 * var(--pad)); overflow-wrap: break-word; }
+.table-card td:has(.badge) { max-width: none; }
+/* A confirm step in a cell keeps room for its sentence. Without it a table
+   that is squeezed gives the step a column as narrow as its longest word. */
+.table-card .confirm { min-width: 16rem; }
 .table-card thead th { overflow-wrap: normal; font-size: 0.83rem; font-weight: 600; color: var(--muted); background: color-mix(in srgb, var(--fill) 40%, var(--card)); }
 .table-card tbody tr:hover > * { background: color-mix(in srgb, var(--fill) 35%, transparent); }
 .table-card tbody tr:last-child > * { border-bottom: 0; }
 .table-card tbody th, .table-card tbody td:first-child { font-weight: 500; }
+/* A row heading that is a link to the row's own page (a name in the People
+   list) reads as the name: the ink colour and the heading's weight. It is
+   underlined when pointed at and on keyboard focus. */
+.table-card tbody th > a { color: var(--fg); text-decoration: none; }
+.table-card tbody th > a:hover, .table-card tbody th > a:focus-visible { text-decoration: underline; }
 .table-card ul { margin: 0; padding-left: 18px; }
 .table-card button { min-height: 34px; padding: 0 10px; font-size: 0.9rem; white-space: nowrap; }
 .pager { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
@@ -344,6 +369,8 @@ time { white-space: nowrap; }
   .card-grid > *, .home-wait { grid-column: 1 / -1; grid-row: auto; }
   .home-wait #home-waiting > a { justify-self: start; }
   .card { padding: 16px; }
+  /* An empty state keeps its room on a phone, as in the design. */
+  .card.empty { padding: calc(var(--pad) * 2); }
 }
 @media (max-width: 60rem) {
   .page-preview, .preview-frames { grid-template-columns: minmax(0, 1fr); }

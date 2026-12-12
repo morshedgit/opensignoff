@@ -12,8 +12,12 @@ import { createFakeKernel } from "./fake-kernel.ts";
 const dist = new URL("../../dist/", import.meta.url);
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
 // With made-up data (a business name, contacts, campaigns), so the screens
-// are not empty.
-const kernel = await createFakeKernel({ demo: true });
+// are not empty. A second argument, marketer or staff, signs the fixture's
+// one user in with that role (Owner without it), to look at what each role
+// is shown.
+const asked = process.argv[3];
+const role = asked === "marketer" || asked === "staff" ? asked : "owner";
+const kernel = await createFakeKernel({ demo: true, role });
 const port = Number(process.argv[2] ?? 8790);
 // The shell's own Content-Security-Policy (public/_headers), sent with every
 // file like the Worker's assets do, so what shows here is what shows there.

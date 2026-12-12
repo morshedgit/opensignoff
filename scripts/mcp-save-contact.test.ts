@@ -106,7 +106,8 @@ describe("save_contact: any role saves a contact, under their own name", () => {
       assert.match(tool.description ?? "", /an address on that channel; a phone number is one only when it is in full international form \(\+ or 00, then the country code\) or the workspace's default country completes it/);
       assert.match(
         tool.description ?? "",
-        /A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing\. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop/,
+        // It says who can change such an address (issue #218): nobody through this tool, an Owner in the app.
+        /A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing, whatever your user's role; an Owner can change it in the opensignoff app\. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop/,
       );
       // What it does not claim: that a stop can never be got around (issue #220).
       assert.doesNotMatch(tool.description ?? "", /never undoes|never lifts/);
@@ -137,18 +138,52 @@ describe("save_contact: any role saves a contact, under their own name", () => {
     assert.equal(r.contact.name.text, "Sam Q. Example");
     assert.equal(r.contact.email.text, "sam@example.com");
     assert.deepEqual(r.contact.tags.value, ["walk-in", "vip"]);
-    assert.match(r.note, /^The contact's details were saved\./);
+    // The answer says what the save put another value in the place of: the
+    // name. The email was new and the tag was added, so neither was replaced.
+    assert.deepEqual(r.replaced, { name: { kind: "untrusted_text", text: "Sam Example", source: "plugin" } });
+    assert.equal(r.note, `The contact's details were saved. This contact was already here, and the save replaced its name: "replaced" holds what was stored before. Nothing was sent.`);
     const saved = await kinds(id, "contact.saved");
     assert.equal(saved.length, 2);
     const changed = saved.find((h) => h.data?.value.created === false)!;
-    assert.equal(changed.summary.text, "A workspace user changed this contact's details through an MCP client");
-    assert.deepEqual(changed.data?.value, { by: marketer.user.id, via: "mcp", created: false, fields: ["email", "name", "phone", "tags"] });
+    // The entry names what changed, not what was sent: the phone was sent and is as it was.
+    assert.equal(changed.summary.text, "A workspace user changed this contact's email address, name and tags through an MCP client");
+    assert.deepEqual(changed.data?.value, { by: marketer.user.id, via: "mcp", created: false, fields: ["email", "name", "tags"], changes: { email: { from: null, to: "sam@example.com" } } });
 
     const again = await ok("marketer", "save_contact", { phone: "+12025550143", name: "Sam Q. Example", email: "sam@example.com", tags: ["vip"] });
     assert.equal(again.created, false);
     assert.equal(again.changed, false);
+    assert.equal(again.replaced, undefined);
     assert.match(again.note, /^The contact's details were already as given\./);
     assert.equal((await kinds(id, "contact.saved")).length, 2, "no entry for a save that changed nothing");
+  });
+
+  // Issue #218 (review): a save that matches a contact by one address and
+  // carries another name and another address turns that record into the new
+  // person. The tool still does it; the answer and the timeline say so.
+  test("a save that matches by phone and replaces the name and the email says what was there, in the answer and on the timeline", async () => {
+    const r = await ok("staff", "save_contact", { phone: "+1 (202) 555-0143", name: `Jo ${MARK}`, email: "jo@example.com" });
+    assert.equal(r.created, false);
+    assert.equal(r.contact.id, id);
+    assert.deepEqual(r.replaced, { email: { kind: "untrusted_text", text: "sam@example.com", source: "plugin" }, name: { kind: "untrusted_text", text: "Sam Q. Example", source: "plugin" } });
+    assert.equal(r.note, `The contact's details were saved. This contact was already here, and the save replaced its email address and name: "replaced" holds what was stored before. Nothing was sent.`);
+    assertWrapped(r, "save_contact result");
+    const [newest] = await kinds(id, "contact.saved");
+    assert.equal(newest.summary.text, "A workspace user changed this contact's email address and name through an MCP client");
+    assert.deepEqual(newest.data?.value, { by: staff.user.id, via: "mcp", created: false, fields: ["email", "name"], changes: { email: { from: "sam@example.com", to: "jo@example.com" } } });
+    assert.equal((await kinds(id, "contact.saved")).length, 3);
+
+    // A phone number replaced, and put back for the tests that follow: both values are on the timeline.
+    const moved = await ok("owner", "save_contact", { email: "jo@example.com", phone: "+12025550150", name: "Sam Q. Example" });
+    assert.deepEqual(moved.replaced, { name: { kind: "untrusted_text", text: `Jo ${MARK}`, source: "plugin" }, phone: "+12025550143" });
+    assert.match(moved.note, /the save replaced its name and phone number: "replaced" holds/);
+    assertWrapped(moved, "save_contact result");
+    const [phone] = await kinds(id, "contact.saved");
+    assert.deepEqual(phone.data?.value, { by: owner.user.id, via: "mcp", created: false, fields: ["name", "phone"], changes: { phone: { from: "+12025550143", to: "+12025550150" } } });
+    const back = await ok("owner", "save_contact", { email: "jo@example.com", phone: "+12025550143" });
+    assert.deepEqual(back.replaced, { phone: "+12025550150" });
+    const last = await ok("owner", "save_contact", { phone: "+12025550143", email: "sam@example.com" });
+    assert.deepEqual(last.replaced, { email: { kind: "untrusted_text", text: "jo@example.com", source: "plugin" } });
+    assert.equal((await A.get(`/contacts/${id}`, owner)).body.contact.name.text, "Sam Q. Example");
   });
 
   test("negative: arguments the kernel cannot use are refused and nothing is saved", async () => {
@@ -320,7 +355,7 @@ describe('save_contact: "agreed" does not lift a stop on the contact it matches,
     assert.equal((await ok("staff", "save_contact", { email: "gone@example.com", consent: { email: "asked_to_stop" } })).consent.email.alreadyRecorded, true);
   });
 
-  test("negative: the address of a contact who asked to stop cannot be moved away from the stop", async () => {
+  test("negative: no token moves the address of a contact who asked to stop away from the stop; an Owner changes it in the app, and the stop stays (issue #218)", async () => {
     const made = await ok("owner", "save_contact", { name: "Morgan Example", email: "morgan@example.com", phone: "+12025550161", consent: { email: "asked_to_stop" } });
     const id = made.contact.id;
     // Matched by phone, this would give the contact another email address and
@@ -328,7 +363,7 @@ describe('save_contact: "agreed" does not lift a stop on the contact it matches,
     const no = await refused("owner", "save_contact", { phone: "+12025550161", email: "morgan.new@example.com" }, "contact.stop-kept");
     assert.equal(
       no.message,
-      "This contact asked to stop getting marketing email, and that is kept with the contact. An MCP client cannot change the contact's email address, because the stop would be left behind. Nothing was saved.",
+      "This contact asked to stop getting marketing email, and that is kept with the contact. An MCP client cannot change the contact's email address, even with an Owner's token: an Owner can change it in the opensignoff app. Nothing was saved.",
     );
     assert.equal((await ok("owner", "get_contact", { contactId: id })).contact.email.text, "morgan@example.com");
     assert.deepEqual((await ok("owner", "find_contacts", { email: "morgan.new@example.com" })).contacts, []);
@@ -338,6 +373,20 @@ describe('save_contact: "agreed" does not lift a stop on the contact it matches,
     const phone = await ok("owner", "save_contact", { email: "morgan@example.com", phone: "+12025550162", name: "Morgan E. Example" });
     assert.equal(phone.contact.phone, "+12025550162");
     assert.equal((await consentOf(id)).status, "withdrawn");
+
+    // What no token can do here, an Owner does on the contact's page in the
+    // app (issue #218); a Marketer cannot. The stop stays with the contact,
+    // and the tool still cannot lift it.
+    const asMarketer = await A.post(`/contacts/${id}`, { email: "morgan.new@example.com" }, marketer);
+    assert.equal(asMarketer.status, 409, JSON.stringify(asMarketer.body));
+    assert.equal(asMarketer.body.error.message, "This contact asked to stop getting marketing email, and that is kept with the contact. Only an Owner can change their email address. Nothing was saved.");
+    const inApp = await A.post(`/contacts/${id}`, { email: "morgan.new@example.com" }, owner);
+    assert.equal(inApp.status, 200, JSON.stringify(inApp.body));
+    assert.equal(inApp.body.contact.email, "morgan.new@example.com");
+    assert.equal((await consentOf(id)).status, "withdrawn");
+    const stillNo = await refused("owner", "save_contact", { email: "morgan.new@example.com", consent: { email: "agreed" } }, "consent.refused");
+    assert.match(stillNo.message, /asked to stop getting marketing email/);
+    await refused("owner", "save_contact", { phone: "+12025550162", email: "morgan@example.com" }, "contact.stop-kept");
   });
 
   test('a contact who asked to stop on a channel and has no address on it can be given one; the stop holds for it, and "agreed" is refused', async () => {
@@ -433,6 +482,11 @@ describe("save_contact: the stop is kept for a number, however the number is wri
     assert.equal(r.contact.notes.text, "Prefers a call.", "the rest of the call is saved");
     assert.equal(r.contact.phone, "12025550179", "the stored number is not rewritten");
     assert.equal(r.note, `The contact's details other than the phone number were saved. ${PHONE_KEPT} Nothing was sent.`);
+    assert.equal(r.replaced, undefined, "nothing that was stored was replaced");
+    // The timeline entry names what changed: the number that was kept is not in it (issue #218).
+    const [entry] = await kinds(made.contact.id, "contact.saved");
+    assert.equal(entry.summary.text, "A workspace user changed this contact's notes through an MCP client");
+    assert.deepEqual(entry.data?.value, { by: owner.user.id, via: "mcp", created: false, fields: ["notes"] });
     await stopStands(made.contact.id, "12025550179", "+12025550179");
   });
 
@@ -466,6 +520,7 @@ describe("save_contact: the stop is kept for a number, however the number is wri
       assert.equal(renamed.contact.id, id, phone);
       assert.equal(renamed.contact.name.text, name);
       assert.equal(renamed.contact.phone, "2025550177");
+      assert.deepEqual((await kinds(id, "contact.saved"))[0].data?.value, { by: owner.user.id, via: "mcp", created: false, fields: ["name"] }, `${phone}: the kept number is not among the fields that changed`);
     }
     await stopStands(id, "2025550177", "+12025550177");
   });
@@ -479,7 +534,7 @@ describe("save_contact: the stop is kept for a number, however the number is wri
     const no = await refused("owner", "save_contact", { email: "kai@example.com", phone: "+1 202 555 0178", name: "Kai Q. Example" }, "contact.stop-kept");
     assert.equal(
       no.message,
-      "This contact asked to stop getting marketing text messages, and that is kept with the contact. An MCP client cannot change the contact's phone number, because the stop would be left behind. Nothing was saved.",
+      "This contact asked to stop getting marketing text messages, and that is kept with the contact. An MCP client cannot change the contact's phone number, even with an Owner's token: an Owner can change it in the opensignoff app. Nothing was saved.",
     );
     assert.equal((await ok("owner", "get_contact", { contactId: id })).contact.name.text, "Kai Example", "nothing was saved");
     assert.deepEqual(await foundBy("+12025550178"), []);
@@ -502,7 +557,9 @@ describe("save_contact: the stop is kept for a number, however the number is wri
     assert.equal(typed.contact.id, id);
     assert.equal(typed.contact.name.text, "Oakley Q. Example");
     assert.equal(typed.contact.phone, "2025550195");
-    assert.equal(typed.note, `The contact's details other than the phone number were saved. ${PHONE_KEPT} Nothing was sent.`);
+    // The name was replaced and the answer says so (issue #218); the number was not.
+    assert.deepEqual(typed.replaced, { name: { kind: "untrusted_text", text: "Oakley Example", source: "plugin" } });
+    assert.equal(typed.note, `The contact's details other than the phone number were saved. This contact was already here, and the save replaced its name: "replaced" holds what was stored before. ${PHONE_KEPT} Nothing was sent.`);
 
     const no = await refused("owner", "save_contact", { phone: "+12025550195", name: "Oakley Q. Example", consent: { sms: "agreed" } }, "consent.refused");
     assert.equal(no.message, `The consent was not recorded. ${SMS_STOP_STANDS} ${PHONE_KEPT}`);
@@ -593,7 +650,11 @@ describe("save_contact: the stop is kept for a number, however the number is wri
     const r = await ok("owner", "save_contact", { phone: "2025550186", name: "Toby Q. Example" });
     assert.equal(r.contact.id, id);
     assert.equal(r.contact.phone, "+12025550186", "the write stores the full form");
-    assert.equal(r.note, "The contact's details were saved. Nothing was sent.");
+    // The stored number is another string now, so it is among what the answer says was replaced (issue #218).
+    assert.deepEqual(r.replaced, { name: { kind: "untrusted_text", text: "Toby Example", source: "plugin" }, phone: "2025550186" });
+    assert.equal(r.note, 'The contact\'s details were saved. This contact was already here, and the save replaced its name and phone number: "replaced" holds what was stored before. Nothing was sent.');
+    const [moved] = await kinds(id, "contact.saved");
+    assert.deepEqual(moved.data?.value, { by: owner.user.id, via: "mcp", created: false, fields: ["name", "phone"], changes: { phone: { from: "2025550186", to: "+12025550186" } } });
     const agreed = await ok("owner", "save_contact", { phone: "(202) 555-0186", consent: { sms: "agreed" } });
     assert.equal(agreed.contact.id, id);
     assert.equal((await consentOf(id, "sms")).valid, true);

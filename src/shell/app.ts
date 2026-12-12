@@ -2,7 +2,7 @@
 import { httpClient } from "./client.ts";
 import { copier, selectText } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
-import { mount } from "./dom.ts";
+import { mount, replaceById, showOpenTabs } from "./dom.ts";
 import { installMenu } from "./menu.ts";
 import { Shell, parseHash } from "./routes.ts";
 
@@ -37,6 +37,9 @@ async function render(): Promise<void> {
         app.setAttribute("aria-busy", "false");
       }
     } while (again);
+    // The page's nodes are new: a row of tabs wider than the screen starts
+    // at its first tab again.
+    showOpenTabs(app);
     if (selectNext !== null) {
       const id = selectNext;
       selectNext = null;
@@ -55,6 +58,14 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   },
   // navigator.clipboard is missing on a page that is not served over https.
   copy: copier(navigator.clipboard, (id) => void (selectNext = id)),
+  // A search box changes the list under it and nothing else, so the box
+  // stays the element the person is typing in. While the page is being
+  // drawn, it is drawn once more instead, and then shows that list. A page
+  // that does not hold the element is left as it is.
+  replace: (node) => {
+    if (running) again = true;
+    else replaceById(app, node, document);
+  },
 });
 installMenu(document, window);
 window.addEventListener("hashchange", () => void render());
