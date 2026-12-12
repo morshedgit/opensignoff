@@ -68,7 +68,9 @@ a { color: var(--accent); text-underline-offset: 0.15em; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 h1, h2, h3, h4 { line-height: 1.3; font-weight: 600; margin: 0 0 0.6em; }
-h1 { font-size: 1.7rem; line-height: 1.25; letter-spacing: -0.01em; text-wrap: balance; margin-bottom: 0.2em; }
+/* A page heading may carry typed text (a contact's name, a campaign's): a
+   word longer than the line breaks, so it never widens the page. */
+h1 { font-size: 1.7rem; line-height: 1.25; letter-spacing: -0.01em; text-wrap: balance; margin-bottom: 0.2em; overflow-wrap: anywhere; }
 h2 { font-size: 1.07rem; line-height: 1.4; margin-top: 1.6em; }
 h3 { font-size: 0.95rem; }
 h4 { font-size: 0.95rem; }

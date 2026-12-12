@@ -2205,6 +2205,9 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(phone, /\.menu-open \.side \{ display: flex; \}/);
     assert.match(phone, /\.mbar \{ display: flex;/);
     assert.match(css, /\.table-card \{ overflow-x: auto;/, "a wide table scrolls in its own frame");
+    // A page heading may carry typed text, such as a contact's name from a
+    // public form (issue #218): a word longer than the line breaks.
+    assert.match(css, /^h1 \{[^}]*overflow-wrap: anywhere/m, "a long word in a page heading does not widen the page");
     // System fonts and the shell's own icon files only.
     assert.doesNotMatch(css, /@import|@font-face|https?:|data:/);
   });

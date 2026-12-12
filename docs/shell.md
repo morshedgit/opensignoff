@@ -69,6 +69,8 @@ Every route except the last three needs a session (section 3a).
 
 **Tables.** `routes.ts` puts every table of a signed-in page in a frame of its own (`.table-card`) that scrolls sideways, so a wide table never makes the page wider than a phone.
 
+**Page headings.** An `h1` breaks a word that is longer than the line (`overflow-wrap: anywhere`, issue #218). A heading can carry typed text, such as a contact's name from a public form or a campaign's name, and a name of 200 characters without a space no longer makes the page wider than the screen.
+
 Hash routes need no server fallback, so the Worker does not need `not_found_handling`.
 
 ## 2. How the shell renders
@@ -304,7 +306,7 @@ Asset URLs in approval payloads must be same-origin paths, normally `/api/assets
 
 ## 3c. Contacts: add and correct, a contact's page, the suppression list (issue #218)
 
-The kernel's rules are docs/kernel.md sections 17 ("In the app") and 19 ("The way back"). The screens add no stylesheet rule: they are built from the Studio cards, forms, badges, notices, `dl.meta` lists and confirm steps.
+The kernel's rules are docs/kernel.md sections 17 ("In the app") and 19 ("The way back"). The screens are built from the Studio cards, forms, badges, notices, `dl.meta` lists and confirm steps, and add no rule of their own. One shared rule changed with them: a page heading breaks a long word ("Page headings" in section 1), because the heading of a contact's page is the contact's name.
 
 **Add a contact** (`src/shell/contacts-view.ts`). Every role gets "Add a contact" on `#/contacts`. It opens a form with name, email and phone; the boxes that were filled in go to `POST /api/contacts`. The answer says which of three things happened: the contact was added, a contact with this email or phone was already here and was changed, or nothing was changed. Each ends "Nothing was sent, and no consent was recorded." and links to the contact's page. A refusal shows the kernel's sentence and keeps the form with what was typed. Each name in the list is a link to that contact's page, and an Owner gets a "Suppression list" link beside the button.
 
