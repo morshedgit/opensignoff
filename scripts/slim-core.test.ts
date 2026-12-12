@@ -213,7 +213,9 @@ const SITE = plugin(
           const s = await ctx.env.GATE.status(t.id);
           if (s?.state !== "active") continue;
           const r = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: t.data.subject, html: t.data.html.replaceAll("{{name}}", name), text: t.data.text.replaceAll("{{name}}", name) });
-          sent = r.status;
+          // Once per post: a second send for the same post is refused.
+          const again = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: "Again", html: "<p>Again</p>", text: "Again" }).then(() => "sent again", (e: Error) => e.message);
+          sent = r.status + "|" + again;
         }
         ctx.sql.exec("INSERT INTO posts (contact_id, email, url, sent) VALUES (?, ?, ?, ?)", p.contactId, String(p.answers.email ?? ""), String(p.context?.url ?? ""), sent);
       },
@@ -448,6 +450,9 @@ describe("the slim core over MCP", () => {
     assert.match(thanks[0].html, /p \{ color: #0a7;/);
     assert.equal(thanks[0].purpose, "transactional");
     assert.equal((await ok(ai, "list_approvals", { state: "all" })).approvals.length, before, "no new approval");
+    const sentRows = await posts(4);
+    assert.match(sentRows.find((r) => r.email === "new2@example.com")!.sent, /^sent\|.*already sent for this form post/);
+    assert.equal((await outbound("site")).filter((m) => m.message.subject === "Again").length, 0);
 
     // Withdrawn: the next post sends nothing.
     await ok(ai, "withdraw_approval", { approvalId: auto.approvalId });
