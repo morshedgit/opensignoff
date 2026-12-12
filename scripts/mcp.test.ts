@@ -573,8 +573,11 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
 
   test("the requester is kernel-written, shown in the inbox heading, and may approve their own sign-off by role (issue #213)", async () => {
     const mc = await connect(tokens.marketer);
-    await fails(mc, "request_approval", ASK({ userId: marketer.user.id }), "approver.self");
     const oc = await connect(tokens.owner);
+    // An Owner may name themselves as approver; the ticket is in their own list and they approve it in the app.
+    const selfAsk = await ok(oc, "request_approval", ASK({ userId: owner.user.id }, "Self approver"));
+    assert.ok((await ok(oc, "list_approvals", {})).approvals.some((a: { approvalId: string }) => a.approvalId === selfAsk.approvalId));
+    assert.equal((await approveAsPerson(owner, selfAsk.approvalId)).state, "approved");
     const r = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }));
     const raw = (await k.get(`/test/approvals/${r.approvalId}`)).body;
     assert.deepEqual(raw.requestedBy, { userId: owner.user.id });

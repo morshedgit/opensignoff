@@ -958,7 +958,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "request_approval",
     description:
-      'Ask another workspace user to sign off on something, for example campaign designs. Name the approver by userId, email or their whole name; anything that is not an exact match returns no ticket (Owners get the candidates). You cannot approve your own request. Items are {kind:"text",label,text}, {kind:"link",label,url}, {kind:"diff",label,before,after} or {kind:"asset",label,assetId} for a file a person uploaded. The kernel waits for the decision (up to expiresIn, default 30 days); poll get_approval for the outcome.',
+      'Ask a workspace user to sign off on something, for example campaign designs. Name the approver by userId, email or their whole name; anything that is not an exact match returns no ticket (Owners get the candidates). You may name yourself; only a person approves, in the app. Items are {kind:"text",label,text}, {kind:"link",label,url}, {kind:"diff",label,before,after} or {kind:"asset",label,assetId} for a file a person uploaded. The kernel waits for the decision (up to expiresIn, default 30 days); poll get_approval for the outcome.',
     access: OWNER_MARKETER,
     effect: "ticket",
     inputSchema: obj(
@@ -972,8 +972,6 @@ export const MCP_TOOLS: McpTool[] = [
     ),
     handler: async (a, ctx) => {
       const approver = await resolveApprover(ctx, a.approver as Record<string, unknown>);
-      // Issue #27: the requester never approves their own sign-off.
-      if (approver.id === ctx.user.id) throw new ToolError("approver.self", "You cannot be the approver of your own request. Name another workspace user.");
       let checked;
       try {
         checked = await checkApprovalRequest(ctx.env, { title: a.title, items: a.items, approver: { userId: approver.id }, ...(a.expiresIn !== undefined ? { expiresIn: a.expiresIn } : {}) } as never);
