@@ -12,9 +12,9 @@
 //   phone of a contact who asked to stop on that channel: another one is
 //   refused, and a number that finds the contact written another way leaves
 //   the stored number exactly as it is. "agreed" for text messages needs a
-//   number in full international form. A stop is kept with the contact, not
-//   with the address; what that leaves open is issue #220 and is not tested
-//   here;
+//   number the kernel can put in full international form. A stop is kept
+//   with the contact, not with the address; what that leaves open is issue
+//   #220 and is not tested here;
 // - what people typed comes back wrapped as untrusted text, in results and
 //   in refusals.
 import assert from "node:assert/strict";
@@ -103,10 +103,10 @@ describe("save_contact: any role saves a contact, under their own name", () => {
       assert.match(tool.description ?? "", /kept under your user's name, marked as made through an MCP client/);
       assert.match(tool.description ?? "", /The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone/);
       assert.match(tool.description ?? "", /It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app/);
-      assert.match(tool.description ?? "", /an address on that channel; a phone number is one only when it is in full international form \(\+ and the country code\) or the workspace's default country completes it/);
+      assert.match(tool.description ?? "", /an address on that channel; a phone number is one only when it is in full international form \(\+ or 00, then the country code\) or the workspace's default country completes it/);
       assert.match(
         tool.description ?? "",
-        /A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing, and a phone number that finds the contact written another way leaves the stored number as it is while the rest is saved, also when that same call records the stop/,
+        /A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing\. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop/,
       );
       // What it does not claim: that a stop can never be got around (issue #220).
       assert.doesNotMatch(tool.description ?? "", /never undoes|never lifts/);
@@ -338,6 +338,34 @@ describe('save_contact: "agreed" does not lift a stop on the contact it matches,
     const phone = await ok("owner", "save_contact", { email: "morgan@example.com", phone: "+12025550162", name: "Morgan E. Example" });
     assert.equal(phone.contact.phone, "+12025550162");
     assert.equal((await consentOf(id)).status, "withdrawn");
+  });
+
+  test('a contact who asked to stop on a channel and has no address on it can be given one; the stop holds for it, and "agreed" is refused', async () => {
+    const made = await ok("staff", "save_contact", { name: "Drew Example", email: "drew@example.com", consent: { sms: "asked_to_stop" } });
+    const id = made.contact.id;
+    assert.equal(made.contact.phone, null);
+    // No stored number would be left behind, so the write is not refused. The
+    // stop is the contact's, so it now holds for this number.
+    const given = await ok("owner", "save_contact", { email: "drew@example.com", phone: "+12025550163" });
+    assert.equal(given.contact.id, id);
+    assert.equal(given.contact.phone, "+12025550163");
+    assert.equal(given.note, "The contact's details were saved. Nothing was sent.");
+    const no = await refused("owner", "save_contact", { phone: "+12025550163", consent: { sms: "agreed" } }, "consent.refused");
+    assert.equal(no.message, "The consent was not recorded. This contact asked to stop getting marketing text messages. An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.");
+    assert.equal((await consentOf(id, "sms")).status, "withdrawn");
+    assert.equal((await kinds(id, "consent.express")).length, 0);
+    // From here on the number is kept like any other.
+    await refused("owner", "save_contact", { email: "drew@example.com", phone: "+12025550164" }, "contact.stop-kept");
+    assert.equal((await ok("owner", "get_contact", { contactId: id })).contact.phone, "+12025550163");
+
+    // The same for email, on a contact that has a phone number only.
+    const other = await ok("staff", "save_contact", { name: "Ellis Example", phone: "+12025550165", consent: { email: "asked_to_stop" } });
+    const withEmail = await ok("owner", "save_contact", { phone: "+12025550165", email: "ellis@example.com" });
+    assert.equal(withEmail.contact.id, other.contact.id);
+    assert.equal(withEmail.contact.email.text, "ellis@example.com");
+    const noEmail = await refused("owner", "save_contact", { email: "ellis@example.com", consent: { email: "agreed" } }, "consent.refused");
+    assert.match(noEmail.message, /asked to stop getting marketing email/);
+    assert.equal((await consentOf(other.contact.id)).status, "withdrawn");
   });
 });
 
@@ -577,7 +605,7 @@ describe("save_contact: the stop is kept for a number, however the number is wri
 // workspace's default country. Any other number has no fingerprint, so the
 // suppression list could not be checked for it, and once a default country
 // is set it may turn out to be the number of a contact who asked to stop.
-describe('save_contact: "agreed" for text messages needs a number in full international form', () => {
+describe('save_contact: "agreed" for text messages needs a number that can be put in full international form', () => {
   after(() => setCountry(null));
 
   const NO_COUNTRY = "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for.";

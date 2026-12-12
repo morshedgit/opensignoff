@@ -258,9 +258,9 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
 //   client was told or tricked into. A person records that in the app. The
 //   withdrawal is kept with the contact, not with the address (issue #220).
 // - "agreed" needs an address on the channel, the one those lists are
-//   checked against, and one the kernel can send to: a phone number that is
-//   not in full international form (phone.ts) is not an address, and the
-//   suppression list cannot hold it.
+//   checked against, and one the kernel can send to: a phone number that
+//   cannot be put in full international form (phone.ts) is not an address,
+//   and the suppression list cannot hold it.
 // - Each statement is recorded once: a client that repeats itself adds no
 //   record (`already`, with the express consent's id when there is one).
 // "asked_to_stop" is open to every role, as in the app: whoever hears "stop"
@@ -336,12 +336,12 @@ export async function recordThroughMcp(env: KernelEnv, contactId: string, channe
   }
   const suppressed = await activeSuppression(env, channel, address, "marketing");
   if (suppressed) throw new ConsentRefused(`This contact's ${addressWords} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
-  // "agreed" needs an address the kernel can send to. A phone number that is
-  // not in full international form is not one (phone.ts): the suppression
-  // list cannot hold it, so the check above had nothing to check, and once a
-  // default country is set it may turn out to be the number of a contact who
-  // asked to stop. A contact who asked to stop is told that instead, by the
-  // write below.
+  // "agreed" needs an address the kernel can send to. A phone number that
+  // cannot be put in full international form is not one (phone.ts): the
+  // suppression list cannot hold it, so the check above had nothing to
+  // check, and once a default country is set it may turn out to be the
+  // number of a contact who asked to stop. A contact who asked to stop is
+  // told that instead, by the write below.
   if (!stopped) {
     const cc = channel === "sms" ? await defaultCountryCode(env) : null;
     if (normalizeAddress(channel, address, cc) === null) throw new ConsentRefused(notAnAddress(channel, cc));
