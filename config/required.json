@@ -82,6 +82,11 @@
       }
     }
   ],
+  "send_email": [
+    {
+      "name": "OS_EMAIL"
+    }
+  ],
   "triggers": {
     "crons": [
       "* * * * *"
@@ -123,7 +128,7 @@
     "TicketWorkflow",
     "WorkflowsStub"
   ],
-  "contract_digest": "c469320bacc9900bd20ef92aefc96ec46fc587634eeca05c3d9287736faf6365",
+  "contract_digest": "f846fd9a240f534a8821a5473b81dbb9bc4203eba8361010c48ed1d38425dcee",
   "test_only_names": [
     "SPIKE_ROUTES",
     "FAKE_CORE_ON",

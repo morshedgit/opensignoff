@@ -48,6 +48,46 @@ export const publishTicket: Promise<ApprovalTicket | PublishRefused> = publisher
 export const notOnlyTicket: Promise<ApprovalTicket> = publisher.PAGES.requestPublish(draft);
 publisher.PAGES.unpublish("/holidays");
 
+// Contract 0.3: implied consent needs crm.consent.write; there is no way to
+// write express consent or a withdrawal.
+declare const consenter: PluginEnv<"crm.consent.write">;
+consenter.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "purchase" });
+// @ts-expect-error a plugin cannot choose the expiry; the Owner's settings do
+consenter.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "purchase", expiresAt: "2030-01-01T00:00:00Z" });
+// @ts-expect-error a plugin cannot record express consent
+consenter.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "express" });
+// @ts-expect-error crm.contacts.write does not grant recording consent
+readOnly.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "purchase" });
+// A message names a declared class; it cannot set its purpose itself.
+gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", messageClass: "aftercare" });
+// @ts-expect-error there is no purpose field: undeclared messages are marketing
+gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", purpose: "transactional" });
+
+// Contract 0.4: contact fields need crm.fields.write.
+declare const keeper: PluginEnv<"crm.fields.write">;
+export const fieldValues: Promise<Readonly<Record<string, string | number | boolean>> | null> = keeper.CRM.getContactFields("c1");
+keeper.CRM.setContactFields("c1", { nailShade: "coral", visits: 3, member: true, lastVisit: "2026-12-11", note: null });
+// @ts-expect-error a field value is a string, a number, a boolean or null
+keeper.CRM.setContactFields("c1", { nailShade: ["coral"] });
+// @ts-expect-error crm.contacts.read does not grant contact fields
+readOnly.CRM.setContactFields("c1", { nailShade: "coral" });
+
+// Contract 0.4: segments need crm.segments.read, saving them crm.segments.write.
+declare const counter: PluginEnv<"crm.segments.read">;
+declare const segmenter: PluginEnv<"crm.segments.write">;
+counter.CRM.countSegment({ all: [{ type: "tag", tag: "salon" }] });
+// @ts-expect-error a plugin cannot ask who may get marketing
+counter.CRM.countSegment("segment-id", { channel: "email" });
+counter.CRM.countSegment("segment-id");
+segmenter.CRM.saveSegment({ name: "Lapsed", rule: { all: [{ type: "event", source: "salon-walkin", kind: "salon.visit", when: "lastOlderThanDays", days: 30 }] } });
+segmenter.CRM.listSegments();
+// @ts-expect-error a segment rule is declarative: no SQL
+segmenter.CRM.saveSegment({ name: "x", rule: { all: [{ type: "sql", where: "1" }] } });
+// @ts-expect-error crm.segments.read does not grant saving segments
+counter.CRM.saveSegment({ name: "x", rule: { all: [{ type: "tag", tag: "a" }] } });
+// @ts-expect-error crm.contacts.read does not grant segments
+readOnly.CRM.listSegments();
+
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs
 none.CRM;

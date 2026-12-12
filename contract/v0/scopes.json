@@ -1,10 +1,11 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
-  "contractVersion": "0.2",
+  "contractVersion": "0.4",
   "reservedNames": ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
   "coreEvents": [
     { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
     { "type": "crm.contact.updated", "requires": "crm.contacts.read", "description": "A contact's details changed." },
+    { "type": "crm.contact.deleted", "requires": "crm.contacts.read", "description": "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion." },
     { "type": "crm.timeline.appended", "requires": "crm.timeline.read", "description": "An entry was added to a contact's history." },
     { "type": "crm.deal.created", "requires": "crm.deals.read", "description": "A deal or order was created." },
     { "type": "crm.deal.updated", "requires": "crm.deals.read", "description": "A deal or order changed stage or amount." }
@@ -51,6 +52,46 @@
       "consent": "Add new entries to a contact's activity history. Entries are marked with this plugin's name and cannot be edited or removed by it later."
     },
     {
+      "name": "crm.consent.write",
+      "binding": "CRM",
+      "methods": ["recordImpliedConsent"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Record that a contact did business with you",
+      "consent": "Record that a contact bought from you or asked you something, which lets you send them marketing messages by email or text message for a limited time that you set in your settings (implied consent). Each record names this plugin. It cannot record that someone asked for your messages, and it cannot undo an unsubscribe."
+    },
+    {
+      "name": "crm.fields.write",
+      "binding": "CRM",
+      "methods": ["getContactFields", "setContactFields"],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Keep its own details on your contacts",
+      "consent": "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. It cannot see or change other contact details or other plugins' details."
+    },
+    {
+      "name": "crm.segments.read",
+      "binding": "CRM",
+      "methods": ["listSegments", "countSegment"],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "See your segments and how many contacts are in each",
+      "consent": "See your saved segments (groups of contacts picked by a rule, such as \"tagged salon, last visit over 30 days ago\") and count how many contacts are in each. It sees only segments whose rules use details it may read and do not ask about consent; it cannot see who may get your marketing messages, and it cannot list the contacts in them."
+    },
+    {
+      "name": "crm.segments.write",
+      "binding": "CRM",
+      "methods": ["saveSegment", "deleteSegment"],
+      "implies": ["crm.segments.read"],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Save segments of your contacts",
+      "consent": "Save segments of your contacts, each a rule that picks contacts, and change or delete the ones it saved. A segment holds only its rule, never a list of people. Its rules may use only this plugin's own details on contacts and what else it may read. Includes seeing your segments."
+    },
+    {
       "name": "crm.deals.read",
       "binding": "CRM",
       "methods": ["getDeal", "findDeals"],
@@ -88,7 +129,7 @@
       "effect": "read",
       "requiresApproval": false,
       "title": "React to events",
-      "consent": "Be told when the events listed in its manifest happen, and receive the details that come with each event. Events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
+      "consent": "Be told when the events listed in its manifest happen, and receive the details that come with each event. An event that its plugin marks as carrying contact, timeline or deal details reaches it only if it may also read those. Other events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
     },
     {
       "name": "workflows.run",
@@ -98,7 +139,7 @@
       "effect": "write",
       "requiresApproval": false,
       "title": "Run its own scheduled follow-ups",
-      "consent": "Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval."
+      "consent": "Start, check and cancel the follow-up workflows listed in its manifest, such as waiting a day and then running one of its own actions. Each step that sends a message still waits for your approval, unless an Owner or a Marketer turned on an automation that covers exactly that message."
     },
     {
       "name": "approvals.request",
@@ -128,7 +169,7 @@
       "effect": "send",
       "requiresApproval": true,
       "title": "Message your contacts (with your approval)",
-      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until you approve it in your approval queue."
+      "consent": "Prepare emails or text messages to your contacts. Nothing is sent until an Owner or a Marketer approves it: either the message itself, or an automation that covers that exact text. In an approved automation, only the contact's name and the business's name and address are filled in for each person."
     },
     {
       "name": "http.read",

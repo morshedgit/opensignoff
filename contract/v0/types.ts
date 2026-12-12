@@ -18,8 +18,8 @@
 // Versions and JSON
 // ---------------------------------------------------------------------------
 
-// A kernel that implements 0.2 accepts bundles written for 0.1 or 0.2.
-export type ContractVersion = "0.1" | "0.2";
+// A kernel that implements 0.4 accepts bundles written for 0.1, 0.2, 0.3 or 0.4.
+export type ContractVersion = "0.1" | "0.2" | "0.3" | "0.4";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -205,6 +205,109 @@ export interface CrmDealsWrite {
   upsertDeal(input: DealInput): Promise<Deal>;
 }
 
+// Contract 0.3 (issue #157): implied consent. A contact who bought from the
+// business ("purchase") or asked it something ("enquiry") may get marketing
+// messages on a channel for a limited time. The kernel sets the expiry from
+// the Owner's settings (defaults: about 2 years after a purchase, 6 months
+// after an enquiry) and records this plugin as the source. Express consent
+// and withdrawal are kernel-only: a plugin cannot write them, and implied
+// consent never outweighs a withdrawal.
+export interface ImpliedConsentInput {
+  readonly contactId: string;
+  readonly channel: "email" | "sms";
+  readonly reason: "purchase" | "enquiry";
+  // When the purchase or enquiry happened. Omitted: now. Not in the future.
+  readonly at?: Timestamp;
+}
+export interface CrmConsentWrite {
+  recordImpliedConsent(input: ImpliedConsentInput): Promise<{ readonly consentId: string; readonly expiresAt: Timestamp }>;
+}
+
+// Contract 0.4 (issue #168): the plugin's own contact fields, declared in
+// manifest.contactFields. Values by field name: text and choice and date
+// (YYYY-MM-DD) are strings, number a finite number, boolean true or false.
+// A plugin reads and writes only the fields it declares.
+export type ContactFieldValue = string | number | boolean;
+export interface CrmFieldsWrite {
+  // The plugin's own values on the contact (fields without a value are
+  // absent), or null when there is no such contact.
+  getContactFields(contactId: string): Promise<Readonly<Record<string, ContactFieldValue>> | null>;
+  // Sets each named field; null clears it. Fields not named keep their
+  // value. All or nothing: an undeclared field or a value that does not fit
+  // its type refuses the whole call. Returns the values after the write.
+  setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;
+}
+
+// Contract 0.4 (issue #158): segments, saved filters over contacts. A rule
+// is declarative, never code: every clause must hold. The kernel evaluates
+// it with its own SQL and its own consent check. Dates are relative (days),
+// counted from when the rule is evaluated.
+//   tag      the contact has the tag
+//   has      the contact has an email address or a phone number
+//   field    a contact field ("<plugin>.<name>"); operators by its type:
+//            text, choice: is, in, set; number: is, lt, lte, gt, gte, set;
+//            boolean: is, set; date: is, before, after, olderThanDays,
+//            withinDays, set
+//   event    timeline entries of one kind from one source ("core" or a
+//            plugin): ever, withinDays (one in the last N days), or
+//            lastOlderThanDays (at least one, none in the last N days)
+//   consent  the contact may get marketing on the channel now: consent,
+//            and not suppressed or on the do-not-contact list (people's
+//            segments only)
+// `not: true` negates a clause (not consent). At most 10 clauses.
+// A plugin's rule may use only its own contact fields, tags and addresses
+// only with crm.contacts.read, and event clauses only with crm.timeline.read,
+// and never a consent clause: a count must not tell a plugin who may get
+// marketing.
+export type SegmentClause =
+  | { readonly type: "tag"; readonly tag: string; readonly not?: true }
+  | { readonly type: "has"; readonly address: "email" | "phone"; readonly not?: true }
+  | {
+      readonly type: "field";
+      readonly field: string;
+      readonly op: "is" | "in" | "set" | "lt" | "lte" | "gt" | "gte" | "before" | "after" | "olderThanDays" | "withinDays";
+      readonly value?: string | number | boolean;
+      readonly values?: readonly string[];
+      readonly days?: number;
+      readonly not?: true;
+    }
+  | { readonly type: "event"; readonly source: string; readonly kind: string; readonly when: "ever" | "withinDays" | "lastOlderThanDays"; readonly days?: number; readonly not?: true }
+  | { readonly type: "consent"; readonly channel: "email" | "sms" };
+export interface SegmentRule {
+  readonly all: readonly SegmentClause[];
+}
+export interface Segment {
+  readonly id: string;
+  // Written by a workspace user or a plugin.
+  readonly name: UntrustedText;
+  readonly rule: SegmentRule;
+  // The plugin that saved it, or null for a workspace user.
+  readonly plugin: string | null;
+  readonly createdAt: Timestamp;
+  readonly updatedAt: Timestamp;
+}
+export interface SegmentCount {
+  // Contacts in the segment now. Never who may get marketing: that is for
+  // the people who approve a send.
+  readonly count: number;
+  readonly evaluatedAt: Timestamp;
+}
+export interface CrmSegmentsRead {
+  // The segments whose rules this plugin may evaluate (none with a consent
+  // clause).
+  listSegments(): Promise<Segment[]>;
+  // A saved segment by id, or a rule not saved. Refused (an error) when the
+  // rule uses what this plugin may not read, or matches too many contacts.
+  countSegment(segment: string | SegmentRule): Promise<SegmentCount>;
+}
+export interface CrmSegmentsWrite {
+  // Creates a segment, or with `id` changes one this plugin saved. A rule
+  // with problems refuses the call with an error naming each one.
+  saveSegment(input: { readonly id?: string; readonly name: string; readonly rule: SegmentRule }): Promise<Segment>;
+  // Only a segment this plugin saved. False when there is none.
+  deleteSegment(id: string): Promise<boolean>;
+}
+
 // ---------------------------------------------------------------------------
 // core.events
 // ---------------------------------------------------------------------------
@@ -214,6 +317,12 @@ export interface EventsEmit {
   emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;
 }
 
+// Core events (source "core") are listed in scopes.json `coreEvents`. One is
+// a duty, not a notice (contract 0.3, issue #163): crm.contact.deleted, with
+// the payload { contactId, deletionId, dealIds }, means an Owner deleted the
+// contact on the person's request. A plugin that keeps anything about
+// contacts subscribes to it and deletes what it keeps for that contactId
+// (and those dealIds); returning without an error confirms the deletion.
 export interface PluginEvent {
   readonly eventId: string;
   readonly type: string;
@@ -270,6 +379,70 @@ export interface ContactMessage {
   readonly channel: "email" | "sms";
   readonly subject?: string;
   readonly body: string;
+  // Contract 0.3 (issue #161): the name of one of the manifest's
+  // transactionalMessages, which the Owner approved at install. Omitted: the
+  // message is marketing, and the kernel refuses it unless the contact has
+  // consent for its channel, when it is queued and again when it is sent.
+  // A name the installed manifest does not declare is refused.
+  readonly messageClass?: string;
+  // Contract 0.4 (issue #167): the name of one of the manifest's
+  // automations. The message is sent at once, without a ticket of its own,
+  // only when all of these hold: an Owner or a Marketer turned the
+  // automation on and that approval still stands (not paused, stopped, past
+  // its end date, or changed by an update since); this call is a call step
+  // of the automation's workflow, in a run its trigger started; the channel,
+  // subject, body and messageClass are exactly one of its declared messages
+  // for this step; and its daily cap is not reached. Otherwise it gets its
+  // own ticket, as without this field. Consent, the suppression list and the
+  // daily sending limit are checked either way.
+  readonly automation?: string;
+}
+
+// Contract 0.4 (issue #167): what NOTIFY.contact returns for a message its
+// automation covered. `approvalId` is the sign-off that turned the
+// automation on. `status` "sent": the channel took it; "not_sent": it was
+// covered but did not go out, and `reason` (kernel text) says why (no
+// channel connected, consent withdrawn since, the channel refused it, or
+// this run step already sent it). Nothing retries it.
+export interface AutomatedSend {
+  readonly status: "sent" | "not_sent";
+  readonly approvalId: string;
+  readonly automation: string;
+  readonly reason?: string;
+}
+
+// Contract 0.4 (issue #159): a message written from a template. The plugin
+// keeps its templates (the kernel has no template store); it hands one over
+// with its own values, and the kernel renders it once, when the ticket is
+// created. The approver sees the rendered message, the template and every
+// value, and exactly the rendered text is sent, with the kernel's footer.
+//
+// Placeholders are logic-less: `{{ name }}` or `{{ name | default }}`, with
+// the names contact.name, contact.firstName (the first word of the name),
+// business.name, business.address (Settings, Business) and values.<key>.
+// No sections, conditions or raw output. A value is inserted as plain text
+// (HTML in it stays visible as text), is one line of at most 500 characters
+// with no control or hidden characters, and may never form or extend a link
+// or an address: put links in the template text, apart from any placeholder.
+// The default is used when the value is missing or empty; without one, a
+// missing value refuses the message.
+export interface MessageTemplate {
+  readonly subject?: string;
+  readonly body: string;
+}
+export interface TemplateMessage {
+  readonly contactId: string;
+  readonly channel: "email" | "sms";
+  readonly template: MessageTemplate;
+  // At most 20, keys a letter then letters, digits or _ (at most 40).
+  readonly values?: Readonly<Record<string, string>>;
+  readonly messageClass?: string;
+  // Contract 0.4 (issue #167), as on ContactMessage. A template message is
+  // covered only when its template is byte for byte the one the automation
+  // declares and it carries no values: the blanks the kernel fills (the
+  // contact's name, the business) are the only ones an automation sends
+  // without a ticket each.
+  readonly automation?: string;
 }
 
 export interface NotifyTeam {
@@ -277,13 +450,18 @@ export interface NotifyTeam {
 }
 export interface NotifyContact {
   // Gated: queued for approval, sent by the kernel after sign-off.
-  contact(message: ContactMessage): Promise<ApprovalTicket>;
+  // A TemplateMessage needs contract 0.4. A message that names an automation
+  // may be sent under its approval instead (0.4, issue #167).
+  contact(message: (ContactMessage | TemplateMessage) & { readonly automation: string }): Promise<ApprovalTicket | AutomatedSend>;
+  contact(message: ContactMessage | TemplateMessage): Promise<ApprovalTicket>;
 }
 
 // ---------------------------------------------------------------------------
 // core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.
 // `credential` names an entry in manifest http.credentials; the gateway adds
-// the secret, the plugin never sees it.
+// the secret, the plugin never sees it. It goes in the credential's `header`
+// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)
+// and replaces any value the plugin set for that header.
 // ---------------------------------------------------------------------------
 
 export interface HttpGetRequest {
@@ -402,7 +580,9 @@ export interface PublicForm {
   readonly submitLabel: string;
   readonly fields: readonly PublicFormField[];
   readonly tags?: readonly string[];
-  readonly consent?: { readonly purpose: "marketing"; readonly text: string };
+  // The consent covers email. doubleOptIn (default true) and confirmText are
+  // contract 0.3: the consent stays pending until the person confirms it.
+  readonly consent?: { readonly purpose: "marketing"; readonly text: string; readonly doubleOptIn?: boolean; readonly confirmText?: string };
   readonly event?: string;
   readonly thanksPath?: string;
 }
@@ -416,6 +596,10 @@ export interface ScopeBindings {
   "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };
   "crm.timeline.read": { CRM: CrmTimelineRead };
   "crm.timeline.write": { CRM: CrmTimelineWrite };
+  "crm.consent.write": { CRM: CrmConsentWrite };
+  "crm.fields.write": { CRM: CrmFieldsWrite };
+  "crm.segments.read": { CRM: CrmSegmentsRead };
+  "crm.segments.write": { CRM: CrmSegmentsRead & CrmSegmentsWrite };
   "crm.deals.read": { CRM: CrmDealsRead };
   "crm.deals.write": { CRM: CrmDealsRead & CrmDealsWrite };
   "events.emit": { EVENTS: EventsEmit };

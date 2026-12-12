@@ -46,6 +46,10 @@
           "crm.contacts.write",
           "crm.timeline.read",
           "crm.timeline.write",
+          "crm.consent.write",
+          "crm.fields.write",
+          "crm.segments.read",
+          "crm.segments.write",
           "crm.deals.read",
           "crm.deals.write",
           "events.emit",
@@ -86,7 +90,17 @@
             "properties": {
               "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
               "description": { "type": "string", "minLength": 1, "maxLength": 200 },
-              "hosts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/host" } }
+              "hosts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/host" } },
+              "header": {
+                "description": "Contract 0.3: the request header the gateway puts the secret in. Omitted: Authorization. Headers that frame, route or log the request (Host, Cookie, Content-Length and the like) are refused.",
+                "type": "string",
+                "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$"
+              },
+              "scheme": {
+                "description": "Contract 0.3: the word sent before the secret, such as Bearer, Basic or Token, or \"\" for the secret alone. Omitted: Bearer in the Authorization header, nothing in any other header. The secret is sent as connected (for Basic, connect the base64 of user:password).",
+                "type": "string",
+                "pattern": "^([!#$%&'*+.^_`|~0-9A-Za-z-]{1,32})?$"
+              }
             }
           }
         }
@@ -107,7 +121,15 @@
             "properties": {
               "type": { "$ref": "#/$defs/eventType" },
               "description": { "type": "string", "minLength": 1, "maxLength": 200 },
-              "payloadSchema": { "type": "object" }
+              "payloadSchema": { "type": "object" },
+              "readScopes": {
+                "description": "Contract 0.3: the read scopes a subscriber must hold to receive this event, because its payload carries that data. The kernel refuses to install a subscriber without them and never delivers the event to one.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "uniqueItems": true,
+                "items": { "enum": ["crm.contacts.read", "crm.timeline.read", "crm.deals.read"] }
+              }
             }
           }
         },
@@ -151,6 +173,14 @@
           "title": { "type": "string", "minLength": 1, "maxLength": 60 },
           "description": { "type": "string", "minLength": 1, "maxLength": 500 },
           "destructive": { "description": "Hint for MCP clients that the action removes or overwrites data.", "type": "boolean" },
+          "roles": {
+            "description": "Contract 0.3: the workspace roles whose people may run this action, from the shell or an AI client. Must include owner. Omitted: every role.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": { "enum": ["owner", "marketer", "staff"] }
+          },
           "inputSchema": { "description": "JSON Schema for the input, root type object, same keyword subset as this file.", "type": "object" }
         }
       }
@@ -193,6 +223,208 @@
                   }
                 }
               ]
+            }
+          }
+        }
+      }
+    },
+    "transactionalMessages": {
+      "description": "Contract 0.3. Message classes this plugin may send to a contact without marketing consent, such as an appointment reminder or a receipt. The Owner approves each one at install (shown on the consent screen); a new or changed class needs consent again. A NOTIFY.contact message names one with messageClass; a message without one is marketing and needs the contact's consent for its channel. Needs the scope notify.contact.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["name", "title", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "title": { "description": "Shown to the Owner at install and on every message's sign-off card, for example \"Appointment reminder\".", "type": "string", "minLength": 1, "maxLength": 80 },
+          "description": { "description": "What these messages say and why the contact expects them, without marketing.", "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    },
+    "automations": {
+      "description": "Contract 0.4. Automated follow-ups an Owner or a Marketer approves as a whole: one of this plugin's workflows, what starts it, and the exact text of every message its steps send. Declaring one turns nothing on: a person asks for it to be turned on with a daily cap and an end date, and once that is approved, a message a step sends that names the automation and matches one of its texts exactly is sent without a ticket of its own (still checked for consent, suppression and the daily sending limit). Any other message gets its own ticket. Needs the scopes notify.contact and workflows.run.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["name", "title", "description", "workflow", "trigger", "messages"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "title": { "description": "Shown on the sign-off card, for example \"Aftercare and refill follow-up\".", "type": "string", "minLength": 1, "maxLength": 80 },
+          "description": { "description": "What the automation does and for whom, in plain words.", "type": "string", "minLength": 1, "maxLength": 300 },
+          "workflow": { "description": "The name of one of this plugin's workflows. Its steps and their timing are part of what is approved.", "$ref": "#/$defs/identifier" },
+          "trigger": {
+            "description": "What starts the workflow: a run started from this command action, from a handler of this subscribed event, or from this cron. A run started any other way sends no message under the automation.",
+            "oneOf": [
+              { "type": "object", "required": ["action"], "additionalProperties": false, "properties": { "action": { "$ref": "#/$defs/identifier" } } },
+              { "type": "object", "required": ["event"], "additionalProperties": false, "properties": { "event": { "$ref": "#/$defs/eventType" } } },
+              { "type": "object", "required": ["cron"], "additionalProperties": false, "properties": { "cron": { "$ref": "#/$defs/identifier" } } }
+            ]
+          },
+          "messages": {
+            "description": "Every message the automation sends, exactly as sent: the call step that sends it, the channel, either the subject (email only) and the body or a template, and the transactional class if it has one. A text or template that differs in any character is not covered. A template may use only the blanks the kernel fills (contact.name, contact.firstName, business.name, business.address), never values.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "required": ["action", "channel"],
+              "oneOf": [{ "required": ["body"] }, { "required": ["template"] }],
+              "additionalProperties": false,
+              "properties": {
+                "action": { "description": "The command action, a call step of the workflow, whose call sends this message.", "$ref": "#/$defs/identifier" },
+                "channel": { "enum": ["email", "sms"] },
+                "subject": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "body": { "type": "string", "minLength": 1, "maxLength": 10000 },
+                "template": {
+                  "description": "The template the step sends with NOTIFY.contact (contract 0.4, issue #159), byte for byte.",
+                  "type": "object",
+                  "required": ["body"],
+                  "additionalProperties": false,
+                  "properties": { "subject": { "type": "string", "minLength": 1, "maxLength": 200 }, "body": { "type": "string", "minLength": 1, "maxLength": 10000 } }
+                },
+                "messageClass": { "description": "One of transactionalMessages. Omitted: a marketing message, which needs the contact's consent.", "$ref": "#/$defs/identifier" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "contactFields": {
+      "description": "Contract 0.4. Details this plugin keeps on contacts, such as a favourite nail shade or a membership level. The kernel stores the values with the contact under \"<name>.<field>\", shows them on the contact under this plugin's name, and lets segments and templates use them. The plugin reads and writes only its own fields (CRM.getContactFields, CRM.setContactFields). The Owner sees each field at install; a new or changed field needs consent again. Needs the scope crm.fields.write.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["name", "title", "type"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/identifier" },
+          "title": { "description": "The label on the contact and the consent screen, for example \"Nail shade\".", "type": "string", "minLength": 1, "maxLength": 80 },
+          "description": { "description": "What the value means and where it comes from.", "type": "string", "minLength": 1, "maxLength": 300 },
+          "type": {
+            "description": "text: 1 to 500 characters. number: a finite number. boolean: true or false. date: a calendar day, YYYY-MM-DD. choice: one of options.",
+            "enum": ["text", "number", "boolean", "date", "choice"]
+          },
+          "options": {
+            "description": "The values of a choice field, and only of one.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+          }
+        }
+      }
+    },
+    "provider": {
+      "description": "Contract 0.4. Makes this plugin a message provider for one channel: a description the kernel carries out, never plugin code. When an Owner picks it for the channel in Settings, the kernel sends every approved message on that channel with one HTTPS request built from this description, through the gateway, after its own checks (consent, suppression, do-not-contact, footer, daily limits). Needs http with the endpoint's host and, when a key is sent, the credential.",
+      "type": "object",
+      "required": ["channel", "request", "response"],
+      "additionalProperties": false,
+      "properties": {
+        "channel": { "description": "The channel this provider carries.", "enum": ["email", "sms"] },
+        "request": {
+          "type": "object",
+          "required": ["url", "method", "format", "fields"],
+          "additionalProperties": false,
+          "properties": {
+            "url": { "description": "The endpoint: an https URL on a host in http.allowedHosts, default port, no user info.", "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 500 },
+            "method": { "enum": ["POST", "PUT"] },
+            "credential": { "description": "The http.credentials entry sent with each request, in its declared header.", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+            "format": { "description": "json: a JSON object (a dotted name nests). form: application/x-www-form-urlencoded.", "enum": ["json", "form"] },
+            "fields": {
+              "description": "The request body, field by field. Each field is either one of the kernel's message fields (from) or a fixed text (value). Nothing else reaches the provider.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 24,
+              "items": {
+                "type": "object",
+                "required": ["name"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(\\.[A-Za-z][A-Za-z0-9_-]{0,63}){0,3}$" },
+                  "from": { "description": "to: the recipient's address. text: the message text as sent (for email, the approved body and the kernel's footer). subject: email only. from: the Owner's sender (Settings). fromName, replyTo, unsubscribeUrl: email only, left out when there is none.", "enum": ["to", "text", "subject", "from", "fromName", "replyTo", "unsubscribeUrl"] },
+                  "value": { "description": "A fixed text sent as is.", "type": "string", "minLength": 1, "maxLength": 200 }
+                }
+              }
+            },
+            "unsubscribe": {
+              "description": "Email only. Where the provider takes the one-click unsubscribe pair. You name the two targets; the kernel fills the values: List-Unsubscribe as <the person's https unsubscribe link> and List-Unsubscribe-Post as List-Unsubscribe=One-Click. Sent for marketing email whose link is https, and left out otherwise. in headers: HTTP request headers named as the provider documents them (never a header that could carry a key or change how the request is sent). in fields: body fields.",
+              "type": "object",
+              "required": ["in", "listUnsubscribe", "listUnsubscribePost"],
+              "additionalProperties": false,
+              "properties": {
+                "in": { "enum": ["headers", "fields"] },
+                "listUnsubscribe": { "description": "The header or body field name that takes List-Unsubscribe.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(\\.[A-Za-z][A-Za-z0-9_-]{0,63}){0,3}$" },
+                "listUnsubscribePost": { "description": "The header or body field name that takes List-Unsubscribe-Post.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(\\.[A-Za-z][A-Za-z0-9_-]{0,63}){0,3}$" }
+              }
+            }
+          }
+        },
+        "response": {
+          "type": "object",
+          "required": ["messageId"],
+          "additionalProperties": false,
+          "properties": {
+            "messageId": { "description": "JSON Pointer to the provider's message id in a 2xx JSON answer, for example /id.", "type": "string", "pattern": "^(/[A-Za-z0-9_-]{1,64}){1,8}$" }
+          }
+        },
+        "errors": {
+          "description": "Which 4xx answers mean what, in the kernel's own words. The provider's text is never shown. Unlisted: 401 and 403 auth, 429 rate_limited, any other 4xx rejected; every 5xx is unavailable.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["status", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "status": { "type": "integer", "minimum": 400, "maximum": 499 },
+              "reason": { "enum": ["invalid_recipient", "rejected", "auth", "rate_limited", "account", "unavailable"] }
+            }
+          }
+        },
+        "dailyLimit": { "description": "The provider's own limit of messages a UTC day, when lower than the Owner's. Messages over it wait for the next day.", "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "events": {
+          "description": "Delivery callbacks the provider posts to /_os/p/<plugin name>, signed with HMAC-SHA-256 under a secret the Owner pastes in Settings. Only the event type and the address are read.",
+          "type": "object",
+          "required": ["signature", "type", "address", "types"],
+          "additionalProperties": false,
+          "properties": {
+            "signature": {
+              "type": "object",
+              "required": ["header", "encoding"],
+              "additionalProperties": false,
+              "properties": {
+                "header": { "description": "The header holding the signature.", "type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$" },
+                "prefix": { "description": "Text before the signature in that header, such as sha256=.", "type": "string", "pattern": "^[A-Za-z0-9=:_-]{1,16}$" },
+                "encoding": { "enum": ["hex", "base64"] },
+                "timestampHeader": { "description": "A header with the Unix time in seconds; when given, the signed text is <timestamp>.<body> and the time must be within 5 minutes.", "type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$" }
+              }
+            },
+            "list": { "description": "JSON Pointer to the list of events; left out, the body is one event.", "type": "string", "pattern": "^(/[A-Za-z0-9_-]{1,64}){1,8}$" },
+            "type": { "description": "JSON Pointer, inside one event, to its type.", "type": "string", "pattern": "^(/[A-Za-z0-9_-]{1,64}){1,8}$" },
+            "address": { "description": "JSON Pointer, inside one event, to the recipient's address.", "type": "string", "pattern": "^(/[A-Za-z0-9_-]{1,64}){1,8}$" },
+            "types": {
+              "description": "Which provider event types the kernel acts on. Any other type is ignored.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "required": ["value", "event"],
+                "additionalProperties": false,
+                "properties": {
+                  "value": { "type": "string", "minLength": 1, "maxLength": 64 },
+                  "event": { "description": "hard_bounce (email or sms), complaint (email), stop (sms).", "enum": ["hard_bounce", "complaint", "stop"] }
+                }
+              }
             }
           }
         }
@@ -251,13 +483,15 @@
         },
         "tags": { "description": "Added to the contact on every submission.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 40 } },
         "consent": {
-          "description": "An unticked checkbox with exactly this text; ticking it stores a consent record.",
+          "description": "An unticked checkbox with exactly this text; ticking it stores a consent record for email (contract 0.3: pending until confirmed, unless doubleOptIn is false).",
           "type": "object",
           "required": ["purpose", "text"],
           "additionalProperties": false,
           "properties": {
             "purpose": { "enum": ["marketing"] },
-            "text": { "type": "string", "minLength": 1, "maxLength": 500 }
+            "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+            "doubleOptIn": { "description": "Contract 0.3. Email consent from this form stays pending until the person confirms it from a confirmation email the kernel sends. Omitted: true.", "type": "boolean" },
+            "confirmText": { "description": "Contract 0.3. The opening of the confirmation email, approved with the form. The kernel adds the confirm link, the business identity and that nothing more is sent without confirming. Omitted: the kernel's own wording.", "type": "string", "minLength": 1, "maxLength": 500 }
           }
         },
         "event": { "description": "Emitted by the kernel on each submission. Starts with \"<name>.\" and is listed in events.emits.", "$ref": "#/$defs/eventType" },
