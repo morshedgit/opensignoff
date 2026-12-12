@@ -27,7 +27,7 @@ Everything else (templates, lists, campaigns, page builders, automations) is a p
 | `worker/kernel/deletion.ts`, `do-not-contact.ts` | Contact deletion on request and the do-not-contact list (section 20) |
 | `worker/kernel/approvals.ts` | The approval queue, who may decide, the card's payload and digest, performers (section 9) |
 | `worker/kernel/assets.ts` | Uploaded files, the check of `APPROVALS.request` input, public images |
-| `worker/kernel/sends.ts` | The gate's send verb: one email to a list, standing rules, delivery (section 21) |
+| `worker/kernel/sends.ts` | The gate's send verb: approvable items, their approval, sending under them, delivery (section 21) |
 | `worker/kernel/send-limits.ts` | Sending limits (section 18) |
 | `worker/kernel/email-channel.ts`, `outbound.ts` | The email channel, the footer, the test channel (section 11) |
 | `worker/kernel/pages.ts` | The gate's publish verb and the business identity (section 14) |
@@ -49,7 +49,7 @@ One D1 database, binding `DB`. No `database_id` is committed; Wrangler finds the
 
 The kernel applies its own schema (`schema.ts`) the first time an isolate uses the database. Statements are `IF NOT EXISTS` where SQLite allows it, each migration runs in one D1 batch (one transaction), and the record in `_kernel_migrations` is `INSERT OR IGNORE`, so two isolates starting together do not conflict. Migrations are append only. A database that holds a migration this code does not know (the Worker was rolled back, D1 was not) makes `/api`, `/mcp` and the public router answer a plain `503` before any handler runs, so nothing is written.
 
-Plugin data stays in each plugin's own facet SQLite (docs/loader.md). Approval tickets live in the `ApprovalQueue` Durable Object. D1 holds the kernel's tables: users, sessions, login attempts, MCP tokens, the vault, contacts, the timeline, tags, contact field values, consent records, the suppression and do-not-contact lists, contact deletions, the plugin registry, events, workflow runs, the plugin log, notifications, assets and public assets, the store (`things`, `thing_links`), sends, send recipients and standing rules, published pages, form counters, previews, and the Owner's settings (business identity, email sender, sending limits).
+Plugin data stays in each plugin's own facet SQLite (docs/loader.md). Approval tickets live in the `ApprovalQueue` Durable Object. D1 holds the kernel's tables: users, sessions, login attempts, MCP tokens, the vault, contacts, the timeline, tags, contact field values, consent records, the suppression and do-not-contact lists, contact deletions, the plugin registry, events, workflow runs, the plugin log, notifications, assets and public assets, the store (`things`, `thing_links`), item approvals, their frozen audiences and sends, published pages, form counters, previews, and the Owner's settings (business identity, email sender, sending limits).
 
 ## 2. Identity
 
@@ -90,7 +90,9 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `GET /api/suppressions`; `DELETE /api/suppressions/:id` | owner | section 19 |
 | `GET /api/settings/provider-events`; `POST`, `DELETE /api/settings/provider-events/:name/secret` | owner | section 19 |
 | `GET /api/approvals`; `GET /api/approvals/:id`; `POST /api/approvals/:id/decision` | any role | section 9 |
-| `GET /api/approvals/:id/content`, `/content/bare` | any role, who may read the ticket | the document a gate ticket sends or publishes, in a sandboxed frame (docs/shell.md section 3) |
+| `GET /api/approvals/:id/content`, `/content/bare` | any role, who may read the ticket | the page a publish ticket would serve, in a sandboxed frame (docs/shell.md section 3) |
+| `GET /api/approvals/:id/samples` | any role, who may read the ticket | a send approval's samples View for its item, in a sandboxed frame (section 21) |
+| `POST /api/approvals/:id/withdraw` | owner, marketer | withdraws an active send approval; `409 approval.not_active` otherwise (section 21) |
 | `GET /api/assets/:id`; `POST /api/assets` | any role; owner, marketer | uploaded files |
 | `GET /api/pages`; `POST /api/pages/unpublish` | any role; owner, marketer | live pages; take one down |
 | `GET /api/kinds`; `GET /api/store/:kind[/:id]` | any role | docs/store.md |
@@ -143,11 +145,11 @@ Tickets live in the `ApprovalQueue` Durable Object, one per workspace. Deciding 
 
 - **What makes a ticket:** a gated stub call (`gate.send`, `gate.publish`, `http.write`), `APPROVALS.request`, a workspace user's `request_approval` over MCP, and the kernel's own install, upgrade and uninstall requests.
 - **Expiry.** 30 days by default, or `expiresIn` for `APPROVALS.request` (at most 365 days). A ticket past its time cannot be decided.
-- **A Workflow per ticket** (`TicketWorkflow`). It notifies the people who may decide, in the kernel's own words, waits for the decision until the ticket expires, expires it if nobody answered, ends a gate send or rule whose ticket was not approved, and then calls the plugin's `approvalDecided` handler.
+- **A Workflow per ticket** (`TicketWorkflow`). It notifies the people who may decide, in the kernel's own words, waits for the decision until the ticket expires, expires it if nobody answered, ends a send approval whose ticket was not approved, and then calls the plugin's `approvalDecided` handler.
 - **States:** `pending`, `approved`, `rejected`, `changes_requested`, `expired`, and `withdrawn` (the kernel closed it because its plugin was uninstalled or its contact deleted; a plugin sees it as `expired`).
-- **Who decides.** Owners decide every ticket. Marketers also decide `gate.send` tickets: a send or a standing rule. Installs, upgrades, uninstalls, `gate.publish` and `http.write` stay Owner only (a call to a partner is the one path that can spend money, and the kernel cannot tell a spend from a send). `APPROVALS.request` and `request_approval` may name a workspace user as approver, who may then decide it too. Who asked for a ticket or ran the action that queued it never matters for deciding. A ticket a user may not read is `404 approval.unknown`.
+- **Who decides.** Owners decide every ticket. Marketers also decide `gate.send` tickets: an item to send (a one-time email, a campaign or an automation). Installs, upgrades, uninstalls, `gate.publish` and `http.write` stay Owner only (a call to a partner is the one path that can spend money, and the kernel cannot tell a spend from a send). `APPROVALS.request` and `request_approval` may name a workspace user as approver, who may then decide it too. Who asked for a ticket or ran the action that queued it never matters for deciding. A ticket a user may not read is `404 approval.unknown`.
 - **Who reads.** Besides those who may decide, the user who asked for a sign-off (`requestedBy`) and the user who ran the plugin action that queued a gated request (`runBy`) see it and how it ended ("Requested by you" in the inbox, `list_approvals` over MCP).
-- **The card and its digest.** The kernel builds the card's payload from the stored request and computes a digest of it with the shell's own `src/shell/digest.ts`. Approve without a digest is `400 digest.required`; a digest that differs from the payload now is `409 approval.changed`. So an approval always matches what was shown. Payload kinds: `email_send`, `email_rule`, `page_publish`, `http_send`, `request`, `plugin_install`, `plugin_upgrade`, `plugin_uninstall`.
+- **The card and its digest.** The kernel builds the card's payload from the stored request and computes a digest of it with the shell's own `src/shell/digest.ts`. Approve without a digest is `400 digest.required`; a digest that differs from the payload now is `409 approval.changed`. So an approval always matches what was shown. Payload kinds: `email_item`, `page_publish`, `http_send`, `request`, `plugin_install`, `plugin_upgrade`, `plugin_uninstall`.
 - **Gate cards show the real content.** An email card carries the whole email as it goes out (the plugin's HTML with the kernel's footer, the personal unsubscribe link shown as a stand-in), the text version with its footer, the purpose, the business the footer names, and for a send the recipient count, how many were left out for having no email address, and the first five recipients. A page card carries the whole document as it will be served, its form settings and the page it replaces. The app shows these documents in sandboxed frames (docs/shell.md section 3).
 - **An approved action that fails.** Approving records the decision first; then the kernel performs the stored request. If that fails, the ticket stays `approved` with `result.value = { ok: false, error, reason }`, the card says "Approved, but it failed" with the kernel's reason, the plugin log gets an `approval.failed` line, and the approver, the Owners, the person who ran the action and the requester get one in-app notice (at most once per plugin every 10 minutes). Nothing retries it; asking again makes a new ticket. A partner answering 4xx or 5xx is a failed `http.write`; the partner's status, headers and body stay in the result as quoted data.
 - **Assets.** A person (Owner or Marketer) uploads a file (`POST /api/assets`: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF or plain text, at most 1 MiB) and a plugin refers to its id in an approval item. Images an approved page or email links at `/_os/a/<id>` become public (docs/public.md section 11).
@@ -178,14 +180,14 @@ Tickets live in the `ApprovalQueue` Durable Object, one per workspace. Deciding 
 
 - **`EVENTS.emit`** checks the payload against the manifest's `payloadSchema` when there is one, stores the event (an object, at most 64 KiB as JSON) and starts one `EventWorkflow`, which delivers it to each installed plugin that subscribes and holds `events.subscribe`, the core event's read scope, and the emitter's `readScopes`. The scopes are checked again at delivery; a subscriber held back gets an `event.withheld` log line and the Owners one notice. Delivery to one subscriber is retried twice. At least once: a handler can see an event twice.
 - **Core events:** `crm.contact.created`, `crm.contact.updated` (only when something changed), `crm.timeline.appended`, `crm.contact.deleted` (section 20), and `form.sent`, which goes only to the plugin that published the page (docs/public.md section 7). A failure to emit never fails the write.
-- **After an event is delivered** to a plugin, the plugin's active standing rules on that event type send their email to the contact the payload names (section 21).
+- **While a plugin handles a `form.sent`** from its own page, it may send an approved automation item to the contact of that post (section 21).
 - **Event loops.** Every event carries its causation chain. The kernel never delivers an event to a plugin whose handler is already on the chain (no echo), stops a chain at 5 handler hops, and lets a plugin cause at most 60 events a minute inside chains and 1,000 core events a minute from writes outside any chain. A cut event is stored as `cut`, logged, and the Owners are told at most once per plugin every 10 minutes.
 - **Per-call stubs.** Every call into a plugin (action, handler, cron, `approvalDecided`, workflow step) gets stubs minted for that call alone. A stub whose call has ended, or that is used more than 5 minutes after its call started, is refused and logged. The Dynamic Worker is loaded with an empty `env`, so no long-lived stub exists in the plugin's isolate.
 - **Cron.** One Cron Trigger, every minute (`cron.ts`). It runs the plugin crons whose five-field UTC schedule matches, sends the next recipients of approved sends (section 21), and deletes expired sessions, old login attempts, old plugin log lines, ended form counter windows and old sending counters.
 
 ## 13. Uninstall
 
-An Owner asks (Plugins screen or MCP `request_uninstall`); the ask becomes a `kernel.uninstall` ticket only an Owner can approve. Approving it stops the plugin's actions, handlers, crons and workflow runs, withdraws its pending tickets, takes its public pages down, ends its standing rules and cancels its sends not yet sent, removes its keys and removes it from the registry. Its log stays. Its database, its contact field values and its store things are kept for 30 days (or deleted at once if the ticket says so); a later install of the same name chooses to restore them or start clean. docs/loader.md has the details.
+An Owner asks (Plugins screen or MCP `request_uninstall`); the ask becomes a `kernel.uninstall` ticket only an Owner can approve. Approving it stops the plugin's actions, handlers, crons and workflow runs, withdraws its pending tickets, takes its public pages down, withdraws its send approvals and cancels its emails not yet sent, removes its keys and removes it from the registry. Its log stays. Its database, its contact field values and its store things are kept for 30 days (or deleted at once if the ticket says so); a later install of the same name chooses to restore them or start clean. docs/loader.md has the details.
 
 ## 14. Published pages
 
@@ -215,9 +217,9 @@ One row in `contact_consents` per thing that happened: consent given or withdraw
 
 Three Owner settings (Settings, Sending limits), each change kept with who made it:
 
-- **Recipients per send** (`sendRecipients`, default 2,000): the most contact ids one `GATE.send` may name.
-- **Messages per day** (`dailyMessages`, default 1,000): emails sent per UTC day over every plugin. An approved send over it is not lost: what is left waits for the next UTC day and the cron sends it. A send the channel refuses gives its place back.
-- **Waiting send requests per plugin** (`pendingPerPlugin`, default 50): a new ask over it is refused with the kernel's reason, and the Owners get one notice per plugin per UTC day.
+- **Recipients per item** (`sendRecipients`, default 2,000): the most contacts one item's audience may resolve to when approval is asked.
+- **Messages per day** (`dailyMessages`, default 1,000): emails sent per UTC day over every plugin. An approved email over it is not lost: it is `queued` and the cron sends it the next UTC day, unless its approval ended in between. An email the channel refuses gives its place back.
+- **Waiting send requests per plugin** (`pendingPerPlugin`, default 50): a new `GATE.ask` over it is refused with the kernel's reason, and the Owners get one notice per plugin per UTC day.
 
 `gate.publish` has its own fixed cap of 10 waiting tickets per plugin.
 
@@ -232,34 +234,35 @@ Three Owner settings (Settings, Sending limits), each change kept with who made 
 An Owner deletes a contact when the person asks (the contact's page, `POST /api/contacts/:id/delete`). The kernel:
 
 1. lists a one-way fingerprint of the contact's email address on the do-not-contact list, so an import, a plugin or a form cannot make the address marketable again;
-2. in one D1 batch deletes the contact, its timeline, consent records, contact field values and tags, removes it from every send's frozen recipient list, and replaces its id, email and phone in other kernel tables (other timeline entries, events, the plugin log, notifications, workflow outcomes) with a neutral marker;
+2. in one D1 batch deletes the contact, its timeline, consent records, contact field values and tags, removes it from every item's frozen audience, and replaces its id, email and phone in other kernel tables (other timeline entries, events, the plugin log, notifications, workflow outcomes) with a neutral marker;
 3. withdraws every pending ticket that holds the contact's data and removes that data from every ticket, decided or not;
 4. records the deletion with no personal detail (who, when, counts) and, for each plugin that could hold the contact's data, whether it confirmed;
 5. emits `crm.contact.deleted` (`{ contactId, deletionId }`). A plugin confirms by handling it without an error; one that does not subscribe, or whose handler fails, is listed as not confirmed and gets an attention line in its log.
 
 The name is not swept from free text, because a short name would match unrelated text. Only an Owner lifts an address from the do-not-contact list (`POST /api/do-not-contact/remove`), and every removal is recorded.
 
-## 21. The gate: send and standing rules
+## 21. The gate: approvable items and sending under them
 
-`sends.ts` is the gate's send verb. A plugin with `gate.send` asks; the kernel freezes, an Owner or a Marketer approves, the kernel sends.
+`sends.ts` is the gate's send verb (issue #244). The kernel does not know what a campaign is. What goes out is an item of a kind a plugin declared with `approval` (docs/contract.md section 3, docs/store.md section 9): a one-time email, a campaign or an automation. Approving the item is enough for everything it sends; the plugin renders each person's email.
 
-**`GATE.send({ to, subject, html, text, purpose })`**
+**`GATE.ask({ item })`**, or MCP `request_send_approval`
 
-- The footer is added after the plugin's HTML. A plugin's HTML could hide it in the HTML part (styles can hide anything after them); the text part and the List-Unsubscribe header still carry the unsubscribe link, and the card shows both the styled and the bare view, so the approver sees what the person will see.
-- Checked when asked: a one-line subject of 1 to 200 characters, HTML up to 500,000 characters, text up to 100,000, a purpose of `marketing` or `transactional`, 1 to the recipient limit of contact ids that all exist, at least one with an email address, the business name and address set, and the sender set when the channel needs it. Anything wrong throws and nothing is queued.
-- Frozen: the message, the business the footer names, and the recipients (each contact's id and address at that moment) in `sends` and `send_recipients`. Contacts without an email address are left out and counted.
-- After a yes: the images the email links at `/_os/a/<id>` become public, and sending starts at once.
-- **Delivery** (`deliverSends`, also run by the cron every minute): one recipient at a time, each claimed right before it is sent, at most 50 a run and for at most 50 seconds. For each one, just before sending: the contact still exists and still has that address; the address is not suppressed; for marketing, the contact has valid consent (section 17); the business in Settings is still the one approved; a channel is connected; the daily limit has room. A recipient that fails a check is `skipped` with the kernel's reason; a changed business or a missing channel stops the whole send. A recipient whose run stopped part-way is marked `unknown` and never sent again. Each sent email adds a `message.sent` entry to the contact's timeline.
-- **`sendStatus(approvalId)`**: `pending`, `sending`, `done`, `stopped`, `rejected`, `expired`, `withdrawn` or `failed`, with the counts sent, skipped and failed.
+- Checked when asked: the item is of one of the plugin's approvable kinds; the business name and address are set, and the sender when the channel needs it; the audience resolves to 1 to the recipient limit of contacts (contacts without an email address are left out and counted), with the plugin's own search rights; the pending cap. Anything wrong throws and nothing is queued.
+- Frozen in `item_approvals` and `item_audience`: the item's digest (its name and data), the purpose, the business the footer names, and each recipient's id and address at that moment. An automation (`on: form.sent`) has no audience.
+- The card (`email_item`): the kind's card fields, the samples View (`GET /api/approvals/:id/samples`), the recipient count with the first names, the purpose. An Owner or a Marketer decides.
+- After a yes: the approval is `active`; an earlier active approval of the same item becomes `replaced`; the uploads the item links at `/_os/a/<id>` become public. A no, an expiry or a withdrawn ticket ends it (`rejected`, `expired`, `withdrawn`).
 
-**`GATE.rule({ on, send })`**
+**`GATE.send({ under, to, subject, html, text, purpose? })`**
 
-- A standing rule, approved once. `on` must be `form.sent`, the one event a person outside causes: an event the plugin emits (a cron could emit one per contact) or one the kernel raises from its own writes (a send writes `message.sent` to the timeline) could set the rule off again and again, so any other `on` is refused. The plugin must subscribe to `form.sent`. The card shows the event and the exact email.
-- Once approved, each form post on the plugin's pages makes a one-recipient send of that exact email to the contact the post names, delivered through the same checks. Once per rule and event, so an event delivered twice sends once.
-- A transactional rule sends to any address a visitor types into the form, with no consent needed; it is limited by the form limits (section 16), not by consent. Keep such a rule to a short thank-you.
-- Asking again makes a new ticket; when it is approved the old rule becomes `replaced`. An Owner or a Marketer switches an active rule off at once (the app's `POST /api/rules/:id/stop`, MCP `stop_rule`; `GET /api/rules` and `list_rules` list them); it becomes `stopped`.
-- A send stops, and what is still queued is cancelled, when its plugin no longer holds `gate.send` (checked for every send in each delivery run) or is uninstalled. Uninstalling also ends the plugin's rules.
-- **`ruleStatus(approvalId)`**: `pending`, `active`, `replaced`, `rejected`, `expired`, `withdrawn` or `stopped`, with how many it sent.
+- Refused (it throws), each with its own reason: the item has no active approval (still pending, `changed` by a save, withdrawn); its digest no longer matches (the approval becomes `changed`); `purpose` is not the item's; `to` is not in the frozen audience; for an automation, the call is not handling a `form.sent` from the plugin's own page, posted after the approval, whose contact is `to` (the kernel reads the post from the call's causation chain); the plugin no longer holds `gate.send`; this item already went to this contact (an automation: for this post). Once per contact is a unique key in `sends`, per item, across approvals.
+- Otherwise one row in `sends` and delivery at once. The result is `sent`, `skipped` with the kernel's reason, `queued` (over the daily limit), `failed`, `unknown` or `cancelled`.
+- **Delivery** (`deliverSends`, also run by the cron every minute): one email at a time, each claimed right before it is sent, at most 50 a run and for at most 50 seconds. Just before sending: the approval is still active, the plugin still holds `gate.send` and is installed, the item is unchanged and the business in Settings is still the one approved, or the email is `cancelled`; then the contact still exists and still has that address, the address is not suppressed, a marketing email has valid consent and no stop (section 17; an address on the do-not-contact list has none), a channel is connected, the daily limit has room, or it is `skipped` or waits. An email whose run stopped part-way is marked `unknown` and never sent again. Each sent email adds a `message.sent` entry to the contact's timeline; marketing email gets the footer, the unsubscribe link and the List-Unsubscribe headers. The HTML and text are cleared once an email is settled.
+- The footer is added after the plugin's HTML. A plugin's HTML could hide it in the HTML part (styles can hide anything after them); the text part and the List-Unsubscribe header still carry the unsubscribe link, and the samples View and card fields show the approver what the plugin will send.
+- A transactional automation sends to any address a visitor types into the form, with no consent needed; it is limited by the form limits (section 16), not by consent. Keep it to a short thank-you.
+
+**`GATE.status(item)`**: the latest approval's `state`, `purpose`, `on`, `recipients`, `unsent` (approved for and not yet sent) and `sent`, or null.
+
+**Ending an approval.** Saving or deleting the item ends its pending and active approvals (`changed`). An Owner or a Marketer withdraws an active one (Withdraw in the approval list, `POST /api/approvals/:id/withdraw`, MCP `withdraw_approval`): it becomes `withdrawn` and its queued emails are cancelled at once. Uninstalling the plugin withdraws all of its approvals and cancels its queued emails. A plugin that no longer holds `gate.send` is refused, and its queued emails are cancelled at delivery. `get_approval` and the approval list show where an approval stands and how many emails went out under it.
 
 ## 22. Contact fields declared by plugins
 

@@ -88,7 +88,7 @@ What leaves the system goes through the gate with a person's sign-off.
 Each has two checks:
 
 - **Ask**, before a ticket exists: for email, the item's kind declares approval and is the plugin's, the audience resolves to at least one contact with an address, the business identity and sender are set; for a page, the content's shape and size, the path, the keep rules. A problem throws and nothing is queued.
-- **Release**, after the yes, each time something leaves: for email, the item still approved and unchanged, the contact one it was approved for and not yet sent it, then per person the address still the contact's, the suppression and do-not-contact lists, consent for marketing, the business unchanged, a channel connected, the daily limit; for a page, that the plugin still holds the scope and the path is still its own.
+- **Release**, after the yes, each time something leaves: for email, the item still approved and unchanged, the contact one it was approved for and not yet sent it, then per person the address still the contact's, the suppression list, consent for marketing (none on the do-not-contact list), the business unchanged, a channel connected, the daily limit; for a page, that the plugin still holds the scope and the path is still its own.
 
 A plugin that builds a campaign therefore declares a campaign kind with `approval` whose items hold the content and the audience (contact ids or a contact search), asks for one item's approval, and once it is approved renders each person's email and sends it with `GATE.send`. The kernel never renders or interprets a template.
 
@@ -183,7 +183,7 @@ Approve, Reject and Request changes work as for any ticket; Owners and Marketers
 - the plugin still holds `gate.send`;
 - this item was not already sent to this contact (for an automation, for this post). Once per contact is per item, across approvals: approving an edited item again sends nothing twice to the people already sent it.
 
-Then every check for one person applies, as for any email: consent and stops for marketing, the suppression and do-not-contact lists, the footer, the unsubscribe link and List-Unsubscribe headers on marketing, the daily limit (an email over it is `queued` for the next day), the pending cap at the ask. Links to the business site carry `os_s`, the send's id. Each email sent is a `message.sent` entry on the contact's timeline.
+Then every check for one person applies, as for any email: consent and stops for marketing, the suppression list, the do-not-contact list for marketing, the footer, the unsubscribe link and List-Unsubscribe headers on marketing, the daily limit (an email over it is `queued` for the next day), the pending cap at the ask. Links to the business site carry `os_s`, the send's id. Each email sent is a `message.sent` entry on the contact's timeline.
 
 `GATE.status(item)` gives the latest approval's state and `unsent`, the contacts approved for and not yet sent it, so a plugin's send action loops over `unsent`.
 

@@ -74,7 +74,7 @@ The loader id is a hash of the whole bundle, so a manifest-only change (for exam
 | Credentials go only to their own hosts and are added by the kernel | `gateway.ts` | "a credential is only sent to its own hosts", "the plugin cannot set its own Authorization header" |
 | Redirects are not followed | `redirect: "manual"` | "redirects are not followed to another host" |
 | https on the default port, no user info | `gateway.ts` | "only https on the default port" |
-| Every `requiresApproval` scope returns a ticket and performs nothing until approved | `stubs.ts` (`GATE.send`, `GATE.rule`, `GATE.publish`, `HTTP.send`, `APPROVALS.request`), `approvals.ts` | the per-scope test, driven by `scopes.json` |
+| Every `requiresApproval` scope returns a ticket and performs nothing until approved | `stubs.ts` (`GATE.ask`, `GATE.publish`, `HTTP.send`, `APPROVALS.request`), `approvals.ts` | the per-scope test, driven by `scopes.json` |
 | A decision happens once; rejected performs nothing | `ApprovalQueue.decide`, `decideApproval` | "a decided ticket cannot be decided again" and the per-scope test |
 | Install and upgrade wait for approval | `install.ts` `requestInstall`, `requestUpgrade` | "install creates a pending ticket and does nothing until approved", "rejecting the install leaves nothing installed" |
 | An upgrade that needs consent is refused without it | `PluginSupervisor.install` | "an upgrade that needs consent is refused without it" |
