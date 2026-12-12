@@ -371,7 +371,7 @@
             "$ref": "#/$defs/identifier"
           },
           "title": {
-            "description": "The label on the contact and the consent screen, for example \"Nail shade\".",
+            "description": "The label on the contact and the consent screen, for example \"Favourite colour\".",
             "type": "string",
             "minLength": 1,
             "maxLength": 80

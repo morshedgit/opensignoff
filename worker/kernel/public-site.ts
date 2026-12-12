@@ -19,10 +19,9 @@
 // and no response sets a cookie.
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
-import { errorMessage, type KernelEnv } from "./env.ts";
+import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
 import { publicAsset, PUBLIC_ASSET_PATH } from "./assets.ts";
-import { FORM_PATH, handleFormPost, withTokens, type FormEnv } from "./forms.ts";
-import { livePage } from "./pages.ts";
+import { FORM_PATH, handleFormPost, livePage, withTokens, type FormEnv } from "./forms.ts";
 import { schemaRefusal } from "./schema.ts";
 import { handleProviderEvents, isProvider } from "./suppression.ts";
 import { handleUnsubscribe } from "./unsubscribe.ts";
@@ -61,17 +60,7 @@ export function publicTarget(pathname: string): PublicTarget {
 // The public origin, from the deploy's PUBLIC_ORIGIN, never from the
 // request's Host. Null when it is unset or not https: (fail closed); http:
 // only on localhost.
-export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
-  const raw = env.PUBLIC_ORIGIN?.trim();
-  if (!raw) return null;
-  try {
-    const u = new URL(raw);
-    const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
-    return u.protocol === "https:" || (u.protocol === "http:" && local) ? u.origin : null;
-  } catch {
-    return null;
-  }
-}
+export { publicOrigin };
 
 // A published page is the plugin's own document, scripts included, served
 // on the business site only. The headers keep it there: it cannot be framed

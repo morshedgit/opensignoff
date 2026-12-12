@@ -127,11 +127,8 @@ export type LivePage = { path: string; plugin: string; title: string; document: 
 type PageRow = { path: string; plugin: string; title: string; document: string; form: string; approval_id: string; published_at: string };
 const fromRow = (r: PageRow): LivePage => ({ path: r.path, plugin: r.plugin, title: r.title, document: r.document, form: JSON.parse(r.form) as PageForm, approvalId: r.approval_id, publishedAt: r.published_at });
 
-export async function livePage(env: KernelEnv, path: string): Promise<LivePage | null> {
-  const db = await database(env);
-  const r = await db.prepare("SELECT * FROM published_pages WHERE path = ?").bind(path).first<PageRow>();
-  return r ? fromRow(r) : null;
-}
+import { livePage } from "./forms.ts";
+export { livePage };
 
 export async function livePages(env: KernelEnv): Promise<Omit<LivePage, "document">[]> {
   const db = await database(env);

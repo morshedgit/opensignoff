@@ -21,7 +21,7 @@ import { withdrawFor, type Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
 const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-import { publicOrigin } from "./public-site.ts";
+import { publicOrigin } from "./env.ts";
 
 const LABEL = "opensignoff-unsubscribe-v1";
 export const UNSUBSCRIBE_PATH = "/_os/u/";

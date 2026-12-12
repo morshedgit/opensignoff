@@ -401,7 +401,7 @@ export async function appendHistory(env: KernelEnv, source: string, contactId: u
   if (typeof contactId !== "string") return bad("contactId must be a string");
   if (!isPlainObject(entry)) return bad("entry must be an object");
   for (const k of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k)) bad(`unknown field ${k}`);
-  if (typeof entry.kind !== "string" || !/^[a-z][a-z0-9_-]{0,39}(\.[a-z][a-z0-9_-]{0,39}){0,3}$/.test(entry.kind)) bad("kind must be a short machine label such as salon.visit");
+  if (typeof entry.kind !== "string" || !/^[a-z][a-z0-9_-]{0,39}(\.[a-z][a-z0-9_-]{0,39}){0,3}$/.test(entry.kind)) bad("kind must be a short machine label such as studio.visit");
   if (typeof entry.summary !== "string" || entry.summary === "" || entry.summary.length > LIMITS.summary) bad(`summary must be 1 to ${LIMITS.summary} characters`);
   if (entry.data !== undefined && !isPlainObject(entry.data)) bad("data must be an object");
   const data = entry.data === undefined ? null : JSON.stringify(entry.data);

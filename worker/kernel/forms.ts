@@ -26,7 +26,7 @@ import { appendHistory, publicFormContact } from "./crm.ts";
 import { emitEvent } from "./events.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";
-import { livePage } from "./pages.ts";
+import type { LivePage } from "./pages.ts";
 import { database } from "./schema.ts";
 import { notifyTeam } from "./team.ts";
 
@@ -501,4 +501,11 @@ async function keepValues(env: KernelEnv, plugin: string, rules: readonly KeepRu
   } catch (err) {
     console.error(`form keep rules of ${plugin}: ${errorMessage(err)}`);
   }
+}
+
+// The live page a form posts to (pages.ts livePage, read here so this module
+// stays free of the approval queue's runtime imports).
+export async function livePage(env: KernelEnv, path: string): Promise<LivePage | null> {
+  const r = await (await database(env)).prepare("SELECT path, plugin, title, document, form, approval_id, published_at FROM published_pages WHERE path = ?").bind(path).first<{ path: string; plugin: string; title: string; document: string; form: string; approval_id: string; published_at: string }>();
+  return r ? { path: r.path, plugin: r.plugin, title: r.title, document: r.document, form: JSON.parse(r.form), approvalId: r.approval_id, publishedAt: r.published_at } : null;
 }

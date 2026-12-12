@@ -18,14 +18,13 @@
 // email as a whole document with the footer, the recipient count and a few
 // of them. Its digest covers all of it, so what is approved is what is sent.
 import { SEND_MARKER } from "./forms.ts";
-import { publicOrigin } from "./public-site.ts";
 import type { ApprovalTicket, EmailContent, RuleStatus, SendStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
 import * as crm from "./crm.ts";
 import { emailFooter, emailHtml, FOOTER_LINK_STANDIN, getEmailSender } from "./email-channel.ts";
-import { errorMessage, plugins, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { resolveChannel } from "./outbound.ts";
 import { database } from "./schema.ts";
