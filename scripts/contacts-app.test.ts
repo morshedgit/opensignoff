@@ -92,6 +92,14 @@ describe("contacts in the app: any role adds and corrects one", () => {
       [{ phone: "12" }, /phone/],
       [{ email: "tagged@example.com", tags: ["vip"] }, /unknown field tags/],
       [{ email: "noted@example.com", notes: "Call back" }, /unknown field notes/],
+      // A value that is not text is refused in words too, never an error page.
+      [{ email: 5 }, /email is not a valid address/],
+      [{ email: null }, /email is not a valid address/],
+      [{ email: ["typed@example.com"] }, /email is not a valid address/],
+      [{ phone: {} }, /phone must be 7 to 15 digits/],
+      [{ phone: 12025550146 }, /phone must be 7 to 15 digits/],
+      [{ name: 5, email: "typed@example.com" }, /name must be a string/],
+      [{ name: null, phone: "+12025550146" }, /name must be a string/],
     ];
     for (const [body, message] of cases) {
       const r = await A.post("/contacts", body, owner);
@@ -126,10 +134,17 @@ describe("contacts in the app: any role adds and corrects one", () => {
     const none = await A.post("/contacts/no-such-contact", { name: "Nobody" }, owner);
     assert.equal(none.status, 404);
     assert.equal(none.body.error.code, "contact.unknown");
-    for (const [body, message] of [
+    const refused: [Record<string, unknown>, RegExp][] = [
       [{ email: "alex@example.com" }, /another contact has this email/],
       [{ phone: "+1 (202) 555-0144" }, /another contact has this phone/],
-    ] as const) {
+      [{ email: "sam@example.com", tags: ["vip"] }, /unknown field tags/],
+      // A value that is not text.
+      [{ email: 5 }, /email is not a valid address/],
+      [{ phone: {} }, /phone must be 7 to 15 digits/],
+      [{ name: 5 }, /name must be a string/],
+      [{ name: null, email: "sam@example.com" }, /name must be a string/],
+    ];
+    for (const [body, message] of refused) {
       const r = await A.post(`/contacts/${id}`, body, owner);
       assert.equal(r.status, 400, JSON.stringify(r.body));
       assert.equal(r.body.error.code, "input.invalid");
@@ -138,6 +153,8 @@ describe("contacts in the app: any role adds and corrects one", () => {
     const mine = (await one(id)).contact;
     assert.equal(mine.email, "sam@example.com");
     assert.equal(mine.phone, "+12025550143");
+    assert.equal(mine.name.text, "Sam Q. Example");
+    assert.equal((await saved(id)).length, 3, "a refused save leaves no timeline entry");
     assert.equal((await one(other.body.contact.id)).contact.email, "alex@example.com");
   });
 
