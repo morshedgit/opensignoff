@@ -372,21 +372,21 @@ time { white-space: nowrap; }
 .plugin-view.tall, .page-frame { height: 900px; }
 .frames { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); align-items: start; }
 .frame-box { margin: 0.5rem 0; min-width: 0; }
-/* A thing's editor (docs/store.md section 8): Code or Preview, each the full
-   width of the page; a preview fills it (Landscape) or is phone-wide
-   (Portrait), and is as tall as the window under the header. */
-.content:has(.store-form) { max-width: none; }
-.store-toggles { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+/* Segmented buttons (a list's status tabs). */
 .segs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .segs .seg { border: 0; border-radius: 0; background: var(--card); padding: 6px 14px; min-height: 36px; cursor: pointer; }
 .segs .seg + .seg { border-left: 1px solid var(--line); }
 .segs .seg.on { background: var(--accent); color: #fff; }
 .store-form textarea.code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9rem; min-height: 50vh; }
-.previews { display: flex; flex-direction: column; gap: var(--pad); }
-.preview-box { margin: 0; min-width: 0; }
-.preview-box figcaption { color: var(--muted); font-size: 0.9rem; margin-bottom: 6px; }
+/* A thing's preview (docs/store.md section 8): the plugin's View below the
+   form, in one sealed frame the full width of the content (the window minus
+   the menu column; this screen lifts the page's usual maximum width). With no
+   script in the frame it cannot report its height, so it is as tall as the
+   window under the header, at least 420 px; the document scrolls inside it. */
+.content:has(.thing-preview) { max-width: none; }
+.thing-preview { margin: var(--pad) 0 0; min-width: 0; }
+.thing-preview figcaption { color: var(--muted); font-size: 0.9rem; margin-bottom: 6px; }
 .preview-frame { display: block; width: 100%; height: calc(100vh - 140px); min-height: 420px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-.preview-frame.portrait { width: min(390px, 100%); margin: 0 auto; }
 @media (max-width: 800px) {
   .preview-frame { height: calc(100vh - 110px); }
 }

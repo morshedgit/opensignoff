@@ -23,13 +23,12 @@
 // ideographic variation sequences (working assumption: flagging them is the
 // safe side). Every other hidden character stays hidden. This file is the
 // only definition of the rule: the shell and the kernel both import it.
+import { HIDDEN_CLASS } from "../../contract/v0/hidden.ts";
 
-const LS = String.fromCharCode(0x2028);
-const PS = String.fromCharCode(0x2029);
-
-// Control (Cc) and format (Cf) characters plus the two Unicode line
-// terminators. Built with char codes so this file holds no such characters.
-const HIDDEN = new RegExp(`[\\p{Cc}\\p{Cf}${LS}${PS}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]`, "gu");
+// Control (Cc) and format (Cf) characters, the two Unicode line terminators
+// and the variation selectors: the same set the contract's validator refuses
+// in a menu label (contract/v0/hidden.ts).
+const HIDDEN = new RegExp(HIDDEN_CLASS, "gu");
 
 const ZWJ = 0x200d;
 const VS16 = 0xfe0f;

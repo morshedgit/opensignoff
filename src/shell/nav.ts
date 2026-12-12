@@ -133,13 +133,20 @@ export function menuSections(data: Pick<NavData, "kinds" | "pages">): { label: s
     ...data.kinds.flatMap((k) => (k.menu ? [{ section: k.menu.section, order: k.menu.order, label: k.plural, href: storeHref(k.name), plugin: k.owner }] : [])),
     ...data.pages,
   ];
-  const bySection = new Map<string, PlacedEntry[]>();
-  for (const e of all) bySection.set(e.section, [...(bySection.get(e.section) ?? []), e]);
+  // Labels that differ only in case are one section, shown as the first
+  // entry spelled it.
+  const bySection = new Map<string, { label: string; entries: PlacedEntry[] }>();
+  for (const e of all) {
+    const key = e.section.toLowerCase();
+    const s = bySection.get(key);
+    if (s) s.entries.push(e);
+    else bySection.set(key, { label: e.section, entries: [e] });
+  }
   const rank = (e: PlacedEntry) => e.order ?? Number.POSITIVE_INFINITY;
   const byRank = (a: PlacedEntry, b: PlacedEntry) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1);
   return [...bySection.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([label, entries]) => ({ label, entries: entries.sort((a, b) => byRank(a, b) || a.label.localeCompare(b.label) || a.plugin.localeCompare(b.plugin)) }));
+    .map(([, s]) => ({ label: s.label, entries: s.entries.sort((a, b) => byRank(a, b) || a.label.localeCompare(b.label) || a.plugin.localeCompare(b.plugin)) }));
 }
 
 // An entry in a plugin's section: its name and the plugin's, both as text.

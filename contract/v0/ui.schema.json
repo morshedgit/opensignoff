@@ -416,7 +416,7 @@
       }
     },
     "menu": {
-      "description": "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the kernel's own sections (Home, Contacts, Approvals, Plugins, Settings). The same label from several plugins is one section. order sorts the entries in a section, lower first; entries without one come after, then by name.",
+      "description": "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters and no spaces at either end. The same label from several plugins, in any case, is one section, shown as the first one spelled it. order sorts the entries in a section, lower first; entries without one come after, then by name.",
       "type": "object",
       "required": [
         "section"

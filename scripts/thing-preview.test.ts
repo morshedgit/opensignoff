@@ -1,6 +1,7 @@
-// Issue #242 (docs/store.md section 8): a thing's html fields and its kind's
-// preview View, each served for a sandboxed frame under the View's CSP; a
-// person's draft is theirs alone; get_thing gives a link to the screen.
+// Issues #242 and #248 (docs/store.md section 8): a kind's preview View,
+// served for one thing in a sandboxed frame under the View's CSP; the core
+// renders no html field and keeps no drafts; get_thing gives a link to the
+// screen.
 // Issue #245 (docs/store.md section 1): a kind's menu section and list, as
 // the validator checks them and GET /api/kinds gives them, and a row action
 // that runs the plugin's action with the thing's id.
@@ -8,6 +9,8 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
+import { database } from "../worker/kernel/schema.ts";
+import { fakeD1 } from "./fake-d1.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
 
@@ -36,6 +39,7 @@ function letters(o: { preview?: string; views?: boolean } = {}): Bundle {
         kinds: [
           { name: "letter", title: "Letter", plural: "Letters", ...(o.preview ? { preview: o.preview } : {}), fields: [{ name: "body", title: "Body", type: "html", required: true }] },
           { name: "tag", title: "Tag", plural: "Tags", fields: [{ name: "label", title: "Label", type: "text", required: true }] },
+          { name: "draft", title: "Draft", plural: "Drafts", fields: [{ name: "body", title: "Body", type: "html", required: true }] },
         ],
       },
       actions: [{ name: "sample", kind: "query", description: "A letter with sample values.", inputSchema: input }],
@@ -101,36 +105,25 @@ describe("previews beside a thing's editor", () => {
     assert.equal(kinds.find((x) => x.name === "letters.tag")?.preview, undefined);
   });
 
-  test("an html field as saved is served as written, sealed, to any role; other fields are not", async () => {
+  test("the core serves no html field and keeps no drafts: those routes are gone (issue #248)", async () => {
     const made = await A.post("/store/letters.letter", { name: "Spring", data: { body: SAVED } }, owner);
     assert.equal(made.status, 201, JSON.stringify(made.body));
     letterId = made.body.thing.id;
     tagId = (await A.post("/store/letters.tag", { name: "News", data: { label: "news" } }, owner)).body.thing.id;
-    for (const who of [owner, staff]) {
-      const r = await A.get(`/store/letters.letter/${letterId}/html/body`, who);
-      frame(r);
-      assert.equal(r.body, SAVED);
+    // Signed in, with JSON, as the roles that used them: 404, not 401 or 415.
+    for (const who of [owner, marketer]) {
+      assert.equal((await A.get(`/store/letters.letter/${letterId}/html/body`, who)).status, 404);
+      assert.equal((await A.post("/drafts/letters.letter/body", { html: "<p>Draft</p>" }, who)).status, 404);
+      assert.equal((await A.get("/drafts/letters.letter/body", who)).status, 404);
     }
-    assert.equal((await A.get(`/store/letters.tag/${tagId}/html/label`, owner)).status, 404);
-    assert.equal((await A.get(`/store/letters.letter/${letterId}/html/nothing`, owner)).status, 404);
-    assert.equal((await A.get(`/store/letters.letter/no-such-id/html/body`, owner)).status, 404);
   });
 
-  test("a draft is what the person typed, sealed, and only theirs", async () => {
-    const typed = `<p style="font-family: 'Inter'">Draft</p>`;
-    assert.equal((await A.post("/drafts/letters.letter/body", { html: typed }, marketer)).status, 200);
-    const r = await A.get("/drafts/letters.letter/body", marketer);
-    frame(r);
-    assert.equal(r.body, typed);
-    // Another person has no draft of their own; staff may not keep one.
-    assert.equal((await A.get("/drafts/letters.letter/body", owner)).status, 404);
-    assert.equal((await A.post("/drafts/letters.letter/body", { html: "x" }, staff)).status, 403);
-    // A changed draft replaces the last one.
-    await A.post("/drafts/letters.letter/body", { html: "<p>Second</p>" }, marketer);
-    assert.equal((await A.get("/drafts/letters.letter/body", marketer)).body, "<p>Second</p>");
-    // Only html fields, and only text.
-    assert.equal((await A.post("/drafts/letters.tag/label", { html: "x" }, marketer)).status, 404);
-    assert.equal((await A.post("/drafts/letters.letter/body", { html: 5 }, marketer)).status, 422);
+  test("the thing_drafts table is gone from the kernel's schema (issue #248)", async () => {
+    const db = fakeD1();
+    await database({ DB: db } as never);
+    const tables = (db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name);
+    assert.ok(tables.includes("things"), tables.join());
+    assert.ok(!tables.includes("thing_drafts"), tables.join());
   });
 
   test("the kind's preview View runs for this thing, sealed", async () => {
@@ -144,10 +137,14 @@ describe("previews beside a thing's editor", () => {
     assert.equal((await A.get(`/store/letters.letter/no-such-id/view`, owner)).status, 404);
   });
 
-  test("get_thing links to the thing's screen when it has an html field or a preview", async () => {
+  test("get_thing links to the thing's screen when its kind has a preview View", async () => {
     const r = await getThing("letters.letter", letterId);
     assert.equal(r.preview, `${k.url.origin}/#/store/letters.letter/${letterId}`);
     assert.equal((await getThing("letters.tag", tagId)).preview, undefined);
+    // An html field alone gives no link: the core renders no html (issue #248).
+    const draft = await A.post("/store/letters.draft", { name: "Plain", data: { body: "<p>Hi</p>" } }, owner);
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    assert.equal((await getThing("letters.draft", draft.body.thing.id)).preview, undefined);
   });
 });
 
@@ -205,13 +202,18 @@ describe("menu sections and lists (issue #245)", () => {
     assert.deepEqual(codes(mailing({ kind: { list: { actions: ["sendCampaign", "publishIt"] } } })), ["manifest.store /store/kinds/0/list/actions/1"]);
   });
 
-  test("the validator refuses a bad label: hidden characters, spaces at an end, too long, empty, or a section of the app's own", () => {
+  test("the validator refuses a bad label: hidden characters (the shell's set), spaces at an end, too long, or empty", () => {
     const label = (section: string) => codes(mailing({ kind: { menu: { section } } }));
     assert.deepEqual(label("Market​ing"), ["manifest.menu /store/kinds/0/menu/section"]);
     assert.deepEqual(label("Market‮ing"), ["manifest.menu /store/kinds/0/menu/section"]);
     assert.deepEqual(label("Marketing\n"), ["manifest.menu /store/kinds/0/menu/section"]);
     assert.deepEqual(label(" Marketing"), ["manifest.menu /store/kinds/0/menu/section"]);
-    assert.deepEqual(label("settings"), ["manifest.menu /store/kinds/0/menu/section"]);
+    // A variation selector the shell shows as a marker (U+E0100) is refused too.
+    assert.deepEqual(label(`Marketing${String.fromCodePoint(0xe0100)}`), ["manifest.menu /store/kinds/0/menu/section"]);
+    assert.deepEqual(label(`Market${String.fromCodePoint(0xfe0f)}ing`), ["manifest.menu /store/kinds/0/menu/section"]);
+    // A kernel section's name is a plain label (issue #248): plugin sections
+    // sit in their own place in the menu, whatever they are called.
+    assert.deepEqual(label("settings"), []);
     assert.deepEqual(label("x".repeat(41)), ["schema.maxLength /store/kinds/0/menu/section"]);
     assert.deepEqual(label(""), ["schema.minLength /store/kinds/0/menu/section"]);
     assert.deepEqual(label("x".repeat(40)), []);

@@ -3,8 +3,7 @@
 // delete. The kernel gives no kind a meaning of its own.
 import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import type { KernelEnv } from "./env.ts";
-import { fieldProblem, linksOf, mergeData, nameProblem, type FieldDecl, type Kind } from "./kinds.ts";
-import { database } from "./schema.ts";
+import { linksOf, mergeData, nameProblem, type FieldDecl, type Kind } from "./kinds.ts";
 import { untrustedData, untrustedText } from "./mcp-shared.ts";
 import { installedPlugins } from "./registry.ts";
 import { deleteThing, getThing, getThings, insertThing, linkedFrom, listThings, StoreChanged, StoreFull, updateThing, type ListOptions, type Thing } from "./store.ts";
@@ -176,52 +175,4 @@ export async function listThingViews(env: KernelEnv, kindName: string, o: ListOp
 
 export function kindView(k: Kind) {
   return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), fields: k.fields };
-}
-
-// ---------------------------------------------------------------------------
-// Previews (docs/store.md section 8)
-// ---------------------------------------------------------------------------
-
-// An html field of a kind, or a 404.
-async function htmlField(env: KernelEnv, kindName: string, field: string): Promise<{ kind: Kind; field: FieldDecl }> {
-  const kind = await kindNamed(env, kindName);
-  const f = kind.fields.find((x) => x.name === field && x.type === "html");
-  if (!f) throw new ThingError(404, "field.unknown", [`${kind.name} has no html field ${field}.`]);
-  return { kind, field: f };
-}
-
-// The saved value of a thing's html field, as written ("" when empty).
-export async function savedHtml(env: KernelEnv, kindName: string, id: string, field: string): Promise<string> {
-  const { kind } = await htmlField(env, kindName, field);
-  const t = await getThing(env, id, kind.name);
-  if (!t) throw new ThingError(404, "thing.unknown", [`No ${kind.name} has that id.`]);
-  return typeof t.data[field] === "string" ? (t.data[field] as string) : "";
-}
-
-// What a person is typing in an html field, before they save it: one draft
-// per person, kind and field, kept for a day and shown only to them.
-export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
-export async function saveDraft(env: KernelEnv, userId: string, kindName: string, field: string, html: unknown): Promise<void> {
-  const { kind, field: f } = await htmlField(env, kindName, field);
-  const problem = typeof html === "string" && html === "" ? null : fieldProblem(f, html);
-  if (problem) throw new ThingError(422, "thing.invalid", [problem]);
-  const db = await database(env);
-  const now = new Date();
-  await db.batch([
-    db.prepare("DELETE FROM thing_drafts WHERE updated_at <= ?").bind(new Date(now.getTime() - DRAFT_TTL_MS).toISOString()),
-    db
-      .prepare("INSERT INTO thing_drafts (user_id, kind, field, html, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, kind, field) DO UPDATE SET html = excluded.html, updated_at = excluded.updated_at")
-      .bind(userId, kind.name, field, html as string, now.toISOString()),
-  ]);
-}
-
-export async function readDraft(env: KernelEnv, userId: string, kindName: string, field: string): Promise<string> {
-  const { kind } = await htmlField(env, kindName, field);
-  const db = await database(env);
-  const row = await db
-    .prepare("SELECT html FROM thing_drafts WHERE user_id = ? AND kind = ? AND field = ? AND updated_at > ?")
-    .bind(userId, kind.name, field, new Date(Date.now() - DRAFT_TTL_MS).toISOString())
-    .first<{ html: string }>();
-  if (!row) throw new ThingError(404, "draft.unknown", ["Nothing has been typed in this field yet."]);
-  return row.html;
 }

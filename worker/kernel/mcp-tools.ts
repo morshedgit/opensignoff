@@ -275,7 +275,8 @@ const AUTHORING_RULES = [
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite topic, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin sees and changes only its own fields. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
   "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
-  "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters, not Home, Contacts, Approvals, Plugins or Settings. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
+  "The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind preview: \"<View id>\", one of this plugin's ui.json View components: the app shows that View below the form of a saved thing, in one sealed frame the full width of the page and about as tall as the window, and runs its source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not previewed: the person saves first.",
+  "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
 ];
 
 // Guidance for the AI client, not rules the kernel checks.
@@ -833,7 +834,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "get_thing",
     description:
-      "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it. A kind with an html field or a preview View also gives preview: the link to the thing's screen in the app, where its Preview shows the HTML rendered.",
+      "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it. A kind with a preview View also gives preview: the link to the thing's screen in the app, where the plugin's View shows it rendered below the form.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", minLength: 1, maxLength: 100 } }, ["kind", "id"]),
@@ -841,8 +842,7 @@ export const MCP_TOOLS: McpTool[] = [
       thingTool(async () => {
         const kind = await kindNamed(ctx.env, a.kind as string);
         const r = await readThing(ctx.env, kind.name, a.id as string);
-        const shows = kind.preview !== undefined || kind.fields.some((f) => f.type === "html");
-        return shows ? { ...r, preview: `${ctx.origin}/#/store/${encodeURIComponent(kind.name)}/${encodeURIComponent(r.thing.id)}` } : r;
+        return kind.preview !== undefined ? { ...r, preview: `${ctx.origin}/#/store/${encodeURIComponent(kind.name)}/${encodeURIComponent(r.thing.id)}` } : r;
       }),
   },
   {

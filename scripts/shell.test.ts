@@ -2428,108 +2428,70 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(kernel.things.length, 0);
   });
 
-  test("a thing's editor: Code or Preview, each full width; Preview shows the html fields and the kind's View in sealed frames, Landscape or Portrait, remembered (issue #242)", async () => {
+  test("a thing's screen: the form, then the kind's preview View for the thing as saved in one sealed frame, full width, with no core toggles (issue #248)", async () => {
     const kernel = await createFakeKernel({ seed: false });
     kernel.kinds.push({ name: "event-checkin.invite", title: "Invite", plural: "Invites", owner: "event-checkin", preview: "card", fields: [{ name: "subject", title: "Subject", type: "text", required: true }, { name: "body", title: "Body", type: "html", required: true }] });
     kernel.things.push({ id: "t-1", kind: "event-checkin.invite", owner: "core", name: "Spring", data: { subject: "Hi", body: "<p style='color:red'>Saved</p>" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
-    const stored = new Map<string, string>();
-    const prefs = { get: (key: string) => stored.get(key) ?? null, set: (key: string, value: string) => void stored.set(key, value) };
-    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { prefs });
-    const page = () => shell.render(parseHash("#/store/event-checkin.invite/t-1"));
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
     const frames = (n: VNode) => findAll(n, (e) => e.tag === "iframe");
-    const areas = (n: VNode) => findAll(n, (e) => e.tag === "textarea");
-    const toggles = (n: VNode) => findAll(byId(n, "store-toggles"), (e) => e.tag === "button").map((b) => [textContent(b), b.attrs["aria-pressed"]]);
-    const sealed = (f: VElement) => {
-      assert.equal(f.attrs.sandbox, "", "an empty sandbox: no scripts, no same origin");
-      assert.equal(f.attrs.srcdoc, undefined);
-      const el = toDom(f, new FakeDocument() as unknown as Document) as unknown as FakeElement;
-      assert.equal(el.getAttribute("sandbox"), "");
-      assert.equal(el.getAttribute("srcdoc"), null);
-    };
-    const press = async (n: VNode, values: Record<string, string>) => byId(n, "store-form").on.submit!(values);
+    let view = await shell.render(parseHash("#/store/event-checkin.invite/t-1"));
 
-    // Code first: the text area, no frame, and the Code | Preview toggle.
-    let view = await page();
-    assert.deepEqual(toggles(view), [["Code", "true"], ["Preview", "false"]]);
-    assert.deepEqual(areas(view).map((a) => a.attrs.name), ["f:body"]);
-    assert.equal(frames(view).length, 0);
+    // One frame: the kind's View for this thing, sealed, after the form.
+    assert.deepEqual(frames(view).map((f) => [f.attrs.src, f.attrs.class]), [["/api/store/event-checkin.invite/t-1/view", "preview-frame"]]);
+    const [frame] = frames(view);
+    assert.equal(frame.attrs.sandbox, "", "an empty sandbox: no scripts, no same origin");
+    assert.equal(frame.attrs.srcdoc, undefined);
+    const el = toDom(frame, new FakeDocument() as unknown as Document) as unknown as FakeElement;
+    assert.equal(el.getAttribute("sandbox"), "");
+    assert.equal(el.getAttribute("srcdoc"), null);
+    assert.match(textContent(byId(view, "thing-preview")), /Shown by the plugin event-checkin, for this thing as saved/);
+    assert.equal(findAll(byId(view, "store-form"), (e) => e.tag === "iframe").length, 0, "the frame is below the form, not in it");
 
-    // Preview, with what was typed: the draft is kept for its frame, the
-    // View shows for this thing, both landscape; no text area.
-    const typed = "<p>Draft <img src='https://example.com/a.png'></p>";
-    await press(view, { name: "Spring", "f:subject": "Hi there", "f:body": typed, do: "mode:preview" });
-    assert.equal(kernel.drafts.get("event-checkin.invite/body"), typed);
-    assert.equal(stored.get("opensignoff.store.mode"), "preview");
-    view = await page();
-    assert.deepEqual(toggles(view), [["Code", "false"], ["Preview", "true"], ["Landscape", "true"], ["Portrait", "false"]]);
-    assert.equal(areas(view).length, 0);
-    assert.deepEqual(frames(view).map((f) => [f.attrs.src, f.attrs.class]), [
-      ["/api/drafts/event-checkin.invite/body", "preview-frame landscape"],
-      ["/api/store/event-checkin.invite/t-1/view", "preview-frame landscape"],
-    ]);
-    frames(view).forEach(sealed);
-    assert.match(textContent(byId(view, "thing-preview")), /Shown by the plugin event-checkin/);
-    // What was typed stays in the form, so Save keeps it.
-    const hidden = Object.fromEntries(findAll(view, (e) => e.tag === "input" && e.attrs.type === "hidden").map((e) => [e.attrs.name, e.attrs.value]));
-    assert.deepEqual(hidden, { name: "Spring", "f:subject": "Hi there", "f:body": typed });
+    // No core toggles, modes or sizes: one Save button, and the html field is
+    // a text area as any other.
+    assert.equal(findAll(view, (e) => e.attrs.id === "store-toggles" || e.attrs["aria-pressed"] !== undefined).length, 0);
+    assert.deepEqual(findAll(byId(view, "store-form"), (e) => e.tag === "button").map(textContent), ["Save", "Delete"]);
+    assert.deepEqual(findAll(view, (e) => e.tag === "textarea").map((a) => a.attrs.name), ["f:body"]);
 
-    // Portrait: phone-wide frames, remembered.
-    await press(view, { ...hidden, do: "shape:portrait" });
-    assert.equal(stored.get("opensignoff.store.shape"), "portrait");
-    view = await page();
-    assert.deepEqual(frames(view).map((f) => f.attrs.class), ["preview-frame portrait", "preview-frame portrait"]);
-    frames(view).forEach(sealed);
+    // Saving keeps what was typed; the frame then shows the saved thing.
+    await byId(view, "store-form").on.submit!({ name: "Spring", "f:subject": "Hi there", "f:body": "<p>New</p>" });
+    assert.equal(kernel.things[0].data.body, "<p>New</p>");
+    view = await shell.render(parseHash("#/store/event-checkin.invite/t-1"));
+    assert.equal(frames(view).length, 1);
 
-    // A new screen in this browser opens as it was left.
-    const again = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { prefs }).render(parseHash("#/store/event-checkin.invite/t-1"));
-    assert.deepEqual(frames(again).map((f) => [f.attrs.src, f.attrs.class]), [
-      ["/api/store/event-checkin.invite/t-1/html/body", "preview-frame portrait"],
-      ["/api/store/event-checkin.invite/t-1/view", "preview-frame portrait"],
-    ]);
-
-    // Back to Code: the text area holds what was typed, and no frame shows.
-    await press(view, { ...hidden, do: "mode:code" });
-    view = await page();
-    assert.equal(frames(view).length, 0);
-    assert.deepEqual(areas(view).map((a) => textContent(a)), [typed]);
-
-    // Save from Code keeps what was typed.
-    await press(view, { name: "Spring", "f:subject": "Hi there", "f:body": typed, do: "save" });
-    assert.equal(kernel.things[0].data.body, typed);
-
-    // Without remembered choices (no browser storage), it opens on Code.
-    const plainShell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
-    assert.equal(frames(await plainShell.render(parseHash("#/store/event-checkin.invite/t-1"))).length, 0);
-
-    // A new thing in Preview: nothing to show until written, the View once saved.
-    stored.set("opensignoff.store.mode", "preview");
-    const fresh = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { prefs }).render(parseHash("#/store/event-checkin.invite/new"));
+    // A new thing: no frame until it is saved.
+    const fresh = await shell.render(parseHash("#/store/event-checkin.invite/new"));
     assert.equal(frames(fresh).length, 0);
-    assert.match(textContent(fresh), /Nothing to show yet: write it under Code\./);
-    assert.match(textContent(fresh), /Save it to see the preview\./);
+    assert.match(textContent(byId(fresh, "thing-preview")), /Save it to see the preview\./);
 
-    // Staff read the previews, and no draft is kept for them.
+    // Staff read it too.
     const staff = await createFakeKernel({ seed: false, role: "staff" });
     staff.kinds.push(...kernel.kinds);
     staff.things.push(...kernel.things);
-    const staffShell = new Shell(httpClient("http://kernel.test/api", staff.fetch), () => {}, FORMAT, { prefs });
-    const read = await staffShell.render(parseHash("#/store/event-checkin.invite/t-1"));
-    assert.equal(frames(read).length, 2);
-    frames(read).forEach(sealed);
-    await press(read, { name: "Spring", "f:subject": "Hi", "f:body": "<p>x</p>", do: "mode:preview" });
-    assert.equal(staff.drafts.size, 0);
+    const read = await new Shell(httpClient("http://kernel.test/api", staff.fetch), () => {}, FORMAT).render(parseHash("#/store/event-checkin.invite/t-1"));
+    assert.equal(frames(read).length, 1);
 
-    // A kind with neither an html field nor a preview has no toggles.
-    const sessions = await createFakeKernel({ seed: false });
-    sessions.kinds.push({ name: "event-checkin.session", title: "Session", plural: "Sessions", owner: "event-checkin", fields: [{ name: "room", title: "Room", type: "text" }] });
-    const bare = await new Shell(httpClient("http://kernel.test/api", sessions.fetch), () => {}, FORMAT, { prefs }).render(parseHash("#/store/event-checkin.session/new"));
-    assert.equal(findAll(bare, (e) => e.attrs.id === "store-toggles").length, 0);
-    assert.equal(frames(bare).length, 0);
+    // The screen lifts the page's width cap; the frame fills the width and
+    // is as tall as the window under the header.
+    const css = readFileSync(join(root, "src/styles/shell.css"), "utf8");
+    assert.match(css, /^\.content:has\(\.thing-preview\) \{ max-width: none; \}/m);
+    assert.match(css, /^\.preview-frame \{ display: block; width: 100%; height: calc\(100vh - 140px\); min-height: 420px;/m);
+    assert.doesNotMatch(css, /store-toggles|preview-frame\.portrait/);
   });
 
-  test("a thing's preview frames come only from their own kernel paths (issue #242)", () => {
-    for (const good of ["/api/store/event-checkin.invite/t-1/html/body", "/api/drafts/event-checkin.invite/body", "/api/store/event-checkin.invite/t-1/view"]) assert.equal(previewFrame(good, "t", "c").attrs.sandbox, "", good);
-    for (const bad of ["/api/store/event-checkin.invite/t-1/html/../x", "/api/store/x/t-1/view", "/api/drafts/event-checkin.invite/body/x", "/api/store/event-checkin.invite/t-1"]) assert.throws(() => previewFrame(bad, "t", "c"), /only show/, bad);
+  test("a kind with only an html field shows no preview: the core renders no html (issue #248)", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    kernel.kinds.push({ name: "letters.letter", title: "Letter", plural: "Letters", owner: "letters", fields: [{ name: "body", title: "Body", type: "html", required: true }] });
+    kernel.things.push({ id: "l-1", kind: "letters.letter", owner: "core", name: "Spring", data: { body: "<p>Hello</p>" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    const view = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT).render(parseHash("#/store/letters.letter/l-1"));
+    assert.equal(findAll(view, (e) => e.tag === "iframe").length, 0);
+    assert.equal(findAll(view, (e) => e.attrs.id === "thing-preview" || e.attrs.id === "store-toggles").length, 0);
+    assert.deepEqual(findAll(view, (e) => e.tag === "textarea").map((a) => textContent(a)), ["<p>Hello</p>"]);
+  });
+
+  test("a thing's preview frame comes only from its kernel path; html fields and drafts have none (issue #248)", () => {
+    assert.equal(previewFrame("/api/store/event-checkin.invite/t-1/view", "t", "c").attrs.sandbox, "");
+    for (const bad of ["/api/store/event-checkin.invite/t-1/html/body", "/api/drafts/event-checkin.invite/body", "/api/store/x/t-1/view", "/api/store/event-checkin.invite/t-1"]) assert.throws(() => previewFrame(bad, "t", "c"), /only show/, bad);
   });
 
   // Issue #245: menu sections and list declarations.
@@ -2584,6 +2546,18 @@ describe("sidebar and Home (issue #154)", () => {
       [
         ["Ads <b>x</b>", ["Ads"]],
         ["Sales", ["Board", "Beta", "Alpha", "Zeta"]],
+      ],
+    );
+  });
+
+  test("labels that differ only in case are one section, shown as the first spelled it (issue #248)", () => {
+    const k = (name: string, plural: string, section: string) => ({ name, title: plural, plural, owner: name.split(".")[0], fields: [], menu: { section } });
+    const sections = menuSections({ kinds: [k("a.x", "Templates", "Marketing"), k("b.y", "Segments", "marketing"), k("c.z", "Deals", "Sales")], pages: [{ section: "MARKETING", label: "Report", href: "#/plugins/c/report", plugin: "c" }] });
+    assert.deepEqual(
+      sections.map((s) => [s.label, s.entries.map((e) => e.label)]),
+      [
+        ["Marketing", ["Report", "Segments", "Templates"]],
+        ["Sales", ["Deals"]],
       ],
     );
   });
