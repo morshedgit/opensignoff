@@ -126,7 +126,7 @@
       "effect": "read",
       "requiresApproval": false,
       "title": "React to events",
-      "consent": "Be told when the events listed in its manifest happen, and receive the details that come with each event. An event that its plugin marks as carrying contact, timeline or deal details reaches it only if it may also read those. Other events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
+      "consent": "Be told when the events listed in its manifest happen, and receive the details that come with each event. An event that its plugin marks as carrying contact or timeline details reaches it only if it may also read those. Other events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
     },
     {
       "name": "workflows.run",
@@ -191,7 +191,7 @@
       "effect": "read",
       "requiresApproval": false,
       "title": "Read the things in your store",
-      "consent": "Read the things in your store: whatever your plugins keep there, such as templates, segments or campaigns. It cannot send, publish or change any of them."
+      "consent": "Read the things in your store: whatever your plugins keep there, such as notes or message drafts. It cannot send, publish or change any of them."
     },
     {
       "name": "store.write",
@@ -234,7 +234,7 @@
       "effect": "publish",
       "requiresApproval": true,
       "title": "Publish pages on your site (with your approval)",
-      "consent": "Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner or a Marketer approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts."
+      "consent": "Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts."
     }
   ]
 }
