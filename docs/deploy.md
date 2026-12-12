@@ -160,7 +160,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
      claude mcp list
      ```
 
-   - Claude, as a custom connector (the token card in the shell shows the same steps and has a button to copy the token and one to copy the address): in Claude, open Customize, then Connectors, and add a custom connector; paste the server address, `$B/mcp`; for "Sign-in method" choose "API key"; for "Send as" choose "Authorization: Bearer"; paste the token alone, without the word Bearer. The steps are taken from Claude's connector documentation, read 2026-12-11; it says a Free plan allows one custom connector and does not say whether the phone apps can add one. Not yet tried against a deployed kernel (docs/mcp.md section 6).
+   - Claude, as a custom connector (the token card in the shell shows the same steps and has a button to copy the token and one to copy the address): in Claude, open Customize, then Connectors, and add a custom connector; paste the server address, `$B/mcp`; for "Sign-in method" choose "API key"; for "Send as" choose "Authorization: Bearer"; paste the token alone, without the word Bearer. Where the dialog has "Request headers" instead, the header name is `Authorization` and the value is `Bearer ` followed by the token, sent exactly as typed. The steps are taken from Claude's connector documentation, read 2026-12-11 (the "Request headers" line is not from that reading, docs/mcp.md section 6); it says a Free plan allows one custom connector and does not say whether the phone apps can add one. Not yet tried against a deployed kernel (docs/mcp.md section 6).
 
    Then ask Claude to read the contract and build a plugin; approve the install in the shell's inbox (`$B/#/approvals`).
 

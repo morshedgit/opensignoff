@@ -190,9 +190,10 @@ export const BY_USER_MCP = "recorded by a workspace user through an MCP client";
 
 // Writes a workspace user's express consent and its timeline entry. Through
 // an MCP client the row is written only while the contact has no withdrawal
-// on the channel, checked in the same statement, so a "stop" that arrives
-// between recordThroughMcp's check and this write is never lifted: then
-// nothing is written and the answer is null.
+// on the channel, in one statement. That statement is what refuses "agreed"
+// for a contact who asked to stop (recordThroughMcp), so a "stop" that
+// arrives at the same moment is not lifted either: then nothing is written
+// and the answer is null.
 async function insertExpress(db: D1Database, env: KernelEnv, contactId: string, channel: Channel, userId: string, via: "app" | "mcp"): Promise<string | null> {
   const consentId = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -250,10 +251,11 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
 // channel, "asked_to_stop" a withdrawal. The record carries the user as the
 // recorder and the mark that it came through an MCP client (BY_USER_MCP).
 // Narrower than recordByUser, on purpose:
-// - "agreed" never lifts a withdrawal, a suppression entry or a
-//   do-not-contact entry, whatever the user's role: a person's "stop" must
-//   outrank anything an AI client was told or tricked into. A person records
-//   that in the app.
+// - "agreed" does not lift a withdrawal on the contact it is recorded for,
+//   nor a suppression or do-not-contact entry for that contact's address,
+//   whatever the user's role: a person's "stop" must outrank anything an AI
+//   client was told or tricked into. A person records that in the app. The
+//   withdrawal is kept with the contact, not with the address (issue #220).
 // - "agreed" needs an address on the channel: the one those lists are
 //   checked against.
 // - Each statement is recorded once: a client that repeats itself adds no
@@ -264,11 +266,33 @@ export type McpStatement = "agreed" | "asked_to_stop";
 export const MCP_AGREED_ROLES = "Only an Owner or a Marketer can record that a contact agreed to marketing messages.";
 const MCP_NO_LIFT = "An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.";
 
-// What the contact's own records say for the channel, whatever the lists
-// say: a withdrawal no express consent has lifted stands (decide).
+// The contact's own records for the channel.
+async function ownRows(db: D1Database, contactId: string, channel: Channel): Promise<ConsentRow[]> {
+  return (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all<ConsentRow>()).results;
+}
+
+// What those records say, whatever the lists say: a withdrawal no express
+// consent has lifted stands (decide).
 async function ownRecords(db: D1Database, contactId: string, channel: Channel): Promise<ConsentBasis> {
-  const rows = (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all<ConsentRow>()).results;
-  return decide(rows, Date.now());
+  return decide(await ownRows(db, contactId, channel), Date.now());
+}
+
+// Whether the consent these records give counts only because of express
+// consent recorded through an MCP client: it is valid, and with those
+// records left out it would not be. A sign-up through a form, consent a
+// person recorded in the app and a plugin's implied consent each keep it
+// valid on their own, so with one of them this is false whatever an MCP
+// client recorded on top. A withdrawal recorded through an MCP client is
+// not left out: it counts like any other.
+// An approved automation asks this before it sends without a sign-off
+// (automations.ts coverage; the manager's working decision of 2026-12-12 on
+// issue #214, which the owner has not reviewed yet).
+export function onlyThroughMcp(rows: readonly ConsentRow[], now: number): boolean {
+  return decide(rows, now).valid && !decide(rows.filter((r) => !(r.basis === "express" && r.reason === BY_USER_MCP)), now).valid;
+}
+
+export async function consentOnlyThroughMcp(env: Pick<KernelEnv, "DB">, contactId: string, channel: Channel, now = Date.now()): Promise<boolean> {
+  return onlyThroughMcp(await ownRows(await database(env), contactId, channel), now);
 }
 
 // True while the contact has asked to stop marketing on the channel and no
@@ -295,17 +319,18 @@ export async function recordThroughMcp(env: KernelEnv, contactId: string, channe
   const address = channel === "email" ? contact.email : contact.phone;
   const addressWords = channel === "sms" ? "phone number" : "email address";
   if (!address) throw new ConsentRefused(`This contact has no ${addressWords}, so consent to marketing ${ch} has nothing to be recorded for.`);
-  const asked = `This contact asked to stop getting marketing ${ch}. ${MCP_NO_LIFT}`;
-  if (stopped) throw new ConsentRefused(asked);
   if ((await listedAt(env, channel, address)) !== null) {
     throw new ConsentRefused(`This contact's ${addressWords} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
   }
   const suppressed = await activeSuppression(env, channel, address, "marketing");
   if (suppressed) throw new ConsentRefused(`This contact's ${addressWords} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
   if (now.valid && now.basis === "express") return { consentId: now.consentId, already: true };
-  // No withdrawal was on record just now; the write checks again.
+  // A contact who asked to stop is refused by the write itself, in the one
+  // statement that also holds against a stop arriving now (insertExpress):
+  // with a withdrawal on record and no express consent counting after it
+  // (the answer above), nothing is written.
   const consentId = await insertExpress(db, env, contactId, channel, user.id, "mcp");
-  if (consentId === null) throw new ConsentRefused(asked);
+  if (consentId === null) throw new ConsentRefused(`This contact asked to stop getting marketing ${ch}. ${MCP_NO_LIFT}`);
   return { consentId, already: false };
 }
 

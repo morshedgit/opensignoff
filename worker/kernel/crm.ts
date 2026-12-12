@@ -142,7 +142,12 @@ export async function upsertContact(env: KernelEnv, source: string, input: Conta
 // contract's upsertContact result stays `{ contact, created }`.
 // `guard`, when given, is asked before a stored email or phone is replaced
 // by a different one, and refuses the whole write by throwing (save_contact
-// keeps the address a contact's "stop" belongs to).
+// keeps the address a contact's "stop" belongs to). The forms one phone
+// number may be stored in are one number (phone.ts phoneForms): a write that
+// only moves the stored number to its full form does not ask.
+// `source` "core" is the kernel writing for a workspace user (the MCP
+// save_contact tool): no plugin caused its event, so it is not counted
+// against a plugin's write budget (events.ts), as in appendHistory below.
 export type AddressChange = { contactId: string; channel: "email" | "sms"; from: string; to: string };
 export type AddressGuard = (change: AddressChange) => Promise<void>;
 export async function saveContact(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null = null, guard?: AddressGuard): Promise<{ contact: Contact; created: boolean; changed: boolean }> {
@@ -173,13 +178,14 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   const existing = byEmail ?? byPhone;
   if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
   const now = new Date().toISOString();
+  const causedBy = source === "core" ? null : source;
   if (!existing) {
     const id = crypto.randomUUID();
     await db.batch([
       db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now),
       ...tagStatements(db, id, tags ?? []),
     ]);
-    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, source, cause);
+    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, causedBy, cause);
     return { contact: (await getContact(env, id))!, created: true, changed: true };
   }
   const mergedTags = [...new Set([...(JSON.parse(existing.tags) as string[]), ...(tags ?? [])])].slice(0, LIMITS.tags * 2);
@@ -189,13 +195,14 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   if (!changed) return { contact: toContact(existing), created: false, changed: false };
   if (guard) {
     if (existing.email !== null && next.email !== null && next.email !== existing.email) await guard({ contactId: existing.id, channel: "email", from: existing.email, to: next.email });
-    if (existing.phone !== null && next.phone !== null && next.phone !== existing.phone) await guard({ contactId: existing.id, channel: "sms", from: existing.phone, to: next.phone });
+    // Another number, not the stored one in another of its forms.
+    if (existing.phone !== null && phone !== undefined && !phoneForms(input.phone, cc).includes(existing.phone)) await guard({ contactId: existing.id, channel: "sms", from: existing.phone, to: phone });
   }
   await db.batch([
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next.name, next.email, next.phone, next.notes, next.tags, now, existing.id),
     ...(next.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []),
   ]);
-  await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, source, cause);
+  await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, causedBy, cause);
   return { contact: (await getContact(env, existing.id))!, created: false, changed: true };
 }
 

@@ -618,6 +618,9 @@ export class AccountViews {
         h("li", {}, 'For "Send as", choose "Authorization: Bearer".'),
         h("li", {}, "Paste the token alone, without the word Bearer."),
       ),
+      // The dialog's other form: the person types the header's name and its
+      // whole value there, so the word Bearer is theirs to type.
+      h("p", { id: "token-steps-headers" }, 'Where the dialog has "Request headers" instead: the header name is ', h("code", {}, "Authorization"), " and the value is ", h("code", {}, "Bearer "), "followed by the token. The value is sent exactly as typed."),
       h("p", { class: "muted" }, "Another AI client: give it the server address, and send the token in the header shown above."),
       hOn("button", { type: "button", id: "hide-token" }, { click: () => ((this.#shownToken = null), (this.#copyNote = null), this.#o.onChange()) }, "Done, hide the token"),
     );

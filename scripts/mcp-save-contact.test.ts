@@ -4,10 +4,14 @@
 //
 // - any role saves a contact, and the timeline says which user did it and
 //   that it came through an MCP client;
-// - "agreed" needs an Owner or a Marketer; "asked_to_stop" is open to all;
-// - "agreed" never lifts a withdrawal, a suppression entry or a
-//   do-not-contact entry, not even with the Owner's token, and the tool does
-//   not move a stopped contact's address away from its stop;
+// - "agreed" needs an Owner or a Marketer; "asked_to_stop" is open to all,
+//   and is recorded even when the same call's "agreed" is refused;
+// - "agreed" does not lift a stop on the contact it matches, nor a
+//   suppression or do-not-contact entry for that contact's address, not even
+//   with the Owner's token, and the tool does not give a stopped contact
+//   another address (the same number written another way is not another
+//   one). A stop is kept with the contact, not with the address; what that
+//   leaves open is issue #220 and is not tested here;
 // - what people typed comes back wrapped as untrusted text, in results and
 //   in refusals.
 import assert from "node:assert/strict";
@@ -94,8 +98,11 @@ describe("save_contact: any role saves a contact, under their own name", () => {
       assert.match(tool.description ?? "", /Record "agreed" only when your user tells you that this person agreed/);
       assert.match(tool.description ?? "", /never infer it/);
       assert.match(tool.description ?? "", /kept under your user's name, marked as made through an MCP client/);
-      assert.match(tool.description ?? "", /never undoes a stop/);
-      assert.match(tool.description ?? "", /a person must record it in the opensignoff app/);
+      assert.match(tool.description ?? "", /The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone/);
+      assert.match(tool.description ?? "", /It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app/);
+      assert.match(tool.description ?? "", /A stop is kept with the contact, so the email or phone of a contact who asked to stop on that channel cannot be changed here/);
+      // What it does not claim: that a stop can never be got around (issue #220).
+      assert.doesNotMatch(tool.description ?? "", /never undoes|never lifts/);
     }
   });
 
@@ -226,18 +233,48 @@ describe("save_contact: who may record what a person said", () => {
     assert.equal(c.how, "recorded by a workspace user", "recorded in the app, so without the MCP mark");
   });
 
-  test("a stop is recorded first, and stands when the same call's \"agreed\" is refused", async () => {
+  test("a stop is recorded first, and stands when the same call's \"agreed\" is refused; the answer says the stop was recorded", async () => {
     const made = await ok("owner", "save_contact", { name: "Casey Example", email: "casey@example.com", phone: "+12025550150", consent: { email: "asked_to_stop" } });
     const no = await refused("owner", "save_contact", { email: "casey@example.com", consent: { email: "agreed", sms: "asked_to_stop" } }, "consent.refused");
-    assert.match(no.message, /^The consent was not recorded\. This contact asked to stop getting marketing email\./);
+    assert.equal(
+      no.message,
+      "The contact's request to stop marketing text messages was recorded, but consent to marketing email was not recorded. This contact asked to stop getting marketing email. An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.",
+    );
     assert.equal(no.details.consent.sms.statement, "asked_to_stop", "what was recorded is said");
     assert.equal(no.details.consent.email, undefined);
     assert.equal((await consentOf(made.contact.id, "sms")).status, "withdrawn");
     assert.equal((await consentOf(made.contact.id, "email")).status, "withdrawn");
   });
+
+  test('Staff: a stop and an "agreed" in one call: the contact and the stop are saved, the "agreed" is refused, and the answer says so', async () => {
+    const args = { name: "Quinn Example", email: "quinn@example.com", phone: "+12025550171", consent: { email: "asked_to_stop", sms: "agreed" } };
+    const no = await refused("staff", "save_contact", args, "consent.refused");
+    assert.equal(
+      no.message,
+      "The contact was added and the contact's request to stop marketing email was recorded, but consent to marketing text messages was not recorded. Only an Owner or a Marketer can record that a contact agreed to marketing messages.",
+    );
+    const id = no.details.contact.id;
+    assert.equal(no.details.created, true);
+    assert.deepEqual(Object.keys(no.details.consent), ["email"]);
+    assert.equal(no.details.consent.email.statement, "asked_to_stop");
+    assert.equal((await consentOf(id, "email")).status, "withdrawn", "the stop is on record");
+    assert.deepEqual(await consentOf(id, "sms"), { valid: false, status: "none", at: null }, "no consent was recorded");
+    const [stop] = await kinds(id, "consent.withdrawn");
+    assert.equal(stop.data?.value.recordedBy, staff.user.id);
+    assert.equal((await kinds(id, "consent.express")).length, 0);
+    assert.deepEqual((await kinds(id, "contact.saved"))[0].data?.value, { by: staff.user.id, via: "mcp", created: true, fields: ["email", "name", "phone"] });
+
+    // The same call again: nothing new is written, and the answer says the stop was already there.
+    const again = await refused("staff", "save_contact", args, "consent.refused");
+    assert.equal(
+      again.message,
+      "The contact's request to stop marketing email was already on record, but consent to marketing text messages was not recorded. Only an Owner or a Marketer can record that a contact agreed to marketing messages.",
+    );
+    assert.equal((await kinds(id, "consent.withdrawn")).length, 1);
+  });
 });
 
-describe('save_contact: "agreed" never lifts a stop, not even with the Owner\'s token', () => {
+describe('save_contact: "agreed" does not lift a stop on the contact it matches, not even with the Owner\'s token', () => {
   test("negative: an address on the suppression list", async () => {
     const made = await ok("owner", "save_contact", { name: "Bounce Example", email: "bounce@example.com" });
     assert.equal((await k.post("/test/suppressions/add", { channel: "email", address: "bounce@example.com", reason: "hard_bounce" })).body.added, true);
@@ -317,5 +354,68 @@ describe("save_contact: what people typed stays data", () => {
     const [saved] = await kinds(made.contact.id, "contact.saved");
     assert.deepEqual(saved.data?.value.fields, ["email", "name", "notes", "tags"]);
     assert.ok(!JSON.stringify(saved).includes(MARK));
+  });
+});
+
+// Last in this file: it sets the workspace's default country, which changes
+// how a number typed without "+" is read, and clears it again at the end.
+describe("save_contact: the stop is kept for a number, however the number is written", () => {
+  let id: string;
+
+  after(async () => {
+    assert.equal((await A.post("/settings/phone", { defaultCountryCode: null }, owner)).status, 200);
+  });
+
+  test("a number kept as typed, without its +, and then typed in full is the same number: the save is not refused", async () => {
+    // No default country: the number is kept as typed.
+    const made = await ok("staff", "save_contact", { name: "Robin Example", phone: "12025550179", consent: { sms: "asked_to_stop" } });
+    assert.equal(made.contact.phone, "12025550179");
+    const r = await ok("owner", "save_contact", { phone: "+1 202 555 0179", notes: "Prefers a call." });
+    assert.equal(r.contact.id, made.contact.id);
+    assert.equal(r.created, false);
+    assert.equal(r.contact.phone, "+12025550179", "the write stores the full form");
+    assert.equal((await consentOf(made.contact.id, "sms")).status, "withdrawn", "the stop for text messages stands");
+  });
+
+  test("the same number typed as before, after the Owner set the default country: the save is not refused and the other stop is recorded", async () => {
+    const made = await ok("staff", "save_contact", { name: "Jamie Example", phone: "2025550177", consent: { sms: "asked_to_stop" } });
+    id = made.contact.id;
+    assert.equal(made.contact.phone, "2025550177");
+    assert.equal((await A.post("/settings/phone", { defaultCountryCode: "+1" }, owner)).status, 200);
+
+    // The same digits are now read as +1 202 555 0177: the same contact and
+    // the same number, so the stop for text messages is not in the way of
+    // recording that the person also asked to stop email.
+    const r = await ok("staff", "save_contact", { phone: "2025550177", consent: { email: "asked_to_stop" } });
+    assert.equal(r.contact.id, id);
+    assert.equal(r.created, false);
+    assert.equal(r.contact.phone, "+12025550177", "the write stores the full form");
+    assert.equal(r.consent.email.statement, "asked_to_stop");
+    assert.equal((await consentOf(id, "email")).status, "withdrawn");
+    assert.equal((await consentOf(id, "sms")).status, "withdrawn", "the stop for text messages stands");
+
+    // Written in other ways, with another detail changed.
+    for (const [phone, name] of [
+      ["+1 202 555 0177", "Jamie Q. Example"],
+      ["(202) 555-0177", "Jamie R. Example"],
+      ["0012025550177", "Jamie S. Example"],
+    ]) {
+      const renamed = await ok("owner", "save_contact", { phone, name });
+      assert.equal(renamed.contact.id, id, phone);
+      assert.equal(renamed.contact.name.text, name);
+      assert.equal(renamed.contact.phone, "+12025550177");
+    }
+  });
+
+  test("negative: another number for a contact who asked to stop text messages is still refused", async () => {
+    // An email address, so the contact can be matched without its phone.
+    await ok("owner", "save_contact", { phone: "+12025550177", email: "jamie@example.com" });
+    const no = await refused("owner", "save_contact", { email: "jamie@example.com", phone: "+1 202 555 0178" }, "contact.stop-kept");
+    assert.equal(
+      no.message,
+      "This contact asked to stop getting marketing text messages, and that is kept with the contact. An MCP client cannot change the contact's phone number, because the stop would be left behind. Nothing was saved.",
+    );
+    assert.equal((await ok("owner", "get_contact", { contactId: id })).contact.phone, "+12025550177");
+    assert.deepEqual((await ok("owner", "find_contacts", { phone: "+12025550178" })).contacts, []);
   });
 });

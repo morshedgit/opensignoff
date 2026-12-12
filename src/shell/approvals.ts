@@ -931,7 +931,7 @@ function automationView(p: Extract<ApprovalPayload, { kind: "automation" }>): VN
     h(
       "p",
       {},
-      "If you approve, this automation is turned on. From then on each message below is sent to the contact the run is for without a sign-off of its own, exactly as written here. opensignoff still checks consent, the suppression list and your daily sending limit before every send. A message with any other text, or sent any other way, still asks for its own sign-off. Any change to the automation in a plugin update ends this approval.",
+      "If you approve, this automation is turned on. From then on each message below is sent to the contact the run is for without a sign-off of its own, exactly as written here. opensignoff still checks consent, the suppression list and your daily sending limit before every send. A message with any other text, or sent any other way, still asks for its own sign-off, and so does a marketing message to a contact whose consent counts only because it was recorded through an MCP client. Any change to the automation in a plugin update ends this approval.",
     ),
     byPlugin("the automation's title and description", h("h3", { class: "plugin-title" }, one(p.title)), h("p", {}, reveal(String(p.description)))),
     h(

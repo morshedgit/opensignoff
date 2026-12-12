@@ -2083,6 +2083,8 @@ describe("shell plumbing", () => {
         "Paste the token alone, without the word Bearer.",
       ],
     );
+    // The dialog's other form, where the person types the whole header.
+    assert.equal(textContent(byId(card, "token-steps-headers")), 'Where the dialog has "Request headers" instead: the header name is Authorization and the value is Bearer followed by the token. The value is sent exactly as typed.');
     assert.doesNotMatch(textContent(card), /docs\//);
     // The token is on the page once, as text: not in a form control, not in an attribute.
     assert.equal(count(page, token), 1);
