@@ -478,6 +478,17 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       return contactConsents.get(`${c.id}:${channel}`) ?? { consent: { valid: false, status: "none", at: null }, withdrawal: null };
     };
     const words = (channel: Channel) => (channel === "sms" ? (["text messages", "phone number"] as const) : (["email", "email address"] as const));
+    // The kernel's sentence for why the contact has no address on the channel
+    // that "agreed" could be recorded for, or null (consent.ts noAddressFor).
+    // The fixture has no default country, so a phone number is an address
+    // only when it starts with "+".
+    const noAddressFor = (c: Listed, channel: Channel): string | null => {
+      const address = addressOf(c, channel);
+      const [messages, what] = words(channel);
+      if (!address) return `This contact has no ${what}, so consent to marketing ${messages} has nothing to be recorded for.`;
+      if (channel === "sms" && !address.startsWith("+")) return "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for.";
+      return null;
+    };
     // The list (issue #221). Like the kernel, each contact carries where a
     // marketing message may go now: a channel with an address (a phone
     // number in full international form), no entry on the suppression list
@@ -489,9 +500,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const text = (asked.get("text") ?? "").toLowerCase();
       const limit = Number(asked.get("limit") ?? 50);
       const open = (c: Listed, channel: Channel) => {
-        const address = addressOf(c, channel);
-        if (!address || (channel === "sms" && !address.startsWith("+"))) return false;
-        return !suppressions.some((s) => s.channel === channel && s.address === address) && standing(c, channel).consent.valid === true;
+        if (noAddressFor(c, channel) !== null) return false;
+        return !suppressions.some((s) => s.channel === channel && s.address === addressOf(c, channel)) && standing(c, channel).consent.valid === true;
       };
       const marketing = (c: Listed) => ({ channels: (["email", "sms"] as const).filter((channel) => open(c, channel)), withdrawn: (["email", "sms"] as const).some((channel) => contactConsents.get(`${c.id}:${channel}`)?.consent.status === "withdrawn") });
       const found = listedContacts.filter((c) => text === "" || (c.name?.text ?? "").toLowerCase().includes(text) || (c.email ?? "").toLowerCase().includes(text)).slice(0, limit);
@@ -591,7 +601,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
             .filter((s) => s.channel === channel && address !== null && s.address === address)
             .sort((a, b) => Number(b.reason === "hard_bounce") - Number(a.reason === "hard_bounce") || (a.createdAt < b.createdAt ? 1 : -1));
           // Only an Owner is sent an entry's id.
-          return { withdrawal: standing(c, channel).withdrawal, suppressions: entries.map((s) => ({ ...(role === "owner" ? { id: s.id } : {}), reason: s.reason, text: suppressedText(s.reason, channel), since: s.createdAt })) };
+          return { withdrawal: standing(c, channel).withdrawal, suppressions: entries.map((s) => ({ ...(role === "owner" ? { id: s.id } : {}), reason: s.reason, text: suppressedText(s.reason, channel), since: s.createdAt })), noAddress: noAddressFor(c, channel) };
         };
         return json(200, { consent: { marketing: { email: standing(c, "email").consent, sms: standing(c, "sms").consent } }, stops: { email: stops("email"), sms: stops("sms") } } as never);
       }
@@ -609,13 +619,16 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
           return json(200, { consentId: id("cns") });
         }
         // "Agreed": an Owner or a Marketer; after a stop an Owner; nobody
-        // for an address on the do-not-contact list (consent.ts recordByUser).
+        // for an address on the do-not-contact list, or without an address
+        // a message can go to (consent.ts recordByUser).
         if (role !== "owner" && role !== "marketer") return error(403, "consent.refused", "Only an Owner or a Marketer can record that a contact asked for marketing messages.");
         const now = standing(c, channel).consent;
         if (now.status === "do_not_contact") return error(403, "consent.refused", `This contact's ${address} belonged to a contact deleted on request and is on the do-not-contact list, so a marketing message cannot be sent to it.`);
         if (role !== "owner" && now.status === "withdrawn") {
           return error(403, "consent.refused", `This contact withdrew consent to marketing ${messages}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
         }
+        const why = noAddressFor(c, channel);
+        if (why !== null) return error(403, "consent.refused", why);
         const consentId = id("cns");
         contactConsents.set(`${c.id}:${channel}`, { consent: { valid: true, basis: "express", consentId, givenAt: at, source: "core", how: "recorded by a workspace user", confirmedAt: null, recordedBy: by }, withdrawal: null });
         return json(200, { consentId });

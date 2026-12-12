@@ -313,3 +313,43 @@ describe("the way back after an unsubscribe, through the Contacts screens", () =
     assert.equal(s.audience.recipients, 2);
   });
 });
+
+// A stop that no person asked for: when an Owner takes an address off the
+// do-not-contact list, the kernel writes a stop for every contact that holds
+// it, so that taking it off gives no consent (docs/kernel.md section 20).
+// The page of such a contact says so in words, not in the kernel's reason.
+describe("an address taken off the do-not-contact list, through the Contacts screens", () => {
+  test("the contact that holds the address reads as stopped, with the reason in words; an Owner records that they agreed after the confirmation", async () => {
+    const shell = new Shell(shellClient(owner), () => {}, FORMAT);
+    const page = (hash: string) => shell.render(parseHash(hash));
+    const Z = "deleted.guest@example.com";
+    const add = async () => {
+      await byId(await page("#/contacts"), "contact-add").on.click!();
+      await byId(await page("#/contacts"), "form-contact-add").on.submit!({ name: "Deleted Guest", email: Z, phone: "" });
+      return byId(await page("#/contacts"), "contact-added-open").attrs.href!.slice("#/contacts/".length);
+    };
+    const emailCard = async (id: string) => textContent(byId(await page(`#/contacts/${id}`), "consent-email"));
+
+    // Deleted on request, on the contact's page: the address goes on the list.
+    const first = await add();
+    await byId(await page(`#/contacts/${first}`), "contact-delete").on.click!();
+    await byId(await page(`#/contacts/${first}`), "contact-delete-now").on.click!();
+    // Added again: nothing can be recorded for the address while it is listed.
+    const again = await add();
+    assert.notEqual(again, first);
+    assert.match(await emailCard(again), /^EmailOn the do-not-contact list/);
+
+    // The Owner checks the address on the Do-not-contact tab and takes it
+    // off, after the confirmation.
+    await byId(await page("#/contacts/do-not-contact"), "form-dnc-check").on.submit!({ address: Z });
+    await byId(await page("#/contacts/do-not-contact"), "dnc-remove").on.click!();
+    await byId(await page("#/contacts/do-not-contact"), "dnc-remove-now").on.click!();
+
+    // That gives no consent: the contact reads as stopped, and the page says why.
+    assert.match(await emailCard(again), /^EmailAsked to stopNo marketing email goes to this person\.Addressdeleted\.guest@example\.comRecorded byOwnerHowTheir address was taken off the do-not-contact list, which gives no consentWhen/);
+    await byId(await page(`#/contacts/${again}`), "consent-email-agree").on.click!();
+    assert.match(textContent(byId(await page(`#/contacts/${again}`), "consent-email-confirm")), /\(their address was taken off the do-not-contact list, which gives no consent\)\. Recording that they agreed lifts that stop/);
+    await byId(await page(`#/contacts/${again}`), "consent-email-agree-now").on.click!();
+    assert.match(await emailCard(again), /^EmailAgreedMarketing email can go to this person\./);
+  });
+});

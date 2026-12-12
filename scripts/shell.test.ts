@@ -1576,6 +1576,8 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
   const agreedBy = (name: string, how = "recorded by a workspace user"): FakeConsent => ({ consent: { valid: true, basis: "express", consentId: "k1", givenAt: "2026-12-01T10:00:00.000Z", source: "core", how, confirmedAt: null, recordedBy: { userId: "u9", name } }, withdrawal: null });
   const stoppedBy = (how: string): FakeConsent => ({ consent: { valid: false, status: "withdrawn", at: "2026-12-10T09:00:00.000Z" }, withdrawal: { at: "2026-12-10T09:00:00.000Z", how, recordedBy: null } });
   const complaint = () => ({ id: "s-1", channel: "email" as const, address: "pat@example.com", reason: "complaint" as const, source: "generic", createdAt: "2026-12-09T08:00:00.000Z" });
+  // The kernel's reason when a phone number is kept as typed, without a country code (consent.ts notAnAddress).
+  const NO_COUNTRY = "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for.";
   const has = (n: VNode, id: string) => findAll(n, (e) => e.attrs.id === id).length > 0;
   const alert = (n: VNode) => textContent(findAll(n, (e) => e.attrs.role === "alert")[0] ?? h("p", {}, "(no error is shown)"));
   const buttons = (n: VNode) => byTag(n, "button").map(textContent);
@@ -2026,7 +2028,9 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.match(textContent(byId(view, "consent-email")), /^EmailWaiting for their confirmationNo marketing email goes to this person until they press the link in the confirmation email\.Addressnew@example\.comSigned up/);
     const sms = textContent(byId(view, "consent-sms"));
     assert.match(sms, /^Text messagesImplied consent ran outNo marketing text message goes to this person\.Number2025550143Ran out/);
-    assert.match(sms, /This number is kept as it was typed, without a country code, so no text message can go to it\./);
+    // A number kept as typed, without a country code: the kernel's reason, and what puts it right.
+    assert.equal(textContent(byId(view, "consent-sms-no-address")), `${NO_COUNTRY} Write the number with + and the country code under Details.`);
+    assert.ok(!has(view, "consent-sms-hint"));
 
     view = await page("#/contacts/c-2");
     const listed = byId(view, "consent-email");
@@ -2037,6 +2041,53 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.match(textContent(empty), /^Text messagesNone recordedNo marketing text message goes to this person\.NumberNo phone number/);
     assert.deepEqual(buttons(empty), ["They asked to stop"]);
     assert.equal(textContent(byId(view, "consent-sms-hint")), "Add a phone number under Details before you record that they agreed.");
+    assert.ok(!has(view, "consent-sms-no-address"), "no number is stored, so there is none to put right");
+  });
+
+  // Issue #218 (review): "agreed" is recorded for an address a message can
+  // go to. Whether the contact has one is the kernel's answer
+  // (`stops.<channel>.noAddress`), never worked out by the page.
+  test('"They agreed" is offered only when the kernel says the contact has an address a message can go to; the page gives the kernel\'s reason (issue #218)', async () => {
+    for (const role of ["owner", "marketer"] as const) {
+      const { kernel, client, sent, page } = await as(role);
+      // c-1: a number in full. c-2: the number as typed, without a country code. c-3: no number.
+      kernel.contacts.push(pat(), person("c-2", "Kept As Typed", "typed@example.com", "2025550144"), person("c-3", "No Number", "none@example.com", null));
+      assert.deepEqual(buttons(byId(await page("#/contacts/c-1"), "consent-sms")), ["They agreed", "They asked to stop"], role);
+      for (const id of ["c-2", "c-3"]) {
+        const card = byId(await page(`#/contacts/${id}`), "consent-sms");
+        assert.deepEqual(buttons(card), ["They asked to stop"], `${role} ${id}`);
+        assert.ok(!has(card, "consent-sms-agree"), `${role} ${id}`);
+        // Email has an address: nothing changes there.
+        assert.deepEqual(buttons(byId(await page(`#/contacts/${id}`), "consent-email")), ["They agreed", "They asked to stop"], `${role} ${id}`);
+      }
+      // The kernel refuses what the page does not offer, in the same words.
+      await assert.rejects(client.recordConsent("c-2", "sms", "express"), (err: unknown) => err instanceof KernelApiError && err.status === 403 && err.code === "consent.refused" && err.message === NO_COUNTRY);
+      await assert.rejects(client.recordConsent("c-3", "sms", "express"), (err: unknown) => err instanceof KernelApiError && err.code === "consent.refused" && err.message === "This contact has no phone number, so consent to marketing text messages has nothing to be recorded for.");
+      assert.ok(!kernel.consents.has("c-2:sms") && !kernel.consents.has("c-3:sms"), role);
+      // A stop is recorded all the same.
+      await byId(await page("#/contacts/c-3"), "consent-sms-stop").on.click!();
+      assert.equal(sent.at(-1), '/api/contacts/c-3/consent {"channel":"sms","basis":"withdrawn"}', role);
+      assert.equal(kernel.consents.get("c-3:sms")?.consent.status, "withdrawn", role);
+    }
+  });
+
+  test("consent on record with no address a message can go to: the page says that no message goes, and why (issue #218)", async () => {
+    const { kernel, page } = await as("staff");
+    const implied: FakeConsent = { consent: { valid: true, basis: "implied", consentId: "k2", givenAt: "2026-12-01T10:00:00.000Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00.000Z", recordedBy: null }, withdrawal: null };
+    kernel.contacts.push(person("c-1", "Kept As Typed", "typed@example.com", "2025550144"), person("c-2", "No Number", "none@example.com", null), person("c-3", "In Full", "full@example.com", "+12025550145"));
+    for (const id of ["c-1", "c-2", "c-3"]) kernel.consents.set(`${id}:sms`, implied);
+    // The number as typed: the consent is shown, and it is not said that messages can go.
+    let card = byId(await page("#/contacts/c-1"), "consent-sms");
+    assert.equal(textContent(byId(card, "consent-sms-line")), "No marketing text message goes to this person: there is no phone number a message can go to.");
+    assert.match(textContent(card), /Recorded byPlugin salon-walkinHowThey bought from you/);
+    assert.equal(textContent(byId(card, "consent-sms-no-address")), `${NO_COUNTRY} Write the number with + and the country code under Details.`);
+    // No number at all.
+    card = byId(await page("#/contacts/c-2"), "consent-sms");
+    assert.equal(textContent(byId(card, "consent-sms-line")), "No marketing text message goes to this person: there is no phone number a message can go to.");
+    assert.ok(!has(card, "consent-sms-no-address"));
+    // A number in full: messages can go.
+    card = byId(await page("#/contacts/c-3"), "consent-sms");
+    assert.equal(textContent(byId(card, "consent-sms-line")), "Marketing text messages can go to this person.");
   });
 
   test("any role corrects a contact on its page: only the changed boxes are sent, and a refusal keeps the form", async () => {
@@ -2111,12 +2162,12 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       kernel.consents.set("c-1:sms", stoppedBy("STOP reply"));
       const open = () => page("#/contacts/c-1");
       let view = await open();
-      // Who can write the number in full is said beside it.
+      // The kernel's reason, and who can write the number in full, are said beside it.
       assert.equal(
-        textContent(byId(view, "consent-sms-number")),
+        textContent(byId(view, "consent-sms-no-address")),
         role === "owner"
-          ? "This number is kept as it was typed, without a country code, so no text message can go to it. Write it with + and the country code under Details."
-          : "This number is kept as it was typed, without a country code, so no text message can go to it. This person asked to stop text messages, so only an Owner can write it with + and the country code under Details.",
+          ? `${NO_COUNTRY} Write the number with + and the country code under Details.`
+          : `${NO_COUNTRY} This person asked to stop marketing text messages, so only an Owner can write the number with + and the country code under Details.`,
         role,
       );
       await byId(view, "contact-edit").on.click!();

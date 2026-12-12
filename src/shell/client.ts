@@ -306,12 +306,16 @@ export type ContactFieldInfo = {
 // the stop that stands (how it was made is the kernel's own reason, who
 // recorded it a workspace user or null), and `suppressions` the suppression
 // list's entries for the contact's address on that channel, each with the
-// kernel's words; an entry's id is sent to an Owner only.
+// kernel's words; an entry's id is sent to an Owner only. `noAddress` is the
+// kernel's sentence for why the contact has no address on the channel that
+// a message can go to and "agreed" can be recorded for (none, or a phone
+// number the kernel cannot put in full international form); null when it
+// has one.
 export type ContactConsentState = MessageConsent | { readonly valid: false; readonly status: "none" | "withdrawn" | "pending" | "expired" | "do_not_contact"; readonly at: string | null };
 export type ContactStop = { readonly at: string; readonly how: string; readonly recordedBy: ConsentRecorder };
 export type SuppressionReason = "hard_bounce" | "complaint" | "stop";
 export type ContactSuppression = { readonly id?: string; readonly reason: SuppressionReason; readonly text: string; readonly since: string };
-export type ChannelConsent = { readonly consent: ContactConsentState; readonly withdrawal: ContactStop | null; readonly suppressions: readonly ContactSuppression[] };
+export type ChannelConsent = { readonly consent: ContactConsentState; readonly withdrawal: ContactStop | null; readonly suppressions: readonly ContactSuppression[]; readonly noAddress: string | null };
 export type ContactConsent = { readonly email: ChannelConsent; readonly sms: ChannelConsent };
 // What a person may type for a contact in the app: a field left out keeps
 // what is stored.
@@ -711,7 +715,7 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       return (await call<{ contact: ContactSummary }>("GET", `/contacts/${seg(contactId)}`)).contact;
     },
     async getContactConsent(contactId) {
-      type Stops = { withdrawal: ContactStop | null; suppressions: ContactSuppression[] };
+      type Stops = { withdrawal: ContactStop | null; suppressions: ContactSuppression[]; noAddress: string | null };
       const r = await call<{ consent: { marketing: Record<"email" | "sms", ContactConsentState> }; stops: Record<"email" | "sms", Stops> }>("GET", `/contacts/${seg(contactId)}/consent`);
       const of = (channel: "email" | "sms"): ChannelConsent => ({ consent: r.consent.marketing[channel], ...r.stops[channel] });
       return { email: of("email"), sms: of("sms") };

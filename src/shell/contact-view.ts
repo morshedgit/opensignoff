@@ -63,6 +63,10 @@ const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 // The kernel's own reasons on a consent record (worker/kernel/consent.ts).
 const BY_USER = "recorded by a workspace user";
 const BY_USER_MCP = "recorded by a workspace user through an MCP client";
+// The stop the kernel writes for a contact whose address an Owner takes off
+// the do-not-contact list, so that consent from before the deletion cannot
+// count again (worker/kernel/do-not-contact.ts).
+const DNC_REMOVED = "removed from the do-not-contact list";
 const HOW_AGREED: Record<string, string> = {
   [BY_USER]: "They told your team",
   [BY_USER_MCP]: "They told your team, and it was recorded through an MCP client",
@@ -76,6 +80,7 @@ const HOW_STOPPED: Record<string, string> = {
   "unsubscribe link": "They pressed the unsubscribe link in an email",
   "spam complaint": "They marked an email as spam",
   "STOP reply": "They replied STOP to a text message",
+  [DNC_REMOVED]: "Their address was taken off the do-not-contact list, which gives no consent",
 };
 
 // Who a record names: the workspace user, else the plugin, else the kernel.
@@ -307,6 +312,13 @@ export class ContactView {
     const stop = stopped(c);
     const listed = !s.valid && s.status === "do_not_contact";
     const suppressed = c.suppressions.length > 0;
+    // Whether the channel has an address a message can go to is the kernel's
+    // answer, never worked out here (consent.ts noAddressFor): its sentence
+    // when the contact has no address, or a phone number the kernel cannot
+    // put in full international form; null when there is one.
+    const noAddress = c.noAddress;
+    // An address is stored, and it is not one a message can go to.
+    const unusable = !!address && noAddress !== null;
 
     // Who recorded it, how and when.
     const rows: [string, VNode | string][] = [[channel === "email" ? "Address" : "Number", address ? one(address) : h("span", { class: "muted" }, channel === "email" ? "No email address" : "No phone number")]];
@@ -325,21 +337,25 @@ export class ContactView {
     const line = listed
       ? `This ${w.address} belonged to a contact who was deleted on request, so ${lower(w.none)} to it while it is on the do-not-contact list. An Owner can take it off that list on the Do-not-contact tab of Contacts; that gives no consent by itself.`
       : s.valid
-        ? suppressed
-          ? `${w.none} to this person while the ${w.address} is on the suppression list.`
-          : `${cap(w.can)} to this person.`
+        ? noAddress !== null
+          ? // Consent is on record (a plugin's, or one from before the
+            // address stopped being one), and nothing can be sent on it.
+            `${w.none} to this person: there is no ${w.address} a message can go to.`
+          : suppressed
+            ? `${w.none} to this person while the ${w.address} is on the suppression list.`
+            : `${cap(w.can)} to this person.`
         : s.status === "pending"
           ? `${w.none} to this person until they press the link in the confirmation email.`
           : `${w.none} to this person.`;
-    // phone.ts: a number kept as typed, without a country code, is not an
-    // address for text messages.
-    const national = channel === "sms" && !!address && !address.startsWith("+");
+    // What puts an address right that is not one, under Details.
+    const fix = channel === "sms" ? "write the number with + and the country code" : "correct the address";
 
     // The kernel's rules (worker/kernel/consent.ts recordByUser), so no role
-    // is shown a button the kernel would refuse.
+    // is shown a button the kernel would refuse: "agreed" needs an address a
+    // message can go to.
     const mayAgree = me.role === "owner" || (me.role === "marketer" && !stop);
     const agreed = s.valid && s.basis === "express";
-    const showAgree = mayAgree && !listed && !agreed && !!address;
+    const showAgree = mayAgree && !listed && !agreed && noAddress === null;
     const showStop = !stop && !listed;
     const hint =
       listed || agreed
@@ -365,14 +381,16 @@ export class ContactView {
         { class: "meta" },
         rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]),
       ),
-      national
+      unusable
         ? h(
             "p",
-            { class: "muted small", id: `consent-${channel}-number` },
-            "This number is kept as it was typed, without a country code, so no text message can go to it. ",
-            // The kernel keeps the number of a contact who asked to stop as it
+            { class: "muted small", id: `consent-${channel}-no-address` },
+            // The kernel's sentence, then who can put the address right: the
+            // kernel keeps the address of a contact who asked to stop as it
             // is stored, for everyone but an Owner (contact-save.ts).
-            stop && me.role !== "owner" ? "This person asked to stop text messages, so only an Owner can write it with + and the country code under Details." : "Write it with + and the country code under Details.",
+            noAddress,
+            " ",
+            stop && me.role !== "owner" ? `This person asked to stop ${w.messages}, so only an Owner can ${fix} under Details.` : `${cap(fix)} under Details.`,
           )
         : null,
       c.suppressions.map((e, i) => this.#suppression(me, channel, e, i, live)),

@@ -48,7 +48,7 @@ import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageIn
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
 import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, marketingSummary, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
-import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings, standingStop, type Channel } from "./consent.ts";
+import { consentFor, ConsentInputError, ConsentRefused, consentSettings, noAddressFor, recordByUser, setConsentSettings, standingStop, type Channel } from "./consent.ts";
 import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
@@ -421,7 +421,13 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
 const CONTACT_FIELDS = ["name", "email", "phone"];
 function contactInput(body: Record<string, unknown>): ContactInput | Response {
   const unknown = Object.keys(body).find((k) => !CONTACT_FIELDS.includes(k));
-  return unknown === undefined ? (body as ContactInput) : apiError(400, "input.invalid", `unknown field ${unknown}`);
+  if (unknown !== undefined) return apiError(400, "input.invalid", `unknown field ${unknown}`);
+  // A name that is empty or only spaces is a box left empty: these routes
+  // keep the stored name and never blank it, as the public form's write
+  // does (crm.ts publicFormContact). An empty email or phone is refused by
+  // the write itself.
+  const { name, ...rest } = body;
+  return (typeof name === "string" && name.trim() === "" ? rest : body) as ContactInput;
 }
 function contactSaveError(err: unknown): Response {
   if (err instanceof crm.AddressKept) {
@@ -833,12 +839,18 @@ route("POST", "/settings/sending", OWNER, async (c) => {
 
 // `consent` is the decision a send relies on. `stops` (issue #218, for the
 // contact's page) is what else the page shows per channel: the stop on
-// record, with how it was made and who recorded it, and the suppression
-// list's entries for the contact's address there, in the kernel's words.
-// Every role reads both, as every role reads the do-not-contact status in
-// `consent`: they are about an address the reader already sees. The list
-// itself stays with the Owner (GET /suppressions), and so does an entry's
-// id, which only its removal needs.
+// record, with how it was made and who recorded it; the suppression list's
+// entries for the contact's address there, in the kernel's words; and
+// `noAddress`, why the contact has no address on the channel that "agreed"
+// could be recorded for (consent.ts noAddressFor), or null when it has one.
+//
+// Every role reads all of it. Any role can also give a contact an address
+// (the routes above), so for an address the reader knows this answers
+// whether it is on the suppression list or the do-not-contact list, and
+// why. That is accepted: it is a test of one known address, never the list.
+// The suppression list itself stays with the Owner (GET /suppressions), and
+// so does an entry's id, which only its removal needs; the do-not-contact
+// list holds fingerprints and is never listed.
 route("GET", "/contacts/:id/consent", ANY_ROLE, async (c) => {
   const id = c.req.param("id")!;
   const contact = await crm.getContact(c.env, id);
@@ -846,16 +858,17 @@ route("GET", "/contacts/:id/consent", ANY_ROLE, async (c) => {
   const owner = c.get("user").role === "owner";
   const stopsOn = async (channel: Channel) => {
     const address = channel === "email" ? contact.email : contact.phone;
-    const [withdrawal, entries] = await Promise.all([standingStop(c.env, id, channel), address ? suppressionsFor(c.env, channel, address) : []]);
-    return { withdrawal, suppressions: entries.map((e) => ({ ...(owner ? { id: e.id } : {}), reason: e.reason, text: suppressedText(e.reason, channel), since: e.since })) };
+    const [withdrawal, entries, noAddress] = await Promise.all([standingStop(c.env, id, channel), address ? suppressionsFor(c.env, channel, address) : [], noAddressFor(c.env, channel, address)]);
+    return { withdrawal, suppressions: entries.map((e) => ({ ...(owner ? { id: e.id } : {}), reason: e.reason, text: suppressedText(e.reason, channel), since: e.since })), noAddress };
   };
   const [email, sms, emailStops, smsStops] = await Promise.all([consentFor(c.env, id, "email"), consentFor(c.env, id, "sms"), stopsOn("email"), stopsOn("sms")]);
   return c.json({ consent: { marketing: { email, sms } }, stops: { email: emailStops, sms: smsStops } });
 });
 
 // Any role records a withdrawal (a person at the front desk hears "stop");
-// express consent needs an Owner or a Marketer, and after a withdrawal an
-// Owner (recordByUser, PR #175 review).
+// express consent needs an Owner or a Marketer, after a withdrawal an Owner
+// (recordByUser, PR #175 review), and an address on the channel that the
+// kernel can send to (issue #218), as through an MCP client.
 route("POST", "/contacts/:id/consent", ANY_ROLE, async (c) => {
   const id = c.req.param("id")!;
   try {

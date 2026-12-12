@@ -151,10 +151,32 @@ export async function recordImplied(env: KernelEnv, plugin: string, input: unkno
   return { consentId: id, expiresAt };
 }
 
+// "Agreed" is recorded for an address: the one the contact has on the
+// channel, and one the kernel can send to. A phone number is one only when it
+// can be put in full international form (phone.ts), as written or as
+// completed with the default country. The answer is why there is no such
+// address, in words, or null when there is one. A workspace user's "agreed"
+// is refused with it in the app (recordByUser) and through an MCP client
+// (recordThroughMcp), and the contact's page is told it (api.ts, GET
+// /contacts/:id/consent), so the three agree. A stop needs no address, and
+// neither does a plugin's implied consent (recordImplied).
+const addressWords = (channel: Channel) => (channel === "sms" ? "phone number" : "email address");
+const noAddress = (channel: Channel) => `This contact has no ${addressWords(channel)}, so consent to marketing ${channelWords(channel)} has nothing to be recorded for.`;
+export async function noAddressFor(env: Pick<KernelEnv, "DB">, channel: Channel, address: string | null): Promise<string | null> {
+  if (!address) return noAddress(channel);
+  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
+  return normalizeAddress(channel, address, cc) === null ? notAnAddress(channel, cc) : null;
+}
+
 // Express consent a workspace user records (the person asked them in person
 // or on the phone), or withdrawal. Kernel-only: the API here; the unsubscribe
 // link and provider events use withdrawFor below (#162). Any role may record a withdrawal; express consent
 // needs an Owner or a Marketer, and after a withdrawal an Owner (PR #175).
+// Express consent also needs an address on the channel that the kernel can
+// send to (noAddressFor above, issue #218), for every role: consent with
+// nothing to send to could never count, and a number the kernel cannot put
+// in full international form may, once a default country is set, turn out to
+// be the number of a contact who asked to stop.
 export class ConsentRefused extends Error {}
 export async function recordByUser(env: KernelEnv, contactId: unknown, input: unknown, user: { id: string; role: string }): Promise<{ consentId: string }> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("input must be an object");
@@ -174,6 +196,11 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
     if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
       throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
     }
+    // After the role's refusals, so a Marketer is told about a stop first,
+    // as on the contact's page.
+    const contact = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(id).first<{ email: string | null; phone: string | null }>();
+    const why = await noAddressFor(env, channel, (channel === "email" ? contact?.email : contact?.phone) ?? null);
+    if (why !== null) throw new ConsentRefused(why);
   }
   if (i.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
   const consentId = await insertExpress(db, env, id, channel, user.id, "app");
@@ -257,12 +284,12 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
 //   whatever the user's role: a person's "stop" must outrank anything an AI
 //   client was told or tricked into. A person records that in the app. The
 //   withdrawal is kept with the contact, not with the address (issue #220).
-// - "agreed" needs an address on the channel, the one those lists are
-//   checked against, and one the kernel can send to: a phone number that
-//   cannot be put in full international form (phone.ts) is not an address,
-//   and the suppression list cannot hold it.
 // - Each statement is recorded once: a client that repeats itself adds no
 //   record (`already`, with the express consent's id when there is one).
+// As in the app, "agreed" needs an address on the channel (noAddressFor
+// above): the one those lists are checked against, and one the kernel can
+// send to. A phone number that cannot be put in full international form
+// (phone.ts) is not an address, and the suppression list cannot hold it.
 // "asked_to_stop" is open to every role, as in the app: whoever hears "stop"
 // must be able to record it. Plugins still cannot write either.
 export type McpStatement = "agreed" | "asked_to_stop";
@@ -351,22 +378,23 @@ export async function recordThroughMcp(env: KernelEnv, contactId: string, channe
   }
   if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused(MCP_AGREED_ROLES);
   const address = channel === "email" ? contact.email : contact.phone;
-  const addressWords = channel === "sms" ? "phone number" : "email address";
-  if (!address) throw new ConsentRefused(`This contact has no ${addressWords}, so consent to marketing ${ch} has nothing to be recorded for.`);
+  // The lists below are checked for an address, so a contact without one is
+  // refused first (the first half of noAddressFor).
+  if (!address) throw new ConsentRefused(noAddress(channel));
   if ((await listedAt(env, channel, address)) !== null) {
-    throw new ConsentRefused(`This contact's ${addressWords} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
+    throw new ConsentRefused(`This contact's ${addressWords(channel)} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
   }
   const suppressed = await activeSuppression(env, channel, address, "marketing");
-  if (suppressed) throw new ConsentRefused(`This contact's ${addressWords} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
-  // "agreed" needs an address the kernel can send to. A phone number that
-  // cannot be put in full international form is not one (phone.ts): the
-  // suppression list cannot hold it, so the check above had nothing to
-  // check, and once a default country is set it may turn out to be the
-  // number of a contact who asked to stop. A contact who asked to stop is
-  // told that instead, by the write below.
+  if (suppressed) throw new ConsentRefused(`This contact's ${addressWords(channel)} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
+  // "agreed" needs an address the kernel can send to (noAddressFor). A phone
+  // number that cannot be put in full international form is not one
+  // (phone.ts): the suppression list cannot hold it, so the check above had
+  // nothing to check, and once a default country is set it may turn out to
+  // be the number of a contact who asked to stop. A contact who asked to
+  // stop is told that instead, by the write below.
   if (!stopped) {
-    const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-    if (normalizeAddress(channel, address, cc) === null) throw new ConsentRefused(notAnAddress(channel, cc));
+    const why = await noAddressFor(env, channel, address);
+    if (why !== null) throw new ConsentRefused(why);
   }
   if (now.valid && now.basis === "express") return { consentId: now.consentId, already: true };
   // A contact who asked to stop is refused by the write itself, in the one
