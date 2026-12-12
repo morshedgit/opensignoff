@@ -1543,12 +1543,33 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     const kernel = await createFakeKernel({ seed: false, role });
     // Every body the shell sends, as "<path> <json>".
     const sent: string[] = [];
-    const client = httpClient("http://kernel.test/api", (input, init) => {
-      if (init?.method && init.method !== "GET") sent.push(`${new URL(input).pathname} ${String(init.body)}`);
-      return kernel.fetch(input, init);
+    // A slow answer: `hold` makes the next answer to that request wait until
+    // `release()`. The kernel has handled the request by then, as on a slow
+    // connection. `asked` settles once the request was made.
+    const held: { method: string; path: string; asked: () => void; wait: Promise<void> }[] = [];
+    const hold = (method: string, path: string) => {
+      let release!: () => void;
+      let asked!: () => void;
+      const wait = new Promise<void>((r) => (release = r));
+      const wasAsked = new Promise<void>((r) => (asked = r));
+      held.push({ method, path, asked, wait });
+      return { asked: wasAsked, release };
+    };
+    const client = httpClient("http://kernel.test/api", async (input, init) => {
+      const method = init?.method ?? "GET";
+      const path = new URL(input).pathname;
+      if (method !== "GET") sent.push(`${path} ${String(init?.body)}`);
+      const answer = await kernel.fetch(input, init);
+      const i = held.findIndex((x) => x.method === method && x.path === path);
+      if (i >= 0) {
+        const [x] = held.splice(i, 1);
+        x.asked();
+        await x.wait;
+      }
+      return answer;
     });
     const shell = new Shell(client, () => {}, FORMAT);
-    return { kernel, client, sent, page: (hash: string) => shell.render(parseHash(hash)) };
+    return { kernel, client, sent, hold, page: (hash: string) => shell.render(parseHash(hash)) };
   }
   const person = (id: string, name: string | null, email: string | null, phone: string | null) => ({ id, name: name === null ? null : { kind: "untrusted_text" as const, text: name, source: "plugin" }, email, phone, updatedAt: "2026-12-11T10:00:00.000Z" });
   const pat = () => person("c-1", "Pat Example", "pat@example.com", "+12025550143");
@@ -1867,6 +1888,24 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.ok(!textContent(view).includes("gone@example.com"), "the address is not shown again");
   });
 
+  test("Do-not-contact: the answer for an address that is no longer the one typed is dropped (issue #218)", async () => {
+    const { kernel, page, hold } = await as("owner");
+    kernel.doNotContact.add("gone@example.com");
+    const open = () => page("#/contacts/do-not-contact");
+    const view = await open();
+    // The first check is slow; the Owner types another address and checks that one.
+    const slow = hold("POST", "/api/do-not-contact/check");
+    const first = byId(view, "form-dnc-check").on.submit!({ address: "gone@example.com" });
+    await slow.asked;
+    await byId(view, "form-dnc-check").on.submit!({ address: "fine@example.com" });
+    slow.release();
+    await first;
+    const now = await open();
+    assert.equal(byId(now, "f-dnc-address").attrs.value, "fine@example.com");
+    assert.equal(textContent(byId(now, "dnc-result")), "This email address is not on the list.");
+    assert.ok(!has(now, "dnc-remove"), "the first address's answer is not shown beside the second");
+  });
+
   test("every role adds a contact from the Contacts page; the answer says added, changed or nothing changed; a refusal keeps the form", async () => {
     for (const role of ROLES) {
       const { kernel, sent, page } = await as(role);
@@ -2118,6 +2157,214 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.equal(sent.length, 1, "a stop the page had not shown is not lifted without the confirmation");
     assert.equal(kernel.consents.get("c-2:email")!.consent.status, "withdrawn");
     assert.ok(has(await page("#/contacts/c-2"), "consent-email-confirm"));
+  });
+
+  // Issue #218 (review): what is pressed on a contact's page is for that
+  // contact. The page asks the kernel again before it records "agreed", and
+  // a person can open another contact before that answer comes.
+  test("\"They agreed\" pressed on one contact records nothing once another contact is open, and never lifts that contact's stop (issue #218)", async () => {
+    for (const role of ["owner", "marketer"] as const) {
+      const { kernel, sent, page, hold } = await as(role);
+      kernel.contacts.push(pat(), person("c-2", "Alex Example", "alex@example.com", null));
+      // The second contact unsubscribed by the link in an email.
+      kernel.consents.set("c-2:email", stoppedBy("unsubscribe link"));
+      const first = await page("#/contacts/c-1");
+      const slow = hold("GET", "/api/contacts/c-1/consent");
+      const pressed = byId(first, "consent-email-agree").on.click!();
+      await slow.asked;
+      // The person goes back and opens the other contact before the kernel answers.
+      await page("#/contacts/c-2");
+      slow.release();
+      await pressed;
+      assert.deepEqual(sent, [], `${role}: nothing is recorded, for the contact the button was pressed on or for the one that is open`);
+      assert.equal(kernel.consents.get("c-2:email")!.consent.status, "withdrawn", role);
+      const view = await page("#/contacts/c-2");
+      assert.match(textContent(byId(view, "consent-email")), /^EmailAsked to stopNo marketing email goes to this person\./, role);
+      assert.ok(!has(view, "contact-status") && !has(view, "consent-email-confirm"), role);
+      assert.equal(findAll(view, (e) => e.attrs.role === "alert").length, 0, role);
+      // Back on the first contact: nothing was recorded, and nothing says it was.
+      const back = await page("#/contacts/c-1");
+      assert.match(textContent(byId(back, "consent-email")), /^EmailNone recorded/, role);
+      assert.ok(!has(back, "contact-status"), role);
+    }
+
+    // The contact the button was pressed on has a stop its page had not
+    // shown. An Owner is asked to confirm before a stop is lifted; that step
+    // is about the contact that was left, so it does not open on another's.
+    const { kernel, sent, page, hold } = await as("owner");
+    kernel.contacts.push(pat(), person("c-2", "Alex Example", "alex@example.com", null));
+    const old = await page("#/contacts/c-1");
+    kernel.consents.set("c-1:email", stoppedBy("unsubscribe link"));
+    const slow = hold("GET", "/api/contacts/c-1/consent");
+    const pressed = byId(old, "consent-email-agree").on.click!();
+    await slow.asked;
+    await page("#/contacts/c-2");
+    slow.release();
+    await pressed;
+    let view = await page("#/contacts/c-2");
+    assert.ok(!has(view, "consent-email-confirm"), "no confirm step on a contact who has no stop");
+    assert.deepEqual(buttons(byId(view, "consent-email")), ["They agreed", "They asked to stop"]);
+    assert.deepEqual(sent, []);
+    assert.equal(kernel.consents.get("c-1:email")!.consent.status, "withdrawn", "the stop that was not confirmed still stands");
+
+    // A question that fails late: its error is not shown on the other contact's page.
+    const third = await page("#/contacts/c-1");
+    kernel.contacts.splice(0, 1);
+    const failing = hold("GET", "/api/contacts/c-1/consent");
+    const again = byId(third, "consent-email-agree").on.click!();
+    await failing.asked;
+    await page("#/contacts/c-2");
+    failing.release();
+    await again;
+    view = await page("#/contacts/c-2");
+    assert.equal(findAll(view, (e) => e.attrs.role === "alert").length, 0);
+    assert.deepEqual(sent, []);
+  });
+
+  test("a press on a contact's page that is still on the screen while another contact loads does nothing (issue #218)", async () => {
+    const { kernel, sent, page, hold } = await as("owner");
+    kernel.contacts.push(pat(), person("c-2", "Alex Example", "alex@example.com", "+12025550144"));
+    kernel.consents.set("c-1:sms", stoppedBy("STOP reply"));
+    kernel.suppressions.push(complaint());
+    // The first contact's page as it is drawn at each step a person can be on.
+    const open = () => page("#/contacts/c-1");
+    const plain = await open();
+    await byId(plain, "contact-edit").on.click!();
+    const editing = await open();
+    await byId(editing, "contact-edit-cancel").on.click!();
+    await byId(await open(), "contact-delete").on.click!();
+    const deleting = await open();
+    await byId(deleting, "contact-delete-cancel").on.click!();
+    await byId(await open(), "consent-sms-agree").on.click!();
+    const lifting = await open();
+    await byId(lifting, "consent-sms-agree-cancel").on.click!();
+    await byId(await open(), "suppression-remove-s-1").on.click!();
+    const removing = await open();
+    await byId(removing, "suppression-remove-cancel-s-1").on.click!();
+    assert.ok(has(editing, "form-contact-edit") && has(deleting, "contact-delete-now") && has(lifting, "consent-sms-agree-now") && has(removing, "suppression-remove-now-s-1"));
+    assert.deepEqual(sent, []);
+
+    // The second contact is opened and is slow to load: until it has, the
+    // first contact's page is what the person sees and can press.
+    const slow = hold("GET", "/api/contacts/c-2");
+    const loading = page("#/contacts/c-2");
+    await slow.asked;
+    const presses: [VNode, string][] = [
+      [plain, "consent-email-agree"],
+      [plain, "consent-email-stop"],
+      [plain, "contact-edit"],
+      [plain, "contact-delete"],
+      [plain, "suppression-remove-s-1"],
+      [editing, "contact-edit-cancel"],
+      [deleting, "contact-delete-now"],
+      [deleting, "contact-delete-cancel"],
+      [lifting, "consent-sms-agree-now"],
+      [lifting, "consent-sms-agree-cancel"],
+      [removing, "suppression-remove-now-s-1"],
+      [removing, "suppression-remove-cancel-s-1"],
+    ];
+    for (const [drawn, id] of presses) await byId(drawn, id).on.click!();
+    await byId(editing, "form-contact-edit").on.submit!({ name: "Typed On The Page Before", email: "before@example.com", phone: "+12025550199" });
+    slow.release();
+    await loading;
+
+    assert.deepEqual(sent, [], "nothing goes to the kernel, for either contact");
+    assert.deepEqual(kernel.contacts.map((c) => [c.id, c.name?.text, c.email, c.phone]), [["c-1", "Pat Example", "pat@example.com", "+12025550143"], ["c-2", "Alex Example", "alex@example.com", "+12025550144"]]);
+    assert.deepEqual([...kernel.consents.keys()], ["c-1:sms"]);
+    assert.equal(kernel.suppressions.length, 1);
+    // The second contact's page is as the kernel has it: no form, no confirm step, no answer.
+    const view = await page("#/contacts/c-2");
+    assert.ok(!has(view, "form-contact-edit") && !has(view, "contact-status"));
+    assert.equal(findAll(view, (e) => e.attrs.class === "confirm" || e.attrs.role === "alert" || (e.attrs.id ?? "").endsWith("-confirm")).length, 0);
+    assert.deepEqual(buttons(byId(view, "contact-delete-card")), ["Delete on request"]);
+    for (const channel of ["email", "sms"]) assert.deepEqual(buttons(byId(view, `consent-${channel}`)), ["They agreed", "They asked to stop"], channel);
+  });
+
+  test("an answer that comes after another contact was opened is not shown on that contact's page: a save, a stop, \"agreed\", a suppression entry and a deletion (issue #218)", async () => {
+    const two = async (role: Role) => {
+      const made = await as(role);
+      made.kernel.contacts.push(pat(), person("c-2", "Alex Example", "alex@example.com", null));
+      // Opens the second contact while `slow` is held back, then lets the answer through.
+      const moveOn = async (slow: { asked: Promise<void>; release: () => void }, pressed: void | Promise<void>) => {
+        await slow.asked;
+        await made.page("#/contacts/c-2");
+        slow.release();
+        await pressed;
+        const view = await made.page("#/contacts/c-2");
+        assert.equal(textContent(byTag(byId(view, "contact"), "h1")[0]), "Alex Example");
+        assert.ok(!has(view, "contact-status"), "no answer is shown");
+        assert.equal(findAll(view, (e) => e.attrs.role === "alert").length, 0, "no error is shown");
+        assert.ok(!has(view, "form-contact-edit"), "no form is open");
+        return view;
+      };
+      return { ...made, moveOn };
+    };
+
+    // A save: made for the first contact, and said nowhere else.
+    {
+      const { kernel, sent, page, hold, moveOn } = await two("staff");
+      await byId(await page("#/contacts/c-1"), "contact-edit").on.click!();
+      const slow = hold("POST", "/api/contacts/c-1");
+      await moveOn(slow, byId(await page("#/contacts/c-1"), "form-contact-edit").on.submit!({ name: "Pat Q. Example", email: "pat@example.com", phone: "+12025550143" }));
+      assert.deepEqual(sent, [`/api/contacts/c-1 {"name":"Pat Q. Example"}`]);
+      assert.deepEqual(kernel.contacts.map((c) => c.name?.text), ["Pat Q. Example", "Alex Example"]);
+      const back = await page("#/contacts/c-1");
+      assert.match(textContent(byId(back, "contact-details")), /NamePat Q\. Example/);
+      assert.ok(!has(back, "contact-status") && !has(back, "form-contact-edit"), "the page is drawn afresh");
+    }
+    // A refused save: the refusal is for the first contact's form.
+    {
+      const { kernel, page, hold, moveOn } = await two("staff");
+      await byId(await page("#/contacts/c-1"), "contact-edit").on.click!();
+      const slow = hold("POST", "/api/contacts/c-1");
+      await moveOn(slow, byId(await page("#/contacts/c-1"), "form-contact-edit").on.submit!({ name: "Pat Example", email: "alex@example.com", phone: "+12025550143" }));
+      assert.equal(kernel.contacts[0].email, "pat@example.com");
+    }
+    // "They asked to stop": recorded for the first contact, whatever is open by then.
+    {
+      const { kernel, sent, page, hold, moveOn } = await two("staff");
+      const slow = hold("POST", "/api/contacts/c-1/consent");
+      await moveOn(slow, byId(await page("#/contacts/c-1"), "consent-email-stop").on.click!());
+      assert.deepEqual(sent, [`/api/contacts/c-1/consent {"channel":"email","basis":"withdrawn"}`]);
+      assert.equal(kernel.consents.get("c-1:email")!.consent.status, "withdrawn");
+      assert.ok(!kernel.consents.has("c-2:email"));
+    }
+    // "They agreed": recorded for the first contact; the page then asks
+    // whether the address is on the suppression list, and that answer is late.
+    {
+      const { kernel, sent, page, hold, moveOn } = await two("marketer");
+      kernel.suppressions.push(complaint());
+      const recorded = hold("POST", "/api/contacts/c-1/consent");
+      const pressed = byId(await page("#/contacts/c-1"), "consent-email-agree").on.click!();
+      await recorded.asked;
+      const slow = hold("GET", "/api/contacts/c-1/consent");
+      recorded.release();
+      await moveOn(slow, pressed);
+      assert.deepEqual(sent, [`/api/contacts/c-1/consent {"channel":"email","basis":"express"}`]);
+      assert.equal(kernel.consents.get("c-1:email")!.consent.valid, true);
+      assert.ok(!kernel.consents.has("c-2:email"));
+    }
+    // A suppression entry removed.
+    {
+      const { kernel, sent, page, hold, moveOn } = await two("owner");
+      kernel.suppressions.push(complaint());
+      await byId(await page("#/contacts/c-1"), "suppression-remove-s-1").on.click!();
+      const slow = hold("DELETE", "/api/suppressions/s-1");
+      await moveOn(slow, byId(await page("#/contacts/c-1"), "suppression-remove-now-s-1").on.click!());
+      assert.deepEqual(sent, ["/api/suppressions/s-1 {}"]);
+      assert.equal(kernel.suppressions.length, 0);
+    }
+    // A deletion on request: the other contact's page never reads "Contact deleted".
+    {
+      const { kernel, sent, page, hold, moveOn } = await two("owner");
+      await byId(await page("#/contacts/c-1"), "contact-delete").on.click!();
+      const slow = hold("POST", "/api/contacts/c-1/delete");
+      const view = await moveOn(slow, byId(await page("#/contacts/c-1"), "contact-delete-now").on.click!());
+      assert.ok(has(view, "contact-details") && has(view, "consent-email"), "the contact that is open is shown");
+      assert.deepEqual(buttons(byId(view, "contact-delete-card")), ["Delete on request"]);
+      assert.deepEqual(sent, ["/api/contacts/c-1/delete {}"]);
+      assert.deepEqual(kernel.contacts.map((c) => c.id), ["c-2"]);
+    }
   });
 
   test("a suppression entry on a contact's page: every role sees why; only an Owner removes it, after a confirmation", async () => {

@@ -49,6 +49,9 @@ type Status = { kind: "ok" | "error"; title?: string; messages: string[]; channe
 // The step a person is asked to confirm: lifting a stop, taking an entry off
 // the suppression list, or deleting the contact.
 type Confirm = { kind: "agree"; channel: ConsentChannel } | { kind: "remove"; id: string } | { kind: "delete" } | null;
+// Makes a button's or a form's handler one that belongs to the page it was
+// drawn on (see `render`).
+type Live = <A extends unknown[]>(fn: (...args: A) => void | Promise<void>) => (...args: A) => void | Promise<void>;
 
 const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -115,9 +118,26 @@ export class ContactView {
   // What to say once the contact was deleted on request: from then on there
   // is no contact to show at this address.
   #deleted: string[] | null = null;
+  // Counts each time the page turns to another contact or is left. What a
+  // person presses, and what the kernel answers, belongs to the page as it
+  // was then (see `#gone`).
+  #epoch = 0;
 
   constructor(o: ContactOptions) {
     this.#o = o;
+  }
+
+  // True once the page with this count is no longer the one this view is on.
+  // Nothing may be recorded for, or said on, another contact's page, and
+  // there are two ways to get there:
+  // - a person presses a button and opens another contact before the kernel
+  //   answers: every handler asks this after each answer, drops the answer
+  //   and does nothing more;
+  // - the page stays on the screen while the next contact loads, and a
+  //   person presses a button on it: `render` binds every handler to the
+  //   page it drew, and a press on an earlier page does nothing.
+  #gone(epoch: number): boolean {
+    return epoch !== this.#epoch;
   }
 
   // Nothing typed, asked or answered survives leaving the page, or opening
@@ -127,6 +147,7 @@ export class ContactView {
   }
 
   #reset(id: string | null): void {
+    this.#epoch++;
     this.#id = id;
     this.#shown = null;
     this.#editing = false;
@@ -139,6 +160,13 @@ export class ContactView {
   async render(me: WorkspaceUser, id: string): Promise<VNode> {
     if (id !== this.#id) this.#reset(id);
     this.#owner = me.role === "owner";
+    // Every button and form drawn below acts only while this is still the
+    // page the view is on.
+    const epoch = this.#epoch;
+    const live: Live =
+      (fn) =>
+      (...args) =>
+        this.#gone(epoch) ? undefined : fn(...args);
     const back = h("p", {}, h("a", { href: "#/contacts" }, "All contacts"));
     // Deleted here a moment ago: nothing about the person is shown again.
     if (this.#deleted) {
@@ -157,7 +185,9 @@ export class ContactView {
     } catch (err) {
       return h("section", { class: "contacts", id: "contact" }, h("h1", {}, "Contact"), back, errorBox("Could not load the contact.", errorMessages(err)));
     }
-    this.#shown = contact;
+    // Save compares what was typed with this, so it is kept only while this
+    // is the page the view is on.
+    if (!this.#gone(epoch)) this.#shown = contact;
     let consent: ContactConsent | Error;
     try {
       consent = await this.#o.client.getContactConsent(id);
@@ -173,18 +203,18 @@ export class ContactView {
       back,
       // A channel's answer goes here too when its card cannot be shown.
       st && (!st.channel || loaded instanceof Error) ? statusBox(st) : null,
-      this.#details(contact),
+      this.#details(contact, live),
       h("h2", {}, "Marketing consent"),
       h("p", { class: "muted" }, "What a marketing message to this person relies on, for each way of reaching them. Record only what the person told you: each record is kept with your name and the time."),
-      loaded instanceof Error ? errorBox("Could not load the consent records.", errorMessages(loaded)) : CHANNELS.map((channel) => this.#channel(me, contact, channel, loaded[channel])),
-      this.#deletion(),
+      loaded instanceof Error ? errorBox("Could not load the consent records.", errorMessages(loaded)) : CHANNELS.map((channel) => this.#channel(me, contact, channel, loaded[channel], live)),
+      this.#deletion(live),
     );
   }
 
   // Issue #163, here since issue #221: an Owner deletes the contact when the
   // person asks for it. Final, so it asks for a confirm step first, like
   // Unpublish and Disable. Another role reads who can.
-  #deletion(): VNode[] {
+  #deletion(live: Live): VNode[] {
     const title = h("h2", {}, "Delete on request");
     if (!this.#owner) return [title, h("p", { class: "muted", id: "contact-delete-hint" }, "Only an Owner can delete a contact when the person asks for it.")];
     return [
@@ -202,15 +232,15 @@ export class ContactView {
                 {},
                 "Delete this contact for good? Their history, deals and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.",
               ),
-              hOn("button", { type: "button", class: "danger", id: "contact-delete-now" }, { click: () => this.deleteContact() }, "Delete for good"),
-              hOn("button", { type: "button", id: "contact-delete-cancel" }, { click: () => ((this.#confirm = null), this.#o.onChange()) }, "Cancel"),
+              hOn("button", { type: "button", class: "danger", id: "contact-delete-now" }, { click: live(() => this.deleteContact()) }, "Delete for good"),
+              hOn("button", { type: "button", id: "contact-delete-cancel" }, { click: live(() => ((this.#confirm = null), this.#o.onChange())) }, "Cancel"),
             )
-          : hOn("button", { type: "button", class: "danger", id: "contact-delete" }, { click: () => ((this.#confirm = { kind: "delete" }), (this.#status = undefined), this.#o.onChange()) }, "Delete on request"),
+          : hOn("button", { type: "button", class: "danger", id: "contact-delete" }, { click: live(() => ((this.#confirm = { kind: "delete" }), (this.#status = undefined), this.#o.onChange())) }, "Delete on request"),
       ),
     ];
   }
 
-  #details(contact: ContactSummary): VNode {
+  #details(contact: ContactSummary, live: Live): VNode {
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     if (this.#editing) {
       const typed = this.#editKeep ? typedContact(this.#editKeep) : { name: contact.name?.text ?? "", email: contact.email ?? "", phone: contact.phone ?? "" };
@@ -221,10 +251,10 @@ export class ContactView {
         hOn(
           "form",
           { class: "form", id: "form-contact-edit" },
-          { submit: (v) => this.save(v) },
+          { submit: live((v: FormValues) => this.save(v)) },
           contactInputs("contact-edit", typed),
           h("p", { class: "muted small" }, "An empty box keeps what is stored: an email or a phone can be replaced here, not removed. What the person said about marketing stays with the contact, so put in a new address only when it is this person's."),
-          h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, "Save"), hOn("button", { type: "button", id: "contact-edit-cancel" }, { click: () => ((this.#editing = false), (this.#editKeep = null), (this.#status = undefined), this.#o.onChange()) }, "Cancel")),
+          h("div", { class: "buttons" }, h("button", { type: "submit", class: "primary" }, "Save"), hOn("button", { type: "button", id: "contact-edit-cancel" }, { click: live(() => ((this.#editing = false), (this.#editKeep = null), (this.#status = undefined), this.#o.onChange())) }, "Cancel")),
         ),
       );
     }
@@ -258,13 +288,13 @@ export class ContactView {
         h("dt", {}, "Updated"),
         h("dd", {}, h("time", { datetime: contact.updatedAt }, fmt(contact.updatedAt))),
       ),
-      hOn("button", { type: "button", id: "contact-edit" }, { click: () => ((this.#editing = true), (this.#status = undefined), this.#o.onChange()) }, "Edit"),
+      hOn("button", { type: "button", id: "contact-edit" }, { click: live(() => ((this.#editing = true), (this.#status = undefined), this.#o.onChange())) }, "Edit"),
     );
   }
 
   // One way of reaching the person: the state, the record behind it, the
   // suppression list, and what this role may record.
-  #channel(me: WorkspaceUser, contact: ContactSummary, channel: ConsentChannel, c: ChannelConsent): VNode {
+  #channel(me: WorkspaceUser, contact: ContactSummary, channel: ConsentChannel, c: ChannelConsent, live: Live): VNode {
     const w = WORDS[channel];
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     const when = (iso: string) => h("time", { datetime: iso }, fmt(iso));
@@ -332,16 +362,16 @@ export class ContactView {
         rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]),
       ),
       national ? h("p", { class: "muted small" }, "This number is kept as it was typed, without a country code, so no text message can go to it. Write it with + and the country code under Details.") : null,
-      c.suppressions.map((e, i) => this.#suppression(me, channel, e, i)),
+      c.suppressions.map((e, i) => this.#suppression(me, channel, e, i, live)),
       st ? statusBox(st) : null,
       confirming
-        ? this.#liftConfirm(channel, c)
+        ? this.#liftConfirm(channel, c, live)
         : showAgree || showStop
           ? h(
               "div",
               { class: "buttons" },
-              showAgree ? hOn("button", { type: "button", id: `consent-${channel}-agree` }, { click: () => this.agree(channel) }, "They agreed") : null,
-              showStop ? hOn("button", { type: "button", id: `consent-${channel}-stop` }, { click: () => this.record(channel, "withdrawn") }, "They asked to stop") : null,
+              showAgree ? hOn("button", { type: "button", id: `consent-${channel}-agree` }, { click: live(() => this.agree(channel)) }, "They agreed") : null,
+              showStop ? hOn("button", { type: "button", id: `consent-${channel}-stop` }, { click: live(() => this.record(channel, "withdrawn")) }, "They asked to stop") : null,
             )
           : null,
       hint ? h("p", { class: "muted small", id: `consent-${channel}-hint` }, hint) : null,
@@ -351,7 +381,7 @@ export class ContactView {
   // An entry of the suppression list for this contact's address, in the
   // kernel's words. Only an Owner is sent its id, and only an Owner removes
   // it.
-  #suppression(me: WorkspaceUser, channel: ConsentChannel, e: ContactSuppression, index: number): VNode {
+  #suppression(me: WorkspaceUser, channel: ConsentChannel, e: ContactSuppression, index: number, live: Live): VNode {
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     const id = e.id;
     return h(
@@ -369,16 +399,16 @@ export class ContactView {
               "div",
               { class: "confirm" },
               h("span", {}, `Remove this ${WORDS[channel].address} from the suppression list? Removing it gives no consent by itself: marketing goes to this person only if they agreed.`),
-              hOn("button", { type: "button", class: "danger", id: `suppression-remove-now-${id}` }, { click: () => this.removeSuppression(id, channel) }, "Remove from the list"),
-              hOn("button", { type: "button", id: `suppression-remove-cancel-${id}` }, { click: () => ((this.#confirm = null), this.#o.onChange()) }, "Cancel"),
+              hOn("button", { type: "button", class: "danger", id: `suppression-remove-now-${id}` }, { click: live(() => this.removeSuppression(id, channel)) }, "Remove from the list"),
+              hOn("button", { type: "button", id: `suppression-remove-cancel-${id}` }, { click: live(() => ((this.#confirm = null), this.#o.onChange())) }, "Cancel"),
             )
-          : hOn("button", { type: "button", class: "danger", id: `suppression-remove-${id}` }, { click: () => ((this.#confirm = { kind: "remove", id }), (this.#status = undefined), this.#o.onChange()) }, "Remove from the list"),
+          : hOn("button", { type: "button", class: "danger", id: `suppression-remove-${id}` }, { click: live(() => ((this.#confirm = { kind: "remove", id }), (this.#status = undefined), this.#o.onChange())) }, "Remove from the list"),
     );
   }
 
   // Before an Owner's "agreed" lifts a stop: what the stop was, and what
   // recording "agreed" does.
-  #liftConfirm(channel: ConsentChannel, c: ChannelConsent): VNode {
+  #liftConfirm(channel: ConsentChannel, c: ChannelConsent, live: Live): VNode {
     const w = WORDS[channel];
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     const at = c.withdrawal?.at ?? (!c.consent.valid ? c.consent.at : null);
@@ -399,8 +429,8 @@ export class ContactView {
       h(
         "div",
         { class: "buttons" },
-        hOn("button", { type: "button", class: "primary", id: `consent-${channel}-agree-now` }, { click: () => this.record(channel, "express") }, "Yes, they agreed again"),
-        hOn("button", { type: "button", id: `consent-${channel}-agree-cancel` }, { click: () => ((this.#confirm = null), this.#o.onChange()) }, "Cancel"),
+        hOn("button", { type: "button", class: "primary", id: `consent-${channel}-agree-now` }, { click: live(() => this.record(channel, "express")) }, "Yes, they agreed again"),
+        hOn("button", { type: "button", id: `consent-${channel}-agree-cancel` }, { click: live(() => ((this.#confirm = null), this.#o.onChange())) }, "Cancel"),
       ),
     );
   }
@@ -410,6 +440,7 @@ export class ContactView {
   async save(values: FormValues): Promise<void> {
     const id = this.#id;
     const shown = this.#shown;
+    const epoch = this.#epoch;
     if (id === null || shown === null) return;
     // Only a box that was changed goes to the kernel, so the timeline entry
     // names the fields the person changed.
@@ -422,10 +453,12 @@ export class ContactView {
     }
     try {
       const changed = Object.keys(input).length > 0 && (await this.#o.client.updateContact(id, input)).changed;
+      if (this.#gone(epoch)) return;
       this.#editing = false;
       this.#editKeep = null;
       this.#status = { kind: "ok", messages: [changed ? "The contact was changed." : "Nothing was changed."] };
     } catch (err) {
+      if (this.#gone(epoch)) return;
       // The form stays open with what was typed.
       this.#editKeep = values;
       this.#status = { kind: "error", title: "Could not change the contact.", messages: errorMessages(err) };
@@ -437,41 +470,55 @@ export class ContactView {
   // kernel is asked again first: when a stop stands by now, an Owner gets
   // the confirmation that says what lifting it means before anything is
   // recorded. Anyone else is answered by the kernel, which refuses.
+  // When the page has turned to another contact by the time the kernel
+  // answers, nothing is recorded, for this contact or for that one.
   async agree(channel: ConsentChannel): Promise<void> {
     const id = this.#id;
+    const epoch = this.#epoch;
     if (id === null) return;
     this.#status = undefined;
     let now: ContactConsent;
     try {
       now = await this.#o.client.getContactConsent(id);
     } catch (err) {
+      if (this.#gone(epoch)) return;
       this.#status = { kind: "error", title: "Could not record it.", messages: errorMessages(err), channel };
       this.#o.onChange();
       return;
     }
+    if (this.#gone(epoch)) return;
     if (this.#owner && stopped(now[channel])) {
       this.#confirm = { kind: "agree", channel };
       this.#o.onChange();
       return;
     }
-    await this.record(channel, "express");
+    await this.#record(id, epoch, channel, "express");
   }
 
+  // "They asked to stop", and "Yes, they agreed again" after the confirm
+  // step: for the contact the page shows when the button is pressed.
   async record(channel: ConsentChannel, basis: "express" | "withdrawn"): Promise<void> {
-    const id = this.#id;
-    if (id === null) return;
+    if (this.#id !== null) await this.#record(this.#id, this.#epoch, channel, basis);
+  }
+
+  // Records for the contact the button was pressed for: the id comes from
+  // the press, never from the page as it is when an answer arrives.
+  async #record(id: string, epoch: number, channel: ConsentChannel, basis: "express" | "withdrawn"): Promise<void> {
     const w = WORDS[channel];
     this.#confirm = null;
     try {
       await this.#o.client.recordConsent(id, channel, basis);
+      if (this.#gone(epoch)) return;
       const messages = basis === "withdrawn" ? [`Recorded: this person asked to stop ${w.messages}.`, "Only an Owner can record that they agreed again."] : [`Recorded: this person agreed to ${w.messages}.`];
       if (basis === "express") {
         // "Agreed" takes no address off the suppression list.
         const now = await this.#o.client.getContactConsent(id).catch(() => null);
+        if (this.#gone(epoch)) return;
         if (now && now[channel].suppressions.length > 0) messages.push(`Their ${w.address} is still on the suppression list, so ${w.stays} until an Owner removes that entry.`);
       }
       this.#status = { kind: "ok", messages, channel };
     } catch (err) {
+      if (this.#gone(epoch)) return;
       this.#status = { kind: "error", title: "Could not record it.", messages: errorMessages(err), channel };
     }
     this.#o.onChange();
@@ -481,10 +528,13 @@ export class ContactView {
   // only): this page then has no contact to show.
   async deleteContact(): Promise<void> {
     const id = this.#id;
+    const epoch = this.#epoch;
     if (id === null) return;
     this.#confirm = null;
     try {
       const d = await this.#o.client.deleteContact(id);
+      // Another contact's page must never read "Contact deleted".
+      if (this.#gone(epoch)) return;
       const told = d.plugins.length;
       this.#editing = false;
       this.#editKeep = null;
@@ -495,17 +545,21 @@ export class ContactView {
         ...(d.warning ? [d.warning] : []),
       ];
     } catch (err) {
+      if (this.#gone(epoch)) return;
       this.#status = { kind: "error", title: "Could not delete the contact.", messages: errorMessages(err) };
     }
     this.#o.onChange();
   }
 
   async removeSuppression(entryId: string, channel?: ConsentChannel): Promise<void> {
+    const epoch = this.#epoch;
     this.#confirm = null;
     try {
       await this.#o.client.removeSuppression(entryId);
+      if (this.#gone(epoch)) return;
       this.#status = { kind: "ok", messages: ["Removed from the suppression list.", "That gives no consent by itself: marketing goes to this person only if they agreed."], channel };
     } catch (err) {
+      if (this.#gone(epoch)) return;
       this.#status = { kind: "error", title: "Could not remove the entry.", messages: errorMessages(err), channel };
     }
     this.#o.onChange();

@@ -144,6 +144,11 @@ export class ContactsView {
   #dncResult: readonly DoNotContactEntry[] | null = null;
   #dncConfirm = false;
   #dncStatus: Status | undefined;
+  // Counts each time what the screen shows is dropped: another tab, another
+  // screen, or a new address to check. An answer to a request made before
+  // that is dropped too, so "is on the list" is never shown beside an
+  // address it was not asked for.
+  #epoch = 0;
 
   constructor(o: ContactsOptions, suppressions: ContactsPart) {
     this.#o = o;
@@ -157,6 +162,7 @@ export class ContactsView {
   }
 
   #reset(): void {
+    this.#epoch++;
     this.#text = "";
     this.#status = undefined;
     this.#adding = false;
@@ -415,26 +421,37 @@ export class ContactsView {
   }
 
   async checkDoNotContact(values: FormValues): Promise<void> {
-    this.#dncAddress = typeof values.address === "string" ? values.address.trim() : "";
+    const address = typeof values.address === "string" ? values.address.trim() : "";
+    // A new check takes the place of the one before it: only the answer for
+    // the address shown is kept.
+    const epoch = ++this.#epoch;
+    this.#dncAddress = address;
     this.#dncConfirm = false;
     this.#dncStatus = undefined;
     this.#dncResult = null;
     try {
-      this.#dncResult = await this.#o.client.checkDoNotContact(this.#dncAddress);
+      const result = await this.#o.client.checkDoNotContact(address);
+      if (epoch !== this.#epoch) return;
+      this.#dncResult = result;
     } catch (err) {
+      if (epoch !== this.#epoch) return;
       this.#dncStatus = { kind: "error", messages: errorMessages(err) };
     }
     this.#o.onChange();
   }
 
   async removeDoNotContact(): Promise<void> {
+    const address = this.#dncAddress;
+    const epoch = this.#epoch;
     this.#dncConfirm = false;
     try {
-      const removed = await this.#o.client.removeDoNotContact(this.#dncAddress);
+      const removed = await this.#o.client.removeDoNotContact(address);
+      if (epoch !== this.#epoch) return;
       this.#dncStatus = { kind: "ok", messages: [`Removed from the do-not-contact list (${removed.length === 1 ? "1 entry" : `${removed.length} entries`}). This does not give consent: the person has to opt in again.`] };
       this.#dncAddress = "";
       this.#dncResult = null;
     } catch (err) {
+      if (epoch !== this.#epoch) return;
       this.#dncStatus = { kind: "error", messages: errorMessages(err) };
     }
     this.#o.onChange();
