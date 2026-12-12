@@ -160,17 +160,17 @@ const SITE = plugin(
         return ctx.env.GATE.rule({ on: "form.sent", send: { purpose: "transactional", subject: "Thanks for joining", html: ${JSON.stringify(THANKS_HTML)}, text: "Thanks for joining." } });
       },
       posts(_i: unknown, ctx: any) {
-        return { rows: ctx.sql.exec("SELECT contact_id, email FROM posts ORDER BY id").toArray() };
+        return { rows: ctx.sql.exec("SELECT contact_id, email, url FROM posts ORDER BY id").toArray() };
       },
     },
     events: {
       "form.sent"(event: any, ctx: any) {
         const p = event.payload.value;
-        ctx.sql.exec("INSERT INTO posts (contact_id, email) VALUES (?, ?)", p.contactId, String(p.answers.email ?? ""));
+        ctx.sql.exec("INSERT INTO posts (contact_id, email, url) VALUES (?, ?, ?)", p.contactId, String(p.answers.email ?? ""), String(p.context?.url ?? ""));
       },
     },
   };`,
-  ["CREATE TABLE posts (id INTEGER PRIMARY KEY, contact_id TEXT NOT NULL, email TEXT NOT NULL);"],
+  ["CREATE TABLE posts (id INTEGER PRIMARY KEY, contact_id TEXT NOT NULL, email TEXT NOT NULL, url TEXT NOT NULL);"],
 );
 
 async function install(files: Record<string, string>) {
@@ -277,10 +277,11 @@ describe("the slim core over MCP", () => {
     const found = await until("the new contact", async () => (await ok(ai, "find_contacts", { email: "new1@example.com" })).contacts[0]);
     assert.ok(found.tags.value.includes("joined"));
     const rows = await until("form.sent at the plugin", async () => {
-      const r = (await act("site", "posts")).result.rows as { email: string }[];
+      const r = (await act("site", "posts")).result.rows as { email: string; url: string }[];
       return r.length ? r : null;
     });
     assert.deepEqual(rows.map((r) => r.email), ["new1@example.com"]);
+    assert.equal(rows[0].url, emailLink, "form.sent carries the visit context");
 
     // The second visit, from an ad: the first source stays, the latest campaign changes.
     const visit2 = await publicReq("/join?utm_source=ads&utm_campaign=summer&gclid=abc123");
@@ -299,6 +300,18 @@ describe("the slim core over MCP", () => {
     assert.equal(latest.url, "https://example.com/join?utm_source=ads&utm_campaign=summer&gclid=abc123", "every parameter as it came");
     assert.equal(latest.emailSend, null);
     assert.ok(!Number.isNaN(Date.parse(latest.at)));
+
+    // Contact search: a field value, a timeline kind within a window, the cap.
+    const search = (a: Record<string, unknown>) => ok(ai, "search_contacts", a);
+    assert.deepEqual((await search({ fields: [{ field: "site.source", is: "news" }] })).ids, [found.id]);
+    assert.deepEqual((await search({ fields: [{ field: "site.source", is: "ads" }] })).ids, [], "first touch was kept");
+    assert.deepEqual((await search({ fields: [{ field: "site.campaign", in: ["summer", "winter"] }], event: { kind: "form.sent", withinDays: 1 } })).ids, [found.id]);
+    const joined = await search({ tags: ["joined"], limit: 1 });
+    assert.equal(joined.ids.length, 1);
+    assert.equal(joined.more, false);
+    assert.equal((await search({ event: { kind: "form.sent", withinDays: 1, absent: true }, tags: ["joined"] })).count, 0);
+    const failed = await call(ai, "search_contacts", { fields: [{ field: "site.nothing", is: "x" }] });
+    assert.equal(failed.isError, true);
 
     // A standing thank-you, approved once.
     const rule = await act("site", "thanks");

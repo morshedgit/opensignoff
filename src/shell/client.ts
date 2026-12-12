@@ -7,8 +7,7 @@ import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 // recordedBy: the workspace user who recorded it, with their name (PR #175).
 export type ConsentRecorder = { readonly userId: string; readonly name: string | null } | null;
 export type MessageConsent =
-  | { readonly valid: true; readonly basis: "express"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly confirmedAt: string | null; readonly recordedBy?: ConsentRecorder }
-  | { readonly valid: true; readonly basis: "implied"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly expiresAt: string; readonly recordedBy?: ConsentRecorder };
+  | { readonly valid: true; readonly basis: "express"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly confirmedAt: string | null; readonly recordedBy?: ConsentRecorder };
 
 export type PluginSummary = {
   readonly name: string;
@@ -148,7 +147,7 @@ export type ContactFieldInfo = {
 // a message can go to and "agreed" can be recorded for (none, or a phone
 // number the kernel cannot put in full international form); null when it
 // has one.
-export type ContactConsentState = MessageConsent | { readonly valid: false; readonly status: "none" | "withdrawn" | "pending" | "expired" | "do_not_contact"; readonly at: string | null };
+export type ContactConsentState = MessageConsent | { readonly valid: false; readonly status: "none" | "withdrawn" | "do_not_contact"; readonly at: string | null };
 export type ContactStop = { readonly at: string; readonly how: string; readonly recordedBy: ConsentRecorder };
 export type SuppressionReason = "hard_bounce" | "complaint" | "stop";
 export type ContactSuppression = { readonly id?: string; readonly reason: SuppressionReason; readonly text: string; readonly since: string };

@@ -466,8 +466,11 @@ export async function fireRules(env: KernelEnv, plugin: string, event: { eventId
 export function markLinks(text: string, origin: string | null, sendId: string): string {
   if (!origin) return text;
   const esc = origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(`${esc}(?![\\w.-])([^\\s"'<>#]*)(#[^\\s"'<>]*)?`, "g"), (_m, rest: string, hash: string | undefined) => {
+  return text.replace(new RegExp(`${esc}(?![\\w.-])([^\\s"'<>#]*)(#[^\\s"'<>]*)?`, "g"), (_m, link: string, hash: string | undefined) => {
+    // Punctuation that ends a sentence of plain text is not part of the link.
+    const tail = hash ? "" : (/[.,;:!?)\]]+$/.exec(link)?.[0] ?? "");
+    const rest = link.slice(0, link.length - tail.length);
     const sep = rest.includes("?") ? (rest.endsWith("?") || rest.endsWith("&") ? "" : "&") : "?";
-    return `${origin}${rest}${sep}${SEND_MARKER}=${encodeURIComponent(sendId)}${hash ?? ""}`;
+    return `${origin}${rest}${sep}${SEND_MARKER}=${encodeURIComponent(sendId)}${hash ?? ""}${tail}`;
   });
 }

@@ -726,9 +726,6 @@ route("POST", "/settings/email", OWNER, async (c) => {
   }
 });
 
-// Consent (issue #157). The Owner's expiry periods for implied consent, and
-// per contact: the consent each channel relies on now, and the kernel-only
-// writes (express consent a person gave the team directly, or a withdrawal).
 route("GET", "/settings/phone", ANY_ROLE, async (c) => c.json({ settings: await phoneSettings(c.env) }));
 
 route("POST", "/settings/phone", OWNER, async (c) => {

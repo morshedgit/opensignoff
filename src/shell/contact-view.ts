@@ -98,14 +98,10 @@ function statusBox(st: Status): VNode {
 
 // The state as words with a drawn mark: never by colour alone.
 function stateBadge(c: ChannelConsent["consent"]): VNode {
-  if (c.valid) return h("span", { class: "badge state-approved" }, c.basis === "express" ? "Agreed" : "Implied consent");
+  if (c.valid) return h("span", { class: "badge state-approved" }, "Agreed");
   switch (c.status) {
     case "withdrawn":
       return h("span", { class: "badge state-rejected" }, "Asked to stop");
-    case "pending":
-      return h("span", { class: "badge state-pending" }, "Waiting for their confirmation");
-    case "expired":
-      return h("span", { class: "badge state-expired" }, "Implied consent ran out");
     case "do_not_contact":
       return h("span", { class: "badge state-rejected" }, "On the do-not-contact list");
     default:
@@ -324,13 +320,12 @@ export class ContactView {
     const rows: [string, VNode | string][] = [[channel === "email" ? "Address" : "Number", address ? one(address) : h("span", { class: "muted" }, channel === "email" ? "No email address" : "No phone number")]];
     if (s.valid) {
       rows.push(["Recorded by", recorder(s.recordedBy, s.source)], ["How", HOW_AGREED[s.how] ?? one(s.how)], ["When", when(s.givenAt)]);
-      if (s.basis === "express" && s.confirmedAt) rows.push(["Confirmed by email", when(s.confirmedAt)]);
-      if (s.basis === "implied") rows.push(["Runs out", when(s.expiresAt)]);
+      if (s.confirmedAt) rows.push(["Confirmed by email", when(s.confirmedAt)]);
     } else if (stop) {
       if (c.withdrawal) rows.push(["Recorded by", recorder(c.withdrawal.recordedBy, "core")], ["How", HOW_STOPPED[c.withdrawal.how] ?? one(c.withdrawal.how)], ["When", when(c.withdrawal.at)]);
       else if (s.at) rows.push(["When", when(s.at)]);
     } else if (s.at) {
-      rows.push([s.status === "pending" ? "Signed up" : s.status === "expired" ? "Ran out" : "Listed", when(s.at)]);
+      rows.push(["Listed", when(s.at)]);
     }
 
     // What it means for a send.
@@ -344,9 +339,7 @@ export class ContactView {
           : suppressed
             ? `${w.none} to this person while the ${w.address} is on the suppression list.`
             : `${cap(w.can)} to this person.`
-        : s.status === "pending"
-          ? `${w.none} to this person until they press the link in the confirmation email.`
-          : `${w.none} to this person.`;
+        : `${w.none} to this person.`;
     // What puts an address right that is not one, under Details.
     const fix = channel === "sms" ? "write the number with + and the country code" : "correct the address";
 

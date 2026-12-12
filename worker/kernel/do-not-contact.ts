@@ -23,7 +23,7 @@
 //
 // Only an Owner lifts a listed address (issue #189, below): not a plugin, not
 // a ticked box, not a confirmed sign-up, not another role (docs/kernel.md
-// section 20). The double opt-in email is not sent to a listed address.
+// section 20).
 import type { Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";

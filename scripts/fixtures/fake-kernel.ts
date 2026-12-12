@@ -82,7 +82,7 @@ export type FakeKernel = {
   // A contact's page (issue #218). `consents` holds, per "<contact
   // id>:<channel>", what GET /api/contacts/:id/consent answers: the decision
   // and the stop that stands. A test sets a state here (an unsubscribe by
-  // the link, an implied consent); the record route changes it under the
+  // the link, consent from a form); the record route changes it under the
   // kernel's role rules (Staff cannot record "agreed", after a stop only an
   // Owner can, nobody can for an address on the do-not-contact list).
   // `suppressions` is the suppression list, with plain addresses; an Owner
@@ -792,7 +792,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     const stopped = (days: number, how: string): FakeConsent => ({ consent: { valid: false, status: "withdrawn", at: at(days) }, withdrawal: { at: at(days), how, recordedBy: null } });
     // Sample Client agreed to email in person, and bought something.
     contactConsents.set("demo-contact-1:email", agreed(1, 40));
-    contactConsents.set("demo-contact-1:sms", { consent: { valid: true, basis: "implied", consentId: "demo-consent-2", givenAt: at(12), source: "event-checkin", how: "purchase", expiresAt: at(-718), recordedBy: null }, withdrawal: null });
+    contactConsents.set("demo-contact-1:sms", { consent: { valid: true, basis: "express", consentId: "demo-consent-2", givenAt: at(12), source: "event-checkin", how: "public form", confirmedAt: null, recordedBy: null }, withdrawal: null });
     // Visitor pressed the unsubscribe link in a campaign email.
     contactConsents.set("demo-contact-2:email", stopped(2, "unsubscribe link"));
     // Regular Guest marked an email as spam: a stop, and an entry on the
@@ -800,7 +800,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     contactConsents.set("demo-contact-3:email", stopped(6, "spam complaint"));
     contactConsents.set("demo-contact-3:sms", agreed(3, 90));
     // New Visitor signed up on a form and has not confirmed yet.
-    contactConsents.set("demo-contact-4:email", { consent: { valid: false, status: "pending", at: at(1) }, withdrawal: null });
+    contactConsents.set("demo-contact-4:email", { consent: { valid: false, status: "none", at: null }, withdrawal: null });
     // Promo Due agreed on a form, then their mailbox bounced; they replied
     // STOP to a text message.
     contactConsents.set("demo-contact-5:email", { consent: { valid: true, basis: "express", consentId: "demo-consent-4", givenAt: at(70), source: "pages", how: "public form", confirmedAt: at(70), recordedBy: null }, withdrawal: null });

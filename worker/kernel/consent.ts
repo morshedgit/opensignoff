@@ -1,30 +1,15 @@
 // Consent per purpose and channel (issue #157, contract 0.3; owner decisions
 // 2026-12-11, design review Q4 and Q5).
 //
-// One row in `contact_consents` per thing that happened: consent given
-// (express or implied) or withdrawn, for one contact, purpose and channel.
-// Rows are never updated except to confirm a pending one.
+// One row in `contact_consents` per thing that happened: express consent
+// given, or a withdrawal, for one contact, purpose and channel. Both are
+// kernel-only writes: a workspace user recording what the person told them
+// (in the app or through an MCP client), or a public form's consent box; and
+// the person's stop (unsubscribe link, a complaint, a user recording it).
 //
-// - Express consent: the person asked for the messages (a public form's
-//   consent box, or a workspace user recording what the person told them: in
-//   the app, or through an MCP client acting for them, issue #214).
-//   Kernel-only writes: no plugin can. From a form with double opt-in it is
-//   `pending` until the person confirms it from the confirmation email.
-// - Implied consent: the person bought something or asked something. A
-//   plugin with `crm.consent.write` records it, labelled with the plugin; the
-//   kernel sets the expiry from the Owner's settings (defaults below), never
-//   the plugin.
-// - Withdrawal: kernel-only.
-//
-// The rule (consentFor):
-// - a withdrawal outweighs every implied consent, whatever their dates, so a
-//   plugin recording a new visit never re-subscribes someone who said stop;
-// - only an express consent given after the latest withdrawal counts again,
-//   and only two kinds can be (manager decision on PR #175): the person
-//   confirming a double opt-in link (counted from the confirmation), or an
-//   Owner recording it; a Marketer cannot record express consent for a
-//   contact who withdrew it;
-// - pending (unconfirmed) consent and expired implied consent do not count.
+// The rule (consentFor): only an express consent given after the latest
+// withdrawal counts, and only an Owner may record one for a contact who
+// withdrew; a Marketer cannot.
 //
 // The periods are the Owner's settings, not law in code: the owner confirms
 // the legal reading (CLAUDE.md section 7, 2026-12-11 Q4). This is not legal
@@ -85,7 +70,7 @@ async function contactExists(db: D1Database, contactId: unknown): Promise<string
 // is refused with it in the app (recordByUser) and through an MCP client
 // (recordThroughMcp), and the contact's page is told it (api.ts, GET
 // /contacts/:id/consent), so the three agree. A stop needs no address, and
-// neither does a plugin's implied consent (recordImplied).
+// nothing else.
 const addressWords = (channel: Channel) => (channel === "sms" ? "phone number" : "email address");
 const noAddress = (channel: Channel) => `This contact has no ${addressWords(channel)}, so consent to marketing ${channelWords(channel)} has nothing to be recorded for.`;
 export async function noAddressFor(env: Pick<KernelEnv, "DB">, channel: Channel, address: string | null): Promise<string | null> {
@@ -339,8 +324,7 @@ export async function withdrawFor(env: KernelEnv, contactId: string, channel: Ch
 export type RecordedBy = { userId: string; name: string | null } | null;
 export type ConsentBasis =
   | { valid: true; basis: "express"; consentId: string; givenAt: string; source: string; how: string; confirmedAt: string | null; recordedBy: RecordedBy }
-  | { valid: true; basis: "implied"; consentId: string; givenAt: string; source: string; how: string; expiresAt: string; recordedBy: RecordedBy }
-  | { valid: false; status: "none" | "withdrawn" | "pending" | "expired" | "do_not_contact"; at: string | null };
+  | { valid: false; status: "none" | "withdrawn" | "do_not_contact"; at: string | null };
 
 // When an express consent counts from, against a withdrawal: a confirmed
 // sign-up from its confirmation (the person acting now), else when given.
@@ -355,13 +339,6 @@ export function decide(rows: readonly ConsentRow[], now: number): ConsentBasis {
     .sort((a, b) => (effectiveAt(a) < effectiveAt(b) ? 1 : -1))[0];
   if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", confirmedAt: express.confirmed_at, recordedBy: recorder(express) };
   if (lastWithdrawal !== null) return { valid: false, status: "withdrawn", at: lastWithdrawal };
-  const nowIso = new Date(now).toISOString();
-  const implied = rows.filter((r) => r.basis === "implied" && r.expires_at !== null && r.expires_at > nowIso).sort((a, b) => (a.expires_at! < b.expires_at! ? 1 : -1))[0];
-  if (implied) return { valid: true, basis: "implied", consentId: implied.id, givenAt: implied.given_at, source: implied.source, how: implied.reason ?? "", expiresAt: implied.expires_at!, recordedBy: recorder(implied) };
-  const pending = rows.find((r) => r.basis === "express" && r.state === "pending");
-  if (pending) return { valid: false, status: "pending", at: pending.given_at };
-  const expired = rows.filter((r) => r.basis === "implied").map((r) => r.expires_at!).sort().at(-1);
-  if (expired) return { valid: false, status: "expired", at: expired };
   return { valid: false, status: "none", at: null };
 }
 
@@ -391,10 +368,6 @@ export function noConsentText(c: Exclude<ConsentBasis, { valid: true }>, channel
   switch (c.status) {
     case "withdrawn":
       return `This contact withdrew consent to marketing ${ch}, so a marketing message cannot be sent to them.`;
-    case "pending":
-      return `This contact has not yet confirmed their sign-up for marketing ${ch}, so a marketing message cannot be sent to them.`;
-    case "expired":
-      return `This contact's implied consent to marketing ${ch} has expired, so a marketing message cannot be sent to them.`;
     case "do_not_contact":
       return `This contact's ${channel === "sms" ? "phone number" : "email address"} belonged to a contact deleted on request and is on the do-not-contact list, so a marketing message cannot be sent to it.`;
     default:

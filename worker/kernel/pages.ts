@@ -171,7 +171,7 @@ export async function performPublish(env: KernelEnv, a: Approval): Promise<unkno
 }
 
 // `plugin`: only that plugin's page (GATE.unpublish); null: any page (an
-// Owner or a Marketer). True when a page was taken down.
+// Owner or a Marketer, in the app or over MCP). True when a page was taken down.
 export async function unpublishPage(env: KernelEnv, path: string, plugin: string | null, by: string): Promise<boolean> {
   const db = await database(env);
   const r = await db.prepare(`DELETE FROM published_pages WHERE path = ?${plugin ? " AND plugin = ?" : ""} RETURNING plugin`).bind(path, ...(plugin ? [plugin] : [])).first<{ plugin: string }>();

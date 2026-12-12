@@ -1738,7 +1738,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       ],
     } as never);
     kernel.consents.set("c-1:email", agreedBy("Pat <b>Owner</b>", "recorded by a workspace user through an MCP client"));
-    kernel.consents.set("c-1:sms", { consent: { valid: true, basis: "implied", consentId: "k2", givenAt: "2026-12-02T10:00:00.000Z", source: "event-checkin", how: "purchase", expiresAt: "2028-12-01T10:00:00.000Z", recordedBy: null }, withdrawal: null });
+    kernel.consents.set("c-1:sms", { consent: { valid: true, basis: "express", consentId: "k2", givenAt: "2026-12-02T10:00:00.000Z", source: "event-checkin", how: "public form", confirmedAt: null, recordedBy: null }, withdrawal: null });
     const view = await page("#/contacts/c-1");
     const title = textContent(byTag(byId(view, "contact"), "h1")[0]);
     assert.ok(title.includes("U+202E") && !title.includes("‮"), "a hidden character in the name is shown as a marker");
@@ -1752,10 +1752,10 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.equal(byTag(email, "b").length, 0, "a person's name is text");
     assert.deepEqual(byTag(email, "time").map((t) => t.attrs.datetime), ["2026-12-01T10:00:00.000Z"]);
     const sms = byId(view, "consent-sms");
-    assert.match(textContent(sms), /^Text messagesImplied consentMarketing text messages can go to this person\.Number\+12025550143Recorded byPlugin event-checkinHowThey bought from youWhen.*Runs out/);
-    assert.deepEqual(byTag(sms, "time").map((t) => t.attrs.datetime), ["2026-12-02T10:00:00.000Z", "2028-12-01T10:00:00.000Z"]);
+    assert.match(textContent(sms), /^Text messagesAgreedMarketing text messages can go to this person\.Number\+12025550143Recorded byPlugin event-checkinHow.*When/);
+    assert.deepEqual(byTag(sms, "time").map((t) => t.attrs.datetime), ["2026-12-02T10:00:00.000Z"]);
     // A state is words beside a drawn mark, never colour alone.
-    assert.deepEqual(findAll(byId(view, "contact"), (e) => (e.attrs.class ?? "").startsWith("badge")).map((b) => [b.attrs.class, textContent(b)]), [["badge state-approved", "Agreed"], ["badge state-approved", "Implied consent"]]);
+    assert.deepEqual(findAll(byId(view, "contact"), (e) => (e.attrs.class ?? "").startsWith("badge")).map((b) => [b.attrs.class, textContent(b)]), [["badge state-approved", "Agreed"], ["badge state-approved", "Agreed"]]);
 
     const none = await page("#/contacts/nobody");
     assert.equal(alert(none), "Could not load the contact.No such contact.");
@@ -1765,14 +1765,14 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
   test("a contact's page words every state, and says when nothing can be recorded", async () => {
     const { kernel, page } = await as("owner");
     kernel.contacts.push(person("c-1", null, "new@example.com", "2025550143"), person("c-2", "Gone Before", "gone@example.com", null));
-    kernel.consents.set("c-1:email", { consent: { valid: false, status: "pending", at: "2026-12-10T09:00:00.000Z" }, withdrawal: null });
-    kernel.consents.set("c-1:sms", { consent: { valid: false, status: "expired", at: "2026-11-01T00:00:00.000Z" }, withdrawal: null });
+    kernel.consents.set("c-1:email", { consent: { valid: false, status: "none", at: null }, withdrawal: null });
+    kernel.consents.set("c-1:sms", { consent: { valid: false, status: "none", at: null }, withdrawal: null });
     kernel.doNotContact.add("gone@example.com");
     let view = await page("#/contacts/c-1");
     assert.equal(textContent(byTag(byId(view, "contact"), "h1")[0]), "Contact without a name");
-    assert.match(textContent(byId(view, "consent-email")), /^EmailWaiting for their confirmationNo marketing email goes to this person until they press the link in the confirmation email\.Addressnew@example\.comSigned up/);
+    assert.match(textContent(byId(view, "consent-email")), /^EmailNone recordedNo marketing email goes to this person\.Addressnew@example\.com/);
     const sms = textContent(byId(view, "consent-sms"));
-    assert.match(sms, /^Text messagesImplied consent ran outNo marketing text message goes to this person\.Number2025550143Ran out/);
+    assert.match(sms, /^Text messagesNone recordedNo marketing text message goes to this person\.Number2025550143/);
     // A number kept as typed, without a country code: the kernel's reason, and what puts it right.
     assert.equal(textContent(byId(view, "consent-sms-no-address")), `${NO_COUNTRY} Write the number with + and the country code under Details.`);
     assert.ok(!has(view, "consent-sms-hint"));
@@ -2382,7 +2382,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.match(await email("demo-contact-1"), /^EmailAgreed/);
     assert.match(await email("demo-contact-2"), /^EmailAsked to stop.*They pressed the unsubscribe link in an email/);
     assert.match(await email("demo-contact-3"), /^EmailAsked to stopOn the suppression list/);
-    assert.match(await email("demo-contact-4"), /^EmailWaiting for their confirmation/);
+    assert.match(await email("demo-contact-4"), /^EmailNone recorded/);
     assert.match(await email("demo-contact-5"), /^EmailAgreedOn the suppression list/);
     assert.match(await email("demo-contact-6"), /^EmailNone recorded/);
     assert.equal(findAll(await shell.render(parseHash("#/contacts/suppressions")), (e) => e.attrs.class === "card" && (e.attrs.id ?? "").startsWith("suppression-")).length, 3);
