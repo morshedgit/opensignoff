@@ -131,7 +131,7 @@ describe("the way back after an unsubscribe, through the Contacts screens", () =
     const list = await page("#/contacts");
     assert.match(textContent(byId(list, "contacts-status")), /^The contact was added\. Nothing was sent, and no consent was recorded\./);
     const id = byId(list, "contact-added-open").attrs.href!.slice("#/contacts/".length);
-    assert.match(textContent(await emailCard(id)), /Nothing recorded/);
+    assert.match(textContent(await emailCard(id)), /None recorded/);
     await byId(await contactPage(id), "consent-email-agree").on.click!();
     const card = textContent(await emailCard(id));
     assert.match(card, /Agreed/);

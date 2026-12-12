@@ -10,10 +10,16 @@
 // also removes a suppression entry here, after a confirmation; that gives no
 // consent by itself.
 //
+// An Owner deletes the contact here when the person asks for it (issues #163
+// and #221; docs/kernel.md section 20): "Delete on request", then a confirm
+// step that says what happens and that it cannot be undone. Afterwards the
+// same address says that the contact was deleted and links to the Contacts
+// screen's Deletions on request tab, which shows which plugins confirmed.
+//
 // The kernel enforces each of these rules (worker/kernel/consent.ts,
-// contact-save.ts). This page leaves out the buttons a role cannot use and
-// says who can. Names are people's or plugins' text: shown as text, hidden
-// characters as markers.
+// contact-save.ts, deletion.ts). This page leaves out the buttons a
+// role cannot use and says who can. Names are people's or plugins' text:
+// shown as text, hidden characters as markers.
 import type { ChannelConsent, ConsentRecorder, ContactConsent, ContactFieldsInput, ContactSummary, ContactSuppression, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { CONTACT_INPUTS, contactInputs, fieldValue, typedContact } from "./contacts-view.ts";
@@ -40,9 +46,9 @@ const WORDS = {
 // channel's card, beside the button the person pressed (on a phone the top
 // of the page is out of sight by then); without one, under the title.
 type Status = { kind: "ok" | "error"; title?: string; messages: string[]; channel?: ConsentChannel };
-// The step a person is asked to confirm: lifting a stop, or taking an entry
-// off the suppression list.
-type Confirm = { kind: "agree"; channel: ConsentChannel } | { kind: "remove"; id: string } | null;
+// The step a person is asked to confirm: lifting a stop, taking an entry off
+// the suppression list, or deleting the contact.
+type Confirm = { kind: "agree"; channel: ConsentChannel } | { kind: "remove"; id: string } | { kind: "delete" } | null;
 
 const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -91,7 +97,7 @@ function stateBadge(c: ChannelConsent["consent"]): VNode {
     case "do_not_contact":
       return h("span", { class: "badge state-rejected" }, "On the do-not-contact list");
     default:
-      return h("span", { class: "badge" }, "Nothing recorded");
+      return h("span", { class: "badge" }, "None recorded");
   }
 }
 
@@ -106,6 +112,9 @@ export class ContactView {
   #editKeep: FormValues | null = null;
   #confirm: Confirm = null;
   #status: Status | undefined;
+  // What to say once the contact was deleted on request: from then on there
+  // is no contact to show at this address.
+  #deleted: string[] | null = null;
 
   constructor(o: ContactOptions) {
     this.#o = o;
@@ -124,12 +133,24 @@ export class ContactView {
     this.#editKeep = null;
     this.#confirm = null;
     this.#status = undefined;
+    this.#deleted = null;
   }
 
   async render(me: WorkspaceUser, id: string): Promise<VNode> {
     if (id !== this.#id) this.#reset(id);
     this.#owner = me.role === "owner";
     const back = h("p", {}, h("a", { href: "#/contacts" }, "All contacts"));
+    // Deleted here a moment ago: nothing about the person is shown again.
+    if (this.#deleted) {
+      return h(
+        "section",
+        { class: "contacts", id: "contact" },
+        h("h1", {}, "Contact deleted"),
+        back,
+        h("div", { class: "notice ok", role: "status", id: "contact-status" }, this.#deleted.join(" ")),
+        h("p", {}, h("a", { class: "button", href: "#/contacts/deletions", id: "contact-deleted-log" }, "Open Deletions on request")),
+      );
+    }
     let contact: ContactSummary;
     try {
       contact = await this.#o.client.getContact(id);
@@ -156,7 +177,37 @@ export class ContactView {
       h("h2", {}, "Marketing consent"),
       h("p", { class: "muted" }, "What a marketing message to this person relies on, for each way of reaching them. Record only what the person told you: each record is kept with your name and the time."),
       loaded instanceof Error ? errorBox("Could not load the consent records.", errorMessages(loaded)) : CHANNELS.map((channel) => this.#channel(me, contact, channel, loaded[channel])),
+      this.#deletion(),
     );
+  }
+
+  // Issue #163, here since issue #221: an Owner deletes the contact when the
+  // person asks for it. Final, so it asks for a confirm step first, like
+  // Unpublish and Disable. Another role reads who can.
+  #deletion(): VNode[] {
+    const title = h("h2", {}, "Delete on request");
+    if (!this.#owner) return [title, h("p", { class: "muted", id: "contact-delete-hint" }, "Only an Owner can delete a contact when the person asks for it.")];
+    return [
+      title,
+      h(
+        "div",
+        { class: "card", id: "contact-delete-card" },
+        h("p", { class: "muted" }, "When this person asks you to delete what you hold about them, delete the contact here. Plugins are told and must confirm."),
+        this.#confirm?.kind === "delete"
+          ? h(
+              "div",
+              { class: "confirm" },
+              h(
+                "span",
+                {},
+                "Delete this contact for good? Their history, deals and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.",
+              ),
+              hOn("button", { type: "button", class: "danger", id: "contact-delete-now" }, { click: () => this.deleteContact() }, "Delete for good"),
+              hOn("button", { type: "button", id: "contact-delete-cancel" }, { click: () => ((this.#confirm = null), this.#o.onChange()) }, "Cancel"),
+            )
+          : hOn("button", { type: "button", class: "danger", id: "contact-delete" }, { click: () => ((this.#confirm = { kind: "delete" }), (this.#status = undefined), this.#o.onChange()) }, "Delete on request"),
+      ),
+    ];
   }
 
   #details(contact: ContactSummary): VNode {
@@ -238,7 +289,7 @@ export class ContactView {
 
     // What it means for a send.
     const line = listed
-      ? `This ${w.address} belonged to a contact who was deleted on request, so ${lower(w.none)} to it while it is on the do-not-contact list. An Owner can take it off that list on the Contacts page; that gives no consent by itself.`
+      ? `This ${w.address} belonged to a contact who was deleted on request, so ${lower(w.none)} to it while it is on the do-not-contact list. An Owner can take it off that list on the Do-not-contact tab of Contacts; that gives no consent by itself.`
       : s.valid
         ? suppressed
           ? `${w.none} to this person while the ${w.address} is on the suppression list.`
@@ -422,6 +473,29 @@ export class ContactView {
       this.#status = { kind: "ok", messages, channel };
     } catch (err) {
       this.#status = { kind: "error", title: "Could not record it.", messages: errorMessages(err), channel };
+    }
+    this.#o.onChange();
+  }
+
+  // "Delete for good", after the confirm step. The kernel does it (Owner
+  // only): this page then has no contact to show.
+  async deleteContact(): Promise<void> {
+    const id = this.#id;
+    if (id === null) return;
+    this.#confirm = null;
+    try {
+      const d = await this.#o.client.deleteContact(id);
+      const told = d.plugins.length;
+      this.#editing = false;
+      this.#editKeep = null;
+      this.#status = undefined;
+      this.#deleted = [
+        "The contact was deleted.",
+        told === 0 ? "No plugin could hold their data." : `${told} plugin${told === 1 ? " was" : "s were"} asked to delete what ${told === 1 ? "it keeps" : "they keep"}; Deletions on request shows who confirmed.`,
+        ...(d.warning ? [d.warning] : []),
+      ];
+    } catch (err) {
+      this.#status = { kind: "error", title: "Could not delete the contact.", messages: errorMessages(err) };
     }
     this.#o.onChange();
   }

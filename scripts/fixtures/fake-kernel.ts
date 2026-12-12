@@ -466,10 +466,6 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       unpublished.push(gone.path);
       return json(200, { ok: true, path: gone.path, plugin: gone.plugin });
     }
-    if (request.method === "GET" && path === "/api/contacts") {
-      const text = new URL(request.url).searchParams.get("text") ?? "";
-      return json(200, { contacts: listedContacts.filter((c) => text === "" || (c.name?.text ?? "").includes(text) || (c.email ?? "").includes(text)) as never });
-    }
     // Issue #218: contacts in the app. Like the kernel, any role adds and
     // corrects a contact and reads its consent, recording follows the
     // kernel's role rules, and the suppression list is the Owner's.
@@ -482,6 +478,25 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       return contactConsents.get(`${c.id}:${channel}`) ?? { consent: { valid: false, status: "none", at: null }, withdrawal: null };
     };
     const words = (channel: Channel) => (channel === "sms" ? (["text messages", "phone number"] as const) : (["email", "email address"] as const));
+    // The list (issue #221). Like the kernel, each contact carries where a
+    // marketing message may go now: a channel with an address (a phone
+    // number in full international form), no entry on the suppression list
+    // and consent that counts; and whether the person asked to stop on a
+    // channel. Like the kernel, the search ignores case and the answer holds
+    // at most `limit` contacts (50 when none is given).
+    if (request.method === "GET" && path === "/api/contacts") {
+      const asked = new URL(request.url).searchParams;
+      const text = (asked.get("text") ?? "").toLowerCase();
+      const limit = Number(asked.get("limit") ?? 50);
+      const open = (c: Listed, channel: Channel) => {
+        const address = addressOf(c, channel);
+        if (!address || (channel === "sms" && !address.startsWith("+"))) return false;
+        return !suppressions.some((s) => s.channel === channel && s.address === address) && standing(c, channel).consent.valid === true;
+      };
+      const marketing = (c: Listed) => ({ channels: (["email", "sms"] as const).filter((channel) => open(c, channel)), withdrawn: (["email", "sms"] as const).some((channel) => contactConsents.get(`${c.id}:${channel}`)?.consent.status === "withdrawn") });
+      const found = listedContacts.filter((c) => text === "" || (c.name?.text ?? "").toLowerCase().includes(text) || (c.email ?? "").toLowerCase().includes(text)).slice(0, limit);
+      return json(200, { contacts: found.map((c) => ({ ...c, marketing: marketing(c) })) as never });
+    }
     // The kernel's contact write for a workspace user (worker/kernel/
     // contact-save.ts): matched by email, then by phone, unless `target`
     // names the contact. A field left out keeps what is stored, and the
@@ -609,7 +624,10 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
       const i = listedContacts.findIndex((c) => c.id === decodeURIComponent(del[1]));
       if (i < 0) return error(404, "contact.unknown", "No such contact.");
-      listedContacts.splice(i, 1);
+      // Like the kernel: the deleted contact's addresses go on the
+      // do-not-contact list.
+      const [gone] = listedContacts.splice(i, 1);
+      for (const address of [gone.email, gone.phone]) if (address) doNotContact.add(address.toLowerCase());
       const d = {
         id: `deletion-${contactDeletions.length + 1}`,
         deletedBy: users[0].id,

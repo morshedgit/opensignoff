@@ -57,6 +57,22 @@ export function mount(target: Element, node: VNode, doc: DocLike): void {
   target.appendChild(toDom(node, doc));
 }
 
+// A row of tabs scrolls sideways when it is wider than a phone (issue #221).
+// After a render each row is moved so that its open tab is in view: only the
+// row scrolls, never the page.
+type Box = { getBoundingClientRect(): { left: number; right: number } };
+type TabRow = Box & { scrollLeft: number; querySelector(selector: string): Box | null };
+export function showOpenTabs(root: { querySelectorAll(selector: string): Iterable<unknown> }): void {
+  for (const row of root.querySelectorAll(".tabs") as Iterable<TabRow>) {
+    const open = row.querySelector(".tab.active");
+    if (!open) continue;
+    const r = row.getBoundingClientRect();
+    const o = open.getBoundingClientRect();
+    if (o.left < r.left) row.scrollLeft -= r.left - o.left;
+    else if (o.right > r.right) row.scrollLeft += o.right - r.right;
+  }
+}
+
 // Named control values, like FormData: checkboxes as booleans, everything
 // else as the control's string value, plus the submit button's name/value.
 export function readForm(form: HTMLFormElement, submitter: HTMLButtonElement | null): FormValues {

@@ -282,7 +282,15 @@ export type ContactSummary = {
   // Contract 0.4 (issue #168): details installed plugins keep on the
   // contact. Display name, title and value are plugin text.
   readonly fields?: readonly ContactFieldInfo[];
+  // Only in the list (issue #221): the channels a marketing message may go
+  // to now, by the send path's own checks, and whether the person asked to
+  // stop on at least one channel.
+  readonly marketing?: ContactMarketing;
 };
+export type ContactMarketing = { readonly channels: readonly ("email" | "sms")[]; readonly withdrawn: boolean };
+// The list asks for at most this many contacts, the kernel's own maximum;
+// they are the most recently changed ones (GET /api/contacts).
+export const CONTACT_LIST_MAX = 100;
 export type ContactFieldInfo = {
   readonly plugin: string;
   readonly displayName: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string };
@@ -685,7 +693,7 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       return call<{ path: string; plugin: string }>("POST", "/pages/unpublish", { path });
     },
     async findContacts(text) {
-      const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=100` : "?limit=100";
+      const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=${CONTACT_LIST_MAX}` : `?limit=${CONTACT_LIST_MAX}`;
       return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts${q}`)).contacts;
     },
     async saveContact(input) {

@@ -16,6 +16,7 @@
 // scripts/contact-way-back.test.ts.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
 
@@ -233,5 +234,112 @@ describe("contacts in the app: a stop stays with the contact, and its page says 
     const after = await consent(id, owner);
     assert.deepEqual(after.stops.email.suppressions, []);
     assert.equal(after.consent.marketing.email.status, "withdrawn");
+  });
+});
+
+// Issue #221: the list answers, for every contact at once, where a marketing
+// message may go now and whether the person asked to stop. It is the send
+// path's own answer (segments.ts sendability), not a second rule.
+describe("contacts in the app: the list says where marketing can go", () => {
+  type Marketing = { channels: string[]; withdrawn: boolean };
+  const made: Record<string, string> = {};
+  const add = async (key: string, fields: { email?: string; phone?: string }) => {
+    const r = await A.post("/contacts", { name: `Reach ${key}`, ...fields }, owner);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    made[key] = r.body.contact.id;
+  };
+  const record = async (key: string, channel: "email" | "sms", basis: "express" | "withdrawn", as: Session = owner) => {
+    const r = await A.post(`/contacts/${made[key]}/consent`, { channel, basis }, as);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  };
+  const listed = async (as: Session = owner): Promise<Record<string, Marketing>> => {
+    const r = await A.get(`/contacts?text=${encodeURIComponent("Reach ")}&limit=100`, as);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const byId = new Map((r.body.contacts as { id: string; marketing: Marketing }[]).map((c) => [c.id, c.marketing]));
+    return Object.fromEntries(Object.entries(made).map(([key, id]) => [key, byId.get(id)!]));
+  };
+
+  test("a channel is listed only when a message could go on it now; a stop is told apart from nothing recorded", async () => {
+    await add("both", { email: "reach.both@example.com", phone: "+12025550170" });
+    await record("both", "email", "express");
+    await record("both", "sms", "express");
+    await add("email", { email: "reach.email@example.com" });
+    await record("email", "email", "express", marketer);
+    await add("stopped", { email: "reach.stopped@example.com" });
+    await record("stopped", "email", "express");
+    await record("stopped", "email", "withdrawn", staff);
+    // A STOP reply: a stop on the contact and an entry on the suppression
+    // list. The list is checked first, so the send path says "suppressed".
+    await add("stop-reply", { phone: "+12025550171" });
+    await record("stop-reply", "sms", "express");
+    assert.equal((await k.post("/test/suppressions/add", { channel: "sms", address: "+12025550171", reason: "stop" })).body.added, true);
+    // Agreed, then the mailbox bounced: no stop, and no channel either.
+    await add("bounced", { email: "reach.bounced@example.com" });
+    await record("bounced", "email", "express");
+    assert.equal((await k.post("/test/suppressions/add", { channel: "email", address: "reach.bounced@example.com", reason: "hard_bounce" })).body.added, true);
+    await add("nothing", { email: "reach.nothing@example.com", phone: "+12025550172" });
+    // Asked to stop email, agreed to text messages.
+    await add("mixed", { email: "reach.mixed@example.com", phone: "+12025550173" });
+    await record("mixed", "email", "withdrawn", staff);
+    await record("mixed", "sms", "express");
+    // Agreed to text messages, but there is no number to send one to.
+    await add("no-number", { email: "reach.no.number@example.com" });
+    await record("no-number", "sms", "express");
+
+    const want: Record<string, Marketing> = {
+      both: { channels: ["email", "sms"], withdrawn: false },
+      email: { channels: ["email"], withdrawn: false },
+      stopped: { channels: [], withdrawn: true },
+      "stop-reply": { channels: [], withdrawn: true },
+      bounced: { channels: [], withdrawn: false },
+      nothing: { channels: [], withdrawn: false },
+      mixed: { channels: ["sms"], withdrawn: true },
+      "no-number": { channels: [], withdrawn: false },
+    };
+    // Every role is answered the same: each role opens a contact's page,
+    // which says the same thing channel by channel.
+    for (const as of [owner, marketer, staff]) assert.deepEqual(await listed(as), want);
+
+    // It agrees with each contact's own page: a channel is listed when the
+    // contact has an address for it, consent that counts, and no entry on
+    // the suppression list.
+    for (const [key, m] of Object.entries(want)) {
+      const c = await consent(made[key]);
+      const contact = (await one(made[key])).contact;
+      for (const channel of ["email", "sms"] as const) {
+        const open = c.consent.marketing[channel].valid && c.stops[channel].suppressions.length === 0 && (channel === "email" ? contact.email : contact.phone) !== null;
+        assert.equal(m.channels.includes(channel), open, `${key} ${channel}`);
+      }
+      assert.equal(m.withdrawn, ["email", "sms"].some((ch) => c.stops[ch].withdrawal !== null), key);
+    }
+  });
+
+  test("an Owner lifts the stop and the channel is listed again; a removed entry alone lists nothing", async () => {
+    await record("stopped", "email", "express");
+    assert.deepEqual((await listed()).stopped, { channels: ["email"], withdrawn: false });
+    // The STOP reply: the entry goes, the stop stays until an Owner records
+    // that the person agreed again.
+    const entries = (await A.get(`/suppressions?address=${encodeURIComponent("+12025550171")}`, owner)).body.suppressions as { id: string }[];
+    assert.equal(entries.length, 1);
+    assert.equal((await A.call("DELETE", `/suppressions/${entries[0].id}`, { session: owner })).status, 200);
+    assert.deepEqual((await listed())["stop-reply"], { channels: [], withdrawn: true });
+    await record("stop-reply", "sms", "express");
+    assert.deepEqual((await listed())["stop-reply"], { channels: ["sms"], withdrawn: false });
+  });
+
+  test("only the app's list carries it: the MCP find_contacts tool, which reads the same contacts, does not", async () => {
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "reach" }, owner);
+    assert.equal(t.status, 201, JSON.stringify(t.body));
+    const client = new Client({ name: "opensignoff-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    try {
+      const r = (await client.callTool({ name: "find_contacts", arguments: { text: "Reach both" } })) as { isError?: boolean; content: { type: string; text: string }[] };
+      const text = r.content.map((c) => c.text).join("");
+      assert.notEqual(r.isError, true, text);
+      assert.match(text, /reach\.both@example\.com/);
+      assert.doesNotMatch(text, /"marketing"|"withdrawn"|"channels"/);
+    } finally {
+      await client.close().catch(() => {});
+    }
   });
 });

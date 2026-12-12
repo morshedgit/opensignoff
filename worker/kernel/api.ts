@@ -47,7 +47,7 @@ import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, 
 import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
-import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
+import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, marketingSummary, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, recordByUser, setConsentSettings, standingStop, type Channel } from "./consent.ts";
 import { saveContactByUser, StopKept } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
@@ -377,9 +377,14 @@ route("GET", "/contacts", ANY_ROLE, async (c) => {
   const limit = limitText === undefined ? undefined : Number(limitText);
   try {
     const contacts = await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) });
+    const ids = contacts.map((x) => x.id);
     // Plugin-declared details (issue #168), wrapped as plugin text.
-    const fields = await contactFieldsViews(c.env, contacts.map((x) => x.id));
-    return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView) })) });
+    const fields = await contactFieldsViews(c.env, ids);
+    // Issue #221: where a marketing message may go for each contact now, by
+    // the send path's own checks, for the whole list at once. Added here and
+    // not in crm.findContacts, which plugins and the MCP tool also call.
+    const marketing = await marketingSummary(c.env, ids);
+    return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView), marketing: marketing.get(x.id) ?? { channels: [], withdrawn: false } })) });
   } catch (err) {
     if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
     throw err;

@@ -256,8 +256,14 @@ const chunks = <T>(xs: readonly T[], n: number): T[][] => Array.from({ length: M
 // `recorders` (issue #160), when given, gets for each sendable id the
 // workspace user who recorded the consent it relies on (null for none), and
 // whether they did it through an MCP client (issue #214).
+// `stopped` (issue #221), when given, gets every id whose own records say
+// the person asked to stop on the channel and no express consent has lifted
+// that (decide, over the rows read here anyway), whatever the address and
+// the two lists say. A spam complaint and a STOP reply write a stop and a
+// suppression entry, and the list is checked first, so the answer alone
+// says "suppressed" for them.
 export type ConsentRecorder = { userId: string | null; throughMcp: boolean };
-export async function sendability(env: KernelEnv, ids: readonly string[], channel: Channel, now = Date.now(), recorders?: Map<string, ConsentRecorder>): Promise<Map<string, Exclusion | null>> {
+export async function sendability(env: KernelEnv, ids: readonly string[], channel: Channel, now = Date.now(), recorders?: Map<string, ConsentRecorder>, stopped?: Set<string>): Promise<Map<string, Exclusion | null>> {
   const out = new Map<string, Exclusion | null>();
   if (ids.length === 0) return out;
   const db = await database(env);
@@ -311,8 +317,28 @@ export async function sendability(env: KernelEnv, ids: readonly string[], channe
         if (d.valid && recorders) recorders.set(id, { userId: d.recordedBy?.userId ?? null, throughMcp: d.how === BY_USER_MCP });
       }
     }
+    if (stopped) {
+      for (const id of part) {
+        const d = decide(byContact.get(id) ?? [], now);
+        if (!d.valid && d.status === "withdrawn") stopped.add(id);
+      }
+    }
   }
   return out;
+}
+
+// The Contacts list in the app (issue #221): for each contact, the channels
+// a marketing message may be queued on now (sendability, so the send path's
+// own checks), and whether the person asked to stop on at least one channel
+// (decide over the contact's own records). A few statements per channel for
+// the whole list, none per contact. Not for plugins: a plugin gets a
+// segment's count and never one contact's consent.
+export type MarketingSummary = { channels: Channel[]; withdrawn: boolean };
+export async function marketingSummary(env: KernelEnv, ids: readonly string[], now = Date.now()): Promise<Map<string, MarketingSummary>> {
+  const stopped = new Set<string>();
+  const email = await sendability(env, ids, "email", now, undefined, stopped);
+  const sms = await sendability(env, ids, "sms", now, undefined, stopped);
+  return new Map(ids.map((id) => [id, { channels: [...(email.get(id) === null ? ["email" as const] : []), ...(sms.get(id) === null ? ["sms" as const] : [])], withdrawn: stopped.has(id) }]));
 }
 
 // ---------------------------------------------------------------------------

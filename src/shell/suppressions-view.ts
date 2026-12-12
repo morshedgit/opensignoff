@@ -1,18 +1,20 @@
-// The suppression list (issues #162 and #218, docs/kernel.md section 19).
+// The suppression list (issues #162, #218 and #221, docs/kernel.md section
+// 19): the fourth tab of the Contacts screen (contacts-view.ts), at
+// #/contacts/suppressions.
 //
-// An Owner's page, because it holds addresses: the ones a provider reported
+// An Owner's tab, because it holds addresses: the ones a provider reported
 // (a permanent bounce, a spam complaint, a STOP reply). An unsubscribe by the
-// link is not here, it is a stop on the contact, and the page says so. Each
+// link is not here, it is a stop on the contact, and the tab says so. Each
 // entry shows the address, the reason in the kernel's words, the date, and
 // the contact that has the address when there is one. Remove asks for a
 // confirm step first. Removing an entry gives no consent by itself, and the
-// page says so. The entries are blocks, not a table: on a phone the address,
+// tab says so. The entries are blocks, not a table: on a phone the address,
 // the reason and Remove are all on the screen without scrolling sideways.
-import type { KernelClient, SuppressionInfo, WorkspaceUser } from "./client.ts";
+import type { KernelClient, SuppressionInfo } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { contactHref } from "./contacts-view.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
-import { h, hOn, type VNode } from "./vdom.ts";
+import { h, hOn, type Child, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
 export type SuppressionsOptions = {
@@ -38,41 +40,33 @@ export class SuppressionsView {
     this.#o = o;
   }
 
-  // Messages and confirm steps do not survive leaving the page.
-  leave(route: string): void {
-    if (route !== "suppressions") {
-      this.#confirm = null;
-      this.#status = undefined;
-    }
+  // Messages and confirm steps do not survive leaving the tab
+  // (contacts-view.ts).
+  reset(): void {
+    this.#confirm = null;
+    this.#status = undefined;
   }
 
-  async render(me: WorkspaceUser): Promise<VNode> {
-    const title = h("h1", {}, "Suppression list");
-    const back = h("p", {}, h("a", { href: "#/contacts" }, "All contacts"));
-    if (me.role !== "owner") {
-      return h("section", { class: "contacts", id: "suppressions" }, title, back, h("p", { class: "muted" }, "Only an Owner can see the suppression list, because it holds addresses. A contact's own page says whether its address is on the list."));
-    }
+  // What the tab holds, for an Owner: the Contacts screen draws the heading
+  // and the tabs, and asks for this only when an Owner opens the tab.
+  async body(): Promise<Child> {
     let list: readonly SuppressionInfo[];
     try {
       list = await this.#o.client.listSuppressions();
     } catch (err) {
-      return h("section", { class: "contacts", id: "suppressions" }, title, back, errorBox("Could not load the suppression list.", errorMessages(err)));
+      return [errorBox("Could not load the suppression list.", errorMessages(err))];
     }
     const st = this.#status;
-    return h(
-      "section",
-      { class: "contacts", id: "suppressions" },
-      title,
-      back,
+    return [
       h("p", { id: "suppressions-holds" }, "The addresses a provider reported: a permanent bounce, a spam complaint or a STOP reply. An address on this list gets no marketing, whatever its contact agreed to; after a permanent bounce it gets nothing at all."),
       // The unsubscribe link writes a stop on the contact and nothing here
-      // (worker/kernel/unsubscribe.ts), so this page says where to look.
+      // (worker/kernel/unsubscribe.ts), so this tab says where to look.
       h("p", { id: "suppressions-not-unsubscribes" }, "An unsubscribe by the link in an email is not on this list. It is kept with the contact as a stop: open the contact to see it, or to record that they agreed again."),
       h("p", { class: "attention", id: "suppressions-no-consent" }, "Removing an entry gives no consent by itself: marketing goes to that person only if they agreed."),
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "suppressions-status" }, st.messages.join(" ")) : errorBox("Could not remove the entry.", st.messages)) : null,
-      list.length === 0 ? h("p", { class: "card empty", id: "suppressions-empty" }, "No address is on the suppression list.") : list.map((e) => this.#entry(e)),
-      list.length >= LIST_MAX ? h("p", { class: "muted small" }, `Only the newest ${LIST_MAX} entries are shown.`) : null,
-    );
+      ...(list.length === 0 ? [h("p", { class: "card empty", id: "suppressions-empty" }, "No address is on the suppression list.")] : list.map((e) => this.#entry(e))),
+      ...(list.length >= LIST_MAX ? [h("p", { class: "muted small" }, `Only the newest ${LIST_MAX} entries are shown.`)] : []),
+    ];
   }
 
   #entry(e: SuppressionInfo): VNode {

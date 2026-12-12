@@ -2,7 +2,7 @@
 import { httpClient } from "./client.ts";
 import { copier, selectText } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
-import { mount } from "./dom.ts";
+import { mount, showOpenTabs } from "./dom.ts";
 import { installMenu } from "./menu.ts";
 import { Shell, parseHash } from "./routes.ts";
 
@@ -37,6 +37,9 @@ async function render(): Promise<void> {
         app.setAttribute("aria-busy", "false");
       }
     } while (again);
+    // The page's nodes are new: a row of tabs wider than the screen starts
+    // at its first tab again.
+    showOpenTabs(app);
     if (selectNext !== null) {
       const id = selectNext;
       selectNext = null;

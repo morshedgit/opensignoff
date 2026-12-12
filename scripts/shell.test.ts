@@ -19,7 +19,7 @@ import { httpClient, KernelApiError, type KernelClient } from "../src/shell/clie
 import { copier, selectText } from "../src/shell/clipboard.ts";
 import { hiddenChars, reveal } from "../src/shell/visible.ts";
 import { diffLines, hunks } from "../src/shell/diff.ts";
-import { toDom } from "../src/shell/dom.ts";
+import { showOpenTabs, toDom } from "../src/shell/dom.ts";
 import { formInput, PluginView } from "../src/shell/plugin-view.ts";
 import { frameTables, parseHash, Shell } from "../src/shell/routes.ts";
 import { HomeView } from "../src/shell/home-view.ts";
@@ -1329,90 +1329,6 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
     assert.equal(findAll(sv, (e) => (e.attrs.id ?? "").startsWith("unpublish-")).length, 0);
   });
 
-  test("the Contacts view: an Owner deletes a contact on request after a confirm step and sees who confirmed; a Marketer cannot", async () => {
-    const { kernel, shell } = await pageSetup();
-    const person = { id: "c-1", name: { kind: "untrusted_text" as const, text: "Pat‮Example", source: "plugin" }, email: "pat@example.com", phone: "+15550100000", updatedAt: "2026-12-11T10:00:00.000Z" };
-    kernel.contacts.push(person, { ...person, id: "c-2", name: null, email: "other@example.com", phone: null });
-    let view = await shell.render(parseHash("#/contacts"));
-    const row = byId(view, "contact-c-1");
-    assert.ok(textContent(row).includes("pat@example.com"));
-    assert.ok(!textContent(row).includes("‮"), "hidden characters are shown as markers");
-    assert.match(textContent(view), /No contact has been deleted\./);
-    await byId(row, "delete-contact-c-1").on.click!();
-    view = await shell.render(parseHash("#/contacts"));
-    assert.equal(kernel.contacts.length, 2, "nothing happens before the confirm step");
-    assert.match(textContent(byId(view, "contact-c-1")), /do-not-contact list.*cannot be undone/s);
-    await byId(view, "delete-contact-now-c-1").on.click!();
-    assert.deepEqual(kernel.contacts.map((c) => c.id), ["c-2"]);
-    view = await shell.render(parseHash("#/contacts"));
-    assert.match(textContent(view), /The contact was deleted\. 2 plugins were asked/);
-    const d = textContent(byId(view, "contact-deletion-deletion-1"));
-    assert.match(d, /keeper confirmed/);
-    assert.match(d, /salon-walkin did not confirm: it was not told/);
-
-    // Issue #168: what plugins keep on the contact, as text, naming the plugin.
-    assert.match(textContent(byId(view, "contact-c-2")), /None/);
-    kernel.contacts.push({
-      ...person,
-      id: "c-3",
-      fields: [
-        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "nailShade", title: { kind: "untrusted_text", text: "Nail shade", source: "plugin" }, type: "text", value: { kind: "untrusted_data", value: "<b>coral</b>", source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
-        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "member", title: { kind: "untrusted_text", text: "Member", source: "plugin" }, type: "boolean", value: { kind: "untrusted_data", value: true, source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
-      ],
-    } as never);
-    view = await shell.render(parseHash("#/contacts"));
-    const fields = byId(view, "contact-fields-c-3");
-    assert.equal(textContent(fields), "Nail shade: <b>coral</b> (from Salon walk-ins)Member: yes (from Salon walk-ins)");
-    assert.equal(byTag(fields, "b").length, 0, "a value is text, never markup");
-
-    // Search goes to the kernel.
-    await byId(view, "form-contact-search").on.submit!({ text: "other" });
-    view = await shell.render(parseHash("#/contacts"));
-    assert.ok(byId(view, "contact-c-2"));
-    assert.ok(kernel.requests.some((r) => r.includes("/api/contacts?text=other")), JSON.stringify(kernel.requests));
-
-    const m = await pageSetup(examplePagePayload(), "marketer");
-    m.kernel.contacts.push(person);
-    const mv = await m.shell.render(parseHash("#/contacts"));
-    assert.ok(byId(mv, "contact-c-1"));
-    assert.equal(findAll(mv, (e) => (e.attrs.id ?? "").startsWith("delete-contact-")).length, 0);
-    assert.ok(!textContent(mv).includes("Deletions on request"));
-    assert.ok(!textContent(mv).includes("Do-not-contact list"), "a Marketer does not see the list");
-  });
-
-  test("the Contacts view: an Owner checks an address on the do-not-contact list and removes it after a confirm step (issue #189)", async () => {
-    const { kernel, shell } = await pageSetup();
-    kernel.doNotContact.add("gone@example.com");
-    let view = await shell.render(parseHash("#/contacts"));
-    assert.match(textContent(view), /Do-not-contact list/);
-    assert.match(textContent(view), /No address has been removed from the list\./);
-    assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0, "nothing to remove before an address is checked");
-
-    await byId(view, "form-dnc-check").on.submit!({ address: "fine@example.com" });
-    view = await shell.render(parseHash("#/contacts"));
-    assert.match(textContent(byId(view, "dnc-result")), /is not on the list/);
-    assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0);
-
-    await byId(view, "form-dnc-check").on.submit!({ address: "gone@example.com" });
-    view = await shell.render(parseHash("#/contacts"));
-    assert.match(textContent(byId(view, "dnc-result")), /is on the do-not-contact list/);
-    await byId(view, "dnc-remove").on.click!();
-    view = await shell.render(parseHash("#/contacts"));
-    assert.ok(kernel.doNotContact.has("gone@example.com"), "nothing happens before the confirm step");
-    assert.match(textContent(byId(view, "dnc-result")), /not given consent|not given/);
-    await byId(view, "dnc-remove-cancel").on.click!();
-    view = await shell.render(parseHash("#/contacts"));
-    assert.ok(kernel.doNotContact.has("gone@example.com"));
-    await byId(view, "dnc-remove").on.click!();
-    view = await shell.render(parseHash("#/contacts"));
-    await byId(view, "dnc-remove-now").on.click!();
-    assert.ok(!kernel.doNotContact.has("gone@example.com"));
-    view = await shell.render(parseHash("#/contacts"));
-    assert.match(textContent(view), /Removed from the do-not-contact list/);
-    assert.ok(byId(view, "dnc-removals-table"));
-    assert.ok(!textContent(view).includes("gone@example.com"), "the address is not shown again");
-  });
-
   test("the Pages view lists draft previews for Owners and Marketers, read-only, each linking to its preview route; Staff gets no list", async () => {
     const { kernel, shell } = await pageSetup();
     let view = await shell.render(parseHash("#/pages"));
@@ -1615,12 +1531,12 @@ describe("page sign-off card, preview frame and Pages view (issue #93)", () => {
   });
 });
 
-// Issue #218. The fixture enforces the kernel's role rules for these routes
-// (scripts/fixtures/fake-kernel.ts), so a refusal here is the answer a
-// person's browser would get; the real kernel's routes are tested in
-// scripts/contacts-app.test.ts, and the screens against the real kernel in
-// scripts/contact-way-back.test.ts.
-describe("contacts in the app: add, a contact's page, consent and the suppression list (issue #218)", () => {
+// Issues #218 and #221. The fixture enforces the kernel's role rules for
+// these routes (scripts/fixtures/fake-kernel.ts), so a refusal here is the
+// answer a person's browser would get; the real kernel's routes are tested
+// in scripts/contacts-app.test.ts, and the screens against the real kernel
+// in scripts/contact-way-back.test.ts.
+describe("contacts in the app: the tabs, add, a contact's page, consent, deletion on request and the lists (issues #218, #221)", () => {
   type Role = "owner" | "marketer" | "staff";
   const ROLES: readonly Role[] = ["owner", "marketer", "staff"];
   async function as(role: Role = "owner") {
@@ -1643,19 +1559,312 @@ describe("contacts in the app: add, a contact's page, consent and the suppressio
   const alert = (n: VNode) => textContent(findAll(n, (e) => e.attrs.role === "alert")[0] ?? h("p", {}, "(no error is shown)"));
   const buttons = (n: VNode) => byTag(n, "button").map(textContent);
   const refused = (code: string) => (err: unknown) => err instanceof KernelApiError && err.status === 403 && err.code === code;
+  // The Contacts screen's tabs as [address, label], and the address of the open one.
+  const tabs = (n: VNode) => byTag(byId(n, "contacts-tabs"), "a").map((a) => [a.attrs.href, textContent(a)]);
+  const openTab = (n: VNode) => byTag(byId(n, "contacts-tabs"), "a").filter((a) => a.attrs["aria-current"] === "page" && a.attrs.class === "tab active").map((a) => a.attrs.href);
+  const OWNER_TABS = [
+    ["#/contacts", "People"],
+    ["#/contacts/deletions", "Deletions on request"],
+    ["#/contacts/do-not-contact", "Do-not-contact"],
+    ["#/contacts/suppressions", "Suppression list"],
+  ];
 
-  test("the routes: a contact's page by its id and the suppression list, both under Contacts in the menu", async () => {
+  test("the routes: each tab of Contacts and a contact's page by its id, all under Contacts in the menu", async () => {
     const uuid = "0b7d6f1e-1c2a-4f3b-9d4e-5a6b7c8d9e0f";
     assert.deepEqual(parseHash(`#/contacts/${uuid}`), { kind: "contact", id: uuid });
     assert.deepEqual(parseHash("#/contacts/demo-contact-1"), { kind: "contact", id: "demo-contact-1" });
-    assert.deepEqual(parseHash("#/contacts/suppressions"), { kind: "suppressions" });
-    for (const hash of ["#/contacts/a_b", "#/contacts/a/b", "#/contacts/suppressions/x", `#/contacts/${"a".repeat(65)}`]) assert.equal(parseHash(hash).kind, "not-found", hash);
+    assert.deepEqual(parseHash("#/contacts"), { kind: "contacts", tab: "people" });
+    for (const tab of ["deletions", "do-not-contact", "suppressions"]) assert.deepEqual(parseHash(`#/contacts/${tab}`), { kind: "contacts", tab });
+    // People is "#/contacts" itself: the word is read as a contact's id.
+    assert.deepEqual(parseHash("#/contacts/people"), { kind: "contact", id: "people" });
+    for (const hash of ["#/contacts/a_b", "#/contacts/a/b", "#/contacts/suppressions/x", "#/contacts/deletions/x", `#/contacts/${"a".repeat(65)}`]) assert.equal(parseHash(hash).kind, "not-found", hash);
     const { kernel, page } = await as();
     kernel.contacts.push(pat());
-    for (const hash of ["#/contacts/c-1", "#/contacts/suppressions"]) {
-      const bar = byId(await page(hash), "sidebar");
-      assert.equal(findAll(bar, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts", hash);
+    for (const hash of ["#/contacts", "#/contacts/c-1", "#/contacts/deletions", "#/contacts/do-not-contact", "#/contacts/suppressions"]) {
+      const view = await page(hash);
+      assert.equal(findAll(byId(view, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts", hash);
+      // The phone's top bar names the screen.
+      assert.equal(textContent(byTag(findAll(view, (e) => e.attrs.class === "mbar-title")[0], "strong")[0]), "Contacts", hash);
     }
+  });
+
+  test("the tabs: an Owner gets four, each with its own address and the open one marked; a Marketer and Staff get People", async () => {
+    const { kernel, page } = await as("owner");
+    kernel.contacts.push(pat());
+    for (const [hash, part] of [
+      ["#/contacts", "contacts-people"],
+      ["#/contacts/deletions", "contacts-deletions"],
+      ["#/contacts/do-not-contact", "contacts-do-not-contact"],
+      ["#/contacts/suppressions", "suppressions"],
+    ]) {
+      const view = await page(hash);
+      assert.equal(textContent(byTag(byId(view, "contacts"), "h1")[0]), "Contacts", hash);
+      assert.deepEqual(tabs(view), OWNER_TABS, hash);
+      assert.deepEqual(openTab(view), [hash], hash);
+      // Only the open tab's part is on the page.
+      assert.deepEqual(["contacts-people", "contacts-deletions", "contacts-do-not-contact", "suppressions"].filter((id) => has(view, id)), [part], hash);
+      assert.ok(!has(view, "suppressions-link"), "the tab replaces the button");
+    }
+    // People holds the list; the other tabs do not ask for it.
+    assert.ok(has(await page("#/contacts"), "contacts-table"));
+    kernel.requests.length = 0;
+    for (const hash of ["#/contacts/deletions", "#/contacts/do-not-contact", "#/contacts/suppressions"]) assert.ok(!has(await page(hash), "contacts-table"), hash);
+    assert.ok(!kernel.requests.some((r) => r.includes("/api/contacts")), JSON.stringify(kernel.requests));
+
+    for (const role of ["marketer", "staff"] as const) {
+      const other = await as(role);
+      other.kernel.contacts.push(pat());
+      other.kernel.suppressions.push(complaint());
+      const people = await other.page("#/contacts");
+      assert.deepEqual(tabs(people), [["#/contacts", "People"]], role);
+      assert.deepEqual(openTab(people), ["#/contacts"], role);
+      assert.ok(has(people, "contact-c-1"), role);
+      // At an Owner's tab: who can, nothing of the list, and the kernel is not asked.
+      other.kernel.requests.length = 0;
+      for (const [hash, part, says] of [
+        ["#/contacts/deletions", "contacts-deletions", "Only an Owner can delete a contact on request and see the deletions."],
+        ["#/contacts/do-not-contact", "contacts-do-not-contact", "Only an Owner can check the do-not-contact list. A contact's own page says whether its address is on the list."],
+        ["#/contacts/suppressions", "suppressions", "Only an Owner can see the suppression list, because it holds addresses. A contact's own page says whether its address is on the list."],
+      ]) {
+        const view = await other.page(hash);
+        assert.equal(textContent(byId(view, part)), says, `${role} ${hash}`);
+        assert.deepEqual(tabs(view), [["#/contacts", "People"]], `${role} ${hash}`);
+        assert.deepEqual(openTab(view), [], `${role} ${hash}`);
+        assert.equal(byTag(byId(view, "contacts"), "form").length + byTag(byId(view, "contacts"), "button").length, 0, `${role} ${hash}`);
+        assert.ok(!textContent(view).includes("pat@example.com"), `${role} ${hash}`);
+      }
+      assert.ok(!other.kernel.requests.some((r) => /\/api\/(contact-deletions|do-not-contact|suppressions|contacts)/.test(r)), JSON.stringify(other.kernel.requests));
+    }
+  });
+
+  test("a row of tabs wider than the screen is moved so that its open tab shows; a row that shows it is left alone", () => {
+    // The row spans 20 to 380 on the screen; `left` and `right` are the open tab's.
+    const row = (left: number | null, right = 0) => ({
+      scrollLeft: 50,
+      getBoundingClientRect: () => ({ left: 20, right: 380 }),
+      querySelector: (selector: string) => (assert.equal(selector, ".tab.active"), left === null ? null : { getBoundingClientRect: () => ({ left, right }) }),
+    });
+    const rows = [row(400, 520), row(-90, 30), row(100, 200), row(null), row(20, 380)];
+    showOpenTabs({ querySelectorAll: (selector: string) => (assert.equal(selector, ".tabs"), rows) });
+    assert.deepEqual(rows.map((r) => r.scrollLeft), [190, -60, 50, 50, 50]);
+  });
+
+  test("People: name, email, phone, one marketing consent label from the kernel and the date, for every role", async () => {
+    for (const role of ROLES) {
+      const { kernel, page } = await as(role);
+      kernel.contacts.push(
+        person("c-1", "Pat‮Example", "pat@example.com", "+12025550143"),
+        person("c-2", null, "other@example.com", null),
+        person("c-3", "Text Only", "text.only@example.com", "+12025550144"),
+        person("c-4", "Asked To Stop", "stopped@example.com", null),
+        person("c-5", "Mailbox Bounced", "bounced@example.com", "2025550145"),
+      );
+      // c-1 agreed to both. c-3 asked to stop email and agreed to text messages.
+      kernel.consents.set("c-1:email", agreedBy("Owner"));
+      kernel.consents.set("c-1:sms", agreedBy("Owner"));
+      kernel.consents.set("c-3:email", stoppedBy("unsubscribe link"));
+      kernel.consents.set("c-3:sms", agreedBy("Owner"));
+      kernel.consents.set("c-4:email", stoppedBy("unsubscribe link"));
+      // c-5 agreed to both, then the mailbox bounced; the number has no country code.
+      kernel.consents.set("c-5:email", agreedBy("Owner"));
+      kernel.consents.set("c-5:sms", agreedBy("Owner"));
+      kernel.suppressions.push({ ...complaint(), reason: "hard_bounce", address: "bounced@example.com" });
+      const view = await page("#/contacts");
+      const table = byId(view, "contacts-table");
+      assert.deepEqual(byTag(byTag(table, "thead")[0], "th").map(textContent), ["Name", "Email", "Phone", "Marketing consent", "Updated"], role);
+      const row = (id: string) => byId(table, `contact-${id}`);
+      const cells = (id: string) => [...byTag(row(id), "th"), ...byTag(row(id), "td")].map(textContent);
+      assert.deepEqual(cells("c-2"), ["No name", "other@example.com", "", "None recorded", "Dec 11, 2026"]);
+      assert.deepEqual(cells("c-3"), ["Text Only", "text.only@example.com", "+12025550144", "Text", "Dec 11, 2026"]);
+      assert.deepEqual(cells("c-4").slice(3, 4), ["Withdrawn"]);
+      assert.deepEqual(cells("c-5").slice(3, 4), ["None recorded"], "no channel is open (a bounced address, a number without a country code), and no stop is recorded");
+      // The name is the row's heading and the link to the person's page; a hidden character is a marker.
+      const name = byTag(row("c-1"), "th")[0];
+      assert.equal(name.attrs.scope, "row");
+      assert.equal(byId(name, "contact-open-c-1").attrs.href, "#/contacts/c-1");
+      assert.ok(textContent(name).includes("U+202E") && !textContent(name).includes("‮"));
+      // One label per person, as a badge: words, with the design's three looks.
+      assert.deepEqual(
+        findAll(table, (e) => (e.attrs.class ?? "").startsWith("badge")).map((b) => [b.attrs.class, textContent(b)]),
+        [["badge tone-ok", "Email, text"], ["badge", "None recorded"], ["badge tone-ok", "Text"], ["badge tone-bad", "Withdrawn"], ["badge", "None recorded"]],
+      );
+      // The date stays on one line; the time of day is on the person's page.
+      assert.deepEqual(byTag(row("c-1"), "time").map((t) => [t.attrs.datetime, textContent(t)]), [["2026-12-11T10:00:00.000Z", "Dec 11, 2026"]]);
+      // What moved to the person's page is not in the list.
+      assert.equal(findAll(view, (e) => /^(delete-contact|contact-fields|contact-delete)/.test(e.attrs.id ?? "")).length, 0, role);
+      assert.ok(!/Details from plugins|Delete on request/.test(textContent(table)), role);
+      assert.equal(textContent(byId(view, "contacts-count")), "5 contacts.");
+    }
+  });
+
+  test("People: the search asks the kernel; no match names the search and offers to clear it; a full list says it is not everyone", async () => {
+    const { kernel, page } = await as("staff");
+    kernel.contacts.push(pat(), person("c-2", null, "other@example.com", null));
+    let view = await page("#/contacts");
+    const box = byId(view, "f-contact-text");
+    assert.deepEqual([box.attrs.type, box.attrs.name, box.attrs.value], ["search", "text", ""]);
+    assert.equal(textContent(byTag(view, "label").find((l) => l.attrs.for === "f-contact-text")!), "Search by name or email");
+    assert.deepEqual(buttons(byId(view, "form-contact-search")), ["Search", "Add a contact"]);
+    await byId(view, "form-contact-search").on.submit!({ text: " other " });
+    view = await page("#/contacts");
+    assert.ok(kernel.requests.some((r) => r.includes("/api/contacts?text=other&limit=100")), JSON.stringify(kernel.requests));
+    assert.ok(has(view, "contact-c-2") && !has(view, "contact-c-1"));
+    assert.equal(byId(view, "f-contact-text").attrs.value, "other", "the box keeps the search");
+    assert.equal(textContent(byId(view, "contacts-count")), '1 contact matches "other".');
+
+    await byId(view, "form-contact-search").on.submit!({ text: "<b>nobody</b>" });
+    view = await page("#/contacts");
+    const none = byId(view, "contacts-no-match");
+    assert.equal(textContent(none), 'No contact matches "<b>nobody</b>".Clear the search');
+    assert.equal(byTag(none, "b").length, 0, "what was typed is text");
+    assert.ok(!has(view, "contacts-table") && !has(view, "contacts-count"));
+    await byId(none, "contact-search-clear").on.click!();
+    view = await page("#/contacts");
+    assert.ok(has(view, "contact-c-1") && has(view, "contact-c-2"));
+    assert.equal(byId(view, "f-contact-text").attrs.value, "");
+    assert.equal(textContent(byId(view, "contacts-count")), "2 contacts.");
+
+    // The search does not survive another tab or another page.
+    await byId(view, "form-contact-search").on.submit!({ text: "other" });
+    assert.ok(!has(await page("#/contacts"), "contact-c-1"));
+    await page("#/contacts/deletions");
+    assert.ok(has(await page("#/contacts"), "contact-c-1"));
+
+    // Nobody yet, and a list as long as the kernel sends.
+    const empty = await as("staff");
+    view = await empty.page("#/contacts");
+    assert.equal(textContent(byId(view, "contacts-empty")), "No contacts yet.");
+    assert.ok(!has(view, "contacts-count"));
+    for (let i = 0; i < 100; i++) empty.kernel.contacts.push(person(`c-${i}`, `Person ${i}`, `person${i}@example.com`, null));
+    view = await empty.page("#/contacts");
+    assert.equal(textContent(byId(view, "contacts-count")), "The 100 most recently changed contacts are shown. Search by name or email to find another.");
+    await byId(view, "form-contact-search").on.submit!({ text: "person" });
+    assert.equal(textContent(byId(await empty.page("#/contacts"), "contacts-count")), 'The 100 most recently changed contacts that match "person" are shown. Type more of the name or the email to find another.');
+  });
+
+  test("Delete on request is on the person's page: an Owner deletes after a confirm step and is sent to the log; a Marketer and Staff cannot", async () => {
+    const SENTENCE =
+      "Delete this contact for good? Their history, deals and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.";
+    const { kernel, sent, page } = await as("owner");
+    kernel.contacts.push(pat(), person("c-2", null, "other@example.com", null));
+    // Nothing was deleted yet: the tab says where a deletion is made.
+    let log = await page("#/contacts/deletions");
+    const empty = byId(log, "contact-deletions-empty");
+    assert.equal(textContent(empty), "No contact has been deletedWhen a person asks you to delete what you hold about them, open them under People and choose Delete on request. Plugins are told and must confirm.Go to People");
+    assert.deepEqual(byTag(empty, "a").map((a) => [a.attrs.href, a.attrs.class]), [["#/contacts", "button"]]);
+    assert.ok(!has(log, "contact-deletions-table"));
+
+    const open = () => page("#/contacts/c-1");
+    let view = await open();
+    const card = () => byId(view, "contact-delete-card");
+    assert.deepEqual(buttons(card()), ["Delete on request"]);
+    assert.equal(byId(view, "contact-delete").attrs.class, "danger");
+    assert.ok(!has(view, "contact-delete-hint"));
+    await byId(view, "contact-delete").on.click!();
+    view = await open();
+    assert.equal(kernel.contacts.length, 2, "nothing happens before the confirm step");
+    assert.deepEqual(sent, []);
+    assert.equal(textContent(findAll(card(), (e) => e.attrs.class === "confirm")[0]), `${SENTENCE}Delete for goodCancel`);
+    await byId(view, "contact-delete-cancel").on.click!();
+    view = await open();
+    assert.deepEqual(buttons(card()), ["Delete on request"]);
+    assert.equal(kernel.contacts.length, 2);
+    // The confirm step does not survive leaving the page.
+    await byId(view, "contact-delete").on.click!();
+    await page("#/contacts");
+    view = await open();
+    assert.deepEqual(buttons(card()), ["Delete on request"]);
+
+    await byId(view, "contact-delete").on.click!();
+    await byId(await open(), "contact-delete-now").on.click!();
+    assert.deepEqual(sent, ["/api/contacts/c-1/delete {}"]);
+    assert.deepEqual(kernel.contacts.map((c) => c.id), ["c-2"]);
+    assert.ok(kernel.doNotContact.has("pat@example.com"));
+    // The same address now says what happened, with nothing about the person, and leads to the log.
+    view = await open();
+    assert.equal(textContent(byId(view, "contact")), "Contact deletedAll contactsThe contact was deleted. 2 plugins were asked to delete what they keep; Deletions on request shows who confirmed.Open Deletions on request");
+    assert.equal(byId(view, "contact-deleted-log").attrs.href, "#/contacts/deletions");
+    assert.ok(!has(view, "contact-delete-card") && !has(view, "contact-details"));
+    log = await page("#/contacts/deletions");
+    assert.ok(!has(log, "contact-deletions-empty"));
+    const d = textContent(byId(byId(log, "contact-deletions-table"), "contact-deletion-deletion-1"));
+    assert.match(d, /2 history entries, 0 deals, 1 consent records, 1 waiting sign-offs withdrawn/);
+    assert.match(d, /keeper confirmed/);
+    assert.match(d, /salon-walkin did not confirm: it was not told/);
+    assert.match(textContent(byId(log, "contacts-deletions")), /^When a person asks you to delete what you hold about them, open them under People and choose Delete on request\. No personal detail is kept here\./);
+    assert.ok(!textContent(log).includes("pat@example.com") && !textContent(log).includes("Pat Example"));
+    // Opened again later, the address has no contact.
+    assert.equal(alert(await open()), "Could not load the contact.No such contact.");
+
+    for (const role of ["marketer", "staff"] as const) {
+      const other = await as(role);
+      other.kernel.contacts.push(pat());
+      const theirs = await other.page("#/contacts/c-1");
+      assert.equal(findAll(theirs, (e) => (e.attrs.id ?? "").startsWith("contact-delete") && e.tag === "button").length, 0, role);
+      assert.ok(!has(theirs, "contact-delete-card"), role);
+      assert.equal(textContent(byId(theirs, "contact-delete-hint")), "Only an Owner can delete a contact when the person asks for it.", role);
+      await assert.rejects(other.client.deleteContact("c-1"), refused("auth.forbidden"));
+      assert.equal(other.kernel.contacts.length, 1, role);
+    }
+  });
+
+  test("the kernel's refusal of a deletion is shown on the person's page, which stays", async () => {
+    const { kernel, client, page } = await as("owner");
+    kernel.contacts.push(pat());
+    const refusing: KernelClient = { ...client, deleteContact: async () => Promise.reject(new KernelApiError(400, "input.invalid", "the contact is being deleted already")) };
+    const shell = new Shell(refusing, () => {}, FORMAT);
+    const open = () => shell.render(parseHash("#/contacts/c-1"));
+    await byId(await open(), "contact-delete").on.click!();
+    await byId(await open(), "contact-delete-now").on.click!();
+    const view = await open();
+    assert.equal(alert(view), "Could not delete the contact.the contact is being deleted already");
+    assert.ok(has(view, "contact-details"), "the contact is still shown");
+    assert.deepEqual(buttons(byId(view, "contact-delete-card")), ["Delete on request"]);
+    assert.equal(kernel.contacts.length, 1);
+  });
+
+  test("Do-not-contact: an Owner checks an address and removes it after a confirm step; the address does not survive the tab (issue #189)", async () => {
+    const { kernel, page } = await as("owner");
+    kernel.doNotContact.add("gone@example.com");
+    const open = () => page("#/contacts/do-not-contact");
+    let view = await open();
+    const card = byId(view, "do-not-contact");
+    assert.equal(textContent(card), "Do-not-contact listHolds only fingerprints, so type an address to see whether it is on the list.Email address or phone numberCheck");
+    assert.equal(byId(card, "f-dnc-address").attrs.placeholder, "name@example.com");
+    assert.equal(textContent(byId(view, "dnc-about")), "An address goes on this list when its contact is deleted on request, and never gets marketing while it is listed. Removing it does not give consent: the person has to opt in again.");
+    assert.match(textContent(view), /RemovalsNo address has been removed from the list\./);
+    assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0, "nothing to remove before an address is checked");
+
+    await byId(view, "form-dnc-check").on.submit!({ address: "fine@example.com" });
+    view = await open();
+    assert.match(textContent(byId(view, "dnc-result")), /is not on the list/);
+    assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0);
+
+    await byId(view, "form-dnc-check").on.submit!({ address: "gone@example.com" });
+    view = await open();
+    assert.match(textContent(byId(view, "dnc-result")), /This email address is on the do-not-contact list \(since Dec 10, 2026[^)]*\)\./);
+    assert.equal(byId(view, "f-dnc-address").attrs.value, "gone@example.com");
+    // Another tab and back: the typed address and the answer are gone.
+    await page("#/contacts");
+    view = await open();
+    assert.equal(byId(view, "f-dnc-address").attrs.value, "");
+    assert.ok(!has(view, "dnc-result"));
+
+    await byId(view, "form-dnc-check").on.submit!({ address: "gone@example.com" });
+    await byId(await open(), "dnc-remove").on.click!();
+    view = await open();
+    assert.ok(kernel.doNotContact.has("gone@example.com"), "nothing happens before the confirm step");
+    assert.match(textContent(byId(view, "dnc-result")), /The person is not given consent; they have to opt in again\./);
+    await byId(view, "dnc-remove-cancel").on.click!();
+    view = await open();
+    assert.ok(kernel.doNotContact.has("gone@example.com"));
+    await byId(view, "dnc-remove").on.click!();
+    await byId(await open(), "dnc-remove-now").on.click!();
+    assert.ok(!kernel.doNotContact.has("gone@example.com"));
+    view = await open();
+    assert.match(textContent(byId(view, "do-not-contact")), /Removed from the do-not-contact list \(1 entry\)\. This does not give consent: the person has to opt in again\./);
+    assert.equal(tableRows(byId(view, "dnc-removals-table")).length, 1);
+    assert.ok(!textContent(view).includes("gone@example.com"), "the address is not shown again");
   });
 
   test("every role adds a contact from the Contacts page; the answer says added, changed or nothing changed; a refusal keeps the form", async () => {
@@ -1663,8 +1872,8 @@ describe("contacts in the app: add, a contact's page, consent and the suppressio
       const { kernel, sent, page } = await as(role);
       let view = await page("#/contacts");
       assert.ok(!has(view, "form-contact-add"), "the form is closed until it is asked for");
-      // The suppression list holds addresses: only an Owner is shown the way in.
-      assert.equal(has(view, "suppressions-link"), role === "owner", role);
+      // The other tabs hold what only an Owner may see.
+      assert.deepEqual(tabs(view), role === "owner" ? OWNER_TABS : [["#/contacts", "People"]], role);
       await byId(view, "contact-add").on.click!();
       view = await page("#/contacts");
       assert.match(textContent(byId(view, "form-contact-add")), /A contact needs an email or a phone\. Adding one sends nothing and records no consent/);
@@ -1707,7 +1916,11 @@ describe("contacts in the app: add, a contact's page, consent and the suppressio
     const { kernel, page } = await as("staff");
     kernel.contacts.push({
       ...person("c-1", "Pat‮Example", "pat@example.com", "+12025550143"),
-      fields: [{ plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "nailShade", title: { kind: "untrusted_text", text: "Nail shade", source: "plugin" }, type: "text", value: { kind: "untrusted_data", value: "<b>coral</b>", source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" }],
+      // Issue #168: what plugins keep on the contact, as text, naming the plugin.
+      fields: [
+        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "nailShade", title: { kind: "untrusted_text", text: "Nail shade", source: "plugin" }, type: "text", value: { kind: "untrusted_data", value: "<b>coral</b>", source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
+        { plugin: "salon-walkin", displayName: { kind: "untrusted_text", text: "Salon walk-ins", source: "plugin" }, name: "member", title: { kind: "untrusted_text", text: "Member", source: "plugin" }, type: "boolean", value: { kind: "untrusted_data", value: true, source: "plugin" }, updatedAt: "2026-12-11T10:00:00.000Z" },
+      ],
     } as never);
     kernel.consents.set("c-1:email", agreedBy("Pat <b>Owner</b>", "recorded by a workspace user through an MCP client"));
     kernel.consents.set("c-1:sms", { consent: { valid: true, basis: "implied", consentId: "k2", givenAt: "2026-12-02T10:00:00.000Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00.000Z", recordedBy: null }, withdrawal: null });
@@ -1715,7 +1928,8 @@ describe("contacts in the app: add, a contact's page, consent and the suppressio
     const title = textContent(byTag(byId(view, "contact"), "h1")[0]);
     assert.ok(title.includes("U+202E") && !title.includes("‮"), "a hidden character in the name is shown as a marker");
     const details = byId(view, "contact-details");
-    assert.match(textContent(details), /Emailpat@example\.comPhone\+12025550143From pluginsNail shade: <b>coral<\/b> \(from Salon walk-ins\)Updated/);
+    assert.match(textContent(details), /Emailpat@example\.comPhone\+12025550143From pluginsNail shade: <b>coral<\/b> \(from Salon walk-ins\)Member: yes \(from Salon walk-ins\)Updated/);
+    assert.equal(textContent(byId(details, "contact-plugin-details")), "Nail shade: <b>coral</b> (from Salon walk-ins)Member: yes (from Salon walk-ins)");
     assert.equal(byTag(details, "b").length, 0, "a plugin's value is text, never markup");
 
     const email = byId(view, "consent-email");
@@ -1748,11 +1962,11 @@ describe("contacts in the app: add, a contact's page, consent and the suppressio
 
     view = await page("#/contacts/c-2");
     const listed = byId(view, "consent-email");
-    assert.match(textContent(listed), /^EmailOn the do-not-contact listThis email address belonged to a contact who was deleted on request, so no marketing email goes to it while it is on the do-not-contact list\. An Owner can take it off that list on the Contacts page; that gives no consent by itself\./);
+    assert.match(textContent(listed), /^EmailOn the do-not-contact listThis email address belonged to a contact who was deleted on request, so no marketing email goes to it while it is on the do-not-contact list\. An Owner can take it off that list on the Do-not-contact tab of Contacts; that gives no consent by itself\./);
     assert.deepEqual(buttons(listed), [], "nothing is recorded for an address on the do-not-contact list");
     // No phone number: nothing to agree to yet; a stop can still be recorded.
     const empty = byId(view, "consent-sms");
-    assert.match(textContent(empty), /^Text messagesNothing recordedNo marketing text message goes to this person\.NumberNo phone number/);
+    assert.match(textContent(empty), /^Text messagesNone recordedNo marketing text message goes to this person\.NumberNo phone number/);
     assert.deepEqual(buttons(empty), ["They asked to stop"]);
     assert.equal(textContent(byId(view, "consent-sms-hint")), "Add a phone number under Details before you record that they agreed.");
   });
@@ -1812,7 +2026,7 @@ describe("contacts in the app: add, a contact's page, consent and the suppressio
     assert.ok(has(byId(view, "consent-email"), "contact-status"), "the answer is in the card whose button was pressed, not at the top of the page");
     assert.match(textContent(byId(view, "consent-email")), /^EmailAgreedMarketing email can go to this person\.Addresspat@example\.comRecorded byOwnerHowThey told your teamWhen/);
     assert.deepEqual(buttons(byId(view, "consent-email")), ["They asked to stop"]);
-    assert.match(textContent(byId(view, "consent-sms")), /Nothing recorded/, "the other channel is untouched");
+    assert.match(textContent(byId(view, "consent-sms")), /None recorded/, "the other channel is untouched");
 
     await byId(view, "consent-email-stop").on.click!();
     view = await open();
@@ -1898,7 +2112,7 @@ describe("contacts in the app: add, a contact's page, consent and the suppressio
 
     // The page was opened before the person unsubscribed.
     const old = await page("#/contacts/c-2");
-    assert.match(textContent(byId(old, "consent-email")), /Nothing recorded/);
+    assert.match(textContent(byId(old, "consent-email")), /None recorded/);
     kernel.consents.set("c-2:email", stoppedBy("unsubscribe link"));
     await byId(old, "consent-email-agree").on.click!();
     assert.equal(sent.length, 1, "a stop the page had not shown is not lifted without the confirmation");
@@ -2025,8 +2239,23 @@ describe("contacts in the app: add, a contact's page, consent and the suppressio
     assert.match(await email("demo-contact-3"), /^EmailAsked to stopOn the suppression list/);
     assert.match(await email("demo-contact-4"), /^EmailWaiting for their confirmation/);
     assert.match(await email("demo-contact-5"), /^EmailAgreedOn the suppression list/);
-    assert.match(await email("demo-contact-6"), /^EmailNothing recorded/);
+    assert.match(await email("demo-contact-6"), /^EmailNone recorded/);
     assert.equal(findAll(await shell.render(parseHash("#/contacts/suppressions")), (e) => e.attrs.class === "card" && (e.attrs.id ?? "").startsWith("suppression-")).length, 3);
+    // The list's one label per person (issue #221): a channel that is open,
+    // else "Withdrawn" after a stop, else "None recorded".
+    const list = byId(await shell.render(parseHash("#/contacts")), "contacts-table");
+    assert.deepEqual(
+      byTag(byTag(list, "tbody")[0], "tr").map((tr) => [textContent(byTag(tr, "th")[0]), textContent(byTag(tr, "td")[2])]),
+      [
+        ["Sample Client", "Email, text"],
+        ["Walk In", "Withdrawn"],
+        ["Regular Guest", "Text"],
+        ["New Visitor", "None recorded"],
+        ["Refill Due", "Withdrawn"],
+        ["Gift Card", "None recorded"],
+        ["Sample Visitor", "None recorded"],
+      ],
+    );
   });
 });
 
@@ -2207,6 +2436,8 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(phone, /\.side \{ display: none; position: fixed;/);
     assert.match(phone, /\.menu-open \.side \{ display: flex; \}/);
     assert.match(phone, /\.mbar \{ display: flex;/);
+    // Issue #221: an empty state keeps its room on a phone, where other cards get less.
+    assert.match(phone, /\.card \{ padding: 16px; \}[^}]*\.card\.empty \{ padding: calc\(var\(--pad\) \* 2\); \}/);
     assert.match(css, /\.table-card \{ overflow-x: auto;/, "a wide table scrolls in its own frame");
     // Issue #221: a cell wraps between words, so a name, an address or a
     // number stays whole and the table scrolls. Only a word longer than the
