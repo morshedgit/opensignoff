@@ -253,7 +253,8 @@ export class AccountViews {
     const state = this.#forms.get("sign-out");
     return h(
       "div",
-      { class: "session", id: "session" },
+      // The foot of the menu (issue #210).
+      { class: "who", id: "session" },
       h("span", {}, "Signed in as ", h("strong", {}, me.name), ` (${me.email}), ${ROLE_LABEL[me.role] ?? me.role}`),
       hOn("button", { type: "button", id: "sign-out" }, { click: () => this.signOut() }, "Sign out"),
       state ? statusBox(state, "Could not sign out.") : null,

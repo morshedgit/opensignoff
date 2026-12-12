@@ -129,7 +129,10 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     const home = await owner.current();
     assert.match(textContent(byId(home, "session")), /Signed in as Olu Owner \(owner@example\.test\), Owner/);
     assert.match(textContent(home), /Waiting for a decision/);
-    assert.ok(findAll(byId(home, "sidebar"), (e) => e.attrs.href === "#/tokens").length === 1);
+    // Issue #210: the menu has one Settings entry; MCP tokens is a tab on the settings pages.
+    assert.equal(byId(home, "nav-settings").attrs.href, "#/settings/business");
+    assert.ok(findAll(byId(await owner.open("#/settings/business"), "settings-tabs"), (e) => e.attrs.href === "#/tokens").length === 1);
+    await owner.open("#/");
   });
 
   test("setup a second time is refused: the workspace already has an owner", async () => {

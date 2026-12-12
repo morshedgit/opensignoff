@@ -20,7 +20,7 @@ import { hiddenChars, reveal } from "../src/shell/visible.ts";
 import { diffLines, hunks } from "../src/shell/diff.ts";
 import { toDom } from "../src/shell/dom.ts";
 import { formInput, PluginView } from "../src/shell/plugin-view.ts";
-import { parseHash, Shell } from "../src/shell/routes.ts";
+import { frameTables, parseHash, Shell } from "../src/shell/routes.ts";
 import { HomeView } from "../src/shell/home-view.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
 import { findAll, h, previewFrame, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
@@ -1602,7 +1602,13 @@ describe("sidebar and Home (issue #154)", () => {
   test("fixed sections by role; a group appears only when a plugin fills it, with the plugin text as text", async () => {
     const owner = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/"));
     const bar = byId(owner, "sidebar");
-    for (const href of ["#/", "#/approvals", "#/contacts", "#/pages", "#/plugins", "#/settings/business", "#/settings/sending", "#/team", "#/tokens"]) assert.ok(links(bar).includes(href), href);
+    // Issue #210: Settings is one entry; the four settings pages are tabs to each other.
+    for (const href of ["#/", "#/approvals", "#/contacts", "#/pages", "#/plugins", "#/settings/business"]) assert.ok(links(bar).includes(href), href);
+    assert.equal(byId(bar, "nav-settings").attrs.href, "#/settings/business");
+    const ownerTabs = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "settings-tabs");
+    assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/team", "#/tokens"]);
+    assert.equal(findAll(ownerTabs, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
+    assert.equal(findAll(owner, (e) => e.attrs.id === "settings-tabs").length, 0, "no settings tabs on Home");
     assert.ok(byId(bar, "nav-group-marketing"), "the group a plugin filled");
     for (const g of ["automations", "sales", "library", "analytics"]) assert.equal(findAll(bar, (e) => e.attrs.id === `nav-group-${g}`).length, 0, `${g} stays hidden`);
     // The title and the plugin name are text, with a marker that they come from the plugin.
@@ -1615,6 +1621,7 @@ describe("sidebar and Home (issue #154)", () => {
     const marketer = byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/")), "sidebar");
     assert.ok(links(marketer).includes("#/settings/sending"));
     for (const href of ["#/team", "#/tokens", "#/settings/business"]) assert.ok(!links(marketer).includes(href), href);
+    assert.deepEqual(links(byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/settings/sending")), "settings-tabs")), ["#/settings/sending"]);
     const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
     assert.equal(findAll(staff, (e) => e.attrs.id === "nav-settings").length, 0, "no Settings group for Staff");
     assert.ok(links(staff).includes("#/approvals") && links(staff).includes("#/contacts"));
@@ -1672,10 +1679,147 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(textContent(byId(home, "home-waiting")), /1/);
   });
 
-  test("the layout works at phone width: one column, then a sidebar column from 48rem", () => {
+  test("the layout works at phone width: the menu is off screen up to 800px and slides in when opened (issue #210)", () => {
     const css = readFileSync(join(root, "src/styles/shell.css"), "utf8");
-    assert.match(css, /\.layout \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
-    assert.match(css, /@media \(min-width: 48rem\) \{\s*\.layout \{ grid-template-columns: 13rem/);
+    assert.match(css, /\.side \{[^}]*width: 248px[^}]*position: sticky/, "a column beside the page");
+    const phone = css.slice(css.indexOf("@media (max-width: 800px)"));
+    assert.match(phone, /\.side \{ display: none; position: fixed;/);
+    assert.match(phone, /\.menu-open \.side \{ display: flex; \}/);
+    assert.match(phone, /\.mbar \{ display: flex;/);
+    assert.match(css, /\.table-card \{ overflow-x: auto;/, "a wide table scrolls in its own frame");
+    // System fonts and the shell's own icon files only.
+    assert.doesNotMatch(css, /@import|@font-face|https?:|data:/);
+  });
+
+  test("the menu: business areas that fold, one open, with the open page's area open (issue #210)", async () => {
+    const page = await new Shell(clientFor("owner", { getBusinessIdentity: async () => ({ name: "<b>Nail</b> Studio", address: "1 Example Street" }) }), () => {}).render(parseHash("#/contacts"));
+    const bar = byId(page, "sidebar");
+    assert.equal(bar.tag, "nav");
+    // The business name is text, over the word opensignoff.
+    assert.match(textContent(bar), /^<b>Nail<\/b> Studioopensignoff/);
+    assert.equal(findAll(bar, (e) => e.tag === "b").length, 0);
+    const heads = findAll(bar, (e) => e.tag === "button" && /\bgh\b/.test(e.attrs.class ?? ""));
+    assert.deepEqual(heads.map((b) => textContent(b)), ["Marketing", "Sales", "Ads", "Analytics", "SEO and GEO"]);
+    for (const b of heads) {
+      assert.equal(b.attrs.type, "button");
+      const list = byId(bar, b.attrs["aria-controls"]);
+      // aria-expanded and the list's hidden attribute always agree.
+      assert.equal(b.attrs["aria-expanded"], list.attrs.hidden === undefined ? "true" : "false", textContent(b));
+    }
+    assert.deepEqual(heads.filter((b) => b.attrs["aria-expanded"] === "true").map((b) => textContent(b)), ["Sales"], "only the open page's area is open");
+    // Existing screens sit where the design puts them.
+    assert.deepEqual(links(byId(bar, "nav-area-marketing")), ["#/campaigns", "#/automations", "#/segments", "#/pages", "#/plugins/salon-walkin/offers"]);
+    assert.deepEqual(links(byId(bar, "nav-area-sales")), ["#/sales/pipeline", "#/sales/deals", "#/contacts"]);
+    assert.deepEqual(links(byId(bar, "nav-area-ads")), ["#/ads/campaigns", "#/ads/audiences", "#/ads/creatives", "#/ads/spend"]);
+    assert.equal(links(byId(bar, "nav-area-analytics")).length, 4);
+    assert.equal(links(byId(bar, "nav-area-seo")).length, 5);
+    assert.match(textContent(byId(bar, "nav-area-sales")), /Pipelinesoon/);
+    // The signed-in person and Sign out are the foot of the menu.
+    assert.ok(byId(bar, "session") && byId(bar, "sign-out"));
+    // The area's name stands above the page.
+    assert.equal(findAll(page, (e) => /\bcrumb\b/.test(e.attrs.class ?? "")).map(textContent).join(), "Sales");
+    // Staff: no Campaigns or Automations in Marketing, as before.
+    const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
+    assert.deepEqual(links(byId(staff, "nav-area-marketing")).slice(0, 2), ["#/segments", "#/pages"]);
+  });
+
+  test("the menu shows how many approvals wait, and no number when that cannot be read (issue #210)", async () => {
+    const page = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/plugins"));
+    const item = findAll(byId(page, "sidebar"), (e) => e.attrs.href === "#/approvals")[0];
+    assert.equal(textContent(item), "Approvals1");
+    const down = await new Shell(clientFor("owner", { listApprovals: async () => assert.fail("down") }), () => {}).render(parseHash("#/plugins"));
+    assert.equal(textContent(findAll(byId(down, "sidebar"), (e) => e.attrs.href === "#/approvals")[0]), "Approvals");
+    assert.match(textContent(byId(down, "sidebar")), /^opensignoff/, "no business name: the wordmark alone");
+  });
+
+  test("the phone's top bar: a menu button with aria-expanded and aria-controls, the page's name, a closed dimmed area (issue #210)", async () => {
+    const page = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/segments"));
+    const button = byId(page, "menu-button");
+    assert.equal(button.tag, "button");
+    assert.equal(button.attrs["aria-expanded"], "false");
+    assert.equal(button.attrs["aria-controls"], "sidebar");
+    assert.equal(button.attrs["aria-label"], "Open the menu");
+    const scrim = byId(page, "menu-scrim");
+    assert.equal(scrim.tag, "button");
+    assert.equal(scrim.attrs.hidden, "");
+    assert.equal(scrim.attrs["aria-label"], "Close the menu");
+    const bar = findAll(page, (e) => e.tag === "header" && e.attrs.class === "mbar")[0];
+    assert.match(textContent(bar), /^Segmentsopensignoff/);
+    assert.ok(links(bar).includes("#/approvals"));
+    // Icons are empty spans the stylesheet paints; there is no svg in the tree.
+    assert.equal(findAll(page, (e) => e.tag === "svg").length, 0);
+    assert.ok(findAll(page, (e) => e.tag === "span" && /^ic ic-/.test(e.attrs.class ?? "")).every((e) => e.attrs["aria-hidden"] === "true" && e.children.length === 0));
+  });
+
+  test("a screen that does not exist yet is fixed text and asks the kernel for nothing more (issue #210)", async () => {
+    assert.deepEqual(parseHash("#/sales/pipeline"), { kind: "soon", area: "sales", id: "pipeline" });
+    assert.deepEqual(parseHash("#/seo/ai-visibility"), { kind: "soon", area: "seo", id: "ai-visibility" });
+    for (const hash of ["#/sales/contacts", "#/sales/nope", "#/marketing/campaigns", "#/ads", "#/ads/spend/x"]) assert.equal(parseHash(hash).kind, "not-found", hash);
+    const calls: string[] = [];
+    const base = clientFor("owner") as unknown as Record<string, (...a: unknown[]) => unknown>;
+    const client = new Proxy(base, { get: (t, k: string) => (typeof t[k] === "function" ? (...a: unknown[]) => (calls.push(k), t[k](...a)) : t[k]) }) as unknown as KernelClient;
+    const shell = new Shell(client, () => {});
+    await shell.render(parseHash("#/segments"));
+    const before = [...new Set(calls)].sort();
+    calls.length = 0;
+    const page = await shell.render(parseHash("#/ads/spend"));
+    assert.deepEqual([...new Set(calls)].sort().filter((c) => !before.includes(c)), [], "nothing beyond what the frame asks on any page");
+    const view = byId(page, "soon-ads-spend");
+    assert.match(textContent(view), /^SpendNot installed yetArrives as a pluginWhat was spent, where, against the budgets you approved\.What will live here:/);
+    const fold = findAll(view, (e) => e.tag === "button")[0];
+    assert.equal(fold.attrs["aria-expanded"], "false");
+    assert.equal(byId(view, fold.attrs["aria-controls"]).attrs.hidden, "");
+    assert.match(textContent(byId(view, fold.attrs["aria-controls"])), /Only an Owner can approve it\..*under Ads, marked with the plugin's name\./);
+    assert.deepEqual(links(view), ["#/ads/campaigns", "#/ads/audiences", "#/ads/creatives"]);
+    assert.equal(findAll(byId(page, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/ads/spend");
+  });
+
+  test("Home lists what waits by the kernel's own headline; every table gets a frame that scrolls (issue #210)", async () => {
+    const pending = { approvalId: "a1", state: "pending", createdAt: "2026-12-02T10:00:00Z", scope: "notify.contact", plugin: failed.plugin, payload: failed.payload };
+    const home = await new Shell(clientFor("owner", { listApprovals: async (f: { state?: string }) => (f.state === "pending" ? [pending, { approvalId: "bad" }] : []) }), () => {}, FORMAT).render(parseHash("#/"));
+    assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision2Open the approval inbox");
+    const rows = findAll(byId(home, "home-waiting-list"), (e) => e.tag === "a");
+    assert.ok(rows.length >= 1 && rows.every((a) => a.attrs.href === "#/approvals"), "rows only lead to the inbox");
+    assert.match(textContent(rows[0]), /^Email to a contact, requested by plugin salon-walkinRequested /);
+    assert.equal(findAll(byId(home, "home-waiting-list"), (e) => e.tag === "button" || e.tag === "form").length, 0, "nothing is decided on Home");
+    const table = h("table", { class: "table", id: "t" }, h("tbody", {}, h("tr", {}, h("td", {}, "x"))));
+    const framed = frameTables(h("section", {}, h("h1", {}, "T"), table));
+    const card = findAll(framed, (e) => e.attrs.class === "table-card");
+    assert.equal(card.length, 1);
+    assert.equal((card[0].children[0] as { attrs: Record<string, string> }).attrs.id, "t");
+  });
+
+  test("the campaign list is a table: the state as a badge, Stop in the row's first cell for a sending campaign only (issue #210)", async () => {
+    const wrap = (text: string) => ({ kind: "untrusted_text", text, source: "user" });
+    const campaign = (campaignId: string, state: string, counts: Record<string, number>) => ({
+      campaignId, approvalId: "ap-" + campaignId, name: wrap("Name " + campaignId), channel: "email", message: { body: wrap("Hello") }, openTracking: { on: false, active: false },
+      state, reason: null, createdBy: "user_owner", createdAt: "2026-12-02T10:00:00Z", approvedBy: "user_owner", approvedAt: "2026-12-02T11:00:00Z", stoppedBy: null, finishedAt: null, waitingUntil: null,
+      counts: { queued: 0, sending: 0, sent: 0, skipped: 0, failed: 0, unknown: 0, cancelled: 0, total: 0, ...counts },
+    });
+    const stopped: string[] = [];
+    const list = [campaign("c1", "sending", { sent: 3, queued: 2, total: 5 }), campaign("c2", "stopped", { sent: 1, cancelled: 4, total: 5 })];
+    const client = clientFor("owner", { listCampaigns: async () => list, listSegments: async () => ({ segments: [] }), stopCampaign: async (id: string) => void stopped.push(id) });
+    const page = await new Shell(client, () => {}, FORMAT).render(parseHash("#/campaigns"));
+    assert.equal(findAll(byId(page, "campaigns-table"), (e) => e.tag === "tr").length, 3, "a header and two campaigns");
+    assert.equal(findAll(page, (e) => e.attrs.id === "campaigns-empty").length, 0);
+    const cells = (id: string) => (byId(page, "campaign-" + id).children as VElement[]).filter((e) => e.kind === "el");
+    const [head, state] = cells("c1");
+    assert.equal(byId(page, "campaign-c1").tag, "tr");
+    assert.equal(head.tag, "th");
+    const stop = findAll(head, (e) => e.attrs.id === "campaign-stop-c1");
+    assert.equal(stop.length, 1, "Stop sits in the row's first cell, in view on a phone");
+    assert.equal(findAll(page, (e) => typeof e.attrs.id === "string" && e.attrs.id.startsWith("campaign-stop-")).length, 1, "only the sending campaign can be stopped");
+    assert.equal(findAll(byId(page, "campaign-c2"), (e) => e.tag === "form" || e.tag === "button").length, 0);
+    assert.equal(textContent(findAll(state, (e) => e.attrs.class?.split(" ").includes("badge") === true)[0]), "Sending");
+    assert.equal(textContent(findAll(cells("c2")[1], (e) => e.attrs.class?.split(" ").includes("badge") === true)[0]), "Stopped");
+    assert.match(textContent(byId(page, "campaign-state-c1")), /^3 sent.*\(of 5\)\.$/);
+    assert.match(textContent(byId(page, "campaign-state-c2")), /^1 sent, 4 not sent \(of 5\)\.$/);
+    await stop[0].on.submit!({});
+    assert.deepEqual(stopped, ["c1"], "its submit asks the kernel to stop that campaign");
+
+    const none = await new Shell(clientFor("owner", { listCampaigns: async () => [], listSegments: async () => ({ segments: [] }) }), () => {}, FORMAT).render(parseHash("#/campaigns"));
+    assert.equal(textContent(byId(none, "campaigns-empty")).length > 0, true);
+    assert.equal(findAll(none, (e) => e.attrs.id === "campaigns-table").length, 0);
   });
 });
 

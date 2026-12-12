@@ -171,7 +171,7 @@ export class ApprovalInbox {
       ),
       switcher,
       readOnly ? h("p", { class: "muted" }, "What you asked for, and the sends your actions asked for, with how they ended. You cannot decide them here.") : null,
-      approvals.length ? approvals.map((a) => this.#safeCard(a, readOnly)) : h("p", { class: "muted" }, empty),
+      approvals.length ? approvals.map((a) => this.#safeCard(a, readOnly)) : h("p", { class: "card empty" }, empty),
     );
   }
 

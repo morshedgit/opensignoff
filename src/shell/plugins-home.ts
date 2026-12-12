@@ -84,7 +84,7 @@ export class PluginsHome {
               ),
             ),
           )
-        : h("p", { class: "muted" }, "No plugins are installed."),
+        : h("p", { class: "card empty" }, "No plugins are installed."),
       h("p", {}, h("a", { href: "#/approvals" }, "Open the approval inbox")),
       kept === null ? null : this.#kept(kept),
       owner

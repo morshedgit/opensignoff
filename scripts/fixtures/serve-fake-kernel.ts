@@ -10,9 +10,14 @@ import { fileURLToPath } from "node:url";
 import { createFakeKernel } from "./fake-kernel.ts";
 
 const dist = new URL("../../dist/", import.meta.url);
-const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
-const kernel = await createFakeKernel();
+const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+// With made-up data (a business name, contacts, campaigns), so the screens
+// are not empty.
+const kernel = await createFakeKernel({ demo: true });
 const port = Number(process.argv[2] ?? 8790);
+// The shell's own Content-Security-Policy (public/_headers), sent with every
+// file like the Worker's assets do, so what shows here is what shows there.
+const csp = (await readFile(new URL("_headers", dist), "utf8").catch(() => "")).match(/^\s*Content-Security-Policy: (.*)$/m)?.[1]?.trim();
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
@@ -33,7 +38,7 @@ createServer(async (req, res) => {
   }
   try {
     const data = await readFile(file);
-    res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream" }).end(data);
+    res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream", ...(csp ? { "content-security-policy": csp } : {}) }).end(data);
   } catch {
     res.writeHead(404).end("not found");
   }

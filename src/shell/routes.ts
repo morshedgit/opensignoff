@@ -34,12 +34,16 @@ import { PagesViews } from "./pages-view.ts";
 import { PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
-import { EMPTY_NAV, loadNavData, sidebar, type NavData } from "./nav.ts";
+import { EMPTY_NAV, loadNavData, settingsTabs, sidebar, topBar, type MenuFrame, type NavData } from "./nav.ts";
+import { AREAS, areaOfHref, soonScreen } from "./areas.ts";
+import { soonView } from "./soon-view.ts";
+import { pageHref } from "./plugin-view.ts";
+import { reveal } from "./visible.ts";
 import { SegmentsView } from "./segments-view.ts";
 import { SendingView } from "./sending-view.ts";
 import { AutomationsView } from "./automations-view.ts";
 import { CampaignsView } from "./campaigns-view.ts";
-import { h, type VNode } from "./vdom.ts";
+import { h, type VElement, type VNode } from "./vdom.ts";
 
 export type Route =
   | { kind: "home" }
@@ -56,6 +60,8 @@ export type Route =
   | { kind: "automations"; plugin?: string }
   | { kind: "campaigns" }
   | { kind: "campaign"; id: string }
+  // A screen that does not exist yet (areas.ts, soon-view.ts).
+  | { kind: "soon"; area: string; id: string }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
@@ -82,6 +88,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "automations" && parts.length === 1) return { kind: "automations" };
   if (parts[0] === "automations" && NAME.test(parts[1] ?? "") && parts.length === 2) return { kind: "automations", plugin: parts[1] };
   if (parts[0] === "campaigns" && CAMPAIGN_ID.test(parts[1] ?? "") && parts.length === 2) return { kind: "campaign", id: parts[1] };
+  if (parts.length === 2 && soonScreen(parts[0], parts[1])) return { kind: "soon", area: parts[0], id: parts[1] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
@@ -107,15 +114,62 @@ function hashOf(route: Route): string {
       return "#/settings/sending";
     case "plugin":
       return route.page ? `#/plugins/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}` : "";
+    // A plugin's automations and one campaign are marked under their list.
     case "automations":
-      return route.plugin ? "" : "#/automations";
+      return "#/automations";
     case "campaign":
-      return "";
+      return "#/campaigns";
+    case "soon":
+      return `#/${route.area}/${route.id}`;
     case "not-found":
       return "";
     default:
       return `#/${route.kind}`;
   }
+}
+
+// The name of the open page, for the phone's top bar.
+function labelOf(route: Route, nav: NavData): string {
+  switch (route.kind) {
+    case "home":
+      return "Home";
+    case "approvals":
+      return "Approvals";
+    case "plugins":
+      return "Plugins";
+    case "plugin": {
+      const p = nav.plugins?.find((x) => x.name === route.plugin);
+      return reveal(p?.displayName ?? route.plugin, { newlines: false });
+    }
+    case "team":
+    case "tokens":
+    case "business":
+    case "sending":
+      return "Settings";
+    case "pages":
+      return "Pages";
+    case "contacts":
+      return "Contacts";
+    case "segments":
+      return "Segments";
+    case "automations":
+      return "Automations";
+    case "campaigns":
+    case "campaign":
+      return "Campaigns";
+    case "soon":
+      return soonScreen(route.area, route.id)?.item.label ?? "";
+    default:
+      return "Page not found";
+  }
+}
+
+// Every table gets a frame of its own that scrolls sideways, so a wide table
+// never pushes the page wider than a phone. Done here, once, for every view.
+export function frameTables(node: VNode): VNode {
+  if (node.kind !== "el") return node;
+  const copy: VElement = { ...node, children: node.children.map(frameTables) };
+  return node.tag === "table" ? h("div", { class: "table-card" }, copy) : copy;
 }
 
 export type ShellOptions = {
@@ -198,7 +252,15 @@ export class Shell {
     this.#account.reset();
   }
 
+  // A signed-in page is the frame. Any other page (sign in, setup, an invite,
+  // the kernel not answering) gets the plain header with the wordmark.
   async render(route: Route): Promise<VNode> {
+    const page = await this.#render(route);
+    if (page.kind === "el" && page.attrs.id === "frame") return page;
+    return h("div", { class: "plain" }, h("header", { class: "top" }, h("a", { class: "brand", href: "#/" }, "opensignoff")), h("div", { class: "plain-page" }, page));
+  }
+
+  async #render(route: Route): Promise<VNode> {
     this.#account.leave(route.kind);
     this.#pages.leave(route.kind);
     this.#contacts.leave(route.kind);
@@ -219,7 +281,7 @@ export class Shell {
       if (signedIn) {
         this.#forget(signedIn.id);
         this.#navigate("#/");
-        return this.render({ kind: "home" });
+        return this.#render({ kind: "home" });
       }
       if (route.kind === "sign-in") return this.#account.signIn(undefined, "#/");
       return route.kind === "setup" ? this.#account.setup() : this.#account.acceptInvite();
@@ -238,10 +300,41 @@ export class Shell {
     // The sidebar's plugin groups are read again on Home and Plugins, and
     // otherwise at most every 15 seconds, so a form's re-render does not ask
     // every plugin for its pages again.
-    if (!this.#nav || route.kind === "home" || route.kind === "plugins" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
+    if (!this.#nav || route.kind === "home" || route.kind === "plugins" || route.kind === "business" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
-    const page = await this.#page(route, me, nav);
-    return h("div", { class: "layout" }, sidebar(me, nav, hashOf(route)), h("div", { class: "content" }, this.#account.sessionBar(me), page));
+    const [page, waiting] = await Promise.all([this.#page(route, me, nav), this.#waiting()]);
+    const current = hashOf(route);
+    const frame: MenuFrame = { business: nav.business, waiting, session: this.#account.sessionBar(me) };
+    // The settings pages share one menu entry, so they get tabs to each other.
+    const tabs = settingsTabs(me);
+    const settings = tabs.some((t) => t.href === current)
+      ? h("nav", { class: "tabs", id: "settings-tabs", "aria-label": "Settings" }, tabs.map((t) => h("a", { href: t.href, class: t.href === current ? "tab active" : "tab", "aria-current": t.href === current ? "page" : null }, t.label)))
+      : null;
+    // The business area of the open page, above its heading.
+    const area = areaOfHref(current) ?? (route.kind === "plugin" ? this.#pluginArea(nav, current) : null);
+    return h(
+      "div",
+      { class: "frame", id: "frame" },
+      sidebar(me, nav, current, frame),
+      // Shown by menu.ts while the phone's menu is open; a press closes it.
+      h("button", { type: "button", class: "scrim", id: "menu-scrim", "aria-label": "Close the menu", hidden: true }),
+      h("div", { class: "col", id: "page" }, topBar(labelOf(route, nav), frame), h("div", { class: "content" }, settings ? h("p", { class: "crumb muted small" }, "Settings") : null, settings, area ? h("p", { class: "crumb muted small" }, area.label) : null, frameTables(page))),
+    );
+  }
+
+  // How many approvals wait, for the menu. Null when it could not be read:
+  // the menu then shows no number, and the page says what went wrong.
+  async #waiting(): Promise<number | null> {
+    try {
+      return (await this.#client.listApprovals({ state: "pending" })).length;
+    } catch {
+      return null;
+    }
+  }
+
+  #pluginArea(nav: NavData, current: string) {
+    for (const a of AREAS) if (a.group && nav.groups.get(a.group)?.some((e) => pageHref(e.plugin, e.page) === current)) return a;
+    return null;
   }
 
   async #page(route: Exclude<Route, { kind: "sign-in" | "setup" | "invite" }>, me: WorkspaceUser, nav: NavData): Promise<VNode> {
@@ -266,6 +359,10 @@ export class Shell {
         return this.#campaigns.render(me);
       case "campaign":
         return this.#campaigns.renderOne(me, route.id);
+      case "soon": {
+        const s = soonScreen(route.area, route.id);
+        return s ? soonView(s.area, s.item, me.role) : h("section", {}, h("h1", {}, "Page not found"));
+      }
       case "home":
         return this.#home.render(me, nav.cards);
       case "plugins":

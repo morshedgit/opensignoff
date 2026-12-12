@@ -21,6 +21,7 @@ export type HomeViewOptions = { client: KernelClient; format?: FormatOptions; ca
 const CARD_TIMEOUT_MS = 5000;
 
 const FAILURES_SHOWN = 5;
+const WAITING_SHOWN = 5;
 
 export class HomeView {
   readonly #o: HomeViewOptions;
@@ -37,15 +38,31 @@ export class HomeView {
   async #waiting(): Promise<VNode> {
     try {
       const pending = await this.#o.client.listApprovals({ state: "pending" });
+      const fmt = (iso: string) => formatValue(iso, "datetime", this.#o.format);
+      // What waits, as the kernel's own one-line description of each (the
+      // same line that heads its card in the inbox). The inbox shows the
+      // full card; nothing is decided from here.
+      const rows = pending.slice(0, WAITING_SHOWN).flatMap((a) => {
+        try {
+          return [h("li", {}, h("a", { class: "qrow", href: "#/approvals" }, h("strong", {}, headline(a)), typeof a.createdAt === "string" ? h("small", { class: "muted" }, "Requested ", h("time", { datetime: a.createdAt }, fmt(a.createdAt))) : null))];
+        } catch {
+          return [];
+        }
+      });
       return h(
         "div",
-        { class: "card stat", id: "home-waiting" },
-        h("small", { class: "muted" }, "Waiting for a decision"),
-        h("p", { class: "stat-value" }, String(pending.length)),
-        h("a", { href: "#/approvals" }, pending.length ? "Open the approval inbox" : "Nothing waits"),
+        { class: "home-wait" },
+        h(
+          "div",
+          { class: "card stat", id: "home-waiting" },
+          h("small", { class: "muted" }, "Waiting for a decision"),
+          h("p", { class: "stat-value" }, String(pending.length)),
+          h("a", { href: "#/approvals" }, pending.length ? "Open the approval inbox" : "Nothing waits"),
+        ),
+        rows.length ? h("ul", { class: "queue", id: "home-waiting-list" }, rows) : null,
       );
     } catch (err) {
-      return h("div", { class: "card", id: "home-waiting" }, errorBox("Could not load the approvals.", [errorMessage(err)]));
+      return h("div", { class: "home-wait" }, h("div", { class: "card", id: "home-waiting" }, errorBox("Could not load the approvals.", [errorMessage(err)])));
     }
   }
 
@@ -58,6 +75,9 @@ export class HomeView {
         { class: "card stat", id: "home-sends" },
         h("small", { class: "muted" }, "Messages sent today"),
         h("p", { class: "stat-value" }, `${formatValue(limits.sentToday, "number", this.#o.format)} of ${formatValue(daily, "number", this.#o.format)}`),
+        // The same two numbers as a bar, in twentieths (the stylesheet has no
+        // inline styles to set a width with).
+        h("span", { class: `meter m${daily > 0 ? Math.max(0, Math.min(20, Math.round((limits.sentToday / daily) * 20))) : 0}`, "aria-hidden": "true" }),
         h("a", { href: "#/settings/sending" }, "Sending limits"),
       );
     } catch (err) {
