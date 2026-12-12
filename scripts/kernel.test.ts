@@ -481,9 +481,10 @@ describe("roles: every route declares who may call it", () => {
     // Issue #76: a sandboxed page preview may load its images without the
     // session cookie, so each image link is signed for one preview and one
     // asset and valid 15 minutes (scripts/pages.test.ts tests the refusals).
+    // Issue #234: the same for the images of a campaign card's email frame.
     assert.deepEqual(
       routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(),
-      ["GET /pages/preview/:ticketId/a/:assetId", "GET /pages/preview/p/:previewId/a/:assetId", "POST /invites/accept", "POST /login", "POST /setup"],
+      ["GET /approvals/:id/email-images/:assetId", "GET /pages/preview/:ticketId/a/:assetId", "GET /pages/preview/p/:previewId/a/:assetId", "POST /invites/accept", "POST /login", "POST /setup"],
     );
   });
 

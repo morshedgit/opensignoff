@@ -8,6 +8,8 @@
 // section 4).
 import type { ApprovalItem, ApprovalRequest } from "../../contract/v0/types.ts";
 import type { KernelEnv } from "./env.ts";
+import type { PageAsset } from "./page-check.ts";
+import type { PageProblem } from "./page-sanitizer.ts";
 import { getUser, unb64 } from "./identity.ts";
 import { database } from "./schema.ts";
 import { parseDuration, MAX_WAIT_MS } from "./time.ts";
@@ -37,6 +39,35 @@ export async function putAsset(env: KernelEnv, input: { contentType?: unknown; d
     .bind(id, input.contentType, bytes, bytes.length, by.userId, new Date().toISOString())
     .run();
   return { assetId: id, url: assetUrl(id), contentType: input.contentType as string, size: bytes.length };
+}
+
+// Only raster images go public (docs/public.md section 5): on a page and in
+// HTML email (docs/store.md section 6).
+export const PUBLIC_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+const assetProblem = (code: string, message: string, where: string): PageProblem => ({ code, message, where });
+
+// Each asset a page or an email uses: it exists and is a public raster type,
+// with the SHA-256 of its bytes now (the public route serves only those bytes).
+export async function publicAssets(env: KernelEnv, ids: string[]): Promise<{ assets: PageAsset[]; problems: PageProblem[] }> {
+  const assets: PageAsset[] = [];
+  const problems: PageProblem[] = [];
+  if (ids.length === 0) return { assets, problems };
+  const db = await database(env);
+  for (const id of ids) {
+    const r = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first<{ content_type: string; bytes: ArrayBuffer | number[] }>();
+    if (!r) {
+      problems.push(assetProblem("page.asset", `No uploaded file has the id ${id}.`, `asset ${id}`));
+      continue;
+    }
+    if (!PUBLIC_IMAGE_TYPES.includes(r.content_type)) {
+      problems.push(assetProblem("page.asset", `The file ${id} is ${r.content_type}. Only PNG, JPEG, GIF, WebP and AVIF images can be shown on a public page or in an email.`, `asset ${id}`));
+      continue;
+    }
+    const bytes = new Uint8Array(r.bytes instanceof ArrayBuffer ? r.bytes : new Uint8Array(r.bytes).buffer);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    assets.push({ assetId: id, contentType: r.content_type, sha256: [...digest].map((b) => b.toString(16).padStart(2, "0")).join("") });
+  }
+  return { assets, problems };
 }
 
 export const assetUrl = (id: string) => `/api/assets/${id}`;

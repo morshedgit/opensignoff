@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { KERNEL_MIGRATIONS, migrate } from "../worker/kernel/schema.ts";
-import { LIVE_IMAGE_SQL } from "../worker/kernel/public-site.ts";
+import { EMAIL_IMAGE_SQL, LIVE_IMAGE_SQL } from "../worker/kernel/public-site.ts";
 import { fakeD1 } from "./fake-d1.ts";
 
 const BEFORE_0012 = KERNEL_MIGRATIONS.slice(0, KERNEL_MIGRATIONS.findIndex((m) => m.name === "0012_live_page_assets"));
@@ -64,5 +64,14 @@ describe("live_page_assets (#97)", () => {
     assert.equal(db.raw.prepare(LIVE_IMAGE_SQL).get("img"), undefined);
     addVersion(db, "v", "/gone", [{ assetId: "img", sha256: "s" }], true);
     assert.equal((db.raw.prepare(LIVE_IMAGE_SQL).get("img") as { sha256: string }).sha256, "s");
+  });
+
+  // Issue #234: an image of an approved email campaign, by key too.
+  test("the email image lookup searches email_assets and assets by key, with no SCAN", async () => {
+    const db = fakeD1();
+    await migrate(db as any);
+    const plan = db.raw.prepare(`EXPLAIN QUERY PLAN ${EMAIL_IMAGE_SQL}`).all("x") as { detail: string }[];
+    assert.equal(plan.length, 2, JSON.stringify(plan));
+    for (const step of plan) assert.match(step.detail, /^SEARCH \w+ USING (COVERING )?(INDEX \w+|PRIMARY KEY) \((asset_id|id)=\?\)$/, JSON.stringify(plan));
   });
 });

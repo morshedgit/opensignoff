@@ -102,7 +102,7 @@ async function kindProblems(env: KernelEnv, kind: Kind, t: { id?: string; name: 
     case "template": {
       const out = [...blanksProblems(d.subject, "subject"), ...blanksProblems(d.text, "text"), ...blanksProblems(d.html, "html")];
       if (typeof d.html === "string") {
-        const r = await checkEmailHtml(d.html);
+        const r = await checkEmailHtml(env, d.html);
         if (!r.ok) out.push(...r.problems.map((p) => `html: ${p}`));
         // Stored as the check wrote it out, so what is kept is what was checked.
         else d.html = r.html;

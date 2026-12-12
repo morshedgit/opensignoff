@@ -798,6 +798,21 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS campaigns_thing ON campaigns (thing_id)`,
     ],
   },
+  {
+    // Issue #234 (docs/store.md section 6): the images of approved email
+    // campaigns, public at /_os/a/<id> from approval on (public-site.ts),
+    // with the SHA-256 of the bytes the approver saw. Never removed: an
+    // email is read long after it is sent.
+    name: "0031_email_assets",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS email_assets (
+        asset_id TEXT PRIMARY KEY,
+        sha256 TEXT NOT NULL,
+        campaign_id TEXT NOT NULL,
+        published_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

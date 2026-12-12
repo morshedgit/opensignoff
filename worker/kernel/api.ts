@@ -44,7 +44,7 @@ import { channelSettings, ChannelSettingsError, setChannelChoice } from "./provi
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { CAMPAIGN_SCOPE, approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
-import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
+import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, PREVIEW_LINK_TTL_MS, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, signImageLink, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { checkPage } from "./page-sanitizer.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
@@ -64,7 +64,7 @@ import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 import { changeAutomationState, listAutomations, requestAutomation } from "./automations.ts";
 import { CampaignInputError, campaignRecipients, createCampaign, getCampaign, listCampaigns, RECIPIENTS_PAGE, sendCampaign, stopCampaign } from "./campaigns.ts";
 import { allKinds, kindView, listThingViews, readThing, removeThing, requestPagePublish, saveThing, ThingError, type StoreActor } from "./things.ts";
-import { emailDocument } from "./email-html.ts";
+import { emailDocument, emailFrame } from "./email-html.ts";
 
 import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
 
@@ -865,23 +865,42 @@ route("POST", "/store/page/:id/publish", OWNER_MARKETER, async (c) => {
 });
 
 // The HTML version of a campaign email as one of its sample recipients
-// gets it, for the approval card's frame: no script, no network, no
-// same-origin (docs/store.md section 6).
-route("GET", "/approvals/:id/email/:n", ANY_ROLE, async (c) => {
+// gets it, for the approval card's frame: no script, no network but its
+// own signed image links, no same-origin (docs/store.md section 6). `/bare`:
+// the same with every style removed, as a mail app that drops styles shows it.
+async function campaignEmail(c: C, bare: boolean): Promise<Response> {
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
   const n = Number(c.req.param("n"));
   if (!a || a.scope !== CAMPAIGN_SCOPE || !mayRead(c.get("user"), a) || !Number.isInteger(n)) return apiError(404, "approval.unknown", "No such approval.");
-  const payload = (await toShell(c.env, a, c.get("user"))).approval.payload as { samples?: { message: { html?: string } | null }[]; business?: { name: string; address: string } | null };
-  const html = payload.samples?.[n]?.message?.html;
+  const payload = (await toShell(c.env, a, c.get("user"))).approval.payload as { samples?: { message: { html?: string; bareHtml?: string } | null }[]; business?: { name: string; address: string } | null };
+  const message = payload.samples?.[n]?.message;
+  const html = bare ? message?.bareHtml : message?.html;
   if (html === undefined || !payload.business) return apiError(404, "email.unknown", "This campaign has no HTML version.");
-  return new Response(emailDocument(html, { business: payload.business, marketing: true, unsubscribeUrl: "standin" }), {
+  const base = `/api/approvals/${a.approvalId}/email-images/`;
+  const exp = Date.now() + PREVIEW_LINK_TTL_MS;
+  const frame = await emailFrame(emailDocument(html, { business: payload.business, marketing: true, unsubscribeUrl: "standin" }, bare), new URL(c.req.url).origin + base, async (assetId) => `${base}${assetId}?t=${await signImageLink(c.env, "e", a.approvalId, assetId, exp)}`);
+  return new Response(frame.body, {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; frame-ancestors 'self'; sandbox",
+      "content-security-policy": frame.csp,
+      "referrer-policy": "no-referrer",
       "cache-control": "no-store",
     },
   });
+}
+
+route("GET", "/approvals/:id/email/:n", ANY_ROLE, (c) => campaignEmail(c, false));
+route("GET", "/approvals/:id/email/:n/bare", ANY_ROLE, (c) => campaignEmail(c, true));
+
+// The images of that frame: no session cookie (a sandboxed frame sends
+// none), so the signed link is the permission, for one ticket and one
+// image, 15 minutes. Only an image the campaign froze is served.
+route("GET", "/approvals/:id/email-images/:assetId", "public", async (c) => {
+  const id = c.req.param("id")!;
+  if (!UUID.test(id) || !(await verifyImageLink(c.env, "e", id, c.req.param("assetId")!, c.req.query("t")))) return badLink();
+  const a = await approvalQueue(c.env).get(id);
+  return previewImage(c, a && a.scope === CAMPAIGN_SCOPE ? ((a.request as { images?: PageAsset[] }).images ?? []) : null);
 });
 
 route("GET", "/settings/business", ANY_ROLE, async (c) => c.json({ identity: await getBusinessIdentity(c.env) }));

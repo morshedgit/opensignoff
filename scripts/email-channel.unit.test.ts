@@ -251,7 +251,7 @@ test("an HTML email: html and text together, each with the business footer and t
   const m = b.sent[0];
   assert.ok(m.text.startsWith("Your refill is due.\n\n-- \nNail Studio\n"), m.text);
   assert.match(m.html, /^<!DOCTYPE html>/);
-  assert.match(m.html, /<h1>Hi Jane<\/h1><p>Your refill is due\.<\/p><\/div><hr>/);
+  assert.match(m.html, /<body><div style="overflow:hidden"><h1>Hi Jane<\/h1><p>Your refill is due\.<\/p><\/div><hr>/);
   assert.match(m.html, /Nail Studio<br>1 Main St, Example City/);
   assert.match(m.html, /To stop, reply to this email and ask to unsubscribe\./);
 });
@@ -260,10 +260,10 @@ test("an HTML email: html and text together, each with the business footer and t
 // when the attribute value holds ">": the check reads the sanitizer's output.
 test("checkEmailHtml: a blank in an attribute holding \">\" is refused; values are escaped for attributes too", async () => {
   const { checkEmailHtml, renderEmailHtml } = await import("../worker/kernel/email-html.ts");
-  const r = await checkEmailHtml('<a title="a>b {{ contact.name }}" href="https://example.com/">Hi</a>');
+  const r = await checkEmailHtml({} as any, '<a title="a>b {{ contact.name }}" href="https://example.com/">Hi</a>');
   assert.equal(r.ok, false);
   assert.match((r as { problems: string[] }).problems.join(" "), /only be in text/);
-  const ok = await checkEmailHtml('<p title="a>b">Hi {{ contact.name }}</p>');
+  const ok = await checkEmailHtml({} as any, '<p title="a>b">Hi {{ contact.name }}</p>');
   assert.equal(ok.ok, true, JSON.stringify(ok));
   assert.equal(renderEmailHtml("<p>{{ contact.name }}</p>", 'Jo "x" <b>', null), "<p>Jo &quot;x&quot; &lt;b&gt;</p>");
 });

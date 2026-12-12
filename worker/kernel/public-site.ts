@@ -117,20 +117,23 @@ const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toSt
 export const LIVE_IMAGE_SQL =
   "SELECT a.content_type AS content_type, a.bytes AS bytes, l.sha256 AS sha256 FROM live_page_assets l JOIN pages p ON p.path = l.path JOIN assets a ON a.id = l.asset_id WHERE l.asset_id = ? LIMIT 1";
 
+// Issue #234: an image of an approved email campaign (email_assets, by its
+// primary key). Searched only when no live page uses the image.
+export const EMAIL_IMAGE_SQL = "SELECT a.content_type AS content_type, a.bytes AS bytes, e.sha256 AS sha256 FROM email_assets e JOIN assets a ON a.id = e.asset_id WHERE e.asset_id = ? LIMIT 1";
+
 // The image, if a live page uses it (in its HTML or its CSS: both are in the
-// version's assets list, so in live_page_assets), it is still a public raster
+// version's assets list, so in live_page_assets) or an approved email
+// campaign does (email_assets), it is still a public raster
 // type, and its bytes are the ones the approver saw (the SHA-256 recorded at
-// publish). One query.
+// publish or at the email's ask). One query, or two for an email image.
 async function liveImage(env: KernelEnv, assetId: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
   const db = await database(env);
-  const r = await db
-    .prepare(LIVE_IMAGE_SQL)
-    .bind(assetId)
-    .first<{ content_type: string; bytes: ArrayBuffer | number[]; sha256: string }>();
+  type Row = { content_type: string; bytes: ArrayBuffer | number[]; sha256: string };
+  const r = (await db.prepare(LIVE_IMAGE_SQL).bind(assetId).first<Row>()) ?? (await db.prepare(EMAIL_IMAGE_SQL).bind(assetId).first<Row>());
   if (!r || !PUBLIC_IMAGE_TYPES.includes(r.content_type)) return null;
   const bytes = r.bytes instanceof ArrayBuffer ? r.bytes : new Uint8Array(r.bytes).buffer;
   if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== r.sha256) {
-    console.error(`public router: the bytes of asset ${assetId} differ from the SHA-256 recorded when its page was published; not served`);
+    console.error(`public router: the bytes of asset ${assetId} differ from the SHA-256 recorded when its page was published or its email asked for; not served`);
     return null;
   }
   return { contentType: r.content_type, bytes };

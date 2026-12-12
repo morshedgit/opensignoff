@@ -30,6 +30,7 @@
 //   campaign and contact. Nobody is ever added: the list can only shrink.
 import { approvalQueue, CAMPAIGN_SCOPE, CORE_REQUESTER, type Approval } from "./approvals.ts";
 import { checkEmailHtml, renderEmailHtml } from "./email-html.ts";
+import type { PageAsset } from "./page-check.ts";
 import { channelProblem, say } from "./gate.ts";
 import { channelChoice } from "./providers.ts";
 import { deleteThing, getThing, insertThing, StoreFull } from "./store.ts";
@@ -71,6 +72,13 @@ export type CampaignRequest = {
   // The HTML version of an email written from a template thing (docs/store.md
   // section 6), frozen with the text; the store's template and its revision.
   html?: string;
+  // Its images (docs/store.md section 6): each uploaded asset with the
+  // SHA-256 of its bytes at the ask. Approval makes these public at
+  // /_os/a/<id>, where `html` links them.
+  images?: PageAsset[];
+  // `html` with its look removed (email-html.ts), shown on the card under
+  // the styled version. Older tickets have none.
+  bareHtml?: string;
   templateRef?: { id: string; name: string; revision: number };
   // The campaign thing this send is for (older tickets have none).
   thingId?: string;
@@ -182,6 +190,8 @@ export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId
   const openTracking = d.openTracking === true && ch === "email";
   let template: MessageTemplate;
   let html: string | null = null;
+  let images: PageAsset[] = [];
+  let bareHtml: string | null = null;
   let templateRef: CampaignRequest["templateRef"];
   if (typeof d.template === "string") {
     const t = await getThing(env, d.template, "template");
@@ -189,9 +199,12 @@ export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId
     if (ch === "sms" && t.data.subject !== undefined) bad("A text message has no subject; this template has one.");
     template = readCampaignMessage({ subject: t.data.subject, body: t.data.text }, ch);
     if (ch === "email" && typeof t.data.html === "string") {
-      const checked = await checkEmailHtml(t.data.html);
+      const checked = await checkEmailHtml(env, t.data.html);
       if (!checked.ok) throw new CampaignInputError(422, "template.invalid", `The template's HTML is refused: ${checked.problems.join(" ")} Nothing was created.`);
-      html = checked.html;
+      // Frozen as sent: images at their absolute public URLs.
+      html = checked.sent;
+      images = checked.assets;
+      bareHtml = checked.bare;
     }
     templateRef = { id: t.id, name: t.name, revision: t.revision };
   } else {
@@ -292,6 +305,8 @@ export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId
     channel: ch,
     template,
     ...(html !== null ? { html } : {}),
+    ...(images.length > 0 ? { images } : {}),
+    ...(bareHtml !== null ? { bareHtml } : {}),
     ...(templateRef ? { templateRef } : {}),
     thingId: thing.id,
     segment: { id: segment.id, name: segment.name, rule: audience.rule, description: audience.description },
@@ -348,14 +363,18 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
       rendered = null;
     }
     let html: string | null = null;
+    let bareHtml: string | null = null;
     if (req.html !== undefined && rendered) {
       try {
         html = renderEmailHtml(req.html, r.name, req.business);
+        if (req.bareHtml !== undefined) bareHtml = renderEmailHtml(req.bareHtml, r.name, req.business);
       } catch {
         html = null;
+        bareHtml = null;
       }
     }
-    return { contactId: r.contact_id, name: r.name, address: r.address, message: rendered ? { ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}), body: rendered.body, ...(html !== null ? { html } : {}) } : null, vars: rendered?.vars ?? [] };
+    const message = rendered ? { ...(rendered.subject !== undefined ? { subject: rendered.subject } : {}), body: rendered.body, ...(html !== null ? { html } : {}), ...(html !== null && bareHtml !== null ? { bareHtml } : {}) } : null;
+    return { contactId: r.contact_id, name: r.name, address: r.address, message, vars: rendered?.vars ?? [] };
   });
   // Issue #214: who recorded consent through an MCP client, by name as it
   // is now (a user's own text: the shell shows it as text).
@@ -421,7 +440,16 @@ export async function performCampaign(env: KernelEnv, a: Approval): Promise<unkn
   const cp = await channelProblem(env, row.channel, "marketing");
   if (cp) return end(say(cp, "sent"));
   const at = new Date().toISOString();
-  const r = await db.prepare("UPDATE campaigns SET state = 'sending', approved_by = ?, approved_at = ? WHERE id = ? AND state = 'pending'").bind(a.decidedBy?.userId ?? null, at, row.id).run();
+  const [r] = await db.batch([
+    db.prepare("UPDATE campaigns SET state = 'sending', approved_by = ?, approved_at = ? WHERE id = ? AND state = 'pending'").bind(a.decidedBy?.userId ?? null, at, row.id),
+    // Its images go public now, with the bytes the approver saw, and stay
+    // so: an email is read long after it is sent (public-site.ts).
+    ...(req.images ?? []).map((img) =>
+      db
+        .prepare("INSERT OR IGNORE INTO email_assets (asset_id, sha256, campaign_id, published_at) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND state = 'sending' AND approved_at = ?)")
+        .bind(img.assetId, img.sha256, row.id, at, row.id, at),
+    ),
+  ]);
   if ((r.meta.changes ?? 0) === 0) return failed("This campaign is no longer waiting for sign-off, so nothing was sent.");
   return { ok: true, campaignId: row.id, recipients: n, note: "Sending started. Progress and results are on the campaign." };
 }
