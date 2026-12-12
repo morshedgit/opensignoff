@@ -2,8 +2,8 @@
 // Owner or a Marketer: what each one does (trigger, steps, every exact
 // text), whether an approval turned it on (its daily cap, end date and
 // messages sent today), and the buttons to ask for it to be turned on, or to
-// pause, resume or stop it. Turning one on only makes a ticket; an Owner, or
-// a Marketer other than the one who asked, approves it in the inbox.
+// pause, resume or stop it. Turning one on only makes a ticket; an Owner or a
+// Marketer approves it in the inbox.
 import type { AutomationInfo, KernelClient, PluginSummary, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
@@ -118,7 +118,7 @@ export class AutomationsView {
     }
     try {
       const t = await this.#o.client.requestAutomation(plugin, name, { dailyCap: cap, endsAt });
-      this.#status = { plugin, name, status: { kind: "ok", messages: [`Asked. It waits for sign-off in the inbox (${t.approvalId}); someone else must approve it, unless you are an Owner.`] } };
+      this.#status = { plugin, name, status: { kind: "ok", messages: [`Asked. It waits for sign-off in the inbox (${t.approvalId}); an Owner or a Marketer approves it.`] } };
     } catch (err) {
       this.#status = { plugin, name, status: { kind: "error", messages: errorMessages(err) } };
     }

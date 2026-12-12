@@ -455,10 +455,7 @@ export function approvalProblems(a: ShellApproval, opts: ProblemOptions = {}): s
   if (a.requestedBy !== undefined) {
     const r = a.requestedBy as unknown;
     if (!isObj(r) || !isStr(r.userId) || typeof r.you !== "boolean") out.push("Who asked for this sign-off is not known.");
-    else if (r.you) out.push("You asked for this sign-off, so someone else must approve it.");
   }
-  // Issue #165: a Marketer cannot approve a send their own action queued.
-  if (isObj(a.runBy) && a.runBy.you === true && a.runBy.role !== "owner") out.push("You ran the action that asked for this send, so an Owner or another Marketer must approve it.");
   out.push(...payloadProblems(a.payload, opts));
   // The preview frame shows /api/pages/preview/<this ticket>, and only that.
   if (isObj(a.payload) && a.payload.kind === "page_publish" && a.payload.preview !== previewPath(String(a.approvalId))) out.push("The page preview address is not the one for this approval.");

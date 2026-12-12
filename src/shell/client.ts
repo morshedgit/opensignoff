@@ -358,7 +358,7 @@ export type ShellApproval = {
   readonly decidedBy?: { readonly userId: string };
   readonly comment?: string;
   // Who asked for the sign-off: a workspace user over MCP (plugin "core"), or
-  // the person whose plugin action called APPROVALS.request. They cannot approve it.
+  // the person whose plugin action called APPROVALS.request.
   readonly requestedBy?: Requester;
   // Who ran the plugin action that queued this gated send (issue #52). Shown
   // as "Action run by"; it does not block anyone from approving.

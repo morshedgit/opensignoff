@@ -160,7 +160,7 @@ describe("demo 1: salon walk-ins, end to end through the real kernel", () => {
     for (const v of Object.values(visits)) assert.equal((await messagesFor(v.contactId)).length, 1, `only the aftercare ticket for ${v.name}`);
     assert.deepEqual(await t.sent(), [], "nothing is sent before a decision");
     // Issue #165: a send a workflow step queued names, as run_by, the person
-    // whose check-in started the run, so a Marketer cannot approve their own.
+    // whose check-in started the run.
     const [a] = await messagesFor(visits.approved.contactId);
     assert.deepEqual((await t.k.get(`/test/approvals/${a.approvalId}`)).body.runBy, { userId: t.staff.user.id });
   });
