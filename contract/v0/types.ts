@@ -18,8 +18,9 @@
 // Versions and JSON
 // ---------------------------------------------------------------------------
 
-// A kernel that implements 0.5 accepts bundles written for 0.1 to 0.5.
-export type ContractVersion = "0.1" | "0.2" | "0.3" | "0.4" | "0.5";
+// A kernel that implements 0.6 accepts bundles written for 0.1 to 0.6,
+// except the features 0.6 removed (docs/contract.md, "What 0.6 removed").
+export type ContractVersion = "0.1" | "0.2" | "0.3" | "0.4" | "0.5" | "0.6";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -301,14 +302,6 @@ export interface CrmSegmentsRead {
   // rule uses what this plugin may not read, or matches too many contacts.
   countSegment(segment: string | SegmentRule): Promise<SegmentCount>;
 }
-export interface CrmSegmentsWrite {
-  // Creates a segment, or with `id` changes one this plugin saved. A rule
-  // with problems refuses the call with an error naming each one.
-  saveSegment(input: { readonly id?: string; readonly name: string; readonly rule: SegmentRule }): Promise<Segment>;
-  // Only a segment this plugin saved. False when there is none.
-  deleteSegment(id: string): Promise<boolean>;
-}
-
 // ---------------------------------------------------------------------------
 // core.events
 // ---------------------------------------------------------------------------
@@ -386,64 +379,6 @@ export interface ContactMessage {
   // consent for its channel, when it is queued and again when it is sent.
   // A name the installed manifest does not declare is refused.
   readonly messageClass?: string;
-  // Contract 0.4 (issue #167): the name of one of the manifest's
-  // automations. The message is sent at once, without a ticket of its own,
-  // only when all of these hold: an Owner or a Marketer turned the
-  // automation on and that approval still stands (not paused, stopped, past
-  // its end date, or changed by an update since); this call is a call step
-  // of the automation's workflow, in a run its trigger started; the channel,
-  // subject, body and messageClass are exactly one of its declared messages
-  // for this step; and its daily cap is not reached. Otherwise it gets its
-  // own ticket, as without this field. Consent, the suppression list and the
-  // daily sending limit are checked either way.
-  readonly automation?: string;
-}
-
-// Contract 0.4 (issue #167): what NOTIFY.contact returns for a message its
-// automation covered. `approvalId` is the sign-off that turned the
-// automation on. `status` "sent": the channel took it; "not_sent": it was
-// covered but did not go out, and `reason` (kernel text) says why (no
-// channel connected, consent withdrawn since, the channel refused it, or
-// this run step already sent it). Nothing retries it.
-export interface AutomatedSend {
-  readonly status: "sent" | "not_sent";
-  readonly approvalId: string;
-  readonly automation: string;
-  readonly reason?: string;
-}
-
-// Contract 0.4 (issue #159): a message written from a template. The plugin
-// keeps its templates (the kernel has no template store); it hands one over
-// with its own values, and the kernel renders it once, when the ticket is
-// created. The approver sees the rendered message, the template and every
-// value, and exactly the rendered text is sent, with the kernel's footer.
-//
-// Placeholders are logic-less: `{{ name }}` or `{{ name | default }}`, with
-// the names contact.name, contact.firstName (the first word of the name),
-// business.name, business.address (Settings, Business) and values.<key>.
-// No sections, conditions or raw output. A value is inserted as plain text
-// (HTML in it stays visible as text), is one line of at most 500 characters
-// with no control or hidden characters, and may never form or extend a link
-// or an address: put links in the template text, apart from any placeholder.
-// The default is used when the value is missing or empty; without one, a
-// missing value refuses the message.
-export interface MessageTemplate {
-  readonly subject?: string;
-  readonly body: string;
-}
-export interface TemplateMessage {
-  readonly contactId: string;
-  readonly channel: "email" | "sms";
-  readonly template: MessageTemplate;
-  // At most 20, keys a letter then letters, digits or _ (at most 40).
-  readonly values?: Readonly<Record<string, string>>;
-  readonly messageClass?: string;
-  // Contract 0.4 (issue #167), as on ContactMessage. A template message is
-  // covered only when its template is byte for byte the one the automation
-  // declares and it carries no values: the blanks the kernel fills (the
-  // contact's name, the business) are the only ones an automation sends
-  // without a ticket each.
-  readonly automation?: string;
 }
 
 export interface NotifyTeam {
@@ -451,10 +386,7 @@ export interface NotifyTeam {
 }
 export interface NotifyContact {
   // Gated: queued for approval, sent by the kernel after sign-off.
-  // A TemplateMessage needs contract 0.4. A message that names an automation
-  // may be sent under its approval instead (0.4, issue #167).
-  contact(message: (ContactMessage | TemplateMessage) & { readonly automation: string }): Promise<ApprovalTicket | AutomatedSend>;
-  contact(message: ContactMessage | TemplateMessage): Promise<ApprovalTicket>;
+  contact(message: ContactMessage): Promise<ApprovalTicket>;
 }
 
 // ---------------------------------------------------------------------------
@@ -495,74 +427,6 @@ export interface HttpWrite {
   send(request: HttpSendRequest): Promise<ApprovalTicket>;
 }
 
-// ---------------------------------------------------------------------------
-// core.pages (contract 0.2): public pages on the business's website
-//
-// A page is a body fragment the plugin writes (HTML from the kernel's
-// allowlist, docs/public.md section 5) plus an optional stylesheet. The
-// kernel refuses anything outside the allowlist with a list of problems and
-// never strips it silently. Publishing is gated: requestPublish returns a
-// ticket and the page goes live only after a person approves the exact page.
-// Forms are not written as HTML: a page places <os-form ref="<id>"> for a
-// form declared under manifest public.forms, and the kernel renders it.
-// ---------------------------------------------------------------------------
-
-export interface PublishInput {
-  // Lowercase letters, digits, - and /; starts with /; not / itself; at most
-  // 100 characters; not under /_os/.
-  readonly path: string;
-  readonly title: string;
-  readonly description?: string;
-  // A body fragment: no <html>, <head> or <body>.
-  readonly html: string;
-  readonly css?: string;
-}
-
-// Why the kernel refused a page, in the manner of the bundle validator: a
-// stable code, a message the AI can act on, and where in the input it is
-// (for example "html line 3, column 5" or "css").
-export interface PublishProblem {
-  readonly code: string;
-  readonly message: string;
-  readonly where: string;
-}
-
-// A page outside the allowlist is refused, never stripped: no ticket is made.
-export interface PublishRefused {
-  readonly ok: false;
-  readonly problems: PublishProblem[];
-}
-
-export type PageCheck =
-  | PublishRefused
-  // The document the kernel would serve, and a signed-in preview of it.
-  | { readonly ok: true; readonly html: string; readonly previewId: string };
-
-export interface PublishedPage {
-  readonly path: string;
-  readonly title: string;
-  readonly publishedAt: Timestamp;
-}
-
-export interface PagesManage {
-  // Validates and serializes without creating a ticket.
-  check(input: PublishInput): Promise<PageCheck>;
-  // Only this plugin's live pages.
-  list(): Promise<PublishedPage[]>;
-  // Takes one of this plugin's own pages down at once; no sign-off. Only when
-  // the action was run by an Owner or a Marketer: otherwise (Staff, or no
-  // person, as in an event handler or a workflow step) it returns the
-  // refusal (`role.not-allowed`) and the page stays live (issue #109).
-  unpublish(path: string): Promise<void | PublishRefused>;
-}
-export interface PagesPublish {
-  // Gated: queued for approval with the exact serialized page, published by
-  // the kernel after sign-off. A page the kernel refuses returns its problems
-  // instead, and nothing is queued (docs/public.md section 5).
-  requestPublish(input: PublishInput): Promise<ApprovalTicket | PublishRefused>;
-}
-export type PagesStub = PagesManage & PagesPublish;
-
 // Contract 0.5: the store (docs/store.md). A thing of any kind: the built-in
 // ones (template, segment, campaign, form, page, automation) and those
 // plugins declare under manifest store.kinds ("<plugin>.<name>"). `data`
@@ -591,31 +455,6 @@ export interface StoreWrite {
   delete(kind: string, id: string): Promise<void>;
 }
 
-// A form declared under manifest public.forms. The kernel renders it, checks
-// each post against it and writes the contact, timeline entry, consent record
-// and event; no plugin code runs on a public request.
-export interface PublicFormField {
-  readonly name: string;
-  readonly type: "text" | "email" | "tel" | "textarea" | "select" | "checkbox";
-  readonly label: string;
-  readonly required?: boolean;
-  readonly maxLength?: number;
-  readonly contactField?: "name" | "email" | "phone";
-  readonly options?: readonly string[];
-}
-export interface PublicForm {
-  readonly id: string;
-  readonly title: string;
-  readonly submitLabel: string;
-  readonly fields: readonly PublicFormField[];
-  readonly tags?: readonly string[];
-  // The consent covers email. doubleOptIn (default true) and confirmText are
-  // contract 0.3: the consent stays pending until the person confirms it.
-  readonly consent?: { readonly purpose: "marketing"; readonly text: string; readonly doubleOptIn?: boolean; readonly confirmText?: string };
-  readonly event?: string;
-  readonly thanksPath?: string;
-}
-
 // ---------------------------------------------------------------------------
 // Scopes to env. scripts/contract.test.ts checks this matches scopes.json.
 // ---------------------------------------------------------------------------
@@ -628,7 +467,6 @@ export interface ScopeBindings {
   "crm.consent.write": { CRM: CrmConsentWrite };
   "crm.fields.write": { CRM: CrmFieldsWrite };
   "crm.segments.read": { CRM: CrmSegmentsRead };
-  "crm.segments.write": { CRM: CrmSegmentsRead & CrmSegmentsWrite };
   "crm.deals.read": { CRM: CrmDealsRead };
   "crm.deals.write": { CRM: CrmDealsRead & CrmDealsWrite };
   "events.emit": { EVENTS: EventsEmit };
@@ -639,9 +477,6 @@ export interface ScopeBindings {
   "notify.contact": { NOTIFY: NotifyContact };
   "http.read": { HTTP: HttpRead };
   "http.write": { HTTP: HttpWrite };
-  "pages.manage": { PAGES: PagesManage };
-  "pages.publish": { PAGES: PagesManage & PagesPublish };
-  "forms.collect": {};
   "store.read": { STORE: StoreRead };
   "store.write": { STORE: StoreRead & StoreWrite };
 }

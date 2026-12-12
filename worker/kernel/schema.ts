@@ -813,6 +813,19 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Contract 0.6 (docs/contract.md, "What 0.6 removed"): the tables of the
+    // model the store replaced. Draft page previews (PAGES.check), segments
+    // kept outside the store (0030 copied them into things), and manifest
+    // automations with their sends. No data is kept.
+    name: "0032_drop_old_model",
+    statements: [
+      `DROP TABLE IF EXISTS page_previews`,
+      `DROP TABLE IF EXISTS segments`,
+      `DROP TABLE IF EXISTS automation_sends`,
+      `DROP TABLE IF EXISTS automations`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

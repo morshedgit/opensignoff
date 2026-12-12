@@ -21,7 +21,7 @@
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
-import { handleConfirm, handleFormPost, serveForms, type FormEnv } from "./forms.ts";
+import { formThings, handleConfirm, handleFormPost, serveForms, type FormEnv } from "./forms.ts";
 import { livePage, PUBLIC_IMAGE_TYPES } from "./pages.ts";
 import { acceptedOrigin, ASSET_PATH } from "./page-sanitizer.ts";
 import { database, schemaRefusal } from "./schema.ts";
@@ -46,8 +46,8 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
 ];
 
 const ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// The manifest's patterns for a plugin name and a form id.
-const FORM_TARGET = /^\/_os\/f\/([a-z][a-z0-9-]{0,38}[a-z0-9])\/([a-z][a-z0-9-]{0,39})$/;
+// The form thing's formId pattern.
+const FORM_TARGET = /^\/_os\/f\/([a-z][a-z0-9-]{0,39})$/;
 
 export type PublicTarget = { kind: "page"; path: string } | { kind: "asset"; assetId: string } | null;
 
@@ -148,9 +148,9 @@ publicApp.get("/_os/a/:assetId", async (c) => {
   return img ? new Response(img.bytes, { headers: imageHeaders(img.contentType) }) : notFound();
 });
 
-publicApp.post("/_os/f/:plugin/:formId", async (c) => {
-  // On the raw path, like every public route: exactly a plugin name and a
-  // form id, no other spelling.
+publicApp.post("/_os/f/:formId", async (c) => {
+  // On the raw path, like every public route: exactly a form id, no other
+  // spelling.
   const m = FORM_TARGET.exec(new URL(c.req.url).pathname);
   if (!m) return notFound();
   const origin = publicOrigin(c.env);
@@ -158,7 +158,7 @@ publicApp.post("/_os/f/:plugin/:formId", async (c) => {
     console.error("public router: PUBLIC_ORIGIN is not set to an https: origin, so no form is accepted");
     return notFound();
   }
-  return handleFormPost(c.req.raw, c.env as FormEnv, m[1], m[2], origin);
+  return handleFormPost(c.req.raw, c.env as FormEnv, m[1], origin);
 });
 
 // Issue #157: double opt-in. GET shows a Confirm button and changes nothing
@@ -211,7 +211,7 @@ publicApp.get("/*", async (c) => {
   // with only the per-request render token and UTM fields added inside the
   // kernel's own form markup (forms.ts serveForms).
   const url = new URL(c.req.url);
-  const doc = await serveForms(c.env, { document: page.document, plugin: page.plugin, versionId: page.versionId, snapshots: page.formSnapshots, manifest: page.manifest, utm: url.searchParams });
+  const doc = await serveForms(c.env, { document: page.document, versionId: page.versionId, snapshots: page.formSnapshots, forms: page.formSnapshots.length ? await formThings(c.env) : [], utm: url.searchParams });
   return new Response(doc, { headers: pageHeaders(origin, page.styleHash) });
 });
 

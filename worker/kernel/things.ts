@@ -81,7 +81,7 @@ function blanksProblems(text: unknown, field: string): string[] {
 
 export const FORM_ID = /^[a-z][a-z0-9-]{0,39}$/;
 
-// A form thing as a public.forms entry (forms.ts and pages.ts read it so).
+// A form thing as the kernel renders it (forms.ts and pages.ts read it so).
 export function formOf(t: Thing): PublicForm {
   const d = t.data;
   return {
@@ -129,7 +129,7 @@ async function kindProblems(env: KernelEnv, kind: Kind, t: { id?: string; name: 
     }
     case "form": {
       if (typeof d.formId !== "string" || !FORM_ID.test(d.formId)) return ["formId must be lowercase letters, digits and hyphens, starting with a letter, at most 40"];
-      const same = (await listThings(env, "form")).things.find((x) => x.id !== t.id && x.data.formId === d.formId);
+      const same = (await listThings(env, "form", { limit: 1000 })).things.find((x) => x.id !== t.id && x.data.formId === d.formId);
       if (same) return [`another form already has the formId ${d.formId}`];
       return publicFormProblems(formOf({ name: t.name, data: d } as Thing));
     }
@@ -167,7 +167,6 @@ async function kindProblems(env: KernelEnv, kind: Kind, t: { id?: string; name: 
 function mayWrite(actor: StoreActor, kind: Kind, thing: Thing | null, patch: Record<string, unknown>): string | null {
   if (actor.kind === "user") return actor.role === "staff" ? "Only an Owner or a Marketer changes things in the store." : null;
   const m = actor.manifest;
-  if (kind.name === "segment") return "a plugin keeps segments through CRM.saveSegment (crm.segments.write)";
   if (!effectiveScopes(m.scopes).includes("store.write")) return `plugin ${m.name} does not hold store.write`;
   // Another plugin's kind, or another plugin's fields, on any thing.
   if (kind.name.includes(".") && !kind.name.startsWith(`${m.name}.`)) return `plugin ${m.name} may not write things of another plugin's kind`;
@@ -285,27 +284,19 @@ export function kindView(k: Kind) {
 // Core pages and forms (docs/store.md section 3)
 // ---------------------------------------------------------------------------
 
-// The forms and pages the workspace makes itself belong to "core". Its
-// "manifest" is made from the form things, so the page check, the card and
-// the form endpoint read core forms the way they read a plugin's.
-export async function coreManifest(env: KernelEnv): Promise<Manifest> {
-  const forms = (await listThings(env, "form", { owner: "core", limit: 1000 })).things.map(formOf);
-  return { contractVersion: "0.5", name: "core", version: "1.0.0", author: "core", scopes: ["forms.collect"], public: { forms } } as unknown as Manifest;
-}
-
 export type PagePublishAsk = { ok: true; ticket: { status: "pending_approval"; approvalId: string } } | { ok: false; status: 404 | 409 | 422; code: string; problems: string[] };
 
-// Asks for sign-off to publish a page thing: the page check runs on its
-// path, title, HTML and CSS (forms placed with <os-form ref="..."> are core
-// forms), and one pages.publish ticket holds the exact document.
+// Asks for sign-off to publish a page thing, whoever made it: the page check
+// runs on its path, title, HTML and CSS (a form placed with
+// <os-form ref="<formId>"> is the form thing with that formId, whoever made
+// it), and one pages.publish ticket holds the exact document.
 export async function requestPagePublish(env: KernelEnv, id: string, by: { userId: string; via: "shell" | "mcp" }): Promise<PagePublishAsk> {
   const t = await getThing(env, id, "page");
   if (!t) return { ok: false, status: 404, code: "page.unknown", problems: ["No page has that id."] };
-  if (t.owner !== "core") return { ok: false, status: 409, code: "page.owner", problems: ["This page belongs to a plugin; the plugin asks to publish it."] };
   const { preparePage, PUBLISH_SCOPE, MAX_PENDING_PUBLISH } = await import("./pages.ts");
   const { PENDING_LIMIT_ERROR } = await import("./approvals.ts");
   const d = t.data;
-  const r = await preparePage(env, "core", { path: d.path, title: d.title ?? t.name, ...(d.description !== undefined ? { description: d.description } : {}), html: d.html ?? "", ...(d.css !== undefined ? { css: d.css } : {}) } as never);
+  const r = await preparePage(env, { path: d.path, title: d.title ?? t.name, ...(d.description !== undefined ? { description: d.description } : {}), html: d.html ?? "", ...(d.css !== undefined ? { css: d.css } : {}) } as never);
   if (!r.ok) return { ok: false, status: 422, code: "page.invalid", problems: r.problems.map((p) => p.message) };
   const { approvalQueue } = await import("./approvals.ts");
   try {

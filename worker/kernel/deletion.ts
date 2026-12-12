@@ -116,9 +116,6 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     ...sweep("plugin_log", ["message", "data"]),
     ...sweep("notifications", ["title", "body"]),
     ...sweep("workflow_runs", ["outcome"]),
-    // Issue #167: the automation send record keeps its place in the daily
-    // cap, but no longer names the contact (the row id keeps it unique).
-    db.prepare("UPDATE automation_sends SET contact_id = ? || ' ' || id WHERE contact_id = ?").bind(DELETED_MARKER, contact.id),
     // Issue #160: the contact leaves every campaign's frozen list (its
     // address and name with it), whatever the campaign's state, so a
     // campaign waiting for sign-off or still sending never reaches it.

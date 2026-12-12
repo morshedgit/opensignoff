@@ -11,15 +11,14 @@
 // the stub was minted for is still running (issue #23): stubs are minted per
 // call, and one a plugin kept after its call ended is refused.
 //
-// Methods of scopes with requiresApproval (NOTIFY.contact, HTTP.send,
-// PAGES.requestPublish) never
+// Methods of scopes with requiresApproval (NOTIFY.contact, HTTP.send) never
 // perform anything: they store the exact request in the approval queue and
 // return a ticket. approvals.ts performs it after sign-off.
 //
 // Every stub is backed by the real kernel modules: crm.ts, events.ts,
-// workflows.ts, assets.ts, notify.ts, pages.ts. FakeCore (test-only) only logs calls.
+// workflows.ts, assets.ts, notify.ts, things.ts. FakeCore (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, AutomatedSend, ContactFieldValue, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, TemplateMessage, JsonObject, PageCheck, PublishedPage, PublishInput, PublishRefused, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, ImpliedConsentInput, JsonObject, TeamMessage, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, PENDING_LIMIT_ERROR, toStatus } from "./approvals.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { CALL_LIMIT_MS, callLimitMs } from "./call-limit.ts";
@@ -36,13 +35,9 @@ import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts
 import type { Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { notifyTeam, prepareContactMessage } from "./notify.ts";
-import { coverage, sendUnderAutomation, type RunStep, type RunTrigger } from "./automations.ts";
-import { templateVersionProblem } from "../../src/shell/template.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
-import { getUser } from "./identity.ts";
-import { createDraftPreview, livePages, MAX_PENDING_PUBLISH, preparePage, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
 import { noticePendingCap, pendingCapText, SEND_SCOPES, sendingSettings } from "./send-limits.ts";
 
 export type StubProps = {
@@ -68,14 +63,6 @@ export type StubProps = {
   // later. It is not the actor: the step is not a person's command, so it
   // neither names a requester (issue #27) nor allows a take-down (#109).
   startedBy?: string | null;
-  // Issue #167: what this call is, as the kernel knows it (the action, the
-  // event handler or the cron). WORKFLOWS.start records it as the run's
-  // trigger. Absent for approvalDecided and previews.
-  entry?: RunTrigger | null;
-  // Issue #167: set only on the stubs of one workflow call step: the run,
-  // its workflow, the step and its action, and what started the run. A
-  // message naming an automation is covered only in such a call.
-  run?: RunStep | null;
   // The one call (action, handler, cron, approvalDecided) these stubs were
   // minted for. The supervisor marks it ended when the call returns, and
   // `admit` refuses the stub from then on (issue #23), or once the call has
@@ -94,7 +81,6 @@ export const STUB_CLASSES: Record<string, string> = {
   APPROVALS: "ApprovalsStub",
   NOTIFY: "NotifyStub",
   HTTP: "HttpStub",
-  PAGES: "PagesStub",
   STORE: "StoreStub",
 };
 
@@ -216,7 +202,7 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "CRM", "setContactFields", [contactId, values]);
     return setOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId, values, this.ctx.props.cause);
   }
-  // Contract 0.4 (crm.segments.read and crm.segments.write, issue #158):
+  // Contract 0.4 (crm.segments.read, issue #158):
   // a plugin sees and counts only segments whose rules use what it may read
   // (segments.ts pluginRuleProblems), and changes only its own. Counts only:
   // no contact list leaves through these methods.
@@ -246,19 +232,6 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       const r = await segments.countRule(this.env, checked);
       return { count: r.count, evaluatedAt: r.evaluatedAt };
     });
-  }
-  async saveSegment(input: { id?: string; name: string; rule: SegmentRule }) {
-    await admit(this.env, this.ctx.props, "CRM", "saveSegment");
-    await spy(this.env, this.ctx.props, "CRM", "saveSegment", [input]);
-    const m = await installedManifest(this.env, this.ctx.props.plugin);
-    const s = await segmentCall(() => segments.saveSegment(this.env, input, { kind: "plugin", manifest: m }));
-    if (!s) throw new Error(`no segment ${String((input as { id?: unknown }).id)} that this plugin saved`);
-    return pluginSegment(s);
-  }
-  async deleteSegment(id: string) {
-    await admit(this.env, this.ctx.props, "CRM", "deleteSegment");
-    await spy(this.env, this.ctx.props, "CRM", "deleteSegment", [id]);
-    return segments.deleteSegment(this.env, id, { kind: "plugin", plugin: this.ctx.props.plugin });
   }
 }
 
@@ -314,8 +287,7 @@ export class WorkflowsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input, options ?? null]);
     // The person whose action starts the run (or, for a run a step starts,
     // the person who started that run) is kept with the run (issue #165).
-    // What started the run (issue #167): this call's own entry, never input.
-    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options, this.ctx.props.cause, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null, this.ctx.props.entry ?? null);
+    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input, options, this.ctx.props.cause, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null);
   }
   // Only this plugin's own runs.
   async get(instanceId: string): Promise<WorkflowStatus | null> {
@@ -387,29 +359,14 @@ export class NotifyStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   }
   // Gated (notify.contact requires approval): resolve the recipient, queue
   // the exact message and recipient, send nothing.
-  async contact(message: ContactMessage | TemplateMessage): Promise<ApprovalTicket | AutomatedSend> {
+  async contact(message: ContactMessage): Promise<ApprovalTicket> {
     await admit(this.env, this.ctx.props, "NOTIFY", "contact");
-    const older = templateVersionProblem(this.ctx.props.contractVersion, message);
-    if (older) throw new Error(older);
     // The installed manifest: only a class the Owner approved at install
     // makes a message transactional (issue #161).
     const manifest = await plugins(this.env, this.ctx.props.plugin).manifest();
     // Consent, suppression and the address first, as for every message: a
     // message refused here gets neither a send nor a ticket.
-    let stored = await prepareContactMessage(this.env, message, manifest);
-    // Contract 0.4 (issue #167): a message naming an automation is sent
-    // under its approval when that covers it exactly; otherwise it gets its
-    // own ticket, which says why.
-    if (message.automation !== undefined) {
-      const cov = await coverage(this.env, this.ctx.props.plugin, manifest, message.automation, stored, this.ctx.props.run ?? null);
-      let reason = cov.covered ? null : cov.reason;
-      if (cov.covered) {
-        const sent = await sendUnderAutomation(this.env, this.ctx.props.plugin, stored, cov, this.ctx.props.run!, manifest!);
-        if (!("ticket" in sent)) return sent;
-        reason = sent.ticket;
-      }
-      stored = { ...stored, automation: { name: message.automation, reason: reason! } };
-    }
+    const stored = await prepareContactMessage(this.env, message, manifest);
     return queueSend(this.env, {
       plugin: this.ctx.props.plugin,
       scope: "notify.contact",
@@ -447,78 +404,6 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   }
 }
 
-// The role rule for PAGES.unpublish, shared with the preview stub (issue #119):
-// null when the user who ran the action is an active Owner or Marketer,
-// otherwise the refusal.
-export async function takeDownRefusal(env: KernelEnv, actor: string | null): Promise<PublishRefused | null> {
-  const user = actor === null ? null : await getUser(env, actor);
-  if (user && user.active && (user.role === "owner" || user.role === "marketer")) return null;
-  return { ok: false, problems: [{ code: "role.not-allowed", message: "Only an Owner or a Marketer can take a page down. This action was not run by one.", where: "actor" }] };
-}
-
-// Contract 0.2: the PAGES binding (pages.manage, pages.publish; issue #76,
-// docs/public.md sections 6 and 9a). A page outside the allowlist, or one that
-// fails a store check, is refused with its problems and no ticket; a page
-// that passes becomes a ticket and nothing live. list and unpublish see only
-// the plugin's own pages; unpublish is immediate.
-export class PagesStub extends WorkerEntrypoint<KernelEnv, StubProps> {
-  async check(input: PublishInput): Promise<PageCheck> {
-    await admit(this.env, this.ctx.props, "PAGES", "check");
-    await spy(this.env, this.ctx.props, "PAGES", "check", [input]);
-    const r = await preparePage(this.env, this.ctx.props.plugin, input);
-    if (!r.ok) return { ok: false, problems: r.problems };
-    // A one-hour preview the person who ran the action, or an Owner, can open.
-    const previewId = await createDraftPreview(this.env, this.ctx.props.plugin, this.ctx.props.actor ?? null, r.page);
-    return { ok: true, html: r.page.document, previewId };
-  }
-  async list(): Promise<PublishedPage[]> {
-    await admit(this.env, this.ctx.props, "PAGES", "list");
-    return (await livePages(this.env, { plugin: this.ctx.props.plugin })).map((p) => ({ path: p.path, title: p.title, publishedAt: p.publishedAt }));
-  }
-  // Issue #109 (owner, 2026-12-09: "Yes (recommended)."): only an Owner or
-  // a Marketer may take a page down, as with the kernel's own unpublish,
-  // although any workspace user may run a plugin action. An allowlist on the
-  // user who ran the action, read now: Staff, a disabled or unknown user, and
-  // a call with no actor (an event handler, a workflow step) are refused with
-  // the page left live. The log records who ran it.
-  async unpublish(path: string): Promise<void | PublishRefused> {
-    await admit(this.env, this.ctx.props, "PAGES", "unpublish");
-    await spy(this.env, this.ctx.props, "PAGES", "unpublish", [path]);
-    const refused = await takeDownRefusal(this.env, this.ctx.props.actor ?? null);
-    if (refused) return refused;
-    const user = (await getUser(this.env, this.ctx.props.actor!))!;
-    const done = await unpublishPage(this.env, path, { plugin: this.ctx.props.plugin, actor: user.id });
-    if (!done) throw new Error(`plugin ${this.ctx.props.plugin} has no live page at ${typeof path === "string" ? path : "that path"}`);
-  }
-  // Gated (pages.publish requires approval): check, queue the exact page,
-  // publish nothing.
-  async requestPublish(input: PublishInput): Promise<ApprovalTicket | PublishRefused> {
-    await admit(this.env, this.ctx.props, "PAGES", "requestPublish");
-    await spy(this.env, this.ctx.props, "PAGES", "requestPublish", [input]);
-    const r = await preparePage(this.env, this.ctx.props.plugin, input);
-    if (!r.ok) return { ok: false, problems: r.problems };
-    try {
-      return await approvalQueue(this.env).create({
-        plugin: this.ctx.props.plugin,
-        scope: PUBLISH_SCOPE,
-        title: `Publish ${r.page.path}`,
-        request: { page: r.page },
-        // As for gated sends (issue #52): the person who ran the action may
-        // follow the ticket, and an Owner may approve a page their own action
-        // asked for (owner decision 5, docs/public.md section 13).
-        runBy: this.ctx.props.actor ?? null,
-        maxPending: MAX_PENDING_PUBLISH,
-      });
-    } catch (err) {
-      if (!errorMessage(err).includes(PENDING_LIMIT_ERROR)) throw err;
-      return {
-        ok: false,
-        problems: [{ code: "page.too-many-pending", message: `This plugin already has ${MAX_PENDING_PUBLISH} pages waiting for sign-off. Wait until they are decided before asking for another.`, where: "plugin" }],
-      };
-    }
-  }
-}
-
 // Contract 0.5: the STORE binding (store.read, store.write; docs/store.md
 // section 5). A plugin reads every kind, and writes its own things and its
 // own fields on any thing, with the same checks as the app.
@@ -536,24 +421,29 @@ export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     const kind = await things.kindNamed(this.env, t.kind);
     return { id: t.id, kind: t.kind, owner: t.owner, name: t.name, data: things.plainData(t, kind), revision: t.revision, updatedAt: t.updatedAt };
   }
+  // A segment whose rule uses what this plugin may not read (another
+  // plugin's fields, a consent clause) is left out, as for CRM.listSegments.
+  private async readable(t: { kind: string; data: Record<string, unknown> }): Promise<boolean> {
+    if (t.kind !== "segment") return true;
+    const m = await installedManifest(this.env, this.ctx.props.plugin);
+    return segments.pluginRuleProblems(m, t.data.rule as Parameters<typeof segments.pluginRuleProblems>[1]).length === 0;
+  }
   async list(kind: string, options?: { text?: string; after?: string; limit?: number }) {
     await admit(this.env, this.ctx.props, "STORE", "list");
     await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
-    // Segments reach a plugin through CRM.listSegments, which leaves out the
-    // rules it may not read.
-    if (kind === "segment") throw new Error("store.forbidden: a plugin reads segments through CRM.listSegments (crm.segments.read)");
     return storeCall(async () => {
       await things.kindNamed(this.env, kind);
       const r = await listThings(this.env, kind, { order: "updated", ...(options ?? {}), limit: Math.min(options?.limit ?? 50, 100) });
-      return { things: await Promise.all(r.things.map((t) => this.plain(t))), next: r.next };
+      const shown = [];
+      for (const t of r.things) if (await this.readable(t)) shown.push(await this.plain(t));
+      return { things: shown, next: r.next };
     });
   }
   async get(kind: string, id: string) {
     await admit(this.env, this.ctx.props, "STORE", "get");
     await spy(this.env, this.ctx.props, "STORE", "get", [kind, id]);
-    if (kind === "segment") throw new Error("store.forbidden: a plugin reads segments through CRM.listSegments (crm.segments.read)");
     const t = await getThing(this.env, id, kind);
-    return t ? this.plain(t) : null;
+    return t && (await this.readable(t)) ? this.plain(t) : null;
   }
   async save(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown>; revision?: number }) {
     await admit(this.env, this.ctx.props, "STORE", "save");

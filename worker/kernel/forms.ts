@@ -2,24 +2,21 @@
 //
 // Rendering. A page places a form with <os-form ref="<id>">. When the page is
 // checked for publishing (pages.ts preparePage) the kernel renders the form
-// from the plugin's installed declaration into the page's document, so the
+// thing with that formId (any owner, docs/store.md) into the page's document, so the
 // stored document, which the approver sees in the sign-off preview and which
 // the publish digest covers, is the document visitors get. Each placed form
 // is recorded as a snapshot (its declaration, the declaration's hash, the
 // consent text and identity line shown). Only two things are added per
 // request, inside the kernel's own <form> element: the render token and the
 // UTM fields (section 6 leaves exactly those out of the digest). If the
-// plugin's declaration later changes (an upgrade) or the plugin loses
-// forms.collect, the form is served as the fixed line "This form is no
-// longer available." and posts to it are 404: approved bytes are never
-// re-rendered. An identity edit after publishing does not change a live
+// form thing later changes or is deleted, the form is served as the fixed
+// line "This form is no longer available." and posts to it are 404:
+// approved bytes are never re-rendered. An identity edit after publishing does not change a live
 // page; the line shown stays the one approved, and the consent record stores
 // what was shown.
 //
-// The path. Posts go to /_os/f/<plugin>/<formId>. Form ids are unique only
-// inside one manifest, and generated plugins will all pick ids such as
-// "contact" or "signup", so the plugin name is in the path instead of a
-// refusal at install (issue #78 decision; see docs/public.md section 7).
+// The path. Posts go to /_os/f/<formId>. A formId names one form thing in
+// the store; the store refuses a second form thing with the same formId.
 //
 // The endpoint runs the checks of section 7 in order, cheap first, D1 last:
 //   1. public origin configured, Origin, content-type, content-length and the
@@ -35,17 +32,16 @@
 //      (issue #101);
 //   6. the values against the declaration the page was rendered with, then
 //      the writes: contact (public mode, crm.ts), timeline entry, consent
-//      record, event; then the thank-you.
+//      record; then the thank-you.
 // No plugin code runs on a public request.
-import { coreManifest } from "./things.ts";
-import type { PublicForm, PublicFormField } from "../../contract/v0/types.ts";
-import { DEFAULT_CONFIRM_TEXT, effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
+import { formOf } from "./things.ts";
+import { listThings } from "./store.ts";
+import { DEFAULT_CONFIRM_TEXT, type PublicForm, type PublicFormField } from "../../contract/v0/validate.ts";
 import { appendHistory, normalizePhone, publicFormContact } from "./crm.ts";
 import { claimConfirmSend, confirmConsent, CONFIRM_PATH, consentFor, formConsentStatement, pendingConsent, signConfirm, verifyConfirm } from "./consent.ts";
 import { listedAt } from "./do-not-contact.ts";
 import { outboundChannel } from "./outbound.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
-import { emitEvent } from "./events.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";
 import { escAttr, escText } from "./page-sanitizer.ts";
 import { database } from "./schema.ts";
@@ -62,17 +58,17 @@ const ENTRY_MAX_CHARS = 16_384;
 export const UTM_NAMES = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"] as const;
 const KERNEL_NAMES = new Set(["_os_t", "_os_hp", "_os_consent", ...UTM_NAMES]);
 export const GONE_LINE = "This form is no longer available.";
-export const COLLECT_SCOPE = "forms.collect";
 
 // ---------------------------------------------------------------------------
 // Declarations and snapshots
 // ---------------------------------------------------------------------------
 
-export function formsOf(m: unknown): PublicForm[] {
-  return ((m as { public?: { forms?: PublicForm[] } } | null)?.public?.forms ?? []) as PublicForm[];
+// Every form thing in the store, whoever made it, as the kernel renders it.
+export async function formThings(env: KernelEnv): Promise<PublicForm[]> {
+  return (await listThings(env, "form", { limit: 1000 })).things.map(formOf);
 }
 
-// Key order does not count (as validateUpgrade's changedForms).
+// Key order does not count.
 export function canonicalJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
   if (v !== null && typeof v === "object")
@@ -125,10 +121,10 @@ const AUTOCOMPLETE: Record<string, string> = { name: "name", email: "email", pho
 // name, and no element a plugin may use (div, span, p, small, a, ...), so no
 // plugin rule reaches it by position (PR #87 review). `n` numbers the
 // placements on one page, so element ids stay unique.
-export function renderForm(o: { origin: string; plugin: string; n: number; snapshot: FormSnapshot }): string {
+export function renderForm(o: { origin: string; n: number; snapshot: FormSnapshot }): string {
   const d = o.snapshot.declaration;
   const id = (name: string) => `os-${o.n}-${name}`;
-  let out = `<form class="os-form" method="post" action="${escAttr(`${o.origin}${FORM_PATH}${o.plugin}/${d.id}`)}" accept-charset="utf-8">`;
+  let out = `<form class="os-form" method="post" action="${escAttr(`${o.origin}${FORM_PATH}${d.id}`)}" accept-charset="utf-8">`;
   out += `<fieldset class="os-fieldset"><legend class="os-legend">${escText(d.title)}</legend>`;
   for (const f of d.fields) {
     const req = f.required ? " required" : "";
@@ -158,13 +154,12 @@ export function renderForm(o: { origin: string; plugin: string; n: number; snaps
 const placeholder = (id: string) => `<os-form ref="${id}"></os-form>`;
 
 // Renders every placed form into the document (publish time). `declared` is
-// the plugin's installed declarations; `identity` the business identity
+// the form things by formId; `identity` the business identity
 // (required by the caller's checks for a consent form). Returns the new
 // document and one snapshot per placed form.
 export async function renderPageForms(o: {
   document: string;
   forms: readonly string[];
-  plugin: string;
   origin: string;
   declared: Map<string, PublicForm>;
   identity: { name: string; address: string } | null;
@@ -189,7 +184,7 @@ export async function renderPageForms(o: {
   let n = 0;
   const rendered = body.replace(/<os-form ref="([a-z][a-z0-9-]{0,39})"><\/os-form>/g, (_m, id: string) => {
     const s = bySnap.get(id);
-    return s ? renderForm({ origin: o.origin, plugin: o.plugin, n: ++n, snapshot: s }) : placeholder(id);
+    return s ? renderForm({ origin: o.origin, n: ++n, snapshot: s }) : placeholder(id);
   });
   return { document: head + rendered, snapshots };
 }
@@ -203,30 +198,28 @@ function splitDocument(doc: string): { head: string; body: string } {
   return { head: doc.slice(0, at), body: doc.slice(at) };
 }
 
-// Whether a live page's form may still be served and posted to: the plugin
-// still holds forms.collect and declares the form exactly as rendered.
-export async function formStillValid(snapshot: FormSnapshot, manifest: Manifest | null): Promise<boolean> {
-  if (!manifest || !effectiveScopes(manifest.scopes ?? []).includes(COLLECT_SCOPE)) return false;
-  const current = formsOf(manifest).find((f) => f.id === snapshot.id);
+// Whether a live page's form may still be served and posted to: a form
+// thing with its formId is exactly as rendered. `forms`: the form things now.
+export async function formStillValid(snapshot: FormSnapshot, forms: readonly PublicForm[]): Promise<boolean> {
+  const current = forms.find((f) => f.id === snapshot.id);
   return current !== undefined && (await declarationHash(current)) === snapshot.hash;
 }
 
-const FORM_TAG = /<form class="os-form" method="post" action="[^"]*\/_os\/f\/[a-z0-9-]+\/([a-z0-9-]+)" accept-charset="utf-8">([\s\S]*?)<\/form>/g;
+const FORM_TAG = /<form class="os-form" method="post" action="[^"]*\/_os\/f\/([a-z0-9-]+)" accept-charset="utf-8">([\s\S]*?)<\/form>/g;
 
 // Serve time: the stored document with, inside each kernel <form>, the
 // render token and the UTM fields from the page URL; a form that is no
 // longer valid becomes the fixed kernel line. Nothing else changes.
 export async function serveForms(
   env: Pick<KernelEnv, "VAULT_KEY">,
-  o: { document: string; plugin: string; versionId: string; snapshots: FormSnapshot[]; manifest: Manifest | null; utm: URLSearchParams; now?: number },
+  o: { document: string; versionId: string; snapshots: FormSnapshot[]; forms: readonly PublicForm[]; utm: URLSearchParams; now?: number },
 ): Promise<string> {
   if (o.snapshots.length === 0) return o.document;
   const now = o.now ?? Date.now();
   const valid = new Map<string, boolean>();
-  const manifest = o.plugin === "core" ? await coreManifest(env as KernelEnv) : o.manifest;
-  for (const s of o.snapshots) valid.set(s.id, await formStillValid(s, manifest));
+  for (const s of o.snapshots) valid.set(s.id, await formStillValid(s, o.forms));
   const tokens = new Map<string, string>();
-  for (const s of o.snapshots) if (valid.get(s.id)) tokens.set(s.id, await signToken(env, { plugin: o.plugin, formId: s.id, versionId: o.versionId, at: now, thanks: s.declaration.thanksPath ?? "" }));
+  for (const s of o.snapshots) if (valid.get(s.id)) tokens.set(s.id, await signToken(env, { formId: s.id, versionId: o.versionId, at: now, thanks: s.declaration.thanksPath ?? "" }));
   let hidden = "";
   for (const name of UTM_NAMES) {
     const v = cleanUtm(o.utm.get(name));
@@ -288,12 +281,12 @@ export function unb64url(s: string): Uint8Array | null {
 // ---------------------------------------------------------------------------
 
 // v1.<pageVersionId>.<renderedAt ms>.<thanksPath or empty>.<HMAC>, the HMAC
-// over the plugin, form id, version, time and thanks path. The page version
+// over the form id, version, time and thanks path. The page version
 // binds the token to the exact document (and so the consent text) the
 // visitor saw; the thanks path lets a honeypot or too-fast post get the
 // normal thank-you with no I/O.
-export type TokenClaims = { plugin: string; formId: string; versionId: string; at: number; thanks: string };
-const tokenMessage = (c: TokenClaims) => new TextEncoder().encode(`v1\n${c.plugin}\n${c.formId}\n${c.versionId}\n${c.at}\n${c.thanks}`);
+export type TokenClaims = { formId: string; versionId: string; at: number; thanks: string };
+const tokenMessage = (c: TokenClaims) => new TextEncoder().encode(`v1\n${c.formId}\n${c.versionId}\n${c.at}\n${c.thanks}`);
 const TOKEN_RE = /^v1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{13})\.((?:\/[a-z0-9-]+)*)\.([A-Za-z0-9_-]{43})$/;
 
 export async function signToken(env: Pick<KernelEnv, "VAULT_KEY">, c: TokenClaims): Promise<string> {
@@ -301,13 +294,13 @@ export async function signToken(env: Pick<KernelEnv, "VAULT_KEY">, c: TokenClaim
   return `v1.${c.versionId}.${c.at}.${c.thanks}.${b64url(sig)}`;
 }
 
-export async function verifyToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, formId: string, token: string | undefined): Promise<TokenClaims | null> {
+export async function verifyToken(env: Pick<KernelEnv, "VAULT_KEY">, formId: string, token: string | undefined): Promise<TokenClaims | null> {
   if (token === undefined || token.length > 300) return null;
   const m = TOKEN_RE.exec(token);
   if (!m) return null;
   const sig = unb64url(m[4]);
   if (!sig) return null;
-  const claims: TokenClaims = { plugin, formId, versionId: m[1], at: Number(m[2]), thanks: m[3] };
+  const claims: TokenClaims = { formId, versionId: m[1], at: Number(m[2]), thanks: m[3] };
   return (await crypto.subtle.verify("HMAC", await derivedKey(env, TOKEN_LABEL), sig, tokenMessage(claims))) ? claims : null;
 }
 
@@ -356,8 +349,8 @@ function expandV6(h: string): number[] | null {
 // runs its own opensignoff Worker, so every key is an HMAC under this deploy's
 // VAULT_KEY-derived key: one business's flood on its `pages/contact` form
 // never uses up another business's gate for a form of the same name.
-export async function gateKeys(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, formId: string, address: string | null): Promise<{ client: string; form: string | null }> {
-  const form = await clientHash(env, `form:${plugin}/${formId}`);
+export async function gateKeys(env: Pick<KernelEnv, "VAULT_KEY">, formId: string, address: string | null): Promise<{ client: string; form: string | null }> {
+  const form = await clientHash(env, `form:${formId}`);
   return address === null ? { client: `n:${form}`, form: null } : { client: `c:${await clientHash(env, address)}`, form: `f:${form}` };
 }
 
@@ -422,20 +415,20 @@ export function counterKeys(limits: Record<LimitName, { lim: number; windowSec: 
 // two posts at once cannot both take the last slot. `placed`, when given,
 // adds to the guard that the page version is live and places the form, so a
 // post for a form no longer on a live page increments nothing.
-export function counterStatements(db: D1Database, keys: CounterKey[], placed: { versionId: string; plugin: string; formId: string } | null): D1PreparedStatement[] {
+export function counterStatements(db: D1Database, keys: CounterKey[], placed: { versionId: string; formId: string } | null): D1PreparedStatement[] {
   const pairs = keys.map(() => "(?, ?)").join(", ");
   const pairArgs = keys.flatMap((k) => [k.key, k.windowStart]);
   const insert = db
     .prepare(`INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES ${keys.map(() => "(?, ?, ?, 0, ?)").join(", ")}`)
     .bind(...keys.flatMap((k) => [k.key, k.windowStart, k.lim, k.endsAt]));
   const placedSql = placed
-    ? " AND EXISTS (SELECT 1 FROM pages p JOIN page_versions v ON v.id = p.version_id WHERE p.version_id = ? AND v.plugin = ? AND EXISTS (SELECT 1 FROM json_each(v.forms) WHERE value = ?))"
+    ? " AND EXISTS (SELECT 1 FROM pages p JOIN page_versions v ON v.id = p.version_id WHERE p.version_id = ? AND EXISTS (SELECT 1 FROM json_each(v.forms) WHERE value = ?))"
     : "";
   const update = db
     .prepare(
       `UPDATE form_counters SET n = n + 1 WHERE (key, window_start) IN (VALUES ${pairs}) AND NOT EXISTS (SELECT 1 FROM form_counters WHERE (key, window_start) IN (VALUES ${pairs}) AND n >= lim)${placedSql} RETURNING key`,
     )
-    .bind(...pairArgs, ...pairArgs, ...(placed ? [placed.versionId, placed.plugin, placed.formId] : []));
+    .bind(...pairArgs, ...pairArgs, ...(placed ? [placed.versionId, placed.formId] : []));
   return [insert, update];
 }
 
@@ -531,7 +524,7 @@ export async function readCapped(request: Request, max = BODY_MAX_BYTES): Promis
   return out;
 }
 
-export async function handleFormPost(request: Request, env: FormEnv, plugin: string, formId: string, origin: string, opts: { now?: () => number } = {}): Promise<Response> {
+export async function handleFormPost(request: Request, env: FormEnv, formId: string, origin: string, opts: { now?: () => number } = {}): Promise<Response> {
   const now = opts.now ?? Date.now;
   // 1. Origin, content-type, length, body with a hard cap. No I/O.
   const o = request.headers.get("origin");
@@ -553,7 +546,7 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
   }
 
   // 3. Token and honeypot. No I/O (the key is cached per isolate).
-  const claims = await verifyToken(env, plugin, formId, values.get("_os_t"));
+  const claims = await verifyToken(env, formId, values.get("_os_t"));
   if (!claims) return refuse("form.token");
   const age = now() - claims.at;
   if (age > MAX_AGE_MS || age < -60_000) return refuse("form.expired");
@@ -563,14 +556,14 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
   // key first, the form key only when it passes, so a client over its own
   // gate does not use up the form's. IP-less posts have their own key.
   const address = clientAddress(request.headers.get("cf-connecting-ip"));
-  const formKey = `${plugin}/${formId}`;
+  const formKey = formId;
   const client = address === null ? null : await clientHash(env, address);
   if (address === null && now() - lastNoIpLog > 3600_000) {
     lastNoIpLog = now();
     console.log("form endpoint: a post arrived without a client IP (cf-connecting-ip); it counts in the form's no-IP bucket");
   }
   if (env.FORM_CLIENT_GATE && env.FORM_GATE) {
-    const g = await gateKeys(env, plugin, formId, address);
+    const g = await gateKeys(env, formId, address);
     if (!(await env.FORM_CLIENT_GATE.limit({ key: g.client })).success) return refuse("form.rate", "", { "retry-after": "60" });
     if (g.form !== null && !(await env.FORM_GATE.limit({ key: g.form })).success) return refuse("form.rate", "", { "retry-after": "60" });
   } else if (!warnedNoGate) {
@@ -579,34 +572,33 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
   }
 
   // 5. D1: first one read, the page version the token names (live, placing
-  // this form, rendered as the plugin still declares it, the plugin still
-  // holding forms.collect), so a post for a form that is gone moves no
+  // this form, rendered as the form thing still is), so a post for a form that is gone moves no
   // counter; then one batch for the counters, every key or none. The batch's
   // guard checks again that the version is live and places the form, for a
   // page taken down in between.
   const db = await database(env);
   const page = await db
     .prepare(
-      "SELECT v.path AS path, v.forms AS forms, v.form_snapshots AS snapshots, pl.manifest AS manifest, (SELECT 1 FROM pages WHERE path = ?) AS thanks_live FROM pages p JOIN page_versions v ON v.id = p.version_id LEFT JOIN plugins pl ON pl.name = v.plugin WHERE p.version_id = ? AND v.plugin = ?",
+      "SELECT v.path AS path, v.forms AS forms, v.form_snapshots AS snapshots, (SELECT 1 FROM pages WHERE path = ?) AS thanks_live FROM pages p JOIN page_versions v ON v.id = p.version_id WHERE p.version_id = ?",
     )
-    .bind(claims.thanks, claims.versionId, plugin)
-    .first<{ path: string; forms: string; snapshots: string; manifest: string | null; thanks_live: number | null }>();
+    .bind(claims.thanks, claims.versionId)
+    .first<{ path: string; forms: string; snapshots: string; thanks_live: number | null }>();
   if (!page || !(JSON.parse(page.forms) as string[]).includes(formId)) return refuse("form.unknown");
   const snapshot = (JSON.parse(page.snapshots) as FormSnapshot[]).find((s) => s.id === formId);
-  if (!snapshot || !(await formStillValid(snapshot, plugin === "core" ? await coreManifest(env as KernelEnv) : page.manifest ? (JSON.parse(page.manifest) as Manifest) : null))) return refuse("form.unknown");
+  if (!snapshot || !(await formStillValid(snapshot, await formThings(env as KernelEnv)))) return refuse("form.unknown");
   const t = now();
   const keys = counterKeys(formLimits(env), formKey, client, t);
-  const [, updRes] = await db.batch(counterStatements(db, keys, { versionId: claims.versionId, plugin, formId }));
+  const [, updRes] = await db.batch(counterStatements(db, keys, { versionId: claims.versionId, formId }));
   const moved = (updRes.results as { key: string }[]).length;
   if (moved !== keys.length) {
     if (moved !== 0) console.error(`form endpoint: ${moved} of ${keys.length} counters moved for ${formKey}; refused`);
     // None moved and the version is gone now: taken down in between.
     if (moved === 0 && !(await db.prepare("SELECT 1 FROM pages WHERE version_id = ?").bind(claims.versionId).first())) return refuse("form.unknown");
-    return overLimit(env, db, keys, plugin, formId, t);
+    return overLimit(env, db, keys, formId, t);
   }
 
   // 6. The values against the declaration this page was rendered with (the
-  // installed one, checked just above), then the writes.
+  // form thing as it is, checked just above), then the writes.
   const decl = snapshot.declaration;
   const known = new Set([...decl.fields.map((f) => f.name), ...KERNEL_NAMES]);
   const problems: string[] = [];
@@ -674,9 +666,9 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
   ];
   if (JSON.stringify(entryFor(worst)).length > ENTRY_MAX_CHARS) return refuse("form.entry-too-large");
 
-  const who = await publicFormContact(env as KernelEnv, plugin, { ...contact, tags: decl.tags ?? [] });
+  const who = await publicFormContact(env as KernelEnv, "core", { ...contact, tags: decl.tags ?? [] });
   const data = entryFor(who.differences.map((d) => d.note));
-  await appendHistory(env as KernelEnv, plugin, who.contactId, { kind: "form.submitted", summary: `Form ${decl.title} sent from the page ${page.path}`.slice(0, 1000), data }, null, "form");
+  await appendHistory(env as KernelEnv, "core", who.contactId, { kind: "form.submitted", summary: `Form ${decl.title} sent from the page ${page.path}`.slice(0, 1000), data }, null, "form");
   if (consentShown !== null) {
     // Issue #157: a form's consent covers email, so it is recorded only when
     // the contact's email is the one typed (a contact matched by phone keeps
@@ -693,18 +685,10 @@ export async function handleFormPost(request: Request, env: FormEnv, plugin: str
       await db.batch([
         db
           .prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-          .bind(id, who.contactId, decl.consent!.purpose, consentShown, await sha256Hex(consentShown), pending ? "given through a public form, not confirmed yet (double opt-in)" : "given through a public form, not confirmed", plugin, formId, page.path, claims.versionId, at),
-        formConsentStatement(db, { id, contactId: who.contactId, plugin, pending, at }),
+          .bind(id, who.contactId, decl.consent!.purpose, consentShown, await sha256Hex(consentShown), pending ? "given through a public form, not confirmed yet (double opt-in)" : "given through a public form, not confirmed", "core", formId, page.path, claims.versionId, at),
+        formConsentStatement(db, { id, contactId: who.contactId, plugin: "core", pending, at }),
       ]);
-      if (pending) await sendConfirmation(env as KernelEnv, { consentId: id, contactId: who.contactId, to: typed, plugin, origin, snapshot, now: t });
-    }
-  }
-  if (decl.event) {
-    try {
-      await emitEvent(env as KernelEnv, plugin, decl.event, { contactId: who.contactId, formId, pagePath: page.path, values: { kind: "untrusted_data", value: answers, source: "form" }, utm: { kind: "untrusted_data", value: utm, source: "form" }, consent: consented }, plugin, null);
-    } catch (err) {
-      // The submission is saved; only the event is lost.
-      console.error(`form endpoint: the event ${decl.event} of ${formKey} was not emitted: ${errorMessage(err)}`);
+      if (pending) await sendConfirmation(env as KernelEnv, { consentId: id, contactId: who.contactId, to: typed, origin, snapshot, now: t });
     }
   }
   return thanks(page.thanks_live ? claims.thanks : "");
@@ -735,7 +719,7 @@ export function confirmationMessage(o: { contactId: string; confirmText: string 
   return { contactId: o.contactId, channel: "email" as const, subject: "Please confirm your sign-up", body };
 }
 
-async function sendConfirmation(env: KernelEnv, o: { consentId: string; contactId: string; to: string; plugin: string; origin: string; snapshot: FormSnapshot; now: number }): Promise<void> {
+async function sendConfirmation(env: KernelEnv, o: { consentId: string; contactId: string; to: string; origin: string; snapshot: FormSnapshot; now: number }): Promise<void> {
   try {
     const ch = await outboundChannel(env, "email");
     if (!ch) {
@@ -753,7 +737,7 @@ async function sendConfirmation(env: KernelEnv, o: { consentId: string; contactI
     const message = confirmationMessage({ contactId: o.contactId, confirmText: o.snapshot.declaration.consent?.confirmText, identityLine: o.snapshot.identityLine, link });
     // A sign-up confirmation counts as transactional for the suppression
     // list (issue #162): only a hard bounce stops it.
-    const sent = await ch.send(o.to, message, { approvalId: null, plugin: o.plugin, purpose: "transactional" });
+    const sent = await ch.send(o.to, message, { approvalId: null, plugin: "core", purpose: "transactional" });
     if (!sent.ok) console.error(`form endpoint: the confirmation email was refused by ${ch.name}; the consent stays pending`);
   } catch (err) {
     // The submission is saved; only the confirmation is lost.
@@ -800,7 +784,7 @@ export async function handleConfirm(request: Request, env: FormEnv, token: strin
 // once per UTC day when the deploy-wide daily cap was reached (issue #101).
 // Each notice is claimed with an INSERT OR IGNORE marker row keyed by the
 // day, so posts refused at the same moment send it once.
-async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], plugin: string, formId: string, now: number): Promise<Response> {
+async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], formId: string, now: number): Promise<Response> {
   const rows = await counterRows(db, keys);
   const hit = rows.filter((r) => r.n >= r.lim);
   const retry = Math.max(1, ...hit.map((r) => Math.ceil((r.ends_at - now) / 1000)));
@@ -809,17 +793,17 @@ async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], plugi
       const day = Math.floor(now / 86400_000) * 86400_000;
       const r = await db
         .prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, ?, 1, 1, ?)")
-        .bind(`notice:${plugin}/${formId}`, day, day + 86400_000)
+        .bind(`notice:${formId}`, day, day + 86400_000)
         .run();
       if (r.meta.changes > 0) {
         const which = hit.some((r) => r.key.startsWith("fd:")) ? "daily" : "hourly";
         await notifyTeam(env as KernelEnv, "core", {
           title: `The form ${formId} reached its ${which} limit`,
-          body: `The form ${formId} of plugin ${plugin} received as many submissions as its ${which} limit allows, so further submissions are refused until the limit resets. This can be a flood of automated posts. You get this notice at most once a day per form.`,
+          body: `The form ${formId} received as many submissions as its ${which} limit allows, so further submissions are refused until the limit resets. This can be a flood of automated posts. You get this notice at most once a day per form.`,
         });
       }
     } catch (err) {
-      console.error(`form endpoint: could not send the limit notice for ${plugin}/${formId}: ${errorMessage(err)}`);
+      console.error(`form endpoint: could not send the limit notice for ${formId}: ${errorMessage(err)}`);
     }
   }
   if (hit.some((r) => r.key === DEPLOY_DAY_KEY)) {

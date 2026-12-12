@@ -1,14 +1,9 @@
-// Message templates (contract 0.4, issue #159): the kernel's logic-less
-// renderer. Pure (no I/O), so the kernel (notify.ts, when a ticket is
-// created), the preview (preview.ts) and the shell (the approval card, which
-// renders the template again and offers Approve only when it gives the
-// stored message) all run this one function.
-//
-// Owner decision on #159 (2026-12-11): no template store in the kernel. A
-// plugin keeps its own templates and hands one to NOTIFY.contact with its
-// values; the kernel renders it once, when the ticket is created, and the
-// ticket carries the rendered message, which is what the approver sees and
-// what is sent. Plugin values are fixed then, and never go into links.
+// Message templates: the kernel's logic-less renderer. Pure (no I/O), so
+// the kernel (campaigns.ts, when a campaign is asked for) and the shell (the
+// approval card, which renders the template again and offers Approve only
+// when it gives the stored message) run this one function. Templates are
+// template things in the store (docs/store.md); a campaign renders its
+// template once per recipient when it is asked for.
 //
 // The language: text with placeholders `{{ name }}` or `{{ name | default }}`.
 // No sections, conditions, loops, partials, comments or raw output. One pass:
@@ -262,38 +257,6 @@ export function renderTemplate(template: MessageTemplate, ctx: RenderContext): R
   if (r.body === "" || r.body.length > 10_000) throw new TemplateError("the rendered body must be 1 to 10000 characters.");
   if (r.subject !== undefined && r.subject.length > 200) throw new TemplateError("the rendered subject is longer than 200 characters.");
   return r;
-}
-
-// What a plugin is told when its template is refused, in the kernel and in
-// a preview alike.
-export const templateRefusal = (err: TemplateError): string => `The template was not used: ${err.message} Nothing was queued.`;
-
-// Contract 0.4: a message written from a template needs a 0.4 bundle. Null
-// when the message may go on. The kernel's stub and the preview's both ask.
-export function templateVersionProblem(contractVersion: string | undefined, message: unknown): string | null {
-  if (typeof message !== "object" || message === null || !("template" in message || "values" in message)) return null;
-  const minor = Number(String(contractVersion ?? "0.0").split(".")[1]);
-  return minor >= 4 ? null : 'A message written from a template (template and values) is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json. Nothing was queued.';
-}
-
-// The template and values of a NOTIFY.contact message, checked for shape,
-// or null for a plain message. The template's text has a message's limits.
-export function readTemplateMessage(message: Record<string, unknown>): { template: MessageTemplate; values: Record<string, string> } | null {
-  if (message.template === undefined) {
-    if (message.values !== undefined) throw new TemplateError("values go with a template; a message without one has no placeholders.");
-    return null;
-  }
-  if (message.body !== undefined || message.subject !== undefined) throw new TemplateError("a message has either body and subject or a template, not both.");
-  const t = message.template;
-  if (typeof t !== "object" || t === null || Array.isArray(t)) throw new TemplateError("template must be an object with body and an optional subject.");
-  for (const k of Object.keys(t)) if (k !== "body" && k !== "subject") throw new TemplateError(`unknown field template.${k.slice(0, 60)}.`);
-  const { body, subject } = t as { subject?: unknown; body?: unknown };
-  if (typeof body !== "string" || body === "" || body.length > 10_000) throw new TemplateError("template.body must be 1 to 10000 characters.");
-  if (subject !== undefined && (typeof subject !== "string" || subject.length > 200)) throw new TemplateError("template.subject must be at most 200 characters.");
-  if (message.channel === "sms" && subject !== undefined) throw new TemplateError("an sms has no subject.");
-  const v = message.values ?? {};
-  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new TemplateError("values must be an object of strings.");
-  return { template: { body, ...(subject !== undefined ? { subject: subject as string } : {}) }, values: v as Record<string, string> };
 }
 
 // The approval card's check: the template rendered again from the stored

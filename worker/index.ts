@@ -20,9 +20,9 @@ export { ApprovalQueue } from "./kernel/approvals.ts";
 export { FakeCore } from "./kernel/fake-core.ts";
 export { EventWorkflow, PluginWorkflow, TicketWorkflow } from "./kernel/workflows.ts";
 import { runKernelCron } from "./kernel/cron.ts";
-export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, PagesStub, StoreStub, WorkflowsStub } from "./kernel/stubs.ts";
+export { ApprovalsStub, CrmStub, EventsStub, HttpStub, NotifyStub, StoreStub, WorkflowsStub } from "./kernel/stubs.ts";
 // Issue #7: the stubs a plugin preview gets instead (kernel/preview.ts).
-export { PreviewApprovalsStub, PreviewCrmStub, PreviewEventsStub, PreviewHttpStub, PreviewNotifyStub, PreviewPagesStub, PreviewStoreStub, PreviewWorkflowsStub } from "./kernel/preview.ts";
+export { PreviewApprovalsStub, PreviewCrmStub, PreviewEventsStub, PreviewHttpStub, PreviewNotifyStub, PreviewStoreStub, PreviewWorkflowsStub } from "./kernel/preview.ts";
 
 export interface Env extends KernelEnv {
   PLUGIN_HOST: DurableObjectNamespace<PluginHost>;

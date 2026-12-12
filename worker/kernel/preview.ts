@@ -18,10 +18,9 @@
 //   so a later real install of the same bundle never reuses the preview's
 //   Worker and its env;
 // - deletes itself (facet and storage) with an alarm after PREVIEW_TTL_MS.
-import { pluginRuleProblems, readRule, ruleProblems, SEGMENT_NAME_MAX, type SegmentRule } from "../../src/shell/segment-rule.ts";
+import { pluginRuleProblems, readRule, ruleProblems, type SegmentRule } from "../../src/shell/segment-rule.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject, TemplateMessage } from "../../contract/v0/types.ts";
-import { readTemplateMessage, renderTemplate, TemplateError, templateRefusal, templateVersionProblem } from "../../src/shell/template.ts";
+import type { ApprovalRequest, ContactInput, ContactMessage, ContactQuery, DealInput, DealQuery, HistoryInput, JsonObject } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { contactFieldProblem, type ContactFieldDecl } from "../../contract/v0/validate.ts";
 import type { KernelEnv, Remote } from "./env.ts";
@@ -29,8 +28,7 @@ import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
 import { prepareRequest } from "./gateway.ts";
 import { normalizeEmail } from "./identity.ts";
-import { allow, takeDownRefusal, type StubProps } from "./stubs.ts";
-import { checkPageInput } from "./page-check.ts";
+import { allow, type StubProps } from "./stubs.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
 export const PREVIEW_TTL_MS = 60 * 60 * 1000;
@@ -49,7 +47,6 @@ export const PREVIEW_STUB_CLASSES: Record<string, string> = {
   APPROVALS: "PreviewApprovalsStub",
   NOTIFY: "PreviewNotifyStub",
   HTTP: "PreviewHttpStub",
-  PAGES: "PreviewPagesStub",
   STORE: "PreviewStoreStub",
 };
 
@@ -229,15 +226,6 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         previewRule(args[0]);
         return { count: 0, evaluatedAt: now, preview: true };
       }
-      case "CRM.saveSegment": {
-        const input = obj(args[0], "input");
-        if (typeof input.name !== "string" || input.name.trim() === "" || input.name.trim().length > SEGMENT_NAME_MAX) throw new Error(`The segment was refused: name must be 1 to ${SEGMENT_NAME_MAX} characters`);
-        if (input.id !== undefined) throw new Error(`no segment ${String(input.id)} that this plugin saved (a preview keeps no segments)`);
-        const rule = previewRule(input.rule);
-        return { id: `preview-${crypto.randomUUID()}`, name: { kind: "untrusted_text", text: input.name.trim(), source: "plugin" }, rule, plugin, createdAt: now, updatedAt: now };
-      }
-      case "CRM.deleteSegment":
-        return false;
       case "EVENTS.emit":
         return { eventId: `preview-${crypto.randomUUID()}` };
       case "WORKFLOWS.start":
@@ -246,29 +234,7 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return null;
       case "WORKFLOWS.cancel":
         return null;
-      case "NOTIFY.contact": {
-        const m = obj(args[0], "message");
-        let tpl;
-        try {
-          tpl = readTemplateMessage(m);
-        } catch (err) {
-          throw err instanceof TemplateError ? new Error(templateRefusal(err)) : err;
-        }
-        if (!tpl) return previewTicket();
-        const r = sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE id = ?", String(m.contactId)).toArray()[0];
-        if (!r) throw new Error(`contact ${String(m.contactId)} does not exist`);
-        try {
-          // Contract 0.4 (issue #168): the plugin's own fields in the preview store.
-          const own = fields.length ? previewFields(r.id) : null;
-          const tf = own ? Object.fromEntries(fields.map((f) => [f.name, f.name in own ? (typeof own[f.name] === "boolean" ? (own[f.name] ? "yes" : "no") : String(own[f.name])) : null])) : undefined;
-          const out = renderTemplate(tpl.template, { contact: { name: r.name }, business: PREVIEW_BUSINESS, values: tpl.values, ...(tf ? { fields: tf } : {}) });
-          // The effect shows the message as it would be queued.
-          args[0] = { ...m, rendered: { ...(out.subject !== undefined ? { subject: out.subject } : {}), body: out.body, vars: out.vars }, businessIsStandIn: true };
-        } catch (err) {
-          throw err instanceof TemplateError ? new Error(templateRefusal(err)) : err;
-        }
-        return previewTicket();
-      }
+      case "NOTIFY.contact":
       case "APPROVALS.request":
       case "HTTP.send":
         return previewTicket();
@@ -278,18 +244,6 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return [];
       case "NOTIFY.team":
         return null;
-      // PAGES (issue #76): the stub ran the pure checks and passes their
-      // outcome in; nothing here reads or writes a page.
-      case "PAGES.check":
-        return obj(args[0], "call").result;
-      case "PAGES.requestPublish": {
-        const refused = obj(args[0], "call").refused;
-        return refused ?? previewTicket();
-      }
-      case "PAGES.list":
-        return [];
-      case "PAGES.unpublish":
-        return obj(args[0], "call").refused ?? null;
       // STORE (contract 0.5): a preview reads nothing real and keeps nothing.
       case "STORE.list":
         return { things: [], next: null };
@@ -382,12 +336,6 @@ export class PreviewCrmStub extends PreviewStub {
   countSegment(segment: unknown, options?: unknown) {
     return this.op("CRM", "countSegment", options === undefined ? [segment] : [segment, options]);
   }
-  saveSegment(input: unknown) {
-    return this.op("CRM", "saveSegment", [input]);
-  }
-  deleteSegment(id: string) {
-    return this.op("CRM", "deleteSegment", [id]);
-  }
 }
 
 export class PreviewEventsStub extends PreviewStub {
@@ -442,13 +390,9 @@ export class PreviewNotifyStub extends PreviewStub {
   team(message: unknown) {
     return this.op("NOTIFY", "team", [message]);
   }
-  // Recorded with the exact message; nothing is queued or sent. A template
-  // message (contract 0.4, issue #159) is rendered by the kernel's renderer
-  // against the preview contact, and the effect records what it rendered.
-  contact(message: ContactMessage | TemplateMessage) {
+  // Recorded with the exact message; nothing is queued or sent.
+  contact(message: ContactMessage) {
     allow(this.ctx.props, "NOTIFY", "contact");
-    const older = templateVersionProblem(this.ctx.props.contractVersion, message);
-    if (older) return Promise.reject(new Error(older));
     return this.op("NOTIFY", "contact", [message]);
   }
 }
@@ -465,41 +409,6 @@ export class PreviewHttpStub extends PreviewStub {
     allow(this.ctx.props, "HTTP", "send");
     const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
     return this.op("HTTP", "send", [{ ...prepared, purpose: request?.purpose }]);
-  }
-}
-
-// Contract 0.2: PAGES in a preview (issue #76). The pure checks run as for a
-// real call (input shape, path, public origin, the sanitizer); nothing is
-// read from the real store, manifest, assets or settings, so declared forms,
-// images, the business identity, thanksPath and who holds the path are not
-// checked, and the recorded effect says so. No preview row and no ticket is
-// created; nothing is published or taken down.
-export const PREVIEW_PAGES_NOT_CHECKED = "In a preview, only the page itself is checked. Declared forms, images, the business identity, thanksPath and who holds the path are checked when the installed plugin makes the call.";
-
-export const PREVIEW_UNPUBLISH_NOT_CHECKED = "In a preview, only the role of the person who ran the action is checked (Owner or Marketer). Whether a page is live at the path is checked when the installed plugin makes the call.";
-
-export class PreviewPagesStub extends PreviewStub {
-  async check(input: unknown) {
-    allow(this.ctx.props, "PAGES", "check");
-    const r = await checkPageInput(this.env, input);
-    const result = r.ok ? { ok: true, html: r.page.document, previewId: `preview-${crypto.randomUUID()}` } : { ok: false, problems: r.problems };
-    return this.op("PAGES", "check", [{ input, notChecked: PREVIEW_PAGES_NOT_CHECKED, result }]);
-  }
-  list() {
-    return this.op("PAGES", "list", []);
-  }
-  // The role rule is the real one (issue #119): the user who ran the action
-  // is read from the real users table. Whether a page is live at the path is
-  // not looked up.
-  async unpublish(path: unknown) {
-    allow(this.ctx.props, "PAGES", "unpublish");
-    const refused = await takeDownRefusal(this.env, this.ctx.props.actor ?? null);
-    return this.op("PAGES", "unpublish", [{ path, notChecked: PREVIEW_UNPUBLISH_NOT_CHECKED, ...(refused ? { refused } : {}) }]);
-  }
-  async requestPublish(input: unknown) {
-    allow(this.ctx.props, "PAGES", "requestPublish");
-    const r = await checkPageInput(this.env, input);
-    return this.op("PAGES", "requestPublish", [{ input, notChecked: PREVIEW_PAGES_NOT_CHECKED, ...(r.ok ? {} : { refused: { ok: false, problems: r.problems } }) }]);
   }
 }
 

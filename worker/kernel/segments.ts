@@ -27,18 +27,15 @@ import { sha256, type KernelEnv } from "./env.ts";
 import { defaultCountryCode } from "./phone.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
-import { deleteOwnerThings, deleteThing, getThing, insertThing, listThings, StoreFull, updateThing, type Thing } from "./store.ts";
+import { deleteOwnerThings, getThing, listThings, type Thing } from "./store.ts";
 import { addressFingerprint, normalizeAddress, suppressionAddresses } from "./suppression.ts";
 import type { Manifest } from "../../contract/v0/validate.ts";
-import { consentChannel, describeRule, pluginRuleProblems, readRule, ruleProblems, SEGMENT_NAME_MAX, type FieldDecl, type SegmentChannel, type SegmentClause, type SegmentRule } from "../../src/shell/segment-rule.ts";
+import { consentChannel, describeRule, pluginRuleProblems, readRule, ruleProblems, type FieldDecl, type SegmentChannel, type SegmentClause, type SegmentRule } from "../../src/shell/segment-rule.ts";
 
 // A plain count (no consent check) stops here.
 export const MAX_COUNT = 100_000;
 // Contacts checked one by one (consent, suppression, do-not-contact).
 export const MAX_EVALUATE = 10_000;
-// Saved segments: in the workspace, and made by one plugin.
-export const MAX_SEGMENTS = 200;
-export const MAX_PLUGIN_SEGMENTS = 50;
 // Contacts per page of members, and in a sample.
 export const MAX_PAGE = 100;
 export const SAMPLE_SIZE = 5;
@@ -462,11 +459,6 @@ export async function resolveAudience(env: KernelEnv, input: unknown, channel: S
 
 export type SegmentAuthor = { kind: "user"; userId: string } | { kind: "plugin"; manifest: Pick<Manifest, "name" | "scopes"> };
 
-function checkName(v: unknown): string {
-  if (typeof v !== "string" || v.trim() === "" || v.trim().length > SEGMENT_NAME_MAX) throw new SegmentInputError([`name must be 1 to ${SEGMENT_NAME_MAX} characters`]);
-  return v.trim();
-}
-
 // Segments are things of kind "segment" in the store (docs/store.md): the
 // rule is the thing's `rule` field, the plugin that made one its owner.
 const toSegment = (t: Thing): Segment => ({ id: t.id, name: t.name, rule: t.data.rule as SegmentRule, plugin: t.owner === "core" ? null : t.owner, createdBy: t.createdBy, updatedBy: t.updatedBy, createdAt: t.createdAt, updatedAt: t.updatedAt });
@@ -489,38 +481,6 @@ export async function checkSegmentRule(env: KernelEnv, rule: unknown, by: Segmen
     if (p.length) throw new SegmentInputError(p);
   }
   return checked;
-}
-
-// Creates a segment, or with `id` changes one. A workspace user (the API
-// lets Owners and Marketers) changes any segment, as the store allows; a
-// plugin only its own. Throws SegmentInputError, or returns null for an unknown id.
-export async function saveSegment(env: KernelEnv, input: unknown, by: SegmentAuthor): Promise<Segment | null> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) throw new SegmentInputError(["a segment is { name, rule } (and id to change one)"]);
-  const i = input as Record<string, unknown>;
-  const extra = Object.keys(i).filter((k) => !["id", "name", "rule"].includes(k));
-  if (extra.length) throw new SegmentInputError([`unknown field ${extra.join(", ")}`]);
-  const name = checkName(i.name);
-  const rule = await checkSegmentRule(env, i.rule, by);
-  const owner = by.kind === "plugin" ? by.manifest.name : "core";
-  const who = by.kind === "user" ? by.userId : null;
-  if (i.id !== undefined) {
-    const s = await getSegment(env, i.id);
-    if (!s || (by.kind === "plugin" && s.plugin !== owner)) return null;
-    return toSegment(await updateThing(env, s.id, { name, data: { rule }, by: who, links: [] }));
-  }
-  try {
-    return toSegment(await insertThing(env, { kind: "segment", owner, name, data: { rule }, by: who, links: [] }, { kindCap: MAX_SEGMENTS, ...(owner !== "core" ? { ownerCap: MAX_PLUGIN_SEGMENTS } : {}) }));
-  } catch (err) {
-    if (!(err instanceof StoreFull)) throw err;
-    throw new SegmentInputError([owner !== "core" ? `A plugin may keep at most ${MAX_PLUGIN_SEGMENTS} segments, and the workspace ${MAX_SEGMENTS}. Delete one first.` : `The workspace may keep at most ${MAX_SEGMENTS} segments. Delete one first.`]);
-  }
-}
-
-// A workspace user may delete any segment; a plugin only its own. False
-// when there is no such segment (or it is not the plugin's).
-export async function deleteSegment(env: KernelEnv, id: unknown, by: { kind: "user" } | { kind: "plugin"; plugin: string }): Promise<boolean> {
-  if (typeof id !== "string" || id === "") return false;
-  return deleteThing(env, id, { kind: "segment", ...(by.kind === "plugin" ? { owner: by.plugin } : {}) });
 }
 
 // The segments a plugin made, when its data is deleted or a clean install

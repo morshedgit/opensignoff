@@ -18,8 +18,22 @@ import scopeList from "./scopes.json" with { type: "json" };
 import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
 
 // Contract versions this validator (and the kernel that embeds it) accepts.
-// Minor versions within v0 only add things, so 0.N accepts every 0.M, M <= N.
-export const CONTRACT_VERSION = "0.5";
+// Minor versions up to 0.5 only added things; 0.6 removed some (REMOVED
+// below). 0.6 accepts every 0.M, M <= 6, that uses none of them.
+export const CONTRACT_VERSION = "0.6";
+
+// What contract 0.6 removed (docs/contract.md, "What 0.6 removed"): a bundle
+// that uses one is refused, whatever contractVersion it says.
+export const REMOVED_SCOPES: Record<string, string> = {
+  "pages.manage": "a page is a page thing in the store (store.write); a person publishes it by id",
+  "pages.publish": "a page is a page thing in the store (store.write); a person publishes it by id",
+  "forms.collect": "a form is a form thing in the store (store.write); its posts go to /_os/f/<formId>",
+  "crm.segments.write": "a segment is a segment thing in the store (store.write)",
+};
+export const REMOVED_FIELDS: Record<string, string> = {
+  public: "public.forms: a form is a form thing in the store (store.write)",
+  automations: "automations: an automation is an automation thing in the store",
+};
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 
@@ -111,13 +125,9 @@ export type Manifest = {
   crons?: { name: string; schedule: string }[];
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
-  public?: { forms: PublicForm[] };
   // Contract 0.3 (issue #161): message classes the Owner approves at install
   // as transactional; any other contact message is marketing.
   transactionalMessages?: MessageClass[];
-  // Contract 0.4 (issue #167): automations an Owner or a Marketer approves
-  // as a whole (trigger, workflow steps, exact texts).
-  automations?: Automation[];
   // Contract 0.4 (issue #168): details the plugin keeps on contacts.
   contactFields?: ContactFieldDecl[];
   // Contract 0.4 (issue #155): a message provider the kernel carries out.
@@ -238,36 +248,9 @@ export function contactFieldProblem(field: ContactFieldDecl, value: unknown): st
 
 export type MessageClass = { name: string; title: string; description: string };
 
-// Contract 0.4 (issue #167). `trigger` names what starts the workflow's run;
-// `messages` are the exact texts its call steps send.
-export type AutomationTrigger = { action: string } | { event: string } | { cron: string };
-export type AutomationMessage = { action: string; channel: "email" | "sms"; subject?: string; body?: string; template?: { subject?: string; body: string }; messageClass?: string };
-export type Automation = { name: string; title: string; description: string; workflow: string; trigger: AutomationTrigger; messages: AutomationMessage[] };
-
-// What an approval of an automation covers, built from a manifest: the
-// declaration itself, the steps of its workflow (with their timing) and the
-// transactional classes its messages name (title and description as
-// installed). Two manifests give the same definition exactly when an
-// approval of one covers the other: the kernel compares the canonical JSON
-// of this with the one stored at approval (worker/kernel/automations.ts), and
-// validateUpgrade lists the automations whose definition changes. Null when
-// the manifest does not declare it.
-export type AutomationDefinition = {
-  automation: Automation;
-  steps: ({ sleep: string } | { call: string })[];
-  messageClasses: MessageClass[];
-};
-export function automationDefinition(m: Pick<Manifest, "automations" | "workflows" | "transactionalMessages">, name: string): AutomationDefinition | null {
-  const a = (m.automations ?? []).find((x) => x.name === name);
-  if (!a) return null;
-  const steps = (m.workflows ?? []).find((w) => w.name === a.workflow)?.steps ?? [];
-  const classes = new Set(a.messages.map((x) => x.messageClass).filter((x): x is string => typeof x === "string"));
-  return { automation: a, steps, messageClasses: (m.transactionalMessages ?? []).filter((c) => classes.has(c.name)) };
-}
-export const automationDefinitionJson = (d: AutomationDefinition): string => canonicalJson(d);
-
-// Contract 0.2: a form the kernel renders on published pages (docs/public.md
-// sections 7 and 9).
+// A form thing in the store as the kernel renders it on published pages
+// (docs/public.md sections 7 and 9): its fields as the form kind keeps them
+// (worker/kernel/kinds.ts), with `id` the thing's formId.
 export type PublicFormField = {
   name: string;
   type: "text" | "email" | "tel" | "textarea" | "select" | "checkbox";
@@ -283,9 +266,7 @@ export type PublicForm = {
   submitLabel: string;
   fields: PublicFormField[];
   tags?: string[];
-  // doubleOptIn and confirmText: contract 0.3 (issue #157).
   consent?: { purpose: "marketing"; text: string; doubleOptIn?: boolean; confirmText?: string };
-  event?: string;
   thanksPath?: string;
 };
 
@@ -378,9 +359,11 @@ export function validateBundle(files: Bundle): BundleReport {
   const manifest = parseJson(files["manifest.json"], "manifest.json", errors);
   let manifestOk = false;
   if (manifest !== undefined) {
-    const schemaErrors = validateSchema(manifestSchema as JsonSchema, manifest);
+    const removed = removedProblems(manifest);
+    for (const r of removed) add("manifest.removed", "manifest.json", r.path, `${r.why}. Contract 0.6 removed it.`);
+    const schemaErrors = removed.length ? [] : validateSchema(manifestSchema as JsonSchema, manifest);
     for (const e of schemaErrors) add(`schema.${e.keyword}`, "manifest.json", e.path, e.message);
-    manifestOk = schemaErrors.length === 0;
+    manifestOk = removed.length === 0 && schemaErrors.length === 0;
     if (manifestOk) checkManifest(manifest as Manifest, add);
   }
 
@@ -396,6 +379,18 @@ export function validateBundle(files: Bundle): BundleReport {
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
   return { ok: errors.length === 0, errors, manifest: manifestOk ? (manifest as Manifest) : undefined };
+}
+
+// The 0.6 removals a manifest still uses, with where.
+export function removedProblems(m: unknown): { path: string; why: string }[] {
+  if (typeof m !== "object" || m === null || Array.isArray(m)) return [];
+  const o = m as Record<string, unknown>;
+  const out: { path: string; why: string }[] = [];
+  for (const [k, why] of Object.entries(REMOVED_FIELDS)) if (k in o) out.push({ path: `/${k}`, why });
+  if (Array.isArray(o.scopes)) o.scopes.forEach((s, i) => {
+    if (typeof s === "string" && REMOVED_SCOPES[s]) out.push({ path: `/scopes/${i}`, why: `the scope ${s}: ${REMOVED_SCOPES[s]}` });
+  });
+  return out;
 }
 
 function parseJson(text: string | undefined, file: string, errors: BundleError[]): unknown {
@@ -495,7 +490,6 @@ function checkManifest(m: Manifest, add: Add): void {
     }),
   );
 
-  if (m.public) checkForms(m, scopes, add);
 
   // Contract 0.3: transactional message classes go with notify.contact.
   if (m.transactionalMessages) {
@@ -515,15 +509,6 @@ function checkManifest(m: Manifest, add: Add): void {
     add("manifest.contact-field", F, "/scopes", "crm.fields.write is declared but the manifest lists no contactFields");
   }
 
-  // A bundle that uses a 0.2 feature says 0.2, so a 0.1 kernel refuses it by
-  // version rather than with a schema error.
-  if (minorOf(m.contractVersion) < 2) {
-    const why = (what: string) => `${what} is new in contract 0.2; set "contractVersion": "0.2" in manifest.json and ui.json`;
-    if (m.public) add("manifest.contract-feature", F, "/public", why("public"));
-    m.scopes.forEach((s, i) => {
-      if (SCOPES_SINCE_0_2.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
-    });
-  }
   if (minorOf(m.contractVersion) < 3) {
     (m.http?.credentials ?? []).forEach((cred, i) => {
       for (const field of ["header", "scheme"] as const) {
@@ -548,11 +533,6 @@ function checkManifest(m: Manifest, add: Add): void {
     m.scopes.forEach((s, i) => {
       if (SCOPES_SINCE_0_3.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
     });
-    (m.public?.forms ?? []).forEach((f, i) => {
-      for (const k of ["doubleOptIn", "confirmText"] as const) {
-        if (f.consent && f.consent[k] !== undefined) add("manifest.contract-feature", F, `/public/forms/${i}/consent/${k}`, why(`consent.${k}`));
-      }
-    });
     // Issue #163: the core event of a contact deleted on request.
     (m.events?.subscribes ?? []).forEach((t, i) => {
       if (EVENTS_SINCE_0_3.includes(t)) add("manifest.contract-feature", F, `/events/subscribes/${i}`, why(`the core event ${t}`));
@@ -571,14 +551,6 @@ function checkManifest(m: Manifest, add: Add): void {
     m.scopes.forEach((s, i) => {
       if (SCOPES_SINCE_0_4.includes(s)) add("manifest.contract-feature", F, `/scopes/${i}`, why(`the scope ${s}`));
     });
-  }
-  // Contract 0.4: automations (issue #167).
-  if (m.automations) {
-    if (minorOf(m.contractVersion) < 4) add("manifest.contract-feature", F, "/automations", 'automations is new in contract 0.4; set "contractVersion": "0.4" in manifest.json and ui.json');
-    needScope("notify.contact", "/automations", "automations");
-    needScope("workflows.run", "/automations", "automations");
-    unique(m.automations, "/automations", "name");
-    checkAutomations(m, add);
   }
   // Contract 0.5: the store (docs/store.md section 5).
   if (minorOf(m.contractVersion) < 5) {
@@ -697,75 +669,6 @@ function checkProvider(m: Manifest, add: Add): void {
   });
 }
 
-// Contract 0.4 (issue #167): the only template blanks an automation sends
-// without a ticket each. The kernel fills them from its own records; the
-// plugin writes none of them (values and contact.fields are the plugin's
-// text per person, so they always get their own ticket).
-export const AUTOMATION_BLANKS = ["contact.name", "contact.firstName", "business.name", "business.address"];
-
-// The placeholder names in a template's text ("{{ name | default }}"), as
-// written; anything that is not a plain name comes back as written, so it
-// is refused too. The renderer (src/shell/template.ts) is the full check.
-export function templatePlaceholders(text: string): string[] {
-  const out: string[] = [];
-  let i = 0;
-  for (;;) {
-    const open = text.indexOf("{{", i);
-    if (open < 0) return out;
-    const close = text.indexOf("}}", open + 2);
-    if (close < 0) return [...out, text.slice(open, open + 60)];
-    const inner = text.slice(open + 2, close);
-    const bar = inner.indexOf("|");
-    out.push((bar < 0 ? inner : inner.slice(0, bar)).trim());
-    i = close + 2;
-  }
-}
-
-// Contract 0.4 (issue #167): an automation names a declared workflow, a
-// trigger that can start it, and texts its own call steps send.
-function checkAutomations(m: Manifest, add: Add): void {
-  const F = "manifest.json";
-  const actions = new Map(m.actions.map((a) => [a.name, a]));
-  const classes = new Set((m.transactionalMessages ?? []).map((c) => c.name));
-  (m.automations ?? []).forEach((a, i) => {
-    const at = `/automations/${i}`;
-    const wf = (m.workflows ?? []).find((w) => w.name === a.workflow);
-    if (!wf) add("manifest.automation-workflow", F, `${at}/workflow`, `no workflow named "${a.workflow}"`);
-    const t = a.trigger as Record<string, string>;
-    if (typeof t.action === "string") {
-      const target = actions.get(t.action);
-      if (!target || target.kind !== "command") add("manifest.automation-trigger", F, `${at}/trigger/action`, `"${t.action}" is not one of this plugin's command actions`);
-    } else if (typeof t.event === "string") {
-      if (!(m.events?.subscribes ?? []).includes(t.event)) add("manifest.automation-trigger", F, `${at}/trigger/event`, `"${t.event}" is not in events.subscribes`);
-    } else if (typeof t.cron === "string") {
-      if (!(m.crons ?? []).some((c) => c.name === t.cron)) add("manifest.automation-trigger", F, `${at}/trigger/cron`, `no cron named "${t.cron}"`);
-    }
-    const calls = new Set((wf?.steps ?? []).flatMap((s) => ("call" in s ? [s.call] : [])));
-    const seen = new Set<string>();
-    a.messages.forEach((msg, j) => {
-      const mat = `${at}/messages/${j}`;
-      if (wf && !calls.has(msg.action)) add("manifest.automation-message", F, `${mat}/action`, `"${msg.action}" is not a call step of workflow ${a.workflow}`);
-      if (msg.channel === "sms" && msg.subject !== undefined) add("manifest.automation-message", F, `${mat}/subject`, "a text message (sms) has no subject");
-      // A template (issue #159) carries its own subject, and may use only the
-      // blanks the kernel fills: a value the plugin writes per person is not
-      // a fixed text, so it always gets its own ticket.
-      if (msg.template !== undefined) {
-        if (msg.subject !== undefined) add("manifest.automation-message", F, `${mat}/subject`, "a message with a template puts its subject in template.subject");
-        if (msg.channel === "sms" && msg.template.subject !== undefined) add("manifest.automation-message", F, `${mat}/template/subject`, "a text message (sms) has no subject");
-        for (const k of ["subject", "body"] as const) {
-          const bad = templatePlaceholders(msg.template[k] ?? "").find((n) => !AUTOMATION_BLANKS.includes(n));
-          if (bad !== undefined)
-            add("manifest.automation-message", F, `${mat}/template/${k}`, `"${bad.slice(0, 60)}": an automation's template may use only ${AUTOMATION_BLANKS.join(", ")}, never values or contact.fields: text the plugin writes per person needs its own sign-off`);
-        }
-      }
-      if (msg.messageClass !== undefined && !classes.has(msg.messageClass)) add("manifest.automation-message", F, `${mat}/messageClass`, `"${msg.messageClass}" is not one of transactionalMessages`);
-      const key = canonicalJson(msg);
-      if (seen.has(key)) add("manifest.duplicate-name", F, mat, "this message is declared twice");
-      seen.add(key);
-    });
-  });
-}
-
 // The read scopes a subscriber needs to receive `type` (issue #12): a core
 // event's read scope, or what the emitting plugin declares in readScopes. An
 // event whose emitter declares nothing needs none; that is every event of a
@@ -776,13 +679,8 @@ export function eventReadScopes(type: string, emitters: readonly Manifest[]): st
   if (core) return [core.requires];
   const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
   if (!emitter) return [];
-  const declared = emitter.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
-  // The event of a public form (issue #177) carries what the visitor typed,
-  // contact details included, whatever the emitter declares.
-  const formEvent = (emitter.public?.forms ?? []).some((f) => f.event === type);
-  return formEvent && !declared.includes(FORM_EVENT_SCOPE) ? [...declared, FORM_EVENT_SCOPE] : declared;
+  return emitter.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
 }
-const FORM_EVENT_SCOPE = "crm.contacts.read";
 
 // The subscribed events whose read scopes `subscriber` does not hold, with
 // the scopes it lacks.
@@ -797,10 +695,9 @@ export function missingEventScopes(subscriber: Manifest, emitters: readonly Mani
 // roles: everyone, as in contract 0.1 and 0.2.
 export const roleMayRun = (action: { roles?: readonly string[] }, role: string): boolean => action.roles === undefined || action.roles.includes(role);
 
-const SCOPES_SINCE_0_2 = ["pages.manage", "pages.publish", "forms.collect"];
 const SCOPES_SINCE_0_3 = ["crm.consent.write"];
 const EVENTS_SINCE_0_3 = ["crm.contact.deleted"];
-const SCOPES_SINCE_0_4: string[] = ["crm.fields.write", "crm.segments.read", "crm.segments.write"];
+const SCOPES_SINCE_0_4: string[] = ["crm.fields.write", "crm.segments.read"];
 const SCOPES_SINCE_0_5: string[] = ["store.read", "store.write"];
 const minorOf = (v: string) => Number(v.split(".")[1]);
 // The field type each contact field must use (manager decision on PR #88).
@@ -817,17 +714,12 @@ export function formFieldMaxLength(field: { maxLength?: number; contactField?: s
   return cap === undefined ? FORM_FIELD_DEFAULT_MAX_LENGTH : Math.min(cap, FORM_FIELD_DEFAULT_MAX_LENGTH);
 }
 
-// Contract 0.2: public.forms (docs/public.md section 9).
-function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
-  const F = "manifest.json";
-  const forms = m.public?.forms ?? [];
-  if (!scopes.has("forms.collect")) add("manifest.scope-missing", F, "/public/forms", 'public.forms requires the scope "forms.collect"');
-  const emits = new Set((m.events?.emits ?? []).map((e) => e.type));
-  const ids = new Set<string>();
-  forms.forEach((form, i) => {
-    const at = `/public/forms/${i}`;
-    if (ids.has(form.id)) add("manifest.duplicate-name", F, `${at}/id`, `form "${form.id}" is declared twice`);
-    ids.add(form.id);
+// The rules for one form thing's fields, consent and thank-you page beyond
+// its schema (docs/public.md section 9).
+function checkForm(form: PublicForm, add: Add): void {
+  const F = "form";
+  {
+    const at = "";
 
     const names = new Set<string>();
     const mapped = new Set<string>();
@@ -859,27 +751,21 @@ function checkForms(m: Manifest, scopes: Set<string>, add: Add): void {
     if (total > FORM_MAX_TOTAL_LENGTH) {
       add("manifest.form-length", F, `${at}/fields`, `the fields of form ${form.id} accept ${total} characters in all (maxLength, default ${FORM_FIELD_DEFAULT_MAX_LENGTH} each); the limit is ${FORM_MAX_TOTAL_LENGTH}`);
     }
-    if (form.event !== undefined) {
-      if (!form.event.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `${at}/event`, `a form's event starts with "${m.name}."`);
-      else if (!emits.has(form.event)) add("manifest.form-event", F, `${at}/event`, `"${form.event}" is not listed in events.emits; list it there so subscribers see it at install`);
-    }
     if (form.thanksPath !== undefined) {
       const problem = pagePathProblem(form.thanksPath);
       if (problem) add("manifest.form-path", F, `${at}/thanksPath`, problem);
     }
-  });
+  }
 }
 
-// One form, checked as a public.forms entry is (the schema and checkForms),
-// for a form kept in the store (docs/store.md section 1). The form has no
-// event: a store form belongs to no plugin.
+// One form thing, checked against the form schema and checkForm (docs/store.md
+// section 1).
 export function publicFormProblems(form: unknown): string[] {
-  const schema = { ...(manifestSchema as Record<string, unknown>), ...((manifestSchema as { $defs: Record<string, object> }).$defs.publicForm as object) } as JsonSchema;
+  const schema = { ...(manifestSchema as Record<string, unknown>), ...((manifestSchema as { $defs: Record<string, object> }).$defs.form as object) } as JsonSchema;
   const errors = validateSchema(schema, form).map((e) => `${e.path || "form"}: ${e.message}`);
   if (errors.length) return errors;
-  if ((form as PublicForm).event !== undefined) return ["a form in the store has no event"];
   const out: string[] = [];
-  checkForms({ name: "core", public: { forms: [form as PublicForm] } } as Manifest, new Set(["forms.collect"]), (_code, _file, _path, message) => out.push(message));
+  checkForm(form as PublicForm, (_code, _file, _path, message) => out.push(message));
   return out;
 }
 
@@ -1178,12 +1064,6 @@ export type UpgradeReport = BundleReport & {
   // Event types the plugin newly receives.
   addedSubscriptions: string[];
   addedMigrations: string[];
-  // Contract 0.2: ids of public forms that are new or whose declaration
-  // changed in any way (fields, contact mapping, consent text, event, ...).
-  changedForms: string[];
-  // Ids of installed public forms the new version no longer declares. Pages
-  // that place them stop showing a working form; no consent is needed.
-  removedForms: string[];
   // Contract 0.3: names of transactional message classes that are new or
   // whose title or description changed. Each needs consent again.
   changedMessageClasses: string[];
@@ -1196,13 +1076,6 @@ export type UpgradeReport = BundleReport & {
   // scopes the update drops or loosens, so subscribers without them receive
   // the event again. Shown on the update card; the sign-off is the usual one.
   loosenedEvents: string[];
-  // Contract 0.4 (issue #167): automations of the installed version whose
-  // definition (declaration, workflow steps, message classes) the update
-  // changes or that it removes. An approval of any of them stops covering
-  // its sends once the update is installed; it needs a new approval. Shown
-  // on the update card; no consent of its own (an automation is approved
-  // when it is turned on, not at install).
-  changedAutomations: string[];
   // Contract 0.4 (issue #168): names of contact fields that are new or whose
   // declaration changed in any way (title, description, type, options). Each
   // needs consent again. Stored values that do not fit the new type or
@@ -1260,8 +1133,6 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     .map((c) => c.name);
   const oldSubscriptions = new Set(before?.events?.subscribes ?? []);
   const addedSubscriptions = (after?.events?.subscribes ?? []).filter((t) => !oldSubscriptions.has(t));
-  const oldForms = new Map((before?.public?.forms ?? []).map((f) => [f.id, canonicalJson(f)]));
-  const changedForms = (after?.public?.forms ?? []).filter((f) => oldForms.get(f.id) !== canonicalJson(f)).map((f) => f.id);
   const oldClasses = new Map((before?.transactionalMessages ?? []).map((c) => [c.name, canonicalJson(c)]));
   const changedMessageClasses = (after?.transactionalMessages ?? []).filter((c) => oldClasses.get(c.name) !== canonicalJson(c)).map((c) => c.name);
   const ALL_ROLES: readonly ActionRole[] = ["owner", "marketer", "staff"];
@@ -1298,23 +1169,14 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     changedCredentials,
     addedSubscriptions,
     addedMigrations: newMigrations.filter((f) => !oldMigrations.includes(f)),
-    changedForms,
-    removedForms: [...oldForms.keys()].filter((id) => !(after?.public?.forms ?? []).some((f) => f.id === id)),
     changedMessageClasses,
     widenedRoles,
     loosenedEvents,
-    changedAutomations: !before
-      ? []
-      : (before.automations ?? []).map((a) => a.name).filter((n) => {
-          const old = automationDefinition(before, n);
-          const now = after ? automationDefinition(after, n) : null;
-          return !now || canonicalJson(old) !== canonicalJson(now);
-        }),
     changedFields,
     removedFields,
     changedProvider,
     changedStore,
-    needsConsent: changedProvider || changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedForms.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0,
+    needsConsent: changedProvider || changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + changedMessageClasses.length + widenedRoles.length + changedFields.length > 0,
   };
 }
 

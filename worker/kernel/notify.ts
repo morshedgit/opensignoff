@@ -13,7 +13,7 @@
 // message needs the contact's consent for its channel (consent.ts): checked
 // when the ticket is created (no ticket without it) and again when the
 // approved message is performed.
-import type { ContactMessage, TemplateMessage } from "../../contract/v0/types.ts";
+import type { ContactMessage } from "../../contract/v0/types.ts";
 import type { Manifest, MessageClass } from "../../contract/v0/validate.ts";
 import { consentFor, noConsentText, type ConsentBasis } from "./consent.ts";
 import * as crm from "./crm.ts";
@@ -26,8 +26,6 @@ import { channelProblem, say } from "./gate.ts";
 import { defaultCountryCode } from "./phone.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 import { database } from "./schema.ts";
-import { readTemplateMessage, renderTemplate, TemplateError, templateRefusal, type TemplateVar } from "../../src/shell/template.ts";
-import { templateFields } from "./contact-fields.ts";
 
 export { NotifyInputError, notifyTeam, notifyUsers, listNotifications, markRead, type Notification } from "./team.ts";
 import { NotifyInputError } from "./team.ts";
@@ -51,12 +49,6 @@ export type ConsentShown = Extract<ConsentBasis, { valid: true }> | null;
 // it relies on. The approver sees all of it, and the performer sends to
 // exactly this address or not at all.
 //
-// `template` (contract 0.4, issue #159): when the plugin sent a template,
-// the template and every placeholder's value as rendered. `message` is the
-// rendered text, rendered once here; the card shows both, and the performer
-// sends `message` only, never rendering again.
-export type StoredTemplate = { subject?: string; body: string; vars: TemplateVar[] };
-//
 // `footer` (issue #190): for an email, the business name and address as they
 // were when the ticket was made, the footer text the email channel will add
 // (the unsubscribe link stands in as FOOTER_LINK_STANDIN, since it is made
@@ -69,12 +61,9 @@ export type StoredTemplate = { subject?: string; body: string; vars: TemplateVar
 // if the business name changed since.
 export type StoredFooter = { business: { name: string; address: string } | null; text: string; fallbackSubject: string | null };
 //
-// `automation` (contract 0.4, issue #167): the message named an automation
-// whose approval did not cover it; `reason` is the kernel's text saying why
-// it needs its own sign-off. `message` never carries the automation name.
 // `html` (docs/store.md section 6): the HTML version of an email body as
 // rendered for this recipient; the text is still `message.body`.
-export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; template?: StoredTemplate; footer?: StoredFooter; automation?: { name: string; reason: string }; html?: string };
+export type StoredContactMessage = { message: ContactMessage; recipient: Recipient; purpose?: MessagePurpose; consent?: ConsentShown; footer?: StoredFooter; html?: string };
 
 // The exact footer an email will carry, from the business as it is now.
 export function footerFor(business: { name: string; address: string } | null, marketing: boolean, subject: string | undefined): StoredFooter {
@@ -106,32 +95,6 @@ function checkText(body: unknown, subject: unknown, channel: string): void {
   if (channel === "sms" && subject !== undefined) throw new NotifyInputError("an sms has no subject");
 }
 
-// The template and values of a message (contract 0.4), checked for shape,
-// or null for a plain message.
-function templateOf(raw: Record<string, unknown>): ReturnType<typeof readTemplateMessage> {
-  try {
-    return readTemplateMessage(raw);
-  } catch (err) {
-    if (err instanceof TemplateError) throw new NotifyInputError(templateRefusal(err));
-    throw err;
-  }
-}
-
-// Renders a template message for its contact (contract 0.4, issue #159), or
-// returns the plain message's text. The preview renders through the same
-// renderTemplate against its own contact (preview.ts).
-async function messageText(env: KernelEnv, raw: Record<string, unknown>, tpl: ReturnType<typeof templateOf>, contactName: string | null, fields?: () => Promise<Record<string, string | null> | undefined>): Promise<{ text: { subject?: string; body: string }; template?: StoredTemplate }> {
-  if (!tpl) return { text: { body: raw.body as string, ...(raw.subject !== undefined ? { subject: raw.subject as string } : {}) } };
-  try {
-    const f = fields ? await fields() : undefined;
-    const r = renderTemplate(tpl.template, { contact: { name: contactName }, business: await businessForTemplate(env), values: tpl.values, ...(f ? { fields: f } : {}) });
-    return { text: { body: r.body, ...(r.subject !== undefined ? { subject: r.subject } : {}) }, template: { ...tpl.template, vars: r.vars } };
-  } catch (err) {
-    if (err instanceof TemplateError) throw new NotifyInputError(templateRefusal(err));
-    throw err;
-  }
-}
-
 export function messagePurpose(manifest: Pick<Manifest, "transactionalMessages"> | null, messageClass: string | undefined): MessagePurpose | null {
   if (messageClass === undefined) return { kind: "marketing" };
   const c: MessageClass | undefined = (manifest?.transactionalMessages ?? []).find((x) => x.name === messageClass);
@@ -140,20 +103,13 @@ export function messagePurpose(manifest: Pick<Manifest, "transactionalMessages">
 
 // `manifest` is the plugin's installed manifest: only a class it declares,
 // which the Owner approved at install, makes a message transactional.
-export async function prepareContactMessage(env: KernelEnv, input: ContactMessage | TemplateMessage, manifest: (Pick<Manifest, "transactionalMessages"> & Partial<Pick<Manifest, "name" | "contactFields">>) | null): Promise<StoredContactMessage> {
+export async function prepareContactMessage(env: KernelEnv, input: ContactMessage, manifest: Pick<Manifest, "transactionalMessages"> | null): Promise<StoredContactMessage> {
   if (typeof input !== "object" || input === null) throw new NotifyInputError("message must be an object");
   const raw = input as unknown as Record<string, unknown>;
-  for (const k of Object.keys(raw)) if (!["contactId", "channel", "subject", "body", "messageClass", "template", "values", "automation"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
-  // Contract 0.4 (issue #167): the stub decides what the name means
-  // (automations.ts); it is never part of the stored message.
-  if (raw.automation !== undefined && (typeof raw.automation !== "string" || !/^[a-z][a-zA-Z0-9]{0,47}$/.test(raw.automation))) throw new NotifyInputError("automation must be the name of one of the plugin's automations");
+  for (const k of Object.keys(raw)) if (!["contactId", "channel", "subject", "body", "messageClass"].includes(k)) throw new NotifyInputError(`unknown field ${k}`);
   const channel = raw.channel as "email" | "sms";
-  if (typeof raw.contactId !== "string" || !["email", "sms"].includes(channel)) throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body (or a template)");
-  const tpl = templateOf(raw);
-  if (!tpl) {
-    if (typeof raw.body !== "string") throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body (or a template)");
-    checkText(raw.body, raw.subject, channel);
-  }
+  if (typeof raw.contactId !== "string" || !["email", "sms"].includes(channel) || typeof raw.body !== "string") throw new NotifyInputError("a contact message needs contactId, channel (email or sms) and body");
+  checkText(raw.body, raw.subject, channel);
   if (raw.messageClass !== undefined && typeof raw.messageClass !== "string") throw new NotifyInputError("messageClass must be a string");
   const messageClass = raw.messageClass as string | undefined;
   const purpose = messagePurpose(manifest, messageClass);
@@ -178,12 +134,7 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
     if (!c.valid) throw new NotifyInputError(`${noConsentText(c, channel)} Nothing was queued.`);
     consent = c;
   }
-  // Issue #159: a template is rendered here, once, for this contact. The
-  // rendered text is the message the card shows and the channel sends.
-  // Contract 0.4 (issue #168): {{ contact.fields.<key> }} reads the
-  // plugin's own contact fields, fixed now like every other value.
-  const fields = manifest?.name && manifest.contactFields?.length ? () => templateFields(env, manifest as Manifest, contact.id) : undefined;
-  const { text, template } = await messageText(env, raw, tpl, contact.name?.text ?? null, fields);
+  const text = { body: raw.body as string, ...(raw.subject !== undefined ? { subject: raw.subject as string } : {}) };
   const exact: ContactMessage = {
     contactId: raw.contactId,
     channel,
@@ -196,7 +147,7 @@ export async function prepareContactMessage(env: KernelEnv, input: ContactMessag
   if (footer && channel === "sms" && text.body.length + 1 + footer.text.length > BODY_MAX) {
     throw new NotifyInputError(`body must be at most ${BODY_MAX - 1 - footer.text.length} characters for a marketing text message, so the opt-out line (${footer.text.length} characters, on a line of its own) fits in ${BODY_MAX}`);
   }
-  return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent, ...(template ? { template } : {}), ...(footer ? { footer } : {}) };
+  return { message: exact, recipient: { contactId: contact.id, name: contact.name?.text ?? null, email: contact.email, phone: contact.phone }, purpose, consent, ...(footer ? { footer } : {}) };
 }
 
 export { noChannelReason, outboundChannel, resolveChannel, type OutboundChannel } from "./outbound.ts";
@@ -208,11 +159,9 @@ export const BUSINESS_CHANGED_REASON = "The business name or address in Settings
 // Performs an approved notify.contact ticket. `manifest` is the plugin's
 // manifest now: a transactional class it no longer declares makes the
 // message marketing again, so it needs consent.
-// `opts.automation` (issue #167): sent under that automation's approval
-// (`approvalId` is the sign-off that turned it on), said so on the timeline.
 // `opts.campaign` (issue #160): one recipient of that campaign, approved as
 // a whole in `approvalId`.
-export async function deliverContactMessage(env: KernelEnv, plugin: string, approvalId: string, stored: StoredContactMessage, manifest: Pick<Manifest, "transactionalMessages"> | null, opts: { automation?: string; campaign?: string } = {}) {
+export async function deliverContactMessage(env: KernelEnv, plugin: string, approvalId: string, stored: StoredContactMessage, manifest: Pick<Manifest, "transactionalMessages"> | null, opts: { campaign?: string } = {}) {
   const { message, recipient } = stored;
   const contact = await crm.getContact(env, recipient.contactId);
   if (!contact) throw new Error("the contact no longer exists; nothing was sent");
@@ -286,12 +235,8 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   }
   await crm.appendHistory(env, "core", recipient.contactId, {
     kind: "message.sent",
-    summary: opts.automation
-      ? `Sent via ${ch.name} to ${to} by automation ${opts.automation} of plugin ${plugin}, approved in ${approvalId}`
-      : opts.campaign
-        ? `Sent via ${ch.name} to ${to} in campaign ${opts.campaign}, approved in ${approvalId}`
-        : `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,
-    data: { channel: ch.name, plugin, approvalId, providerRef: sent.providerRef, ...(opts.automation ? { automation: opts.automation } : {}), ...(opts.campaign ? { campaign: opts.campaign } : {}) },
+    summary: opts.campaign ? `Sent via ${ch.name} to ${to} in campaign ${opts.campaign}, approved in ${approvalId}` : `Sent via ${ch.name} to ${to}, approved in ${approvalId}`,
+    data: { channel: ch.name, plugin, approvalId, providerRef: sent.providerRef, ...(opts.campaign ? { campaign: opts.campaign } : {}) },
   });
   return { ok: true, channel: ch.name, providerRef: sent.providerRef };
 }

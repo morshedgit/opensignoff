@@ -1,7 +1,7 @@
 // Compile-time checks for types.ts, run by `tsc` in `npm test`. Each line
 // below an expect-error directive must fail to compile; if the types ever
 // allow it, tsc reports an unused directive and the test run fails.
-import type { ApprovalTicket, Plugin, PublishRefused, PluginContext, PluginEnv, UntrustedText } from "./types.ts";
+import type { ApprovalTicket, Plugin, PluginContext, PluginEnv, UntrustedText } from "./types.ts";
 
 declare const readOnly: PluginEnv<"crm.contacts.read">;
 readOnly.CRM.getContact("c1");
@@ -25,28 +25,13 @@ asker.APPROVALS.request({ title: "Designs", items: [], approver: { userId: "u1" 
 // @ts-expect-error an outside contact cannot be the approver (that would message them without sign-off)
 asker.APPROVALS.request({ title: "Designs", items: [], approver: { contactId: "c1" } });
 
-// Contract 0.2: PAGES. Without either pages scope there is no PAGES binding.
-declare const noPages: PluginEnv<"crm.contacts.write" | "forms.collect">;
-// @ts-expect-error neither pages.manage nor pages.publish, so no PAGES binding
-noPages.PAGES;
-declare const manager: PluginEnv<"pages.manage">;
-const draft = { path: "/holidays", title: "Holidays", html: "<p>Hi</p>" };
-manager.PAGES.check(draft);
-manager.PAGES.list();
-// A take-down by someone other than an Owner or a Marketer is refused, so the
-// answer must be checked.
-export const takeDown: Promise<void | PublishRefused> = manager.PAGES.unpublish("/holidays");
-// @ts-expect-error unpublish can answer with a refusal
-export const notOnlyDone: Promise<void> = manager.PAGES.unpublish("/holidays");
-// @ts-expect-error pages.manage cannot publish; requestPublish needs pages.publish
-manager.PAGES.requestPublish(draft);
-declare const publisher: PluginEnv<"pages.publish">;
-// Publishing is gated: a ticket or the refusal's problems, never a result.
-// pages.publish includes the manage methods.
-export const publishTicket: Promise<ApprovalTicket | PublishRefused> = publisher.PAGES.requestPublish(draft);
-// @ts-expect-error a refused publish has no ticket, so the answer must be checked
-export const notOnlyTicket: Promise<ApprovalTicket> = publisher.PAGES.requestPublish(draft);
-publisher.PAGES.unpublish("/holidays");
+// Contract 0.6: there is no PAGES binding; a page is a thing in the store.
+declare const writer: PluginEnv<"store.write">;
+// @ts-expect-error no scope grants a PAGES binding
+writer.PAGES;
+writer.STORE.save("page", { name: "Spring promo", data: { path: "/spring", title: "Spring promo", html: "<p>Hi</p>" } });
+// @ts-expect-error there is no automation field and no inline template
+gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", automation: "followUp" });
 
 // Contract 0.3: implied consent needs crm.consent.write; there is no way to
 // write express consent or a withdrawal.
@@ -59,31 +44,30 @@ consenter.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "e
 // @ts-expect-error crm.contacts.write does not grant recording consent
 readOnly.CRM.recordImpliedConsent({ contactId: "c1", channel: "sms", reason: "purchase" });
 // A message names a declared class; it cannot set its purpose itself.
-gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", messageClass: "aftercare" });
+gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", messageClass: "receipt" });
 // @ts-expect-error there is no purpose field: undeclared messages are marketing
 gated.NOTIFY.contact({ contactId: "c1", channel: "sms", body: "b", purpose: "transactional" });
 
 // Contract 0.4: contact fields need crm.fields.write.
 declare const keeper: PluginEnv<"crm.fields.write">;
 export const fieldValues: Promise<Readonly<Record<string, string | number | boolean>> | null> = keeper.CRM.getContactFields("c1");
-keeper.CRM.setContactFields("c1", { nailShade: "coral", visits: 3, member: true, lastVisit: "2026-12-11", note: null });
+keeper.CRM.setContactFields("c1", { interests: "spring promo", visits: 3, member: true, lastVisit: "2026-12-11", note: null });
 // @ts-expect-error a field value is a string, a number, a boolean or null
-keeper.CRM.setContactFields("c1", { nailShade: ["coral"] });
+keeper.CRM.setContactFields("c1", { interests: ["spring promo"] });
 // @ts-expect-error crm.contacts.read does not grant contact fields
-readOnly.CRM.setContactFields("c1", { nailShade: "coral" });
+readOnly.CRM.setContactFields("c1", { interests: "spring promo" });
 
-// Contract 0.4: segments need crm.segments.read, saving them crm.segments.write.
+// Contract 0.4: segments need crm.segments.read. A plugin saves a segment as
+// a thing in the store (store.write), not through CRM.
 declare const counter: PluginEnv<"crm.segments.read">;
-declare const segmenter: PluginEnv<"crm.segments.write">;
-counter.CRM.countSegment({ all: [{ type: "tag", tag: "salon" }] });
+counter.CRM.countSegment({ all: [{ type: "tag", tag: "newsletter" }] });
 // @ts-expect-error a plugin cannot ask who may get marketing
 counter.CRM.countSegment("segment-id", { channel: "email" });
 counter.CRM.countSegment("segment-id");
-segmenter.CRM.saveSegment({ name: "Lapsed", rule: { all: [{ type: "event", source: "salon-walkin", kind: "salon.visit", when: "lastOlderThanDays", days: 30 }] } });
-segmenter.CRM.listSegments();
+counter.CRM.listSegments();
 // @ts-expect-error a segment rule is declarative: no SQL
-segmenter.CRM.saveSegment({ name: "x", rule: { all: [{ type: "sql", where: "1" }] } });
-// @ts-expect-error crm.segments.read does not grant saving segments
+counter.CRM.countSegment({ all: [{ type: "sql", where: "1" }] });
+// @ts-expect-error contract 0.6 removed saving segments through CRM
 counter.CRM.saveSegment({ name: "x", rule: { all: [{ type: "tag", tag: "a" }] } });
 // @ts-expect-error crm.contacts.read does not grant segments
 readOnly.CRM.listSegments();

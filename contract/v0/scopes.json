@@ -1,6 +1,6 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
-  "contractVersion": "0.5",
+  "contractVersion": "0.6",
   "reservedNames": ["core", "crm", "events", "workflows", "approvals", "notify", "http", "kernel", "opensignoff"],
   "coreEvents": [
     { "type": "crm.contact.created", "requires": "crm.contacts.read", "description": "A contact was added." },
@@ -79,17 +79,7 @@
       "effect": "read",
       "requiresApproval": false,
       "title": "See your segments and how many contacts are in each",
-      "consent": "See your saved segments (groups of contacts picked by a rule, such as \"tagged salon, last visit over 30 days ago\") and count how many contacts are in each. It sees only segments whose rules use details it may read and do not ask about consent; it cannot see who may get your marketing messages, and it cannot list the contacts in them."
-    },
-    {
-      "name": "crm.segments.write",
-      "binding": "CRM",
-      "methods": ["saveSegment", "deleteSegment"],
-      "implies": ["crm.segments.read"],
-      "effect": "write",
-      "requiresApproval": false,
-      "title": "Save segments of your contacts",
-      "consent": "Save segments of your contacts, each a rule that picks contacts, and change or delete the ones it saved. A segment holds only its rule, never a list of people. Its rules may use only this plugin's own details on contacts and what else it may read. Includes seeing your segments."
+      "consent": "See your saved segments (groups of contacts picked by a rule, such as \"tagged newsletter, no visit in the last 30 days\") and count how many contacts are in each. It sees only segments whose rules use details it may read and do not ask about consent; it cannot see who may get your marketing messages, and it cannot list the contacts in them."
     },
     {
       "name": "crm.deals.read",
@@ -190,36 +180,6 @@
       "requiresApproval": true,
       "title": "Send to listed websites (with your approval)",
       "consent": "Prepare changes on the websites listed below, such as posting, booking or paying, using keys you connect. Nothing is sent until you approve it in your approval queue."
-    },
-    {
-      "name": "pages.manage",
-      "binding": "PAGES",
-      "methods": ["check", "list", "unpublish"],
-      "implies": [],
-      "effect": "write",
-      "requiresApproval": false,
-      "title": "Check and take down its own web pages",
-      "consent": "Check draft web pages, list the pages it has published on your website, and take its own pages down at once. It cannot publish anything with this permission."
-    },
-    {
-      "name": "pages.publish",
-      "binding": "PAGES",
-      "methods": ["requestPublish"],
-      "implies": ["pages.manage"],
-      "effect": "publish",
-      "requiresApproval": true,
-      "title": "Publish web pages (with your approval)",
-      "consent": "Prepare web pages to be shown to the public on your website. Nothing is published until you approve it in your approval queue, where you see the page itself. Includes checking, listing and taking down its own pages."
-    },
-    {
-      "name": "forms.collect",
-      "binding": null,
-      "methods": [],
-      "implies": [],
-      "effect": "write",
-      "requiresApproval": false,
-      "title": "Collect details through forms on your pages",
-      "consent": "Collect the details listed below from visitors through forms on your published pages. Each submission adds a new contact or fills in missing details of an existing one, without asking you first. Messages to those people still wait for your approval."
     },
     {
       "name": "store.read",

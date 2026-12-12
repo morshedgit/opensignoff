@@ -20,11 +20,10 @@ import { getUser, listUsers, type User } from "./identity.ts";
 import { pageSummary, shellLookups, shellPeople, type ShellLookups } from "./approval-view.ts";
 export { shellLookups } from "./approval-view.ts";
 import { deliverContactMessage, notifyUsers, type StoredContactMessage } from "./notify.ts";
-import { affectedPages, pagePayload, publishFromTicket, PUBLISH_SCOPE, type PreparedPage } from "./pages.ts";
+import { pagePayload, publishFromTicket, PUBLISH_SCOPE, type PreparedPage } from "./pages.ts";
 import { database } from "./schema.ts";
 import { deferredText, SendDeferred } from "./send-limits.ts";
 import { DAY_MS } from "./time.ts";
-import { automationPayload, endChangedAutomations, performAutomation } from "./automations.ts";
 import { campaignPayload, performCampaign, type CampaignRequest } from "./campaigns.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -469,17 +468,13 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean
   return a.scope === "approvals.request" && a.approver?.userId === user.id;
 }
 
-// The ticket scopes a Marketer may decide (owner decision 2026-12-11, Q7,
-// issue #165: Owners and Marketers approve sends, campaigns and
-// automations; installs, upgrades and spending stay Owner only). Today that
-// is a message to a contact. http.write stays Owner only: a call to a
-// partner is the one path that can spend money, and the contract cannot
-// tell a spend from a send. pages.publish stays Owner only (a21). Turning
-// on an automation (contract 0.4, issue #167) is a Marketer's too, and so is
-// a campaign, one message to a segment (issue #160).
-export const AUTOMATION_SCOPE = "kernel.automation";
+// The ticket scopes a Marketer may decide (issue #165): a message to a
+// contact and a campaign, one message to a segment (issue #160). Installs,
+// upgrades and spending stay Owner only. http.write stays Owner only: a call
+// to a partner is the one path that can spend money, and the contract cannot
+// tell a spend from a send. pages.publish stays Owner only.
 export const CAMPAIGN_SCOPE = "kernel.campaign";
-export const MARKETER_SCOPES: readonly string[] = ["notify.contact", AUTOMATION_SCOPE, CAMPAIGN_SCOPE];
+export const MARKETER_SCOPES: readonly string[] = ["notify.contact", CAMPAIGN_SCOPE];
 
 // The plugin value of a sign-off a workspace user asked for directly (over
 // MCP, issue #7) rather than through a plugin. "core" is a reserved name
@@ -586,15 +581,8 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       // the Owner approved at install) and the consent it relied on when the
       // ticket was created; stored, so the digest covers them. A ticket from
       // before contract 0.3 has neither and counts as marketing.
-      // Issue #159: a message written from a template also carries the
-      // template and every placeholder's value, as rendered when the ticket
-      // was created; `message` is still exactly what is sent. Issue #167: a
-      // message that named an automation its approval did not cover says
-      // which one and why (kernel text).
-      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.template ? { template: s.template } : {}), ...(s.footer ? { footer: s.footer } : {}), ...(s.automation ? { automation: s.automation } : {}) };
+      return { kind: "contact_message", message: s.message, recipient: s.recipient, purpose: s.purpose ?? { kind: "marketing" }, consent: s.consent ?? null, ...(s.footer ? { footer: s.footer } : {}) };
     }
-    case AUTOMATION_SCOPE:
-      return automationPayload(env, a);
     case CAMPAIGN_SCOPE:
       return campaignPayload(env, a);
     case "http.write":
@@ -618,22 +606,17 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       const rb = req.rollback as { restoredVersion: string; fromVersion: string; newerMigrations: string[] } | undefined;
       // A rollback (MCP rollback_plugin) says so, with the migrations that
       // are newer than the restored code (issue #27). Kernel-written.
-      // Issue #76: the live pages whose forms stop working after this
-      // upgrade (docs/public.md section 9). Kernel-built; present only when
-      // there are some, so other upgrade payloads are unchanged.
-      const affected = await affectedPages(env, a.plugin, installed?.bundle, req.bundle as Bundle);
       return {
         kind: "plugin_upgrade",
         installed: installed?.bundle ?? {},
         next: req.bundle,
         ...(rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {}),
-        ...(affected.length ? { affectedPages: affected } : {}),
       };
     }
     // Issue #76: the page exactly as it will be served, the page live at that
     // path now, the forms, links and images (docs/public.md section 6).
     case PUBLISH_SCOPE:
-      return pagePayload(env, a.approvalId, a.plugin, (req as { page: PreparedPage }).page);
+      return pagePayload(env, a.approvalId, (req as { page: PreparedPage }).page);
     default:
       return { kind: `unknown:${a.scope}` };
   }
@@ -702,21 +685,8 @@ const PERFORMERS: Record<string, Performer> = {
   },
   "kernel.upgrade": async (env, a) => {
     const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
-    const r = await plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
-    // Issue #167: an automation the update changed needs a new approval. The
-    // send path compares definitions anyway; this marks them ended for the
-    // Owner. A failure here never undoes the install.
-    if ((r as { ok?: unknown }).ok === true) {
-      try {
-        await endChangedAutomations(env, a.plugin);
-      } catch (err) {
-        console.error(`could not end the changed automations of ${a.plugin}: ${errorMessage(err)}`);
-      }
-    }
-    return r;
+    return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
   },
-  // Issue #167: turns the automation on with the stored cap and end date.
-  [AUTOMATION_SCOPE]: async (env, a) => performAutomation(env, a),
   // Issue #160: starts the campaign; the cron sends to its frozen list.
   [CAMPAIGN_SCOPE]: async (env, a) => performCampaign(env, a),
   // Sends through an outbound channel to the recipient stored in the ticket.
@@ -765,9 +735,7 @@ const PERFORMERS: Record<string, Performer> = {
   // Issue #76: the ticket's own serialized page becomes the live version at
   // its path, after the store checks run again (pages.ts publishFromTicket).
   [PUBLISH_SCOPE]: async (env, a) => {
-    // A core page (a page thing) has no plugin to hold the scope.
-    if (a.plugin !== "core") await stillGranted(env, a);
-    const r = await publishFromTicket(env, a.plugin, a.approvalId, (a.request as { page: PreparedPage }).page, a.decidedBy ?? { userId: "unknown" });
+    const r = await publishFromTicket(env, a.approvalId, (a.request as { page: PreparedPage }).page, a.decidedBy ?? { userId: "unknown" });
     if (!r.ok) throw new PerformFailure(`The page was not published: ${r.problems.map((p) => p.message).join(" ")}`);
     return r;
   },

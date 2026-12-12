@@ -33,7 +33,7 @@ import { checkEmailHtml, renderEmailHtml } from "./email-html.ts";
 import type { PageAsset } from "./page-check.ts";
 import { channelProblem, say } from "./gate.ts";
 import { channelChoice } from "./providers.ts";
-import { deleteThing, getThing, insertThing, StoreFull } from "./store.ts";
+import { getThing } from "./store.ts";
 import { errorMessage, sha256, type KernelEnv } from "./env.ts";
 import { getUser, listUsers } from "./identity.ts";
 import { businessForTemplate, deliverContactMessage, footerFor, NO_SMS_BUSINESS, notifyUsers, resolveChannel, smsFooterFor, SMS_BODY_MAX, type StoredContactMessage, type StoredFooter } from "./notify.ts";
@@ -130,51 +130,7 @@ type RecipientRow = { campaign_id: string; contact_id: string; address: string; 
 // Making a campaign (its ticket and frozen list)
 // ---------------------------------------------------------------------------
 
-export type CampaignInput = { name?: unknown; segmentId?: unknown; channel?: unknown; subject?: unknown; body?: unknown; openTracking?: unknown };
 type Asked = { campaignId: string; thingId: string; ticket: { status: "pending_approval"; approvalId: string }; recipients: number };
-
-// A campaign written inline (the older request): it becomes a campaign thing
-// in the store, then is asked for like any campaign thing. `via`: "shell"
-// records the person as run_by; "mcp" records them as requested_by. Neither
-// stops them approving it (issue #213).
-export async function createCampaign(env: KernelEnv, input: CampaignInput, by: { userId: string; via: "shell" | "mcp" }): Promise<Asked> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) bad("A campaign is { name, segmentId, channel, subject?, body, openTracking? }.");
-  for (const k of Object.keys(input)) if (!["name", "segmentId", "channel", "subject", "body", "openTracking"].includes(k)) bad(`Unknown field ${k}.`);
-  const name = typeof input.name === "string" ? input.name.trim() : "";
-  if (name === "" || name.length > CAMPAIGN_NAME_MAX || /[\r\n]/.test(name)) bad(`name must be one line of 1 to ${CAMPAIGN_NAME_MAX} characters.`);
-  const channel = input.channel;
-  if (channel !== "email" && channel !== "sms") bad("channel must be email or sms.");
-  const ch = channel as "email" | "sms";
-  if (input.openTracking !== undefined && typeof input.openTracking !== "boolean") bad("openTracking must be true or false.");
-  const openTracking = input.openTracking === true;
-  if (openTracking && ch !== "email") bad("Open tracking is for email only.");
-  const template = readCampaignMessage(input, ch);
-  const cp = await channelProblem(env, ch, "marketing");
-  if (cp) throw new CampaignInputError(422, `campaign.${cp.code}`, say(cp, "created"));
-  const segment = await getSegment(env, input.segmentId);
-  if (!segment) throw new CampaignInputError(404, "segment.unknown", "No such segment.");
-  let thing: Awaited<ReturnType<typeof insertThing>>;
-  try {
-    thing = await insertThing(env, {
-    kind: "campaign",
-    owner: "core",
-    name,
-    data: { channel: ch, segment: segment.id, ...(template.subject !== undefined ? { subject: template.subject } : {}), body: template.body, openTracking },
-    by: by.userId,
-    links: [{ field: "segment", to: segment.id }],
-  });
-  } catch (err) {
-    if (err instanceof StoreFull) throw new CampaignInputError(409, "store.full", "There is no room for another campaign in the store. Delete old campaigns first. Nothing was created.");
-    throw err;
-  }
-  try {
-    return await sendCampaign(env, thing.id, by);
-  } catch (err) {
-    // Nothing was asked for: the inline campaign leaves nothing behind.
-    await deleteThing(env, thing.id);
-    throw err;
-  }
-}
 
 // Asks for sign-off on a campaign thing (docs/store.md section 4): its
 // message (from its template, or its own subject and body) is checked and

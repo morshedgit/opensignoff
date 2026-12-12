@@ -44,11 +44,11 @@ import { channelSettings, ChannelSettingsError, setChannelChoice } from "./provi
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { CAMPAIGN_SCOPE, approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
-import { draftPreview, getBusinessIdentity, listDraftPreviews, livePages, PageInputError, PREVIEW_LINK_TTL_MS, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, signImageLink, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
+import { getBusinessIdentity, livePages, PageInputError, PREVIEW_LINK_TTL_MS, previewResponse, PUBLISH_SCOPE, setBusinessIdentity, signImageLink, unpublishPage, UUID, verifyImageLink, type PageAsset, type PreparedPage } from "./pages.ts";
 import { checkPage } from "./page-sanitizer.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./notify.ts";
-import { checkRule, countRule, deleteSegment, describe as describeSegment, getSegment, installedFields, listSegments, marketingSummary, MAX_PAGE, memberIds, SAMPLE_SIZE, saveSegment, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
+import { checkRule, countRule, describe as describeSegment, getSegment, installedFields, listSegments, marketingSummary, MAX_PAGE, memberIds, SAMPLE_SIZE, SegmentInputError, segmentView, SegmentTooBroad, type FieldInfo } from "./segments.ts";
 import { consentFor, ConsentInputError, ConsentRefused, consentSettings, noAddressFor, recordByUser, setConsentSettings, standingStop, type Channel } from "./consent.ts";
 import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
@@ -61,8 +61,7 @@ import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { resolveChannel } from "./outbound.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
-import { changeAutomationState, listAutomations, requestAutomation } from "./automations.ts";
-import { CampaignInputError, campaignRecipients, createCampaign, getCampaign, listCampaigns, RECIPIENTS_PAGE, sendCampaign, stopCampaign } from "./campaigns.ts";
+import { CampaignInputError, campaignRecipients, getCampaign, listCampaigns, RECIPIENTS_PAGE, sendCampaign, stopCampaign } from "./campaigns.ts";
 import { allKinds, kindView, listThingViews, readThing, removeThing, requestPagePublish, saveThing, ThingError, type StoreActor } from "./things.ts";
 import { emailDocument, emailFrame } from "./email-html.ts";
 
@@ -502,12 +501,12 @@ route("POST", "/contacts/:id", ANY_ROLE, async (c) => {
 // ---------------------------------------------------------------------------
 // Segments (issue #158, contract 0.4, docs/kernel.md section 24): saved
 // filters over contacts. Anyone signed in may list, count and page through
-// them (contacts are open to every role here); an Owner or a Marketer saves
-// and deletes them. Names and rules are text people and plugins wrote, so
+// them (contacts are open to every role here); an Owner or a Marketer makes,
+// changes and deletes them as store things (/store/segment). Names and
+// rules are text people and plugins wrote, so
 // they go out wrapped.
 // ---------------------------------------------------------------------------
 
-const SEGMENT_EDITORS: readonly Role[] = ["owner", "marketer"];
 
 function segmentError(err: unknown): Response {
   if (err instanceof SegmentInputError) return apiError(400, "segment.invalid", err.problems.join(" "), err.problems.map((message) => ({ path: "rule", message })));
@@ -524,27 +523,15 @@ const fieldView = (f: FieldInfo) => ({
   ...(f.options ? { options: f.options.map((o) => ({ kind: "untrusted_text" as const, text: o, source: "plugin" as const })) } : {}),
 });
 
+// The segments (store things of kind segment) with what each rule means,
+// and the contact fields a rule may use, for the segment builder. Segments
+// are made, changed and deleted through the store (/store/segment).
 route("GET", "/segments", ANY_ROLE, async (c) => {
   const fields = await installedFields(c.env);
   const list = await listSegments(c.env);
   const views = await Promise.all(list.map(async (s) => segmentView(s, await describeSegment(c.env, s.rule, fields))));
   return c.json({ segments: views, fields: [...fields.values()].map(fieldView) });
 });
-
-route("POST", "/segments", SEGMENT_EDITORS, async (c) => {
-  const body = c.get("body");
-  try {
-    const s = await saveSegment(c.env, body, { kind: "user", userId: c.get("user").id });
-    if (!s) return apiError(404, "segment.unknown", "No such segment.");
-    return c.json({ segment: segmentView(s, await describeSegment(c.env, s.rule)) }, body.id === undefined ? 201 : 200);
-  } catch (err) {
-    return segmentError(err);
-  }
-});
-
-route("POST", "/segments/:id/delete", SEGMENT_EDITORS, async (c) =>
-  (await deleteSegment(c.env, c.req.param("id")!, { kind: "user" })) ? c.json({ ok: true }) : apiError(404, "segment.unknown", "No such segment."),
-);
 
 // Counts a saved segment ({ segmentId }) or a rule not saved yet ({ rule },
 // the builder's preview). With `channel`, also how many may get a marketing
@@ -700,56 +687,16 @@ route("GET", "/pages", ANY_ROLE, async (c) => {
   });
 });
 
-// The unexpired draft previews (PAGES.check) the caller may open: an Owner
-// sees all, a Marketer only their own. Read-only; no document is sent.
-route("GET", "/pages/previews", OWNER_MARKETER, async (c) => {
-  const user = c.get("user");
-  return c.json({ previews: await listDraftPreviews(c.env, { id: user.id, role: user.role }) });
-});
-
 // Immediate, with no sign-off: it takes something down from the public.
 route("POST", "/pages/unpublish", OWNER_MARKETER, async (c) => {
   const path = c.get("body").path;
   if (typeof path !== "string") return apiError(400, "input.invalid", "path must be the path of a live page, such as /holidays.");
   const done = await unpublishPage(c.env, path, { userId: c.get("user").id });
-  return done ? c.json({ ok: true, path: done.path, plugin: done.plugin }) : apiError(404, "page.unknown", "No page is live at this path.");
+  return done ? c.json({ ok: true, path: done.path }) : apiError(404, "page.unknown", "No page is live at this path.");
 });
 
 // The business name and address shown under every consent form. Owners edit
 // them; a page with a consent form cannot be published until they exist.
-// ---------------------------------------------------------------------------
-// Automations (issue #167, docs/kernel.md section 23): an Owner or a
-// Marketer asks to turn one on (a kernel.automation ticket that another of
-// them, or an Owner, approves), and pauses, resumes or stops it.
-// ---------------------------------------------------------------------------
-
-route("GET", "/plugins/:name/automations", OWNER_MARKETER, async (c) => {
-  const name = c.req.param("name")!;
-  const list = PLUGIN_NAME.test(name) ? await listAutomations(c.env, name) : null;
-  if (!list) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  return c.json({ automations: list });
-});
-
-route("POST", "/plugins/:name/automations/:automation/request", OWNER_MARKETER, async (c) => {
-  const name = c.req.param("name")!;
-  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const body = c.get("body");
-  for (const k of Object.keys(body)) if (k !== "dailyCap" && k !== "endsAt") return apiError(400, "input.invalid", `Unknown field ${k}.`);
-  const r = await requestAutomation(c.env, name, c.req.param("automation")!, body, { userId: c.get("user").id, via: "shell" });
-  if (r.ok) return c.json({ ticket: r.ticket }, 202);
-  if (r.status === 404) return apiError(404, "automation.unknown", r.error);
-  if (r.status === 400) return apiError(400, "input.invalid", r.error);
-  return apiError(409, "automation.waiting", r.error);
-});
-
-route("POST", "/automations/:id/:change", OWNER_MARKETER, async (c) => {
-  const change = c.req.param("change");
-  if (change !== "pause" && change !== "resume" && change !== "stop") return apiError(404, "route.unknown", "No such route.");
-  const r = await changeAutomationState(c.env, c.req.param("id")!, change, { userId: c.get("user").id });
-  if (r.ok) return c.json({ state: r.state });
-  return r.status === 404 ? apiError(404, "automation.unknown", r.error) : apiError(409, "automation.state", r.error);
-});
-
 // ---------------------------------------------------------------------------
 // Campaigns (issue #160, docs/kernel.md section 26): one message to a saved
 // segment with one sign-off. An Owner or a Marketer makes one (a
@@ -759,15 +706,6 @@ route("POST", "/automations/:id/:change", OWNER_MARKETER, async (c) => {
 // ---------------------------------------------------------------------------
 
 route("GET", "/campaigns", OWNER_MARKETER, async (c) => c.json({ campaigns: await listCampaigns(c.env) }));
-
-route("POST", "/campaigns", OWNER_MARKETER, async (c) => {
-  try {
-    return c.json(await createCampaign(c.env, c.get("body"), { userId: c.get("user").id, via: "shell" }), 202);
-  } catch (err) {
-    if (err instanceof CampaignInputError) return apiError(err.status, err.code, err.message);
-    throw err;
-  }
-});
 
 route("GET", "/campaigns/:id", OWNER_MARKETER, async (c) => {
   const campaign = await getCampaign(c.env, c.req.param("id")!);
@@ -1150,14 +1088,6 @@ route("GET", "/pages/preview/:ticketId", ANY_ROLE, async (c) => {
   return previewResponse(c.env, { kind: "t", id: a.approvalId, document: page.document, pageUrl: page.url, appOrigin: new URL(c.req.url).origin });
 });
 
-// A one-hour draft preview (PAGES.check): the person who ran the action, or an Owner.
-route("GET", "/pages/preview/p/:previewId", ANY_ROLE, async (c) => {
-  const user = c.get("user");
-  const p = await draftPreview(c.env, c.req.param("previewId")!);
-  if (!p || (p.createdBy !== user.id && user.role !== "owner")) return apiError(404, "preview.unknown", "No such page preview, or it has expired.");
-  return previewResponse(c.env, { kind: "p", id: p.id, document: p.document, pageUrl: p.url, appOrigin: new URL(c.req.url).origin });
-});
-
 // Preview images. A sandboxed preview has an opaque origin and may not send
 // the session cookie with its image requests, so these need none: the link
 // itself is the permission, signed for one preview and one asset, valid 15
@@ -1184,12 +1114,6 @@ route("GET", "/pages/preview/:ticketId/a/:assetId", "public", async (c) => {
   if (!UUID.test(id) || !(await verifyImageLink(c.env, "t", id, c.req.param("assetId")!, c.req.query("t")))) return badLink();
   const a = await approvalQueue(c.env).get(id);
   return previewImage(c, a && a.scope === PUBLISH_SCOPE ? (a.request as { page: PreparedPage }).page.assets : null);
-});
-
-route("GET", "/pages/preview/p/:previewId/a/:assetId", "public", async (c) => {
-  const id = c.req.param("previewId")!;
-  if (!UUID.test(id) || !(await verifyImageLink(c.env, "p", id, c.req.param("assetId")!, c.req.query("t")))) return badLink();
-  return previewImage(c, (await draftPreview(c.env, id))?.assets ?? null);
 });
 
 // ---------------------------------------------------------------------------

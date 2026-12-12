@@ -2,7 +2,7 @@
 // Owner asks (the shell's Plugins screen or MCP request_uninstall); the ask
 // becomes a kernel.uninstall ticket that only an Owner can approve, like an
 // install or an upgrade. Approving it stops the plugin, withdraws its pending
-// tickets, takes its public pages down, ends its workflow runs and removes
+// tickets, ends its workflow runs and removes
 // its keys. Its log stays. Its database is kept for KEEP_DATA_DAYS (the
 // supervisor's alarm deletes it then), or deleted at once when the ticket
 // says so. A later install of the same name chooses to restore that database
@@ -13,13 +13,11 @@ import { missedDeletions } from "./deletion.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import type { RequestResult } from "./install.ts";
-import { livePages, unpublishPage } from "./pages.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, recordKeptData, unregister } from "./registry.ts";
 import { DAY_MS } from "./time.ts";
 import { deleteSecret, listSecrets } from "./vault.ts";
 import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
-import { endAutomations } from "./automations.ts";
 import { deletePluginEventsSecret } from "./provider-events.ts";
 import { forgetChannelChoices } from "./providers.ts";
 
@@ -53,13 +51,12 @@ export async function requestUninstall(env: KernelEnv, name: string, opts: { del
 }
 
 // What approving the ticket would do now, read when the card is shown, so
-// the approver sees the real pages, tickets and runs (CLAUDE.md risk 3).
+// the approver sees the real tickets and runs (CLAUDE.md risk 3).
 async function uninstallFacts(env: KernelEnv, plugin: string, self: string) {
   const db = await database(env);
   const runs = await db.prepare("SELECT COUNT(*) AS n FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).first<{ n: number }>();
   const pending = (await approvalQueue(env).list({ plugin, state: "pending", limit: 500 })).filter((a) => a.approvalId !== self);
   return {
-    livePages: (await livePages(env, { plugin })).map((p) => p.path),
     pendingTickets: pending.length,
     runningWorkflows: runs?.n ?? 0,
     credentials: (await listSecrets(env, plugin)).map((s) => s.name),
@@ -159,18 +156,7 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
   const reason = `The plugin ${name} was uninstalled (sign-off ${a.approvalId}), so this request was withdrawn and nothing was performed.`;
   const withdrawn = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), [] as string[]);
   for (const id of withdrawn) await signalTicket(env, id);
-  const pages = await step(
-    "take its public pages down",
-    async () => {
-      const out: string[] = [];
-      for (const p of await livePages(env, { plugin: name })) if (await unpublishPage(env, p.path, { userId: by })) out.push(p.path);
-      return out;
-    },
-    [] as string[],
-  );
   const runs = await step("stop its workflow runs", () => stopRunsOf(env, name, `plugin ${name} was uninstalled`), 0);
-  // Issue #167: its automations' approvals end; a reinstall needs new ones.
-  await step("end its automations", () => endAutomations(env, name, `the plugin was uninstalled (sign-off ${a.approvalId}).`), 0);
   // Keys are not kept with the data: a reinstall asks the Owner for them
   // again, so a key never outlives the plugin it was given to.
   const keys = await step(
@@ -195,13 +181,13 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
         env,
         name,
         "plugin.uninstalled",
-        `Plugin ${name} ${r.version} was uninstalled by workspace user ${by} (sign-off ${a.approvalId}). ${withdrawn.length} waiting sign-off${withdrawn.length === 1 ? " was" : "s were"} withdrawn, ${pages.length} public page${pages.length === 1 ? " was" : "s were"} taken down, ${runs} workflow run${runs === 1 ? " was" : "s were"} stopped and ${keys} key${keys === 1 ? " was" : "s were"} removed. ${data}`,
+        `Plugin ${name} ${r.version} was uninstalled by workspace user ${by} (sign-off ${a.approvalId}). ${withdrawn.length} waiting sign-off${withdrawn.length === 1 ? " was" : "s were"} withdrawn, ${runs} workflow run${runs === 1 ? " was" : "s were"} stopped and ${keys} key${keys === 1 ? " was" : "s were"} removed. ${data}`,
         // A step that failed is in the log too, so the Owner can find it.
-        { approvalId: a.approvalId, version: r.version, withdrawn, pages, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r.dataKeptUntil, ...(warnings.length ? { warnings: [...warnings] } : {}) },
+        { approvalId: a.approvalId, version: r.version, withdrawn, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r.dataKeptUntil, ...(warnings.length ? { warnings: [...warnings] } : {}) },
       ),
     undefined,
   );
-  return { ok: true, version: r.version, withdrawn: withdrawn.length, pagesTakenDown: pages, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r.dataKeptUntil, ...(warnings.length ? { warnings } : {}) };
+  return { ok: true, version: r.version, withdrawn: withdrawn.length, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r.dataKeptUntil, ...(warnings.length ? { warnings } : {}) };
 }
 
 // An Owner deletes a kept database now (issue #166). Returns false when there
