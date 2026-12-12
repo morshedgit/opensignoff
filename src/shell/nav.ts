@@ -1,20 +1,28 @@
 // The sidebar and the data behind it.
 //
-// The menu has the kernel's sections, Home, Contacts and Approvals, then one
-// entry per kind of thing an installed plugin keeps in the store (GET
-// /api/kinds, each opening the store's list of it), then Plugins and
-// Settings, and the signed-in person at the foot.
+// The menu has the kernel's sections, Home, Contacts and Approvals; then the
+// sections plugins name (a store kind's or a ui.json page's `menu`), one per
+// label across every plugin, in the order of their labels, each entry sorted
+// by `order` and then by name; then, under "From your plugins", every kind
+// that names no section (GET /api/kinds, each opening the store's list of
+// it); then Plugins and Settings, and the signed-in person at the foot.
 //
-// Everything a plugin supplies here (a kind's title, its name) is text, never
-// markup, and each kind's entry says which plugin keeps it. A plugin's
-// ui.json is checked by checkUi before one of its Home cards is used.
+// Everything a plugin supplies here (a section label, a kind's title, its
+// name) is text, never markup, and each entry says which plugin it is from.
+// A plugin's ui.json is checked by checkUi before one of its Home cards or
+// placed pages is used.
 import type { KernelClient, KindInfo, PluginSummary, WorkspaceUser } from "./client.ts";
 import { h, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 import { checkUi, type StatCardDef } from "./ui.ts";
 import { storeHref } from "./store-view.ts";
+import { pageHref } from "./plugin-view.ts";
 
 export type HomeCardDef = { readonly plugin: string; readonly pluginName: string; readonly def: StatCardDef };
+
+// An entry a plugin placed in a menu section: a store kind's list or one of
+// its ui.json pages. Every string is the plugin's text.
+export type PlacedEntry = { readonly section: string; readonly order?: number; readonly label: string; readonly href: string; readonly plugin: string };
 
 export type NavData = {
   // null when the plugin list could not be read.
@@ -22,6 +30,8 @@ export type NavData = {
   // The kinds plugins keep in the store; empty when none or unreadable.
   readonly kinds: readonly KindInfo[];
   readonly cards: readonly HomeCardDef[];
+  // The ui.json pages that name a menu section.
+  readonly pages: readonly PlacedEntry[];
   // The business name for the menu's header, null when none is set or it
   // could not be read.
   readonly business: string | null;
@@ -31,7 +41,7 @@ export type NavData = {
 export const MAX_HOME_CARDS = 12;
 export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 
-export const EMPTY_NAV: NavData = { plugins: null, kinds: [], cards: [], business: null };
+export const EMPTY_NAV: NavData = { plugins: null, kinds: [], cards: [], pages: [], business: null };
 
 async function quietly<T>(p: Promise<T>, fallback: T): Promise<T> {
   try {
@@ -55,10 +65,14 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
   }
   const uis = await Promise.all(plugins.map((p) => quietly(client.getPluginUi(p.name).then((ui) => ({ p, ui })), null)));
   const cards: HomeCardDef[] = [];
+  const pages: PlacedEntry[] = [];
   for (const entry of uis) {
     if (!entry) continue;
     const checked = checkUi(entry.ui.ui);
     if (!checked.ok) continue;
+    for (const page of checked.pages) {
+      if (page.menu) pages.push({ section: page.menu.section, order: page.menu.order, label: page.title, href: pageHref(entry.p.name, page.id), plugin: entry.p.name });
+    }
     let fromThisPlugin = 0;
     for (const page of checked.pages) {
       for (const c of page.components) {
@@ -69,7 +83,7 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
       }
     }
   }
-  return { plugins, kinds: await kinds, cards, business: await name };
+  return { plugins, kinds: await kinds, cards, pages, business: await name };
 }
 
 const one = (s: string) => reveal(s, { newlines: false });
@@ -112,6 +126,33 @@ function kindItem(k: KindInfo, current: string): VNode {
   );
 }
 
+// The sections plugins name, each with its entries: sections by label,
+// entries by order (an entry without one after those with one), then by name.
+export function menuSections(data: Pick<NavData, "kinds" | "pages">): { label: string; entries: PlacedEntry[] }[] {
+  const all: PlacedEntry[] = [
+    ...data.kinds.flatMap((k) => (k.menu ? [{ section: k.menu.section, order: k.menu.order, label: k.plural, href: storeHref(k.name), plugin: k.owner }] : [])),
+    ...data.pages,
+  ];
+  const bySection = new Map<string, PlacedEntry[]>();
+  for (const e of all) bySection.set(e.section, [...(bySection.get(e.section) ?? []), e]);
+  const rank = (e: PlacedEntry) => e.order ?? Number.POSITIVE_INFINITY;
+  const byRank = (a: PlacedEntry, b: PlacedEntry) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1);
+  return [...bySection.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([label, entries]) => ({ label, entries: entries.sort((a, b) => byRank(a, b) || a.label.localeCompare(b.label) || a.plugin.localeCompare(b.plugin)) }));
+}
+
+// An entry in a plugin's section: its name and the plugin's, both as text.
+function placedItem(e: PlacedEntry, current: string): VNode {
+  return h(
+    "li",
+    { class: "from-plugin" },
+    h("a", { class: "ni", href: e.href, title: `From the plugin ${one(e.plugin)}`, ...here(e.href, current) }, one(e.label)),
+    " ",
+    h("small", { class: "plugin-mark" }, `plugin: ${one(e.plugin)}`),
+  );
+}
+
 // The first settings page this person may open, or null (Staff).
 export function settingsHref(me: WorkspaceUser): string | null {
   return me.role === "owner" ? "#/settings/business" : me.role === "marketer" ? "#/settings/sending" : null;
@@ -131,12 +172,14 @@ export function settingsTabs(me: WorkspaceUser): readonly { href: string; label:
 export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame: MenuFrame): VNode {
   const settings = settingsHref(me);
   const onSettings = settingsTabs(me).some((t) => t.href === current);
+  const unplaced = data.kinds.filter((k) => !k.menu);
   return h(
     "nav",
     { class: "side", id: "sidebar", "aria-label": "Main" },
     h("a", { class: "side-brand", href: "#/" }, frame.business ? [h("strong", {}, one(frame.business)), h("span", {}, "opensignoff")] : h("strong", {}, "opensignoff")),
     h("ul", { class: "nav" }, item("#/", "Home", current, "home"), item("#/contacts", "Contacts", current, "case"), item("#/approvals", "Approvals", current, "check", frame.waiting)),
-    data.kinds.length ? h("div", { class: "nav" }, h("p", { class: "navlabel" }, "From your plugins"), h("ul", { class: "nav", id: "nav-kinds" }, data.kinds.map((k) => kindItem(k, current)))) : null,
+    menuSections(data).map((s, i) => h("div", { class: "nav", id: `nav-section-${i}` }, h("p", { class: "navlabel" }, one(s.label)), h("ul", { class: "nav" }, s.entries.map((e) => placedItem(e, current))))),
+    unplaced.length ? h("div", { class: "nav" }, h("p", { class: "navlabel" }, "From your plugins"), h("ul", { class: "nav", id: "nav-kinds" }, unplaced.map((k) => kindItem(k, current)))) : null,
     h(
       "ul",
       { class: "nav" },

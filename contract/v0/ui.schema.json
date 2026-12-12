@@ -35,6 +35,10 @@
           "title": {
             "$ref": "#/$defs/label"
           },
+          "menu": {
+            "description": "Where the app lists this page: under a top-level menu section with this label, as a store kind's menu. Without it the page stays under its plugin.",
+            "$ref": "#/$defs/menu"
+          },
           "components": {
             "type": "array",
             "minItems": 1,
@@ -408,6 +412,26 @@
           "type": "integer",
           "minimum": 120,
           "maximum": 1200
+        }
+      }
+    },
+    "menu": {
+      "description": "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters, no spaces at either end, and not one of the kernel's own sections (Home, Contacts, Approvals, Plugins, Settings). The same label from several plugins is one section. order sorts the entries in a section, lower first; entries without one come after, then by name.",
+      "type": "object",
+      "required": [
+        "section"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
         }
       }
     }

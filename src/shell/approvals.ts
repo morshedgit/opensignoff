@@ -1084,6 +1084,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
 
   sections.push(...contactFieldSections(c, m, installed !== null));
   sections.push(...storeSections(c, m, installed !== null));
+  sections.push(...pagePlacements(next));
 
   // Contract 0.3 (issue #22): who may run each action that limits it. An
   // update that lets more roles run an action needs consent again.
@@ -1174,9 +1175,50 @@ function storeSections(c: BundleChanges, m: Manifest | undefined, upgrade: boole
       "section",
       { class: "consent store-decl" },
       h("h3", {}, upgrade ? "What it keeps in your store after this update (you consent to this again)" : "What it keeps in your store"),
-      kinds.length ? [h("h4", {}, "Its own kinds of thing"), h("ul", {}, kinds.map((k) => h("li", {}, one(k.plural), " (", h("code", {}, one(k.name)), ")", typeof k.preview === "string" ? [", shown beside its screen by the View ", h("code", {}, one(k.preview))] : null)))] : null,
+      kinds.length ? [h("h4", {}, "Its own kinds of thing"), h("ul", {}, kinds.map((k) => h("li", {}, one(k.plural), " (", h("code", {}, one(k.name)), ")", typeof k.preview === "string" ? [", shown beside its screen by the View ", h("code", {}, one(k.preview))] : null, kindPlacement(k, one))))] : null,
       fields.length ? [h("h4", {}, "Details it adds to your things"), h("ul", {}, fields.map((f) => h("li", {}, one(f.title), " on each ", one(f.kind), " (", h("code", {}, one(f.name)), ")")))] : null,
       !kinds.length && !fields.length ? h("p", {}, "Nothing: this update removes what it kept in your store. Its values are kept with its data.") : null,
+    ),
+  ];
+}
+
+// A kind's menu section and list (docs/store.md section 1), as the card
+// lists them: the label, the list's columns and status, and the actions its
+// rows offer.
+function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string): VNode | null {
+  const menu = isObj(k.menu) && isStr(k.menu.section) ? k.menu : null;
+  const list = isObj(k.list) ? k.list : null;
+  const names = (v: unknown) => (Array.isArray(v) ? v.filter(isStr) : []);
+  const parts: (VNode | string)[] = [];
+  if (menu) parts.push(h("li", {}, "In the menu under ", h("strong", {}, one(menu.section)), typeof menu.order === "number" ? ` (order ${menu.order})` : ""));
+  if (list) {
+    const cols = names(list.columns);
+    if (cols.length) parts.push(h("li", {}, "Its list shows the fields ", cols.map((c, i) => [i ? ", " : "", h("code", {}, one(c))])));
+    if (isStr(list.status)) parts.push(h("li", {}, "Its list has a tab for each value of ", h("code", {}, one(list.status))));
+    const acts = names(list.actions);
+    if (acts.length) parts.push(h("li", {}, "Each row has a button that runs its action ", acts.map((a, i) => [i ? ", " : "", h("code", {}, one(a))]), " with the row's id, as the person who presses it"));
+  }
+  return parts.length ? h("ul", {}, parts) : null;
+}
+
+// Where the plugin's ui.json pages appear in the menu: the pages that name a
+// section, at install and on any update (the ui.json diff shows a change).
+export function pagePlacements(next: BundleFiles): VNode[] {
+  let pages: unknown;
+  try {
+    pages = (JSON.parse(next["ui.json"] ?? "") as { pages?: unknown }).pages;
+  } catch {
+    return [];
+  }
+  const placed = Array.isArray(pages) ? pages.filter((p): p is Record<string, unknown> => isObj(p) && isObj(p.menu) && isStr(p.menu.section)) : [];
+  if (!placed.length) return [];
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  return [
+    h(
+      "section",
+      { class: "consent menu-decl" },
+      h("h3", {}, "Its pages in your menu"),
+      h("ul", {}, placed.map((p) => { const menu = p.menu as Record<string, unknown>; return h("li", {}, one(p.title), " (", h("code", {}, one(p.id)), ") under ", h("strong", {}, one(menu.section)), typeof menu.order === "number" ? ` (order ${menu.order})` : ""); })),
     ),
   ];
 }

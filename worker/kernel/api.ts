@@ -274,6 +274,7 @@ function sealedFrame(document: string): Response {
       "x-content-type-options": "nosniff",
       "content-security-policy": SEALED_FRAME_CSP,
       "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
     },
   });
 }

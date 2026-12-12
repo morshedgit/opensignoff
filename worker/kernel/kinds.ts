@@ -27,8 +27,14 @@ export type Kind = {
   description: string;
   // One of the plugin's View ids, shown beside a thing's edit screen.
   preview?: string;
+  // Where the app's menu lists it (docs/shell.md section 1).
+  menu?: { section: string; order?: number };
+  // What its list shows besides the name: the plugin's actions resolved to
+  // their titles and the roles that may run them (docs/store.md section 1).
+  list?: { columns: string[]; status?: string; actions: KindAction[] };
   fields: FieldDecl[];
 };
+export type KindAction = { name: string; title: string; roles?: string[] };
 
 export const NAME_MAX = 120;
 export const DATA_MAX_BYTES = 64 * 1024;

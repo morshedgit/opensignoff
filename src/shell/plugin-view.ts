@@ -46,12 +46,28 @@ export class PluginView {
     if (!checked.ok) {
       return h("section", { class: "plugin" }, header, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
     }
-    const page = checked.pages.find((p) => p.id === pageId) ?? checked.pages[0];
-    if (!page) return h("section", { class: "plugin" }, header, h("p", { class: "muted" }, "This plugin has no pages."));
+    // The plugin's own entry keeps the pages that name no menu section; a
+    // page placed in a section is opened from the menu, under its label.
+    const own = checked.pages.filter((p) => !p.menu);
+    const page = checked.pages.find((p) => p.id === pageId) ?? own[0];
+    if (!page) {
+      const placed = checked.pages.filter((p) => p.menu);
+      return h(
+        "section",
+        { class: "plugin" },
+        header,
+        placed.length
+          ? h("p", { class: "muted" }, "This plugin's pages are in the menu: ", placed.map((p, i) => [i ? ", " : "", h("a", { href: pageHref(plugin.name, p.id) }, p.title), ` (under ${reveal(p.menu!.section, { newlines: false })})`]))
+          : h("p", { class: "muted" }, "This plugin has no pages."),
+      );
+    }
+    if (page.menu) {
+      return h("section", { class: "plugin" }, h("p", { class: "crumb muted small" }, reveal(page.menu.section, { newlines: false })), h("h1", {}, page.title), h("p", { class: "muted small" }, `From the plugin ${plugin.displayName}.`), await this.#renderComponents(page));
+    }
     const tabs = h(
       "nav",
       { class: "tabs", "aria-label": "Plugin pages" },
-      checked.pages.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
+      own.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
     );
     return h("section", { class: "plugin" }, header, tabs, h("h2", {}, page.title), await this.#renderComponents(page));
   }
@@ -340,7 +356,7 @@ function cell(value: unknown, format: DataTableDef["columns"][number]["format"],
 
 // An action that answers { ok: false, problems } declined to do the work.
 // Each problem's message is plugin text and is shown as text only.
-function refusal(result: unknown): string[] | null {
+export function refusal(result: unknown): string[] | null {
   if (typeof result !== "object" || result === null) return null;
   const r = result as { ok?: unknown; problems?: unknown };
   if (r.ok !== false || !Array.isArray(r.problems)) return null;

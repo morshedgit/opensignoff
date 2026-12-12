@@ -34,7 +34,7 @@ import type { FormatOptions } from "./format.ts";
 import { contactsTab, ContactsView, type After, type ContactsTab } from "./contacts-view.ts";
 import { ContactView } from "./contact-view.ts";
 import { SuppressionsView } from "./suppressions-view.ts";
-import { PluginView } from "./plugin-view.ts";
+import { pageHref, PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
 import { EMPTY_NAV, loadNavData, settingsTabs, sidebar, topBar, type MenuFrame, type NavData } from "./nav.ts";
@@ -330,7 +330,10 @@ export class Shell {
     if (!this.#nav || route.kind === "home" || route.kind === "plugins" || route.kind === "business" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
     const [page, waiting] = await Promise.all([this.#page(route, me), this.#waiting()]);
-    const current = hashOf(route);
+    // A plugin page placed in a menu section is marked there, any other
+    // under Plugins.
+    const placed = route.kind === "plugin" && route.page ? nav.pages.find((e) => e.href === pageHref(route.plugin, route.page!)) : undefined;
+    const current = placed ? placed.href : hashOf(route);
     const frame: MenuFrame = { business: nav.business, waiting, session: this.#account.sessionBar(me) };
     // The settings pages share one menu entry, so they get tabs to each other.
     const tabs = settingsTabs(me);

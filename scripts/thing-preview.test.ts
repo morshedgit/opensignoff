@@ -1,6 +1,9 @@
 // Issue #242 (docs/store.md section 8): a thing's html fields and its kind's
 // preview View, each served for a sandboxed frame under the View's CSP; a
 // person's draft is theirs alone; get_thing gives a link to the screen.
+// Issue #245 (docs/store.md section 1): a kind's menu section and list, as
+// the validator checks them and GET /api/kinds gives them, and a row action
+// that runs the plugin's action with the thing's id.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -78,6 +81,7 @@ const frame = (r: { status: number; headers: Headers }) => {
   assert.equal(r.headers.get("content-security-policy"), CSP);
   assert.equal(r.headers.get("content-type"), "text/html; charset=utf-8");
   assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(r.headers.get("referrer-policy"), "no-referrer");
 };
 
 describe("previews beside a thing's editor", () => {
@@ -144,5 +148,102 @@ describe("previews beside a thing's editor", () => {
     const r = await getThing("letters.letter", letterId);
     assert.equal(r.preview, `${k.url.origin}/#/store/letters.letter/${letterId}`);
     assert.equal((await getThing("letters.tag", tagId)).preview, undefined);
+  });
+});
+
+// A mailing plugin as an AI client writes one: campaigns in the Marketing
+// section with a list of columns, a status and a Send button.
+const byId = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } };
+function mailing(o: { kind?: Record<string, unknown>; page?: Record<string, unknown> } = {}): Bundle {
+  return {
+    "manifest.json": JSON.stringify({
+      contractVersion: "0.6",
+      name: "mailing",
+      displayName: "Mailing",
+      version: "1.0.0",
+      description: "Campaigns in the Marketing section.",
+      author: { name: "morshedgit" },
+      scopes: ["store.write"],
+      store: {
+        kinds: [
+          {
+            name: "campaign",
+            title: "Campaign",
+            plural: "Campaigns",
+            menu: { section: "Marketing", order: 1 },
+            list: { columns: ["subject"], status: "status", actions: ["sendCampaign"] },
+            fields: [
+              { name: "subject", title: "Subject", type: "text", required: true },
+              { name: "status", title: "Status", type: "choice", options: ["draft", "waiting", "sent"] },
+            ],
+            ...o.kind,
+          },
+          { name: "draft", title: "Draft", plural: "Drafts", fields: [{ name: "text", title: "Text", type: "longtext" }] },
+        ],
+      },
+      actions: [{ name: "sendCampaign", kind: "command", title: "Send", description: "Marks the campaign as waiting and says which one.", roles: ["owner", "marketer"], inputSchema: byId }],
+    }),
+    "ui.json": JSON.stringify({ contractVersion: "0.6", pages: o.page ? [{ id: "report", title: "Report", components: [{ type: "Form", id: "send", action: "sendCampaign", fields: [{ name: "id", label: "Campaign id", input: "text", required: true }] }], ...o.page }] : [] }),
+    "worker.ts": `export default { actions: { async sendCampaign(i: { id: string }, ctx: any) {
+      const t = await ctx.env.STORE.get("mailing.campaign", i.id);
+      await ctx.env.STORE.save("mailing.campaign", { id: i.id, data: { status: "waiting" } });
+      return { asked: i.id, by: ctx.actor?.role ?? null, subject: t.data.subject };
+    } } };`,
+  };
+}
+
+describe("menu sections and lists (issue #245)", () => {
+  const codes = (b: Bundle) => validateBundle(b).errors.map((e) => `${e.code} ${e.path}`);
+
+  test("the validator accepts a menu and a list that name the kind's fields and the plugin's actions", () => {
+    assert.deepEqual(codes(mailing()), []);
+  });
+
+  test("the validator refuses an unknown column, status or action", () => {
+    assert.deepEqual(codes(mailing({ kind: { list: { columns: ["subject", "body"] } } })), ["manifest.store /store/kinds/0/list/columns/1"]);
+    assert.deepEqual(codes(mailing({ kind: { list: { status: "state" } } })), ["manifest.store /store/kinds/0/list/status"]);
+    assert.deepEqual(codes(mailing({ kind: { list: { actions: ["sendCampaign", "publishIt"] } } })), ["manifest.store /store/kinds/0/list/actions/1"]);
+  });
+
+  test("the validator refuses a bad label: hidden characters, spaces at an end, too long, empty, or a section of the app's own", () => {
+    const label = (section: string) => codes(mailing({ kind: { menu: { section } } }));
+    assert.deepEqual(label("Market​ing"), ["manifest.menu /store/kinds/0/menu/section"]);
+    assert.deepEqual(label("Market‮ing"), ["manifest.menu /store/kinds/0/menu/section"]);
+    assert.deepEqual(label("Marketing\n"), ["manifest.menu /store/kinds/0/menu/section"]);
+    assert.deepEqual(label(" Marketing"), ["manifest.menu /store/kinds/0/menu/section"]);
+    assert.deepEqual(label("settings"), ["manifest.menu /store/kinds/0/menu/section"]);
+    assert.deepEqual(label("x".repeat(41)), ["schema.maxLength /store/kinds/0/menu/section"]);
+    assert.deepEqual(label(""), ["schema.minLength /store/kinds/0/menu/section"]);
+    assert.deepEqual(label("x".repeat(40)), []);
+    // A ui.json page's label too.
+    assert.deepEqual(codes(mailing({ page: { menu: { section: "Market‍ing" } } })), ["ui.menu /pages/0/menu/section"]);
+    assert.deepEqual(codes(mailing({ page: { menu: { section: "Marketing", order: 2 } } })), []);
+  });
+
+  test("GET /api/kinds gives each kind's menu and list, with each action's title and roles; a kind without them has neither", async () => {
+    const res = await k.post("/test/plugins/install", { bundle: mailing() });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.equal((await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id })).status, 200);
+    const kinds = (await A.get("/kinds", staff)).body.kinds as { name: string; menu?: unknown; list?: unknown }[];
+    const campaign = kinds.find((x) => x.name === "mailing.campaign")!;
+    assert.deepEqual(campaign.menu, { section: "Marketing", order: 1 });
+    assert.deepEqual(campaign.list, { columns: ["subject"], status: "status", actions: [{ name: "sendCampaign", title: "Send", roles: ["owner", "marketer"] }] });
+    const draft = kinds.find((x) => x.name === "mailing.draft")!;
+    assert.equal(draft.menu, undefined);
+    assert.equal(draft.list, undefined);
+  });
+
+  test("a row action runs the plugin's action with the thing's id, as the person who pressed it", async () => {
+    const made = await A.post("/store/mailing.campaign", { name: "Spring", data: { subject: "Hello spring", status: "draft" } }, marketer);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const id = made.body.thing.id as string;
+    // The app's call: the plugin action route with { input: { id } }.
+    const r = await A.post("/plugins/mailing/actions/sendCampaign", { input: { id } }, marketer);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.result.asked, id);
+    assert.equal(r.body.result.by, "marketer");
+    assert.equal((await A.get(`/store/mailing.campaign/${id}`, staff)).body.thing.data.status, "waiting");
+    // A role the action leaves out is refused.
+    assert.equal((await A.post("/plugins/mailing/actions/sendCampaign", { input: { id } }, staff)).status, 403);
   });
 });

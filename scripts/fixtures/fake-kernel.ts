@@ -62,9 +62,23 @@ export type FakeKernel = {
   // plugin event-checkin with this exact payload.
   queueGate(payload: Record<string, unknown>): string;
   // The store: the kinds GET /api/kinds lists, and the things kept per kind.
-  readonly kinds: { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; fields: { name: string; title: string; type: string; required?: boolean; options?: string[] }[] }[];
+  readonly kinds: {
+    name: string;
+    title: string;
+    plural: string;
+    owner: string;
+    description?: string;
+    preview?: string;
+    menu?: { section: string; order?: number };
+    list?: { columns: string[]; status?: string; actions: { name: string; title: string; roles?: string[] }[] };
+    fields: { name: string; title: string; type: string; required?: boolean; options?: string[] }[];
+  }[];
   // What POST /api/drafts/<kind>/<field> kept, by "<kind>/<field>".
   readonly drafts: Map<string, string>;
+  // Installs a bundle validated like any other, with handlers the test
+  // writes in place of its worker.ts; its store kinds are listed as the
+  // kernel lists them (menu, and list with each action's title and roles).
+  installInline(files: Bundle, actions: Record<string, (input: any, ctx: any) => unknown>): void;
   readonly things: { id: string; kind: string; owner: string; name: string; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null }[];
   identity: { name: string; address: string; updatedAt: string; updatedBy: string } | null;
   // The email sender and what carries an email now (issue #214), as
@@ -213,6 +227,26 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     // The plugin's real handlers. Node strips the type-only import.
     const mod = await import(new URL(`${manifest.name}/worker.ts`, PLUGINS_DIR).href);
     plugins.set(manifest.name, { manifest, ui: JSON.parse(files["ui.json"]), actions: mod.default.actions, db });
+  }
+
+  function installInline(files: Bundle, actions: Installed["actions"]): void {
+    const report = validateBundle(files);
+    if (!report.ok) throw new Error(`fake kernel: bundle does not validate: ${JSON.stringify(report.errors)}`);
+    const manifest = JSON.parse(files["manifest.json"]) as Installed["manifest"] & { actions: { name: string; title?: string; roles?: string[] }[] };
+    const db = new DatabaseSync(":memory:");
+    for (const f of Object.keys(files).filter((f) => f.startsWith("migrations/")).sort()) db.exec(files[f]);
+    plugins.set(manifest.name, { manifest, ui: JSON.parse(files["ui.json"]), actions, db });
+    // As the kernel's allKinds (worker/kernel/things.ts).
+    for (const k of manifest.store?.kinds ?? []) {
+      const list = k.list
+        ? {
+            columns: k.list.columns ?? [],
+            ...(k.list.status ? { status: k.list.status } : {}),
+            actions: (k.list.actions ?? []).flatMap((n) => manifest.actions.filter((a) => a.name === n).map((a) => ({ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }))),
+          }
+        : undefined;
+      kinds.push({ name: `${manifest.name}.${k.name}`, title: k.title, plural: k.plural, owner: manifest.name, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(list ? { list } : {}), fields: k.fields });
+    }
   }
 
   function sqlFor(db: DatabaseSync) {
@@ -761,6 +795,15 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     }
     kinds.push({ name: "event-checkin.session", title: "Session", plural: "Sessions", owner: "event-checkin", fields: [{ name: "room", title: "Room", type: "text", required: true }, { name: "seats", title: "Seats", type: "number" }] });
     things.push({ id: "thing-demo-1", kind: "event-checkin.session", owner: "event-checkin", name: "Morning workshop", data: { room: "Hall A", seats: 30 }, revision: 1, updatedAt: iso(), updatedBy: null });
+    // Issue #245: a Marketing section from two plugins, and campaigns with
+    // a status and a Send button.
+    for (const b of marketingBundles()) installInline(b.files, b.actions);
+    const campaign = (n: number, name: string, subject: string, audience: string, status: string) =>
+      things.push({ id: `campaign-${n}`, kind: "campaigns.campaign", owner: "core", name, data: { subject, audience, status }, revision: 1, updatedAt: iso(), updatedBy: null });
+    campaign(1, "Spring open day", "Come by on Saturday", "Local clients", "draft");
+    campaign(2, "Winter offer", "Twenty percent off in January", "Regulars", "waiting");
+    campaign(3, "Autumn news", "What is new this autumn", "Everyone", "sent");
+    things.push({ id: "segment-1", kind: "audiences.segment", owner: "core", name: "Regulars", data: { rule: "tag is regular" }, revision: 1, updatedAt: iso(), updatedBy: null });
     state.identity = { name: "Example Studio", address: "418 Alder Street, Unit 2, Fairview", updatedAt: iso(), updatedBy: users[0].id };
     state.emailSender = { fromAddress: "hello@example.com", fromName: "Example Studio", replyTo: null, updatedAt: iso(), updatedBy: users[0].id };
     state.emailCarrier = "cloudflare-email";
@@ -807,6 +850,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     queueGate,
     kinds,
     drafts,
+    installInline,
     things,
     contacts: listedContacts,
     doNotContact,
@@ -922,4 +966,69 @@ export function examplePagePayload(o: { title?: string; document?: string; repla
     form: { consentText: "Send me news by email.", tags: ["open-day"], thanksPath: null, keep: [{ param: "utm_source", field: "event-checkin.source", keep: "first" }] },
     replaces: o.replaces ?? null,
   };
+}
+
+// Issue #245: two plugins that both place their kinds (and one page) in a
+// "Marketing" section, for the shell's tests and a look in a browser.
+// campaigns: Campaigns (order 1) with a list of columns, a status and a
+// Send button, and Notes with no menu (it stays under its plugin).
+// audiences: Segments (order 2), Templates (order 3), and a page "Campaign
+// report" (order 4); its page Overview names no section.
+// Each Send answers what a gate send answers: a ticket waiting for sign-off.
+export function marketingBundles(): { files: Bundle; actions: Record<string, (input: any, ctx: any) => unknown> }[] {
+  const manifest = (name: string, displayName: string, kinds: unknown[], actions: unknown[]) =>
+    JSON.stringify({ contractVersion: "0.6", name, displayName, version: "1.0.0", description: `${displayName} for the business.`, author: { name: "morshedgit" }, scopes: ["store.write"], store: { kinds }, actions });
+  const byId = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } };
+  const none = { type: "object", additionalProperties: false, properties: {} };
+  return [
+    {
+      files: {
+        "manifest.json": manifest(
+          "campaigns",
+          "Campaigns",
+          [
+            {
+              name: "campaign",
+              title: "Campaign",
+              plural: "Campaigns",
+              menu: { section: "Marketing", order: 1 },
+              list: { columns: ["subject", "audience"], status: "status", actions: ["sendCampaign"] },
+              fields: [
+                { name: "subject", title: "Subject", type: "text", required: true },
+                { name: "audience", title: "Audience", type: "text" },
+                { name: "status", title: "Status", type: "choice", options: ["draft", "waiting", "sent"] },
+              ],
+            },
+            { name: "note", title: "Note", plural: "Notes", fields: [{ name: "text", title: "Text", type: "longtext" }] },
+          ],
+          [{ name: "sendCampaign", kind: "command", title: "Send", description: "Asks for sign-off to send the campaign to its audience.", roles: ["owner", "marketer"], inputSchema: byId }],
+        ),
+        "ui.json": JSON.stringify({ contractVersion: "0.6", pages: [] }),
+        "worker.ts": "export default { actions: { async sendCampaign() { return null; } } };",
+      },
+      actions: { sendCampaign: (input: { id: string }) => ({ status: "pending_approval", approvalId: `ap-${input.id}` }) },
+    },
+    {
+      files: {
+        "manifest.json": manifest(
+          "audiences",
+          "Audiences",
+          [
+            { name: "segment", title: "Segment", plural: "Segments", menu: { section: "Marketing", order: 2 }, list: { columns: ["rule"] }, fields: [{ name: "rule", title: "Rule", type: "text", required: true }] },
+            { name: "template", title: "Template", plural: "Templates", menu: { section: "Marketing", order: 3 }, list: { columns: ["subject"] }, fields: [{ name: "subject", title: "Subject", type: "text", required: true }, { name: "html", title: "HTML", type: "html" }] },
+          ],
+          [{ name: "countSegments", kind: "query", title: "Count", description: "How many segments there are.", inputSchema: none }],
+        ),
+        "ui.json": JSON.stringify({
+          contractVersion: "0.6",
+          pages: [
+            { id: "overview", title: "Overview", components: [{ type: "StatCard", id: "segments", label: "Segments", source: "countSegments", field: "count" }] },
+            { id: "report", title: "Campaign report", menu: { section: "Marketing", order: 4 }, components: [{ type: "StatCard", id: "report-count", label: "Segments in use", source: "countSegments", field: "count" }] },
+          ],
+        }),
+        "worker.ts": "export default { actions: { async countSegments() { return { count: 0 }; } } };",
+      },
+      actions: { countSegments: () => ({ count: 2 }) },
+    },
+  ];
 }

@@ -8,6 +8,7 @@ import type { KernelClient, KindFieldInfo, KindInfo, ThingRead, WorkspaceUser } 
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
+import { refusal } from "./plugin-view.ts";
 
 // Choices this browser remembers (the editor's Code or Preview, and the
 // preview's shape). The shell works the same without them.
@@ -52,6 +53,21 @@ const frameOr = (src: string, title: string, cls: string): VNode => (isPreviewPa
 const one = (s: string) => reveal(s, { newlines: false });
 const shown = (v: unknown) => one(typeof plain(v) === "string" ? (plain(v) as string) : JSON.stringify(plain(v) ?? ""));
 const mayWrite = (me: WorkspaceUser) => me.role === "owner" || me.role === "marketer";
+// A field's value in a list cell, as text.
+export function cellText(f: KindFieldInfo, v: unknown): string {
+  const x = plain(v);
+  if (x === undefined || x === null) return "";
+  if (f.type === "boolean") return x === true ? "Yes" : "No";
+  return typeof x === "string" ? x : typeof x === "number" ? String(x) : JSON.stringify(x);
+}
+// What a row action returned, as text: a string as it is, anything else as
+// JSON, cut to 300 characters.
+export function resultText(result: unknown): string {
+  const x = plain(result);
+  if (x === undefined || x === null) return "Done.";
+  const s = typeof x === "string" ? x : JSON.stringify(x, (_k, v) => plain(v));
+  return one(s.length > 300 ? `${s.slice(0, 300)}...` : s);
+}
 export const storeHref = (kind: string, id?: string) => `#/store/${encodeURIComponent(kind)}${id ? `/${encodeURIComponent(id)}` : ""}`;
 
 // The form value of one field, from what the editor holds.
@@ -90,6 +106,10 @@ export class StoreView {
   #editing = "";
   #keep: FormValues | null = null;
   #drafts = new Map<string, "draft" | string>();
+  // A list's status tab per kind, and what each row's last action returned
+  // ("<kind>/<id>").
+  readonly #filter = new Map<string, string>();
+  readonly #rowResults = new Map<string, { kind: "ok" | "error"; text: string }>();
 
   constructor(o: StoreOptions) {
     this.#o = o;
@@ -102,6 +122,8 @@ export class StoreView {
     if (route !== "store") {
       this.#status = undefined;
       this.#forgetEdits();
+      this.#filter.clear();
+      this.#rowResults.clear();
     }
   }
 
@@ -131,16 +153,87 @@ export class StoreView {
     } catch (err) {
       return h("section", { class: "store" }, h("h1", {}, one(kindName)), errorBox("Could not load the list.", errorMessages(err)));
     }
-    const rows = things.things.map((t) => h("tr", {}, h("td", {}, h("a", { href: storeHref(kindName, t.id) }, shown(t.name))), h("td", {}, t.owner === "core" ? "You" : one(t.owner)), h("td", {}, t.updatedAt.slice(0, 10))));
+    const k = kind;
+    // The kind's list declaration: its columns (the status among them), the
+    // status tabs, and the actions this person's role may run.
+    const byName = new Map(k.fields.map((f) => [f.name, f]));
+    const status = k.list?.status !== undefined ? byName.get(k.list.status) : undefined;
+    const columns = [...(k.list?.columns ?? []), ...(status && !(k.list?.columns ?? []).includes(status.name) ? [status.name] : [])].flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
+    const actions = (k.list?.actions ?? []).filter((a) => !a.roles || a.roles.includes(me.role));
+    const all = things.things;
+    // Tabs: All, then each status value present on this page, in the order
+    // first seen (a choice field's options first, in their order).
+    const values: string[] = [];
+    if (status) {
+      const present = new Set(all.map((t) => cellText(status, t.data[status.name])));
+      for (const v of [...(status.options ?? []), ...all.map((t) => cellText(status, t.data[status.name]))]) if (present.has(v) && !values.includes(v)) values.push(v);
+    }
+    const filter = status ? this.#filter.get(k.name) : undefined;
+    const showing = filter !== undefined && values.includes(filter) ? filter : null;
+    const list = status && showing !== null ? all.filter((t) => cellText(status, t.data[status.name]) === showing) : all;
+    const tab = (id: string, label: string, value: string | null) =>
+      hOn("button", { type: "button", id, class: showing === value ? "seg on" : "seg", "aria-pressed": showing === value ? "true" : "false" }, { click: () => this.#setFilter(k.name, value) }, label);
+    const tabs = status && values.length
+      ? h("div", { class: "segs status-tabs", id: "store-status", role: "group", "aria-label": `Show by ${one(status.title)}` }, tab("status-all", "All", null), values.map((v, i) => tab(`status-${i}`, v === "" ? "(none)" : one(v), v)))
+      : null;
+    const rows = list.map((t) => {
+      const result = this.#rowResults.get(`${k.name}/${t.id}`);
+      return h(
+        "tr",
+        { id: `row-${t.id}` },
+        h("td", {}, h("a", { href: storeHref(kindName, t.id) }, shown(t.name))),
+        columns.map((f) => h("td", {}, one(cellText(f, t.data[f.name])))),
+        h("td", {}, t.owner === "core" ? "You" : one(t.owner)),
+        h("td", {}, t.updatedAt.slice(0, 10)),
+        actions.length
+          ? h(
+              "td",
+              { class: "row-actions" },
+              actions.map((a) => hOn("button", { type: "button", class: "small", id: `act-${a.name}-${t.id}` }, { click: () => this.runRowAction(k, a.name, t.id) }, one(a.title))),
+              result ? h("div", { class: result.kind === "ok" ? "notice ok" : "notice error", id: `result-${t.id}`, role: result.kind === "ok" ? "status" : "alert" }, result.text) : null,
+            )
+          : null,
+      );
+    });
     return h(
       "section",
       { class: "store" },
-      this.#heading(kind, one(kind.plural)),
-      kind.description ? h("p", { class: "muted" }, reveal(kind.description)) : null,
+      this.#heading(k, one(k.plural)),
+      k.description ? h("p", { class: "muted" }, reveal(k.description)) : null,
       this.#statusBox(),
-      mayWrite(me) ? h("p", {}, h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(kind.title).toLowerCase()}`)) : null,
-      rows.length ? h("table", { id: "store-list" }, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Made by"), h("th", {}, "Changed"))), h("tbody", {}, rows)) : h("p", { class: "muted" }, "Nothing here yet."),
+      mayWrite(me) ? h("p", {}, h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`)) : null,
+      tabs,
+      rows.length
+        ? h(
+            "table",
+            { id: "store-list" },
+            h("thead", {}, h("tr", {}, h("th", {}, "Name"), columns.map((f) => h("th", {}, one(f.title))), h("th", {}, "Made by"), h("th", {}, "Changed"), actions.length ? h("th", {}, "Actions") : null)),
+            h("tbody", {}, rows),
+          )
+        : h("p", { class: "muted" }, "Nothing here yet."),
     );
+  }
+
+  #setFilter(kind: string, value: string | null): void {
+    if (value === null) this.#filter.delete(kind);
+    else this.#filter.set(kind, value);
+    this.#o.onChange();
+  }
+
+  // A row's button: the plugin's action with { id }, run as the signed-in
+  // person through the plugin action route. The row shows what it returned,
+  // or why it failed. A send or a publish returns its sign-off ticket.
+  // Public so tests can drive it the same way the DOM applier does.
+  async runRowAction(kind: KindInfo, action: string, id: string): Promise<void> {
+    const key = `${kind.name}/${id}`;
+    try {
+      const result = await this.#o.client.runAction(kind.owner, action, { id });
+      const refused = refusal(result);
+      this.#rowResults.set(key, refused ? { kind: "error", text: refused.join(" ") } : { kind: "ok", text: resultText(result) });
+    } catch (err) {
+      this.#rowResults.set(key, { kind: "error", text: errorMessages(err).join(" ") });
+    }
+    this.#o.onChange();
   }
 
   async edit(me: WorkspaceUser, kindName: string, id: string): Promise<VNode> {

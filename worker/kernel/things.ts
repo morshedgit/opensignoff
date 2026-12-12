@@ -36,8 +36,29 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
   const out: Kind[] = [];
   for (const p of plugins ?? (await installedPlugins(env))) {
     if (!effectiveScopes(p.manifest.scopes).includes("store.write")) continue;
+    const actions = new Map((p.manifest.actions as { name: string; title?: string; roles?: string[] }[]).map((a) => [a.name, a]));
     for (const k of p.manifest.store?.kinds ?? []) {
-      out.push({ name: `${p.name}.${k.name}`, title: k.title, plural: k.plural, owner: p.name, description: k.description ?? "", ...(k.preview ? { preview: k.preview } : {}), fields: k.fields.map((f) => ({ ...f, ...(f.to ? { to: resolveTo(p.name, f.to) } : {}) }) as FieldDecl) });
+      const list: Kind["list"] = k.list
+        ? {
+            columns: k.list.columns ?? [],
+            ...(k.list.status ? { status: k.list.status } : {}),
+            actions: (k.list.actions ?? []).flatMap((n) => {
+              const a = actions.get(n);
+              return a ? [{ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }] : [];
+            }),
+          }
+        : undefined;
+      out.push({
+        name: `${p.name}.${k.name}`,
+        title: k.title,
+        plural: k.plural,
+        owner: p.name,
+        description: k.description ?? "",
+        ...(k.preview ? { preview: k.preview } : {}),
+        ...(k.menu ? { menu: { section: k.menu.section, ...(k.menu.order !== undefined ? { order: k.menu.order } : {}) } } : {}),
+        ...(list ? { list } : {}),
+        fields: k.fields.map((f) => ({ ...f, ...(f.to ? { to: resolveTo(p.name, f.to) } : {}) }) as FieldDecl),
+      });
     }
   }
   return out;
@@ -154,7 +175,7 @@ export async function listThingViews(env: KernelEnv, kindName: string, o: ListOp
 }
 
 export function kindView(k: Kind) {
-  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), fields: k.fields };
+  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), fields: k.fields };
 }
 
 // ---------------------------------------------------------------------------
