@@ -9,7 +9,7 @@
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema, type SchemaError } from "../../contract/v0/jsonschema.ts";
 
-export const COMPONENT_TYPES = ["Form", "DataTable", "Kanban", "StatCard", "ApprovalCard"] as const;
+export const COMPONENT_TYPES = ["Form", "DataTable", "Kanban", "StatCard", "ApprovalCard", "View"] as const;
 export type ComponentType = (typeof COMPONENT_TYPES)[number];
 
 type Format = "text" | "number" | "currency" | "date" | "datetime" | "badge";
@@ -30,7 +30,9 @@ export type KanbanDef = {
 };
 export type StatCardDef = { type: "StatCard"; id: string; label: string; source: string; field: string; format?: Format; home?: boolean };
 export type ApprovalCardDef = { type: "ApprovalCard"; id: string; title?: string; status?: "pending" | "approved" | "rejected" | "changes_requested" | "expired" | "all" };
-export type ComponentDef = FormDef | DataTableDef | KanbanDef | StatCardDef | ApprovalCardDef;
+// Contract 0.5 (docs/store.md section 7).
+export type ViewDef = { type: "View"; id: string; title: string; source: string; save?: string; height?: number };
+export type ComponentDef = FormDef | DataTableDef | KanbanDef | StatCardDef | ApprovalCardDef | ViewDef;
 export type { Format };
 
 export type CheckedComponent =

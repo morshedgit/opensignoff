@@ -16,6 +16,7 @@
 //   #/contacts/suppressions     the suppression list (Owner, issue #218)
 //   #/contacts/<id>             one contact: details, consent per channel; Owner: delete on request (issues #163, #218)
 //   #/segments                 segments; Owner and Marketer build them (issue #158)
+//   #/store[/<kind>[/<id>|/new]] the store: every kind, one list and one editor (docs/store.md)
 //   #/settings/business         business name and address (Owner sets it)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
 //   #/automations/<name>        a plugin's automations (Owner, Marketer; #167)
@@ -47,6 +48,7 @@ import { soonView } from "./soon-view.ts";
 import { pageHref } from "./plugin-view.ts";
 import { reveal } from "./visible.ts";
 import { SegmentsView } from "./segments-view.ts";
+import { StoreView } from "./store-view.ts";
 import { SendingView } from "./sending-view.ts";
 import { AutomationsView } from "./automations-view.ts";
 import { CampaignsView } from "./campaigns-view.ts";
@@ -63,6 +65,7 @@ export type Route =
   | { kind: "contacts"; tab: ContactsTab }
   | { kind: "contact"; id: string }
   | { kind: "segments" }
+  | { kind: "store"; thingKind?: string; id?: string }
   | { kind: "business" }
   | { kind: "sending" }
   | { kind: "automations"; plugin?: string }
@@ -82,6 +85,9 @@ const CAMPAIGN_ID = /^[0-9a-f-]{36}$/;
 const CONTACT_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
+// A kind ("template", or a plugin's "<plugin>.<name>") and a thing's id.
+const STORE_KIND = /^[a-z][a-z0-9-]{0,39}(\.[a-z][a-zA-Z0-9]{0,39})?$/;
+const STORE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
 
 export function parseHash(hash: string): Route {
@@ -94,6 +100,9 @@ export function parseHash(hash: string): Route {
     return { kind: "not-found", hash };
   }
   if (parts.length === 1 && (SIMPLE as readonly string[]).includes(parts[0])) return { kind: parts[0] as (typeof SIMPLE)[number] };
+  if (parts[0] === "store" && parts.length === 1) return { kind: "store" };
+  if (parts[0] === "store" && STORE_KIND.test(parts[1] ?? "") && parts.length === 2) return { kind: "store", thingKind: parts[1] };
+  if (parts[0] === "store" && STORE_KIND.test(parts[1] ?? "") && STORE_ID.test(parts[2] ?? "") && parts.length === 3) return { kind: "store", thingKind: parts[1], id: parts[2] };
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
   if (parts[0] === "automations" && parts.length === 1) return { kind: "automations" };
@@ -136,6 +145,8 @@ function hashOf(route: Route): string {
       return "#/automations";
     case "campaign":
       return "#/campaigns";
+    case "store":
+      return route.thingKind ? `#/store/${encodeURIComponent(route.thingKind)}` : "#/store";
     case "contacts":
     case "contact":
       return "#/contacts";
@@ -173,6 +184,8 @@ function labelOf(route: Route, nav: NavData): string {
       return "Contacts";
     case "segments":
       return "Segments";
+    case "store":
+      return "Library";
     case "automations":
       return "Automations";
     case "campaigns":
@@ -229,6 +242,7 @@ export class Shell {
   #contact: ContactView;
   #sending: SendingView;
   #segments: SegmentsView;
+  #store: StoreView;
   #automations: AutomationsView;
   #campaigns: CampaignsView;
   #plugins: PluginsHome;
@@ -253,6 +267,7 @@ export class Shell {
     this.#contact = new ContactView({ client, onChange: rerender, format });
     this.#sending = new SendingView({ client, onChange: rerender, format });
     this.#segments = new SegmentsView({ client, onChange: rerender, format });
+    this.#store = new StoreView({ client, onChange: rerender, navigate: (hash) => this.#navigate(hash) });
     this.#automations = new AutomationsView({ client, onChange: rerender, format });
     this.#campaigns = new CampaignsView({ client, onChange: rerender, format });
     this.#plugins = new PluginsHome({ client, onChange: rerender, format });
@@ -298,6 +313,7 @@ export class Shell {
     this.#contact = new ContactView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#sending = new SendingView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#segments = new SegmentsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash) });
     this.#automations = new AutomationsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#campaigns = new CampaignsView({ client: this.#client, onChange: this.#rerender, format: this.#format });
     this.#plugins = new PluginsHome({ client: this.#client, onChange: this.#rerender, format: this.#format });
@@ -321,6 +337,7 @@ export class Shell {
     this.#contact.leave(route.kind);
     this.#sending.leave(route.kind);
     this.#segments.leave(route.kind);
+    this.#store.leave(route.kind);
     this.#automations.leave(route.kind);
     this.#campaigns.leave(route.kind);
     this.#plugins.leave(route.kind);
@@ -410,6 +427,8 @@ export class Shell {
         return this.#sending.render(me);
       case "segments":
         return this.#segments.render(me);
+      case "store":
+        return route.thingKind ? (route.id ? this.#store.edit(me, route.thingKind, route.id) : this.#store.list(me, route.thingKind)) : this.#store.index();
       case "automations":
         return route.plugin ? this.#automations.render(me, route.plugin) : this.#automations.index(me, nav.plugins);
       case "campaigns":

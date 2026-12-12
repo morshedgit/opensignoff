@@ -8,9 +8,9 @@ import type { KernelClient, PluginUi, ShellApproval } from "./client.ts";
 import { failureView, headline } from "./approvals.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
-import { checkUi, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type StatCardDef } from "./ui.ts";
+import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type StatCardDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
-import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, type FormValues, type VNode, viewFrame } from "./vdom.ts";
 import type { FormatOptions } from "./format.ts";
 
 type FormState = { kind: "ok" | "error"; messages: string[]; values?: FormValues };
@@ -87,10 +87,54 @@ export class PluginView {
           // Only approvals the plugin caused through a scope; the kernel's own
           // install and update items for this plugin (scope null) are not.
           return this.#approvals(def, (await this.#opts.client.listApprovals({ plugin: this.#opts.plugin.name, state: def.status ?? "pending" })).filter((a) => a.scope !== null));
+        case "View":
+          return this.#view(def);
       }
     } catch (err) {
       return h("div", { class: "component" }, errorBox(`Could not load "${def.id}".`, [errorMessage(err)]));
     }
+  }
+
+  // ---------------------------------------------------------------- View
+
+  // The plugin's own HTML in a frame (contract 0.5). The shell keeps the
+  // last value the view posted and calls the save action with it when the
+  // person presses the shell's own Save button.
+  readonly #viewValues = new Map<string, unknown>();
+  #view(def: ViewDef): VNode {
+    const src = `/api/plugins/${this.#opts.plugin.name}/views/${def.id}`;
+    const state = this.#forms.get(`view:${def.id}`);
+    const status = state ? h("div", { class: state.kind === "ok" ? "notice ok" : "notice error", role: state.kind === "ok" ? "status" : "alert" }, state.messages.join(" ")) : null;
+    const save = def.save;
+    return h(
+      "div",
+      { class: "component card view" },
+      h("h3", {}, def.title),
+      h("p", { class: "muted" }, `Shown by the plugin ${this.#opts.plugin.displayName}.`),
+      viewFrame(src, def.title, (def.height ?? 480) > 640 ? "plugin-view tall" : "plugin-view", save ? (v) => this.#viewValues.set(def.id, v) : undefined),
+      status,
+      save ? hOn("button", { type: "button", class: "primary" }, { click: () => this.saveView(def) }, "Save") : null,
+    );
+  }
+
+  // Public so tests can drive it.
+  async saveView(def: ViewDef, value?: unknown): Promise<void> {
+    if (value !== undefined) this.#viewValues.set(def.id, value);
+    const key = `view:${def.id}`;
+    if (!def.save) return;
+    if (!this.#viewValues.has(def.id)) {
+      this.#forms.set(key, { kind: "error", messages: ["Nothing to save yet."], values: {} });
+      this.#opts.onChange();
+      return;
+    }
+    try {
+      const result = await this.#opts.client.runAction(this.#opts.plugin.name, def.save, { value: this.#viewValues.get(def.id) ?? null });
+      const refused = refusal(result);
+      this.#forms.set(key, refused ? { kind: "error", messages: refused, values: {} } : { kind: "ok", messages: ["Saved."] });
+    } catch (err) {
+      this.#forms.set(key, { kind: "error", messages: errorMessages(err), values: {} });
+    }
+    this.#opts.onChange();
   }
 
   // ---------------------------------------------------------------- Form

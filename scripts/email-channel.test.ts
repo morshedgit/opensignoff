@@ -85,22 +85,25 @@ describe("the email channel on the local runtime", () => {
     assert.equal(bad.status, 400);
   });
 
-  test("without a from address an approved email fails with a plain reason and nothing is on the timeline", async () => {
-    const a = await sendAndApprove();
-    assert.equal(a.state, "approved");
-    assert.match(a.failure.reason, /^No sender address is set for email yet\./);
+  // The gate refuses at the ask what the channel could not carry (docs/store.md section 4).
+  const ask = () => A.post(`/plugins/${PLUGIN}/actions/call`, { input: { o: { binding: "NOTIFY", method: "contact", args: [{ contactId, channel: "email", subject: "Your refill", body: "Your refill is due." }] } } }, owner);
+
+  test("without the business name and address the email is refused when it is asked for, because the footer carries them", async () => {
+    const r = await ask();
+    assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
+    assert.match(r.body.result.error, /business name and address, and they are not set\. Nothing was queued\./);
     assert.deepEqual(await sentEntries(), []);
   });
 
-  test("without the business name and address it fails too, because the footer carries them", async () => {
+  test("without a from address it is refused too", async () => {
+    assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
+    const r = await ask();
+    assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
+    assert.match(r.body.result.error, /sent from your sender address, and it is not set\. Nothing was queued\./);
     assert.equal((await A.post("/settings/email", { fromAddress: "hello@example.com", fromName: "Nail Studio" }, owner)).status, 200);
-    const a = await sendAndApprove();
-    assert.match(a.failure.reason, /business name and address are not set yet/);
-    assert.deepEqual(await sentEntries(), []);
   });
 
   test("with both set, the approved email is sent and message.sent names the channel", async () => {
-    assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
     const a = await sendAndApprove();
     assert.equal(a.failure, undefined, JSON.stringify(a));
     assert.equal(a.state, "approved");

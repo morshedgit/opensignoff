@@ -17,6 +17,9 @@ export type Handlers = {
   // On a text box: called with what the box holds each time the person
   // changes it (a key, a paste, the search box's own clear button).
   input?: (value: string) => void;
+  // On a plugin view frame only: the last value the view posted
+  // ({ opensignoff: "value", value }), at most 64 KiB of JSON.
+  message?: (value: unknown) => void;
 };
 
 export type VElement = {
@@ -95,7 +98,14 @@ function flatten(children: readonly Child[]): VNode[] {
 // section 6): GET /api/pages/preview/<ticketId>, same origin. The kernel
 // serves it under its own CSP with `sandbox` (opaque origin, no script, no
 // forms) and only its own signed image links.
-const PREVIEW_PATH = /^\/api\/pages\/preview\/[A-Za-z0-9_-]{1,100}$/;
+// A page preview, or the HTML version of a campaign email on its card.
+const PREVIEW_PATH = /^\/api\/(pages\/preview\/[A-Za-z0-9_-]{1,100}|approvals\/[A-Za-z0-9_-]{1,100}\/email\/[0-9]{1,2})$/;
+// A plugin's View component (contract 0.5): served by the kernel under a CSP
+// that lets only its own inline script run.
+const VIEW_PATH = /^\/api\/plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}$/;
+export function isViewPath(value: string): boolean {
+  return VIEW_PATH.test(value);
+}
 
 export function isPreviewPath(value: string): boolean {
   return PREVIEW_PATH.test(value);
@@ -107,6 +117,13 @@ export function isPreviewPath(value: string): boolean {
 export function previewFrame(src: string, title: string, cls: string): VElement {
   if (!isPreviewPath(src)) throw new Error("shell: a frame may only show /api/pages/preview/<id>");
   return { kind: "el", tag: "iframe", attrs: { src, sandbox: "", title, class: cls, referrerpolicy: "no-referrer", loading: "lazy" }, on: {}, children: [] };
+}
+
+// A plugin view frame: scripts on, nothing else (no same-origin, no forms,
+// no popups, no navigation of the shell). dom.ts checks the path again.
+export function viewFrame(src: string, title: string, cls: string, onValue?: (value: unknown) => void): VElement {
+  if (!isViewPath(src)) throw new Error("shell: a view frame may only show /api/plugins/<name>/views/<id>");
+  return { kind: "el", tag: "iframe", attrs: { src, sandbox: "allow-scripts", title, class: cls, referrerpolicy: "no-referrer" }, on: onValue ? { message: onValue } : {}, children: [] };
 }
 
 // href and src: only http(s) URLs and same-origin absolute paths. Anything

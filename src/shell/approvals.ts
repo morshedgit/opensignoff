@@ -44,7 +44,7 @@ import { contractMismatch } from "./contract-check.ts";
 import { payloadDigest } from "./digest.ts";
 import { formatValue } from "./format.ts";
 import type { FormatOptions } from "./format.ts";
-import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, type Child, type FormValues, type VNode, isPreviewPath, previewFrame } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
 import { renderFromVars, type TemplateVar } from "./template.ts";
 import { pageApproveProblems, pagePublishView, pageShapeProblems, previewPath } from "./page-signoff.ts";
@@ -699,6 +699,17 @@ const NO_CONSENT: [string, string][] = [
   ["expired", "implied consent expired"],
 ];
 
+// The HTML version of a sample email, as sent with its footer, in a frame
+// with no script and no network (docs/store.md section 6); the text version
+// follows it on the card.
+function emailFrame(p: unknown, message: unknown, i: number): VNode[] | null {
+  const approvalId = (p as { approvalId?: unknown }).approvalId;
+  if (typeof approvalId !== "string" || typeof (message as { html?: unknown } | null)?.html !== "string") return null;
+  const src = `/api/approvals/${approvalId}/email/${i}`;
+  if (!isPreviewPath(src)) return null;
+  return [h("p", {}, h("strong", {}, "HTML version:")), previewFrame(src, `The HTML version of the email for recipient ${i + 1}`, "email-frame"), h("p", {}, h("strong", {}, "Text version:"))];
+}
+
 function campaignView(p: Extract<ApprovalPayload, { kind: "campaign" }>): VNode {
   const n = (x: unknown) => Number(x ?? 0).toLocaleString("en-US");
   const a = p.audience;
@@ -794,12 +805,13 @@ function campaignView(p: Extract<ApprovalPayload, { kind: "campaign" }>): VNode 
       "div",
       { id: "campaign-samples" },
       h("h4", {}, `The message as the first ${samples.length === 1 ? "recipient" : `${samples.length} recipients`} will get it`),
-      samples.map((s) =>
+      samples.map((s, i) =>
         h(
           "article",
           { class: "card" },
           h("p", {}, h("strong", {}, "To: "), s.name === null ? "(no name)" : reveal(s.name, { newlines: false }), ", ", reveal(String(s.address), { newlines: false })),
           s.message?.subject !== undefined ? h("p", {}, h("strong", {}, "Subject: "), reveal(String(s.message.subject))) : null,
+          emailFrame(p, s.message, i),
           s.message ? pre(String(s.message.body)) : h("p", { class: "notice error" }, "The message could not be written for this contact."),
         ),
       ),

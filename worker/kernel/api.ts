@@ -269,6 +269,31 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   return apiError(r.status, "action.refused", r.error);
 });
 
+// A plugin's View component (docs/store.md section 7): its source action
+// run as the signed-in user, its { html } answered under a CSP that lets
+// the view run its own inline script and nothing else: no same-origin
+// access, no network, no navigation.
+const VIEW_MAX_BYTES = 200 * 1024;
+route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
+  const inst = await installedBundle(c, c.req.param("name")!);
+  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: { type: string; id: string; source?: string }[] }[] };
+  const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === c.req.param("id"));
+  if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
+  const user = c.get("user");
+  const r = await plugins(c.env, inst.name).callAction(view.source, {}, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
+  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
+  return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; sandbox allow-scripts",
+      "cache-control": "no-store",
+    },
+  });
+});
+
 // What the kernel did about a plugin, in plain English (for example an
 // event chain it cut).
 route("GET", "/plugins/:name/log", OWNER, async (c) => {

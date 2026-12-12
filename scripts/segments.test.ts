@@ -20,6 +20,8 @@ before(async () => {
   k = await startKernel();
   A = api(k);
   owner = await A.setup();
+  // An email carries the business name and address; the ask refuses one without them.
+  assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
   staff = await A.addUser(owner, "staff", "staff@example.test");
 });

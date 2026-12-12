@@ -539,6 +539,9 @@ export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async list(kind: string, options?: { text?: string; after?: string; limit?: number }) {
     await admit(this.env, this.ctx.props, "STORE", "list");
     await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
+    // Segments reach a plugin through CRM.listSegments, which leaves out the
+    // rules it may not read.
+    if (kind === "segment") throw new Error("store.forbidden: a plugin reads segments through CRM.listSegments (crm.segments.read)");
     return storeCall(async () => {
       await things.kindNamed(this.env, kind);
       const r = await listThings(this.env, kind, { order: "updated", ...(options ?? {}), limit: Math.min(options?.limit ?? 50, 100) });
@@ -548,6 +551,7 @@ export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async get(kind: string, id: string) {
     await admit(this.env, this.ctx.props, "STORE", "get");
     await spy(this.env, this.ctx.props, "STORE", "get", [kind, id]);
+    if (kind === "segment") throw new Error("store.forbidden: a plugin reads segments through CRM.listSegments (crm.segments.read)");
     const t = await getThing(this.env, id, kind);
     return t ? this.plain(t) : null;
   }

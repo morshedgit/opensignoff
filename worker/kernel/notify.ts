@@ -21,7 +21,7 @@ import { emailFooter, fallbackSubject, FOOTER_LINK_STANDIN } from "./email-chann
 import type { KernelEnv } from "./env.ts";
 import { NOT_INTERNATIONAL, resolveChannel, type OutboundChannel } from "./outbound.ts";
 import { takeSendSlot } from "./send-limits.ts";
-import { marketingSmsProblem, smsOptOutLine } from "./providers.ts";
+import { smsOptOutLine } from "./providers.ts";
 import { channelProblem, say } from "./gate.ts";
 import { defaultCountryCode } from "./phone.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
@@ -256,8 +256,8 @@ export async function deliverContactMessage(env: KernelEnv, plugin: string, appr
   let outgoing = message;
   if (message.channel === "sms" && purpose.kind === "marketing") {
     if (!stored.footer?.text) return { ok: false, error: "no opt-out line was approved with this marketing text message; nothing was sent", reason: NO_SMS_LINE_REASON };
-    const problem = await marketingSmsProblem(env);
-    if (problem) return { ok: false, error: "the text message provider does not report STOP replies; nothing was sent", reason: problem };
+    const cp = await channelProblem(env, "sms", "marketing");
+    if (cp) return { ok: false, error: cp.code === "no-business" ? "the business name and address are not set; nothing was sent" : "the text message provider does not report STOP replies; nothing was sent", reason: say(cp, "sent") };
     outgoing = { ...message, body: `${message.body}\n${stored.footer.text}` };
   }
   // The Owner's provider for the channel, or the kernel's default (issue

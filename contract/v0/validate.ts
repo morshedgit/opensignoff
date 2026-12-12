@@ -995,6 +995,11 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
           ref(c.source, "query", `${at}/source`);
           if (c.move !== undefined) ref(c.move, "command", `${at}/move`);
           break;
+        case "View":
+          if (minorOf(m.contractVersion) < 5) add("manifest.contract-feature", F, at, 'View is new in contract 0.5; set "contractVersion": "0.5" in manifest.json and ui.json');
+          ref(c.source, "query", `${at}/source`);
+          if (c.save !== undefined) ref(c.save, "command", `${at}/save`);
+          break;
         case "ApprovalCard":
           if (!APPROVAL_SOURCES().some((s) => scopes.has(s))) {
             add("ui.approval-scope", F, at, `ApprovalCard lists approvals this plugin creates; it needs one of ${APPROVAL_SOURCES().join(", ")}`);

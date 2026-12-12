@@ -104,6 +104,8 @@ async function kindProblems(env: KernelEnv, kind: Kind, t: { id?: string; name: 
       if (typeof d.html === "string") {
         const r = await checkEmailHtml(d.html);
         if (!r.ok) out.push(...r.problems.map((p) => `html: ${p}`));
+        // Stored as the check wrote it out, so what is kept is what was checked.
+        else d.html = r.html;
       }
       return out;
     }
@@ -165,6 +167,7 @@ async function kindProblems(env: KernelEnv, kind: Kind, t: { id?: string; name: 
 function mayWrite(actor: StoreActor, kind: Kind, thing: Thing | null, patch: Record<string, unknown>): string | null {
   if (actor.kind === "user") return actor.role === "staff" ? "Only an Owner or a Marketer changes things in the store." : null;
   const m = actor.manifest;
+  if (kind.name === "segment") return "a plugin keeps segments through CRM.saveSegment (crm.segments.write)";
   if (!effectiveScopes(m.scopes).includes("store.write")) return `plugin ${m.name} does not hold store.write`;
   if (!thing) return null;
   if (thing.owner === m.name) return null;
@@ -294,6 +297,7 @@ export async function requestPagePublish(env: KernelEnv, id: string, by: { userI
   if (!t) return { ok: false, status: 404, code: "page.unknown", problems: ["No page has that id."] };
   if (t.owner !== "core") return { ok: false, status: 409, code: "page.owner", problems: ["This page belongs to a plugin; the plugin asks to publish it."] };
   const { preparePage, PUBLISH_SCOPE, MAX_PENDING_PUBLISH } = await import("./pages.ts");
+  const { PENDING_LIMIT_ERROR } = await import("./approvals.ts");
   const d = t.data;
   const r = await preparePage(env, "core", { path: d.path, title: d.title ?? t.name, ...(d.description !== undefined ? { description: d.description } : {}), html: d.html ?? "", ...(d.css !== undefined ? { css: d.css } : {}) } as never);
   if (!r.ok) return { ok: false, status: 422, code: "page.invalid", problems: r.problems.map((p) => p.message) };
@@ -309,7 +313,7 @@ export async function requestPagePublish(env: KernelEnv, id: string, by: { userI
     } as never);
     return { ok: true, ticket: ticket as never };
   } catch (err) {
-    if (!(err instanceof Error) || !/pending/i.test(err.message)) throw err;
+    if (!(err instanceof Error) || !err.message.includes(PENDING_LIMIT_ERROR)) throw err;
     return { ok: false, status: 409, code: "page.too-many-pending", problems: [`${MAX_PENDING_PUBLISH} pages already wait for sign-off. Decide some first.`] };
   }
 }

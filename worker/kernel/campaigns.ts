@@ -29,9 +29,9 @@
 //   the footer's business, the daily sending limit), at most once per
 //   campaign and contact. Nobody is ever added: the list can only shrink.
 import { approvalQueue, CAMPAIGN_SCOPE, CORE_REQUESTER, type Approval } from "./approvals.ts";
-import { renderEmailHtml } from "./email-html.ts";
+import { checkEmailHtml, renderEmailHtml } from "./email-html.ts";
 import { channelProblem, say } from "./gate.ts";
-import { deleteThing, getThing, insertThing } from "./store.ts";
+import { deleteThing, getThing, insertThing, StoreFull } from "./store.ts";
 import { errorMessage, sha256, type KernelEnv } from "./env.ts";
 import { getUser, listUsers } from "./identity.ts";
 import { businessForTemplate, deliverContactMessage, footerFor, NO_SMS_BUSINESS, notifyUsers, resolveChannel, smsFooterFor, SMS_BODY_MAX, type StoredContactMessage, type StoredFooter } from "./notify.ts";
@@ -145,7 +145,9 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
   if (cp) throw new CampaignInputError(422, `campaign.${cp.code}`, say(cp, "created"));
   const segment = await getSegment(env, input.segmentId);
   if (!segment) throw new CampaignInputError(404, "segment.unknown", "No such segment.");
-  const thing = await insertThing(env, {
+  let thing: Awaited<ReturnType<typeof insertThing>>;
+  try {
+    thing = await insertThing(env, {
     kind: "campaign",
     owner: "core",
     name,
@@ -153,6 +155,10 @@ export async function createCampaign(env: KernelEnv, input: CampaignInput, by: {
     by: by.userId,
     links: [{ field: "segment", to: segment.id }],
   });
+  } catch (err) {
+    if (err instanceof StoreFull) throw new CampaignInputError(409, "store.full", "There is no room for another campaign in the store. Delete old campaigns first. Nothing was created.");
+    throw err;
+  }
   try {
     return await sendCampaign(env, thing.id, by);
   } catch (err) {
@@ -182,7 +188,11 @@ export async function sendCampaign(env: KernelEnv, thingId: string, by: { userId
     if (!t) throw new CampaignInputError(422, "template.unknown", "The campaign's template no longer exists. Nothing was created.");
     if (ch === "sms" && t.data.subject !== undefined) bad("A text message has no subject; this template has one.");
     template = readCampaignMessage({ subject: t.data.subject, body: t.data.text }, ch);
-    html = ch === "email" && typeof t.data.html === "string" ? t.data.html : null;
+    if (ch === "email" && typeof t.data.html === "string") {
+      const checked = await checkEmailHtml(t.data.html);
+      if (!checked.ok) throw new CampaignInputError(422, "template.invalid", `The template's HTML is refused: ${checked.problems.join(" ")} Nothing was created.`);
+      html = checked.html;
+    }
     templateRef = { id: t.id, name: t.name, revision: t.revision };
   } else {
     template = readCampaignMessage({ subject: d.subject, body: d.body }, ch);
@@ -353,7 +363,8 @@ export async function campaignPayload(env: KernelEnv, a: Approval): Promise<Reco
     channel: req.channel,
     purpose: { kind: "marketing" },
     template: req.template,
-    ...(req.html !== undefined ? { html: req.html } : {}),
+    // The card frames each sample's HTML from /api/approvals/<id>/email/<n>.
+    ...(req.html !== undefined ? { html: req.html, approvalId: a.approvalId } : {}),
     ...(req.templateRef ? { templateRef: req.templateRef } : {}),
     segment: req.segment,
     audience: { ...req.audience, recipients: rows.length, frozen: req.audience.recipients, removed: req.audience.recipients - rows.length },
@@ -398,9 +409,11 @@ export async function performCampaign(env: KernelEnv, a: Approval): Promise<unkn
   if (n === 0) return end("Every recipient of this campaign was removed before it was approved, so nothing was sent.");
   const refusal = campaignRefusal(await sendingSettings(env), n);
   if (refusal) return end(refusal.replace("Nothing was created.", "Nothing was sent."));
-  // The business on the footer and the channel's conditions are checked by
-  // the gate at each recipient's release; a refusal that holds for everyone
-  // stops the campaign there with its reason (classify, "stop").
+  // The channel's conditions, from the gate, once for the whole list; the
+  // business on the footer is checked at each recipient's release, and a
+  // refusal that holds for everyone stops the campaign there (classify).
+  const cp = await channelProblem(env, row.channel, "marketing");
+  if (cp) return end(say(cp, "sent"));
   const at = new Date().toISOString();
   const r = await db.prepare("UPDATE campaigns SET state = 'sending', approved_by = ?, approved_at = ? WHERE id = ? AND state = 'pending'").bind(a.decidedBy?.userId ?? null, at, row.id).run();
   if ((r.meta.changes ?? 0) === 0) return failed("This campaign is no longer waiting for sign-off, so nothing was sent.");
