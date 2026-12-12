@@ -11,10 +11,12 @@
 // recorded on top.
 //
 // The plugin here welcomes every new contact by email. Its automation starts
-// on the kernel's crm.contact.created event, waits an hour and sends one
-// marketing email. TEST_TIME_SCALE makes the hour three seconds, so what is
-// recorded right after a contact is saved is on record when the step runs.
-// The email leaves through the test channel (FakeCore).
+// on the kernel's crm.contact.created event, waits two hours and sends one
+// marketing email. TEST_TIME_SCALE makes the two hours six seconds, so what
+// is recorded right after a contact is saved is on record when the step
+// runs. The three contacts are added one after another before the first
+// test, so their waits overlap. The email leaves through the test channel
+// (FakeCore).
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -37,6 +39,10 @@ let owner: Session;
 let client: Client;
 // The approval that turned the automation on.
 let automationApproval: string;
+// The three contacts, by how their consent to marketing email was recorded.
+let inApp: string;
+let throughMcp: string;
+let impliedToo: string;
 
 const WORKER = `
 export default {
@@ -71,12 +77,12 @@ function welcomeBundle() {
   const m = JSON.parse(b["manifest.json"]);
   const input = { type: "object", required: ["contactId"], additionalProperties: false, properties: { contactId: { type: "string", minLength: 1, maxLength: 100 } } };
   m.actions = m.actions.map((a: { name: string }) => ({ ...a, inputSchema: input }));
-  m.workflows = [{ name: "welcome", description: "An hour after a contact is added, the welcome email.", steps: [{ sleep: "1 hour" }, { call: "sendWelcome" }] }];
+  m.workflows = [{ name: "welcome", description: "Two hours after a contact is added, the welcome email.", steps: [{ sleep: "2 hours" }, { call: "sendWelcome" }] }];
   m.automations = [
     {
       name: AUTOMATION,
       title: "Welcome email",
-      description: "One welcome email to each new contact, an hour after they are added.",
+      description: "One welcome email to each new contact, two hours after they are added.",
       workflow: "welcome",
       trigger: { event: "crm.contact.created" },
       messages: [{ action: "sendWelcome", channel: "email", subject: SUBJECT, body: BODY }],
@@ -145,6 +151,18 @@ before(async () => {
   assert.equal(t.status, 201, JSON.stringify(t.body));
   client = new Client({ name: "opensignoff-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+
+  // Each contact is added over MCP, which starts its welcome run, and its
+  // consent is recorded at once, well inside the run's wait.
+  // 1. Consent a person recorded in the app.
+  inApp = await saveContact({ name: "Avery Example", email: "avery@example.com" });
+  assert.equal((await A.post(`/contacts/${inApp}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+  // 2. Consent recorded through the MCP client, and nothing else.
+  throughMcp = await saveContact({ name: "Blake Example", email: "blake@example.com", consent: { email: "agreed" } });
+  // 3. The same, and a purchase the plugin recorded: implied consent.
+  impliedToo = await saveContact({ name: "Carter Example", email: "carter@example.com", consent: { email: "agreed" } });
+  const bought = await A.post(`/plugins/${PLUGIN}/actions/bought`, { input: { contactId: impliedToo } }, owner);
+  assert.equal(bought.status, 200, JSON.stringify(bought.body));
 });
 
 after(async () => {
@@ -154,8 +172,8 @@ after(async () => {
 
 describe("an approved automation and consent recorded through an MCP client", () => {
   test("consent recorded in the app: the welcome email goes out under the automation's approval, with no ticket of its own", async () => {
-    const id = await saveContact({ name: "Avery Example", email: "avery@example.com" });
-    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    const id = inApp;
+    assert.equal((await consentOf(id)).how, "recorded by a workspace user");
     await settled(id);
     assert.deepEqual(
       (await sentTo(id)).map((s) => [s.to, s.approvalId, s.message.subject, s.message.body]),
@@ -167,7 +185,7 @@ describe("an approved automation and consent recorded through an MCP client", ()
   });
 
   test("consent recorded through an MCP client: nothing goes out under the automation; the email waits as its own ticket, which says why", async () => {
-    const id = await saveContact({ name: "Blake Example", email: "blake@example.com", consent: { email: "agreed" } });
+    const id = throughMcp;
     assert.equal((await consentOf(id)).how, MCP_MARK);
     await settled(id);
     assert.deepEqual(await sentTo(id), [], "nothing is sent without a sign-off");
@@ -196,12 +214,11 @@ describe("an approved automation and consent recorded through an MCP client", ()
   });
 
   test("a plugin's implied consent keeps the message covered, whatever an MCP client recorded on top of it", async () => {
-    const id = await saveContact({ name: "Carter Example", email: "carter@example.com", consent: { email: "agreed" } });
-    const bought = await A.post(`/plugins/${PLUGIN}/actions/bought`, { input: { contactId: id } }, owner);
-    assert.equal(bought.status, 200, JSON.stringify(bought.body));
+    const id = impliedToo;
     // The rule's answer is the MCP record (express outranks implied), yet the
     // consent does not depend on it: the purchase alone would do.
     assert.equal((await consentOf(id)).how, MCP_MARK);
+    assert.ok((await history(id)).some((h) => h.kind === "consent.implied"), "the plugin's purchase is on record");
     await settled(id);
     assert.deepEqual(
       (await sentTo(id)).map((s) => [s.to, s.approvalId]),
