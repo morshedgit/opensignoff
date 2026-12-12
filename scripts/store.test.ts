@@ -228,6 +228,7 @@ describe("a designed HTML email: inline styles and an uploaded logo", () => {
     const html = await r.text();
     assert.match(html, /style="display:inline-block;padding:12px 20px;background-color:#7a1f3d;color:#ffffff;border-radius:6px;text-decoration:none" rel="noopener noreferrer">Book now<\/a>/);
     assert.match(html, /bgcolor="#f4f1ee"/);
+    assert.match(html, /<body><div style="overflow:hidden"><table /, "the template sits in a clipped box before the footer");
     const src = new RegExp(`<img src="(/api/approvals/${approvalId}/email-images/${logo}\\?t=[^"]+)"`).exec(html);
     assert.ok(src, html);
     // The frame sends no cookie: the signed link alone serves the image.

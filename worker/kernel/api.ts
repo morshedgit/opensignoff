@@ -865,8 +865,8 @@ route("POST", "/store/page/:id/publish", OWNER_MARKETER, async (c) => {
 });
 
 // The HTML version of a campaign email as one of its sample recipients
-// gets it, for the approval card's frame: no script, no network, no
-// same-origin (docs/store.md section 6).
+// gets it, for the approval card's frame: no script, no network but its
+// own signed image links, no same-origin (docs/store.md section 6).
 route("GET", "/approvals/:id/email/:n", ANY_ROLE, async (c) => {
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
   const n = Number(c.req.param("n"));

@@ -251,7 +251,7 @@ test("an HTML email: html and text together, each with the business footer and t
   const m = b.sent[0];
   assert.ok(m.text.startsWith("Your refill is due.\n\n-- \nNail Studio\n"), m.text);
   assert.match(m.html, /^<!DOCTYPE html>/);
-  assert.match(m.html, /<h1>Hi Jane<\/h1><p>Your refill is due\.<\/p><\/div><hr>/);
+  assert.match(m.html, /<body><div style="overflow:hidden"><h1>Hi Jane<\/h1><p>Your refill is due\.<\/p><\/div><hr>/);
   assert.match(m.html, /Nail Studio<br>1 Main St, Example City/);
   assert.match(m.html, /To stop, reply to this email and ask to unsubscribe\./);
 });

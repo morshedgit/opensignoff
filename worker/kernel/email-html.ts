@@ -5,17 +5,19 @@
 // The check is the page sanitizer's safe list (page-sanitizer.ts) in its
 // email mode: no script, no <style> element, no event handler, every
 // element closed as a browser would build it, so nothing in the template
-// can reach or hide what the kernel adds after it. Email mode adds inline
+// can reach what the kernel adds after it. Email mode adds inline
 // `style` attributes (a declaration list that loads nothing), the old email
 // attributes and <font color>. Email has no public page to resolve against,
 // so no form and no relative link: links are absolute https: or mailto:.
 // An image is an uploaded raster asset (`asset:<id>`), sent as its absolute
-// public URL, https://<public origin>/_os/a/<id>.
+// public URL, https://<public origin>/_os/a/<id>. Styles cannot hide the
+// footer: the kernel wraps the template in a box with overflow:hidden, so
+// nothing in it (a zero height, a huge line, a float) can spill over the
+// footer, and negative values are refused besides.
 import { publicAssets } from "./assets.ts";
 import type { KernelEnv } from "./env.ts";
 import type { PageAsset } from "./page-check.ts";
-import { ASSET_PATH, checkPage, escAttr, escText } from "./page-sanitizer.ts";
-import { publicOrigin } from "./public-site.ts";
+import { acceptedOrigin, ASSET_PATH, checkPage, escAttr, escText } from "./page-sanitizer.ts";
 import { renderTemplate, TemplateError, type MessageTemplate } from "../../src/shell/template.ts";
 
 // Links are checked against a stand-in origin: a relative link resolves to
@@ -26,6 +28,16 @@ const STAND_IN = "https://email.invalid";
 // asset:<id> (what a template stores; it checks back to itself). `sent`:
 // the same with each image at its absolute public URL (what a campaign
 // freezes and sends). `assets`: each image with the SHA-256 of its bytes.
+// The workspace's public origin (PUBLIC_ORIGIN), as public-site.ts reads it.
+function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
+  try {
+    const u = new URL(env.PUBLIC_ORIGIN?.trim() ?? "");
+    return acceptedOrigin(u) ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export type EmailHtmlCheck = { ok: true; html: string; sent: string; assets: PageAsset[] } | { ok: false; problems: string[] };
 
 function blankInTag(html: string): boolean {
@@ -94,7 +106,7 @@ export function emailDocument(bodyHtml: string, footer: { business: { name: stri
         : `<p>You are getting this email because you agreed to hear from ${escText(b.name)}. To stop, reply to this email and ask to unsubscribe.</p>`,
     );
   }
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div>${bodyHtml}</div><hr><div>${lines.join("")}</div></body></html>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div style="overflow:hidden">${bodyHtml}</div><hr><div>${lines.join("")}</div></body></html>`;
 }
 
 export { TemplateError };
