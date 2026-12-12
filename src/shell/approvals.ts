@@ -1478,6 +1478,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   sections.push(...formsSections(c, m, installed !== null, affectedPages));
   sections.push(...messageClassSections(c, m, installed !== null));
   sections.push(...contactFieldSections(c, m, installed !== null));
+  sections.push(...storeSections(c, m, installed !== null));
   sections.push(...providerSections(c, m, installed !== null));
 
   // Contract 0.3 (issue #22): who may run each action that limits it. An
@@ -1635,6 +1636,28 @@ function providerSections(c: BundleChanges, m: Manifest | undefined, upgrade: bo
             h("ul", {}, types.map((t) => h("li", {}, h("code", {}, one(t.value)), `: ${t.event === "hard_bounce" ? "a hard bounce (nothing more is sent to it)" : t.event === "complaint" ? "a spam complaint (no more marketing email)" : "a STOP reply (no more marketing text messages)"}`))),
           ]
         : null,
+    ),
+  ];
+}
+
+// Contract 0.5 (docs/store.md section 5): what the plugin keeps in the
+// store, shown at install, and on an update that adds, changes or removes
+// any of it (validateUpgrade changedStore). Titles are plugin text.
+function storeSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
+  const store = (m as { store?: { kinds?: unknown; fields?: unknown } } | undefined)?.store;
+  const changed = upgrade ? (c.report as { changedStore?: unknown } | undefined)?.changedStore === true : store !== undefined;
+  if (!changed) return [];
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  const kinds = Array.isArray(store?.kinds) ? store!.kinds.filter((x): x is Record<string, unknown> => isObj(x)) : [];
+  const fields = Array.isArray(store?.fields) ? store!.fields.filter((x): x is Record<string, unknown> => isObj(x)) : [];
+  return [
+    h(
+      "section",
+      { class: "consent store-decl" },
+      h("h3", {}, upgrade ? "What it keeps in your store after this update (you consent to this again)" : "What it keeps in your store"),
+      kinds.length ? [h("h4", {}, "Its own kinds of thing"), h("ul", {}, kinds.map((k) => h("li", {}, one(k.plural), " (", h("code", {}, one(k.name)), ")")))] : null,
+      fields.length ? [h("h4", {}, "Details it adds to your things"), h("ul", {}, fields.map((f) => h("li", {}, one(f.title), " on each ", one(f.kind), " (", h("code", {}, one(f.name)), ")")))] : null,
+      !kinds.length && !fields.length ? h("p", {}, "Nothing: this update removes what it kept in your store. Its values are kept with its data.") : null,
     ),
   ];
 }

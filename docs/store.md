@@ -164,9 +164,10 @@ A manifest field `store`:
 
 - `kinds`: 1 to 10 kinds, each named `<plugin>.<name>` in the store; fields of the types in section 1 except `json` and `html`, and links to built-in kinds or the plugin's own.
 - `fields`: 1 to 20 fields the plugin adds to a built-in kind (not to a plugin's kind). Stored as `<plugin>.<name>`; the plugin writes them, people see them in the app and over MCP.
-- Scopes `store.read` (stub `STORE`: `list`, `get`, `kinds`) and `store.write` (`save`, `delete`; includes reading). Neither needs approval: nothing in the store leaves the system.
+- Scopes `store.read` (stub `STORE`: `list`, `get`) and `store.write` (`save`, `delete`; includes reading). Neither needs approval: nothing in the store leaves the system. A plugin reads and writes segments through `CRM` (`crm.segments.read`, `crm.segments.write`), which leaves out rules it may not read; `STORE` refuses the `segment` kind.
+- The install and update cards show the declaration: the plugin's kinds and the fields it adds.
 - A bundle that uses any of this says `0.5` (`manifest.contract-feature`). `validateUpgrade` lists `changedStore` (a kind or field added, changed or removed), which needs consent again.
-- On uninstall the plugin's things and kinds stay with its kept data and are deleted with it, like contact field values. A plugin with `store.write` is asked to confirm a contact deletion, like one with `crm.fields.write`.
+- On uninstall the plugin's things stay with its kept data and are deleted with it (its things, and its fields on other things), like contact field values.
 
 **What changes for installed plugins:** 0.1 to 0.4 bundles validate and run unchanged, with one difference: `NOTIFY.contact` for an email now throws at the ask (no ticket) when the business name and address or the sender address are not set, where before it made a ticket that failed after approval. `CRM.saveSegment` and `CRM.listSegments` keep their shape; they now read and write the store. A plugin that holds templates in its own database keeps doing so; to let campaigns use them it writes them to the store with `store.write`.
 
@@ -177,9 +178,10 @@ A manifest field `store`:
 - **Rendering**: the four blanks are filled with the same values as the text, each HTML-escaped. Defaults are written by the template's author.
 - **The footer in both parts**: the text part ends with the footer of docs/kernel.md section 11; the HTML part ends with the same lines as HTML after a rule (`<hr>`), with the unsubscribe link as a link. The kernel writes it; nothing in the template can change it.
 - **The binding**: `env.EMAIL.send({ from, to, subject, text, html, replyTo, headers })`; `html` and `text` together are the documented form (developers.cloudflare.com, Email Service "Email Sending Workers API", checked 2026-12-12).
-- **Provider plugins** (contract 0.4 descriptions): a description may take the kernel field `html`. A description without it sends the text part only; the campaign card says "Sent as plain text by <provider>" when that is the carrier.
+- **Provider plugins** (contract 0.4 descriptions) send the text part only: a description has no `html` field yet.
 - **Blanks** in HTML are allowed in text only, never inside an attribute; links must be absolute `https:` or `mailto:`.
-- **The card** shows the subject, the text part and the HTML part, and the footer the kernel adds. The HTML part is shown in a frame served by `GET /api/approvals/:id/email` with `content-security-policy: default-src 'none'; sandbox` (no scripts, no network, no same-origin). The digest covers the frozen HTML.
+- **The card** shows the subject, the text part and the HTML part, and the footer the kernel adds. The HTML part of each sample is shown in a frame served by `GET /api/approvals/:id/email/:n` with `content-security-policy: default-src 'none'; frame-ancestors 'self'; sandbox` (no scripts, no network, no same-origin). The digest covers the frozen HTML.
+- **Where the check runs**: when a template is saved (it is stored as the check wrote it out) and again when a campaign is asked for, which freezes the checked HTML in the send record and the ticket.
 
 ## 7. A plugin's custom view (contract 0.5)
 
