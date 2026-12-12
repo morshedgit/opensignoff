@@ -327,6 +327,15 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
         id,
         contactId,
       );
+      // A send card's sample of recipients.
+      sql.exec(
+        `UPDATE approvals SET request = json_set(request, '$.sample', (SELECT json_group_array(CASE WHEN json_extract(s.value, '$.contactId') = ? THEN json_object('contactId', ?, 'name', NULL, 'email', ?) ELSE json(s.value) END) FROM json_each(request, '$.sample') s))
+          WHERE id = ? AND json_type(request, '$.sample') = 'array'`,
+        contactId,
+        marker,
+        marker,
+        id,
+      );
       for (const t of terms) {
         sql.exec(
           "UPDATE approvals SET title = replace(title, ?, ?), request = replace(request, ?, ?), comment = CASE WHEN comment IS NULL THEN NULL ELSE replace(comment, ?, ?) END, result = CASE WHEN result IS NULL THEN NULL ELSE replace(result, ?, ?) END WHERE id = ?",

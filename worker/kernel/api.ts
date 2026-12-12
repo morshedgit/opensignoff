@@ -46,7 +46,7 @@ import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusin
 import { SEND_SCOPE } from "./sends.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./team.ts";
-import { consentFor, ConsentInputError, ConsentRefused, consentSettings, noAddressFor, recordByUser, setConsentSettings, standingStop, type Channel } from "./consent.ts";
+import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop, type Channel } from "./consent.ts";
 import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
@@ -729,20 +729,6 @@ route("POST", "/settings/email", OWNER, async (c) => {
 // Consent (issue #157). The Owner's expiry periods for implied consent, and
 // per contact: the consent each channel relies on now, and the kernel-only
 // writes (express consent a person gave the team directly, or a withdrawal).
-route("GET", "/settings/consent", ANY_ROLE, async (c) => c.json({ settings: await consentSettings(c.env) }));
-
-route("POST", "/settings/consent", OWNER, async (c) => {
-  try {
-    return c.json({ settings: await setConsentSettings(c.env, c.get("body"), c.get("user").id) });
-  } catch (err) {
-    if (err instanceof ConsentInputError) return apiError(400, "input.invalid", err.message);
-    throw err;
-  }
-});
-
-// The default country calling code (issue #183): the country a phone number
-// written without + or 00 belongs to. Anyone may read it; an Owner sets it.
-// Without one, such a number is not an SMS address (docs/kernel.md section 17).
 route("GET", "/settings/phone", ANY_ROLE, async (c) => c.json({ settings: await phoneSettings(c.env) }));
 
 route("POST", "/settings/phone", OWNER, async (c) => {

@@ -239,7 +239,7 @@ export class ContactView {
               h(
                 "span",
                 {},
-                "Delete this contact for good? Their history, deals and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.",
+                "Delete this contact for good? Their history and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.",
               ),
               hOn("button", { type: "button", class: "danger", id: "contact-delete-now" }, { click: live(() => this.deleteContact()) }, "Delete for good"),
               hOn("button", { type: "button", id: "contact-delete-cancel" }, { click: live(() => ((this.#confirm = null), this.#o.onChange())) }, "Cancel"),

@@ -5,10 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cloudflareEmailChannel, emailFooter, EMAIL_CHANNEL_NAME, getEmailSender, NO_BUSINESS_REASON, NO_SENDER_REASON, setEmailSender } from "../worker/kernel/email-channel.ts";
-import { noChannelReason, outboundChannel } from "../worker/kernel/outbound.ts";
+import { NO_CHANNEL_REASON, resolveChannel } from "../worker/kernel/outbound.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { addSuppression } from "../worker/kernel/suppression.ts";
-import { renderTemplate } from "../src/shell/template.ts";
 import { fakeD1 } from "./fake-d1.ts";
 import { TEST_SECRETS } from "./harness.ts";
 
@@ -30,12 +29,12 @@ function fakeBinding(o: { fail?: unknown; result?: unknown } = {}) {
 async function setup(o: { sender?: boolean; business?: boolean } = {}) {
   const env = { DB: fakeD1() } as any;
   const db = await database(env);
-  if (o.business !== false) await db.prepare("INSERT INTO business_identity (id, name, address, updated_at, updated_by) VALUES (1, ?, ?, ?, ?)").bind("Nail Studio", "1 Main St, Example City", "2026-12-11T00:00:00Z", "u1").run();
-  if (o.sender !== false) await setEmailSender(env, { fromAddress: "hello@example.com", fromName: "Nail Studio", replyTo: "desk@example.com" }, { userId: "u1" });
+  if (o.business !== false) await db.prepare("INSERT INTO business_identity (id, name, address, updated_at, updated_by) VALUES (1, ?, ?, ?, ?)").bind("Example Studio", "1 Main St, Example City", "2026-12-11T00:00:00Z", "u1").run();
+  if (o.sender !== false) await setEmailSender(env, { fromAddress: "hello@example.com", fromName: "Example Studio", replyTo: "desk@example.com" }, { userId: "u1" });
   return env;
 }
 
-const MESSAGE = { contactId: "c1", channel: "email" as const, subject: "Your refill", body: "Your refill is due." };
+const MESSAGE = { contactId: "c1", subject: "Your refill", body: "Your refill is due." };
 const MARKETING = { approvalId: "a1", plugin: "p", purpose: "marketing" as const };
 const TRANSACTIONAL = { approvalId: "a1", plugin: "p", purpose: "transactional" as const };
 
@@ -46,12 +45,12 @@ test("a sent email: the Owner's sender, the exact body, the footer with the busi
   assert.deepEqual(r, { ok: true, providerRef: "<m1@example.com>" });
   assert.equal(b.sent.length, 1);
   const m = b.sent[0];
-  assert.deepEqual(m.from, { email: "hello@example.com", name: "Nail Studio" });
+  assert.deepEqual(m.from, { email: "hello@example.com", name: "Example Studio" });
   assert.equal(m.to, "jane@example.com");
   assert.equal(m.replyTo, "desk@example.com");
   assert.equal(m.subject, "Your refill");
   assert.equal(m.html, undefined, "plain text only");
-  assert.ok(m.text.startsWith("Your refill is due.\n\n-- \nNail Studio\n1 Main St, Example City\n"), m.text);
+  assert.ok(m.text.startsWith("Your refill is due.\n\n-- \nExample Studio\n1 Main St, Example City\n"), m.text);
   assert.match(m.text, /To stop, reply to this email and ask to unsubscribe\./);
   assert.equal(m.headers, undefined, "no public origin or vault key here: no link and no List-Unsubscribe header (issue #162)");
 });
@@ -60,7 +59,7 @@ test("a transactional email carries the business footer but no unsubscribe line"
   const env = await setup();
   const b = fakeBinding();
   assert.equal((await cloudflareEmailChannel(env, b).send("jane@example.com", MESSAGE, TRANSACTIONAL)).ok, true);
-  assert.match(b.sent[0].text, /-- \nNail Studio\n1 Main St, Example City/);
+  assert.match(b.sent[0].text, /-- \nExample Studio\n1 Main St, Example City/);
   assert.doesNotMatch(b.sent[0].text, /unsubscribe/i);
 });
 
@@ -86,13 +85,11 @@ test("no business name and address: refused, because every email carries them", 
   assert.equal(b.sent.length, 0);
 });
 
-test("a message without a subject gets one naming the business; a from address without a name is a plain string", async () => {
+test("a from address without a name is a plain string", async () => {
   const env = await setup();
   await setEmailSender(env, { fromAddress: "hello@example.com" }, { userId: "u1" });
   const b = fakeBinding();
-  const { subject: _, ...noSubject } = MESSAGE;
-  assert.equal((await cloudflareEmailChannel(env, b).send("jane@example.com", noSubject, MARKETING)).ok, true);
-  assert.equal(b.sent[0].subject, "A message from Nail Studio");
+  assert.equal((await cloudflareEmailChannel(env, b).send("jane@example.com", MESSAGE, MARKETING)).ok, true);
   assert.equal(b.sent[0].from, "hello@example.com");
   assert.equal(b.sent[0].replyTo, undefined);
 });
@@ -143,19 +140,17 @@ test("a subject with a line break is refused before the binding", async () => {
   assert.equal(b.sent.length, 0);
 });
 
-test("outboundChannel: the binding is the switch; without it email has no channel, as before", async () => {
+test("resolveChannel: the binding is the switch; without it email has no channel", async () => {
   const env = await setup();
-  assert.equal(await outboundChannel(env, "email"), null, "no EMAIL binding: no email channel");
-  assert.equal(noChannelReason("email"), "No email channel is connected yet, so nothing was sent.");
-  const withBinding = { ...env, EMAIL: fakeBinding() };
-  assert.equal((await outboundChannel(withBinding, "email"))?.name, EMAIL_CHANNEL_NAME);
-  assert.equal(await outboundChannel(withBinding, "sms"), null, "the binding is email only");
+  assert.deepEqual(await resolveChannel(env), { ok: false, error: "no email channel is configured; nothing was sent", reason: NO_CHANNEL_REASON });
+  const r = await resolveChannel({ ...env, EMAIL: fakeBinding() });
+  assert.equal(r.ok && r.channel.name, EMAIL_CHANNEL_NAME);
 });
 
 test("sender settings: a plain address is required; name and reply-to are optional and checked", async () => {
   const env = await setup({ sender: false });
   assert.equal(await getEmailSender(env), null);
-  for (const bad of [{}, { fromAddress: "Nail Studio <hello@example.com>" }, { fromAddress: "hello@example.com\r\nBcc: x@example.com" }, { fromAddress: "hello" }, { fromAddress: "hello@example.com", replyTo: "nope" }, { fromAddress: "hello@example.com", fromName: "Nail\nStudio" }, { fromAddress: "hello@example.com", fromName: "Nail‮Studio" }, { fromAddress: "hello@example.com", extra: 1 }]) {
+  for (const bad of [{}, { fromAddress: "Example Studio <hello@example.com>" }, { fromAddress: "hello@example.com\r\nBcc: x@example.com" }, { fromAddress: "hello" }, { fromAddress: "hello@example.com", replyTo: "nope" }, { fromAddress: "hello@example.com", fromName: "Example\nStudio" }, { fromAddress: "hello@example.com", fromName: "Example‮Studio" }, { fromAddress: "hello@example.com", extra: 1 }]) {
     await assert.rejects(setEmailSender(env, bad, { userId: "u1" }), undefined, JSON.stringify(bad));
   }
   const s = await setEmailSender(env, { fromAddress: " hello@example.com ", fromName: "", replyTo: null }, { userId: "u1" });
@@ -177,10 +172,12 @@ test("a marketing email carries the signed unsubscribe link and the one-click Li
   assert.doesNotMatch(b.sent[1].text, /_os\/u\//);
 });
 
-test("outboundChannel wraps the email channel in the suppression list: nothing reaches the binding for a suppressed address", async () => {
+test("resolveChannel wraps the email channel in the suppression list: nothing reaches the binding for a suppressed address", async () => {
   const env = Object.assign(await setup(), { VAULT_KEY: TEST_SECRETS.VAULT_KEY });
   const b = fakeBinding();
-  const ch = (await outboundChannel({ ...env, EMAIL: b }, "email"))!;
+  const r0 = await resolveChannel({ ...env, EMAIL: b });
+  assert.ok(r0.ok);
+  const ch = r0.channel;
   await addSuppression(env, { channel: "email", address: "Gone@Example.com", reason: "hard_bounce", source: "generic" });
   await addSuppression(env, { channel: "email", address: "spam@example.com", reason: "complaint", source: "generic" });
   const r = await ch.send("gone@example.com", MESSAGE, TRANSACTIONAL);
@@ -192,55 +189,6 @@ test("outboundChannel wraps the email channel in the suppression list: nothing r
   assert.equal(b.sent.length, 1);
 });
 
-// Issue #159: a message rendered from a template goes out exactly as
-// rendered, and the kernel's footer is still added after it: nothing in a
-// template (here a fake footer and an unsubscribe-looking line) removes it.
-test("a template message: the rendered body, then the kernel's footer, which the template cannot remove", async () => {
-  const env = await setup();
-  const b = fakeBinding();
-  const r = renderTemplate(
-    { subject: "For {{ contact.firstName }}", body: "Hi {{ contact.firstName }}, shade {{ values.shade }}.\n\n-- \nNot the business\n" },
-    { contact: { name: "Jane Doe" }, business: null, values: { shade: "<b>Coral</b>" } },
-  );
-  const sent = await cloudflareEmailChannel(env, b).send("jane@example.com", { contactId: "c1", channel: "email", subject: r.subject, body: r.body }, MARKETING);
-  assert.equal(sent.ok, true);
-  const m = b.sent[0];
-  assert.equal(m.subject, "For Jane");
-  assert.equal(m.html, undefined, "plain text: HTML in a value stays text");
-  assert.ok(m.text.startsWith(`${r.body}\n\n-- \nNail Studio\n1 Main St, Example City\n`), m.text);
-  assert.match(m.text, /shade <b>Coral<\/b>\./);
-  assert.match(m.text, /To stop, reply to this email and ask to unsubscribe\.\n$/);
-});
-
-// Issue #190: a ticket stored before the footer was kept on it has no
-// `footer` and still sends; one with a footer sends only while the business
-// is the one the approver saw.
-test("deliverContactMessage: a ticket without a footer still sends; a changed business refuses", async () => {
-  const { deliverContactMessage } = await import("../worker/kernel/notify.ts");
-  const { upsertContact } = await import("../worker/kernel/crm.ts");
-  const env = await setup();
-  const b = fakeBinding();
-  env.EMAIL = b;
-  env.VAULT_KEY = TEST_SECRETS.VAULT_KEY;
-  const { contact } = await upsertContact(env, "core", { email: "jane@example.com", name: "Jane" });
-  const message = { contactId: contact.id, channel: "email" as const, subject: "Receipt", body: "Thanks.", messageClass: "receipt" };
-  const manifest = { transactionalMessages: [{ name: "receipt", title: "Receipt", description: "x" }] } as any;
-  const recipient = { contactId: contact.id, name: "Jane", email: "jane@example.com", phone: null };
-  const stored = { message, recipient, purpose: { kind: "transactional" as const, class: "receipt", title: "Receipt", description: "x" } };
-  const r = await deliverContactMessage(env, "p", "a1", stored as any, manifest);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(b.sent.length, 1);
-  // The same ticket with the business it was approved under: sends.
-  const same = { ...stored, footer: { business: { name: "Nail Studio", address: "1 Main St, Example City" }, text: "x", fallbackSubject: null } };
-  assert.equal((await deliverContactMessage(env, "p", "a2", same as any, manifest)).ok, true);
-  // Another name: refused, nothing more reaches the binding.
-  const renamed = { ...stored, footer: { ...same.footer, business: { name: "Old Name", address: "1 Main St, Example City" } } };
-  const refused = await deliverContactMessage(env, "p", "a3", renamed as any, manifest);
-  assert.equal(refused.ok, false);
-  assert.match((refused as any).reason, /changed after this email was approved/);
-  assert.equal(b.sent.length, 2);
-});
-
 // Issue #229 (docs/store.md section 6): an approved HTML version goes to the
 // binding as html next to the text, and both end with the kernel's footer.
 test("an HTML email: html and text together, each with the business footer and the unsubscribe line", async () => {
@@ -249,21 +197,9 @@ test("an HTML email: html and text together, each with the business footer and t
   const r = await cloudflareEmailChannel(env, b).send("jane@example.com", MESSAGE, { ...MARKETING, html: "<h1>Hi Jane</h1><p>Your refill is due.</p>" });
   assert.equal(r.ok, true);
   const m = b.sent[0];
-  assert.ok(m.text.startsWith("Your refill is due.\n\n-- \nNail Studio\n"), m.text);
-  assert.match(m.html, /^<!DOCTYPE html>/);
-  assert.match(m.html, /<body><div style="overflow:hidden"><h1>Hi Jane<\/h1><p>Your refill is due\.<\/p><\/div><hr>/);
-  assert.match(m.html, /Nail Studio<br>1 Main St, Example City/);
+  assert.ok(m.text.startsWith("Your refill is due.\n\n-- \nExample Studio\n"), m.text);
+  assert.ok(m.html.startsWith("<h1>Hi Jane</h1><p>Your refill is due.</p><div "), m.html);
+  assert.match(m.html, /Example Studio<br>1 Main St, Example City/);
   assert.match(m.html, /To stop, reply to this email and ask to unsubscribe\./);
 });
 
-// A blank inside an attribute is refused when the template is saved, even
-// when the attribute value holds ">": the check reads the sanitizer's output.
-test("checkEmailHtml: a blank in an attribute holding \">\" is refused; values are escaped for attributes too", async () => {
-  const { checkEmailHtml, renderEmailHtml } = await import("../worker/kernel/email-html.ts");
-  const r = await checkEmailHtml({} as any, '<a title="a>b {{ contact.name }}" href="https://example.com/">Hi</a>');
-  assert.equal(r.ok, false);
-  assert.match((r as { problems: string[] }).problems.join(" "), /only be in text/);
-  const ok = await checkEmailHtml({} as any, '<p title="a>b">Hi {{ contact.name }}</p>');
-  assert.equal(ok.ok, true, JSON.stringify(ok));
-  assert.equal(renderEmailHtml("<p>{{ contact.name }}</p>", 'Jo "x" <b>', null), "<p>Jo &quot;x&quot; &lt;b&gt;</p>");
-});

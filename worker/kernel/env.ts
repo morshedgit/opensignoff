@@ -159,7 +159,7 @@ export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | nu
   if (!raw) return null;
   try {
     const u = new URL(raw);
-    const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+    const local = u.hostname === "localhost" || u.hostname.endsWith(".localhost");
     return u.protocol === "https:" || (u.protocol === "http:" && local) ? u.origin : null;
   } catch {
     return null;

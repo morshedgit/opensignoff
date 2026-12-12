@@ -6,8 +6,8 @@ Open-source, AI-first alternative to GoHighLevel for small businesses. A slim ke
 
 ## How it works
 
-- A small **kernel** owns identity, the business graph (contacts, companies, deals, one timeline), durable workflows, events and the approval queue.
-- **Everything else is a plugin**: a four-file bundle (`manifest.json`, `schema.sql`, `ui.json`, `worker.ts`) that runs in a sandboxed Dynamic Worker with its own SQLite database and only the permissions its manifest declares.
+- A small **kernel** owns identity, contacts with their consent and one timeline, a store whose kinds plugins declare, durable workflows, events, the approval queue, and one gate for every email sent and page published.
+- **Everything else is a plugin**: a bundle (`manifest.json`, `migrations/`, `ui.json`, `worker.ts`) that runs in a sandboxed Dynamic Worker with its own SQLite database and only the permissions its manifest declares.
 - **Your AI writes the plugins.** opensignoff exposes an MCP server. Your AI client describes, generates and installs plugins through it, and orchestrates work across them.
 - **Human sign-off.** Anything that publishes, sends, spends or installs waits in an approval queue.
 

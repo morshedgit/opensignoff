@@ -230,7 +230,7 @@ How the integration hands the local hosts to the Worker (spike E2; the Vite plug
 
 `add` appends, only when absent, to `.gitignore`: `opensignoff.local.json`, `.dev.vars*`, `.wrangler/`.
 
-`http:` is accepted for the public origin only when its host is `localhost` or `*.localhost`, in the dispatcher and in the kernel's page and form routes (`acceptedOrigin`, `worker/kernel/page-sanitizer.ts`), so public pages work under `astro dev` and `astro preview`. `add` refuses a local domain and a local `--public-origin` (they belong in `opensignoff.local.json`). The build check refuses `localhost` values in the output config of a production build.
+`http:` is accepted for the public origin only when its host is `localhost` or `*.localhost`, in the dispatcher and in the kernel (`publicOrigin` in `worker/kernel/env.ts`), so public pages work under `astro dev` and `astro preview`. `add` refuses a local domain and a local `--public-origin` (they belong in `opensignoff.local.json`). The build check refuses `localhost` values in the output config of a production build.
 
 ### 4.6 The domain and the account check (issue #147)
 
@@ -266,7 +266,7 @@ The plan lists the full `routes` after the edit, the domains the next deploy kee
 | | `/mcp` | The MCP server |
 | | `/` and `/_os/app/*` | The shell's files, through `env.ASSETS`, with the shell's security headers set in code. `GET` and `HEAD` only; any other method is `405`. A path with anything but letters, digits, `_`, `.`, `-` and `/` (a `%`-escape, for instance) is `404` and never reaches `ASSETS`. `/` fetches `/_os/app/`; the assets layer redirects `/_os/app/index.html` there (spike E2). |
 | | anything else | `404`, plain text. Never a site page, never a public page. |
-| public host (from `OS_PUBLIC_ORIGIN`) | `/_os/a/*`, `/_os/f/*`, `/_os/c/*` (the double opt-in confirmation, issue #157), `/_os/u/*` (the unsubscribe link) and `/_os/p/*` (provider events, issue #162) | The public router (today's `servePublic`), with `Cookie` and `Authorization` deleted first |
+| public host (from `OS_PUBLIC_ORIGIN`) | `/_os/a/*`, `/_os/f/*`, `/_os/c/*` (forwarded, but the public router has no route there now), `/_os/u/*` (the unsubscribe link) and `/_os/p/*` (signed suppression events) | The public router (today's `servePublic`), with `Cookie` and `Authorization` deleted first |
 | | other `/_os/*`, including `/_os/app/*`, in any spelling (`/_OS/`, `/%5Fos/`, `//_os/`, double-encoded `/%255Fos/`, or next to a bad escape such as `%ZZ`: each valid `%XX` is decoded on its own, until the path stops changing or six passes have run, and a path still holding a valid `%XX` after the sixth is reserved too: issues #139, #142) | `404`. Never handed to the site, whose assets layer could serve the shell's files. |
 | | anything else | The site: the `site` handler of section 4.4 (the adapter's `cf()` helper, not `handle()`, spike E2). When its answer is `404` for a `GET` or `HEAD` and the path is a valid page path, the public router is asked; if it also answers `404`, or fails (`5xx` or an error), the site's own `404` goes back: a kernel error never replaces a site answer (R5). |
 | `OS_APP_HOST` with a trailing dot (`app.example.com.`) | any | `404`, plain text: not the admin app's origin, and never the site (issue #139). |

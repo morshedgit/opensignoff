@@ -40,50 +40,11 @@ import { activeSuppression, normalizeAddress, suppressedText } from "./suppressi
 export type Channel = "email" | "sms";
 export type Purpose = "marketing";
 export const CHANNELS: readonly Channel[] = ["email", "sms"];
-export type ImpliedReason = "purchase" | "enquiry";
 
 export class ConsentInputError extends Error {}
 const bad = (m: string): never => {
   throw new ConsentInputError(m);
 };
-
-// ---------------------------------------------------------------------------
-// Owner settings
-// ---------------------------------------------------------------------------
-
-export type ConsentSettings = { impliedPurchaseDays: number; impliedEnquiryDays: number; updatedAt: string | null; updatedBy: string | null };
-// About 2 years after a purchase, 6 months after an enquiry (issue #157).
-export const DEFAULT_CONSENT_SETTINGS = { impliedPurchaseDays: 730, impliedEnquiryDays: 183 } as const;
-export const MAX_IMPLIED_DAYS = 3650;
-
-export async function consentSettings(env: Pick<KernelEnv, "DB">): Promise<ConsentSettings> {
-  const db = await database(env);
-  const r = await db.prepare("SELECT implied_purchase_days, implied_enquiry_days, updated_at, updated_by FROM consent_settings WHERE id = 1").first<{ implied_purchase_days: number; implied_enquiry_days: number; updated_at: string; updated_by: string }>();
-  if (!r) return { ...DEFAULT_CONSENT_SETTINGS, updatedAt: null, updatedBy: null };
-  return { impliedPurchaseDays: r.implied_purchase_days, impliedEnquiryDays: r.implied_enquiry_days, updatedAt: r.updated_at, updatedBy: r.updated_by };
-}
-
-const days = (v: unknown, name: string): number =>
-  Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_IMPLIED_DAYS ? (v as number) : bad(`${name} must be a whole number of days from 1 to ${MAX_IMPLIED_DAYS}`);
-
-// Owner only (api.ts). A change applies to implied consent recorded from
-// then on; a record keeps the expiry it was given.
-export async function setConsentSettings(env: Pick<KernelEnv, "DB">, input: unknown, userId: string): Promise<ConsentSettings> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) bad("settings must be an object");
-  const i = input as Record<string, unknown>;
-  for (const k of Object.keys(i)) if (k !== "impliedPurchaseDays" && k !== "impliedEnquiryDays") bad(`unknown field ${k}`);
-  const purchase = days(i.impliedPurchaseDays, "impliedPurchaseDays");
-  const enquiry = days(i.impliedEnquiryDays, "impliedEnquiryDays");
-  const db = await database(env);
-  const now = new Date().toISOString();
-  await db
-    .prepare(
-      "INSERT INTO consent_settings (id, implied_purchase_days, implied_enquiry_days, updated_at, updated_by) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET implied_purchase_days = excluded.implied_purchase_days, implied_enquiry_days = excluded.implied_enquiry_days, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
-    )
-    .bind(purchase, enquiry, now, userId)
-    .run();
-  return { impliedPurchaseDays: purchase, impliedEnquiryDays: enquiry, updatedAt: now, updatedBy: userId };
-}
 
 // ---------------------------------------------------------------------------
 // Records
@@ -114,41 +75,6 @@ async function contactExists(db: D1Database, contactId: unknown): Promise<string
   if (typeof contactId !== "string" || contactId === "") bad("contactId must be a string");
   if (!(await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first())) bad(`contact ${contactId as string} does not exist`);
   return contactId as string;
-}
-
-// CRM.recordImpliedConsent (crm.consent.write). The plugin names the contact,
-// the channel and what happened; the kernel sets the expiry.
-export async function recordImplied(env: KernelEnv, plugin: string, input: unknown, now = Date.now()): Promise<{ consentId: string; expiresAt: string }> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) bad("input must be an object");
-  const i = input as Record<string, unknown>;
-  for (const k of Object.keys(i)) if (!["contactId", "channel", "reason", "at"].includes(k)) bad(`unknown field ${k}`);
-  const channel = channelOf(i.channel);
-  if (i.reason !== "purchase" && i.reason !== "enquiry") bad("reason must be purchase or enquiry");
-  const reason = i.reason as ImpliedReason;
-  let at = now;
-  if (i.at !== undefined) {
-    const t = typeof i.at === "string" && /^\d{4}-\d{2}-\d{2}T/.test(i.at) ? Date.parse(i.at) : NaN;
-    if (Number.isNaN(t)) bad("at must be an ISO 8601 timestamp");
-    if (t > now + 5 * 60_000) bad("at must not be in the future");
-    at = t;
-  }
-  const db = await database(env);
-  const contactId = await contactExists(db, i.contactId);
-  const s = await consentSettings(env);
-  const expiresAt = new Date(at + (reason === "purchase" ? s.impliedPurchaseDays : s.impliedEnquiryDays) * 86400_000).toISOString();
-  const id = crypto.randomUUID();
-  await db
-    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, expires_at, created_at) VALUES (?, ?, 'marketing', ?, 'implied', 'active', ?, ?, ?, ?, ?)")
-    .bind(id, contactId, channel, reason, plugin, new Date(at).toISOString(), expiresAt, new Date(now).toISOString())
-    .run();
-  // Every record shows on the timeline, so a plugin recording "purchase"
-  // again and again to keep consent alive is visible (PR #175 review).
-  await appendHistory(env, plugin, contactId, {
-    kind: "consent.implied",
-    summary: `Implied consent to marketing ${channelWords(channel)} recorded: the contact ${reason === "purchase" ? "bought from you" : "asked you something"}; it expires on ${expiresAt.slice(0, 10)}`,
-    data: { consentId: id, channel, reason, expiresAt },
-  });
-  return { consentId: id, expiresAt };
 }
 
 // "Agreed" is recorded for an address: the one the contact has on the
@@ -402,14 +328,6 @@ export async function withdrawFor(env: KernelEnv, contactId: string, channel: Ch
   return insertWithdrawal(db, env, contactId, channel, how, null);
 }
 
-// The statement that writes the express consent of a public form, next to
-// its `consents` row (same id) holding the exact text shown.
-export function formConsentStatement(db: D1Database, o: { id: string; contactId: string; plugin: string; pending: boolean; at: string }): D1PreparedStatement {
-  return db
-    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'express', ?, 'public form', ?, ?, ?)")
-    .bind(o.id, o.contactId, o.pending ? "pending" : "active", o.plugin, o.at, o.at);
-}
-
 // ---------------------------------------------------------------------------
 // The rule
 // ---------------------------------------------------------------------------
@@ -482,61 +400,4 @@ export function noConsentText(c: Exclude<ConsentBasis, { valid: true }>, channel
     default:
       return `This contact has not consented to marketing ${ch}, so a marketing message cannot be sent to them.`;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Double opt-in: the confirmation token and the confirmation
-// ---------------------------------------------------------------------------
-
-const CONFIRM_LABEL = "opensignoff-consent-confirm-v1";
-export const CONFIRM_PATH = "/_os/c/";
-export const CONFIRM_MAX_AGE_MS = 30 * 86400_000;
-// At most one confirmation email per contact a day, whatever is submitted.
-export const CONFIRM_RESEND_MS = 86400_000;
-const CONFIRM_RE = /^v1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{13})\.([A-Za-z0-9_-]{43})$/;
-const confirmMessage = (id: string, at: number) => new TextEncoder().encode(`v1\n${id}\n${at}`);
-
-export async function signConfirm(env: Pick<KernelEnv, "VAULT_KEY">, consentId: string, at: number): Promise<string> {
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, CONFIRM_LABEL), confirmMessage(consentId, at)));
-  return `v1.${consentId}.${at}.${b64url(sig)}`;
-}
-
-// The consent id, or null for a token that is malformed, forged or too old.
-export async function verifyConfirm(env: Pick<KernelEnv, "VAULT_KEY">, token: string, now = Date.now()): Promise<string | null> {
-  const m = token.length <= 200 ? CONFIRM_RE.exec(token) : null;
-  if (!m) return null;
-  const at = Number(m[2]);
-  if (now - at > CONFIRM_MAX_AGE_MS || at - now > 60_000) return null;
-  const sig = unb64url(m[3]);
-  if (!sig) return null;
-  return (await crypto.subtle.verify("HMAC", await derivedKey(env, CONFIRM_LABEL), sig, confirmMessage(m[1], at))) ? m[1] : null;
-}
-
-export type PendingLookup = { state: "pending" | "active"; contactId: string } | null;
-export async function pendingConsent(env: Pick<KernelEnv, "DB">, consentId: string): Promise<PendingLookup> {
-  const db = await database(env);
-  const r = await db.prepare("SELECT state, contact_id FROM contact_consents WHERE id = ? AND basis = 'express'").bind(consentId).first<{ state: "pending" | "active"; contact_id: string }>();
-  return r ? { state: r.state, contactId: r.contact_id } : null;
-}
-
-// One guarded UPDATE: a pending row becomes active once. True when this call
-// confirmed it.
-export async function confirmConsent(env: Pick<KernelEnv, "DB">, consentId: string, now = Date.now()): Promise<boolean> {
-  const db = await database(env);
-  const r = await db.prepare("UPDATE contact_consents SET state = 'active', confirmed_at = ? WHERE id = ? AND basis = 'express' AND state = 'pending'").bind(new Date(now).toISOString(), consentId).run();
-  return r.meta.changes > 0;
-}
-
-// Claims the day's one confirmation email for this contact. True when the
-// caller may send it.
-export async function claimConfirmSend(env: Pick<KernelEnv, "DB">, consentId: string, contactId: string, now = Date.now()): Promise<boolean> {
-  const db = await database(env);
-  const since = new Date(now - CONFIRM_RESEND_MS).toISOString();
-  const r = await db
-    .prepare(
-      "UPDATE contact_consents SET confirm_sent_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM contact_consents WHERE contact_id = ? AND channel = 'email' AND confirm_sent_at IS NOT NULL AND confirm_sent_at > ?)",
-    )
-    .bind(new Date(now).toISOString(), consentId, contactId, since)
-    .run();
-  return r.meta.changes > 0;
 }

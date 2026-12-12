@@ -1,7 +1,9 @@
 // Issue #162: the unsubscribe link, the suppression list and signed provider
 // events (docs/kernel.md section 19). Public requests go to the PublicSite
 // entrypoint in-process (the /test/public-loopback route); the stand-in
-// site and its binding are covered by scripts/public-site.test.ts.
+// site and its binding are covered by scripts/public-site.test.ts. Sends are
+// GATE.send tickets: consent and the suppression list are checked for each
+// recipient when the approved send goes out, so a refused one is "skipped".
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
@@ -17,17 +19,16 @@ let A: ReturnType<typeof api>;
 let owner: Session;
 let marketer: Session;
 const P = `unsub-${process.pid % 1000}`;
-const RECEIPT = { name: "receipt", title: "Receipt", description: "What was bought. No offers." };
 
 before(async () => {
   k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN } });
   A = api(k);
   owner = await A.setup();
   // An email carries the business name and address; the ask refuses one without them.
-  assert.equal((await A.post("/settings/business", { name: "Nail Studio", address: "1 Main St, Example City" }, owner)).status, 200);
+  assert.equal((await A.post("/settings/business", { name: "Example Studio", address: "1 Main St, Example City" }, owner)).status, 200);
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   const res = await k.post("/test/plugins/install", {
-    bundle: bundle({ name: P, scopes: ["notify.contact", "crm.contacts.write", "crm.timeline.read"], transactionalMessages: [RECEIPT] }),
+    bundle: bundle({ name: P, scopes: ["gate.send", "crm.contacts.write", "crm.timeline.read"] }),
   });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
@@ -66,17 +67,20 @@ async function contactWithEmailConsent(): Promise<{ id: string; email: string }>
 }
 const emailConsent = async (id: string) => (await A.get(`/contacts/${id}/consent`, owner)).body.consent.marketing.email;
 const history = async (id: string) => (await stubOk("CRM", "getHistory", [id])) as { kind: string; source: string; summary: string; data?: any }[];
-const offer = (contactId: string) => stub("NOTIFY", "contact", [{ contactId, channel: "email", subject: "Offer", body: "20% off this week." }]);
-const receipt = (contactId: string) => stub("NOTIFY", "contact", [{ contactId, channel: "email", subject: "Receipt", body: "Paid: 40.00", messageClass: "receipt" }]);
+const ask = async (contactId: string, purpose: "marketing" | "transactional") =>
+  (await stubOk("GATE", "send", [{ to: [contactId], purpose, subject: purpose === "marketing" ? "Offer" : "Receipt", html: "<p>Hello</p>", text: "Hello" }])).approvalId as string;
 const outbound = async () => ((await k.get(`/test/fake-core/log?plugin=${P}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND");
 
-async function approve(id: string) {
-  const list = (await A.get("/approvals?state=all", owner)).body.approvals as any[];
-  const a = list.find((x) => x.approvalId === id);
-  const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(a.payload) }, owner);
+// Approves the send; it goes out as part of the approval. The one recipient's
+// outcome: status sent or skipped, with the kernel's reason.
+async function approve(id: string): Promise<{ status: string; reason: string | null }> {
+  const card = (await A.get(`/approvals/${id}`, owner)).body.approval;
+  const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  return (await k.get(`/test/approvals/${id}`)).body.result.value;
+  return (await k.get(`/test/sends/${id}`)).body.recipients[0];
 }
+const offer = async (contactId: string) => approve(await ask(contactId, "marketing"));
+const receipt = async (contactId: string) => approve(await ask(contactId, "transactional"));
 
 async function events(body: unknown, o: { secret?: string; ts?: number; provider?: string; sig?: string | null } = {}) {
   const raw = typeof body === "string" ? body : JSON.stringify(body);
@@ -117,17 +121,17 @@ describe("the unsubscribe link", () => {
       assert.equal(g.headers["cache-control"], "no-store");
     }
     assert.equal((await emailConsent(c.id)).basis, "express", "GET changed nothing");
-    assert.equal((await offer(c.id)).ok, true, "a marketing email can still be queued");
+    assert.equal((await offer(c.id)).status, "sent", "a marketing email still goes");
 
     const p = await pub(path, { method: "POST", headers: { origin: ORIGIN } });
     assert.equal(p.status, 200);
     assert.ok(p.text.includes(UNSUBSCRIBED_BODY));
     assert.equal((await emailConsent(c.id)).status, "withdrawn");
     const refused = await offer(c.id);
-    assert.equal(refused.ok, false);
-    assert.equal(refused.error, "This contact withdrew consent to marketing email, so a marketing message cannot be sent to them. Nothing was queued.");
-    // A transactional message is not marketing: still allowed.
-    assert.equal((await receipt(c.id)).ok, true);
+    assert.equal(refused.status, "skipped");
+    assert.equal(refused.reason, "This contact withdrew consent to marketing email, so a marketing message cannot be sent to them. Nothing was sent.");
+    // A transactional message is not marketing: still sent.
+    assert.equal((await receipt(c.id)).status, "sent");
     // Pressed again: the same page, one withdrawal record.
     assert.equal((await pub(path, { method: "POST", headers: { origin: ORIGIN } })).text, p.text);
     const w = (await history(c.id)).filter((h) => h.kind === "consent.withdrawn");
@@ -203,7 +207,7 @@ describe("provider events and the suppression list", () => {
     assert.ok(!JSON.stringify(st.body).includes(secret), "the secret is shown once only");
   });
 
-  test("negative: an unsigned, wrongly signed, stale or unknown-provider callback is refused with one answer and changes nothing", async () => {
+  test("negative: an unsigned, wrongly signed, or stale callback is refused with one answer and changes nothing", async () => {
     const c = await contactWithEmailConsent();
     const body = { events: [{ type: "hard_bounce", channel: "email", address: c.email }] };
     const raw = JSON.stringify(body);
@@ -215,13 +219,14 @@ describe("provider events and the suppression list", () => {
       ["malformed header", await events(body, { sig: "sha256=abc" })],
       ["stale", await events(body, { secret, ts: ts - 600 })],
       ["future", await events(body, { secret, ts: ts + 600 })],
-      ["unknown provider", await events(body, { secret, provider: "acme" })],
     ] as const) {
       assert.equal(r.status, 401, what);
       assert.equal(r.text, PROVIDER_REFUSED_TEXT, what);
     }
+    // A provider the kernel does not know: no such route.
+    assert.equal((await events(body, { secret, provider: "acme" })).status, 404);
     assert.equal((await A.get(`/suppressions?address=${encodeURIComponent(c.email)}`, owner)).body.suppressions.length, 0);
-    assert.equal((await receipt(c.id)).ok, true);
+    assert.equal((await receipt(c.id)).status, "sent");
     // Size is capped before anything else is read.
     const big = await events({ events: [{ type: "hard_bounce", channel: "email", address: c.email, note: "x".repeat(70_000) }] }, { secret });
     assert.equal(big.status, 413);
@@ -229,9 +234,9 @@ describe("provider events and the suppression list", () => {
     assert.equal((await events({ events: [] }, { secret })).status, 400);
   });
 
-  test("a hard bounce suppresses the address for every message, at queue time and at send time; the Owner sees and removes it", async () => {
+  test("a hard bounce suppresses the address for every message, even one approved before it; the Owner sees and removes it", async () => {
     const c = await contactWithEmailConsent();
-    const waiting = await stubOk("NOTIFY", "contact", [{ contactId: c.id, channel: "email", subject: "Receipt", body: "Paid", messageClass: "receipt" }]);
+    const waiting = await ask(c.id, "transactional");
     const r = await events(
       {
         events: [
@@ -245,16 +250,16 @@ describe("provider events and the suppression list", () => {
     );
     assert.equal(r.status, 200, r.text);
     assert.deepEqual(JSON.parse(r.text), { accepted: 1, ignored: 3 });
-    // Queue time: transactional included.
+    // Transactional included.
     const t = await receipt(c.id);
-    assert.equal(t.ok, false);
-    assert.equal(t.error, "Email to this address bounced permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the address works again. Nothing was queued.");
-    assert.match((await offer(c.id)).error!, /bounced permanently/);
-    // Send time: the ticket made before the bounce sends nothing.
-    const v = await approve(waiting.approvalId);
-    assert.equal(v.ok, false);
-    assert.match(v.reason, /bounced permanently.*Nothing was sent\.$/);
-    assert.ok(!(await outbound()).some((e) => e.args[0].approvalId === waiting.approvalId));
+    assert.equal(t.status, "skipped");
+    assert.equal(t.reason, "Email to this address bounced permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the address works again. Nothing was sent.");
+    assert.match((await offer(c.id)).reason!, /bounced permanently/);
+    // The ticket asked for before the bounce sends nothing.
+    const v = await approve(waiting);
+    assert.equal(v.status, "skipped");
+    assert.match(v.reason!, /bounced permanently.*Nothing was sent\.$/);
+    assert.ok(!(await outbound()).some((e) => e.args[0].approvalId === waiting));
     // The timeline says so in kernel words; the provider's text is nowhere.
     const h = (await history(c.id)).filter((x) => x.kind === "suppression.added");
     assert.equal(h.length, 1);
@@ -287,7 +292,7 @@ describe("provider events and the suppression list", () => {
     assert.equal((await A.call("DELETE", `/suppressions/${list[0].id}`, { session: owner })).status, 200);
     assert.equal((await A.call("DELETE", `/suppressions/${list[0].id}`, { session: owner })).status, 404);
     assert.equal((await A.get(`/suppressions?address=${encodeURIComponent(c.email)}`, owner)).body.suppressions.length, 0);
-    assert.equal((await receipt(c.id)).ok, true);
+    assert.equal((await receipt(c.id)).status, "sent");
   });
 
   test("a complaint stops marketing email only, and withdraws the contact's email consent", async () => {
@@ -297,22 +302,11 @@ describe("provider events and the suppression list", () => {
     assert.equal((await emailConsent(c.id)).status, "withdrawn");
     assert.match(JSON.stringify((await history(c.id)).filter((h) => h.kind === "consent.withdrawn").at(-1)!.summary), /marked an email as spam/);
     // The list is checked before consent, so its reason is the one given.
-    assert.match((await offer(c.id)).error!, /marked an earlier email as spam/);
-    assert.equal((await receipt(c.id)).ok, true, "a transactional message still goes");
+    assert.match((await offer(c.id)).reason!, /marked an earlier email as spam/);
+    assert.equal((await receipt(c.id)).status, "sent", "a transactional message still goes");
     // Even after an Owner records express consent again, the complaint
     // keeps marketing email from this address until the Owner removes it.
     assert.equal((await A.post(`/contacts/${c.id}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
-    assert.equal((await offer(c.id)).error, "This person marked an earlier email as spam, so no marketing email is sent to this address. Nothing was queued.");
-  });
-
-  test("a STOP reply stops marketing texts to the number and withdraws SMS consent", async () => {
-    const phone = `+1555${String(process.pid % 1000).padStart(3, "0")}0${++n}`.slice(0, 13);
-    const { contact } = await stubOk("CRM", "upsertContact", [{ phone }]);
-    assert.equal((await A.post(`/contacts/${contact.id}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
-    const r = await events({ events: [{ type: "stop", channel: "sms", address: phone.replace(/^(\+\d)(\d{3})/, "$1 ($2) ") }] }, { secret });
-    assert.deepEqual(JSON.parse(r.text), { accepted: 1, ignored: 0 });
-    assert.equal((await A.get(`/contacts/${contact.id}/consent`, owner)).body.consent.marketing.sms.status, "withdrawn");
-    assert.equal((await stub("NOTIFY", "contact", [{ contactId: contact.id, channel: "sms", body: "Offer" }])).error, "This person replied STOP, so no marketing text messages are sent to this number. Nothing was queued.");
-    assert.equal((await stub("NOTIFY", "contact", [{ contactId: contact.id, channel: "sms", body: "Paid", messageClass: "receipt" }])).ok, true);
+    assert.equal((await offer(c.id)).reason, "This person marked an earlier email as spam, so no marketing email is sent to this address. Nothing was sent.");
   });
 });

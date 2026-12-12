@@ -36,15 +36,18 @@ export async function searchContacts(env: KernelEnv, input: unknown, now = Date.
   }
   if (s.fields !== undefined) {
     if (!Array.isArray(s.fields) || s.fields.length > 10) bad("fields must be a list of at most 10 conditions");
-    const declared = new Map<string, string>();
-    for (const p of await installedPlugins(env)) for (const f of p.manifest.contactFields ?? []) declared.set(`${p.name}.${f.name}`, f.type);
+    const declared = new Map<string, { type: string; options?: readonly string[] }>();
+    for (const p of await installedPlugins(env)) for (const f of p.manifest.contactFields ?? []) declared.set(`${p.name}.${f.name}`, f);
     for (const f of s.fields) {
       if (!isObj(f)) bad("each field condition must be an object");
       const key = short(f.field, "field", 81);
-      const type = declared.get(key) ?? bad(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
+      const decl = declared.get(key) ?? bad(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
+      const type = decl.type;
       const dot = key.indexOf(".");
-      const base = "SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ?";
-      binds.push(key.slice(0, dot), key.slice(dot + 1));
+      // A value kept from before an upgrade changed the field's type or
+      // options is not read (contact-fields.ts), so it is not found either.
+      const base = `SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ? AND v.type = ?${decl.options ? " AND v.text_value IN (SELECT value FROM json_each(?))" : ""}`;
+      binds.push(key.slice(0, dot), key.slice(dot + 1), type, ...(decl.options ? [JSON.stringify(decl.options)] : []));
       const num = type === "number" || type === "boolean";
       if (f.is !== undefined && f.in !== undefined) bad(`${key}: give is or in, not both`);
       if (f.is !== undefined) {

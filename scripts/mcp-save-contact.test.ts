@@ -101,7 +101,7 @@ describe("save_contact: any role saves a contact, under their own name", () => {
       assert.match(tool.description ?? "", /Record "agreed" only when your user tells you that this person agreed/);
       assert.match(tool.description ?? "", /never infer it/);
       assert.match(tool.description ?? "", /kept under your user's name, marked as made through an MCP client/);
-      assert.match(tool.description ?? "", /The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone/);
+      assert.match(tool.description ?? "", /The approval card of a send that relies on it says so\./);
       assert.match(tool.description ?? "", /It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app/);
       assert.match(tool.description ?? "", /an address on that channel; a phone number is one only when it is in full international form \(\+ or 00, then the country code\) or the workspace's default country completes it/);
       assert.match(
@@ -115,7 +115,7 @@ describe("save_contact: any role saves a contact, under their own name", () => {
   });
 
   test("Staff adds a contact by phone; the timeline says who, and that it came through an MCP client", async () => {
-    const r = await ok("staff", "save_contact", { name: "Sam Example", phone: "+1 202 555 0143", tags: ["walk-in"] });
+    const r = await ok("staff", "save_contact", { name: "Sam Example", phone: "+1 202 555 0143", tags: ["visitor"] });
     assert.equal(r.created, true);
     assert.equal(r.changed, true);
     assert.equal(r.consent, undefined);
@@ -137,7 +137,7 @@ describe("save_contact: any role saves a contact, under their own name", () => {
     assert.equal(r.contact.id, id);
     assert.equal(r.contact.name.text, "Sam Q. Example");
     assert.equal(r.contact.email.text, "sam@example.com");
-    assert.deepEqual(r.contact.tags.value, ["walk-in", "vip"]);
+    assert.deepEqual(r.contact.tags.value, ["visitor", "vip"]);
     // The answer says what the save put another value in the place of: the
     // name. The email was new and the tag was added, so neither was replaced.
     assert.deepEqual(r.replaced, { name: { kind: "untrusted_text", text: "Sam Example", source: "plugin" } });

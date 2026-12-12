@@ -849,6 +849,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `DROP TABLE IF EXISTS pages`,
       `DROP TABLE IF EXISTS page_versions`,
       `DROP TABLE IF EXISTS deals`,
+      `DROP TABLE IF EXISTS consent_settings`,
       `DELETE FROM thing_links WHERE from_id IN (SELECT id FROM things WHERE instr(kind, '.') = 0)`,
       `DELETE FROM things WHERE instr(kind, '.') = 0`,
       `CREATE TABLE IF NOT EXISTS sends (

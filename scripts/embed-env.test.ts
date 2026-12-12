@@ -107,7 +107,7 @@ describe("the kernel with only OS_ names (embedded entry)", () => {
 
     // A plugin action: the CRM stub the plugin holds is the embedded class
     // reached through ctx.exports, and the check-in starts a plugin Workflow.
-    const ck = await mcpCall(send, token, "call_plugin_action", { plugin: "salon-walkin", action: "checkIn", input: { name: "Embedded Person", phone: "+15550001313", service: "gel", shade: "blue" } });
+    const ck = await mcpCall(send, token, "call_plugin_action", { plugin: "event-checkin", action: "checkIn", input: { name: "Embedded Person", phone: "+15550001313", session: "demo", interest: "blue" } });
     const contact = await send(`${APP}/api/contacts/${ck.result.value.contactId}`, { headers: { cookie } });
     assert.equal(contact.status, 200, contact.text);
 
@@ -155,7 +155,7 @@ describe("schema guard: a recorded migration this kernel does not know", () => {
       [`${APP}/api/login`, { body: { email: "owner@example.test", password: "owner-password-1" } }],
       [`${APP}/mcp`, { body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }), headers: { authorization: "Bearer x", "content-type": "application/json", accept: "application/json, text/event-stream" } }],
       [`${PUBLIC}/_os/a/${UUID}`, {}],
-      [`${PUBLIC}/_os/f/salon-walkin/checkin`, { body: "name=x", headers: { "content-type": "application/x-www-form-urlencoded" } }],
+      [`${PUBLIC}/_os/f/event-checkin/checkin`, { body: "name=x", headers: { "content-type": "application/x-www-form-urlencoded" } }],
     ];
     for (const [url, o] of refused) {
       const r = await send(url, o);

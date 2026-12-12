@@ -47,10 +47,8 @@ const PATHS = [
   "/_os/app/approvals/",
   `/_os/a/${UUID}`,
   "/_os/a/",
-  "/_os/f/salon-walkin/checkin",
+  "/_os/f/event-checkin/checkin",
   "/_os/f/",
-  "/_os/c/v1.token",
-  "/_os/c/",
   "/_os/u/v1.email.x.y",
   "/_os/u/",
   "/_os/p/generic",
@@ -148,7 +146,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
     return "404";
   }
   if (reserved) {
-    if (kind === "public" && ["/_os/a/", "/_os/f/", "/_os/c/", "/_os/u/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
+    if (kind === "public" && ["/_os/a/", "/_os/f/", "/_os/u/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
     return "404";
   }
   return "site";

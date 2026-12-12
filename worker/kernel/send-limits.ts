@@ -1,25 +1,16 @@
-// Sending limits (issue #164, contract 0.3; owner decision 2026-12-11,
-// design review Q8: "Owner settings, defaults 2,000 recipients per campaign,
-// 1,000 messages per day, 50 waiting send requests per plugin").
+// Sending limits: three Owner settings, one row in `sending_settings`
+// (defaults below when there is no row), each change kept in
+// `sending_limit_changes`:
 //
-// Three Owner settings, one row in `sending_settings` (defaults below when
-// there is no row), each change kept in `sending_limit_changes`:
-//
-// - dailyMessages: messages to contacts sent per UTC day over every plugin
-//   and channel (or a channel's own lower limit, when a channel declares
-//   one). An approved send over it is not lost: it waits for the next UTC
-//   day (SendDeferred below; approvals.ts keeps it on the ticket and the
-//   every-minute cron sends it). Counted in `send_counters` when the message
-//   is handed to the channel; a send the channel refuses gives its place back.
-// - pendingPerPlugin: send requests (notify.contact and http.write tickets)
-//   one plugin may have waiting for sign-off. A new one over it is refused
-//   with the kernel's reason, and the Owners get one notice per plugin per
-//   UTC day.
-// - campaignRecipients: the most recipients one campaign may have.
-//   campaignRefusal is the check; campaigns.ts (issue #160, contract 0.4)
-//   calls it when a campaign is made, on its card and when it is approved.
-//
-// Day windows are UTC days, as for the public form caps (forms.ts, a24).
+// - dailyMessages: emails to contacts sent per UTC day over every plugin. An
+//   approved send over it waits for the next UTC day and the every-minute
+//   cron sends it. Counted in `send_counters` when the email is handed to the
+//   channel; an email the channel refuses gives its place back.
+// - pendingPerPlugin: send requests (gate.send and http.write tickets) one
+//   plugin may have waiting for sign-off. A new one over it is refused with
+//   the kernel's reason, and the Owners get one notice per plugin per UTC day.
+// - campaignRecipients: the most recipients one GATE.send may have
+//   (sends.ts checks it when the send is asked for).
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
 import { notifyTeam } from "./team.ts";
@@ -33,7 +24,7 @@ export const DEFAULT_SENDING_SETTINGS: Record<SettingName, number> = { campaignR
 export const SETTING_MAX: Record<SettingName, number> = { campaignRecipients: 1_000_000, dailyMessages: 1_000_000, pendingPerPlugin: 10_000 };
 
 // The scopes that count as a send request for the per-plugin pending cap.
-export const SEND_SCOPES: readonly string[] = ["notify.contact", "http.write"];
+export const SEND_SCOPES: readonly string[] = ["gate.send", "http.write"];
 
 export class SendingInputError extends Error {}
 const bad = (m: string): never => {

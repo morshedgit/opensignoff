@@ -165,7 +165,7 @@ before(async () => {
   siteP = p.w;
   urlP = p.url;
   const name = `snip-${process.pid % 1000}`;
-  const res = await k.post("/test/plugins/install", { bundle: bundle({ name, version: "1.0.0", scopes: ["pages.publish"] }) });
+  const res = await k.post("/test/plugins/install", { bundle: bundle({ name, version: "1.0.0", scopes: ["gate.publish"] }) });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const okr = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
   assert.equal(okr.body.approval.result?.value?.ok, true, JSON.stringify(okr.body));
@@ -173,7 +173,7 @@ before(async () => {
   assert.equal(up.status, 201, JSON.stringify(up.body));
   imageId = up.body.assetId;
   pagePath = `/snip${process.pid % 1000}-holidays`;
-  await publish(name, pagePath, "Holidays", `<img src="asset:${imageId}" alt="pic">`);
+  await publish(name, pagePath, "Holidays", `<img src="/_os/a/${imageId}" alt="pic">`);
   await publish(name, shadowPath, "Shadow");
   await publish(name, "/p/deals", "Deals");
 });
@@ -186,7 +186,7 @@ after(async () => {
 });
 
 async function publish(plugin: string, path: string, title: string, extra = "") {
-  const call = await k.post(`/test/plugins/${plugin}/actions/call`, { input: { o: { binding: "PAGES", method: "requestPublish", args: [{ path, title, description: "d", html: `<h1>${title}</h1>${extra}`, css: "" }] } } });
+  const call = await k.post(`/test/plugins/${plugin}/actions/call`, { input: { o: { binding: "GATE", method: "publish", args: [{ path, title, html: `<h1>${title}</h1>${extra}` }] } } });
   assert.equal(call.status, 200, JSON.stringify(call.body));
   assert.equal(call.body.result.ok, true, JSON.stringify(call.body));
   const id = call.body.result.value.approvalId;
@@ -214,7 +214,7 @@ describe("two Workers: the site wearing the snippet, and opensignoff", () => {
     const res = await hit(urlA, pagePath);
     assert.equal(res.status, 200);
     assert.match(await res.text(), /<h1>Holidays<\/h1>/);
-    assert.match(res.headers.get("content-security-policy") ?? "", /sandbox allow-forms/);
+    assert.match(res.headers.get("content-security-policy") ?? "", /frame-ancestors 'self'/);
     assert.equal(res.headers.get("set-cookie"), null);
     const head = await hit(urlA, pagePath, { method: "HEAD" });
     assert.equal(head.status, 200);

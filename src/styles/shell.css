@@ -259,21 +259,6 @@ pre.diff .flag { outline: 2px solid var(--bad); }
 pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; font-size: 1rem; }
 .one-time #mcp-address { user-select: all; overflow-wrap: anywhere; }
 .confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-/* Page sign-off (issue #93): the real page at desktop and phone widths in
-   sandboxed frames, the notice listing hidden characters beside them. */
-.page-preview { display: grid; gap: var(--pad); grid-template-columns: minmax(0, 1fr) minmax(14rem, 22rem); align-items: start; margin: 0.5rem 0 1rem; }
-.page-preview:not(:has(.hidden-chars)) { grid-template-columns: minmax(0, 1fr); }
-.preview-frames { display: grid; gap: var(--pad); grid-template-columns: minmax(0, 1fr) max-content; align-items: start; }
-.preview { margin: 0; min-width: 0; }
-.preview figcaption { color: var(--muted); font-size: 0.9rem; margin-bottom: 6px; }
-.frame-scroll { overflow-x: auto; border: 1px solid var(--edge); border-radius: var(--radius-s); max-width: 100%; }
-.preview-frame { display: block; border: 0; background: #fff; height: 40rem; }
-.preview-frame.desktop { width: 1280px; }
-.preview-frame.phone { width: 390px; }
-.hidden-chars { margin: 0; }
-.hidden-chars ul { max-height: 20rem; overflow-y: auto; }
-.page-image-list { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); }
-.hash { overflow-wrap: anywhere; font-size: 0.8rem; }
 /* The frame (issue #210). A menu column beside the page; up to 800px the
    menu is off screen and slides in over the page from the top bar's button
    (menu.ts). */
@@ -298,7 +283,6 @@ pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; fon
 .sub { padding-left: 14px; margin: 2px 0 6px; display: flex; flex-direction: column; gap: 2px; }
 .navlabel { margin: 0; padding: 0 10px; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
 .count { flex: none; min-width: 22px; padding: 0 6px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); font-size: 0.8rem; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
-.soon { flex: none; font-size: 0.72rem; color: var(--muted); border: 1px dashed var(--muted); border-radius: 4px; padding: 0 5px; line-height: 16px; white-space: nowrap; }
 /* A plugin's page: its name on a second line, inside the same row. */
 .from-plugin { border-radius: 12px; }
 .from-plugin:hover { background: var(--fill); }
@@ -372,13 +356,14 @@ time { white-space: nowrap; }
   /* An empty state keeps its room on a phone, as in the design. */
   .card.empty { padding: calc(var(--pad) * 2); }
 }
-@media (max-width: 60rem) {
-  .page-preview, .preview-frames { grid-template-columns: minmax(0, 1fr); }
-}
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
 
-/* Contract 0.5: a plugin View, and the HTML version of a campaign email. */
-.plugin-view, .email-frame { display: block; width: 100%; height: 480px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-.plugin-view.tall { height: 900px; }
+/* A plugin View, and what a gate sign-off asks to send or publish (an email,
+   styled and without styles side by side, or a page), in sandboxed frames. */
+.plugin-view, .email-frame, .page-frame { display: block; width: 100%; height: 480px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.plugin-view.tall, .page-frame { height: 900px; }
+.frames { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); align-items: start; }
+.frame-box { margin: 0.5rem 0; min-width: 0; }
+.frame-box figcaption { color: var(--muted); font-size: 0.9rem; margin-bottom: 6px; }

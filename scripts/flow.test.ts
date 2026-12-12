@@ -1,5 +1,6 @@
 // Issue #4, part 2: the approval queue API (with shownDigest), approvers,
-// request validation, assets, notify, events, plugin workflows in a real
+// request validation, assets, gated email (GATE.send), events, plugin
+// workflows in a real
 // Cloudflare Workflow (local runtime), approval waits with approve, reject,
 // request-changes and no-reply paths, and cron.
 //
@@ -9,7 +10,7 @@ import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, BUSINESS, setBusiness, SMS_OPT_OUT, bundle, OPEN_INPUT, type Session } from "./kit.ts";
+import { api, setBusiness, bundle, OPEN_INPUT, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -23,7 +24,7 @@ before(async () => {
   k = await startKernel({ vars: { TEST_EMIT_LIMIT: "20" } });
   A = api(k);
   owner = await A.setup();
-  await setBusiness(A, owner); // a marketing text message needs it (issue #199)
+  await setBusiness(A, owner); // every email carries it
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   staff = await A.addUser(owner, "staff", "s@example.test");
 });
@@ -379,20 +380,20 @@ describe("approval API: shownDigest, decisions and who may decide", () => {
     await install(flowBundle(p));
   });
   const ask = async (items: unknown[] = [{ kind: "text", label: "Copy", text: "Sale!" }], extra: Record<string, unknown> = {}) =>
-    stub(p, "APPROVALS", "request", [{ title: "Install Salon walk-ins 9.9.9", items, ...extra }]);
+    stub(p, "APPROVALS", "request", [{ title: "Install Studio visitors 9.9.9", items, ...extra }]);
 
   test("the shell view keeps the plugin and scope apart from the plugin-written title", async () => {
     const t = await ask();
     const a = await shown(t.value.approvalId);
     assert.equal(a.scope, "approvals.request");
     assert.deepEqual(a.plugin, { name: p, displayName: `Test ${p}`, version: "1.0.0" });
-    assert.deepEqual(a.payload, { kind: "request", title: "Install Salon walk-ins 9.9.9", items: [{ kind: "text", label: "Copy", text: "Sale!" }] });
+    assert.deepEqual(a.payload, { kind: "request", title: "Install Studio visitors 9.9.9", items: [{ kind: "text", label: "Copy", text: "Sale!" }] });
     const notes = await until("the Owner's notification", async () => {
       const n = (await A.get("/notifications", owner)).body.notifications as any[];
       return n.find((x) => x.title === `Sign-off requested by plugin ${p}`);
     });
     assert.equal(notes.body, "Permission used: approvals.request. Open the approval inbox to see exactly what it asks for.");
-    assert.doesNotMatch(JSON.stringify(notes), /Install Salon/, "the plugin's title is not in kernel text");
+    assert.doesNotMatch(JSON.stringify(notes), /Install Studio/, "the plugin's title is not in kernel text");
   });
 
   test("negative: approve without a digest, with a wrong digest, and request_changes without a comment are refused", async () => {
@@ -540,195 +541,109 @@ describe("approval API: shownDigest, decisions and who may decide", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Notify
+// Email to contacts (GATE.send)
 // ---------------------------------------------------------------------------
 
-describe("notify: team notifications and approval-gated contact messages", () => {
-  const p = uniqueName("nt");
+describe("gate.send: email to contacts after sign-off, consent and the address checked when it goes", () => {
+  const p = uniqueName("gs");
   let contactId: string;
-  const RECEIPT = { name: "receipt", title: "Receipt", description: "What was bought and what it cost. No offers." };
   before(async () => {
-    await install(bundle({ name: p, scopes: ["notify.team", "notify.contact", "crm.contacts.write", "crm.timeline.read", "crm.consent.write"], transactionalMessages: [RECEIPT] }));
-    contactId = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550101010", name: "Client N" }])).contact.id;
-    // The client told the team they want texts: a Marketer records it.
-    const c = await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, marketer);
+    await install(bundle({ name: p, scopes: ["gate.send", "crm.contacts.write", "crm.timeline.read"] }));
+    contactId = (await stubOk(p, "CRM", "upsertContact", [{ email: "client-n@example.com", name: "Client N" }])).contact.id;
+    // The client told the team they want email: a Marketer records it.
+    const c = await A.post(`/contacts/${contactId}/consent`, { channel: "email", basis: "express" }, marketer);
     assert.equal(c.status, 200, JSON.stringify(c.body));
   });
-  const newContact = async (phone: string) => (await stubOk(p, "CRM", "upsertContact", [{ phone }])).contact.id as string;
-  const smsConsent = async (id: string) => (await A.get(`/contacts/${id}/consent`, staff)).body.consent.marketing.sms;
+  const newContact = async (email: string, phone?: string) => (await stubOk(p, "CRM", "upsertContact", [{ email, ...(phone ? { phone } : {}) }])).contact.id as string;
+  const emailConsent = async (id: string) => (await A.get(`/contacts/${id}/consent`, staff)).body.consent.marketing.email;
+  const ask = async (to: string, subject: string, purpose = "marketing") => (await stubOk(p, "GATE", "send", [{ to: [to], purpose, subject, html: `<p>${subject}</p>`, text: subject }])).approvalId as string;
+  // The one recipient's outcome once the send was approved.
+  const outcome = async (id: string) => (await k.get(`/test/sends/${id}`)).body.recipients[0] as { status: string; reason: string | null };
+  const sentFor = async (id: string) => (await fakeLog(p)).filter((e) => e.binding === "OUTBOUND" && e.args[0].approvalId === id);
+  const approveFull = async (id: string, as: Session = owner) => {
+    const card = (await A.get(`/approvals/${id}`, as)).body.approval;
+    return decide(id, "approve", { as, digest: await payloadDigest(card.payload) });
+  };
 
-  test("NOTIFY.team reaches the chosen roles only; each user marks only their own as read", async () => {
-    await stubOk(p, "NOTIFY", "team", [{ title: "Staff only note", body: "Restock gel.", roles: ["staff"] }]);
-    const staffNotes = (await A.get("/notifications", staff)).body.notifications as any[];
-    const n = staffNotes.find((x) => x.title === "Staff only note");
-    assert.equal(n.source, p);
-    assert.ok(!((await A.get("/notifications", owner)).body.notifications as any[]).some((x) => x.title === "Staff only note"));
-    assert.equal((await A.post(`/notifications/${n.id}/read`, {}, owner)).status, 404, "not the Owner's");
-    assert.equal((await A.post(`/notifications/${n.id}/read`, {}, staff)).status, 200);
-    assert.ok(!((await A.get("/notifications?unread=1", staff)).body.notifications as any[]).some((x) => x.id === n.id));
-    await stubOk(p, "NOTIFY", "team", [{ title: "Default to owners", body: "" }]);
-    assert.ok(((await A.get("/notifications", owner)).body.notifications as any[]).some((x) => x.title === "Default to owners"));
-    for (const bad of [{ title: "", body: "x" }, { title: "x", body: "y", roles: ["admin"] }, { title: "x", body: "y", userId: "u" }, { title: "x", body: "y", link: "https://evil.example" }]) {
-      const r = await stub(p, "NOTIFY", "team", [bad]);
-      assert.equal(r.ok, false, JSON.stringify(bad));
-    }
-  });
-
-  test("a contact message shows its recipient, is sent only through a channel after approval, and is recorded on the timeline", async () => {
-    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Your refill is due." }]);
-    const a = await shown(t.approvalId);
-    const consent = await smsConsent(contactId);
-    assert.equal(consent.basis, "express");
-    assert.deepEqual(a.payload, {
-      kind: "contact_message",
-      message: { contactId, channel: "sms", body: "Your refill is due." },
-      recipient: { contactId, name: "Client N", email: null, phone: "+15550101010" },
-      purpose: { kind: "marketing" },
-      consent,
-      // Issue #199: the opt-out line, from Settings, Business as it is now.
-      footer: { business: BUSINESS, text: SMS_OPT_OUT, fallbackSubject: null },
-    });
-    assert.deepEqual((await fakeLog(p)).filter((e) => e.binding === "OUTBOUND"), [], "nothing sent while pending");
-    const r = await decide(t.approvalId, "approve");
+  test("an email shows its recipients on the card, is sent only after approval, and is recorded on the timeline", async () => {
+    const id = await ask(contactId, "Spring news");
+    const a = (await A.get(`/approvals/${id}`, owner)).body.approval;
+    assert.equal(a.scope, "gate.send");
+    assert.equal(a.payload.kind, "email_send");
+    assert.equal(a.payload.recipients, 1);
+    assert.deepEqual(a.payload.sample, [{ contactId, name: "Client N", email: "client-n@example.com" }]);
+    assert.deepEqual(await sentFor(id), [], "nothing sent while pending");
+    const r = await approveFull(id);
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    const sent = (await fakeLog(p)).filter((e) => e.binding === "OUTBOUND");
+    const sent = await sentFor(id);
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].args[0].to, "+15550101010");
-    assert.equal(sent[0].args[0].message.body, `Your refill is due.\n${SMS_OPT_OUT}`, "the line on a line of its own");
-    const history = await stubOk(p, "CRM", "getHistory", [contactId]);
-    const entry = history.find((h: any) => h.kind === "message.sent");
+    assert.equal(sent[0].args[0].to, "client-n@example.com");
+    const entry = (await stubOk(p, "CRM", "getHistory", [contactId])).find((h: any) => h.kind === "message.sent");
     assert.equal(entry.source, "core");
-    assert.equal(entry.summary.text, `Sent via test-sms to +15550101010, approved in ${t.approvalId}`);
+    assert.equal(entry.summary.text, `Email "Spring news" sent to client-n@example.com, approved in ${id}`);
   });
 
   test("negative: when the channel reports a failure, nothing is recorded as sent", async () => {
-    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Will fail." }]);
+    const id = await ask(contactId, "Will fail");
     await k.post("/test/fake-core/channel-fails", { on: true });
     try {
-      const r = await decide(t.approvalId, "approve");
-      assert.equal(r.status, 200);
+      assert.equal((await approveFull(id)).status, 200);
     } finally {
       await k.post("/test/fake-core/channel-fails", { on: false });
     }
-    const raw = (await k.get(`/test/approvals/${t.approvalId}`)).body;
-    assert.deepEqual(raw.result.value, { ok: false, error: "the test channel refused the message" });
+    assert.equal((await outcome(id)).status, "failed");
     const history = await stubOk(p, "CRM", "getHistory", [contactId]);
-    assert.ok(!history.some((h: any) => h.kind === "message.sent" && h.summary.text.includes(t.approvalId)), "no Sent via entry");
+    assert.ok(!history.some((h: any) => h.kind === "message.sent" && h.summary.text.includes(id)), "no sent entry");
   });
 
-  test("negative: if the contact's phone changed after the ticket was made, nothing is sent", async () => {
-    const { contact } = await stubOk(p, "CRM", "upsertContact", [{ email: "moving@example.test", phone: "+15550202020" }]);
-    await A.post(`/contacts/${contact.id}/consent`, { channel: "sms", basis: "express" }, owner);
-    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: contact.id, channel: "sms", body: "Hi" }]);
-    await stubOk(p, "CRM", "upsertContact", [{ email: "moving@example.test", phone: "+15550303030" }]);
-    const r = await decide(t.approvalId, "approve");
-    assert.equal(r.status, 200);
-    const after = await A.get("/approvals?state=approved", owner);
-    assert.ok(after.body.approvals.some((x: { approvalId: string }) => x.approvalId === t.approvalId));
-    const raw = (await k.get(`/test/approvals/${t.approvalId}`)).body;
-    assert.equal(raw.result.value.ok, false);
-    assert.match(raw.result.value.error, /changed after this was approved; nothing was sent/);
-    assert.ok(!(await fakeLog(p)).some((e) => e.binding === "OUTBOUND" && e.args[0].approvalId === t.approvalId));
+  test("negative: if the contact's address changed after the ticket was made, nothing is sent", async () => {
+    const id = await newContact("moving@example.com", "+15550100120");
+    const t = await ask(id, "Hi", "transactional");
+    await stubOk(p, "CRM", "upsertContact", [{ email: "moved@example.com", phone: "+15550100120" }]);
+    assert.equal((await approveFull(t)).status, 200);
+    const o = await outcome(t);
+    assert.equal(o.status, "skipped");
+    assert.match(o.reason!, /email address changed, after this was approved\. Nothing was sent\./);
+    assert.deepEqual(await sentFor(t), []);
   });
 
-  // Issues #157 and #161.
-  test("a marketing message needs consent for its channel when it is queued: none, implied from a purchase, withdrawn", async () => {
-    const id = await newContact("+15550404040");
-    const none = await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "20% off this week." }]);
-    assert.equal(none.ok, false);
-    assert.equal(none.error, "This contact has not consented to marketing text messages, so a marketing message cannot be sent to them. Nothing was queued.");
-    // The plugin records a purchase: implied consent, with the kernel's expiry.
-    const before = Date.now();
-    const implied = await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "purchase" }]);
-    const days = (Date.parse(implied.expiresAt) - before) / 86400_000;
-    assert.ok(days > 729.9 && days < 730.1, `730 days by default, got ${days}`);
-    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "20% off this week." }]);
-    const a = await shown(t.approvalId);
-    assert.deepEqual(a.payload.purpose, { kind: "marketing" });
-    assert.equal(a.payload.consent.basis, "implied");
-    assert.equal(a.payload.consent.source, p, "the implied consent names the plugin that recorded it");
-    assert.equal(a.payload.consent.how, "purchase");
-    assert.equal(a.payload.consent.expiresAt, implied.expiresAt);
-    // Email is another channel: no consent there.
-    await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550404040", email: "buyer@example.test" }]);
-    assert.match((await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "email", subject: "Offer", body: "x" }])).error!, /not consented to marketing email/);
-    // A withdrawal outweighs every implied consent, even one recorded after it.
-    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "withdrawn" }, marketer)).status, 200);
-    await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "purchase" }]);
-    assert.equal((await smsConsent(id)).status, "withdrawn");
-    assert.match((await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Again." }])).error!, /withdrew consent to marketing text messages/);
-    // After a withdrawal a Marketer cannot record express consent; an Owner
-    // can, and that lifts it (PR #175 review).
-    await new Promise((r) => setTimeout(r, 5));
-    const refused = await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, marketer);
-    assert.equal(refused.status, 403, JSON.stringify(refused.body));
-    assert.equal(refused.body.error.code, "consent.refused");
-    assert.match(refused.body.error.message, /withdrew consent to marketing text messages\. Only an Owner can record/);
-    assert.equal((await smsConsent(id)).status, "withdrawn");
-    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
-    assert.equal((await smsConsent(id)).basis, "express");
-    // Every record is on the timeline: the implied ones under the plugin,
-    // the users' under core.
-    const kinds = ((await stubOk(p, "CRM", "getHistory", [id])) as { kind: string; source: string }[]).map((h) => `${h.source}:${h.kind}`);
-    assert.equal(kinds.filter((k) => k === `${p}:consent.implied`).length, 2);
-    assert.equal(kinds.filter((k) => k === "core:consent.withdrawn").length, 1);
-    assert.equal(kinds.filter((k) => k === "core:consent.express").length, 1);
+  test("consent is checked when the approved email goes: none and withdrawn are skipped; a transactional email needs none", async () => {
+    const none = await newContact("no-consent@example.com");
+    const t1 = await ask(none, "Offer");
+    await approveFull(t1);
+    const o1 = await outcome(t1);
+    assert.equal(o1.status, "skipped");
+    assert.equal(o1.reason, "This contact has not consented to marketing email, so a marketing message cannot be sent to them. Nothing was sent.");
+    const t2 = await ask(none, "Receipt", "transactional");
+    await approveFull(t2);
+    assert.equal((await outcome(t2)).status, "sent");
+    // Withdrawn while the ticket waited.
+    const later = await newContact("later@example.com");
+    assert.equal((await A.post(`/contacts/${later}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    const t3 = await ask(later, "Spring offer");
+    assert.equal((await A.post(`/contacts/${later}/consent`, { channel: "email", basis: "withdrawn" }, owner)).status, 200);
+    await approveFull(t3);
+    assert.equal((await outcome(t3)).reason, "This contact withdrew consent to marketing email, so a marketing message cannot be sent to them. Nothing was sent.");
+    assert.deepEqual(await sentFor(t3), []);
   });
 
-  test("any role records a withdrawal; Staff cannot record express consent", async () => {
-    const id = await newContact("+15550808080");
-    const w = await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "withdrawn" }, staff);
+  test("any role records a withdrawal; Staff cannot record express consent; after a withdrawal only an Owner can", async () => {
+    const id = await newContact("withdraws@example.com");
+    const w = await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "withdrawn" }, staff);
     assert.equal(w.status, 200, JSON.stringify(w.body));
-    assert.equal((await smsConsent(id)).status, "withdrawn");
-    const e = await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "express" }, staff);
+    assert.equal((await emailConsent(id)).status, "withdrawn");
+    const e = await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, staff);
     assert.equal(e.status, 403);
     assert.equal(e.body.error.code, "consent.refused");
-  });
-
-  test("the card names the Marketer who recorded the consent, and they may approve the send", async () => {
-    // contactId's consent was recorded by the Marketer in before().
-    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Marketer's own." }]);
-    const a = await shown(t.approvalId, marketer);
-    assert.deepEqual(a.payload.consent.recordedBy, { userId: marketer.user.id, name: (await A.get("/me", marketer)).body.user.name });
-    const r = await decide(t.approvalId, "approve", { as: marketer });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-  });
-
-  test("consent is checked again when the approved message is sent: withdrawn while it waited, nothing is sent", async () => {
-    const id = await newContact("+15550505050");
-    await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "enquiry" }]);
-    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Spring offer." }]);
-    await A.post(`/contacts/${id}/consent`, { channel: "sms", basis: "withdrawn" }, owner);
-    const r = await decide(t.approvalId, "approve");
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    const raw = (await k.get(`/test/approvals/${t.approvalId}`)).body;
-    assert.deepEqual(raw.result.value, {
-      ok: false,
-      error: "no consent for marketing sms (withdrawn); nothing was sent",
-      reason: "This contact withdrew consent to marketing text messages, so a marketing message cannot be sent to them. Nothing was sent.",
-    });
-    assert.ok(!(await fakeLog(p)).some((e) => e.binding === "OUTBOUND" && e.args[0].approvalId === t.approvalId));
-  });
-
-  test("implied consent expires after the Owner's period; the period is a setting, fixed when the consent is recorded", async () => {
-    const id = await newContact("+15550606060");
-    const at = new Date(Date.now() - 200 * 86400_000).toISOString();
-    await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "enquiry", at }]);
-    assert.equal((await smsConsent(id)).status, "expired", "183 days after an enquiry by default");
-    assert.match((await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "x" }])).error!, /implied consent to marketing text messages has expired/);
-    assert.equal((await A.post("/settings/consent", { impliedPurchaseDays: 730, impliedEnquiryDays: 365 }, marketer)).status, 403, "Owner only");
-    const set = await A.post("/settings/consent", { impliedPurchaseDays: 730, impliedEnquiryDays: 365 }, owner);
-    assert.equal(set.status, 200, JSON.stringify(set.body));
-    try {
-      assert.equal((await smsConsent(id)).status, "expired", "a record keeps the expiry it was given");
-      await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "enquiry", at }]);
-      assert.equal((await smsConsent(id)).basis, "implied");
-      for (const bad of [{ contactId: id, channel: "sms", reason: "express" }, { contactId: id, channel: "sms", reason: "purchase", at: new Date(Date.now() + 86400_000).toISOString() }, { contactId: id, channel: "sms", reason: "purchase", expiresAt: "2099-01-01T00:00:00Z" }]) {
-        assert.equal((await stub(p, "CRM", "recordImpliedConsent", [bad])).ok, false, JSON.stringify(bad));
-      }
-    } finally {
-      await A.post("/settings/consent", { impliedPurchaseDays: 730, impliedEnquiryDays: 183 }, owner);
-    }
+    const refused = await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, marketer);
+    assert.equal(refused.status, 403, JSON.stringify(refused.body));
+    assert.match(refused.body.error.message, /withdrew consent to marketing email\. Only an Owner can record/);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    assert.equal((await emailConsent(id)).basis, "express");
+    const kinds = ((await stubOk(p, "CRM", "getHistory", [id])) as { kind: string; source: string }[]).map((h) => `${h.source}:${h.kind}`);
+    assert.equal(kinds.filter((x) => x === "core:consent.withdrawn").length, 1);
+    assert.equal(kinds.filter((x) => x === "core:consent.express").length, 1);
   });
 
   test("the default country is an Owner setting; a plugin's phone is stored in full form (issue #183)", async () => {
@@ -750,37 +665,16 @@ describe("notify: team notifications and approval-gated contact messages", () =>
     assert.equal((await A.get("/settings/phone", marketer)).body.settings.defaultCountryCode, null);
   });
 
-  test("a text message to a number that is not in full international form is refused when the ticket would be made (issue #183)", async () => {
-    const id = await newContact("5550101999");
-    assert.equal((await stubOk(p, "CRM", "recordImpliedConsent", [{ contactId: id, channel: "sms", reason: "purchase" }])).ok !== false, true);
-    const r = await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Offer" }]);
-    assert.match(r.error!, /not in full international form, so it cannot be checked against the suppression list\. Nothing was queued\./);
-  });
-
-  test("a declared transactional class needs no consent and shows on the card; an undeclared class is refused", async () => {
-    const id = await newContact("+15550707070");
-    const t = await stubOk(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "Paid: 40.00", messageClass: "receipt" }]);
-    const a = await shown(t.approvalId);
-    assert.deepEqual(a.payload.purpose, { kind: "transactional", class: "receipt", title: RECEIPT.title, description: RECEIPT.description });
-    assert.equal(a.payload.consent, null);
-    assert.equal(a.payload.message.messageClass, "receipt");
-    const bad = await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "x", messageClass: "offers" }]);
-    assert.equal(bad.ok, false);
-    assert.match(bad.error!, /messageClass offers is not one of this plugin's transactionalMessages/);
-    assert.match((await stub(p, "NOTIFY", "contact", [{ contactId: id, channel: "sms", body: "x", purpose: "transactional" }])).error!, /unknown field purpose/);
-    const r = await decide(t.approvalId, "approve");
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal((await k.get(`/test/approvals/${t.approvalId}`)).body.result.value.ok, true);
-  });
-
-  test("negative: unknown contact, a channel the contact cannot receive, and unknown fields are refused at creation", async () => {
+  test("negative: an unknown contact, no reachable address, an empty list and a bad purpose are refused before a ticket exists", async () => {
+    const phoneOnly = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550100121" }])).contact.id;
+    const base = { purpose: "marketing", subject: "x", html: "<p>x</p>", text: "x" };
     for (const [msg, re] of [
-      [{ contactId: "nope", channel: "sms", body: "x" }, /does not exist/],
-      [{ contactId, channel: "email", body: "x" }, /no email address/],
-      [{ contactId, channel: "sms", body: "x", to: "+15550000000" }, /unknown field to/],
-      [{ contactId, channel: "fax", body: "x" }, /channel/],
+      [{ ...base, to: ["nope"] }, /no contact has the id nope/],
+      [{ ...base, to: [phoneOnly] }, /none of these contacts has an email address/],
+      [{ ...base, to: [] }, /to must be a list/],
+      [{ ...base, to: [contactId], purpose: "offers" }, /purpose must be/],
     ] as const) {
-      const r = await stub(p, "NOTIFY", "contact", [msg]);
+      const r = await stub(p, "GATE", "send", [msg]);
       assert.equal(r.ok, false, JSON.stringify(msg));
       assert.match(r.error!, re);
     }
@@ -1029,28 +923,22 @@ export default {
 });
 
 describe("core events from CRM writes", () => {
-  test("contact created and updated, deal created, deal updated only on a stage or amount change; no event for a write that changes nothing", async () => {
+  test("contact created and updated; no event for a write that changes nothing", async () => {
     const watcher = uniqueName("watch");
     const writer = uniqueName("wr");
-    const types = ["crm.contact.created", "crm.contact.updated", "crm.deal.created", "crm.deal.updated"];
-    const b = flowBundle(watcher, { subscribes: types, extraScopes: ["crm.contacts.read", "crm.deals.read"] });
-    await install(b);
-    await install(bundle({ name: writer, scopes: ["crm.contacts.write", "crm.deals.write"] }));
+    const types = ["crm.contact.created", "crm.contact.updated"];
+    await install(flowBundle(watcher, { subscribes: types, extraScopes: ["crm.contacts.read"] }));
+    await install(bundle({ name: writer, scopes: ["crm.contacts.write"] }));
     const email = `core-${Date.now()}@example.test`;
-    const { contact } = await stubOk(writer, "CRM", "upsertContact", [{ email }]);
+    await stubOk(writer, "CRM", "upsertContact", [{ email }]);
     await stubOk(writer, "CRM", "upsertContact", [{ email }]);
     await stubOk(writer, "CRM", "upsertContact", [{ email, name: "New name" }]);
-    const deal = await stubOk(writer, "CRM", "upsertDeal", [{ contactId: contact.id, title: "Set", stage: "new", amount: 100 }]);
-    await stubOk(writer, "CRM", "upsertDeal", [{ id: deal.id, contactId: contact.id, title: "Set renamed", stage: "new" }]);
-    await stubOk(writer, "CRM", "upsertDeal", [{ id: deal.id, contactId: contact.id, title: "Set", stage: "won" }]);
     // Only events caused by this test's writer (other plugins installed in this
     // kernel write contacts too).
     const count = async (t: string) => (await logOf(watcher)).filter((l) => l === `by:${t}:${writer}`).length;
-    await until("deal updated", async () => (await count("crm.deal.updated")) === 1);
+    await until("contact updated", async () => (await count("crm.contact.updated")) === 1);
     await sleep(2000);
     assert.equal(await count("crm.contact.created"), 1);
     assert.equal(await count("crm.contact.updated"), 1, "the write that changed nothing raised no event");
-    assert.equal(await count("crm.deal.created"), 1);
-    assert.equal(await count("crm.deal.updated"), 1, "a title-only change is not a stage or amount change");
   });
 });

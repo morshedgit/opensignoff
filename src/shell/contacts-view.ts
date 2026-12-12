@@ -17,7 +17,7 @@
 // another role is not shown them, and at their addresses reads who can.
 // Names are plugin or visitor text: shown as text, hidden characters as
 // markers.
-import { CONTACT_LIST_MAX, KernelApiError, type ContactDeletionInfo, type ContactDeletionStatus, type ContactFieldInfo, type ContactMarketing, type ContactSummary, type DoNotContactRemoval, type DoNotContactEntry, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { CONTACT_LIST_MAX, KernelApiError, type ContactDeletionInfo, type ContactDeletionStatus, type ContactFieldInfo, type ContactSummary, type DoNotContactRemoval, type DoNotContactEntry, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
@@ -119,21 +119,6 @@ export const contactHref = (id: string) => `#/contacts/${encodeURIComponent(id)}
 // it is the plugin's data, never markup.
 export function fieldValue(f: ContactFieldInfo): string {
   return f.type === "boolean" ? (f.value.value ? "yes" : "no") : reveal(String(f.value.value ?? ""), { newlines: false });
-}
-
-// One label per person for the list (issue #221), from the kernel's answer
-// (GET /api/contacts `marketing`, the send path's own checks): the channels
-// a marketing message can go to now; "Withdrawn" when none can and the
-// person asked to stop; "None recorded" otherwise. The words differ, so the
-// colour is never the only sign. What stands in the way, channel by channel,
-// is on the contact's own page.
-const CHANNEL_WORD: Record<string, string> = { email: "email", sms: "text" };
-export function marketingBadge(m: ContactMarketing): VNode {
-  if (m.channels.length > 0) {
-    const words = m.channels.map((c) => CHANNEL_WORD[c] ?? c).join(", ");
-    return h("span", { class: "badge tone-ok" }, words.charAt(0).toUpperCase() + words.slice(1));
-  }
-  return m.withdrawn ? h("span", { class: "badge tone-bad" }, "Withdrawn") : h("span", { class: "badge" }, "None recorded");
 }
 
 const STATUS_WORDS: Record<ContactDeletionStatus, string> = {
@@ -282,7 +267,7 @@ export class ContactsView {
             h(
               "table",
               { class: "table", id: "contacts-table" },
-              h("thead", {}, h("tr", {}, ["Name", "Email", "Phone", "Marketing consent", "Updated"].map((c) => h("th", { scope: "col" }, c)))),
+              h("thead", {}, h("tr", {}, ["Name", "Email", "Phone", "Updated"].map((c) => h("th", { scope: "col" }, c)))),
               h(
                 "tbody",
                 {},
@@ -295,7 +280,6 @@ export class ContactsView {
                     h("th", { scope: "row" }, h("a", { href: contactHref(c.id), id: `contact-open-${c.id}` }, c.name && c.name.text.trim() !== "" ? one(c.name.text) : "No name")),
                     h("td", {}, one(c.email)),
                     h("td", {}, one(c.phone)),
-                    h("td", {}, c.marketing ? marketingBadge(c.marketing) : null),
                     h("td", { class: "muted" }, timeNode(c.updatedAt, "date", this.#o.format)),
                   ),
                 ),
@@ -394,7 +378,7 @@ export class ContactsView {
               "tr",
               { id: `contact-deletion-${d.id}` },
               h("td", {}, timeNode(d.deletedAt, "datetime", this.#o.format)),
-              h("td", {}, `${d.counts.timelineEntries} history entries, ${d.counts.deals} deals, ${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`),
+              h("td", {}, `${d.counts.timelineEntries} history entries,${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`),
               h(
                 "td",
                 {},

@@ -15,7 +15,7 @@ async function seed(env: any, rows: { plugin?: string; at: Date; kind: string; m
   for (const r of rows) {
     await db
       .prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, NULL)")
-      .bind(`id-${String(n++).padStart(6, "0")}`, r.plugin ?? "salon-walkin", r.at.toISOString(), r.kind, r.message ?? r.kind)
+      .bind(`id-${String(n++).padStart(6, "0")}`, r.plugin ?? "event-checkin", r.at.toISOString(), r.kind, r.message ?? r.kind)
       .run();
   }
 }
@@ -44,12 +44,12 @@ test("a failure and a cut chain are still found after hundreds of visits, and pa
   await seed(env, rows);
   await seed(env, [{ plugin: "other", at: new Date(t0), kind: "event.cut", message: "not ours" }]);
 
-  const first = await readPluginLog(env, "salon-walkin");
+  const first = await readPluginLog(env, "event-checkin");
   assert.equal(first.log.length, LOG_PAGE);
   assert.ok(!first.log.some((l) => l.kind === "event.cut"), "the newest page no longer shows the old cut line");
   assert.ok(first.next);
   // The filter finds both, whatever came after them.
-  const attention = await readPluginLog(env, "salon-walkin", { kinds: ["event.cut", "workflow.failed"] });
+  const attention = await readPluginLog(env, "event-checkin", { kinds: ["event.cut", "workflow.failed"] });
   assert.deepEqual(attention.log.map((l) => l.message), ["failed", "cut"]);
   assert.equal(attention.next, null);
   // Paging reaches every line once, newest first.
@@ -57,7 +57,7 @@ test("a failure and a cut chain are still found after hundreds of visits, and pa
   let before: string | undefined;
   let pages = 0;
   do {
-    const page = await readPluginLog(env, "salon-walkin", { before, limit: 100 });
+    const page = await readPluginLog(env, "event-checkin", { before, limit: 100 });
     seen.push(...page.log.map((l) => l.message));
     before = page.next ?? undefined;
     pages++;
@@ -77,7 +77,7 @@ test("lines with the same time are not skipped or repeated across pages", async 
   const seen: string[] = [];
   let before: string | undefined;
   do {
-    const page = await readPluginLog(env, "salon-walkin", { before, limit: 10 });
+    const page = await readPluginLog(env, "event-checkin", { before, limit: 10 });
     seen.push(...page.log.map((l) => l.message));
     before = page.next ?? undefined;
   } while (before);
@@ -97,7 +97,7 @@ test("pruning drops old routine lines, keeps attention lines far longer, and sto
     { at: ago(LOG_ROUTINE_DAYS + 5), kind: "workflow.failed", message: "old failure" },
     { at: ago(LOG_ATTENTION_DAYS + 5), kind: "workflow.failed", message: "ancient failure" },
   ]);
-  const names = async () => (await readPluginLog(env, "salon-walkin")).log.map((l) => l.message).sort();
+  const names = async () => (await readPluginLog(env, "event-checkin")).log.map((l) => l.message).sort();
   assert.equal(await prunePluginLog(env, now, 1), 1, "at most the batch size per run");
   assert.equal((await names()).length, 5);
   assert.equal(await prunePluginLog(env, now), 2, "the rest of the old routine lines, then the ancient failure");

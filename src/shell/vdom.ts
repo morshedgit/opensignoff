@@ -32,9 +32,8 @@ export type VText = { readonly kind: "text"; readonly text: string };
 export type VNode = VElement | VText;
 
 // Elements the shell may create. No script, style, iframe, object, embed,
-// svg or template: nothing that can run code or parse markup. The one frame
-// the shell shows (a page sign-off's preview, issue #93) is built only by
-// previewFrame below, never by h().
+// svg or template: nothing that can run code or parse markup. A frame is
+// built only by previewFrame below, never by h().
 const TAGS = new Set([
   "a", "article", "aside", "button", "caption", "code", "dd", "del", "details", "div", "dl", "dt", "em", "fieldset",
   "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "header", "img", "input", "ins", "label", "legend",
@@ -91,13 +90,11 @@ function flatten(children: readonly Child[]): VNode[] {
   return out;
 }
 
-// The kernel's preview of a page waiting for sign-off (docs/public.md
-// section 6): GET /api/pages/preview/<ticketId>, same origin. The kernel
-// serves it under its own CSP with `sandbox` (opaque origin, no script, no
-// forms) and only its own signed image links.
-// A page preview, the HTML version of a campaign email on its card, or a
-// plugin's View (contract 0.5). All three are sanitized HTML with no script.
-const PREVIEW_PATH = /^\/api\/(pages\/preview\/[A-Za-z0-9_-]{1,100}|approvals\/[A-Za-z0-9_-]{1,100}\/email\/[0-9]{1,2}(?:\/bare)?|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39})$/;
+// What a frame may show, all same origin and served by the kernel under a
+// CSP with `sandbox` (opaque origin, no script, no forms): the email or page
+// a gate sign-off asks to send or publish (GET /api/approvals/<id>/content,
+// and /content/bare with styles refused), or a plugin's View.
+const PREVIEW_PATH = /^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/content(?:\/bare)?|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39})$/;
 
 export function isPreviewPath(value: string): boolean {
   return PREVIEW_PATH.test(value);
@@ -107,7 +104,7 @@ export function isPreviewPath(value: string): boolean {
 // `sandbox` attribute is fixed to the empty value (every restriction on).
 // dom.ts checks both again. Throws on any other source.
 export function previewFrame(src: string, title: string, cls: string): VElement {
-  if (!isPreviewPath(src)) throw new Error("shell: a frame may only show /api/pages/preview/<id>");
+  if (!isPreviewPath(src)) throw new Error("shell: a frame may only show an approval's content or a plugin's View");
   return { kind: "el", tag: "iframe", attrs: { src, sandbox: "", title, class: cls, referrerpolicy: "no-referrer", loading: "lazy" }, on: {}, children: [] };
 }
 

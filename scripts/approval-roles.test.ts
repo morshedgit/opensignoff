@@ -4,8 +4,9 @@
 //   can approve it; another Staff member and an unnamed Marketer get 404;
 //   when the action names another Staff member, the runner gets 404 and the
 //   named one can approve;
-// - the Marketer whose action queued a send is told it waits; a Marketer who
-//   recorded the consent it relies on is not (and may not approve it).
+// - the Marketer whose action queued a send (GATE.send) is told it waits, and
+//   so is another Marketer; a Marketer who recorded the consent it relies on
+//   is told like any Marketer and may approve it.
 // Local runtime with FakeCore.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
@@ -23,8 +24,8 @@ let staff2: Session;
 
 const tag = process.pid % 1000;
 const ASK = `roles-ask-${tag}`;
-const SMS_A = `roles-sms-a-${tag}`;
-const SMS_B = `roles-sms-b-${tag}`;
+const SEND_A = `roles-send-a-${tag}`;
+const SEND_B = `roles-send-b-${tag}`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, fn: () => Promise<boolean>, ms = 20_000) {
@@ -65,7 +66,7 @@ before(async () => {
   staff = await A.addUser(owner, "staff", "staff@example.test");
   staff2 = await A.addUser(owner, "staff", "staff2@example.test");
   await install(bundle({ name: ASK, scopes: ["approvals.request"] }));
-  for (const name of [SMS_A, SMS_B]) await install(bundle({ name, scopes: ["notify.contact", "crm.contacts.write"] }));
+  for (const name of [SEND_A, SEND_B]) await install(bundle({ name, scopes: ["gate.send", "crm.contacts.write"] }));
 });
 
 after(async () => {
@@ -99,26 +100,26 @@ describe("a sign-off a plugin action asks for", () => {
 
 describe("who is told that a send waits", () => {
   test("the Marketer whose action queued it is told, and so is another Marketer; Staff is not", async () => {
-    const contactId = (await runOk(owner, SMS_A, "CRM", "upsertContact", [{ phone: "+15550100102", name: "Note Client" }])).contact.id;
-    assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, owner)).status, 200);
-    const base = { owner: await waitNotes(owner, SMS_A), marketer: await waitNotes(marketer, SMS_A), marketer2: await waitNotes(marketer2, SMS_A), staff: await waitNotes(staff, SMS_A) };
-    await runOk(marketer, SMS_A, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Note" }]);
-    await until("the Owner's notice", async () => (await waitNotes(owner, SMS_A)) === base.owner + 1);
+    const contactId = (await runOk(owner, SEND_A, "CRM", "upsertContact", [{ email: "note-client@example.com", name: "Note Client" }])).contact.id;
+    assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    const base = { owner: await waitNotes(owner, SEND_A), marketer: await waitNotes(marketer, SEND_A), marketer2: await waitNotes(marketer2, SEND_A), staff: await waitNotes(staff, SEND_A) };
+    await runOk(marketer, SEND_A, "GATE", "send", [{ to: [contactId], purpose: "marketing", subject: "Note", html: "<p>Note</p>", text: "Note" }]);
+    await until("the Owner's notice", async () => (await waitNotes(owner, SEND_A)) === base.owner + 1);
     await sleep(1500);
-    assert.equal((await waitNotes(marketer, SMS_A)) - base.marketer, 1, "the Marketer who ran it is told");
-    assert.equal((await waitNotes(marketer2, SMS_A)) - base.marketer2, 1, "another Marketer is told");
-    assert.equal((await waitNotes(staff, SMS_A)) - base.staff, 0, "Staff is not");
+    assert.equal((await waitNotes(marketer, SEND_A)) - base.marketer, 1, "the Marketer who ran it is told");
+    assert.equal((await waitNotes(marketer2, SEND_A)) - base.marketer2, 1, "another Marketer is told");
+    assert.equal((await waitNotes(staff, SEND_A)) - base.staff, 0, "Staff is not");
   });
 
   test("a Marketer who recorded the consent is told like any Marketer, and may approve", async () => {
-    const contactId = (await runOk(owner, SMS_B, "CRM", "upsertContact", [{ phone: "+15550100103", name: "Consent Client" }])).contact.id;
-    assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "sms", basis: "express" }, marketer2)).status, 200);
-    const base = { owner: await waitNotes(owner, SMS_B), marketer2: await waitNotes(marketer2, SMS_B) };
-    const t = await runOk(marketer2, SMS_B, "NOTIFY", "contact", [{ contactId, channel: "sms", body: "Own consent" }]);
-    await until("the Owner's notice", async () => (await waitNotes(owner, SMS_B)) === base.owner + 1);
-    await until("the Marketer's notice", async () => (await waitNotes(marketer2, SMS_B)) === base.marketer2 + 1);
-    const card = (await list(marketer2)).find((a) => a.approvalId === t.approvalId);
-    assert.ok(card);
+    const contactId = (await runOk(owner, SEND_B, "CRM", "upsertContact", [{ email: "consent-client@example.com", name: "Consent Client" }])).contact.id;
+    assert.equal((await A.post(`/contacts/${contactId}/consent`, { channel: "email", basis: "express" }, marketer2)).status, 200);
+    const base = { owner: await waitNotes(owner, SEND_B), marketer2: await waitNotes(marketer2, SEND_B) };
+    const t = await runOk(marketer2, SEND_B, "GATE", "send", [{ to: [contactId], purpose: "marketing", subject: "Own consent", html: "<p>Own consent</p>", text: "Own consent" }]);
+    await until("the Owner's notice", async () => (await waitNotes(owner, SEND_B)) === base.owner + 1);
+    await until("the Marketer's notice", async () => (await waitNotes(marketer2, SEND_B)) === base.marketer2 + 1);
+    assert.ok((await list(marketer2)).some((a) => a.approvalId === t.approvalId));
+    const card = (await A.get(`/approvals/${t.approvalId}`, marketer2)).body.approval;
     const r = await decide(marketer2, t.approvalId, "approve", await payloadDigest(card.payload));
     assert.equal(r.status, 200, JSON.stringify(r.body));
   });

@@ -48,7 +48,7 @@ const slowWorker = (version: string) =>
 // A probe plugin that can ask for sign-offs, start a sleeping workflow and
 // publish pages. "later" sleeps a week; "soon" sleeps 3 seconds.
 function uninstallBundle(name: string, o: { version?: string; migrations?: string[]; code?: string } = {}): Bundle {
-  const files = bundle({ name, version: o.version, scopes: ["approvals.request", "workflows.run", "pages.publish"], migrations: o.migrations, actions: [...PROBE_ACTIONS, "slow"], worker: slowWorker(o.code ?? "v1") });
+  const files = bundle({ name, version: o.version, scopes: ["approvals.request", "workflows.run", "gate.publish"], migrations: o.migrations, actions: [...PROBE_ACTIONS, "slow"], worker: slowWorker(o.code ?? "v1") });
   const m = JSON.parse(files["manifest.json"]);
   m.workflows = [
     { name: "later", description: "Waits a week, then runs.", steps: [{ sleep: "1 week" }, { call: "version" }] },
@@ -142,14 +142,13 @@ describe("an approved uninstall stops everything the plugin had going", () => {
     const waiting = await stub(name, "APPROVALS", "request", [{ title: "Waiting", items: [{ kind: "text", label: "a", text: "b" }] }]);
     const run = await stub(name, "WORKFLOWS", "start", ["later", {}]);
     const path = `/u${process.pid % 1000}-${counter}`;
-    const pub = await stub(name, "PAGES", "requestPublish", [{ path, title: "Hello", html: "<p>Hello</p>" }]);
+    const pub = await stub(name, "GATE", "publish", [{ path, title: "Hello", html: "<p>Hello</p>" }]);
     await approveOk(pub.approvalId);
     assert.ok((await k.get(`/test/pages/live?path=${encodeURIComponent(path)}`)).body.page);
 
     const done = await uninstall(name);
     const value = done.result.value;
     assert.equal(value.withdrawn, 1);
-    assert.deepEqual(value.pagesTakenDown, [path]);
     assert.equal(value.workflowsStopped, 1);
     assert.equal(value.keysRemoved, 1);
     assert.ok(value.dataKeptUntil, JSON.stringify(value));

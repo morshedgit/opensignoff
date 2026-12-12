@@ -185,6 +185,11 @@ export async function performGateSend(env: KernelEnv, a: Approval): Promise<unkn
     return failed(BUSINESS_CHANGED);
   }
   if (req.kind === "rule") return activateRule(env, a);
+  const ch = await resolveChannel(env);
+  if (!ch.ok) {
+    await endSend(env, req.sendId, "failed", ch.reason);
+    return failed(ch.reason);
+  }
   const db = await database(env);
   const at = new Date().toISOString();
   const r = await db.prepare("UPDATE sends SET state = 'sending', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, req.sendId).run();

@@ -223,7 +223,7 @@ export class PluginView {
     );
   }
 
-  // `id` is the row's own value (an integer for salon-walkin), passed back
+  // `id` is the row's own value (an integer, for example), passed back
   // unchanged so it matches the move action's inputSchema.
   async moveCard(def: KanbanDef, id: unknown, to: string): Promise<void> {
     if (!def.move) return;

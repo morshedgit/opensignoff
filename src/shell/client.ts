@@ -1,13 +1,9 @@
 // The shell's only way to talk to the kernel. docs/shell.md section 4
 // documents these routes; the kernel serves them (worker/kernel/api.ts) and
 // the test fixture (scripts/fixtures/fake-kernel.ts) answers the same API.
-import type { ApprovalItem, ApprovalState, ContactMessage, HttpSendRequest } from "../../contract/v0/types.ts";
+import type { ApprovalItem, ApprovalState, HttpSendRequest, KeepRule } from "../../contract/v0/types.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
-import type { TemplateVar } from "./template.ts";
-import type { SegmentRule } from "./segment-rule.ts";
 
-// A transactional class's title and description are the plugin's text.
-export type MessagePurpose = { readonly kind: "marketing" } | { readonly kind: "transactional"; readonly class: string; readonly title: string; readonly description: string };
 // recordedBy: the workspace user who recorded it, with their name (PR #175).
 export type ConsentRecorder = { readonly userId: string; readonly name: string | null } | null;
 export type MessageConsent =
@@ -35,37 +31,15 @@ export type ShellApprovalItem =
 // What the approver is asked to sign off, as raw material. The shell builds
 // every view from this and never shows a summary in its place (risk 3).
 export type ApprovalPayload =
-  // notify.contact: the exact message the kernel will send.
-  | {
-      readonly kind: "contact_message";
-      readonly message: ContactMessage;
-      readonly recipient: { readonly contactId: string; readonly name: string | null; readonly email: string | null; readonly phone: string | null };
-      // Contract 0.3 (issues #157, #161): what the message is for, and the
-      // consent a marketing message relies on (null for a transactional one),
-      // both as the kernel found them when the ticket was created.
-      readonly purpose: MessagePurpose;
-      readonly consent: MessageConsent | null;
-      // Contract 0.4 (issue #159): the template the kernel rendered the
-      // message from, and each placeholder's value. The card renders it
-      // again and offers Approve only when that gives `message`.
-      readonly template?: { readonly subject?: string; readonly body: string; readonly vars: readonly TemplateVar[] };
-      // Issue #190: for an email, the footer opensignoff adds (the business as
-      // it was when the ticket was made) and the subject used when the
-      // message has none. The send is refused if the business changed since.
-      // Issue #199: for a marketing text message, the opt-out line it ends
-      // with (fallbackSubject null); refused if the business name changed.
-      readonly footer?: { readonly business: { readonly name: string; readonly address: string } | null; readonly text: string; readonly fallbackSubject: string | null };
-      // Contract 0.4 (issue #167): the message named an automation whose
-      // approval did not cover it; `reason` is the kernel's text.
-      readonly automation?: { readonly name: string; readonly reason: string };
-    }
-  // kernel.automation (issue #167): turning on an automation. Everything it
-  // covers is here: the trigger, the workflow's steps, every exact message,
-  // the daily cap and the end date. `sameAsInstalled` and `replaces` are set
-  // only while the ticket waits.
-  | AutomationPayload
-  // kernel.campaign (issue #160): one message to a frozen list of contacts.
-  | CampaignPayload
+  // gate.send: one email to the listed contacts, or a standing rule that
+  // sends it to the contact each event names. `document` is the HTML email
+  // exactly as it goes out, footer included, and `text` its text version;
+  // the inbox list leaves both out (the card loads the full ticket).
+  | EmailSendPayload
+  | EmailRulePayload
+  // gate.publish: the page exactly as it will be served. The list leaves
+  // `document` out.
+  | PagePublishPayload
   // http.write: the exact request the gateway will send. The secret is never
   // included; `credential` only names it.
   | { readonly kind: "http_send"; readonly request: HttpSendRequest }
@@ -93,181 +67,49 @@ export type ApprovalPayload =
   // `rollback` is set by the kernel when the update restores an earlier
   // version's code (MCP rollback_plugin). `newerMigrations` are the applied
   // migrations the restored code was not written for; they stay applied.
-  // `affectedPages` (issue #76): the live pages that place a form this
-  // update removes. Present only when there are some.
-  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel; readonly affectedPages?: readonly AffectedPage[] }
-  // pages.publish (docs/kernel.md section 14): the page exactly as it will be
-  // served and the page live at that path now. Only from GET
-  // /api/approvals/:id; the list carries page_publish_summary instead.
-  | PagePublishPayload
-  // The inbox list's stand-in for a page sign-off (issue #93). The card
-  // loads the full payload when it is opened; Approve is never offered here.
-  | { readonly kind: "page_publish_summary"; readonly url: string; readonly path: string; readonly title: string };
+  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel };
 
-export type AffectedPage = { readonly path: string; readonly forms: readonly string[] };
-
-// Issue #167. The texts, titles and descriptions are the plugin's.
-export type AutomationTriggerLabel = { readonly action: string } | { readonly event: string } | { readonly cron: string };
-export type AutomationMessageLabel = { readonly action: string; readonly channel: "email" | "sms"; readonly subject?: string; readonly body?: string; readonly template?: { readonly subject?: string; readonly body: string }; readonly messageClass?: string };
-export type AutomationStep = { readonly sleep: string } | { readonly call: string };
-export type AutomationPayload = {
-  readonly kind: "automation";
-  readonly automation: string;
-  readonly title: string;
-  readonly description: string;
-  readonly workflow: string;
-  readonly trigger: AutomationTriggerLabel;
-  readonly steps: readonly AutomationStep[];
-  readonly messages: readonly AutomationMessageLabel[];
-  readonly messageClasses: readonly { readonly name: string; readonly title: string; readonly description: string }[];
-  readonly dailyCap: number;
-  readonly endsAt: string;
-  readonly pluginVersion: string;
-  readonly sameAsInstalled?: boolean;
-  readonly replaces?: { readonly approvalId: string; readonly state: string; readonly dailyCap: number; readonly endsAt: string };
+// The business name and address the email's footer carries.
+export type EmailBusiness = { readonly name: string; readonly address: string };
+type EmailCommon = {
+  readonly purpose: "marketing" | "transactional";
+  readonly subject: string;
+  readonly document?: string;
+  readonly text?: string;
+  readonly business: EmailBusiness;
 };
-// Issue #160. `samples` are the message rendered for the first few frozen
-// recipients (from the name and address they were frozen with); the card
-// renders the template again from each sample's values and offers Approve
-// only when it matches. `recipientsDigest` is the kernel's hash of the
-// frozen list (ids, addresses, names), so the approval covers exactly it.
-export type CampaignExcluded = { readonly noAddress: number; readonly suppressed: number; readonly doNotContact: number; readonly noConsent: { readonly none: number; readonly withdrawn: number; readonly pending: number; readonly expired: number } };
-export type CampaignPayload = {
-  readonly kind: "campaign";
-  readonly campaignId: string;
-  readonly name: string;
-  readonly channel: "email" | "sms";
-  readonly purpose: { readonly kind: "marketing" };
-  readonly template: { readonly subject?: string; readonly body: string };
-  readonly segment: { readonly id: string; readonly name: string; readonly rule: SegmentRule; readonly description: readonly string[] };
-  readonly audience: { readonly recipients: number; readonly frozen: number; readonly removed: number; readonly matched: number; readonly excluded: CampaignExcluded; readonly templateRefused: number; readonly evaluatedAt: string };
-  readonly recipientsDigest: string;
-  readonly samples: readonly { readonly contactId: string; readonly name: string | null; readonly address: string; readonly message: { readonly subject?: string; readonly body: string } | null; readonly vars: readonly TemplateVar[] }[];
-  readonly business: { readonly name: string; readonly address: string } | null;
-  readonly footer?: { readonly business: { readonly name: string; readonly address: string } | null; readonly text: string; readonly fallbackSubject: string | null };
-  readonly openTracking: { readonly on: boolean; readonly active: boolean };
-  readonly limits: { readonly campaignRecipients: number; readonly refusal: string | null; readonly dailyMessages: number; readonly days: number };
-  readonly channelConnected: boolean;
-  // Issue #214: of the recipients frozen with the campaign, how many relied
-  // on consent a workspace user recorded through an MCP client, per
-  // recorder. `name` is that user's own text (null when the user is gone).
-  // Left out when there are none.
-  readonly consentThroughMcp?: readonly { readonly userId: string; readonly name: string | null; readonly recipients: number }[];
+export type EmailSendPayload = EmailCommon & {
+  readonly kind: "email_send";
+  readonly recipients: number;
+  // Contacts asked for that have no email address: left out.
+  readonly leftOut: number;
+  readonly sample: readonly { readonly contactId: string; readonly name: string | null; readonly email: string }[];
 };
-// GET /api/campaigns and /api/campaigns/:id. Name and message were written
-// by a workspace user: shown as text.
-export type CampaignState = "pending" | "sending" | "done" | "stopped" | "rejected" | "expired" | "withdrawn" | "failed";
-export type CampaignRecipientStatus = "queued" | "sending" | "sent" | "skipped" | "failed" | "unknown" | "cancelled";
-export type CampaignInfo = {
-  readonly campaignId: string;
-  readonly approvalId: string | null;
-  readonly name: Wrapped;
-  readonly channel: "email" | "sms";
-  readonly message: { readonly subject?: Wrapped; readonly body: Wrapped };
-  readonly openTracking: { readonly on: boolean; readonly active: boolean };
-  readonly state: CampaignState;
-  readonly reason: string | null;
-  readonly createdBy: string;
-  readonly createdAt: string;
-  readonly approvedBy: string | null;
-  readonly approvedAt: string | null;
-  readonly stoppedBy: string | null;
-  readonly finishedAt: string | null;
-  readonly waitingUntil: string | null;
-  readonly counts: Readonly<Record<CampaignRecipientStatus, number>> & { readonly total: number };
-};
-export type CampaignRecipientInfo = { readonly contactId: string; readonly name: Wrapped | null; readonly address: string; readonly status: CampaignRecipientStatus; readonly reason: string | null; readonly at: string | null };
-
-// GET /api/plugins/:name/automations.
-export type AutomationInfo = {
-  readonly name: string;
-  readonly title: string;
-  readonly description: string;
-  readonly workflow: string;
-  readonly trigger: AutomationTriggerLabel;
-  readonly steps: readonly AutomationStep[];
-  readonly messages: readonly AutomationMessageLabel[];
-  readonly current: { readonly approvalId: string; readonly state: "active" | "paused" | "stopped" | "ended"; readonly dailyCap: number; readonly endsAt: string; readonly approvedBy: string; readonly approvedAt: string; readonly sentToday: number; readonly sameAsInstalled: boolean; readonly covers: boolean } | null;
-  readonly pendingApprovalId: string | null;
-};
-
-export type PageLink =
-  | { readonly kind: "same-site"; readonly path: string }
-  | { readonly kind: "off-site"; readonly url: string; readonly host: string }
-  | { readonly kind: "mailto"; readonly url: string }
-  | { readonly kind: "tel"; readonly url: string };
-
-export type PageHiddenCharacter = { readonly field: string; readonly line: number; readonly column: number; readonly marker: string };
-
+// A standing rule: on each event named `on`, the email goes to the contact
+// the event names, with no further sign-off.
+export type EmailRulePayload = EmailCommon & { readonly kind: "email_rule"; readonly on: string };
 export type PagePublishPayload = {
   readonly kind: "page_publish";
-  readonly url: string;
   readonly path: string;
   readonly title: string;
-  readonly description: string | null;
-  readonly document: string;
-  readonly fragment: string;
-  readonly css: string;
-  readonly links: readonly PageLink[];
-  readonly offSiteHosts: readonly string[];
-  readonly sameSiteNotPublished: readonly string[];
-  readonly assets: readonly { readonly assetId: string; readonly contentType: string; readonly sha256: string }[];
-  // `declaration` is the installed manifest's form (Owners only; other
-  // viewers get the id alone), or null when the installed version does not
-  // declare it.
-  readonly forms: readonly { readonly id: string; readonly declaration?: Record<string, unknown> | null }[];
-  readonly businessIdentity?: { readonly name: string; readonly address: string };
-  readonly live: {
-    readonly plugin: string;
-    readonly title: string;
-    readonly description: string | null;
-    readonly fragment: string;
-    readonly css: string;
-    readonly document: string;
-    readonly approvalId: string;
-    readonly publishedAt: string;
-  } | null;
-  // At most 200 listed; hiddenCharacterCount is the total.
-  readonly hiddenCharacters: readonly PageHiddenCharacter[];
-  readonly hiddenCharacterCount: number;
-  readonly preview: string;
+  readonly document?: string;
+  // What a form on the page records (contract PublishRequest.form): the
+  // consent statement, tags, where the visitor goes after, and values kept
+  // onto the contact. `keep` may be absent on a ticket made before it existed.
+  readonly form: { readonly consentText: string | null; readonly tags: readonly string[]; readonly thanksPath: string | null; readonly keep?: readonly KeepRule[] };
+  // The page live at this path now, which this one replaces; null when none.
+  readonly replaces: { readonly approvalId: string; readonly plugin: string } | null;
 };
 
-// GET /api/pages: the live public pages.
-export type LivePageInfo = {
-  readonly path: string;
-  readonly url: string | null;
-  readonly plugin: string;
-  readonly title: string;
-  readonly publishedAt: string;
-  readonly approvalId: string;
-  readonly approvedBy: string;
-  readonly forms: readonly string[];
-};
-export type LivePages = { readonly publicOrigin: string | null; readonly pages: readonly LivePageInfo[] };
-
-// GET /api/pages/previews (Owner or Marketer): the unexpired one-hour draft
-// previews the caller may open. `preview` is the kernel's preview route.
-export type DraftPreviewInfo = {
-  readonly id: string;
-  readonly plugin: string;
-  readonly path: string;
-  readonly createdBy: string | null;
-  readonly createdAt: string;
-  readonly expiresAt: string;
-  readonly preview: string;
-};
-
-// The business name and address shown under every consent form. Null until
-// an Owner sets them.
+// The business name and address every email's footer carries. Null until an
+// Owner sets them.
 export type BusinessIdentity = { readonly name: string; readonly address: string; readonly updatedAt: string; readonly updatedBy: string };
 
 // GET and POST /api/settings/email (issues #156, #214). `sender` is what
 // every email is sent from: null until an Owner sets it. `carrier` is what
-// would carry an email now: "plugin:<name>" for the provider plugin an Owner
-// picked, "cloudflare-email", "test-email" on a test deploy, or null when no
-// email can be sent. `connected` says only whether the deploy has the
-// Cloudflare Email Service binding.
+// would carry an email now: "cloudflare-email", "test-email" on a test
+// deploy, or null when no email can be sent. `connected` says only whether
+// the deploy has the Cloudflare Email Service binding.
 export type EmailSender = { readonly fromAddress: string; readonly fromName: string | null; readonly replyTo: string | null; readonly updatedAt: string; readonly updatedBy: string };
 export type EmailSettings = { readonly sender: EmailSender | null; readonly connected: boolean; readonly carrier?: string | null };
 
@@ -282,12 +124,7 @@ export type ContactSummary = {
   // Contract 0.4 (issue #168): details installed plugins keep on the
   // contact. Display name, title and value are plugin text.
   readonly fields?: readonly ContactFieldInfo[];
-  // Only in the list (issue #221): the channels a marketing message may go
-  // to now, by the send path's own checks, and whether the person asked to
-  // stop on at least one channel.
-  readonly marketing?: ContactMarketing;
 };
-export type ContactMarketing = { readonly channels: readonly ("email" | "sms")[]; readonly withdrawn: boolean };
 // The list asks for at most this many contacts, the kernel's own maximum;
 // they are the most recently changed ones (GET /api/contacts).
 export const CONTACT_LIST_MAX = 100;
@@ -339,40 +176,6 @@ export type SuppressionInfo = {
 export type DoNotContactEntry = { readonly channel: "email" | "sms"; readonly listed: boolean; readonly addedAt: string | null };
 export type DoNotContactRemoval = { readonly id: string; readonly channel: "email" | "sms"; readonly listedAt: string; readonly removedBy: string; readonly removedByName: string | null; readonly removedAt: string };
 
-// Segments (issue #158, docs/kernel.md section 24). Name and rule were
-// written by people or plugins: shown as text.
-type Wrapped = { readonly kind: "untrusted_text"; readonly text: string; readonly source: string };
-export type SegmentFieldInfo = {
-  readonly key: string;
-  readonly plugin: string;
-  readonly displayName: Wrapped;
-  readonly title: Wrapped;
-  readonly type: "text" | "number" | "boolean" | "date" | "choice";
-  readonly options?: readonly Wrapped[];
-};
-export type SegmentInfo = {
-  readonly id: string;
-  readonly name: Wrapped;
-  readonly rule: { readonly kind: "untrusted_data"; readonly value: SegmentRule; readonly source: string };
-  readonly description: readonly Wrapped[];
-  readonly plugin: string | null;
-  readonly createdBy: string | null;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-};
-export type SegmentAudienceInfo = {
-  readonly channel: "email" | "sms";
-  readonly matched: number;
-  readonly sendable: number;
-  readonly excluded: { readonly noAddress: number; readonly suppressed: number; readonly doNotContact: number; readonly noConsent: { readonly none: number; readonly withdrawn: number; readonly pending: number; readonly expired: number } };
-};
-export type SegmentCountInfo = {
-  readonly count: number;
-  readonly audience: SegmentAudienceInfo | null;
-  readonly evaluatedAt: string;
-  readonly sample: readonly { readonly id: string; readonly name: Wrapped | null }[];
-};
-
 // A contact deletion on request (issue #163). No personal detail: who, when,
 // counts, and per plugin whether it confirmed.
 export type ContactDeletionStatus = "waiting" | "confirmed" | "failed" | "not_subscribed" | "kept_data";
@@ -380,7 +183,7 @@ export type ContactDeletionInfo = {
   readonly id: string;
   readonly deletedBy: string;
   readonly deletedAt: string;
-  readonly counts: { readonly timelineEntries: number; readonly deals: number; readonly consentRecords: number; readonly approvalsWithdrawn: number; readonly sendsEnded?: number; readonly approvalsCleaned: number };
+  readonly counts: { readonly timelineEntries: number; readonly consentRecords: number; readonly approvalsWithdrawn: number; readonly sendsEnded?: number; readonly approvalsCleaned: number };
   readonly plugins: readonly { readonly plugin: string; readonly status: ContactDeletionStatus; readonly updatedAt: string }[];
   readonly warning?: string;
 };
@@ -422,9 +225,6 @@ export type ShellApproval = {
   // An approved ticket whose action then failed (issue #50). `reason` is kernel
   // text; `detail` is quoted data.
   readonly failure?: { readonly reason: string; readonly detail?: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string } };
-  // An approved send waiting for the daily sending limit (issue #164): it
-  // goes out after this time (UTC). Nothing has been sent yet.
-  readonly deferredUntil?: string;
   // Kernel text: why the kernel withdrew the ticket (issue #166).
   readonly withdrawnReason?: string;
 };
@@ -469,8 +269,9 @@ export type SetupInput = { readonly token: string; readonly email: string; reado
 
 // The store (docs/store.md). Text a person or a plugin wrote arrives
 // wrapped ({ kind: "untrusted_text" } or "untrusted_data").
-export type KindFieldInfo = { key: string; name: string; title: string; type: "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json"; required?: boolean; options?: string[]; to?: string; plugin?: string; description?: string };
-export type KindInfo = { name: string; title: string; plural: string; owner?: string; description?: string; fields: readonly KindFieldInfo[] };
+// A kind is named "<plugin>.<name>"; its titles are the plugin's text.
+export type KindFieldInfo = { name: string; title: string; type: "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json"; required?: boolean; options?: string[]; to?: string; description?: string };
+export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; fields: readonly KindFieldInfo[] };
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[] };
 
@@ -504,13 +305,10 @@ export interface KernelClient {
   // Query and command actions alike. Resolves with the action's result.
   runAction(plugin: string, action: string, input: Record<string, unknown>): Promise<unknown>;
   listApprovals(filter?: ApprovalFilter): Promise<ShellApproval[]>;
-  // One ticket in full (issue #93): the inbox opens a page sign-off with it.
+  // One ticket in full (issue #93): the inbox opens an email or a page
+  // sign-off with it.
   getApproval(approvalId: string): Promise<ShellApproval>;
-  // Public pages (docs/kernel.md section 14). Unpublish: Owner or Marketer;
-  // the identity is read by anyone and set by an Owner.
-  listPages(): Promise<LivePages>;
-  listDraftPreviews(): Promise<readonly DraftPreviewInfo[]>;
-  unpublishPage(path: string): Promise<{ path: string; plugin: string }>;
+  // The business name and address: read by anyone, set by an Owner.
   getBusinessIdentity(): Promise<BusinessIdentity | null>;
   setBusinessIdentity(input: { name: string; address: string }): Promise<BusinessIdentity>;
   // The sender of every email (issue #214): read by anyone, set by an Owner.
@@ -544,38 +342,17 @@ export interface KernelClient {
   checkDoNotContact(address: string): Promise<readonly DoNotContactEntry[]>;
   removeDoNotContact(address: string): Promise<readonly DoNotContactEntry[]>;
   listDoNotContactRemovals(): Promise<readonly DoNotContactRemoval[]>;
-  // Segments (issue #158): anyone lists and counts them; an Owner or a
-  // Marketer saves and deletes them.
-  listSegments(): Promise<{ segments: readonly SegmentInfo[]; fields: readonly SegmentFieldInfo[] }>;
-  // The store (docs/store.md): every kind, the same calls. Anyone reads; an
-  // Owner or a Marketer saves, deletes, sends a campaign and asks to publish
-  // a page.
+  // The store (docs/store.md): the kinds plugins declare, the same calls for
+  // each. Anyone reads; an Owner or a Marketer saves and deletes.
   listKinds(): Promise<readonly KindInfo[]>;
   listThings(kind: string, o?: { text?: string; after?: string }): Promise<{ things: readonly ThingInfo[]; next: string | null }>;
   getThing(kind: string, id: string): Promise<ThingRead>;
   saveThing(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown>; revision?: number }): Promise<ThingRead>;
   deleteThing(kind: string, id: string): Promise<void>;
-  sendCampaignThing(id: string): Promise<{ campaignId: string; recipients: number; ticket: { approvalId: string } }>;
-  publishPageThing(id: string): Promise<{ ticket: { approvalId: string } }>;
-  countSegment(input: { segmentId?: string; rule?: SegmentRule; channel?: "email" | "sms" }): Promise<SegmentCountInfo>;
-  saveSegment(input: { id?: string; name: string; rule: SegmentRule }): Promise<SegmentInfo>;
-  deleteSegment(id: string): Promise<void>;
   // Sending limits (issue #164): anyone reads them; an Owner sets them and
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
   setSendingLimits(input: Partial<Record<SendingSettingName, number>>): Promise<SendingLimits>;
-  // Automations (issue #167): an Owner or a Marketer lists a plugin's,
-  // asks to turn one on (a ticket), and pauses, resumes or stops one.
-  listAutomations(plugin: string): Promise<readonly AutomationInfo[]>;
-  requestAutomation(plugin: string, automation: string, input: { dailyCap: number; endsAt: string }): Promise<{ approvalId: string }>;
-  changeAutomation(approvalId: string, change: "pause" | "resume" | "stop"): Promise<{ state: string }>;
-  // Campaigns (issue #160): an Owner or a Marketer makes one (a ticket),
-  // follows its progress and stops it.
-  listCampaigns(): Promise<readonly CampaignInfo[]>;
-  createCampaign(input: { name: string; segmentId: string; channel: "email" | "sms"; subject?: string; body: string; openTracking?: boolean }): Promise<{ campaignId: string; recipients: number; ticket: { approvalId: string } }>;
-  getCampaign(campaignId: string): Promise<CampaignInfo>;
-  campaignRecipients(campaignId: string, after?: string): Promise<{ recipients: readonly CampaignRecipientInfo[]; next: string | null }>;
-  stopCampaign(campaignId: string): Promise<CampaignInfo>;
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
@@ -709,15 +486,6 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async getApproval(approvalId) {
       return (await call<{ approval: ShellApproval }>("GET", `/approvals/${seg(approvalId)}`)).approval;
     },
-    async listPages() {
-      return call<LivePages>("GET", "/pages");
-    },
-    async listDraftPreviews() {
-      return (await call<{ previews: DraftPreviewInfo[] }>("GET", "/pages/previews")).previews;
-    },
-    async unpublishPage(path) {
-      return call<{ path: string; plugin: string }>("POST", "/pages/unpublish", { path });
-    },
     async findContacts(text) {
       const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=${CONTACT_LIST_MAX}` : `?limit=${CONTACT_LIST_MAX}`;
       return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts${q}`)).contacts;
@@ -794,50 +562,8 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async deleteThing(kind, id) {
       await call("POST", `/store/${seg(kind)}/${seg(id)}/delete`, {});
     },
-    async sendCampaignThing(id) {
-      return call("POST", `/store/campaign/${seg(id)}/send`, {});
-    },
-    async publishPageThing(id) {
-      return call("POST", `/store/page/${seg(id)}/publish`, {});
-    },
-    async listSegments() {
-      return call<{ segments: SegmentInfo[]; fields: SegmentFieldInfo[] }>("GET", "/segments");
-    },
-    async countSegment(input) {
-      return call<SegmentCountInfo>("POST", "/segments/count", input);
-    },
-    async saveSegment(input) {
-      return (await call<{ segment: SegmentInfo }>("POST", "/segments", input)).segment;
-    },
-    async deleteSegment(id) {
-      await call("POST", `/segments/${seg(id)}/delete`, {});
-    },
     async getSendingLimits() {
       return call<SendingLimits>("GET", "/settings/sending");
-    },
-    async listAutomations(plugin) {
-      return (await call<{ automations: AutomationInfo[] }>("GET", `/plugins/${encodeURIComponent(plugin)}/automations`)).automations;
-    },
-    async requestAutomation(plugin, automation, input) {
-      return (await call<{ ticket: { approvalId: string } }>("POST", `/plugins/${encodeURIComponent(plugin)}/automations/${encodeURIComponent(automation)}/request`, input)).ticket;
-    },
-    async changeAutomation(approvalId, change) {
-      return call<{ state: string }>("POST", `/automations/${encodeURIComponent(approvalId)}/${change}`, {});
-    },
-    async listCampaigns() {
-      return (await call<{ campaigns: CampaignInfo[] }>("GET", "/campaigns")).campaigns;
-    },
-    async createCampaign(input) {
-      return call<{ campaignId: string; recipients: number; ticket: { approvalId: string } }>("POST", "/campaigns", input);
-    },
-    async getCampaign(campaignId) {
-      return (await call<{ campaign: CampaignInfo }>("GET", `/campaigns/${encodeURIComponent(campaignId)}`)).campaign;
-    },
-    async campaignRecipients(campaignId, after) {
-      return call<{ recipients: CampaignRecipientInfo[]; next: string | null }>("GET", `/campaigns/${encodeURIComponent(campaignId)}/recipients?limit=100${after ? `&after=${encodeURIComponent(after)}` : ""}`);
-    },
-    async stopCampaign(campaignId) {
-      return (await call<{ campaign: CampaignInfo }>("POST", `/campaigns/${encodeURIComponent(campaignId)}/stop`, {})).campaign;
     },
     async setSendingLimits(input) {
       return call<SendingLimits>("POST", "/settings/sending", input);
