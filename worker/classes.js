@@ -47,7 +47,7 @@ import {
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-7C7XE2DF.js";
+} from "./shared-DCV36K3T.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };

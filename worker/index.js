@@ -83,6 +83,7 @@ import {
   isPreviewId,
   isProvider,
   keptPluginData,
+  kindNamed,
   kindView,
   limitChanges,
   listDeletions,
@@ -116,6 +117,7 @@ import {
   putSecret,
   ranBy,
   randomToken,
+  readDraft,
   readPluginLog,
   readThing,
   readableApprovals,
@@ -135,7 +137,9 @@ import {
   rotateProviderSecret,
   runCrons,
   saveContact,
+  saveDraft,
   saveThing,
+  savedHtml,
   schemaRefusal,
   searchContacts,
   sendingSettings,
@@ -165,7 +169,7 @@ import {
   withTokens,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-7C7XE2DF.js";
+} from "./shared-DCV36K3T.js";
 
 // node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2038,7 +2042,7 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "814bd25f9e26c516ab796870c9886aa8be6f44869d2adc12fc1bf9a9d8775a42";
+var CONTRACT_DIGEST = "6281f7a850f80c0b8cf4ca797e184d94ee89fd03fd9eeff352d786e1009d1aad";
 var CONTRACT_HEADER = "x-opensignoff-contract";
 
 // worker/kernel/contact-save.ts
@@ -2366,26 +2370,31 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   }
   return apiError(r.status, "action.refused", r.error);
 });
-var VIEW_MAX_BYTES = 200 * 1024;
-route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
-  const inst = await installedBundle(c, c.req.param("name"));
-  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const ui = JSON.parse(inst.bundle["ui.json"]);
-  const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === c.req.param("id"));
-  if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
-  const user = c.get("user");
-  const r = await plugins(c.env, inst.name).callAction(view.source, {}, { origin: "ui", actor: { userId: user.id, role: user.role } });
-  const html = r.ok ? r.result?.html : void 0;
-  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
-  return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`, {
+var SEALED_FRAME_CSP = "sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+function sealedFrame(document) {
+  return new Response(document, {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
-      "content-security-policy": "sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
+      "content-security-policy": SEALED_FRAME_CSP,
       "cache-control": "no-store"
     }
   });
-});
+}
+var VIEW_MAX_BYTES = 200 * 1024;
+async function viewFrame(c, pluginName2, viewId, input) {
+  const inst = await installedBundle(c, pluginName2);
+  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const ui = JSON.parse(inst.bundle["ui.json"]);
+  const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === viewId);
+  if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
+  const user = c.get("user");
+  const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  const html = r.ok ? r.result?.html : void 0;
+  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
+  return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`);
+}
+route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name"), c.req.param("id"), {}));
 route("GET", "/plugins/:name/log", OWNER, async (c) => {
   const name = c.req.param("name");
   if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
@@ -2646,6 +2655,38 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
   try {
     const t = await saveThing(c.env, c.req.param("kind"), { id: c.req.param("id"), name: body.name, data: body.data, revision: body.revision }, userActor(c.get("user")));
     return c.json(await readThing(c.env, t.kind, t.id));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+route("GET", "/store/:kind/:id/html/:field", ANY_ROLE, async (c) => {
+  try {
+    return sealedFrame(await savedHtml(c.env, c.req.param("kind"), c.req.param("id"), c.req.param("field")));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+route("POST", "/drafts/:kind/:field", OWNER_MARKETER, async (c) => {
+  try {
+    await saveDraft(c.env, c.get("user").id, c.req.param("kind"), c.req.param("field"), c.get("body").html);
+    return c.json({ ok: true });
+  } catch (err) {
+    return thingError(err);
+  }
+});
+route("GET", "/drafts/:kind/:field", OWNER_MARKETER, async (c) => {
+  try {
+    return sealedFrame(await readDraft(c.env, c.get("user").id, c.req.param("kind"), c.req.param("field")));
+  } catch (err) {
+    return thingError(err);
+  }
+});
+route("GET", "/store/:kind/:id/view", ANY_ROLE, async (c) => {
+  try {
+    const kind = await kindNamed(c.env, c.req.param("kind"));
+    if (!kind.preview) return apiError(404, "view.unknown", `${kind.name} names no preview.`);
+    const t = await readThing(c.env, kind.name, c.req.param("id"));
+    return await viewFrame(c, kind.owner, kind.preview, { id: t.thing.id });
   } catch (err) {
     return thingError(err);
   }
@@ -20858,11 +20899,16 @@ var MCP_TOOLS = [
   },
   {
     name: "get_thing",
-    description: "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it.",
+    description: "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it. A kind with an html field or a preview View also gives preview: the link to the thing's screen in the app, where its Preview shows the HTML rendered.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", minLength: 1, maxLength: 100 } }, ["kind", "id"]),
-    handler: async (a, ctx) => thingTool(() => readThing(ctx.env, a.kind, a.id))
+    handler: async (a, ctx) => thingTool(async () => {
+      const kind = await kindNamed(ctx.env, a.kind);
+      const r = await readThing(ctx.env, kind.name, a.id);
+      const shows = kind.preview !== void 0 || kind.fields.some((f) => f.type === "html");
+      return shows ? { ...r, preview: `${ctx.origin}/#/store/${encodeURIComponent(kind.name)}/${encodeURIComponent(r.thing.id)}` } : r;
+    })
   },
   {
     name: "save_thing",

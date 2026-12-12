@@ -6731,6 +6731,11 @@ var manifest_schema_default = {
                 minLength: 1,
                 maxLength: 300
               },
+              preview: {
+                description: "The id of one of this plugin's View components in ui.json. The app shows that View in the Preview of a thing's edit screen; its source action gets { id } (the thing's id).",
+                type: "string",
+                pattern: "^[a-z][a-z0-9-]{0,39}$"
+              },
               fields: {
                 type: "array",
                 minItems: 1,
@@ -8083,6 +8088,10 @@ function checkUi(ui, m, add) {
       }
     });
   });
+  const views = new Set(ui.pages.flatMap((p) => p.components).filter((c2) => c2.type === "View").map((c2) => c2.id));
+  (m.store?.kinds ?? []).forEach((k2, i4) => {
+    if (k2.preview !== void 0 && !views.has(k2.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/preview`, `no View with id "${k2.preview}" in ui.json`);
+  });
 }
 function checkFormFields(form, action, at, add) {
   const F = "ui.json";
@@ -9260,6 +9269,22 @@ var KERNEL_MIGRATIONS = [
       // An Owner's switch per MCP token: whether the approve tool may decide
       // through it (mcp-approve.ts). Off unless an Owner turns it on.
       `ALTER TABLE mcp_tokens ADD COLUMN may_approve INTEGER NOT NULL DEFAULT 0`
+    ]
+  },
+  {
+    // Issue #242 (docs/store.md section 8): what a person is typing in an
+    // html field before they save it, for the preview beside the editor.
+    // One row per person, kind and field; kept a day.
+    name: "0034_thing_drafts",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS thing_drafts (
+        user_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        field TEXT NOT NULL,
+        html TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, kind, field)
+      )`
     ]
   }
 ];
@@ -13618,7 +13643,7 @@ async function allKinds(env, plugins2) {
   for (const p of plugins2 ?? await installedPlugins(env)) {
     if (!effectiveScopes(p.manifest.scopes).includes("store.write")) continue;
     for (const k2 of p.manifest.store?.kinds ?? []) {
-      out.push({ name: `${p.name}.${k2.name}`, title: k2.title, plural: k2.plural, owner: p.name, description: k2.description ?? "", fields: k2.fields.map((f3) => ({ ...f3, ...f3.to ? { to: resolveTo(p.name, f3.to) } : {} })) });
+      out.push({ name: `${p.name}.${k2.name}`, title: k2.title, plural: k2.plural, owner: p.name, description: k2.description ?? "", ...k2.preview ? { preview: k2.preview } : {}, fields: k2.fields.map((f3) => ({ ...f3, ...f3.to ? { to: resolveTo(p.name, f3.to) } : {} })) });
     }
   }
   return out;
@@ -13708,7 +13733,38 @@ async function listThingViews(env, kindName, o3 = {}) {
   return { things: r3.things.map((t4) => thingView(t4, kind)), next: r3.next };
 }
 function kindView(k2) {
-  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, fields: k2.fields };
+  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, fields: k2.fields };
+}
+async function htmlField(env, kindName, field) {
+  const kind = await kindNamed(env, kindName);
+  const f3 = kind.fields.find((x2) => x2.name === field && x2.type === "html");
+  if (!f3) throw new ThingError(404, "field.unknown", [`${kind.name} has no html field ${field}.`]);
+  return { kind, field: f3 };
+}
+async function savedHtml(env, kindName, id, field) {
+  const { kind } = await htmlField(env, kindName, field);
+  const t4 = await getThing(env, id, kind.name);
+  if (!t4) throw new ThingError(404, "thing.unknown", [`No ${kind.name} has that id.`]);
+  return typeof t4.data[field] === "string" ? t4.data[field] : "";
+}
+var DRAFT_TTL_MS = 24 * 60 * 60 * 1e3;
+async function saveDraft(env, userId, kindName, field, html) {
+  const { kind, field: f3 } = await htmlField(env, kindName, field);
+  const problem = typeof html === "string" && html === "" ? null : fieldProblem(f3, html);
+  if (problem) throw new ThingError(422, "thing.invalid", [problem]);
+  const db = await database(env);
+  const now = /* @__PURE__ */ new Date();
+  await db.batch([
+    db.prepare("DELETE FROM thing_drafts WHERE updated_at <= ?").bind(new Date(now.getTime() - DRAFT_TTL_MS).toISOString()),
+    db.prepare("INSERT INTO thing_drafts (user_id, kind, field, html, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, kind, field) DO UPDATE SET html = excluded.html, updated_at = excluded.updated_at").bind(userId, kind.name, field, html, now.toISOString())
+  ]);
+}
+async function readDraft(env, userId, kindName, field) {
+  const { kind } = await htmlField(env, kindName, field);
+  const db = await database(env);
+  const row = await db.prepare("SELECT html FROM thing_drafts WHERE user_id = ? AND kind = ? AND field = ? AND updated_at > ?").bind(userId, kind.name, field, new Date(Date.now() - DRAFT_TTL_MS).toISOString()).first();
+  if (!row) throw new ThingError(404, "draft.unknown", ["Nothing has been typed in this field yet."]);
+  return row.html;
 }
 
 // worker/kernel/stubs.ts
@@ -39818,11 +39874,15 @@ export {
   deletePluginThings,
   ThingError,
   allKinds,
+  kindNamed,
   saveThing,
   removeThing,
   readThing,
   listThingViews,
   kindView,
+  savedHtml,
+  saveDraft,
+  readDraft,
   CALL_LIMIT_MS,
   callLimitMs,
   SearchInputError,
