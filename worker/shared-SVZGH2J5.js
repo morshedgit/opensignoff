@@ -11604,38 +11604,64 @@ var AddressKept = class extends Error {
   }
 };
 async function saveContact(env, source, input2, cause = null, guard) {
+  return onceMore(() => upsertContactOnce(env, source, input2, cause, { guard }));
+}
+async function addContact(env, source, input2, cause = null) {
+  return onceMore(() => upsertContactOnce(env, source, input2, cause, { addOnly: true }));
+}
+async function onceMore(write) {
   try {
-    return await upsertContactOnce(env, source, input2, cause, guard);
+    return await write();
   } catch (err2) {
     if (err2 instanceof CrmInputError || !/UNIQUE/i.test(String(err2))) throw err2;
-    return upsertContactOnce(env, source, input2, cause, guard);
+    return write();
   }
 }
-async function upsertContactOnce(env, source, input2, cause, guard) {
+var ContactUnknown = class extends CrmInputError {
+  constructor() {
+    super("no such contact");
+  }
+};
+async function updateContact(env, source, id, input2, cause = null, guard) {
+  return onceMore(() => upsertContactOnce(env, source, input2, cause, { guard, id }));
+}
+var CONTACT_FIELDS = ["email", "name", "notes", "phone", "tags"];
+async function upsertContactOnce(env, source, input2, cause, how = {}) {
+  const { guard, id } = how;
   if (!isPlainObject(input2)) return bad("input must be an object");
   for (const k2 of Object.keys(input2)) if (!["email", "phone", "name", "notes", "tags"].includes(k2)) bad(`unknown field ${k2}`);
   const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad("email is not a valid address");
   const cc = await defaultCountryCode(env);
   const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone, cc) ?? bad(PHONE_BAD);
-  if (email === void 0 && phone === void 0) bad("a contact needs an email or a phone");
+  if (id === void 0 && email === void 0 && phone === void 0) bad("a contact needs an email or a phone");
   const name = optText(input2.name, "name", LIMITS.name);
   const notes = optText(input2.notes, "notes", LIMITS.notes);
   const tags = checkTags(input2.tags);
   const db = await database(env);
   const byEmail = email ? await db.prepare("SELECT * FROM contacts WHERE email = ?").bind(email).first() : null;
   const byPhone = phone ? await contactByPhone(db, input2.phone, cc) : null;
-  const existing = byEmail ?? byPhone;
-  if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
+  let existing = byEmail ?? byPhone;
+  if (id === void 0) {
+    if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
+  } else {
+    existing = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first();
+    if (!existing) throw new ContactUnknown();
+    if (byEmail && byEmail.id !== id) bad("another contact has this email");
+    if (byPhone && byPhone.id !== id) bad("another contact has this phone");
+  }
+  const matched = id === void 0 && existing ? [...byEmail ? ["email"] : [], ...byPhone ? ["phone"] : []] : [];
+  if (how.addOnly && existing) return { contact: toContact(existing), created: false, changed: false, fields: [], before: toContact(existing), matched, phoneKept: false };
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const causedBy = source === "core" ? null : source;
   if (!existing) {
-    const id = crypto.randomUUID();
+    const id2 = crypto.randomUUID();
     await db.batch([
-      db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now),
-      ...tagStatements(db, id, tags ?? [])
+      db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id2, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now),
+      ...tagStatements(db, id2, tags ?? [])
     ]);
-    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, causedBy, cause);
-    return { contact: await getContact(env, id), created: true, changed: true, phoneKept: false };
+    await emitCoreEvent(env, "crm.contact.created", { contactId: id2, by: source }, causedBy, cause);
+    const given = { email: email !== void 0, name: name !== void 0, notes: notes !== void 0, phone: phone !== void 0, tags: (tags ?? []).length > 0 };
+    return { contact: await getContact(env, id2), created: true, changed: true, fields: CONTACT_FIELDS.filter((k2) => given[k2]), before: null, matched, phoneKept: false };
   }
   const mergedTags = [.../* @__PURE__ */ new Set([...JSON.parse(existing.tags), ...tags ?? []])].slice(0, LIMITS.tags * 2);
   const next2 = { name: name ?? existing.name, email: email ?? existing.email, phone: phone ?? existing.phone, notes: notes ?? existing.notes, tags: JSON.stringify(mergedTags) };
@@ -11651,14 +11677,15 @@ async function upsertContactOnce(env, source, input2, cause, guard) {
       }
     }
   }
-  const changed = next2.name !== existing.name || next2.email !== existing.email || next2.phone !== existing.phone || next2.notes !== existing.notes || next2.tags !== existing.tags;
-  if (!changed) return { contact: toContact(existing), created: false, changed: false, phoneKept };
+  const fields = CONTACT_FIELDS.filter((k2) => next2[k2] !== existing[k2]);
+  const before2 = toContact(existing);
+  if (fields.length === 0) return { contact: before2, created: false, changed: false, fields, before: before2, matched, phoneKept };
   await db.batch([
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next2.name, next2.email, next2.phone, next2.notes, next2.tags, now, existing.id),
     ...next2.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []
   ]);
   await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, causedBy, cause);
-  return { contact: await getContact(env, existing.id), created: false, changed: true, phoneKept };
+  return { contact: toContact({ ...existing, ...next2, updated_at: now }), created: false, changed: true, fields, before: before2, matched, phoneKept };
 }
 async function publicFormContact(env, plugin, input2) {
   try {
@@ -11887,16 +11914,21 @@ function suppressionAddresses(channel, address, cc) {
   return channel === "sms" ? e164Candidates(address, cc) : [a2];
 }
 async function activeSuppression(env, channel, address, purpose = "marketing") {
-  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-  const addrs = suppressionAddresses(channel, address, cc);
-  if (addrs.length === 0) return null;
-  const fps = await Promise.all(addrs.map((x2) => addressFingerprint(env, channel, x2)));
-  const db = await database(env);
-  const rows = (await db.prepare(`SELECT reason FROM suppressions WHERE channel = ? AND fingerprint IN (${fps.map(() => "?").join(", ")}) AND removed_at IS NULL`).bind(channel, ...fps).all()).results;
-  const reasons = rows.map((r3) => r3.reason);
+  const reasons = (await entriesInForce(env, channel, address)).map((r3) => r3.reason);
   if (reasons.includes("hard_bounce")) return "hard_bounce";
   if (purpose === "transactional") return null;
   return reasons.find((r3) => r3 === "complaint" || r3 === "stop") ?? null;
+}
+async function entriesInForce(env, channel, address) {
+  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
+  const addrs = suppressionAddresses(channel, address, cc);
+  if (addrs.length === 0) return [];
+  const fps = await Promise.all(addrs.map((x2) => addressFingerprint(env, channel, x2)));
+  const db = await database(env);
+  return (await db.prepare(`SELECT id, reason, created_at FROM suppressions WHERE channel = ? AND fingerprint IN (${fps.map(() => "?").join(", ")}) AND removed_at IS NULL`).bind(channel, ...fps).all()).results;
+}
+async function suppressionsFor(env, channel, address) {
+  return (await entriesInForce(env, channel, address)).map((r3) => ({ id: r3.id, reason: r3.reason, since: r3.created_at })).sort((a2, b3) => Number(b3.reason === "hard_bounce") - Number(a2.reason === "hard_bounce") || (a2.since < b3.since ? 1 : -1));
 }
 async function addSuppression(env, o3, now = Date.now()) {
   if (!REASONS[o3.reason].includes(o3.channel)) throw new Error(`a ${o3.reason} cannot be on the ${o3.channel} list`);
@@ -12204,6 +12236,13 @@ async function recordImplied(env, plugin, input2, now = Date.now()) {
   });
   return { consentId: id, expiresAt };
 }
+var addressWords = (channel) => channel === "sms" ? "phone number" : "email address";
+var noAddress = (channel) => `This contact has no ${addressWords(channel)}, so consent to marketing ${channelWords(channel)} has nothing to be recorded for.`;
+async function noAddressFor(env, channel, address) {
+  if (!address) return noAddress(channel);
+  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
+  return normalizeAddress(channel, address, cc) === null ? notAnAddress(channel, cc) : null;
+}
 var ConsentRefused = class extends Error {
 };
 async function recordByUser(env, contactId, input2, user) {
@@ -12221,6 +12260,9 @@ async function recordByUser(env, contactId, input2, user) {
     if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
       throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
     }
+    const contact2 = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(id).first();
+    const why = await noAddressFor(env, channel, (channel === "email" ? contact2?.email : contact2?.phone) ?? null);
+    if (why !== null) throw new ConsentRefused(why);
   }
   if (i4.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
   const consentId = await insertExpress(db, env, id, channel, user.id, "app");
@@ -12281,6 +12323,14 @@ async function stoppedOn(env, contactId, channel) {
   const now = await ownRecords(await database(env), contactId, channel);
   return !now.valid && now.status === "withdrawn";
 }
+async function standingStop(env, contactId, channel) {
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = 'marketing' AND cc.channel = ?").bind(contactId, channel).all()).results;
+  const now = decide(rows, Date.now());
+  if (now.valid || now.status !== "withdrawn") return null;
+  const last = rows.filter((r3) => r3.basis === "withdrawn").sort((a2, b3) => a2.given_at < b3.given_at ? 1 : -1)[0];
+  return { at: last.given_at, how: last.reason ?? "", recordedBy: recorder(last) };
+}
 function notAnAddress(channel, cc) {
   if (channel === "email") return "This contact's email address is not a valid address, so there is no address to record consent to marketing email for.";
   return cc === null ? "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for." : "This contact's phone number cannot be put in full international form, so there is no address to record consent to marketing text messages for.";
@@ -12298,16 +12348,15 @@ async function recordThroughMcp(env, contactId, channel, statement, user) {
   }
   if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused(MCP_AGREED_ROLES);
   const address = channel === "email" ? contact2.email : contact2.phone;
-  const addressWords = channel === "sms" ? "phone number" : "email address";
-  if (!address) throw new ConsentRefused(`This contact has no ${addressWords}, so consent to marketing ${ch} has nothing to be recorded for.`);
+  if (!address) throw new ConsentRefused(noAddress(channel));
   if (await listedAt(env, channel, address) !== null) {
-    throw new ConsentRefused(`This contact's ${addressWords} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
+    throw new ConsentRefused(`This contact's ${addressWords(channel)} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
   }
   const suppressed = await activeSuppression(env, channel, address, "marketing");
-  if (suppressed) throw new ConsentRefused(`This contact's ${addressWords} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
+  if (suppressed) throw new ConsentRefused(`This contact's ${addressWords(channel)} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
   if (!stopped) {
-    const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-    if (normalizeAddress(channel, address, cc) === null) throw new ConsentRefused(notAnAddress(channel, cc));
+    const why = await noAddressFor(env, channel, address);
+    if (why !== null) throw new ConsentRefused(why);
   }
   if (now.valid && now.basis === "express") return { consentId: now.consentId, already: true };
   const consentId = await insertExpress(db, env, contactId, channel, user.id, "mcp");
@@ -16699,7 +16748,7 @@ async function candidates(env, rule, fields, now) {
 }
 var emptyExcluded = () => ({ noAddress: 0, suppressed: 0, doNotContact: 0, noConsent: { none: 0, withdrawn: 0, pending: 0, expired: 0 } });
 var chunks = (xs, n3) => Array.from({ length: Math.ceil(xs.length / n3) }, (_, i4) => xs.slice(i4 * n3, i4 * n3 + n3));
-async function sendability(env, ids, channel, now = Date.now(), recorders) {
+async function sendability(env, ids, channel, now = Date.now(), recorders, stopped) {
   const out = /* @__PURE__ */ new Map();
   if (ids.length === 0) return out;
   const db = await database(env);
@@ -16748,8 +16797,20 @@ async function sendability(env, ids, channel, now = Date.now(), recorders) {
         if (d.valid && recorders) recorders.set(id, { userId: d.recordedBy?.userId ?? null, throughMcp: d.how === BY_USER_MCP });
       }
     }
+    if (stopped) {
+      for (const id of part) {
+        const d = decide(byContact.get(id) ?? [], now);
+        if (!d.valid && d.status === "withdrawn") stopped.add(id);
+      }
+    }
   }
   return out;
+}
+async function marketingSummary(env, ids, now = Date.now()) {
+  const stopped = /* @__PURE__ */ new Set();
+  const email = await sendability(env, ids, "email", now, void 0, stopped);
+  const sms = await sendability(env, ids, "sms", now, void 0, stopped);
+  return new Map(ids.map((id) => [id, { channels: [...email.get(id) === null ? ["email"] : [], ...sms.get(id) === null ? ["sms"] : []], withdrawn: stopped.has(id) }]));
 }
 function tally(ids, why) {
   const excluded = emptyExcluded();
@@ -44857,6 +44918,9 @@ export {
   findContacts,
   AddressKept,
   saveContact,
+  addContact,
+  ContactUnknown,
+  updateContact,
   appendHistory,
   getHistory,
   findDeals,
@@ -44871,6 +44935,8 @@ export {
   putSecret,
   deleteSecret,
   listSecrets,
+  suppressedText,
+  suppressionsFor,
   listSuppressions,
   removeSuppression,
   PROVIDER_PATH,
@@ -44886,10 +44952,12 @@ export {
   ConsentInputError,
   consentSettings,
   setConsentSettings,
+  noAddressFor,
   ConsentRefused,
   recordByUser,
   MCP_AGREED_ROLES,
   stoppedOn,
+  standingStop,
   recordThroughMcp,
   consentFor,
   PUBLISH_SCOPE,
@@ -44936,6 +45004,7 @@ export {
   installedFields,
   checkRule,
   describe,
+  marketingSummary,
   countRule,
   memberIds,
   listSegments,

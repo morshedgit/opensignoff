@@ -11,6 +11,7 @@ import {
   ChannelSettingsError,
   ConsentInputError,
   ConsentRefused,
+  ContactUnknown,
   CrmInputError,
   DeletionError,
   DncInputError,
@@ -37,6 +38,7 @@ import {
   VaultInputError,
   __export,
   acceptInvite,
+  addContact,
   affectedPages,
   appendHistory,
   approvalQueue,
@@ -110,11 +112,13 @@ import {
   livePages,
   manifest_schema_default,
   markRead,
+  marketingSummary,
   mayDecide,
   mayRead,
   memberIds,
   migrationFiles,
   missingEventScopes,
+  noAddressFor,
   normalizeEmail,
   pagePathProblem,
   phoneSettings,
@@ -172,22 +176,62 @@ import {
   setupOwner,
   sha256,
   shellLookups,
+  standingStop,
   stopCampaign,
   stoppedOn,
+  suppressedText,
+  suppressionsFor,
   toShell,
   ui_schema_default,
   unpublishPage,
+  updateContact,
   validateBundle,
   validateSchema,
   validateUpgrade,
   verifyImageLink,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-W3HVN4JJ.js";
+} from "./shared-SVZGH2J5.js";
 
 // contract/digest.ts
 var CONTRACT_DIGEST = "f846fd9a240f534a8821a5473b81dbb9bc4203eba8361010c48ed1d38425dcee";
 var CONTRACT_HEADER = "x-opensignoff-contract";
+
+// worker/kernel/contact-save.ts
+var FIELD_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
+var listed = (words) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+function summary(saved, by) {
+  const what = saved.created ? "added this contact" : `changed this contact's ${listed(saved.fields.map((f) => FIELD_WORDS[f]))}`;
+  return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : ""}`;
+}
+function addressChanges(saved) {
+  const before = saved.before;
+  if (before === null) return null;
+  const changes = {};
+  for (const k of ["email", "phone"]) if (saved.fields.includes(k)) changes[k] = { from: before[k], to: saved.contact[k] };
+  return Object.keys(changes).length > 0 ? changes : null;
+}
+async function saveContactByUser(env, input, by, how = {}) {
+  const ownersChange = by.via === "app" && by.role === "owner" && how.id !== void 0;
+  const keepsAddress = ownersChange ? void 0 : async ({ contactId, channel, same }) => same && how.stopping?.has(channel) === true || await stoppedOn(env, contactId, channel);
+  const saved = how.id === void 0 ? await saveContact(env, CORE_REQUESTER, input, null, keepsAddress) : await updateContact(env, CORE_REQUESTER, how.id, input, null, keepsAddress);
+  await noteOnTimeline(env, saved, by);
+  return saved;
+}
+async function addContactByUser(env, input, by) {
+  const added = await addContact(env, CORE_REQUESTER, input);
+  await noteOnTimeline(env, added, by);
+  return added;
+}
+async function noteOnTimeline(env, saved, by) {
+  if (!saved.changed) return;
+  const changes = addressChanges(saved);
+  await appendHistory(env, CORE_REQUESTER, saved.contact.id, {
+    kind: "contact.saved",
+    summary: summary(saved, by),
+    data: { by: by.userId, via: by.via, created: saved.created, fields: saved.fields, ...changes ? { changes } : {} }
+  });
+}
 
 // worker/kernel/mcp-tokens.ts
 var TOKEN_PREFIX = "osmcp_";
@@ -448,8 +492,10 @@ route("GET", "/contacts", ANY_ROLE, async (c) => {
   const limit = limitText === void 0 ? void 0 : Number(limitText);
   try {
     const contacts = await findContacts(c.env, { ...text !== void 0 ? { text } : {}, ...limit !== void 0 ? { limit } : {} });
-    const fields = await contactFieldsViews(c.env, contacts.map((x) => x.id));
-    return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView) })) });
+    const ids = contacts.map((x) => x.id);
+    const fields = await contactFieldsViews(c.env, ids);
+    const marketing = await marketingSummary(c.env, ids);
+    return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView), marketing: marketing.get(x.id) ?? { channels: [], withdrawn: false } })) });
   } catch (err) {
     if (err instanceof CrmInputError) return apiError(400, "input.invalid", err.message);
     throw err;
@@ -462,6 +508,44 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   const [history, deals] = await Promise.all([getHistory(c.env, id, { limit: 100 }), findDeals(c.env, { contactId: id, limit: 100 })]);
   const fields = (await contactFieldsView(c.env, id)).map(wrapFieldView);
   return c.json({ contact: { ...contact, fields }, history, deals });
+});
+var CONTACT_FIELDS = ["name", "email", "phone"];
+function contactInput(body) {
+  const unknown2 = Object.keys(body).find((k) => !CONTACT_FIELDS.includes(k));
+  if (unknown2 !== void 0) return apiError(400, "input.invalid", `unknown field ${unknown2}`);
+  const { name, ...rest } = body;
+  return typeof name === "string" && name.trim() === "" ? rest : body;
+}
+function contactSaveError(err) {
+  if (err instanceof AddressKept) {
+    const [messages, address] = err.channel === "sms" ? ["text messages", "phone number"] : ["email", "email address"];
+    return apiError(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Only an Owner can change their ${address}. Nothing was saved.`);
+  }
+  if (err instanceof ContactUnknown) return apiError(404, "contact.unknown", "No such contact.");
+  if (err instanceof CrmInputError) return apiError(400, "input.invalid", err.message);
+  throw err;
+}
+route("POST", "/contacts", ANY_ROLE, async (c) => {
+  const input = contactInput(c.get("body"));
+  if (input instanceof Response) return input;
+  try {
+    const user = c.get("user");
+    const { contact, created, matched } = await addContactByUser(c.env, input, { userId: user.id, role: user.role, via: "app" });
+    return c.json({ contact, created, matched }, created ? 201 : 200);
+  } catch (err) {
+    return contactSaveError(err);
+  }
+});
+route("POST", "/contacts/:id", ANY_ROLE, async (c) => {
+  const input = contactInput(c.get("body"));
+  if (input instanceof Response) return input;
+  try {
+    const user = c.get("user");
+    const { contact, changed, phoneKept } = await saveContactByUser(c.env, input, { userId: user.id, role: user.role, via: "app" }, { id: c.req.param("id") });
+    return c.json({ contact, changed, ...phoneKept ? { phoneKept: true } : {} });
+  } catch (err) {
+    return contactSaveError(err);
+  }
 });
 var SEGMENT_EDITORS = ["owner", "marketer"];
 function segmentError(err) {
@@ -730,9 +814,16 @@ route("POST", "/settings/sending", OWNER, async (c) => {
 });
 route("GET", "/contacts/:id/consent", ANY_ROLE, async (c) => {
   const id = c.req.param("id");
-  if (!await getContact(c.env, id)) return apiError(404, "contact.unknown", "No such contact.");
-  const [email3, sms] = await Promise.all([consentFor(c.env, id, "email"), consentFor(c.env, id, "sms")]);
-  return c.json({ consent: { marketing: { email: email3, sms } } });
+  const contact = await getContact(c.env, id);
+  if (!contact) return apiError(404, "contact.unknown", "No such contact.");
+  const owner = c.get("user").role === "owner";
+  const stopsOn = async (channel) => {
+    const address = channel === "email" ? contact.email : contact.phone;
+    const [withdrawal, entries, noAddress] = await Promise.all([standingStop(c.env, id, channel), address ? suppressionsFor(c.env, channel, address) : [], noAddressFor(c.env, channel, address)]);
+    return { withdrawal, suppressions: entries.map((e) => ({ ...owner ? { id: e.id } : {}, reason: e.reason, text: suppressedText(e.reason, channel), since: e.since })), noAddress };
+  };
+  const [email3, sms, emailStops, smsStops] = await Promise.all([consentFor(c.env, id, "email"), consentFor(c.env, id, "sms"), stopsOn("email"), stopsOn("sms")]);
+  return c.json({ consent: { marketing: { email: email3, sms } }, stops: { email: emailStops, sms: smsStops } });
 });
 route("POST", "/contacts/:id/consent", ANY_ROLE, async (c) => {
   const id = c.req.param("id");
@@ -778,7 +869,8 @@ route("GET", "/do-not-contact/removals", OWNER, async (c) => c.json({ removals: 
 route("GET", "/suppressions", OWNER, async (c) => {
   const address = c.req.query("address");
   if (address !== void 0 && address.length > 320) return apiError(400, "input.invalid", "address must be at most 320 characters.");
-  return c.json({ suppressions: await listSuppressions(c.env, address === void 0 ? {} : { address }) });
+  const list = await listSuppressions(c.env, address === void 0 ? {} : { address });
+  return c.json({ suppressions: list.map((s) => ({ ...s, text: suppressedText(s.reason, s.channel) })) });
 });
 route("DELETE", "/suppressions/:id", OWNER, async (c) => {
   const done = await removeSuppression(c.env, c.req.param("id"), c.get("user").id);
@@ -18289,6 +18381,16 @@ function rollbackView(r) {
   };
 }
 var contactView = (c) => c ? { ...c, email: c.email === null ? null : untrustedText(c.email, "plugin"), tags: untrustedData(c.tags, "plugin") } : null;
+var REPLACEABLE = ["email", "name", "notes", "phone"];
+var REPLACED_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number" };
+function replacedBy(saved) {
+  const was = contactView(saved.before);
+  if (!was) return null;
+  const fields = REPLACEABLE.filter((k) => saved.fields.includes(k) && was[k] !== null);
+  if (fields.length === 0) return null;
+  const words = fields.map((k) => REPLACED_WORDS[k]);
+  return { values: Object.fromEntries(fields.map((k) => [k, was[k]])), words: words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` };
+}
 function crmCall(fn) {
   return fn().catch((err) => {
     if (err instanceof CrmInputError) throw new ToolError("input.invalid", err.message);
@@ -18759,7 +18861,7 @@ var MCP_TOOLS = [
   },
   {
     name: "save_contact",
-    description: `Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact's data. The record is kept under your user's name, marked as made through an MCP client. The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone: that message waits for its own approval. "agreed" needs an Owner or a Marketer and an address on that channel; a phone number is one only when it is in full international form (+ or 00, then the country code) or the workspace's default country completes it. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.`,
+    description: `Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. When that replaces a stored name, email, phone or notes, the answer's "replaced" holds what was there: tell your user. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client, with the fields that changed and an email or phone as it was before and after. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact's data. The record is kept under your user's name, marked as made through an MCP client. The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone: that message waits for its own approval. "agreed" needs an Owner or a Marketer and an address on that channel; a phone number is one only when it is in full international form (+ or 00, then the country code) or the workspace's default country completes it. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing, whatever your user's role; an Owner can change it in the opensignoff app. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.`,
     access: ANY,
     effect: "write",
     inputSchema: obj({
@@ -18786,23 +18888,15 @@ var MCP_TOOLS = [
       if (!mayAgree && statements.some((s) => s.statement === "agreed") && !statements.some((s) => s.statement === "asked_to_stop")) throw new ToolError("consent.refused", `${MCP_AGREED_ROLES} Nothing was saved.`);
       const messagesOn = (channel) => channel === "sms" ? "text messages" : "email";
       const stopping = new Set(statements.filter((s) => s.statement === "asked_to_stop").map((s) => s.channel));
-      const keepsAddress = async ({ contactId, channel, same }) => same && stopping.has(channel) || await stoppedOn(ctx.env, contactId, channel);
-      const saved = await crmCall(() => saveContact(ctx.env, CORE_REQUESTER, fields, null, keepsAddress)).catch((err) => {
+      const saved = await crmCall(() => saveContactByUser(ctx.env, fields, { userId: ctx.user.id, role: ctx.user.role, via: "mcp" }, { stopping })).catch((err) => {
         if (!(err instanceof AddressKept)) throw err;
         throw new ToolError(
           "contact.stop-kept",
-          `This contact asked to stop getting marketing ${messagesOn(err.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${err.channel === "sms" ? "phone number" : "email address"}, because the stop would be left behind. Nothing was saved.`
+          `This contact asked to stop getting marketing ${messagesOn(err.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${err.channel === "sms" ? "phone number" : "email address"}, even with an Owner's token: an Owner can change it in the opensignoff app. Nothing was saved.`
         );
       });
       const phoneKept = saved.phoneKept ? "The contact's phone number stays as it is stored, because the contact asked to stop getting marketing text messages." : null;
       const id = saved.contact.id;
-      if (saved.changed) {
-        await appendHistory(ctx.env, CORE_REQUESTER, id, {
-          kind: "contact.saved",
-          summary: saved.created ? "A workspace user added this contact through an MCP client" : "A workspace user changed this contact's details through an MCP client",
-          data: { by: ctx.user.id, via: "mcp", created: saved.created, fields: Object.keys(fields).sort() }
-        });
-      }
       const recorded = {};
       const refusals = [];
       for (const s of statements) {
@@ -18814,7 +18908,9 @@ var MCP_TOOLS = [
           refusals.push({ channel: s.channel, reason: err.message });
         }
       }
-      const out = { contact: contactView(saved.contact), created: saved.created, changed: saved.changed, ...Object.keys(recorded).length > 0 ? { consent: recorded } : {} };
+      const replaced = replacedBy(saved);
+      const replacedNote = replaced ? `This contact was already here, and the save replaced its ${replaced.words}: "replaced" holds what was stored before.` : null;
+      const out = { contact: contactView(saved.contact), created: saved.created, changed: saved.changed, ...replaced ? { replaced: replaced.values } : {}, ...Object.keys(recorded).length > 0 ? { consent: recorded } : {} };
       if (refusals.length > 0) {
         const kept = [
           ...saved.created ? ["the contact was added"] : saved.changed ? [phoneKept ? "the contact's details other than the phone number were saved" : "the contact's details were saved"] : [],
@@ -18825,10 +18921,10 @@ var MCP_TOOLS = [
         ];
         const not = statements.length === 1 ? "the consent was not recorded" : `consent to marketing ${refusals.map((r) => messagesOn(r.channel)).join(" and ")} was not recorded`;
         const lead = kept.length > 0 ? `${[kept.slice(0, -1).join(", "), kept.at(-1)].filter(Boolean).join(" and ")}, but ${not}.` : `${not}.`;
-        throw new ToolError("consent.refused", [`${lead[0].toUpperCase()}${lead.slice(1)}`, ...refusals.map((r) => r.reason), ...phoneKept ? [phoneKept] : []].join(" "), out);
+        throw new ToolError("consent.refused", [`${lead[0].toUpperCase()}${lead.slice(1)}`, ...replacedNote ? [replacedNote] : [], ...refusals.map((r) => r.reason), ...phoneKept ? [phoneKept] : []].join(" "), out);
       }
       const done = saved.created ? "The contact was added." : saved.changed ? phoneKept ? "The contact's details other than the phone number were saved." : "The contact's details were saved." : phoneKept ? null : "The contact's details were already as given.";
-      return { ...out, note: [done, phoneKept, "Nothing was sent."].filter(Boolean).join(" ") };
+      return { ...out, note: [done, replacedNote, phoneKept, "Nothing was sent."].filter(Boolean).join(" ") };
     }
   },
   // ----------------------------------------------------------------- segments (issue #158)
