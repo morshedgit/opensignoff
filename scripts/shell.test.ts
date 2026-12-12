@@ -237,8 +237,8 @@ describe("approval inbox", () => {
   const LS = String.fromCharCode(0x2028);
   const approveButtons = (card: VNode) => byTag(card, "button").filter((b) => b.attrs.value === "approve");
 
-  // gate.send: the plugin's own action asks for the email; the list leaves
-  // the document out, so the card offers no decision until it is opened.
+  // gate.send: the plugin's own action saves the email as an item of its
+  // approvable kind and asks for it; the card shows it in full at once.
   async function emailSetup() {
     const s = await setup();
     await s.client.runAction("event-checkin", "checkIn", CHECK_IN);
@@ -252,53 +252,43 @@ describe("approval inbox", () => {
     return byId(await shell.render(parseHash(hash)), `approval-${id}`);
   };
 
-  test("an email: the list shows its facts and no decision; opened, it shows the email twice in sandboxed frames and the text, and Approve sends it", async () => {
+  test("a send approval: the card shows the item, its fields, who gets it and the purpose, with Approve offered; once approved it stays active until withdrawn", async () => {
     const { kernel, shell, approvalId } = await emailSetup();
-    const listed = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
-    assert.equal(textContent(byTag(listed, "h2")[0]), "Email to 1 contact, requested by plugin event-checkin");
-    assert.match(textContent(listed), /Our spring promo ends soon/);
-    assert.match(textContent(listed), /Ana Example, ana@example\.com/);
-    assert.equal(frames(listed).length, 0, "no frame before it is opened");
-    assert.equal(findAll(listed, (e) => e.attrs.id === `decide-${approvalId}`).length, 0, "no decision before it is opened");
-
-    const card = await openCard(shell, approvalId);
-    assert.deepEqual(
-      frames(card).map((f) => [f.attrs.src, f.attrs.sandbox]),
-      [[`/api/approvals/${approvalId}/content`, ""], [`/api/approvals/${approvalId}/content/bare`, ""]],
-    );
-    const text = (kernel.approvals.find((a) => a.approvalId === approvalId)!.payload as { text: string }).text;
-    assert.equal(textContent(byTag(card, "pre")[0]), text);
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+    assert.match(textContent(byTag(card, "h2")[0]), /^Promo reminder "Promo reminder for [^"]+": email to 1 contact, requested by plugin event-checkin$/);
+    assert.match(textContent(card), /Our spring promo ends soon/);
+    assert.match(textContent(card), /Ana Example, ana@example\.com/);
+    assert.match(textContent(card), /may email each of the 1 contact below once, each email made for that person/);
+    assert.equal(frames(card).length, 0, "the kind names no samples View");
     assertOnlyInPluginRegion(card, "Our spring promo ends soon. Reply to book your place.");
     assert.match(textContent(card), /Marketing\. It goes only to contacts who agreed/);
-    // The frames show what the kernel serves for the ticket, styled and not.
-    const styled = await kernel.fetch(`http://kernel.test/api/approvals/${approvalId}/content`);
-    const bare = await kernel.fetch(`http://kernel.test/api/approvals/${approvalId}/content/bare`);
-    assert.match(await styled.text(), /<style>/);
-    assert.doesNotMatch(await bare.text(), /<style>/);
 
     const form = byId(card, `decide-${approvalId}`);
     await form.on.submit!({ decision: "request_changes", comment: "" });
     assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`)), /Say what should change/);
     await form.on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.sent.length, 1);
-    assert.equal((kernel.sent[0].payload as { subject: string }).subject, "Our spring promo ends soon");
-    assert.match(textContent(byId(await shell.render(parseHash("#/approvals/all")), `approval-${approvalId}`)), /Approved/);
+    const fields = (kernel.sent[0].payload as { fields: { name: string; value: unknown }[] }).fields;
+    assert.equal(fields.find((f) => f.name === "subject")?.value, "Our spring promo ends soon");
+
+    // Approved: active, with Withdraw for an Owner.
+    const done = byId(await shell.render(parseHash("#/approvals/all")), `approval-${approvalId}`);
+    assert.match(textContent(done), /Approved/);
+    assert.match(textContent(byId(done, `standing-${approvalId}`)), /Active: the plugin may send under it\. 0 emails sent under it\./);
+    await byId(done, `withdraw-${approvalId}`).on.submit!({});
+    const after = byId(await shell.render(parseHash("#/approvals/all")), `approval-${approvalId}`);
+    assert.match(textContent(byId(after, `standing-${approvalId}`)), /Withdrawn/);
+    assert.equal(findAll(after, (e) => e.attrs.id === `withdraw-${approvalId}`).length, 0, "no Withdraw once withdrawn");
   });
 
-  test("Approve sends the digest of the full ticket, never of the listed summary; a ticket changed since is refused", async () => {
-    const { kernel, client, shell, approvalId } = await emailSetup();
+  test("Approve sends the digest of the card as shown; a ticket changed since is refused", async () => {
+    const { kernel, shell, approvalId } = await emailSetup();
     const stored = kernel.approvals.find((a) => a.approvalId === approvalId)!;
-    // Forced from the list, without opening: refused in the shell.
-    const inbox = new ApprovalInbox({ client, onChange() {} });
-    await inbox.render();
-    await inbox.decide(approvalId, { decision: "approve", comment: "" });
-    assert.equal(kernel.sent.length, 0);
-    assert.equal(stored.state, "pending");
-
-    const card = await openCard(shell, approvalId);
-    stored.payload.text = "Something else entirely";
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+    (stored.payload.fields as { name: string; value: unknown }[])[1].value = "Something else entirely";
     await byId(card, `decide-${approvalId}`).on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.sent.length, 0);
+    assert.equal(stored.state, "pending");
     assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`)), /changed after it was shown/);
 
     // Loaded again after the failed decision, it is approved with the new digest.
@@ -309,14 +299,21 @@ describe("approval inbox", () => {
     assert.equal(stored.state, "approved");
   });
 
-  test("a standing email rule names its event and says each such event sends this exact email with no further sign-off", async () => {
+  test("an automation names the event and says the plugin may email the contact of each post once, with no further sign-off", async () => {
     const { kernel, shell } = await setup();
-    const id = kernel.queueGate(exampleEmailPayload({ on: "event-checkin.checked_in", purpose: "transactional", subject: "Welcome" }));
-    const card = await openCard(shell, id);
-    assert.equal(textContent(byTag(card, "h2")[0]), "Standing rule: an email on each event event-checkin.checked_in, requested by plugin event-checkin");
-    assert.match(textContent(byId(card, `rule-${id}`)), /each time the event event-checkin\.checked_in happens, opensignoff sends this exact email to the contact the event names, with no further sign-off/);
-    assert.equal(frames(card).length, 2);
-    assert.ok(frames(card).every((f) => f.attrs.sandbox === ""));
+    const id = kernel.queueGate(exampleEmailPayload({ on: "form.sent", purpose: "transactional", subject: "Welcome" }));
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": an email to the contact of each form.sent, requested by plugin event-checkin');
+    assert.match(textContent(byId(card, `automation-${id}`)), /each time the event form\.sent happens on this plugin's pages, the plugin may email the contact it names, once per post, with no further sign-off/);
+    assert.match(textContent(card), /Transactional, as the plugin labels it/);
+    assert.equal(approveButtons(card).length, 1);
+  });
+
+  test("the plugin's samples View is shown in a sandboxed frame when the kind names one", async () => {
+    const { kernel, shell } = await setup();
+    const id = kernel.queueGate(exampleEmailPayload({ samples: true }));
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.deepEqual(frames(card).map((f) => [f.attrs.src, f.attrs.sandbox]), [[`/api/approvals/${id}/samples`, ""]]);
     assert.equal(approveButtons(card).length, 1);
   });
 
@@ -337,16 +334,17 @@ describe("approval inbox", () => {
     assert.equal(kernel.approvals.find((a) => a.approvalId === id)!.state, "approved");
   });
 
-  test("a hidden character in an email's subject or text withdraws Approve; markup in its document does not", async () => {
+  test("a hidden character in a send approval's fields withdraws Approve", async () => {
     const { kernel, shell } = await setup();
     const sneaky = kernel.queueGate(exampleEmailPayload({ subject: `Sale ${RLO}gnp.exe` }));
-    const clean = kernel.queueGate(exampleEmailPayload({ html: `<p>Hi${RLO}</p>` }));
-    assert.equal(approveButtons(await openCard(shell, sneaky)).length, 0);
-    assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${sneaky}`)), /hidden character/);
-    assert.equal(approveButtons(await openCard(shell, clean)).length, 1);
+    const clean = kernel.queueGate(exampleEmailPayload());
+    const view = await shell.render(parseHash("#/approvals"));
+    assert.equal(approveButtons(byId(view, `approval-${sneaky}`)).length, 0);
+    assert.match(textContent(byId(view, `approval-${sneaky}`)), /hidden character/);
+    assert.equal(approveButtons(byId(view, `approval-${clean}`)).length, 1);
   });
 
-  test("an email or a page of an unknown shape offers no Approve", () => {
+  test("a send approval or a page of an unknown shape offers no Approve", () => {
     const email = exampleEmailPayload();
     const page = examplePagePayload();
     for (const bad of [
@@ -354,14 +352,17 @@ describe("approval inbox", () => {
       { ...email, sample: [{ contactId: 1 }] },
       { ...email, business: null },
       { ...email, purpose: "other" },
+      { ...email, item: null },
+      { ...email, fields: [{ name: 1 }] },
       { ...exampleEmailPayload({ on: "x" }), on: 1 },
       { ...page, form: null },
       { ...page, form: { ...(page.form as object), keep: [{ field: 1 }] } },
       { ...page, replaces: { approvalId: 1 } },
     ]) assert.notDeepEqual(payloadProblems(bad as never), [], JSON.stringify(bad).slice(0, 120));
     assert.deepEqual(payloadProblems(email as never), []);
+    assert.deepEqual(payloadProblems(exampleEmailPayload({ on: "form.sent" }) as never), []);
     assert.deepEqual(payloadProblems(page as never), []);
-    const { document: _d, ...summary } = email;
+    const { document: _d, ...summary } = page;
     assert.deepEqual(payloadProblems(summary as never), ["Open it to review it before deciding."]);
   });
 
@@ -812,7 +813,7 @@ describe("approval inbox", () => {
     const payload = exampleEmailPayload({ text: `Pay at ${RLO}moc.evil` });
     const client = { listApprovals: async () => [{ approvalId: "h1", state: "pending", scope: "gate.send", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h1");
-    assert.match(textContent(byTag(card, "pre")[0]), /^Pay at <U\+202E>moc\.evil/);
+    assert.ok(byTag(card, "pre").some((p) => /^Pay at <U\+202E>moc\.evil/.test(textContent(p))), "the text field shows the marker");
     assert.match(textContent(card), /This item contains 1 hidden character \(<U\+202E>\)/);
     assert.equal(approveButtons(card).length, 0);
     assert.match(textContent(card), /Approve is not offered because:[\s\S]*The plugin's text contains 1 hidden character \(<U\+202E>\)/);
@@ -850,7 +851,7 @@ describe("approval inbox", () => {
     const contactId = (kernel.workflows[0].input as { contactId: string }).contactId;
     await client.runAction("event-checkin", "sendReminder", { contactId });
     const card = textContent(byId(await shell.render(parseHash("#/plugins/event-checkin/history")), "approvals-pending-messages"));
-    assert.match(card, /Email to 1 contact/);
+    assert.match(card, /email to 1 contact/);
     assert.doesNotMatch(card, /Update plugin/);
   });
 
@@ -2738,7 +2739,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision2Open the approval inbox");
     const rows = findAll(byId(home, "home-waiting-list"), (e) => e.tag === "a");
     assert.ok(rows.length >= 1 && rows.every((a) => a.attrs.href === "#/approvals"), "rows only lead to the inbox");
-    assert.match(textContent(rows[0]), /^Email to 1 contact, requested by plugin event-checkinRequested /);
+    assert.match(textContent(rows[0]), /^Promo reminder "Our spring promo ends soon": email to 1 contact, requested by plugin event-checkinRequested /);
     assert.equal(findAll(byId(home, "home-waiting-list"), (e) => e.tag === "button" || e.tag === "form").length, 0, "nothing is decided on Home");
     const table = h("table", { class: "table", id: "t" }, h("tbody", {}, h("tr", {}, h("td", {}, "x"))));
     const framed = frameTables(h("section", {}, h("h1", {}, "T"), table));

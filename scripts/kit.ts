@@ -53,7 +53,33 @@ export type BundleOpts = {
   events?: unknown;
   // Contract 0.4 (issue #168).
   contactFields?: { name: string; title: string; type: string; description?: string; options?: string[] }[];
+  // Issue #244: the approvable email kinds "<name>.mail" (marketing) and
+  // "<name>.notice" (transactional), and the store.write scope they need.
+  // Needs gate.send in scopes. See askMail and sendMail.
+  mail?: boolean;
+  // An automation kind "<name>.thanks" (transactional, on form.sent); needs
+  // events.subscribes to list form.sent.
+  automation?: boolean;
 };
+
+const MAIL_FIELDS = [
+  { name: "subject", title: "Subject", type: "text", required: true },
+  { name: "html", title: "HTML", type: "longtext", required: true },
+  { name: "text", title: "Text", type: "longtext", required: true },
+];
+function mailKinds(o: BundleOpts): unknown[] {
+  const kind = (name: string, purpose: string, extra: Record<string, unknown>, to: boolean) => ({
+    name,
+    title: name,
+    plural: `${name}s`,
+    fields: to ? [...MAIL_FIELDS, { name: "to", title: "To", type: "json", required: true }] : MAIL_FIELDS,
+    approval: { purpose, card: { fields: ["subject", "text"] }, ...extra },
+  });
+  const kinds: unknown[] = [];
+  if (o.mail) kinds.push(kind("mail", "marketing", { audience: "to" }, true), kind("notice", "transactional", { audience: "to" }, true));
+  if (o.automation) kinds.push(kind("thanks", "transactional", { on: "form.sent" }, false));
+  return kinds;
+}
 
 export function bundle(o: BundleOpts): Bundle {
   const manifest: Record<string, unknown> = {
@@ -63,12 +89,13 @@ export function bundle(o: BundleOpts): Bundle {
     version: o.version ?? "1.0.0",
     description: "Test plugin for the loader tests.",
     author: { name: "morshedgit" },
-    scopes: o.scopes ?? [],
+    scopes: o.mail || o.automation ? [...new Set([...(o.scopes ?? []), "store.write"])] : (o.scopes ?? []),
     actions: (o.actions ?? PROBE_ACTIONS).map((name) => ({ name, kind: "command", description: `Probe ${name}.`, inputSchema: OPEN_INPUT, ...(o.roles?.[name] ? { roles: o.roles[name] } : {}) })),
   };
   if (o.http) manifest.http = o.http;
   if (o.events) manifest.events = o.events;
   if (o.contactFields) manifest.contactFields = o.contactFields;
+  if (o.mail || o.automation) manifest.store = { kinds: mailKinds(o) };
   const files: Bundle = {
     "manifest.json": JSON.stringify(manifest, null, 2),
     "ui.json": JSON.stringify({ contractVersion: "0.6", pages: [] }),
@@ -78,6 +105,28 @@ export function bundle(o: BundleOpts): Bundle {
     files[`migrations/${String(i + 1).padStart(4, "0")}_m${i + 1}.sql`] = sql;
   });
   return files;
+}
+
+// An email as the tests ask for it, and a stub caller: (binding, method,
+// args) resolving to the stub's value or throwing its error.
+export type Mail = { to: string[]; purpose: "marketing" | "transactional"; subject: string; html: string; text: string };
+export type StubCall = (binding: string, method: string, args: unknown[]) => Promise<any>;
+
+// Saves the email as an item of the probe's mail (or notice) kind and asks
+// for its approval (issue #244). Returns the ticket and the item id.
+export async function askMail(call: StubCall, plugin: string, m: Mail): Promise<{ approvalId: string; status: string; item: string }> {
+  const item = await call("STORE", "save", [`${plugin}.${m.purpose === "marketing" ? "mail" : "notice"}`, { name: m.subject, data: { subject: m.subject, html: m.html, text: m.text, to: m.to } }]);
+  const ticket = await call("GATE", "ask", [{ item: item.id }]);
+  return { ...ticket, item: item.id };
+}
+
+// After approval: sends the item's email to each contact not yet sent it,
+// and returns each contact's result.
+export async function sendMail(call: StubCall, item: string, m: Pick<Mail, "subject" | "html" | "text">): Promise<Record<string, { sendId: string; status: string; reason?: string }>> {
+  const s = await call("GATE", "status", [item]);
+  const out: Record<string, { sendId: string; status: string; reason?: string }> = {};
+  for (const to of s?.unsent ?? []) out[to] = await call("GATE", "send", [{ under: item, to, subject: m.subject, html: m.html, text: m.text }]);
+  return out;
 }
 
 // The neutral sample plugin (scripts/fixtures/event-checkin), the valid

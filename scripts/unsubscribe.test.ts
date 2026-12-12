@@ -2,15 +2,15 @@
 // events (docs/kernel.md section 19). Public requests go to the PublicSite
 // entrypoint in-process (the /test/public-loopback route); the stand-in
 // site and its binding are covered by scripts/public-site.test.ts. Sends are
-// GATE.send tickets: consent and the suppression list are checked for each
-// recipient when the approved send goes out, so a refused one is "skipped".
+// approved email items (GATE.ask, then GATE.send): consent and the suppression list are checked for each
+// recipient when each email goes out, so a refused one is "skipped".
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { PROVIDER_REFUSED_TEXT, signProviderBody } from "../worker/kernel/suppression.ts";
 import { signUnsubscribe, unsubscribeFor, UNSUBSCRIBED_BODY } from "../worker/kernel/unsubscribe.ts";
 import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
-import { api, bundle, type Session } from "./kit.ts";
+import { api, askMail, bundle, sendMail, type Mail, type Session } from "./kit.ts";
 
 const ORIGIN = "https://example.com";
 const KEYS = { VAULT_KEY: TEST_SECRETS.VAULT_KEY, PUBLIC_ORIGIN: ORIGIN };
@@ -28,7 +28,7 @@ before(async () => {
   assert.equal((await A.post("/settings/business", { name: "Example Studio", address: "1 Main St, Example City" }, owner)).status, 200);
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   const res = await k.post("/test/plugins/install", {
-    bundle: bundle({ name: P, scopes: ["gate.send", "crm.contacts.write", "crm.timeline.read"] }),
+    bundle: bundle({ name: P, scopes: ["gate.send", "crm.contacts.write", "crm.timeline.read"], mail: true }),
   });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
@@ -67,17 +67,25 @@ async function contactWithEmailConsent(): Promise<{ id: string; email: string }>
 }
 const emailConsent = async (id: string) => (await A.get(`/contacts/${id}/consent`, owner)).body.consent.marketing.email;
 const history = async (id: string) => (await stubOk("CRM", "getHistory", [id])) as { kind: string; source: string; summary: string; data?: any }[];
-const ask = async (contactId: string, purpose: "marketing" | "transactional") =>
-  (await stubOk("GATE", "send", [{ to: [contactId], purpose, subject: purpose === "marketing" ? "Offer" : "Receipt", html: "<p>Hello</p>", text: "Hello" }])).approvalId as string;
+// The item each approval was asked for, and its email.
+const asked = new Map<string, { item: string; mail: Mail }>();
+async function ask(contactId: string, purpose: "marketing" | "transactional"): Promise<string> {
+  const mail: Mail = { to: [contactId], purpose, subject: purpose === "marketing" ? "Offer" : "Receipt", html: "<p>Hello</p>", text: "Hello" };
+  const t = await askMail(stubOk, P, mail);
+  asked.set(t.approvalId, { item: t.item, mail });
+  return t.approvalId;
+}
 const outbound = async () => ((await k.get(`/test/fake-core/log?plugin=${P}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND");
 
-// Approves the send; it goes out as part of the approval. The one recipient's
-// outcome: status sent or skipped, with the kernel's reason.
+// Approves the item, and the plugin sends it. The one recipient's outcome:
+// status sent or skipped, with the kernel's reason.
 async function approve(id: string): Promise<{ status: string; reason: string | null }> {
   const card = (await A.get(`/approvals/${id}`, owner)).body.approval;
   const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  return (await k.get(`/test/sends/${id}`)).body.recipients[0];
+  const a = asked.get(id)!;
+  await sendMail(stubOk, a.item, a.mail);
+  return (await k.get(`/test/sends/${id}`)).body.sends[0];
 }
 const offer = async (contactId: string) => approve(await ask(contactId, "marketing"));
 const receipt = async (contactId: string) => approve(await ask(contactId, "transactional"));

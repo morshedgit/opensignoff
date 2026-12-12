@@ -37,7 +37,7 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { CORE_EVENTS, SCOPES, credentialPlaceholder, credentialWire, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { ApprovalPayload, BundleFiles, Decision, EmailRulePayload, EmailSendPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
+import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -63,8 +63,8 @@ const DECISIONS = new Set<string>(["approve", "reject", "request_changes"]);
 const PLUGIN_NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const IMAGE = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
-// The gate tickets whose document the list leaves out.
-const GATE_KINDS = new Set(["email_send", "email_rule", "page_publish"]);
+// The gate tickets whose document the list leaves out: a page.
+const GATE_KINDS = new Set(["page_publish"]);
 
 // An email or a page listed without its document: the card loads it.
 function isGateSummary(p: unknown): boolean {
@@ -228,30 +228,66 @@ export class ApprovalInbox {
       meta,
       direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
       hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
-      gate ? this.#gateView(a, summary) : payloadView(a.payload, direct ? "requester" : "plugin"),
+      gate ? this.#gateView(a, summary) : a.payload?.kind === "email_item" ? itemSendView(a.approvalId, a.payload) : payloadView(a.payload, direct ? "requester" : "plugin"),
+      a.payload?.kind === "email_item" && isObj(a.standing) ? this.#standingView(a, readOnly) : null,
       readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
       a.state === "pending" && !readOnly && !summary && problems.length ? errorBox("Approve is not offered because:", problems) : null,
       a.state === "pending" && !readOnly && !summary ? this.#decisionForm(a, problems.length === 0) : null,
     );
   }
 
-  // An email or a page: what the ticket says, the document in frames, and a
-  // button that loads the full ticket (or closes it again).
+  // A page: what the ticket says, the document in frames, and a button that
+  // loads the full ticket (or closes it again).
   #gateView(a: ShellApproval, summary: boolean): VNode {
     const failed = this.#loadFailed.get(a.approvalId);
-    const p = a.payload as EmailSendPayload | EmailRulePayload | PagePublishPayload;
+    const p = a.payload as PagePublishPayload;
     return h(
       "div",
       {},
-      p.kind === "page_publish" ? pageView(a.approvalId, p, !summary) : emailView(a.approvalId, p, !summary),
+      pageView(a.approvalId, p, !summary),
       failed ? errorBox("The full request could not be loaded.", [failed]) : null,
       summary
         ? [
-            hOn("button", { type: "button", class: "primary", id: `open-${a.approvalId}` }, { click: () => this.open(a.approvalId) }, failed ? "Try again" : a.state === "pending" ? `Open the ${p.kind === "page_publish" ? "page" : "email"} to review it` : `Open the ${p.kind === "page_publish" ? "page" : "email"}`),
-            a.state === "pending" ? h("p", { class: "muted" }, `You decide after you have seen the ${p.kind === "page_publish" ? "page" : "email, with and without its styles, and its text version"}.`) : null,
+            hOn("button", { type: "button", class: "primary", id: `open-${a.approvalId}` }, { click: () => this.open(a.approvalId) }, failed ? "Try again" : a.state === "pending" ? "Open the page to review it" : "Open the page"),
+            a.state === "pending" ? h("p", { class: "muted" }, "You decide after you have seen the page.") : null,
           ]
         : hOn("button", { type: "button", id: `close-${a.approvalId}` }, { click: () => this.close(a.approvalId) }, "Close it"),
     );
+  }
+
+  // A send approval after the decision: whether it still holds, how many
+  // emails went out under it, and (for an Owner or a Marketer) Withdraw.
+  #standingView(a: ShellApproval, readOnly: boolean): VNode {
+    const s = a.standing!;
+    const err = this.#errors.get(a.approvalId);
+    const active = s.state === "active";
+    const label: Record<string, string> = { pending: "Waiting for a decision", active: "Active: the plugin may send under it", rejected: "Not approved", expired: "Expired", withdrawn: "Withdrawn", changed: "Ended: the item was changed", replaced: "Replaced by a newer approval" };
+    return h(
+      "div",
+      { class: "standing", id: `standing-${a.approvalId}` },
+      h("dl", { class: "meta" }, h("dt", {}, "Now"), h("dd", {}, label[s.state] ?? one(s.state), `. ${count(s.sent, "email")} sent under it.`), s.reason && !active ? [h("dt", {}, "Why"), h("dd", {}, reveal(String(s.reason)))] : null),
+      active && !readOnly
+        ? hOn(
+            "form",
+            { class: "decision", id: `withdraw-${a.approvalId}` },
+            { submit: () => this.withdraw(a.approvalId) },
+            err ? h("div", { class: "notice error", role: "alert" }, err.message) : null,
+            h("button", { type: "submit", class: "danger" }, "Withdraw approval"),
+            h("p", { class: "muted" }, "Nothing more is sent under it, queued emails included. Sending again needs a new approval."),
+          )
+        : null,
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  async withdraw(approvalId: string): Promise<void> {
+    try {
+      await this.#opts.client.withdraw(approvalId);
+      this.#errors.delete(approvalId);
+    } catch (err) {
+      this.#errors.set(approvalId, { message: errorMessage(err), comment: "" });
+    }
+    this.#opts.onChange();
   }
 
   // Public so tests can drive them the same way the DOM applier does.
@@ -384,10 +420,10 @@ export function headline(a: ShellApproval): string {
   const p = a.payload;
   const who = `plugin ${one(a.plugin?.name)}`;
   switch (p?.kind) {
-    case "email_send":
-      return `Email to ${count(p.recipients, "contact")}, requested by ${who}`;
-    case "email_rule":
-      return `Standing rule: an email on each event ${one(p.on)}, requested by ${who}`;
+    case "email_item": {
+      const what = `${one(p.item?.kindTitle)} "${one(p.item?.name)}"`;
+      return p.on ? `${what}: an email to the contact of each ${one(p.on)}, requested by ${who}` : `${what}: email to ${count(p.recipients, "contact")}, requested by ${who}`;
+    }
     case "page_publish":
       return `Publish the public page ${one(p.path)}, requested by ${who}`;
     case "http_send":
@@ -445,16 +481,16 @@ export function approvalProblems(a: ShellApproval): string[] {
 export function payloadProblems(p: ApprovalPayload): string[] {
   if (!isObj(p)) return ["The request is missing."];
   switch (p.kind) {
-    case "email_send":
-    case "email_rule": {
-      if (!isStr(p.document)) return ["Open it to review it before deciding."];
+    case "email_item": {
       const b = p.business as unknown;
+      const i = p.item as unknown;
       const out: string[] = [];
-      if (!isStr(p.subject) || !isStr(p.text) || (p.purpose !== "marketing" && p.purpose !== "transactional")) out.push("The email is incomplete: it needs its subject, purpose and text version.");
+      if (!isObj(i) || !isStr(i.id) || !isStr(i.kind) || !isStr(i.kindTitle) || !isStr(i.name)) out.push("Which item this approves is not known.");
+      if (p.purpose !== "marketing" && p.purpose !== "transactional") out.push("The purpose of the email is missing.");
+      if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
       if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address the footer carries are missing.");
-      if (p.kind === "email_rule") {
-        if (!isStr(p.on)) out.push("The event the rule answers is missing.");
-      } else if (!isCount(p.recipients) || (p.recipients as number) < 1 || !isCount(p.leftOut) || !Array.isArray(p.sample) || !p.sample.every((s) => isObj(s) && isStr(s.contactId) && strOrNull(s.name) && isStr(s.email))) {
+      if (p.on !== null && !isStr(p.on)) out.push("The event the automation answers is not known.");
+      if (p.on === null && (!isCount(p.recipients) || (p.recipients as number) < 1 || !isCount(p.leftOut) || !Array.isArray(p.sample) || !p.sample.every((s) => isObj(s) && isStr(s.contactId) && strOrNull(s.name) && isStr(s.email)))) {
         out.push("Who gets the email is not known.");
       }
       return out;
@@ -618,31 +654,32 @@ function contentFrame(approvalId: string, bare: boolean, title: string, cls: str
   return previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/content${bare ? "/bare" : ""}`, title, cls);
 }
 
-// gate.send: one email to listed contacts, or a standing rule. Shown twice,
-// with its styles and without them (as a mail app that drops styles shows
-// it), then its text version once the full ticket is loaded.
-function emailView(approvalId: string, p: EmailSendPayload | EmailRulePayload, open: boolean): VNode {
-  const rule = p.kind === "email_rule";
-  const sample = !rule && Array.isArray(p.sample) ? p.sample.filter(isObj) : [];
-  const leftOut = !rule && isCount(p.leftOut) ? p.leftOut : 0;
+// gate.send: one item of a plugin's approvable kind. What approving it lets
+// the plugin do, who it reaches, the fields the kind lists, and the plugin's
+// samples in a sealed frame. The plugin renders each person's email; the
+// kernel adds the footer and checks each person when it goes.
+function itemSendView(approvalId: string, p: EmailItemPayload): VNode {
+  const sample = Array.isArray(p.sample) ? p.sample.filter(isObj) : [];
+  const leftOut = isCount(p.leftOut) ? p.leftOut : 0;
+  const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
   return h(
     "div",
     { class: "payload email" },
-    rule
+    p.on
       ? h(
           "p",
-          { class: "notice", id: `rule-${approvalId}` },
-          "If you approve, this becomes a standing rule: each time the event ",
+          { class: "notice", id: `automation-${approvalId}` },
+          "If you approve, this is an automation: each time the event ",
           h("code", {}, one(p.on)),
-          " happens, opensignoff sends this exact email to the contact the event names, with no further sign-off.",
+          " happens on this plugin's pages, the plugin may email the contact it names, once per post, with no further sign-off.",
         )
-      : h("p", {}, `If you approve, opensignoff sends this exact email to each of the ${count(p.recipients, "contact")} listed, one at a time, and to nobody else.`),
+      : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} below once, each email made for that person, and nobody else, with no further sign-off.`),
+    h("p", { class: "muted" }, "Any change to the item ends this approval. You can withdraw it at any time after you approve it."),
     h(
       "dl",
       { class: "meta" },
-      rule ? [h("dt", {}, "On the event"), h("dd", {}, h("code", {}, one(p.on)))] : null,
-      h("dt", {}, "Subject"),
-      h("dd", {}, byPlugin("the subject", one(p.subject))),
+      h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"),
+      h("dd", {}, byPlugin("the name", isObj(p.item) ? one(p.item.name) : "")),
       h("dt", {}, "Purpose"),
       h(
         "dd",
@@ -653,7 +690,7 @@ function emailView(approvalId: string, p: EmailSendPayload | EmailRulePayload, o
             ? "Transactional, as the plugin labels it: sent without checking marketing consent."
             : "(unknown)",
       ),
-      rule
+      p.on
         ? null
         : [
             h("dt", {}, "Recipients"),
@@ -661,24 +698,17 @@ function emailView(approvalId: string, p: EmailSendPayload | EmailRulePayload, o
               "dd",
               { id: `recipients-${approvalId}` },
               count(p.recipients, "contact"),
-              leftOut ? `. ${count(leftOut, "contact")} asked for have no email address and are left out.` : "",
-              sample.length
-                ? h("ul", {}, sample.map((s) => h("li", {}, s.name === null ? "(no name)" : one(s.name), ", ", one(s.email))))
-                : null,
+              leftOut ? `. ${count(leftOut, "contact")} in the audience have no email address and are left out.` : "",
+              sample.length ? h("ul", {}, sample.map((s) => h("li", {}, s.name === null ? "(no name)" : one(s.name), ", ", one(s.email)))) : null,
               sample.length && sample.length < Number(p.recipients) ? h("small", { class: "muted" }, `The first ${sample.length} shown.`) : null,
             ),
           ],
-      isObj(p.business) ? [h("dt", {}, "Footer"), h("dd", {}, `Your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, added by opensignoff. If they change before it is sent, it is not sent.`)] : null,
+      isObj(p.business) ? [h("dt", {}, "Footer"), h("dd", {}, `Your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, added by opensignoff. If they change, nothing more is sent.`)] : null,
+      fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, byPlugin(`the ${one(f.title)}`, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2))))]),
     ),
-    open
-      ? h(
-          "div",
-          { class: "frames" },
-          h("figure", { class: "frame-box" }, h("figcaption", {}, "As it is sent, with its styles"), contentFrame(approvalId, false, "The email as it is sent", "email-frame")),
-          h("figure", { class: "frame-box" }, h("figcaption", {}, "Without styles, as some mail apps show it"), contentFrame(approvalId, true, "The email without styles", "email-frame")),
-        )
+    p.samples
+      ? h("figure", { class: "frame-box" }, h("figcaption", {}, "Samples, made by the plugin"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame"))
       : null,
-    isStr(p.text) ? [h("p", {}, h("strong", {}, "Text version (mail apps that show no HTML get this):")), byPlugin("the text version", pre(p.text))] : null,
   );
 }
 

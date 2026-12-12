@@ -322,7 +322,7 @@ describe("builder: contract, validate, preview, request install", () => {
     const contactId = r.result.value.contactId;
     const send = await ok(c, "preview_call_action", { previewId: p.previewId, action: "sendThanks", input: { contactId } });
     assert.match(send.result.value.approvalId, /^preview-/);
-    assert.equal(`${send.effects.value[0].binding}.${send.effects.value[0].method}`, "GATE.send");
+    assert.deepEqual(send.effects.value.map((e: { binding: string; method: string }) => `${e.binding}.${e.method}`), ["STORE.save", "GATE.ask", "CRM.appendHistory"]);
     const list = await ok(c, "preview_call_action", { previewId: p.previewId, action: "listVisits", input: {} });
     assert.equal(list.result.value.rows.length, 1);
 

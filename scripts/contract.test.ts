@@ -70,7 +70,8 @@ describe("valid bundle", () => {
     assert.deepEqual(bindingsFor(scopes), {
       CRM: ["appendHistory", "findContacts", "getContact", "searchContacts", "upsertContact"],
       EVENTS: ["emit"],
-      GATE: ["rule", "ruleStatus", "send", "sendStatus"],
+      GATE: ["ask", "send", "status"],
+      STORE: ["delete", "get", "list", "save"],
       WORKFLOWS: ["cancel", "get", "start"],
     });
     assert.deepEqual(bindingsFor([]), {});
@@ -126,8 +127,8 @@ describe("manifest.json schema", () => {
     expectOnly(mutate((p) => (p.manifest.requiresApproval = false)), "schema.additionalProperties", { path: "/requiresApproval" }));
   test("a plugin cannot switch approval off: scope given as an object", () =>
     expectOnly(mutate((p) => (p.manifest.scopes[4] = { name: "gate.send", requiresApproval: false })), "schema.type", { path: "/scopes/4" }));
-  test("unknown scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("crm.contacts.delete")), "schema.enum", { path: "/scopes/5" }));
-  test("duplicate scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("events.emit")), "schema.uniqueItems", { path: "/scopes/5" }));
+  test("unknown scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("crm.contacts.delete")), "schema.enum", { path: "/scopes/6" }));
+  test("duplicate scope", () => expectOnly(mutate((p) => p.manifest.scopes.push("events.emit")), "schema.uniqueItems", { path: "/scopes/6" }));
   test("bad plugin name", () => {
     const files = mutate((p) => (p.manifest.name = "Studio_Visitor"));
     const { errors } = validateBundle(files);
@@ -296,7 +297,10 @@ describe("ui.json", () => {
     }));
   test("ApprovalCard without any scope that creates approvals", () =>
     expectOnly(
-      mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "gate.send"))),
+      mutate((p) => {
+        p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "gate.send");
+        for (const k of p.manifest.store.kinds) delete k.approval;
+      }),
       "ui.approval-scope",
       { path: "/pages/1/components/1" },
     ));
@@ -607,7 +611,7 @@ describe("contract files stay consistent", () => {
   });
 
   test("every request method of an approval scope returns a ticket, not a result", () => {
-    for (const m of ["send(request: SendRequest)", "rule(request: RuleRequest)", "publish(request: PublishRequest)", "send(request: HttpSendRequest)"]) {
+    for (const m of ["ask(request: { readonly item: string })", "publish(request: PublishRequest)", "send(request: HttpSendRequest)"]) {
       assert.ok(types.includes(`\n  ${m}: Promise<ApprovalTicket>;`), m);
     }
   });
@@ -801,6 +805,7 @@ describe("store and View", () => {
   const STORE = { kinds: [{ name: "shade", title: "Shade", plural: "Shades", fields: [{ name: "hex", title: "Colour", type: "text" }] }] };
   const withStore = (store: unknown, o: { scope?: boolean } = {}) =>
     mutate((p) => {
+      p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "store.write");
       if (o.scope !== false) p.manifest.scopes.push("store.write");
       if (store !== undefined) p.manifest.store = store;
     });
