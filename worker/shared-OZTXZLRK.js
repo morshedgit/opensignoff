@@ -15,10 +15,9 @@ import {
   setOwnFields,
   startRun,
   toStatus
-} from "./shared-VEBVGCQZ.js";
+} from "./shared-ODU7HVL2.js";
 import {
   MAX_PENDING_PUBLISH,
-  MAX_WAIT_MS,
   PUBLISH_SCOPE,
   SEGMENT_NAME_MAX,
   SegmentInputError,
@@ -28,6 +27,8 @@ import {
   __commonJS,
   __toESM,
   appendHistory,
+  checkApprovalRequest,
+  checkApprovalShape,
   checkPageInput,
   checkRule,
   contactFieldProblem,
@@ -55,7 +56,6 @@ import {
   normalizeEmail,
   normalizePhone,
   notifyTeam,
-  parseDuration,
   plainData,
   pluginLog,
   pluginRuleProblems,
@@ -73,12 +73,11 @@ import {
   templateRefusal,
   templateVersionProblem,
   testMode,
-  unb64,
   unpublishPage,
   upsertContact,
   upsertDeal,
   validateSchema
-} from "./shared-SD3RUETK.js";
+} from "./shared-JWKZM4ET.js";
 
 // node_modules/semver/internal/constants.js
 var require_constants = __commonJS({
@@ -4696,15 +4695,15 @@ ${file}:${line}:${column}: ERROR: ${pluginText}${e3.text}`;
                       // valuePrepareString(v ref) (ref, int)
                       "syscall/js.valuePrepareString": (sp) => {
                         sp >>>= 0;
-                        const str2 = encoder.encode(String(loadValue(sp + 8)));
-                        storeValue(sp + 16, str2);
-                        setInt64(sp + 24, str2.length);
+                        const str = encoder.encode(String(loadValue(sp + 8)));
+                        storeValue(sp + 16, str);
+                        setInt64(sp + 24, str.length);
                       },
                       // valueLoadString(v ref, b []byte)
                       "syscall/js.valueLoadString": (sp) => {
                         sp >>>= 0;
-                        const str2 = loadValue(sp + 8);
-                        loadSlice(sp + 16).set(str2);
+                        const str = loadValue(sp + 8);
+                        loadSlice(sp + 16).set(str);
                       },
                       // func valueInstanceOf(v ref, t ref) bool
                       "syscall/js.valueInstanceOf": (sp) => {
@@ -4775,9 +4774,9 @@ ${file}:${line}:${column}: ERROR: ${pluginText}${e3.text}`;
                     this._idPool = [];
                     this.exited = false;
                     let offset = 4096;
-                    const strPtr = (str2) => {
+                    const strPtr = (str) => {
                       const ptr = offset;
-                      const bytes = encoder.encode(str2 + "\0");
+                      const bytes = encoder.encode(str + "\0");
                       new Uint8Array(this.mem.buffer, offset, bytes.length).set(bytes);
                       offset += bytes.length;
                       if (offset % 8 !== 0) {
@@ -6291,120 +6290,6 @@ function callLimitMs(env) {
   return CALL_LIMIT_MS;
 }
 
-// worker/kernel/assets.ts
-var ApprovalInputError = class extends Error {
-};
-var bad = (m) => {
-  throw new ApprovalInputError(m);
-};
-var ASSET_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
-var ASSET_MAX_BYTES = 1024 * 1024;
-async function putAsset(env, input2, by) {
-  if (typeof input2.contentType !== "string" || !ASSET_TYPES.includes(input2.contentType)) bad(`contentType must be one of ${ASSET_TYPES.join(", ")}`);
-  if (typeof input2.data !== "string" || input2.data === "") bad("data must be the file as base64");
-  let bytes;
-  try {
-    bytes = unb64(input2.data);
-  } catch {
-    return bad("data is not valid base64");
-  }
-  if (bytes.length > ASSET_MAX_BYTES) bad(`a file can be at most ${ASSET_MAX_BYTES} bytes`);
-  const db = await database(env);
-  const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO assets (id, content_type, bytes, size, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, input2.contentType, bytes, bytes.length, by.userId, (/* @__PURE__ */ new Date()).toISOString()).run();
-  return { assetId: id, url: assetUrl(id), contentType: input2.contentType, size: bytes.length };
-}
-var assetUrl = (id) => `/api/assets/${id}`;
-async function getAsset(env, id) {
-  const db = await database(env);
-  const row = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first();
-  if (!row) return null;
-  const bytes = row.bytes instanceof ArrayBuffer ? row.bytes : new Uint8Array(row.bytes).buffer;
-  return { contentType: row.content_type, bytes };
-}
-var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function str(v, field, min, max2) {
-  if (typeof v !== "string" || v.length < min || v.length > max2) bad(`${field} must be ${min} to ${max2} characters`);
-  return v;
-}
-function only(o3, keys, where) {
-  for (const k2 of Object.keys(o3)) if (!keys.includes(k2)) bad(`${where}: unknown field ${k2}`);
-}
-function shapeItem(item, i4) {
-  const at = `items[${i4}]`;
-  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad(`${at} must be an object`);
-  const it = item;
-  const label = str(it.label, `${at}.label`, 1, 120);
-  switch (it.kind) {
-    case "text":
-      only(it, ["kind", "label", "text"], at);
-      return { kind: "text", label, text: str(it.text, `${at}.text`, 1, 2e4) };
-    case "link": {
-      only(it, ["kind", "label", "url"], at);
-      const url = str(it.url, `${at}.url`, 1, 2e3);
-      let u2;
-      try {
-        u2 = new URL(url);
-      } catch {
-        return bad(`${at}.url is not a valid URL`);
-      }
-      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad(`${at}.url must be an http or https URL`);
-      return { kind: "link", label, url };
-    }
-    case "diff":
-      only(it, ["kind", "label", "before", "after"], at);
-      return { kind: "diff", label, before: str(it.before, `${at}.before`, 0, 1e5), after: str(it.after, `${at}.after`, 0, 1e5) };
-    case "asset":
-      only(it, ["kind", "label", "assetId"], at);
-      if (typeof it.assetId !== "string" || !UUID.test(it.assetId)) return bad(`${at}.assetId is not an asset id`);
-      return { kind: "asset", label, assetId: it.assetId };
-    default:
-      return bad(`${at}.kind must be text, link, diff or asset`);
-  }
-}
-function checkApprovalShape(request) {
-  if (typeof request !== "object" || request === null || Array.isArray(request)) return bad("the request must be an object");
-  const r3 = request;
-  only(r3, ["title", "items", "approver", "expiresIn"], "request");
-  const title = str(r3.title, "title", 1, 200);
-  if (!Array.isArray(r3.items) || r3.items.length === 0 || r3.items.length > 50) bad("items must be a list of 1 to 50 items");
-  const items = r3.items.map((item, i4) => shapeItem(item, i4));
-  let approver = null;
-  if (r3.approver !== void 0) {
-    const a2 = r3.approver;
-    if (typeof a2 !== "object" || a2 === null || typeof a2.userId !== "string") return bad("approver must be { userId }");
-    only(a2, ["userId"], "approver");
-    approver = a2.userId;
-  }
-  let expiresInMs;
-  if (r3.expiresIn !== void 0) {
-    const ms = parseDuration(r3.expiresIn);
-    if (ms === null || ms > MAX_WAIT_MS) bad('expiresIn must look like "7 days" and be at most 365 days');
-    expiresInMs = ms;
-  }
-  return { title, items, approver, expiresInMs };
-}
-async function checkApprovalRequest(env, request) {
-  const shaped = checkApprovalShape(request);
-  const items = [];
-  for (let i4 = 0; i4 < shaped.items.length; i4++) {
-    const it = shaped.items[i4];
-    if (it.kind !== "asset") {
-      items.push(it);
-      continue;
-    }
-    const db = await database(env);
-    const row = await db.prepare("SELECT content_type FROM assets WHERE id = ?").bind(it.assetId).first();
-    if (!row) return bad(`items[${i4}].assetId: no such asset`);
-    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: assetUrl(it.assetId), contentType: row.content_type });
-  }
-  if (shaped.approver !== null) {
-    const user = await getUser(env, shaped.approver);
-    if (!user || !user.active) bad("approver must be an active workspace user");
-  }
-  return { ...shaped, items };
-}
-
 // worker/kernel/stubs.ts
 var STUB_CLASSES = {
   CRM: "CrmStub",
@@ -7598,10 +7483,10 @@ function parseNumber(ctx, startPtr, startChr, sign, endChr) {
   }
   if (!(state2 & 1))
     TomlError.x("unfinished numeric value", ctx, startPtr);
-  let str2 = ctx.s.slice(startPtr, ctx.p);
+  let str = ctx.s.slice(startPtr, ctx.p);
   if (hasUnderscores)
-    str2 = str2.replaceAll("_", "");
-  return state2 > 1 ? parseFloat(str2) : parseInteger(ctx, str2, 10, startPtr);
+    str = str.replaceAll("_", "");
+  return state2 > 1 ? parseFloat(str) : parseInteger(ctx, str, 10, startPtr);
 }
 function parseIntegerBaseN(ctx, startPtr, base, endChr) {
   let c2, underscore = 1;
@@ -7617,15 +7502,15 @@ function parseIntegerBaseN(ctx, startPtr, base, endChr) {
   }
   if (underscore & 1)
     TomlError.x("unfinished numeric value", ctx);
-  let str2 = ctx.s.slice(startPtr + 2, ctx.p);
+  let str = ctx.s.slice(startPtr + 2, ctx.p);
   if (underscore)
-    str2 = str2.replaceAll("_", "");
-  return parseInteger(ctx, str2, base, startPtr);
+    str = str.replaceAll("_", "");
+  return parseInteger(ctx, str, base, startPtr);
 }
-function parseInteger(ctx, str2, base, startPtr) {
+function parseInteger(ctx, str, base, startPtr) {
   if (ctx.bi !== true)
     int: {
-      let val = parseInt(str2, base);
+      let val = parseInt(str, base);
       if (!Number.isSafeInteger(val)) {
         if (ctx.bi)
           break int;
@@ -7633,7 +7518,7 @@ function parseInteger(ctx, str2, base, startPtr) {
       }
       return val;
     }
-  return base === 10 ? BigInt(str2) : BigInt((base === 2 ? "0b" : base === 8 ? "0o" : "0x") + str2);
+  return base === 10 ? BigInt(str) : BigInt((base === 2 ? "0b" : base === 8 ? "0o" : "0x") + str);
 }
 function parseDate(ctx, c2, endChr) {
   let startPtr = ctx.p++, unsafeSeparator;
@@ -7680,25 +7565,25 @@ function parseTime(ctx, c2, endChr) {
   let t4 = ctx.s.slice(start, ctx.p);
   return readDate(ctx, t4, 4, false, start);
 }
-function readDate(ctx, str2, type, unsafeDelim, errPtr, temporalSuffix) {
+function readDate(ctx, str, type, unsafeDelim, errPtr, temporalSuffix) {
   if (ctx.ld) {
-    let date = new TomlDate(str2, type, unsafeDelim);
+    let date = new TomlDate(str, type, unsafeDelim);
     if (!date.isValid())
       TomlError.x("invalid date", ctx, errPtr);
     return date;
   }
   try {
     if (temporalSuffix)
-      str2 += temporalSuffix;
+      str += temporalSuffix;
     switch (type) {
       case 1:
-        return Temporal.ZonedDateTime.from(str2);
+        return Temporal.ZonedDateTime.from(str);
       case 2:
-        return Temporal.PlainDateTime.from(str2);
+        return Temporal.PlainDateTime.from(str);
       case 3:
-        return Temporal.PlainDate.from(str2);
+        return Temporal.PlainDate.from(str);
       case 4:
-        return Temporal.PlainTime.from(str2);
+        return Temporal.PlainTime.from(str);
     }
   } catch (e3) {
     TomlError.x(e3 instanceof Error ? e3.message : "" + e3, ctx, errPtr);
@@ -23568,7 +23453,7 @@ function formatJSXStringValueLiteral(text) {
   return JSON.stringify(result);
 }
 function processEntity(text, indexAfterAmpersand) {
-  let str2 = "";
+  let str = "";
   let count = 0;
   let entity;
   let i4 = indexAfterAmpersand;
@@ -23601,10 +23486,10 @@ function processEntity(text, indexAfterAmpersand) {
       const ch = text[i4];
       i4++;
       if (ch === ";") {
-        entity = xhtml_default.get(str2);
+        entity = xhtml_default.get(str);
         break;
       }
-      str2 += ch;
+      str += ch;
     }
   }
   if (!entity) {
@@ -32611,10 +32496,6 @@ async function releasePreview(env, previewId) {
 }
 
 export {
-  ApprovalInputError,
-  putAsset,
-  getAsset,
-  checkApprovalRequest,
   CALL_LIMIT_MS,
   callLimitMs,
   STUB_CLASSES,

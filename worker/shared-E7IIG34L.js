@@ -27,7 +27,7 @@ import {
   signImageLink,
   unpublishPage,
   verifyImageLink
-} from "./shared-SD3RUETK.js";
+} from "./shared-JWKZM4ET.js";
 export {
   DRAFT_PREVIEW_TTL_MS,
   MAX_DRAFT_PREVIEWS,

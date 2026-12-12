@@ -87,7 +87,7 @@ import {
   testSleepMs,
   unpublishPage,
   unregister
-} from "./shared-SD3RUETK.js";
+} from "./shared-JWKZM4ET.js";
 
 // worker/kernel/approvals.ts
 import { DurableObject } from "cloudflare:workers";
@@ -895,6 +895,8 @@ async function sendCampaign(env, thingId, by) {
   const openTracking = d.openTracking === true && ch === "email";
   let template;
   let html = null;
+  let images = [];
+  let bareHtml = null;
   let templateRef;
   if (typeof d.template === "string") {
     const t = await getThing(env, d.template, "template");
@@ -902,9 +904,11 @@ async function sendCampaign(env, thingId, by) {
     if (ch === "sms" && t.data.subject !== void 0) bad("A text message has no subject; this template has one.");
     template = readCampaignMessage({ subject: t.data.subject, body: t.data.text }, ch);
     if (ch === "email" && typeof t.data.html === "string") {
-      const checked = await checkEmailHtml(t.data.html);
+      const checked = await checkEmailHtml(env, t.data.html);
       if (!checked.ok) throw new CampaignInputError(422, "template.invalid", `The template's HTML is refused: ${checked.problems.join(" ")} Nothing was created.`);
-      html = checked.html;
+      html = checked.sent;
+      images = checked.assets;
+      bareHtml = checked.bare;
     }
     templateRef = { id: t.id, name: t.name, revision: t.revision };
   } else {
@@ -987,6 +991,8 @@ async function sendCampaign(env, thingId, by) {
     channel: ch,
     template,
     ...html !== null ? { html } : {},
+    ...images.length > 0 ? { images } : {},
+    ...bareHtml !== null ? { bareHtml } : {},
     ...templateRef ? { templateRef } : {},
     thingId: thing.id,
     segment: { id: segment.id, name: segment.name, rule: audience.rule, description: audience.description },
@@ -1032,14 +1038,18 @@ async function campaignPayload(env, a) {
       rendered = null;
     }
     let html = null;
+    let bareHtml = null;
     if (req.html !== void 0 && rendered) {
       try {
         html = renderEmailHtml(req.html, r.name, req.business);
+        if (req.bareHtml !== void 0) bareHtml = renderEmailHtml(req.bareHtml, r.name, req.business);
       } catch {
         html = null;
+        bareHtml = null;
       }
     }
-    return { contactId: r.contact_id, name: r.name, address: r.address, message: rendered ? { ...rendered.subject !== void 0 ? { subject: rendered.subject } : {}, body: rendered.body, ...html !== null ? { html } : {} } : null, vars: rendered?.vars ?? [] };
+    const message = rendered ? { ...rendered.subject !== void 0 ? { subject: rendered.subject } : {}, body: rendered.body, ...html !== null ? { html } : {}, ...html !== null && bareHtml !== null ? { bareHtml } : {} } : null;
+    return { contactId: r.contact_id, name: r.name, address: r.address, message, vars: rendered?.vars ?? [] };
   });
   const throughMcp = await Promise.all((req.consentThroughMcp ?? []).map(async (r) => ({ userId: r.userId, name: (await getUser(env, r.userId))?.name ?? null, recipients: r.recipients })));
   return {
@@ -1090,7 +1100,14 @@ async function performCampaign(env, a) {
   const cp = await channelProblem(env, row.channel, "marketing");
   if (cp) return end(say(cp, "sent"));
   const at = (/* @__PURE__ */ new Date()).toISOString();
-  const r = await db.prepare("UPDATE campaigns SET state = 'sending', approved_by = ?, approved_at = ? WHERE id = ? AND state = 'pending'").bind(a.decidedBy?.userId ?? null, at, row.id).run();
+  const [r] = await db.batch([
+    db.prepare("UPDATE campaigns SET state = 'sending', approved_by = ?, approved_at = ? WHERE id = ? AND state = 'pending'").bind(a.decidedBy?.userId ?? null, at, row.id),
+    // Its images go public now, with the bytes the approver saw, and stay
+    // so: an email is read long after it is sent (public-site.ts).
+    ...(req.images ?? []).map(
+      (img) => db.prepare("INSERT OR IGNORE INTO email_assets (asset_id, sha256, campaign_id, published_at) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND state = 'sending' AND approved_at = ?)").bind(img.assetId, img.sha256, row.id, at, row.id, at)
+    )
+  ]);
   if ((r.meta.changes ?? 0) === 0) return failed2("This campaign is no longer waiting for sign-off, so nothing was sent.");
   return { ok: true, campaignId: row.id, recipients: n, note: "Sending started. Progress and results are on the campaign." };
 }

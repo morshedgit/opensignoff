@@ -1,18 +1,14 @@
 import {
-  ApprovalInputError,
   CALL_LIMIT_MS,
   PREVIEW_CAP,
   PREVIEW_LOADS_PER_HOUR,
   PREVIEW_TTL_MS,
-  checkApprovalRequest,
   compilePlugin,
-  getAsset,
   isPreviewId,
   previewSupervisor,
-  putAsset,
   releasePreview,
   reservePreview
-} from "./shared-LPC7U4XN.js";
+} from "./shared-OZTXZLRK.js";
 import {
   CAMPAIGN_RUN_MS,
   CAMPAIGN_SCOPE,
@@ -57,9 +53,10 @@ import {
   toShell,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-VEBVGCQZ.js";
+} from "./shared-ODU7HVL2.js";
 import {
   AddressKept,
+  ApprovalInputError,
   CHANNELS,
   CONTRACT_VERSION,
   CORE_EVENTS,
@@ -75,6 +72,7 @@ import {
   LOG_ATTENTION_KINDS,
   MAX_PAGE,
   MCP_AGREED_ROLES,
+  PREVIEW_LINK_TTL_MS,
   PROVIDER_PATH,
   PUBLISH_SCOPE,
   PageInputError,
@@ -97,6 +95,7 @@ import {
   appendHistory,
   channelSettings,
   checkAddress,
+  checkApprovalRequest,
   checkLogin,
   checkPage,
   checkRule,
@@ -119,12 +118,14 @@ import {
   draftPreview,
   effectiveScopes,
   emailDocument,
+  emailFrame,
   embeddedKernelEnv,
   enableUser,
   endSession,
   errorMessage,
   findContacts,
   findDeals,
+  getAsset,
   getBusinessIdentity,
   getContact,
   getContacts,
@@ -167,6 +168,7 @@ import {
   publicOrigin,
   purgeExpired,
   purgeFormCounters,
+  putAsset,
   putSecret,
   randomToken,
   readPluginLog,
@@ -197,6 +199,7 @@ import {
   setPluginEventsSecret,
   setupOwner,
   sha256,
+  signImageLink,
   standingStop,
   stoppedOn,
   suppressedText,
@@ -210,7 +213,7 @@ import {
   validateSchema,
   validateUpgrade,
   verifyImageLink
-} from "./shared-SD3RUETK.js";
+} from "./shared-JWKZM4ET.js";
 
 // contract/digest.ts
 var CONTRACT_DIGEST = "18dd75a1e8e08f151f249e4054fc052057c8cd7b3e703d761ceed82177aeffe2";
@@ -858,21 +861,34 @@ route("POST", "/store/page/:id/publish", OWNER_MARKETER, async (c) => {
   const r = await requestPagePublish(c.env, c.req.param("id"), { userId: c.get("user").id, via: "shell" });
   return r.ok ? c.json(r, 202) : apiError(r.status, r.code, r.problems.join(" "), r.problems.map((message) => ({ path: "", message })));
 });
-route("GET", "/approvals/:id/email/:n", ANY_ROLE, async (c) => {
+async function campaignEmail(c, bare) {
   const a = await approvalQueue(c.env).get(c.req.param("id"));
   const n = Number(c.req.param("n"));
   if (!a || a.scope !== CAMPAIGN_SCOPE || !mayRead(c.get("user"), a) || !Number.isInteger(n)) return apiError(404, "approval.unknown", "No such approval.");
   const payload = (await toShell(c.env, a, c.get("user"))).approval.payload;
-  const html = payload.samples?.[n]?.message?.html;
+  const message = payload.samples?.[n]?.message;
+  const html = bare ? message?.bareHtml : message?.html;
   if (html === void 0 || !payload.business) return apiError(404, "email.unknown", "This campaign has no HTML version.");
-  return new Response(emailDocument(html, { business: payload.business, marketing: true, unsubscribeUrl: "standin" }), {
+  const base = `/api/approvals/${a.approvalId}/email-images/`;
+  const exp = Date.now() + PREVIEW_LINK_TTL_MS;
+  const frame = await emailFrame(emailDocument(html, { business: payload.business, marketing: true, unsubscribeUrl: "standin" }, bare), new URL(c.req.url).origin + base, async (assetId) => `${base}${assetId}?t=${await signImageLink(c.env, "e", a.approvalId, assetId, exp)}`);
+  return new Response(frame.body, {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; frame-ancestors 'self'; sandbox",
+      "content-security-policy": frame.csp,
+      "referrer-policy": "no-referrer",
       "cache-control": "no-store"
     }
   });
+}
+route("GET", "/approvals/:id/email/:n", ANY_ROLE, (c) => campaignEmail(c, false));
+route("GET", "/approvals/:id/email/:n/bare", ANY_ROLE, (c) => campaignEmail(c, true));
+route("GET", "/approvals/:id/email-images/:assetId", "public", async (c) => {
+  const id = c.req.param("id");
+  if (!UUID.test(id) || !await verifyImageLink(c.env, "e", id, c.req.param("assetId"), c.req.query("t"))) return badLink();
+  const a = await approvalQueue(c.env).get(id);
+  return previewImage(c, a && a.scope === CAMPAIGN_SCOPE ? a.request.images ?? [] : null);
 });
 route("GET", "/settings/business", ANY_ROLE, async (c) => c.json({ identity: await getBusinessIdentity(c.env) }));
 route("POST", "/settings/business", OWNER, async (c) => {
