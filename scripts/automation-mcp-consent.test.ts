@@ -10,13 +10,11 @@
 // app, and a plugin's implied consent, stay covered, whatever an MCP client
 // recorded on top.
 //
-// The plugin here welcomes every new contact by email. Its automation starts
-// on the kernel's crm.contact.created event, waits two hours and sends one
-// marketing email. TEST_TIME_SCALE makes the two hours six seconds, so what
-// is recorded right after a contact is saved is on record when the step
-// runs. The three contacts are added one after another before the first
-// test, so their waits overlap. The email leaves through the test channel
-// (FakeCore).
+// The plugin here sends one welcome email to a contact a workspace user
+// enrols. Its automation starts with the plugin's enrol action, and its one
+// step sends the marketing email. Each contact is enrolled after its consent
+// is on record, so no test depends on a wait. The email leaves through the
+// test channel (FakeCore).
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -55,11 +53,9 @@ export default {
     bought(input: any, ctx: any) {
       return ctx.env.CRM.recordImpliedConsent({ contactId: input.contactId, channel: "email", reason: "purchase" });
     },
-  },
-  events: {
-    "crm.contact.created": async (event: any, ctx: any) => {
-      const contactId = event.payload.value.contactId;
-      await ctx.env.WORKFLOWS.start("welcome", { contactId }, { key: "welcome-" + contactId });
+    // A workspace user enrols a contact: the welcome run starts.
+    enrol(input: any, ctx: any) {
+      return ctx.env.WORKFLOWS.start("welcome", { contactId: input.contactId }, { key: "welcome-" + input.contactId });
     },
   },
 };
@@ -69,22 +65,21 @@ function welcomeBundle() {
   const b = bundle({
     name: PLUGIN,
     contractVersion: "0.4",
-    scopes: ["events.subscribe", "crm.contacts.read", "workflows.run", "notify.contact", "crm.consent.write"],
-    actions: ["sendWelcome", "bought"],
-    events: { subscribes: ["crm.contact.created"] },
+    scopes: ["workflows.run", "notify.contact", "crm.consent.write"],
+    actions: ["sendWelcome", "bought", "enrol"],
     worker: WORKER,
   });
   const m = JSON.parse(b["manifest.json"]);
   const input = { type: "object", required: ["contactId"], additionalProperties: false, properties: { contactId: { type: "string", minLength: 1, maxLength: 100 } } };
   m.actions = m.actions.map((a: { name: string }) => ({ ...a, inputSchema: input }));
-  m.workflows = [{ name: "welcome", description: "Two hours after a contact is added, the welcome email.", steps: [{ sleep: "2 hours" }, { call: "sendWelcome" }] }];
+  m.workflows = [{ name: "welcome", description: "The welcome email, as soon as a contact is enrolled.", steps: [{ call: "sendWelcome" }] }];
   m.automations = [
     {
       name: AUTOMATION,
       title: "Welcome email",
-      description: "One welcome email to each new contact, two hours after they are added.",
+      description: "One welcome email to each contact a workspace user enrols.",
       workflow: "welcome",
-      trigger: { event: "crm.contact.created" },
+      trigger: { action: "enrol" },
       messages: [{ action: "sendWelcome", channel: "email", subject: SUBJECT, body: BODY }],
     },
   ];
@@ -132,7 +127,7 @@ async function approve(approvalId: string) {
 }
 
 before(async () => {
-  k = await startKernel({ vars: { TEST_TIME_SCALE: "1200" } });
+  k = await startKernel();
   A = api(k);
   owner = await A.setup();
   await setBusiness(A, owner);
@@ -152,8 +147,8 @@ before(async () => {
   client = new Client({ name: "opensignoff-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
 
-  // Each contact is added over MCP, which starts its welcome run, and its
-  // consent is recorded at once, well inside the run's wait.
+  // Each contact is added over MCP and its consent is recorded. Only then is
+  // the contact enrolled, which starts its welcome run.
   // 1. Consent a person recorded in the app.
   inApp = await saveContact({ name: "Avery Example", email: "avery@example.com" });
   assert.equal((await A.post(`/contacts/${inApp}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
@@ -163,6 +158,10 @@ before(async () => {
   impliedToo = await saveContact({ name: "Carter Example", email: "carter@example.com", consent: { email: "agreed" } });
   const bought = await A.post(`/plugins/${PLUGIN}/actions/bought`, { input: { contactId: impliedToo } }, owner);
   assert.equal(bought.status, 200, JSON.stringify(bought.body));
+  for (const contactId of [inApp, throughMcp, impliedToo]) {
+    const enrolled = await A.post(`/plugins/${PLUGIN}/actions/enrol`, { input: { contactId } }, owner);
+    assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
+  }
 });
 
 after(async () => {
