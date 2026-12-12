@@ -6,7 +6,7 @@
 // Names, messages and recipients' names are people's text: shown as text,
 // hidden characters as markers.
 import type { CampaignInfo, CampaignRecipientInfo, CampaignRecipientStatus, KernelClient, SegmentInfo, WorkspaceUser } from "./client.ts";
-import { errorBox, errorMessages } from "./common.ts";
+import { errorBox, errorMessages, timeNode } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
@@ -153,7 +153,8 @@ export class CampaignsView {
       return h("section", { class: "account" }, title, errorBox("Could not load the campaign.", errorMessages(err)));
     }
     const page = this.#pages.get(id)!;
-    const fmt = (iso: string | null) => (iso ? formatValue(iso, "datetime", this.#o.format) : "");
+    // A `time` element, so the cell keeps the date on one line.
+    const fmt = (iso: string | null) => (iso ? timeNode(iso, "datetime", this.#o.format) : "");
     const st = this.#status;
     return h(
       "section",

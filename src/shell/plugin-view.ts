@@ -6,7 +6,7 @@
 // page again with fresh data.
 import type { KernelClient, PluginUi, ShellApproval } from "./client.ts";
 import { failureView, headline } from "./approvals.ts";
-import { errorBox, errorMessage, errorMessages, stateLabel } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type StatCardDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
@@ -314,6 +314,8 @@ function rowsOf(result: unknown): Record<string, unknown>[] {
 }
 
 function cell(value: unknown, format: DataTableDef["columns"][number]["format"], opts?: FormatOptions): VNode | string {
+  // A date stays on one line, like the dates in the kernel's own tables.
+  if (format === "date" || format === "datetime") return timeNode(value, format, opts);
   const s = formatValue(value, format, opts);
   return format === "badge" && s ? h("span", { class: "badge" }, s) : s;
 }

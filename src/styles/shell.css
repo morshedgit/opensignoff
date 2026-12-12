@@ -143,13 +143,18 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .notice a { color: inherit; font-weight: 600; }
 .attention { font-weight: 600; }
 /* Every table sits in a frame of its own (routes.ts frameTables) that scrolls
-   sideways, so a wide table never widens the page. */
+   sideways, so a wide table never widens the page. A cell wraps between
+   words only, so a name, an address or a number stays whole and the table
+   scrolls instead. By its own content a cell is at most about 32 characters
+   wide: only a word longer than that is broken. A badge never wraps, so the
+   cell that holds one is as wide as the badge. */
 .table-card { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin: 0 0 var(--gap); }
 .card .table-card, .plugin-text .table-card { box-shadow: none; border-radius: var(--radius-s); margin-bottom: 12px; }
 .table-card table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 0.95rem; }
 .card .table-card table { min-width: 420px; }
 .approval .table-card table { min-width: 0; }
-.table-card th, .table-card td { text-align: left; padding: 10px var(--pad); border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.table-card th, .table-card td { text-align: left; padding: 10px var(--pad); border-bottom: 1px solid var(--line); vertical-align: top; max-width: calc(32ch + 2 * var(--pad)); overflow-wrap: break-word; }
+.table-card td:has(.badge) { max-width: none; }
 .table-card thead th { overflow-wrap: normal; font-size: 0.83rem; font-weight: 600; color: var(--muted); background: color-mix(in srgb, var(--fill) 40%, var(--card)); }
 .table-card tbody tr:hover > * { background: color-mix(in srgb, var(--fill) 35%, transparent); }
 .table-card tbody tr:last-child > * { border-bottom: 0; }

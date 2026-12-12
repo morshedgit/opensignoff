@@ -17,7 +17,7 @@
 // repeats it.
 import { KernelApiError, type Invite, type KernelClient, type McpTokenInfo, type Role, type WorkspaceUser } from "./client.ts";
 import type { Copy, CopyOutcome } from "./clipboard.ts";
-import { errorBox, errorMessages } from "./common.ts";
+import { errorBox, errorMessages, timeNode } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type Attrs, type FormValues, type VNode } from "./vdom.ts";
 
@@ -493,7 +493,8 @@ export class AccountViews {
     };
     const active = users.filter((u) => u.active);
     const newState = this.#forms.get("new-token");
-    const when = (v: string | null) => (v ? formatValue(v, "datetime", this.#o.format) : "Never");
+    // Each date is a `time` element, so a cell keeps it on one line.
+    const when = (v: string | null) => (v ? timeNode(v, "datetime", this.#o.format) : "Never");
     return h(
       "section",
       { class: "account" },
@@ -521,7 +522,7 @@ export class AccountViews {
                   h("td", {}, who(t.userId)),
                   h("td", {}, when(t.createdAt)),
                   h("td", {}, when(t.lastUsedAt)),
-                  h("td", {}, t.revokedAt ? `Revoked ${when(t.revokedAt)}` : "Active"),
+                  h("td", {}, t.revokedAt ? ["Revoked ", when(t.revokedAt)] : "Active"),
                   h("td", {}, t.revokedAt ? null : this.#revokeControl(t)),
                 ),
               ),

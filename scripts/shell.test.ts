@@ -229,6 +229,9 @@ describe("salon-walkin round trip", () => {
     assert.equal(rows.length, 1);
     const [when, client, service, shade] = rows[0];
     assert.match(when, /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}/);
+    // Issue #221: a date in a plugin's table is one `time` element, which
+    // the stylesheet keeps on a single line.
+    assert.equal(byTag(byId(history, "table-visits"), "time").length, 1);
     // Markup typed into the form is shown as the literal text.
     assert.equal(client, "<b>Ana</b> Example");
     assert.equal(service, "gel");
@@ -2205,6 +2208,15 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(phone, /\.menu-open \.side \{ display: flex; \}/);
     assert.match(phone, /\.mbar \{ display: flex;/);
     assert.match(css, /\.table-card \{ overflow-x: auto;/, "a wide table scrolls in its own frame");
+    // Issue #221: a cell wraps between words, so a name, an address or a
+    // number stays whole and the table scrolls. Only a word longer than the
+    // cap of about 32 characters is broken; a badge never wraps, so its cell
+    // has no cap.
+    const cells = /^\.table-card th, \.table-card td \{([^}]*)\}/m.exec(css)?.[1] ?? "";
+    assert.match(cells, /max-width: calc\(32ch \+ 2 \* var\(--pad\)\); overflow-wrap: break-word;/, "a cell is capped and breaks only a word longer than the cap");
+    assert.doesNotMatch(cells, /anywhere|break-all/, "a cell does not break inside a word that fits");
+    assert.match(css, /^\.table-card td:has\(\.badge\) \{ max-width: none; \}/m, "a cell with a badge is as wide as the badge");
+    assert.match(css, /^time \{ white-space: nowrap; \}/m, "a date stays on one line");
     // A page heading may carry typed text, such as a contact's name from a
     // public form (issue #218): a word longer than the line breaks.
     assert.match(css, /^h1 \{[^}]*overflow-wrap: anywhere/m, "a long word in a page heading does not widen the page");
@@ -2458,6 +2470,11 @@ describe("shell plumbing", () => {
     page = await shell.render(parseHash("#/tokens"));
     const token = textContent(byId(page, "new-token"));
     assert.match(token, /^osmcp_/);
+    // Issue #221: a date in a table is one `time` element, which the
+    // stylesheet keeps on a single line; a token never used has no date.
+    const row = findAll(byId(page, "tokens"), (e) => e.tag === "tr" && (e.attrs.id ?? "").startsWith("token-"))[0];
+    assert.equal(byTag(row, "time").length, 1);
+    assert.match(textContent(row), /Never.*Active/);
     await shell.render(parseHash("#/"));
     assert.ok(!JSON.stringify(await shell.render(parseHash("#/tokens"))).includes(token));
 
