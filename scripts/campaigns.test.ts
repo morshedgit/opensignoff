@@ -384,6 +384,14 @@ describe("what a campaign may be", () => {
     }
   });
 
+  test("the Marketer who made a campaign in the app approves it (issue #213); Staff cannot", async () => {
+    const mine = await create(segmentId, marketer, { name: "Own campaign" });
+    const shown = await payloadDigest((await card(mine.ticket.approvalId)).payload);
+    assert.equal((await A.post(`/approvals/${mine.ticket.approvalId}/decision`, { decision: "approve", shownDigest: shown }, staff)).status, 404);
+    await approve(mine.ticket.approvalId, marketer);
+    assert.equal((await campaign(mine.campaignId)).state, "sending");
+  });
+
   test("the Campaigns screen: make one, see it waiting, open its recipients", async () => {
     const shell = new Shell(shellClient(marketer), () => {}, FORMAT);
     const page = await shell.render(parseHash("#/campaigns"));

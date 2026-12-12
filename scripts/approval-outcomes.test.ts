@@ -6,12 +6,12 @@
 //    per plugin every 10 minutes.
 // 2. The person who ran a plugin action that queued a send (here Staff) can
 //    follow that ticket and its outcome, read only: the inbox's "Requested by
-//    you" view and MCP list_approvals / get_approval. They can never decide
-//    it, and an Owner can still approve a send their own action queued.
+//    you" view and MCP list_approvals / get_approval. Staff cannot decide
+//    it; an Owner or a Marketer who ran it may (issue #213).
 // 3. The vault refuses a key with a control or hidden character, without
 //    echoing it.
-// 4. Marketers decide sends to contacts, but not a send they ran themselves,
-//    and nothing else an Owner decides (issue #165).
+// 4. Marketers decide sends to contacts, their own included, and nothing
+//    else an Owner decides (issues #165, #213).
 // 5. Per-action roles (contract 0.3, issue #22) on the shell route and MCP.
 //
 // Local runtime only. FakeCore is off, so no SMS or email channel is
@@ -275,7 +275,7 @@ describe("the vault refuses a key with a control or hidden character (issue #52)
   });
 });
 
-describe("Marketers approve sends to contacts, never their own (issue #165)", () => {
+describe("Marketers approve sends to contacts, their own included (issues #165, #213)", () => {
   test("a Marketer sees and approves a send a Staff member's action queued", async () => {
     const id = await queueSms(staff);
     const r = await approveInShell(marketer, id);

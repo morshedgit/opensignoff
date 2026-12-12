@@ -144,7 +144,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
 
    This works only while the workspace has no users. A second try says the workspace already has an owner. The session cookie is `__Host-`, `Secure`, `SameSite=Strict`; **Sign out** is at the top right of every page.
 
-7. Invite a second person. Demo 2 needs one, because whoever asks for a sign-off can never approve it. Open **Team**, fill in **Invite someone** (name, email, role) and click **Create invite code**. The page shows the address to open (`$B/#/invite`) and a one-time invite code. Send both to the person privately, for example through a password manager, then click **Done, hide the code**. The code is not shown again. It works once and for 72 hours; if it is lost or expires, click **New invite code** on their row (the old code stops working).
+7. Invite a second person. Demo 2 needs one: the named approver. Open **Team**, fill in **Invite someone** (name, email, role) and click **Create invite code**. The page shows the address to open (`$B/#/invite`) and a one-time invite code. Send both to the person privately, for example through a password manager, then click **Done, hide the code**. The code is not shown again. It works once and for 72 hours; if it is lost or expires, click **New invite code** on their row (the old code stops working).
 
    The person opens `$B/#/invite`, pastes the code, chooses a password and is signed in.
 

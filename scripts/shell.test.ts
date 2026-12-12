@@ -2199,3 +2199,33 @@ class FakeDocument {
     return new FakeText(data);
   }
 }
+
+describe("what the shell says after asking for a campaign or an automation (issue #213)", () => {
+  const me = { id: "u1", email: "ana@example.test", name: "Ana", role: "marketer" } as never;
+  test("both messages say an Owner or a Marketer approves it, and never that someone else must", async () => {
+    const { CampaignsView } = await import("../src/shell/campaigns-view.ts");
+    const { AutomationsView } = await import("../src/shell/automations-view.ts");
+    const camp = new CampaignsView({
+      client: {
+        listCampaigns: async () => [],
+        listSegments: async () => ({ segments: [] }),
+        createCampaign: async () => ({ campaignId: "c1", recipients: 3, ticket: { status: "pending_approval", approvalId: "t1" } }),
+      } as unknown as KernelClient,
+      onChange() {},
+    });
+    await camp.create({ name: "Winter", segmentId: "s1", channel: "email", body: "Hello" });
+    const campText = textContent(await camp.render(me));
+    assert.match(campText, /Asked\. 3 recipients are on its list; it waits for sign-off in the inbox \(t1\)\. An Owner or a Marketer approves it\./);
+    const auto = new AutomationsView({
+      client: {
+        listAutomations: async () => [{ name: "followUp", title: "Follow up", description: "d", workflow: "aftercare", trigger: { action: "checkIn" }, steps: [], messages: [], current: null, pendingApprovalId: "t2" }],
+        requestAutomation: async () => ({ approvalId: "t2" }),
+      } as unknown as KernelClient,
+      onChange() {},
+    });
+    await auto.request("salon-walkin", "followUp", { dailyCap: "5", endsAt: "2099-01-01" });
+    const autoText = textContent(await auto.render(me, "salon-walkin"));
+    assert.match(autoText, /Asked\. It waits for sign-off in the inbox \(t2\); an Owner or a Marketer approves it\./);
+    for (const text of [campText, autoText]) assert.doesNotMatch(text, /someone else must approve/i);
+  });
+});

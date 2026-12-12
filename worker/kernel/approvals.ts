@@ -558,7 +558,7 @@ export type ShellApproval = {
   decidedBy?: { userId: string };
   comment?: string;
   // Who asked for an ad-hoc sign-off (issue #27), from the users table.
-  // `you` is true when the viewer asked for it; they cannot approve it.
+  // `you` is true when the viewer asked for it.
   // Kept outside the payload because `you` depends on the viewer.
   requestedBy?: { userId: string; email: string | null; name: string | null; role: string | null; you: boolean; disabled?: true };
   // Who ran the plugin action that queued this gated send (issue #52), the

@@ -646,7 +646,7 @@ route("POST", "/automations/:id/:change", OWNER_MARKETER, async (c) => {
 // ---------------------------------------------------------------------------
 // Campaigns (issue #160, docs/kernel.md section 26): one message to a saved
 // segment with one sign-off. An Owner or a Marketer makes one (a
-// kernel.campaign ticket that an Owner, or another Marketer, approves),
+// kernel.campaign ticket that an Owner or a Marketer approves),
 // follows it and stops it. Names, messages and recipients' names are text
 // people wrote, so they go out wrapped.
 // ---------------------------------------------------------------------------

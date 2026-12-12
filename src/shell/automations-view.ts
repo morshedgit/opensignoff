@@ -2,8 +2,8 @@
 // Owner or a Marketer: what each one does (trigger, steps, every exact
 // text), whether an approval turned it on (its daily cap, end date and
 // messages sent today), and the buttons to ask for it to be turned on, or to
-// pause, resume or stop it. Turning one on only makes a ticket; an Owner, or
-// a Marketer other than the one who asked, approves it in the inbox.
+// pause, resume or stop it. Turning one on only makes a ticket; an Owner or a
+// Marketer approves it in the inbox.
 import type { AutomationInfo, KernelClient, PluginSummary, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";

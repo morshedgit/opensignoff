@@ -194,7 +194,7 @@ export class CampaignsView {
         body: str(v.body),
         ...(v.openTracking === true ? { openTracking: true } : {}),
       });
-      this.#status = { kind: "ok", messages: [`Asked. ${n(r.recipients)} recipients are on its list; it waits for sign-off in the inbox (${r.ticket.approvalId}). Someone else must approve it, unless you are an Owner.`] };
+      this.#status = { kind: "ok", messages: [`Asked. ${n(r.recipients)} recipients are on its list; it waits for sign-off in the inbox (${r.ticket.approvalId}). An Owner or a Marketer approves it.`] };
     } catch (err) {
       this.#status = { kind: "error", messages: errorMessages(err) };
     }
