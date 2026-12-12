@@ -93,6 +93,9 @@ main { max-width: 78rem; margin: 0 auto; padding: 16px 16px 4rem; }
 .field { display: grid; gap: 6px; margin-bottom: 16px; max-width: 34rem; }
 .decision .field { max-width: none; }
 form { margin: 0 0 16px; }
+form.inline { margin: 0 0 8px; }
+td form, .confirm form { margin: 0; }
+[hidden] { display: none !important; }
 button + .field { margin-top: 16px; }
 :not(.buttons, .confirm, .move, .pager) > button + button { margin-left: 8px; }
 .field > label, .field > span { font-weight: 500; font-size: 0.95rem; }

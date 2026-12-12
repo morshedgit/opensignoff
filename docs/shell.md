@@ -7,7 +7,7 @@ The admin shell is the owner's web UI. It renders each installed plugin's `ui.js
 | `astro.config.mjs` | Astro config: static output to `dist/`, no adapter, no Vite plugins |
 | `src/pages/index.astro` | The one static page. It holds the frame and loads `src/shell/app.ts`. |
 | `src/shell/` | The shell, in plain TypeScript with no framework |
-| `src/styles/shell.css` | All styles. Plugins ship no CSS. The "Studio" look (issue #207): system fonts only, light and dark from the system setting, and a drawn mark beside the words of every badge and notice so a state never rests on colour alone. |
+| `src/styles/shell.css` | All styles. Plugins ship no CSS. The "Studio" look (issue #207): system fonts only, light and dark from the system setting, and a drawn mark beside the words of each state badge and each ok or error notice, so a state never rests on colour alone. |
 | `public/_headers` | Security headers for the static files, including the Content-Security-Policy |
 | `tsconfig.shell.json` | Type-checks `src/` with the DOM library (kept apart from the Worker's `tsconfig.json`) |
 | `scripts/build-shell.ts` | `npm run build`: runs Astro's build with telemetry off |
