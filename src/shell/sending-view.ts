@@ -18,7 +18,7 @@ export type SendingOptions = {
 const FIELDS: readonly { name: SendingSettingName; label: string; help: string }[] = [
   { name: "dailyMessages", label: "Messages per day", help: "Messages to contacts sent in one day (UTC), over every plugin. An approved message over it is not lost: it waits and goes out the next day." },
   { name: "pendingPerPlugin", label: "Waiting send requests per plugin", help: "Messages and web requests one plugin may have waiting for sign-off. Over it the plugin's new requests are refused, and Owners get one notice a day." },
-  { name: "campaignRecipients", label: "Recipients per email send", help: "The most contacts one email sign-off may go to." },
+  { name: "sendRecipients", label: "Recipients per email send", help: "The most contacts one email sign-off may go to." },
 ];
 
 type Status = { kind: "ok" | "error"; messages: string[]; keep?: FormValues };

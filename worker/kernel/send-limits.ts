@@ -9,19 +9,19 @@
 // - pendingPerPlugin: send requests (gate.send and http.write tickets) one
 //   plugin may have waiting for sign-off. A new one over it is refused with
 //   the kernel's reason, and the Owners get one notice per plugin per UTC day.
-// - campaignRecipients: the most recipients one GATE.send may have
+// - sendRecipients: the most recipients one GATE.send may have
 //   (sends.ts checks it when the send is asked for).
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
 import { notifyTeam } from "./team.ts";
 
-export type SendingSettings = { campaignRecipients: number; dailyMessages: number; pendingPerPlugin: number; updatedAt: string | null; updatedBy: string | null };
-export type SettingName = "campaignRecipients" | "dailyMessages" | "pendingPerPlugin";
-export const SETTING_NAMES: readonly SettingName[] = ["campaignRecipients", "dailyMessages", "pendingPerPlugin"];
-export const DEFAULT_SENDING_SETTINGS: Record<SettingName, number> = { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 };
+export type SendingSettings = { sendRecipients: number; dailyMessages: number; pendingPerPlugin: number; updatedAt: string | null; updatedBy: string | null };
+export type SettingName = "sendRecipients" | "dailyMessages" | "pendingPerPlugin";
+export const SETTING_NAMES: readonly SettingName[] = ["sendRecipients", "dailyMessages", "pendingPerPlugin"];
+export const DEFAULT_SENDING_SETTINGS: Record<SettingName, number> = { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 };
 // Bounds a setting must stay within. Zero is not allowed: an Owner who wants
 // no sends rejects them, or removes the plugin.
-export const SETTING_MAX: Record<SettingName, number> = { campaignRecipients: 1_000_000, dailyMessages: 1_000_000, pendingPerPlugin: 10_000 };
+export const SETTING_MAX: Record<SettingName, number> = { sendRecipients: 1_000_000, dailyMessages: 1_000_000, pendingPerPlugin: 10_000 };
 
 // The scopes that count as a send request for the per-plugin pending cap.
 export const SEND_SCOPES: readonly string[] = ["gate.send", "http.write"];
@@ -39,13 +39,13 @@ export const nextUtcDay = (now: number) => utcDay(now) + DAY_MS;
 // Settings
 // ---------------------------------------------------------------------------
 
-type SettingsRow = { campaign_recipients: number; daily_messages: number; pending_per_plugin: number; updated_at: string; updated_by: string };
+type SettingsRow = { send_recipients: number; daily_messages: number; pending_per_plugin: number; updated_at: string; updated_by: string };
 
 export async function sendingSettings(env: Pick<KernelEnv, "DB">): Promise<SendingSettings> {
   const db = await database(env);
-  const r = await db.prepare("SELECT campaign_recipients, daily_messages, pending_per_plugin, updated_at, updated_by FROM sending_settings WHERE id = 1").first<SettingsRow>();
+  const r = await db.prepare("SELECT send_recipients, daily_messages, pending_per_plugin, updated_at, updated_by FROM sending_settings WHERE id = 1").first<SettingsRow>();
   if (!r) return { ...DEFAULT_SENDING_SETTINGS, updatedAt: null, updatedBy: null };
-  return { campaignRecipients: r.campaign_recipients, dailyMessages: r.daily_messages, pendingPerPlugin: r.pending_per_plugin, updatedAt: r.updated_at, updatedBy: r.updated_by };
+  return { sendRecipients: r.send_recipients, dailyMessages: r.daily_messages, pendingPerPlugin: r.pending_per_plugin, updatedAt: r.updated_at, updatedBy: r.updated_by };
 }
 
 export type LimitChange = { at: string; by: string; byName: string | null; setting: SettingName; from: number; to: number; raised: boolean };
@@ -83,9 +83,9 @@ export async function setSendingSettings(env: Pick<KernelEnv, "DB">, input: unkn
   await db.batch([
     db
       .prepare(
-        "INSERT INTO sending_settings (id, campaign_recipients, daily_messages, pending_per_plugin, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET campaign_recipients = excluded.campaign_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+        "INSERT INTO sending_settings (id, send_recipients, daily_messages, pending_per_plugin, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET send_recipients = excluded.send_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
       )
-      .bind(next.campaignRecipients, next.dailyMessages, next.pendingPerPlugin, now, userId),
+      .bind(next.sendRecipients, next.dailyMessages, next.pendingPerPlugin, now, userId),
     ...changed.map((n) => db.prepare("INSERT INTO sending_limit_changes (id, at, by, setting, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), now, userId, n, before[n], next[n])),
   ]);
   for (const n of changed) if (next[n] > before[n]) console.log(`sending limit ${n} raised from ${before[n]} to ${next[n]} by ${userId}`);
@@ -93,19 +93,6 @@ export async function setSendingSettings(env: Pick<KernelEnv, "DB">, input: unkn
     settings: { ...next, updatedAt: now, updatedBy: userId },
     changes: changed.map((n) => ({ at: now, by: userId, byName: null, setting: n, from: before[n], to: next[n], raised: next[n] > before[n] })),
   };
-}
-
-// ---------------------------------------------------------------------------
-// Campaign recipients (for issue #160)
-// ---------------------------------------------------------------------------
-
-// Campaigns (issue #160, contract 0.4) call this when one is made and refuse
-// it, with this text, when it is not null; the card and the performer ask
-// again.
-export function campaignRefusal(settings: Pick<SendingSettings, "campaignRecipients">, recipients: number): string | null {
-  if (!Number.isInteger(recipients) || recipients < 0) return "The number of recipients must be a whole number.";
-  if (recipients <= settings.campaignRecipients) return null;
-  return `This campaign has ${recipients.toLocaleString("en-US")} recipients, more than the ${settings.campaignRecipients.toLocaleString("en-US")} an Owner allows in one campaign. Nothing was created. Split it, or ask an Owner to raise the limit in Settings.`;
 }
 
 // ---------------------------------------------------------------------------

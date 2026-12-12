@@ -3,7 +3,7 @@
 // #/contacts/suppressions.
 //
 // An Owner's tab, because it holds addresses: the ones a provider reported
-// (a permanent bounce, a spam complaint, a STOP reply). An unsubscribe by the
+// (a permanent bounce or a spam complaint). An unsubscribe by the
 // link is not here, it is a stop on the contact, and the tab says so. Each
 // entry shows the address, the reason in the kernel's words, the date, and
 // the contact that has the address when there is one. Remove asks for a
@@ -27,8 +27,7 @@ type Status = { kind: "ok" | "error"; messages: string[] };
 
 // The kernel lists at most this many, the newest first.
 const LIST_MAX = 500;
-const CHANNEL: Record<string, string> = { email: "Email", sms: "Text messages" };
-const REASON: Record<string, string> = { hard_bounce: "Bounced", complaint: "Marked as spam", stop: "Replied STOP" };
+const REASON: Record<string, string> = { hard_bounce: "Bounced", complaint: "Marked as spam" };
 const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
 
 export class SuppressionsView {
@@ -58,7 +57,7 @@ export class SuppressionsView {
     }
     const st = this.#status;
     return [
-      h("p", { id: "suppressions-holds" }, "The addresses a provider reported: a permanent bounce, a spam complaint or a STOP reply. An address on this list gets no marketing, whatever its contact agreed to; after a permanent bounce it gets nothing at all."),
+      h("p", { id: "suppressions-holds" }, "The addresses a provider reported: a permanent bounce or a spam complaint. An address on this list gets no marketing, whatever its contact agreed to; after a permanent bounce it gets nothing at all."),
       // The unsubscribe link writes a stop on the contact and nothing here
       // (worker/kernel/unsubscribe.ts), so this tab says where to look.
       h("p", { id: "suppressions-not-unsubscribes" }, "An unsubscribe by the link in an email is not on this list. It is kept with the contact as a stop: open the contact to see it, or to record that they agreed again."),
@@ -75,7 +74,7 @@ export class SuppressionsView {
     return h(
       "div",
       { class: "card", id: `suppression-${e.id}` },
-      h("p", { class: "chips" }, h("span", { class: "badge" }, CHANNEL[e.channel] ?? one(e.channel)), h("span", { class: "badge" }, REASON[e.reason] ?? one(e.reason))),
+      h("p", { class: "chips" }, h("span", { class: "badge" }, REASON[e.reason] ?? one(e.reason))),
       h(
         "dl",
         { class: "meta" },

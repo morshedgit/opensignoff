@@ -7,7 +7,7 @@ import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 // recordedBy: the workspace user who recorded it, with their name (PR #175).
 export type ConsentRecorder = { readonly userId: string; readonly name: string | null } | null;
 export type MessageConsent =
-  | { readonly valid: true; readonly basis: "express"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly confirmedAt: string | null; readonly recordedBy?: ConsentRecorder };
+  | { readonly valid: true; readonly basis: "express"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly recordedBy?: ConsentRecorder };
 
 export type PluginSummary = {
   readonly name: string;
@@ -143,16 +143,14 @@ export type ContactFieldInfo = {
 // recorded it a workspace user or null), and `suppressions` the suppression
 // list's entries for the contact's address on that channel, each with the
 // kernel's words; an entry's id is sent to an Owner only. `noAddress` is the
-// kernel's sentence for why the contact has no address on the channel that
-// a message can go to and "agreed" can be recorded for (none, or a phone
-// number the kernel cannot put in full international form); null when it
-// has one.
+// kernel's sentence for why the contact has no email address that a message
+// can go to and "agreed" can be recorded for; null when it has one.
 export type ContactConsentState = MessageConsent | { readonly valid: false; readonly status: "none" | "withdrawn" | "do_not_contact"; readonly at: string | null };
 export type ContactStop = { readonly at: string; readonly how: string; readonly recordedBy: ConsentRecorder };
-export type SuppressionReason = "hard_bounce" | "complaint" | "stop";
+export type SuppressionReason = "hard_bounce" | "complaint";
 export type ContactSuppression = { readonly id?: string; readonly reason: SuppressionReason; readonly text: string; readonly since: string };
 export type ChannelConsent = { readonly consent: ContactConsentState; readonly withdrawal: ContactStop | null; readonly suppressions: readonly ContactSuppression[]; readonly noAddress: string | null };
-export type ContactConsent = { readonly email: ChannelConsent; readonly sms: ChannelConsent };
+export type ContactConsent = { readonly email: ChannelConsent };
 // What a person may type for a contact in the app: a field left out keeps
 // what is stored.
 export type ContactFieldsInput = { readonly name?: string; readonly email?: string; readonly phone?: string };
@@ -161,7 +159,7 @@ export type ContactFieldsInput = { readonly name?: string; readonly email?: stri
 // for the reason; the contact's name is a person's or a plugin's text.
 export type SuppressionInfo = {
   readonly id: string;
-  readonly channel: "email" | "sms";
+  readonly channel: "email";
   readonly address: string | null;
   readonly reason: SuppressionReason;
   readonly text: string;
@@ -172,8 +170,8 @@ export type SuppressionInfo = {
 
 // The do-not-contact list (issue #189): the Owner types an address, the kernel
 // says whether it is listed. Never a list of addresses.
-export type DoNotContactEntry = { readonly channel: "email" | "sms"; readonly listed: boolean; readonly addedAt: string | null };
-export type DoNotContactRemoval = { readonly id: string; readonly channel: "email" | "sms"; readonly listedAt: string; readonly removedBy: string; readonly removedByName: string | null; readonly removedAt: string };
+export type DoNotContactEntry = { readonly channel: "email"; readonly listed: boolean; readonly addedAt: string | null };
+export type DoNotContactRemoval = { readonly id: string; readonly channel: "email"; readonly listedAt: string; readonly removedBy: string; readonly removedByName: string | null; readonly removedAt: string };
 
 // A contact deletion on request (issue #163). No personal detail: who, when,
 // counts, and per plugin whether it confirmed.
@@ -189,7 +187,7 @@ export type ContactDeletionInfo = {
 
 // GET /api/settings/sending (issue #164). `changes` (newest first) is sent
 // to Owners only.
-export type SendingSettingName = "campaignRecipients" | "dailyMessages" | "pendingPerPlugin";
+export type SendingSettingName = "sendRecipients" | "dailyMessages" | "pendingPerPlugin";
 export type SendingLimitChange = { readonly at: string; readonly by: string; readonly byName: string | null; readonly setting: SendingSettingName; readonly from: number; readonly to: number; readonly raised: boolean };
 export type SendingLimits = {
   readonly settings: Readonly<Record<SendingSettingName, number>> & { readonly updatedAt: string | null; readonly updatedBy: string | null };
@@ -263,7 +261,7 @@ export type WorkspaceUser = {
 // A one-time code from the kernel: an invite token or an MCP token. Shown
 // once and never stored by the shell.
 export type Invite = { readonly user: WorkspaceUser; readonly inviteToken: string; readonly expiresAt: string };
-export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null };
+export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null; readonly mayApprove: boolean };
 export type SetupInput = { readonly token: string; readonly email: string; readonly name: string; readonly password: string };
 
 // The store (docs/store.md). Text a person or a plugin wrote arrives
@@ -292,8 +290,9 @@ export interface KernelClient {
   // Clears a disable. Old sessions and tokens stay ended.
   enableUser(userId: string): Promise<WorkspaceUser>;
   listMcpTokens(): Promise<McpTokenInfo[]>;
-  createMcpToken(userId: string, label: string): Promise<{ token: string; info: McpTokenInfo }>;
+  createMcpToken(userId: string, label: string, mayApprove?: boolean): Promise<{ token: string; info: McpTokenInfo }>;
   revokeMcpToken(id: string): Promise<void>;
+  setMcpTokenMayApprove(id: string, mayApprove: boolean): Promise<McpTokenInfo>;
   listPlugins(): Promise<PluginSummary[]>;
   getPluginUi(plugin: string): Promise<PluginUi>;
   // Issue #166, Owner only. Asks for an uninstall: resolves with the ticket
@@ -323,15 +322,13 @@ export interface KernelClient {
   // already there, untouched, and `matched` says what found it. Any role
   // reads a contact and its consent; recording follows the kernel's rules (a
   // stop: any role; "agreed": an Owner or a Marketer, and after a stop an
-  // Owner). Only an Owner changes the email or phone of a contact who asked
-  // to stop on that channel: a Marketer or Staff is refused, and
-  // `phoneKept` says that a number of theirs, the stored one written another
-  // way, was left as it is stored.
+  // Owner). Only an Owner changes the email of a contact who asked to stop:
+  // a Marketer or Staff is refused.
   addContact(input: ContactFieldsInput): Promise<{ contact: ContactSummary; created: boolean; matched: readonly ("email" | "phone")[] }>;
-  updateContact(contactId: string, input: ContactFieldsInput): Promise<{ contact: ContactSummary; changed: boolean; phoneKept?: boolean }>;
+  updateContact(contactId: string, input: ContactFieldsInput): Promise<{ contact: ContactSummary; changed: boolean }>;
   getContact(contactId: string): Promise<ContactSummary>;
   getContactConsent(contactId: string): Promise<ContactConsent>;
-  recordConsent(contactId: string, channel: "email" | "sms", basis: "express" | "withdrawn"): Promise<void>;
+  recordConsent(contactId: string, channel: "email", basis: "express" | "withdrawn"): Promise<void>;
   // The suppression list, Owner only. Removing an entry gives no consent.
   listSuppressions(): Promise<readonly SuppressionInfo[]>;
   removeSuppression(id: string): Promise<void>;
@@ -450,11 +447,14 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async listMcpTokens() {
       return (await call<{ tokens: McpTokenInfo[] }>("GET", "/mcp/tokens")).tokens;
     },
-    async createMcpToken(userId, label) {
-      return call<{ token: string; info: McpTokenInfo }>("POST", "/mcp/tokens", { userId, label });
+    async createMcpToken(userId, label, mayApprove = false) {
+      return call<{ token: string; info: McpTokenInfo }>("POST", "/mcp/tokens", { userId, label, mayApprove });
     },
     async revokeMcpToken(id) {
       await call("POST", `/mcp/tokens/${seg(id)}/revoke`, {});
+    },
+    async setMcpTokenMayApprove(id, mayApprove) {
+      return (await call<{ info: McpTokenInfo }>("POST", `/mcp/tokens/${seg(id)}/approve-switch`, { mayApprove })).info;
     },
     async listPlugins() {
       return (await call<{ plugins: PluginSummary[] }>("GET", "/plugins")).plugins;
@@ -493,16 +493,15 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       return call<{ contact: ContactSummary; created: boolean; matched: ("email" | "phone")[] }>("POST", "/contacts", input);
     },
     async updateContact(contactId, input) {
-      return call<{ contact: ContactSummary; changed: boolean; phoneKept?: boolean }>("POST", `/contacts/${seg(contactId)}`, input);
+      return call<{ contact: ContactSummary; changed: boolean }>("POST", `/contacts/${seg(contactId)}`, input);
     },
     async getContact(contactId) {
       return (await call<{ contact: ContactSummary }>("GET", `/contacts/${seg(contactId)}`)).contact;
     },
     async getContactConsent(contactId) {
       type Stops = { withdrawal: ContactStop | null; suppressions: ContactSuppression[]; noAddress: string | null };
-      const r = await call<{ consent: { marketing: Record<"email" | "sms", ContactConsentState> }; stops: Record<"email" | "sms", Stops> }>("GET", `/contacts/${seg(contactId)}/consent`);
-      const of = (channel: "email" | "sms"): ChannelConsent => ({ consent: r.consent.marketing[channel], ...r.stops[channel] });
-      return { email: of("email"), sms: of("sms") };
+      const r = await call<{ consent: { marketing: { email: ContactConsentState } }; stops: { email: Stops } }>("GET", `/contacts/${seg(contactId)}/consent`);
+      return { email: { consent: r.consent.marketing.email, ...r.stops.email } };
     },
     async recordConsent(contactId, channel, basis) {
       await call("POST", `/contacts/${seg(contactId)}/consent`, { channel, basis });

@@ -18,9 +18,11 @@
 // 5. a standing thank-you rule on form.sent is approved once; two more posts
 //    each send a thank-you with no new approval.
 //
-// Approvals here go through the approve tool: an MCP client that can show a
-// form answers the elicitation as a person would. The last part checks the
-// three answers (yes approves, no rejects) and a client that cannot ask.
+// Approvals here go through the approve tool, on a token with the approve
+// switch on: an MCP client that can show a form answers the elicitation as a
+// person would. The last part checks the three answers (yes approves, no
+// rejects), a client that cannot ask, a token without the switch, and the
+// install card.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -204,7 +206,7 @@ before(async () => {
   A = api(k);
   owner = await A.setup();
   await setBusiness(A, owner);
-  const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "ai" }, owner);
+  const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "ai", mayApprove: true }, owner);
   assert.equal(t.status, 201, JSON.stringify(t.body));
   ai = await connect(t.body.token, true);
   plain = await connect(t.body.token, false);
@@ -370,13 +372,72 @@ describe("approve through elicitation", () => {
     assert.equal((await ok(ai, "get_approval", { approvalId: id })).approval.state, "pending");
   });
 
-  test("a role that may not decide is refused", async () => {
+  test("a role that may not decide is refused, with the approve switch on", async () => {
     const id = await pendingSend();
     const staff = await A.addUser(owner, "staff", "desk@example.test");
-    const t = await A.post("/mcp/tokens", { userId: staff.user.id, label: "desk" }, owner);
+    const t = await A.post("/mcp/tokens", { userId: staff.user.id, label: "desk", mayApprove: true }, owner);
+    assert.equal(t.body.info.mayApprove, true);
     const c = await connect(t.body.token, true);
     const r = await call(c, "approve", { approvalId: id });
     assert.equal(r.isError, true, r.text);
     assert.ok(["approval.forbidden", "approval.unknown"].includes(r.value.error.code), r.text);
+  });
+
+  test("a token without the approve switch gets the inbox link and decides nothing; an Owner turns it on", async () => {
+    const id = await pendingSend();
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "no switch" }, owner);
+    assert.equal(t.body.info.mayApprove, false, "off by default");
+    const c = await connect(t.body.token, true);
+    asked.length = 0;
+    answer = "yes";
+    const r = await ok(c, "approve", { approvalId: id });
+    assert.equal(r.decided, false);
+    assert.match(r.inbox, /#\/approvals$/);
+    assert.equal(asked.length, 0, "the client is not asked");
+    assert.equal((await ok(ai, "get_approval", { approvalId: id })).approval.state, "pending");
+    // An Owner turns it on (Owner-only: kernel.test.ts); the list shows it.
+    const on = await A.post(`/mcp/tokens/${t.body.info.id}/approve-switch`, { mayApprove: true }, owner);
+    assert.equal(on.status, 200, JSON.stringify(on.body));
+    assert.equal(on.body.info.mayApprove, true);
+    assert.equal((await A.get("/mcp/tokens", owner)).body.tokens.find((x: { id: string }) => x.id === t.body.info.id).mayApprove, true);
+    assert.equal((await A.post(`/mcp/tokens/${t.body.info.id}/approve-switch`, { mayApprove: "yes" }, owner)).status, 400);
+    const done = await ok(c, "approve", { approvalId: id });
+    assert.equal(done.state, "approved", JSON.stringify(done));
+  });
+
+  test("an install card shows its permissions, websites and keys", async () => {
+    const files = plugin(
+      { name: "notifier", displayName: "Notifier", description: "Posts to a chat.", scopes: ["http.write"], http: { allowedHosts: ["chat.example.com"], credentials: [{ name: "chat-key", description: "The chat key.", hosts: ["chat.example.com"], header: "X-Key", scheme: "" }] }, actions: [] },
+      `export default { actions: {} };`,
+    );
+    const r = await ok(ai, "request_install", { bundle: files });
+    asked.length = 0;
+    answer = "no";
+    await ok(ai, "approve", { approvalId: r.approvalId });
+    assert.match(asked[0], /Permissions: .*http\.write/);
+    assert.match(asked[0], /Websites it may call: chat\.example\.com/);
+    assert.match(asked[0], /- chat-key, sent to chat\.example\.com in the X-Key header/);
+  });
+
+  test("a request card shows its items; an uninstall card what it stops; an update gets only the link", async () => {
+    const req = await ok(ai, "request_approval", { title: "Check the copy", items: [{ kind: "text", label: "Headline", text: "Spring is here" }], approver: { userId: owner.user.id } });
+    asked.length = 0;
+    answer = "no";
+    await ok(ai, "approve", { approvalId: req.approvalId });
+    assert.match(asked[0], /Headline:\nSpring is here/);
+
+    const un = await ok(ai, "request_uninstall", { plugin: "templates" });
+    asked.length = 0;
+    await ok(ai, "approve", { approvalId: un.approvalId });
+    assert.match(asked[0], /Uninstall version 1\.0\.0\. Its data is kept for \d+ days\./);
+
+    const next = { ...TEMPLATES, "manifest.json": TEMPLATES["manifest.json"].replace('"version":"1.0.0"', '"version":"1.0.1"') };
+    const up = await ok(ai, "request_upgrade", { plugin: "templates", bundle: next });
+    asked.length = 0;
+    const r = await ok(ai, "approve", { approvalId: up.approvalId });
+    assert.equal(r.decided, false);
+    assert.match(r.inbox, /#\/approvals$/);
+    assert.equal(asked.length, 0);
+    assert.equal((await ok(ai, "get_approval", { approvalId: up.approvalId })).approval.state, "pending");
   });
 });

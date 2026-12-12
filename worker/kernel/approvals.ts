@@ -660,7 +660,7 @@ const PERFORMERS: Record<string, Performer> = {
 
 // At most one failure notice per plugin every 10 minutes, the same window as
 // a cut event chain (events.ts recordCut), so a plugin whose sends all fail
-// (for example with no SMS or email channel connected) does not flood anyone.
+// (for example with no email channel connected) does not flood anyone.
 // Every failure still gets its approval.failed line in the plugin log and its
 // notice in the approver's inbox. The window counts from the last notice
 // sent, not the last failure, so steady failures still notify every 10

@@ -15,12 +15,14 @@
 //      and for the whole deploy per day), every key or none;
 //   6. the contact is found or created from `email` (required), `name` and
 //      `phone`, with the page's tags; the consent the page declares is
-//      recorded when the box `consent` is ticked; a timeline entry; then
+//      recorded when the box `consent` is ticked, never for a contact who
+//      asked to stop; a timeline entry; then
 //      `form.sent` goes to the page's plugin with every answer as untrusted
 //      data.
 // No plugin code runs on a public request.
 import type { KeepRule, VisitContext } from "../../contract/v0/types.ts";
 import { contactFieldProblem } from "../../contract/v0/validate.ts";
+import { stoppedOn } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
 import { emitEvent } from "./events.ts";
@@ -39,7 +41,7 @@ export const MAX_AGE_MS = 24 * 3600_000;
 export const FORM_SENT_EVENT = "form.sent";
 const KERNEL_NAMES = new Set(["_os_t", "_os_hp", "_os_u", "_os_r"]);
 // The query parameter the kernel adds to links to the business site in the
-// marketing email it sends, naming the send (sends.ts markLinks).
+// marketing email it sends, naming the send (markHtml and markText below).
 export const SEND_MARKER = "os_s";
 const CONTEXT_MAX = 2000;
 const cut = (v: string | null | undefined) => (v ? v.slice(0, CONTEXT_MAX) : null);
@@ -407,9 +409,11 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, null, "form");
   if (consented) {
     // Express consent to marketing email, with the exact statement shown,
-    // when the contact's email is the one typed.
+    // when the contact's email is the one typed. A ticked box never lifts a
+    // stop: anyone can post a form with someone else's address, so a contact
+    // who asked to stop stays stopped (the post is still on the timeline).
     const stored = (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first<{ email: string | null }>())?.email ?? null;
-    if (stored !== null && stored === normalizeEmail(email)) {
+    if (stored !== null && stored === normalizeEmail(email) && !(await stoppedOn(env, who.contactId, "email"))) {
       const id = crypto.randomUUID();
       const iso = new Date(t).toISOString();
       await db.batch([
@@ -417,7 +421,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
           .prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, 'marketing', ?, ?, 'given through a public form', ?, '', ?, ?, ?)")
           .bind(id, who.contactId, page.form.consentText, await sha256Hex(page.form.consentText!), page.plugin, path, page.approvalId, iso),
         db
-          .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'express', 'active', 'public form', ?, ?, ?)")
+          .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'express', 'public form', ?, ?, ?)")
           .bind(id, who.contactId, page.plugin, iso, iso),
       ]);
     }
@@ -508,4 +512,35 @@ async function keepValues(env: KernelEnv, plugin: string, rules: readonly KeepRu
 export async function livePage(env: KernelEnv, path: string): Promise<LivePage | null> {
   const r = await (await database(env)).prepare("SELECT path, plugin, title, document, form, approval_id, published_at FROM published_pages WHERE path = ?").bind(path).first<{ path: string; plugin: string; title: string; document: string; form: string; approval_id: string; published_at: string }>();
   return r ? { path: r.path, plugin: r.plugin, title: r.title, document: r.document, form: JSON.parse(r.form), approvalId: r.approval_id, publishedAt: r.published_at } : null;
+}
+
+// Marketing email only: each link to the business site's own address gets
+// one query parameter naming the send (SEND_MARKER above), so a form post
+// from a visitor who came from the email says which send brought them. In
+// the HTML part only <a href> values are marked; in the text part, bare
+// addresses. A link counts only when the origin is followed by /, ?, # or
+// its end, so https://example.com@other.example/ and another port are left
+// as written, and so is everything else (styles, images).
+export function markUrl(url: string, origin: string, sendId: string): string {
+  if (url !== origin && !["/", "?", "#"].includes(url.charAt(origin.length)) || !url.startsWith(origin)) return url;
+  const at = url.indexOf("#");
+  const [rest, hash] = at < 0 ? [url, ""] : [url.slice(0, at), url.slice(at)];
+  const sep = rest.includes("?") ? (rest.endsWith("?") || rest.endsWith("&") ? "" : "&") : "?";
+  return `${rest}${sep}${SEND_MARKER}=${encodeURIComponent(sendId)}${hash}`;
+}
+export function markHtml(html: string, origin: string | null, sendId: string): string {
+  if (!origin) return html;
+  return html.replace(/<a\b[^>]*>/gi, (tag) => tag.replace(/(\shref\s*=\s*)("([^"]*)"|'([^']*)')/i, (_m, pre: string, _q: string, d?: string, s1?: string) => {
+    const v = d ?? s1 ?? "";
+    const q = d !== undefined ? '"' : "'";
+    return `${pre}${q}${markUrl(v, origin, sendId)}${q}`;
+  }));
+}
+export function markText(text: string, origin: string | null, sendId: string): string {
+  if (!origin) return text;
+  return text.replace(/https?:\/\/[^\s<>"']+/g, (link) => {
+    // Punctuation that ends a sentence is not part of the link.
+    const tail = /[.,;:!?)\]]+$/.exec(link)?.[0] ?? "";
+    return markUrl(link.slice(0, link.length - tail.length), origin, sendId) + tail;
+  });
 }

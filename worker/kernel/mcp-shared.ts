@@ -34,7 +34,8 @@ export const UNTRUSTED_NOTE =
 //                   through MCP elicitation (mcp-approve.ts).
 // ---------------------------------------------------------------------------
 
-export type ToolContext = { env: KernelEnv; user: User; origin: string };
+// mayApprove: the token's approve switch, set by an Owner (mcp-tokens.ts).
+export type ToolContext = { env: KernelEnv; user: User; origin: string; mayApprove: boolean };
 
 export type McpTool = {
   name: string;

@@ -71,7 +71,7 @@ describe("settings", () => {
     const s = await A.get("/settings/sending", staff);
     assert.equal(s.status, 200);
     assert.deepEqual(
-      { c: s.body.settings.campaignRecipients, d: s.body.settings.dailyMessages, p: s.body.settings.pendingPerPlugin },
+      { c: s.body.settings.sendRecipients, d: s.body.settings.dailyMessages, p: s.body.settings.pendingPerPlugin },
       { c: 2000, d: 1000, p: 50 },
     );
     assert.equal(s.body.sentToday, 0);
@@ -81,10 +81,10 @@ describe("settings", () => {
     const bad = await A.post("/settings/sending", { dailyMessages: 0 }, owner);
     assert.equal(bad.status, 400);
     assert.equal(bad.body.error?.code ?? bad.body.code, "input.invalid");
-    const raised = await setLimits({ campaignRecipients: 2500 });
-    assert.equal(raised.settings.campaignRecipients, 2500);
+    const raised = await setLimits({ sendRecipients: 2500 });
+    assert.equal(raised.settings.sendRecipients, 2500);
     const change = (raised.changes as any[])[0];
-    assert.deepEqual({ setting: change.setting, from: change.from, to: change.to, raised: change.raised, by: change.by }, { setting: "campaignRecipients", from: 2000, to: 2500, raised: true, by: owner.user.id });
+    assert.deepEqual({ setting: change.setting, from: change.from, to: change.to, raised: change.raised, by: change.by }, { setting: "sendRecipients", from: 2000, to: 2500, raised: true, by: owner.user.id });
     assert.equal(change.byName, "Owner");
     assert.equal((await A.get("/settings/sending", owner)).body.changes.length, 1);
   });

@@ -50,8 +50,8 @@ describe("removing an address from the do-not-contact list", () => {
     const check = await A.post("/do-not-contact/check", { address: EMAIL.toUpperCase() }, owner);
     assert.equal(check.status, 200, JSON.stringify(check.body));
     assert.deepEqual(check.body.entries.map((e: { channel: string; listed: boolean }) => [e.channel, e.listed]), [["email", true]]);
-    const phone = await A.post("/do-not-contact/check", { address: "+1 (555) 010-7788" }, owner);
-    assert.deepEqual(phone.body.entries.map((e: { channel: string; listed: boolean }) => [e.channel, e.listed]), [["sms", true]]);
+    // Only the email address is listed; a phone number is not an address the list takes.
+    assert.equal((await A.post("/do-not-contact/check", { address: PHONE }, owner)).status, 400);
     const other = await A.post("/do-not-contact/check", { address: "someone.else@example.com" }, owner);
     assert.deepEqual(other.body.entries.map((e: { listed: boolean }) => e.listed), [false]);
     const junk = await A.post("/do-not-contact/check", { address: "not an address" }, owner);
@@ -98,9 +98,6 @@ describe("removing an address from the do-not-contact list", () => {
     assert.deepEqual(r.body.removed.map((e: { channel: string }) => e.channel), ["email"]);
     const check = await A.post("/do-not-contact/check", { address: EMAIL }, owner);
     assert.equal(check.body.entries[0].listed, false);
-    // The phone number stays listed: one address, one entry.
-    const phone = await A.post("/do-not-contact/check", { address: PHONE }, owner);
-    assert.equal(phone.body.entries[0].listed, true);
 
     const log = (await A.get("/do-not-contact/removals", owner)).body.removals;
     assert.equal(log.length, 1);

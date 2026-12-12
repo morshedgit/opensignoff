@@ -36,7 +36,7 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path" },
   { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)" },
   { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target" },
-  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email or SMS provider (bounces, complaints, STOP replies)" },
+  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email provider (bounces and complaints)" },
   { method: "GET", path: "/*", serves: "the published page at exactly this path" },
 ];
 

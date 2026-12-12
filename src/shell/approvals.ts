@@ -726,7 +726,7 @@ function pageView(approvalId: string, p: PagePublishPayload, open: boolean): VNo
           : null,
       ),
     ),
-    open ? h("figure", { class: "frame-box" }, h("figcaption", {}, "The page as it will be served (scripts do not run here)"), contentFrame(approvalId, false, "The page as it will be served", "page-frame")) : null,
+    open ? h("figure", { class: "frame-box" }, h("figcaption", {}, "The page as it will be served. Scripts do not run here; a page with scripts can load other content when it runs on your site."), contentFrame(approvalId, false, "The page as it will be served", "page-frame")) : null,
   );
 }
 

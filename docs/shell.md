@@ -103,7 +103,7 @@ The app uses the kernel's identity and token routes (docs/kernel.md section 2, d
 ## 3c. Contacts
 
 - **People** (`#/contacts`): search by name or email; "Add a contact" (name, email, phone) adds a contact and never changes one: an email or phone a contact already has opens that contact.
-- **A contact's page**: details with Edit (name, email, phone); the fields plugins keep, as text, each under its plugin's name; for email and for text messages, the consent state, who recorded it, how and when, and whether the address is on the suppression list; buttons to record what the person said (a stop, or, by role, that they agreed); and for an Owner, Delete on request after a confirm step.
+- **A contact's page**: details with Edit (name, email, phone); the fields plugins keep, as text, each under its plugin's name; the marketing email consent state, who recorded it, how and when, and whether the address is on the suppression list; buttons to record what the person said (a stop, or, by role, that they agreed); and for an Owner, Delete on request after a confirm step.
 - **Owner tabs**: Deletions, Do-not-contact (check an address, remove it after a confirm step, past removals) and Suppressions (each entry with its reason, date and contact, and Remove after a confirm step).
 
 ## 4. Kernel API the shell calls

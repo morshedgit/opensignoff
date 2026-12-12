@@ -21,7 +21,7 @@ Everything else (templates, lists, campaigns, page builders, automations) is a p
 | `worker/kernel/contact-save.ts` | Adding and correcting a contact from the app and MCP |
 | `worker/kernel/contact-search.ts` | `CRM.searchContacts` and the MCP tool `search_contacts` (section 6) |
 | `worker/kernel/contact-fields.ts` | Contact fields declared by plugins (section 22) |
-| `worker/kernel/phone.ts` | Phone numbers in E.164 form, the default country setting |
+| `worker/kernel/phone.ts` | Phone numbers in E.164 form |
 | `worker/kernel/consent.ts` | Consent per purpose and channel (section 17) |
 | `worker/kernel/suppression.ts`, `unsubscribe.ts` | The suppression list, provider events, the unsubscribe link (section 19) |
 | `worker/kernel/deletion.ts`, `do-not-contact.ts` | Contact deletion on request and the do-not-contact list (section 20) |
@@ -49,7 +49,7 @@ One D1 database, binding `DB`. No `database_id` is committed; Wrangler finds the
 
 The kernel applies its own schema (`schema.ts`) the first time an isolate uses the database. Statements are `IF NOT EXISTS` where SQLite allows it, each migration runs in one D1 batch (one transaction), and the record in `_kernel_migrations` is `INSERT OR IGNORE`, so two isolates starting together do not conflict. Migrations are append only. A database that holds a migration this code does not know (the Worker was rolled back, D1 was not) makes `/api`, `/mcp` and the public router answer a plain `503` before any handler runs, so nothing is written.
 
-Plugin data stays in each plugin's own facet SQLite (docs/loader.md). Approval tickets live in the `ApprovalQueue` Durable Object. D1 holds the kernel's tables: users, sessions, login attempts, MCP tokens, the vault, contacts, the timeline, tags, contact field values, consent records, the suppression and do-not-contact lists, contact deletions, the plugin registry, events, workflow runs, the plugin log, notifications, assets and public assets, the store (`things`, `thing_links`), sends, send recipients and standing rules, published pages, form counters, previews, and the Owner's settings (business identity, email sender, sending limits, default phone country). A `companies` table exists and contacts have `company_id`, but nothing reads or writes it.
+Plugin data stays in each plugin's own facet SQLite (docs/loader.md). Approval tickets live in the `ApprovalQueue` Durable Object. D1 holds the kernel's tables: users, sessions, login attempts, MCP tokens, the vault, contacts, the timeline, tags, contact field values, consent records, the suppression and do-not-contact lists, contact deletions, the plugin registry, events, workflow runs, the plugin log, notifications, assets and public assets, the store (`things`, `thing_links`), sends, send recipients and standing rules, published pages, form counters, previews, and the Owner's settings (business identity, email sender, sending limits).
 
 ## 2. Identity
 
@@ -75,7 +75,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `POST /api/setup`, `/api/login`, `/api/invites/accept` | public | |
 | `POST /api/logout`, `GET /api/me` | any role | |
 | `GET`, `POST /api/users`; `POST /api/users/:id/invite`, `/disable`, `/enable` | owner | |
-| `GET /api/mcp/tokens`, `POST /api/mcp/tokens`, `POST /api/mcp/tokens/:id/revoke` | owner | docs/mcp.md section 2 |
+| `GET /api/mcp/tokens`, `POST /api/mcp/tokens`, `POST /api/mcp/tokens/:id/revoke`, `POST /api/mcp/tokens/:id/approve-switch` | owner | docs/mcp.md section 2 |
 | `GET /api/plugins`, `GET /api/plugins/:name/ui` | any role | |
 | `POST /api/plugins/:name/actions/:action` | any role | the action's manifest `roles` may refuse it (`403 action.forbidden`) |
 | `GET /api/plugins/:name/views/:id` | any role | a View component's HTML, in a sandboxed frame (docs/store.md section 7) |
@@ -95,8 +95,8 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `GET /api/pages`; `POST /api/pages/unpublish` | any role; owner, marketer | live pages; take one down |
 | `GET /api/kinds`; `GET /api/store/:kind[/:id]` | any role | docs/store.md |
 | `POST /api/store/:kind[/:id]`, `/api/store/:kind/:id/delete` | owner, marketer | docs/store.md |
-| `GET /api/settings/business`, `/email`, `/phone`, `/sending` | any role | |
-| `POST /api/settings/business`, `/email`, `/phone`, `/sending` | owner | |
+| `GET /api/settings/business`, `/email`, `/sending` | any role | |
+| `POST /api/settings/business`, `/email`, `/sending` | owner | |
 | `GET /api/notifications`; `POST /api/notifications/:id/read` | any role | the user's own |
 
 ## 4. Vault
@@ -113,14 +113,14 @@ Generate a key with `node -e "console.log(require('crypto').randomBytes(32).toSt
 
 `crm.ts` holds the rules; the `CRM` stub, the API and MCP call it.
 
-- **Contacts.** Email is trimmed, lowercased and format-checked. A phone number is kept in E.164 form (`+` and 7 to 15 digits); a number written without `+` or `00` takes the Owner's default country code (Settings), and until one is set it is kept as typed and is no address for consent or lists. Email and phone are each unique. `upsertContact` matches by email first, then phone; given fields replace stored ones and tags are added. An email and a phone that belong to two different contacts are refused.
+- **Contacts.** Email is trimmed, lowercased and format-checked. A phone number is kept in E.164 form (`+` and 7 to 15 digits) when it is written with `+` or `00`, else as typed; a lookup by phone finds it in either form. Email and phone are each unique. `upsertContact` matches by email first, then phone; given fields replace stored ones and tags are added. An email and a phone that belong to two different contacts are refused.
 - **Tags** are kept in an index, so a search by tag is fast.
 - **Timeline.** Append only, except the deletion of a contact on request (section 20). `source` is set by the kernel (the plugin's name, or `core`), never from input. `kind` is a short dotted label, `data` a JSON object up to 16 KiB, `at` at most one day in the future. Newest first.
 - **Adding from the app** never changes an existing contact: an email or phone a contact already has answers that contact, untouched.- Text a plugin or a person wrote comes back wrapped as untrusted text.
 
 ## 6. Contact search
 
-`contact-search.ts` is one search over contacts for plugins (`CRM.searchContacts`, scope `crm.contacts.read`) and AI clients (`search_contacts`). Every condition given must hold: every tag; contact field values (`is` a value, `in` a list, or neither for "set"); a timeline entry of a kind, optionally from one source, within the last N days, or its absence. It returns ids and a count, never the people: up to 1,000 ids by default and 10,000 at most, and the count up to 100,000, with `more` when more matched than the ids hold. A plugin then reads each contact it needs, or passes the ids to `GATE.send`.
+`contact-search.ts` is one search over contacts for plugins (`CRM.searchContacts`, scope `crm.contacts.read`) and AI clients (`search_contacts`). Every condition given must hold: every tag; contact field values (`is` a value, `in` a list, or neither for "set"); a timeline entry of a kind, optionally from one source, within the last N days, or its absence. A plugin may match only its own contact fields, and timeline entries only with `crm.timeline.read`; an AI client may match any. It returns ids and a count, never the people: up to 1,000 ids by default and 10,000 at most, and the count up to 100,000, with `more` when more matched than the ids hold. A plugin then reads each contact it needs, or passes the ids to `GATE.send`.
 
 ## 7. Working assumptions
 
@@ -184,7 +184,7 @@ Tickets live in the `ApprovalQueue` Durable Object, one per workspace. Deciding 
 
 ## 13. Uninstall
 
-An Owner asks (Plugins screen or MCP `request_uninstall`); the ask becomes a `kernel.uninstall` ticket only an Owner can approve. Approving it stops the plugin's actions, handlers, crons and workflow runs, withdraws its pending tickets, takes its public pages down, ends its standing rules, removes its keys and removes it from the registry. Its log stays. Its database, its contact field values and its store things are kept for 30 days (or deleted at once if the ticket says so); a later install of the same name chooses to restore them or start clean. docs/loader.md has the details.
+An Owner asks (Plugins screen or MCP `request_uninstall`); the ask becomes a `kernel.uninstall` ticket only an Owner can approve. Approving it stops the plugin's actions, handlers, crons and workflow runs, withdraws its pending tickets, takes its public pages down, ends its standing rules and cancels its sends not yet sent, removes its keys and removes it from the registry. Its log stays. Its database, its contact field values and its store things are kept for 30 days (or deleted at once if the ticket says so); a later install of the same name chooses to restore them or start clean. docs/loader.md has the details.
 
 ## 14. Published pages
 
@@ -202,19 +202,19 @@ An Owner asks (Plugins screen or MCP `request_uninstall`); the ask becomes a `ke
 
 ## 17. Consent
 
-One row in `contact_consents` per thing that happened: consent given or withdrawn, for one contact, purpose (`marketing`) and channel (`email` or `sms`).
+One row in `contact_consents` per thing that happened: consent given or withdrawn, for one contact, purpose (`marketing`) and channel (`email`, the only channel).
 
-- **Express consent** comes from a public form's consent box (with the exact statement shown, kept with its SHA-256) or from a workspace user recording what the person told them: in the app (Owner or Marketer) or through an MCP client acting for them (`save_contact`).
+- **Express consent** comes from a public form's consent box (with the exact statement shown, kept with its SHA-256; never for a contact who asked to stop, since anyone can post a form with someone else's address) or from a workspace user recording what the person told them: in the app (Owner or Marketer) or through an MCP client acting for them (`save_contact`).
 - **Withdrawal** comes from the unsubscribe link, a complaint (section 19), or a workspace user (any role).
-- **The rule** (`consentFor`): the latest express consent given after the latest withdrawal counts; a withdrawal outweighs everything before it. After a withdrawal only an Owner records consent again, or the person signs up again through a form. A contact whose current address for the channel is on the do-not-contact list has no valid consent there, whatever the rows say.
+- **The rule** (`consentFor`): the latest express consent given after the latest withdrawal counts; a withdrawal outweighs everything before it. After a withdrawal only an Owner records consent again. A contact whose current email address is on the do-not-contact list has no valid consent there, whatever the rows say.
 - Plugins cannot write consent. A `gate.send` marketing email checks it for each recipient just before sending; a transactional one does not.
-- The contact's page shows the consent for each channel and lets a user record a stop or, by role, the person's agreement.
+- The contact's page shows the consent and lets a user record a stop or, by role, the person's agreement.
 
 ## 18. Sending limits
 
 Three Owner settings (Settings, Sending limits), each change kept with who made it:
 
-- **Recipients per send** (`campaignRecipients`, default 2,000): the most contact ids one `GATE.send` may name.
+- **Recipients per send** (`sendRecipients`, default 2,000): the most contact ids one `GATE.send` may name.
 - **Messages per day** (`dailyMessages`, default 1,000): emails sent per UTC day over every plugin. An approved send over it is not lost: what is left waits for the next UTC day and the cron sends it. A send the channel refuses gives its place back.
 - **Waiting send requests per plugin** (`pendingPerPlugin`, default 50): a new ask over it is refused with the kernel's reason, and the Owners get one notice per plugin per UTC day.
 
@@ -222,7 +222,7 @@ Three Owner settings (Settings, Sending limits), each change kept with who made 
 
 ## 19. Unsubscribe, suppression and provider events
 
-- **The unsubscribe link** is `<PUBLIC_ORIGIN>/_os/u/<token>`, signed, naming one contact and one channel, and it never expires. `GET` shows a page with an Unsubscribe button and changes nothing (mail scanners open links). `POST` withdraws the contact's marketing consent on that channel once; it is also the one-click `List-Unsubscribe-Post` target. A forged or unknown token gets exactly the same pages, and neither page shows anything about the contact.
+- **The unsubscribe link** is `<PUBLIC_ORIGIN>/_os/u/<token>`, signed, naming one contact, and it never expires. `GET` shows a page with an Unsubscribe button and changes nothing (mail scanners open links). `POST` withdraws the contact's marketing consent once; it is also the one-click `List-Unsubscribe-Post` target. A forged or unknown token gets exactly the same pages, and neither page shows anything about the contact.
 - **The suppression list.** An address on it never gets what its entry forbids, whatever consent says: a hard bounce stops every email, transactional included; a complaint stops marketing email. Entries hold the normalized address and an HMAC of it; lookups go by the HMAC. The outbound channel checks the list on every send. The Owner sees the list and removes entries; a removal is recorded.
 - **Provider events.** `POST /_os/p/generic` on the public router takes signed JSON events (a bounce or a complaint for an address), verified with a secret the Owner creates in Settings (kept in the vault, shown once). Only an event's type, channel and address are read; nothing in it becomes text the kernel shows. A complaint also withdraws the matching contact's consent. Cloudflare Email Service keeps its own suppression list and sends the kernel no events.
 
@@ -230,7 +230,7 @@ Three Owner settings (Settings, Sending limits), each change kept with who made 
 
 An Owner deletes a contact when the person asks (the contact's page, `POST /api/contacts/:id/delete`). The kernel:
 
-1. lists a one-way fingerprint of the contact's email and phone on the do-not-contact list, so an import, a plugin or a form cannot make the address marketable again;
+1. lists a one-way fingerprint of the contact's email address on the do-not-contact list, so an import, a plugin or a form cannot make the address marketable again;
 2. in one D1 batch deletes the contact, its timeline, consent records, contact field values and tags, removes it from every send's frozen recipient list, and replaces its id, email and phone in other kernel tables (other timeline entries, events, the plugin log, notifications, workflow outcomes) with a neutral marker;
 3. withdraws every pending ticket that holds the contact's data and removes that data from every ticket, decided or not;
 4. records the deletion with no personal detail (who, when, counts) and, for each plugin that could hold the contact's data, whether it confirmed;
@@ -244,6 +244,7 @@ The name is not swept from free text, because a short name would match unrelated
 
 **`GATE.send({ to, subject, html, text, purpose })`**
 
+- The footer is added after the plugin's HTML. A plugin's HTML could hide it in the HTML part (styles can hide anything after them); the text part and the List-Unsubscribe header still carry the unsubscribe link, and the card shows both the styled and the bare view, so the approver sees what the person will see.
 - Checked when asked: a one-line subject of 1 to 200 characters, HTML up to 500,000 characters, text up to 100,000, a purpose of `marketing` or `transactional`, 1 to the recipient limit of contact ids that all exist, at least one with an email address, the business name and address set, and the sender set when the channel needs it. Anything wrong throws and nothing is queued.
 - Frozen: the message, the business the footer names, and the recipients (each contact's id and address at that moment) in `sends` and `send_recipients`. Contacts without an email address are left out and counted.
 - After a yes: the images the email links at `/_os/a/<id>` become public, and sending starts at once.
@@ -252,10 +253,12 @@ The name is not swept from free text, because a short name would match unrelated
 
 **`GATE.rule({ on, send })`**
 
-- A standing rule, approved once. `on` must be an event the plugin subscribes to. The card shows the event and the exact email.
-- Once approved, each time `on` is delivered to the plugin with a payload that names a `contactId`, the kernel makes a one-recipient send of that exact email to that contact and delivers it through the same checks. Once per rule and event, so an event delivered twice sends once.
-- Asking again for the same `on` makes a new ticket; when it is approved the old rule becomes `replaced`. Uninstalling the plugin ends its rules. A rule or send stops working if an upgrade removes `gate.send`.
-- **`ruleStatus(approvalId)`**: `pending`, `active`, `replaced`, `rejected`, `expired` or `withdrawn`, with how many it sent.
+- A standing rule, approved once. `on` must be `form.sent`, the one event a person outside causes: an event the plugin emits (a cron could emit one per contact) or one the kernel raises from its own writes (a send writes `message.sent` to the timeline) could set the rule off again and again, so any other `on` is refused. The plugin must subscribe to `form.sent`. The card shows the event and the exact email.
+- Once approved, each form post on the plugin's pages makes a one-recipient send of that exact email to the contact the post names, delivered through the same checks. Once per rule and event, so an event delivered twice sends once.
+- A transactional rule sends to any address a visitor types into the form, with no consent needed; it is limited by the form limits (section 16), not by consent. Keep such a rule to a short thank-you.
+- Asking again makes a new ticket; when it is approved the old rule becomes `replaced`. An Owner or a Marketer switches an active rule off at once (the app's `POST /api/rules/:id/stop`, MCP `stop_rule`; `GET /api/rules` and `list_rules` list them); it becomes `stopped`.
+- A send stops, and what is still queued is cancelled, when its plugin no longer holds `gate.send` (checked for every send in each delivery run) or is uninstalled. Uninstalling also ends the plugin's rules.
+- **`ruleStatus(approvalId)`**: `pending`, `active`, `replaced`, `rejected`, `expired`, `withdrawn` or `stopped`, with how many it sent.
 
 ## 22. Contact fields declared by plugins
 

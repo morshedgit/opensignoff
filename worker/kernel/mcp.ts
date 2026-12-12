@@ -2,8 +2,9 @@
 // LLM key: the owner's own AI client (for example Claude) connects here,
 // writes plugins and runs work through these tools. Nothing goes live without
 // sign-off: every tool either only reads, works in a throwaway preview, or
-// creates an approval ticket. Only `approve` decides, and only on the answer
-// the person gives in their own client (mcp-approve.ts).
+// creates an approval ticket. Only `approve` decides, only through a token
+// whose approve switch an Owner turned on, on the answer given in the client
+// (mcp-approve.ts; the kernel cannot prove a person gave it).
 //
 // Transport: `createMcpHandler` from @modelcontextprotocol/server, stateless,
 // one server instance per HTTP request. It serves the 2026-07-28 protocol and
@@ -42,7 +43,7 @@ export const SERVER_INSTRUCTIONS = [
   "opensignoff is a small-business platform that extends itself with plugins. You write plugins and run work through these tools; a person signs off on everything that installs, sends, publishes or spends.",
   "Start with get_contract before writing a plugin. Then validate_plugin, preview_plugin (a throwaway sandbox with no real data and no sends), and request_install, which only puts the plugin in the approval inbox.",
   "The core keeps contacts, approvals and a store whose kinds plugins declare. Everything else (templates, segments, campaigns, pages, forms) is a plugin you write: it asks the gate to send an email, publish a page or keep a standing rule, and a person signs off.",
-  "Only the approve tool decides, and only on your user's own answer in your client; if your client cannot ask them, they decide in the inbox at the link request tools return.",
+  "Only the approve tool decides, and only when an Owner turned on approving for this token. It asks your user in your client, but the kernel cannot tell who answers: anything holding a token with approving on can approve what its user's role may decide. Without the switch, or when your client cannot ask, your user decides in the inbox at the link request tools return.",
   UNTRUSTED_NOTE,
 ].join("\n\n");
 
@@ -79,7 +80,7 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext, sd
   }
 }
 
-const descriptionOf = (t: McpTool) => `${t.description}${t.effect === "ticket" ? " It only creates an approval ticket: nothing happens until a person approves it in the opensignoff inbox." : ""} ${UNTRUSTED_NOTE}`;
+const descriptionOf = (t: McpTool) => `${t.description}${t.effect === "ticket" ? " It only creates an approval ticket: nothing happens until it is approved, in the opensignoff inbox or with the approve tool on a token an Owner allowed to approve." : ""} ${UNTRUSTED_NOTE}`;
 
 function buildServer(ctx: ToolContext, codec: RequestStateCodec<ApproveState> | null): Server {
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS, ...(codec ? { requestState: { verify: codec.verify } } : {}) });
@@ -120,7 +121,7 @@ export async function serveMcp(env: KernelEnv, request: Request): Promise<Respon
   const token = bearerToken(request.headers.get("authorization"));
   const found = token ? await mcpTokenUser(env, token) : null;
   if (!found) return refuse(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>).", { "www-authenticate": 'Bearer realm="opensignoff", error="invalid_token"' });
-  const ctx: ToolContext = { env, user: found.user, origin: url.origin };
+  const ctx: ToolContext = { env, user: found.user, origin: url.origin, mayApprove: found.mayApprove };
   const codec = await approveCodec(env, found.user.id);
   const handler = createMcpHandler(() => buildServer(ctx, codec), { onerror: (err) => console.error(`mcp: ${err.message}`) });
   const res = await handler.fetch(request);

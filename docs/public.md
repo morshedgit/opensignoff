@@ -117,7 +117,7 @@ The endpoint, cheap checks first, D1 last:
 3. The render token: signed, for this path, 3 seconds to 24 hours old. A filled honeypot or a post faster than 3 seconds gets the normal thank-you and nothing is recorded. A page that is no longer live is `404`.
 4. The Workers Rate Limiting bindings (`FORM_CLIENT_GATE`, `FORM_GATE`), a coarse front gate keyed by HMACs under this deploy's key.
 5. Fixed-window counters in D1, every key or none: per client per form 5 in 10 minutes, per client over all forms 20 an hour, posts without a client IP 30 an hour per form, per form 300 an hour and 2,000 a day, and 5,000 a day over every form of the deploy. A refused post gets `429` with `Retry-After`; the Owners get one notice per form per day when a form hits its own cap, and one per day for the deploy-wide cap.
-6. The contact is found or made from `email`, `name` and `phone`, with the page's tags. Consent is recorded when the box is ticked and the contact's email is the one typed. A `form.sent` timeline entry keeps the answers, the visit and whether consent was given. The keep rules run. Then `form.sent` goes to the page's plugin only.
+6. The contact is found or made from `email`, `name` and `phone`, with the page's tags. Consent is recorded when the box is ticked, the contact's email is the one typed and the contact has not asked to stop: a ticked box never lifts a stop. A `form.sent` timeline entry keeps the answers, the visit and whether consent was given. The keep rules run. Then `form.sent` goes to the page's plugin only.
 
 Refusals are plain text in the visitor's words ("This form has expired. Reload the page and try again."). A post with a bad email gets the list of answers to fix.
 

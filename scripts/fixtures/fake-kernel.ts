@@ -88,9 +88,9 @@ export type FakeKernel = {
   // `suppressions` is the suppression list, with plain addresses; an Owner
   // lists it and removes an entry.
   readonly consents: Map<string, FakeConsent>;
-  readonly suppressions: { id: string; channel: "email" | "sms"; address: string | null; reason: "hard_bounce" | "complaint" | "stop"; source: string; createdAt: string }[];
+  readonly suppressions: { id: string; channel: "email"; address: string | null; reason: "hard_bounce" | "complaint"; source: string; createdAt: string }[];
   // Sending limits (issue #164), as GET /api/settings/sending answers them.
-  sending: { campaignRecipients: number; dailyMessages: number; pendingPerPlugin: number };
+  sending: { sendRecipients: number; dailyMessages: number; pendingPerPlugin: number };
   sendingChanges: { at: string; by: string; byName: string | null; setting: string; from: number; to: number; raised: boolean }[];
   // Every request the fixture answered, as "GET /api/..." (for tests).
   readonly requests: string[];
@@ -102,13 +102,10 @@ export type FakeConsent = { consent: Record<string, unknown>; withdrawal: { at: 
 
 // The kernel's sentences for a suppression entry (worker/kernel/
 // suppression.ts suppressedText), copied so the fixture shows the same words.
-function suppressedText(reason: string, channel: string): string {
-  if (reason === "hard_bounce") {
-    return channel === "email"
-      ? "Email to this address bounced permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the address works again."
-      : "Text messages to this number failed permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the number works again.";
-  }
-  return reason === "complaint" ? "This person marked an earlier email as spam, so no marketing email is sent to this address." : "This person replied STOP, so no marketing text messages are sent to this number.";
+function suppressedText(reason: string): string {
+  return reason === "hard_bounce"
+    ? "Email to this address bounced permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the address works again."
+    : "This person marked an earlier email as spam, so no marketing email is sent to this address.";
 }
 
 // The fixture's one Owner. Test values, not secrets.
@@ -266,7 +263,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: opts.role ?? "owner", createdAt: iso(), active: true, disabled: false }];
   const invites = new Map<string, string>();
   const wasActive = new Set<string>();
-  const tokens: { id: string; userId: string; label: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }[] = [];
+  const tokens: { id: string; userId: string; label: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; mayApprove: boolean }[] = [];
   let signedIn = opts.signedIn !== false;
   const invite = (u: User) => {
     for (const [code, userId] of invites) if (userId === u.id) invites.delete(code);
@@ -338,7 +335,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const u = users.find((x) => x.id === body.userId && x.active);
       if (!u) return error(404, "user.unknown", "No active user with this id.");
       if (typeof body.label !== "string" || !body.label.trim()) return error(400, "input.invalid", "A label of 1 to 80 characters is required.");
-      const info = { id: id("tok"), userId: u.id, label: body.label.trim(), createdBy: users[0].id, createdAt: iso(), lastUsedAt: null, revokedAt: null };
+      const info = { id: id("tok"), userId: u.id, label: body.label.trim(), createdBy: users[0].id, createdAt: iso(), lastUsedAt: null, revokedAt: null, mayApprove: body.mayApprove === true };
       tokens.push(info);
       return json(201, { token: `osmcp_fake_${id("secret")}`, info });
     }
@@ -347,6 +344,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (!t) return error(404, "token.unknown", "No active token with this id.");
       t.revokedAt = iso();
       return json(200, { ok: true });
+    }
+    if (request.method === "POST" && (match = path.match(/^\/api\/mcp\/tokens\/([^/]+)\/approve-switch$/))) {
+      const t = tokens.find((x) => x.id === decodeURIComponent(match![1]) && !x.revokedAt);
+      if (!t) return error(404, "token.unknown", "No active token with this id.");
+      if (typeof body.mayApprove !== "boolean") return error(400, "input.invalid", "mayApprove must be true or false.");
+      t.mayApprove = body.mayApprove;
+      return json(200, { info: t });
     }
     return null;
   }
@@ -363,7 +367,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     identity: null as FakeKernel["identity"],
     emailSender: null as FakeKernel["emailSender"],
     emailCarrier: null as FakeKernel["emailCarrier"],
-    sending: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
+    sending: { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
     sendingChanges: [] as FakeKernel["sendingChanges"],
   };
   const requests: string[] = [];
@@ -415,25 +419,15 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     // corrects a contact and reads its consent, recording follows the
     // kernel's role rules, and the suppression list is the Owner's.
     type Listed = FakeKernel["contacts"][number];
-    type Channel = "email" | "sms";
-    const addressOf = (c: Listed, channel: Channel) => (channel === "email" ? c.email : c.phone);
+    type Channel = "email";
     const standing = (c: Listed, channel: Channel): FakeConsent => {
-      const address = addressOf(c, channel);
+      const address = c.email;
       if (address && doNotContact.has(address.toLowerCase())) return { consent: { valid: false, status: "do_not_contact", at: "2026-12-10T10:00:00.000Z" }, withdrawal: null };
       return contactConsents.get(`${c.id}:${channel}`) ?? { consent: { valid: false, status: "none", at: null }, withdrawal: null };
     };
-    const words = (channel: Channel) => (channel === "sms" ? (["text messages", "phone number"] as const) : (["email", "email address"] as const));
-    // The kernel's sentence for why the contact has no address on the channel
-    // that "agreed" could be recorded for, or null (consent.ts noAddressFor).
-    // The fixture has no default country, so a phone number is an address
-    // only when it starts with "+".
-    const noAddressFor = (c: Listed, channel: Channel): string | null => {
-      const address = addressOf(c, channel);
-      const [messages, what] = words(channel);
-      if (!address) return `This contact has no ${what}, so consent to marketing ${messages} has nothing to be recorded for.`;
-      if (channel === "sms" && !address.startsWith("+")) return "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for.";
-      return null;
-    };
+    // The kernel's sentence for why the contact has no address that
+    // "agreed" could be recorded for, or null (consent.ts noAddressFor).
+    const noAddressFor = (c: Listed): string | null => (c.email ? null : "This contact has no email address, so consent to marketing email has nothing to be recorded for.");
     // The list (issue #221). Like the kernel, the search ignores case and
     // the answer holds at most `limit` contacts (50 when none is given).
     if (request.method === "GET" && path === "/api/contacts") {
@@ -445,15 +439,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     }
     // The kernel's contact write for a workspace user in the app (worker/
     // kernel/contact-save.ts). With `target`, that contact is changed: a
-    // field left out keeps what is stored. An Owner may change the address
-    // of a contact who asked to stop on that channel; for a Marketer or
-    // Staff another address is refused, and a number that is the stored one
-    // written another way leaves the stored number as it is (`phoneKept`).
-    // Without `target` a contact is added, and one that the email or the
+    // field left out keeps what is stored. An Owner may change the email of
+    // a contact who asked to stop; for a Marketer or Staff another address
+    // is refused. Without `target` a contact is added, and one that the email or the
     // phone finds is never changed: the answer is that contact and what
     // found it.
-    // A number as the kernel keeps and finds it while no default country is
-    // set (worker/kernel/phone.ts): "+" and the digits when it was typed
+    // A number as the kernel keeps and finds it (worker/kernel/phone.ts):
+    // "+" and the digits when it was typed
     // with "+" or "00", else as typed; and it is found in every form it may
     // be stored in.
     const storedPhone = (p: string) => (p.startsWith("+") ? p : p.startsWith("00") ? `+${p.slice(2)}` : p);
@@ -494,19 +486,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const next = { name: name || (existing.name?.text ?? null), email: email ?? existing.email, phone: phone ? storedPhone(phone) : existing.phone };
       // A stop is kept with the contact, so only an Owner changes the address
       // it was said for.
-      let phoneKept = false;
-      if (role !== "owner") {
-        const stopped = (channel: Channel) => standing(existing, channel).consent.status === "withdrawn";
-        const refuse = (channel: Channel) => {
-          const [messages, address] = words(channel);
-          return error(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Only an Owner can change their ${address}. Nothing was saved.`);
-        };
-        if (existing.email !== null && next.email !== existing.email && stopped("email")) return refuse("email");
-        if (phone && existing.phone !== null && next.phone !== existing.phone && stopped("sms")) {
-          if (!phoneForms(phone).includes(existing.phone)) return refuse("sms");
-          next.phone = existing.phone;
-          phoneKept = true;
-        }
+      if (role !== "owner" && existing.email !== null && next.email !== existing.email && standing(existing, "email").consent.status === "withdrawn") {
+        return error(409, "contact.stop-kept", "This contact asked to stop getting marketing email, and that is kept with the contact. Only an Owner can change their email address. Nothing was saved.");
       }
       const changed = next.name !== (existing.name?.text ?? null) || next.email !== existing.email || next.phone !== existing.phone;
       if (changed) {
@@ -515,7 +496,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         existing.phone = next.phone;
         existing.updatedAt = iso();
       }
-      return json(200, { contact: existing, changed, ...(phoneKept ? { phoneKept: true } : {}) } as never);
+      return json(200, { contact: existing, changed } as never);
     };
     if (request.method === "POST" && path === "/api/contacts") return saveContact(null);
     const oneContact = /^\/api\/contacts\/([^/]+)$/.exec(path);
@@ -530,23 +511,19 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const c = listedContacts.find((x) => x.id === decodeURIComponent(consentOf[1]));
       if (!c) return error(404, "contact.unknown", "No such contact.");
       if (request.method === "GET") {
-        const stops = (channel: Channel) => {
-          const address = addressOf(c, channel);
-          // Like the kernel: a bounce first, then the newest.
-          const entries = suppressions
-            .filter((s) => s.channel === channel && address !== null && s.address === address)
-            .sort((a, b) => Number(b.reason === "hard_bounce") - Number(a.reason === "hard_bounce") || (a.createdAt < b.createdAt ? 1 : -1));
-          // Only an Owner is sent an entry's id.
-          return { withdrawal: standing(c, channel).withdrawal, suppressions: entries.map((s) => ({ ...(role === "owner" ? { id: s.id } : {}), reason: s.reason, text: suppressedText(s.reason, channel), since: s.createdAt })), noAddress: noAddressFor(c, channel) };
-        };
-        return json(200, { consent: { marketing: { email: standing(c, "email").consent, sms: standing(c, "sms").consent } }, stops: { email: stops("email"), sms: stops("sms") } } as never);
+        // Like the kernel: a bounce first, then the newest.
+        const entries = suppressions
+          .filter((s) => c.email !== null && s.address === c.email)
+          .sort((a, b) => Number(b.reason === "hard_bounce") - Number(a.reason === "hard_bounce") || (a.createdAt < b.createdAt ? 1 : -1));
+        // Only an Owner is sent an entry's id.
+        const stops = { withdrawal: standing(c, "email").withdrawal, suppressions: entries.map((s) => ({ ...(role === "owner" ? { id: s.id } : {}), reason: s.reason, text: suppressedText(s.reason), since: s.createdAt })), noAddress: noAddressFor(c) };
+        return json(200, { consent: { marketing: { email: standing(c, "email").consent } }, stops: { email: stops } } as never);
       }
       if (request.method === "POST") {
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         const channel = body.channel;
-        if (channel !== "email" && channel !== "sms") return error(400, "input.invalid", "channel must be email or sms");
+        if (channel !== "email") return error(400, "input.invalid", "channel must be email");
         if (body.basis !== "express" && body.basis !== "withdrawn") return error(400, "input.invalid", "basis must be express or withdrawn");
-        const [messages, address] = words(channel);
         const by = { userId: users[0].id, name: users[0].name };
         const at = iso();
         // A stop: any role.
@@ -559,14 +536,14 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         // a message can go to (consent.ts recordByUser).
         if (role !== "owner" && role !== "marketer") return error(403, "consent.refused", "Only an Owner or a Marketer can record that a contact asked for marketing messages.");
         const now = standing(c, channel).consent;
-        if (now.status === "do_not_contact") return error(403, "consent.refused", `This contact's ${address} belonged to a contact deleted on request and is on the do-not-contact list, so a marketing message cannot be sent to it.`);
+        if (now.status === "do_not_contact") return error(403, "consent.refused", `This contact's email address belonged to a contact deleted on request and is on the do-not-contact list, so a marketing message cannot be sent to it.`);
         if (role !== "owner" && now.status === "withdrawn") {
-          return error(403, "consent.refused", `This contact withdrew consent to marketing ${messages}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
+          return error(403, "consent.refused", "This contact withdrew consent to marketing email. Only an Owner can record that they asked for these messages again.");
         }
-        const why = noAddressFor(c, channel);
+        const why = noAddressFor(c);
         if (why !== null) return error(403, "consent.refused", why);
         const consentId = id("cns");
-        contactConsents.set(`${c.id}:${channel}`, { consent: { valid: true, basis: "express", consentId, givenAt: at, source: "core", how: "recorded by a workspace user", confirmedAt: null, recordedBy: by }, withdrawal: null });
+        contactConsents.set(`${c.id}:${channel}`, { consent: { valid: true, basis: "express", consentId, givenAt: at, source: "core", how: "recorded by a workspace user", recordedBy: by }, withdrawal: null });
         return json(200, { consentId });
       }
     }
@@ -577,8 +554,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         const list = suppressions.filter((s) => address === undefined || s.address === address).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
         return json(200, {
           suppressions: list.map((s) => {
-            const c = s.address === null ? undefined : listedContacts.find((x) => addressOf(x, s.channel) === s.address);
-            return { ...s, text: suppressedText(s.reason, s.channel), contact: c ? { id: c.id, name: c.name?.text ?? null } : null };
+            const c = s.address === null ? undefined : listedContacts.find((x) => x.email === s.address);
+            return { ...s, text: suppressedText(s.reason), contact: c ? { id: c.id, name: c.name?.text ?? null } : null };
           }) as never,
         });
       }
@@ -595,10 +572,10 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
       const i = listedContacts.findIndex((c) => c.id === decodeURIComponent(del[1]));
       if (i < 0) return error(404, "contact.unknown", "No such contact.");
-      // Like the kernel: the deleted contact's addresses go on the
+      // Like the kernel: the deleted contact's email goes on the
       // do-not-contact list.
       const [gone] = listedContacts.splice(i, 1);
-      for (const address of [gone.email, gone.phone]) if (address) doNotContact.add(address.toLowerCase());
+      if (gone.email) doNotContact.add(gone.email.toLowerCase());
       const d = {
         id: `deletion-${contactDeletions.length + 1}`,
         deletedBy: users[0].id,
@@ -622,7 +599,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
       const address = typeof body.address === "string" ? body.address.trim().toLowerCase() : "";
       if (address === "") return error(400, "input.invalid", "address must be a non-empty string");
-      const channel = address.includes("@") ? "email" : "sms";
+      if (!address.includes("@")) return error(400, "input.invalid", "That is not an email address.");
+      const channel = "email";
       if (path === "/api/do-not-contact/check") return json(200, { entries: [{ channel, listed: doNotContact.has(address), addedAt: doNotContact.has(address) ? "2026-12-10T10:00:00.000Z" : null }] as never });
       if (path === "/api/do-not-contact/remove") {
         if (!doNotContact.delete(address)) return error(404, "do-not-contact.unknown", "That address is not on the do-not-contact list.");
@@ -788,27 +766,22 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     // above. The rest have nothing recorded.
     const at = (days: number) => new Date(now().getTime() - days * 86_400_000).toISOString();
     const byOwner = { userId: users[0].id, name: users[0].name };
-    const agreed = (n: number, days: number): FakeConsent => ({ consent: { valid: true, basis: "express", consentId: `demo-consent-${n}`, givenAt: at(days), source: "core", how: "recorded by a workspace user", confirmedAt: null, recordedBy: byOwner }, withdrawal: null });
+    const agreed = (n: number, days: number): FakeConsent => ({ consent: { valid: true, basis: "express", consentId: `demo-consent-${n}`, givenAt: at(days), source: "core", how: "recorded by a workspace user", recordedBy: byOwner }, withdrawal: null });
     const stopped = (days: number, how: string): FakeConsent => ({ consent: { valid: false, status: "withdrawn", at: at(days) }, withdrawal: { at: at(days), how, recordedBy: null } });
     // Sample Client agreed to email in person, and bought something.
     contactConsents.set("demo-contact-1:email", agreed(1, 40));
-    contactConsents.set("demo-contact-1:sms", { consent: { valid: true, basis: "express", consentId: "demo-consent-2", givenAt: at(12), source: "event-checkin", how: "public form", confirmedAt: null, recordedBy: null }, withdrawal: null });
     // Visitor pressed the unsubscribe link in a campaign email.
     contactConsents.set("demo-contact-2:email", stopped(2, "unsubscribe link"));
     // Regular Guest marked an email as spam: a stop, and an entry on the
     // suppression list.
     contactConsents.set("demo-contact-3:email", stopped(6, "spam complaint"));
-    contactConsents.set("demo-contact-3:sms", agreed(3, 90));
-    // New Visitor signed up on a form and has not confirmed yet.
+    // New Visitor has nothing recorded.
     contactConsents.set("demo-contact-4:email", { consent: { valid: false, status: "none", at: null }, withdrawal: null });
-    // Promo Due agreed on a form, then their mailbox bounced; they replied
-    // STOP to a text message.
-    contactConsents.set("demo-contact-5:email", { consent: { valid: true, basis: "express", consentId: "demo-consent-4", givenAt: at(70), source: "pages", how: "public form", confirmedAt: at(70), recordedBy: null }, withdrawal: null });
-    contactConsents.set("demo-contact-5:sms", stopped(20, "STOP reply"));
+    // Promo Due agreed on a form, then their mailbox bounced.
+    contactConsents.set("demo-contact-5:email", { consent: { valid: true, basis: "express", consentId: "demo-consent-4", givenAt: at(70), source: "pages", how: "public form", recordedBy: null }, withdrawal: null });
     suppressions.push(
       { id: "demo-suppression-1", channel: "email", address: "regular.guest@example.com", reason: "complaint", source: "generic", createdAt: at(6) },
       { id: "demo-suppression-2", channel: "email", address: "promo.due@example.com", reason: "hard_bounce", source: "generic", createdAt: at(3) },
-      { id: "demo-suppression-3", channel: "sms", address: "+12025550108", reason: "stop", source: "generic", createdAt: at(20) },
     );
   }
 

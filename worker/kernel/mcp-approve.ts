@@ -1,5 +1,12 @@
-// The approve MCP tool (docs/mcp.md section 5): a person decides one
-// approval from their AI client, through MCP elicitation, never the AI.
+// The approve MCP tool (docs/mcp.md section 5): one approval decided from an
+// AI client, through MCP elicitation.
+//
+// The limit, plainly: the kernel cannot prove a person answered. The client
+// shows the question and sends the answer, so anything holding the token
+// (the client, or code that holds a copy of it) can answer, and so can
+// approve whatever the token's user's role may decide. That is why each
+// token has an approve switch (mcp-tokens.ts), off unless an Owner turns it
+// on; without it this tool only gives the inbox link.
 //
 // The tool asks the client to show its user the card's summary and a yes or
 // no (an elicitation form). Only that answer decides: the AI's arguments name
@@ -13,14 +20,17 @@
 // - accept with approve false, or decline: rejected;
 // - cancel, or no answer: nothing is decided.
 //
-// A client that does not say it can show a form, or a deploy without
-// VAULT_KEY, gets the inbox link and nothing is decided. The token's user
+// A token without the switch, a client that does not say it can show a form,
+// a deploy without VAULT_KEY, or a card cardSummary cannot put in full in a
+// few lines gets the inbox link and nothing is decided. The token's user
 // must hold the role the approval needs (mayDecide), as in the app.
 //
 // This is the only MCP module that may call decideApproval
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
+import { effectiveScopes } from "../../contract/v0/validate.ts";
+import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
 import { ToolError, type McpTool, type ToolContext } from "./mcp-shared.ts";
 
@@ -67,12 +77,72 @@ export function elicitationOf(ctx: ServerContext, caps: unknown, codec: RequestS
   })();
 }
 
-const MESSAGE_MAX = 1500;
-const cap = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}...` : s);
+// Longer than this, the card is not shown in the client: only the link.
+const MESSAGE_MAX = 4000;
 
-// The card in a few plain lines. Plugin text is quoted as written: the
-// person reads it in their own client, as they would on the card.
-export function cardSummary(a: Approval, payload: Record<string, unknown>): string {
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const strs = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : null);
+const list = (xs: readonly string[]) => (xs.length ? xs.join(", ") : "none");
+
+// An install's facts from its manifest: what it may touch, where it may
+// call, and the keys it asks for. Null when the manifest cannot be read.
+function installLines(p: Record<string, unknown>): string[] | null {
+  const files = p.next as Record<string, unknown> | undefined;
+  let m: Record<string, any>;
+  try {
+    m = JSON.parse(String(files?.["manifest.json"]));
+  } catch {
+    return null;
+  }
+  if (!m || typeof m !== "object") return null;
+  const declared = strs(m.scopes);
+  const scopes = declared && effectiveScopes(declared);
+  const hosts = m.http === undefined ? [] : strs(m.http?.allowedHosts);
+  const creds = m.http?.credentials ?? [];
+  if (!scopes || !hosts || !Array.isArray(creds)) return null;
+  const credLines: string[] = [];
+  for (const c of creds) {
+    const name = str(c?.name);
+    const ch = strs(c?.hosts);
+    if (!name || !ch) return null;
+    credLines.push(`- ${name}, sent to ${list(ch)} in the ${str(c.header) ?? "Authorization"} header: ${str(c.description) ?? ""}`);
+  }
+  const kept = p.keptData as { choice?: unknown } | undefined;
+  return [
+    `Install ${String(m.displayName)} version ${String(m.version)} by ${String(m.author?.name)}.`,
+    `Permissions: ${list(scopes)}`,
+    `Websites it may call: ${list(hosts)}`,
+    `Keys it asks for: ${creds.length ? "" : "none"}`,
+    ...credLines,
+    ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
+    "Its code is shown in the inbox.",
+  ];
+}
+
+// One request item in plain text, or null for one text cannot show (a file).
+function itemLines(item: unknown): string[] | null {
+  const i = item as Record<string, unknown>;
+  const label = str(i?.label);
+  if (label === null) return null;
+  switch (i.kind) {
+    case "text":
+      return str(i.text) === null ? null : [`${label}:`, String(i.text)];
+    case "link":
+      return str(i.url) === null ? null : [`${label}: ${String(i.url)}`];
+    case "diff":
+      return str(i.before) === null || str(i.after) === null ? null : [`${label}, before:`, String(i.before), `${label}, after:`, String(i.after)];
+    default:
+      return null;
+  }
+}
+
+// The card in plain lines, or null when it cannot be shown in full in a
+// client's question: a kind not summarised here (an upgrade's code diff),
+// an item that is a file, an unreadable payload, or more than MESSAGE_MAX
+// characters. Then the approve tool gives only the inbox link. Plugin text
+// is quoted as written: the person reads it in their own client, as they
+// would on the card.
+export function cardSummary(a: Approval, payload: Record<string, unknown>): string | null {
   const p = payload as Record<string, unknown> & { kind?: string };
   const lines = [`Sign-off asked by ${a.plugin}: ${a.title}`];
   switch (p.kind) {
@@ -80,18 +150,57 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
     case "email_rule":
       if (p.kind === "email_rule") lines.push(`A standing rule: on each ${String(p.on)} event, send this email to the contact it names, with no further sign-off.`);
       else lines.push(`An email to ${String(p.recipients)} contact(s).`);
-      lines.push(`Purpose: ${String(p.purpose)}`, `Subject: ${String(p.subject)}`);
-      if (typeof p.text === "string") lines.push("", cap(p.text, 600));
+      if (str(p.text) === null) return null;
+      lines.push(`Purpose: ${String(p.purpose)}`, `Subject: ${String(p.subject)}`, "", String(p.text));
       break;
     case "page_publish":
       lines.push(`Publish the page ${String(p.path)} titled ${String(p.title)}${p.replaces ? ", replacing the page there" : ""}.`);
       break;
-    case "plugin_install":
-    case "plugin_upgrade":
-      lines.push(p.kind === "plugin_install" ? "Install this plugin." : "Update this plugin.");
+    case "plugin_install": {
+      const more = installLines(p);
+      if (!more) return null;
+      lines.push(...more);
       break;
+    }
+    case "plugin_uninstall": {
+      const creds = strs(p.credentials);
+      const pages = p.livePages === undefined ? [] : strs(p.livePages);
+      if (str(p.fromVersion) === null || typeof p.deleteData !== "boolean" || p.sameVersion !== true || !creds || !pages || typeof p.keepDays !== "number" || typeof p.runningWorkflows !== "number" || typeof p.pendingTickets !== "number") return null;
+      lines.push(
+        `Uninstall version ${String(p.fromVersion)}. ${p.deleteData ? "Its data is deleted." : `Its data is kept for ${String(p.keepDays)} days.`}`,
+        `It stops ${String(p.runningWorkflows)} running workflow(s) and withdraws ${String(p.pendingTickets)} other pending approval(s).`,
+        `Keys removed: ${list(creds)}`,
+        ...(pages.length ? [`Pages taken down: ${list(pages)}`] : []),
+      );
+      break;
+    }
+    case "http_send": {
+      const q = p.request as Record<string, unknown> | undefined;
+      const headers = (q?.headers ?? {}) as Record<string, unknown>;
+      if (!q || str(q.url) === null || str(q.method) === null || str(q.purpose) === null || (q.body !== undefined && str(q.body) === null) || (q.credential !== undefined && str(q.credential) === null) || typeof headers !== "object" || !Object.values(headers).every((v) => typeof v === "string")) return null;
+      lines.push(
+        `${String(q.method)} ${String(q.url)}`,
+        `Reason given: ${String(q.purpose)}`,
+        ...(str(q.credential) !== null ? [`With the key ${String(q.credential)}.`] : []),
+        ...Object.entries(headers).map(([k, v]) => `Header ${k}: ${String(v)}`),
+        ...(str(q.body) !== null ? ["Body:", String(q.body)] : []),
+      );
+      break;
+    }
+    case "request": {
+      if (!Array.isArray(p.items)) return null;
+      for (const item of p.items) {
+        const more = itemLines(item);
+        if (!more) return null;
+        lines.push("", ...more);
+      }
+      break;
+    }
+    default:
+      return null;
   }
-  return cap(lines.join("\n"), MESSAGE_MAX);
+  const text = lines.join("\n");
+  return text.length > MESSAGE_MAX ? null : text;
 }
 
 const inboxLink = (ctx: ToolContext) => `${ctx.origin}/#/approvals`;
@@ -99,7 +208,7 @@ const inboxLink = (ctx: ToolContext) => `${ctx.origin}/#/approvals`;
 export const APPROVE_TOOL: McpTool = {
   name: "approve",
   description:
-    "Ask your user to approve or reject one approval, in your client. The client shows them the card's summary and a yes or no; only their answer decides, never the arguments you give. A client that cannot show that form gets the inbox link instead and nothing is decided. Their role must allow deciding this approval, as in the app.",
+    "Ask your user to approve or reject one approval, in your client. The client shows them the card's summary and a yes or no; their answer decides, never the arguments you give. It works only when an Owner turned on approving for this token: the kernel cannot tell who answers, so anything holding such a token can approve what its user's role may decide. Without the switch, with a client that cannot show the form, or for a card too long or not plain text, you get the inbox link instead and nothing is decided.",
   access: ["owner", "marketer", "staff"],
   effect: "decide",
   inputSchema: { type: "object", properties: { approvalId: { type: "string", minLength: 1, maxLength: 100 } }, required: ["approvalId"], additionalProperties: false },
@@ -115,7 +224,12 @@ export async function approveTool(args: { approvalId: string }, ctx: ToolContext
   if (!a || !mayRead(ctx.user, a)) throw new ToolError("approval.unknown", "No such approval.");
   if (a.state !== "pending") throw new ToolError("approval.decided", `This approval is already ${a.state}.`);
   if (!mayDecide(ctx.user, a)) throw new ToolError("approval.forbidden", "Your role may not decide this approval. Ask a workspace user whose role can.");
+  if (!ctx.mayApprove) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} An Owner has not turned on approving for this token.` };
   const shown = await toShell(ctx.env, a, ctx.user);
+  const summary = cardSummary(a, shown.approval.payload);
+  if (summary === null) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} This card cannot be shown in full in your client.` };
+  // As in the app: hidden characters in what is shown withhold Approve.
+  if (hiddenChars(summary).length) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} The card has hidden characters, so it is decided in the app, where they are marked.` };
   if (!el.canAsk) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} Your client did not say it can show a form, so it cannot ask your user here.` };
 
   // The kernel's own question for this approval and this user, answered.
@@ -123,16 +237,16 @@ export async function approveTool(args: { approvalId: string }, ctx: ToolContext
   if (st && st.approvalId === a.approvalId && st.userId === ctx.user.id) {
     const r = inputResponse(el.responses, "confirm");
     if (r.kind === "elicit") {
-      if (r.action === "cancel") return { decided: false, inbox: inboxLink(ctx), note: "Your user closed the question. Nothing was decided." };
+      if (r.action === "cancel") return { decided: false, inbox: inboxLink(ctx), note: "The question was closed. Nothing was decided." };
       const yes = r.action === "accept" && r.content?.approve === true;
       if (yes && st.digest !== shown.digest) throw new ToolError("approval.changed", "This approval changed after it was shown. Call approve again to show it as it is now.");
       const done = await decideApproval(ctx.env, a.approvalId, yes ? "approved" : "rejected", { userId: ctx.user.id }, yes ? undefined : "Rejected from an AI client.");
       if (done.status !== 200 || !done.approval) throw new ToolError("approval.decided", "This approval was already decided or has expired.");
-      return { decided: true, state: done.approval.state, approvalId: a.approvalId, note: yes ? "Your user approved it." : "Your user rejected it." };
+      return { decided: true, state: done.approval.state, approvalId: a.approvalId, note: yes ? "Approved." : "Rejected." };
     }
   }
 
-  const message = `${cardSummary(a, (await toShell(ctx.env, a, ctx.user, { summary: true })).approval.payload)}\n\nThe whole card: ${inboxLink(ctx)}`;
+  const message = `${summary}\n\nThe whole card: ${inboxLink(ctx)}`;
   return inputRequired({
     inputRequests: {
       confirm: inputRequired.elicit({

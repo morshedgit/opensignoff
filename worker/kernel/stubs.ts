@@ -155,7 +155,7 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async searchContacts(search: ContactSearch) {
     await admit(this.env, this.ctx.props, "CRM", "searchContacts");
     await spy(this.env, this.ctx.props, "CRM", "searchContacts", [search ?? null]);
-    return searchContacts(this.env, search);
+    return searchContacts(this.env, search, { plugin: this.ctx.props.plugin, timeline: this.ctx.props.methods.includes("getHistory") });
   }
   async upsertContact(input: ContactInput) {
     await admit(this.env, this.ctx.props, "CRM", "upsertContact");

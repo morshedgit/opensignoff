@@ -829,8 +829,10 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
   {
     // The slim core (docs/kernel.md): every kind of thing comes from a
     // plugin, and the gate's three verbs replace campaigns, the page and
-    // form things, provider plugins and deals. No data is kept. (companies
-    // stays: contacts.company_id refers to it.)
+    // form things, provider plugins and deals. No data is kept. Email is the
+    // only channel: the consent, suppression and do-not-contact tables are
+    // made again for it, and the default phone country goes. Companies go
+    // too (nothing used them).
     // - sends and send_recipients: one email to a frozen list (gate.send),
     //   or one email a standing rule sent for one event (rule_id, event_id,
     //   at most once per rule and event).
@@ -850,6 +852,55 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `DROP TABLE IF EXISTS page_versions`,
       `DROP TABLE IF EXISTS deals`,
       `DROP TABLE IF EXISTS consent_settings`,
+      `DROP TABLE IF EXISTS phone_settings`,
+      `ALTER TABLE contacts DROP COLUMN company_id`,
+      `DROP TABLE IF EXISTS companies`,
+      `ALTER TABLE sending_settings RENAME COLUMN campaign_recipients TO send_recipients`,
+      // Email is the only channel, and consent is express or withdrawn.
+      `DROP TABLE IF EXISTS contact_consents`,
+      `CREATE TABLE contact_consents (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL REFERENCES contacts (id),
+        purpose TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        basis TEXT NOT NULL CHECK (basis IN ('express', 'withdrawn')),
+        reason TEXT,
+        source TEXT NOT NULL,
+        recorded_by TEXT,
+        given_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX contact_consents_key ON contact_consents (contact_id, purpose, channel)`,
+      `DROP TABLE IF EXISTS suppressions`,
+      `CREATE TABLE suppressions (
+        id TEXT PRIMARY KEY,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        fingerprint TEXT NOT NULL,
+        address TEXT,
+        reason TEXT NOT NULL CHECK (reason IN ('hard_bounce', 'complaint')),
+        source TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        removed_at TEXT,
+        removed_by TEXT,
+        UNIQUE (channel, fingerprint, reason)
+      )`,
+      `CREATE INDEX suppressions_active ON suppressions (removed_at, created_at)`,
+      `DROP TABLE IF EXISTS do_not_contact`,
+      `CREATE TABLE do_not_contact (
+        fingerprint TEXT PRIMARY KEY,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        added_at TEXT NOT NULL
+      )`,
+      `DROP TABLE IF EXISTS do_not_contact_removals`,
+      `CREATE TABLE do_not_contact_removals (
+        id TEXT PRIMARY KEY,
+        fingerprint TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        listed_at TEXT NOT NULL,
+        removed_by TEXT NOT NULL,
+        removed_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX do_not_contact_removals_at ON do_not_contact_removals (removed_at)`,
       `DELETE FROM thing_links WHERE from_id IN (SELECT id FROM things WHERE instr(kind, '.') = 0)`,
       `DELETE FROM things WHERE instr(kind, '.') = 0`,
       `CREATE TABLE IF NOT EXISTS sends (
@@ -895,7 +946,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         html TEXT NOT NULL,
         text TEXT NOT NULL,
         business TEXT NOT NULL,
-        state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'replaced', 'rejected', 'expired', 'withdrawn')),
+        state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'replaced', 'rejected', 'expired', 'withdrawn', 'stopped')),
         created_at TEXT NOT NULL,
         approved_at TEXT
       )`,
@@ -914,6 +965,9 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         asset_id TEXT PRIMARY KEY,
         published_at TEXT NOT NULL
       )`,
+      // An Owner's switch per MCP token: whether the approve tool may decide
+      // through it (mcp-approve.ts). Off unless an Owner turns it on.
+      `ALTER TABLE mcp_tokens ADD COLUMN may_approve INTEGER NOT NULL DEFAULT 0`,
     ],
   },
 ];

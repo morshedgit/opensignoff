@@ -161,11 +161,11 @@ export interface HistoryInput {
 // One search over contacts: every condition given must hold. It returns ids
 // and how many match, never the people themselves; getContact reads one.
 //   tags    the contact has every tag
-//   fields  a contact field a plugin declares ("<plugin>.<name>"): `is` a
-//           value, `in` a list of values, or neither (the field is set)
-//   event   a timeline entry of this kind (from `source`, a plugin or
-//           "core"; omitted: any), within the last `withinDays` days
-//           (omitted: ever); `absent: true` means no such entry
+//   fields  one of this plugin's own contact fields ("<plugin>.<name>"):
+//           `is` a value, `in` a list of values, or neither (the field is set)
+//   event   (needs crm.timeline.read) a timeline entry of this kind (from
+//           `source`, a plugin or "core"; omitted: any), within the last
+//           `withinDays` days (omitted: ever); `absent: true` means none
 // `limit` caps the ids returned (default 1,000, at most 10,000); `count`
 // counts up to 100,000.
 export interface ContactSearch {
@@ -309,12 +309,12 @@ export interface SendStatus {
   readonly failed: number;
 }
 
-// A standing rule: when the event `on` names a contact (its payload has a
-// contactId), the kernel sends this exact email to that contact, with no
-// further approval and through the same per-recipient checks. `on` is an
-// event this plugin may receive: one it emits, or a core event it holds the
-// read scope for (form.sent for pages it published). Asking again for the
-// same `on` replaces the rule once approved.
+// A standing rule: on each form post to a page this plugin published, the
+// kernel sends this exact email to the contact the post names, with no
+// further approval and through the same per-recipient checks. `on` must be
+// "form.sent", the one event a person outside causes, so a rule can never
+// set itself off. Asking again replaces the rule once approved; an Owner or
+// a Marketer can switch a rule off at any time.
 export interface RuleRequest {
   readonly on: string;
   readonly send: EmailContent;
@@ -322,7 +322,8 @@ export interface RuleRequest {
 export interface RuleStatus {
   readonly approvalId: string;
   readonly on: string;
-  readonly state: "pending" | "active" | "replaced" | "rejected" | "expired" | "withdrawn";
+  // stopped: an Owner or a Marketer switched it off.
+  readonly state: "pending" | "active" | "replaced" | "rejected" | "expired" | "withdrawn" | "stopped";
   readonly sent: number;
 }
 

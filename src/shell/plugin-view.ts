@@ -97,9 +97,9 @@ export class PluginView {
 
   // ---------------------------------------------------------------- View
 
-  // The plugin's own HTML in a frame (contract 0.5): the kernel serves it
-  // through the page sanitizer, with no script, for previews. Editing goes
-  // through a Form.
+  // The plugin's own HTML in a frame (contract 0.5): the kernel serves it as
+  // the plugin wrote it, in a sandbox with no script and no same-origin
+  // access (api.ts). Editing goes through a Form.
   #view(def: ViewDef): VNode {
     const src = `/api/plugins/${this.#opts.plugin.name}/views/${def.id}`;
     return h(

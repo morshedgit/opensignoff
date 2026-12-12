@@ -2,29 +2,26 @@
 // 2026-12-11, design review Q4 and Q5).
 //
 // One row in `contact_consents` per thing that happened: express consent
-// given, or a withdrawal, for one contact, purpose and channel. Both are
-// kernel-only writes: a workspace user recording what the person told them
-// (in the app or through an MCP client), or a public form's consent box; and
-// the person's stop (unsubscribe link, a complaint, a user recording it).
+// given, or a withdrawal, for one contact, purpose and channel (email, the
+// only channel). Both are kernel-only writes: a workspace user recording
+// what the person told them (in the app or through an MCP client), or a
+// public form's consent box; and the person's stop (unsubscribe link, a
+// complaint, a user recording it).
 //
 // The rule (consentFor): only an express consent given after the latest
 // withdrawal counts, and only an Owner may record one for a contact who
-// withdrew; a Marketer cannot.
+// withdrew; a Marketer cannot, and a public form's box never does
+// (forms.ts).
 //
-// The periods are the Owner's settings, not law in code: the owner confirms
-// the legal reading (CLAUDE.md section 7, 2026-12-11 Q4). This is not legal
-// advice.
+// This is not legal advice.
 import { appendHistory } from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
 import { listedAt } from "./do-not-contact.ts";
-import { b64url, derivedKey, unb64url } from "./forms.ts";
-import { defaultCountryCode } from "./phone.ts";
 import { database } from "./schema.ts";
 import { activeSuppression, normalizeAddress, suppressedText } from "./suppression.ts";
 
-export type Channel = "email" | "sms";
+export type Channel = "email";
 export type Purpose = "marketing";
-export const CHANNELS: readonly Channel[] = ["email", "sms"];
 
 export class ConsentInputError extends Error {}
 const bad = (m: string): never => {
@@ -40,21 +37,17 @@ export type ConsentRow = {
   contact_id: string;
   purpose: string;
   channel: string;
-  basis: "express" | "implied" | "withdrawn";
-  state: "active" | "pending";
+  basis: "express" | "withdrawn";
   reason: string | null;
   source: string;
   recorded_by: string | null;
   // The recorder's name (users.name), joined in by consentFor.
   recorder_name?: string | null;
   given_at: string;
-  expires_at: string | null;
-  confirmed_at: string | null;
-  confirm_sent_at: string | null;
   created_at: string;
 };
 
-const channelOf = (v: unknown): Channel => (CHANNELS.includes(v as Channel) ? (v as Channel) : bad("channel must be email or sms"));
+const channelOf = (v: unknown): Channel => (v === "email" ? v : bad("channel must be email"));
 
 async function contactExists(db: D1Database, contactId: unknown): Promise<string> {
   if (typeof contactId !== "string" || contactId === "") bad("contactId must be a string");
@@ -62,32 +55,25 @@ async function contactExists(db: D1Database, contactId: unknown): Promise<string
   return contactId as string;
 }
 
-// "Agreed" is recorded for an address: the one the contact has on the
-// channel, and one the kernel can send to. A phone number is one only when it
-// can be put in full international form (phone.ts), as written or as
-// completed with the default country. The answer is why there is no such
-// address, in words, or null when there is one. A workspace user's "agreed"
-// is refused with it in the app (recordByUser) and through an MCP client
-// (recordThroughMcp), and the contact's page is told it (api.ts, GET
-// /contacts/:id/consent), so the three agree. A stop needs no address, and
-// nothing else.
-const addressWords = (channel: Channel) => (channel === "sms" ? "phone number" : "email address");
-const noAddress = (channel: Channel) => `This contact has no ${addressWords(channel)}, so consent to marketing ${channelWords(channel)} has nothing to be recorded for.`;
-export async function noAddressFor(env: Pick<KernelEnv, "DB">, channel: Channel, address: string | null): Promise<string | null> {
-  if (!address) return noAddress(channel);
-  const cc = channel === "sms" ? await defaultCountryCode(env) : null;
-  return normalizeAddress(channel, address, cc) === null ? notAnAddress(channel, cc) : null;
+// "Agreed" is recorded for an address: the contact's email address, one the
+// kernel can send to. The answer is why there is no such address, in words,
+// or null when there is one. A workspace user's "agreed" is refused with it
+// in the app (recordByUser) and through an MCP client (recordThroughMcp),
+// and the contact's page is told it (api.ts, GET /contacts/:id/consent), so
+// the three agree. A stop needs no address, and nothing else.
+const noAddress = () => "This contact has no email address, so consent to marketing email has nothing to be recorded for.";
+export function noAddressFor(channel: Channel, address: string | null): string | null {
+  if (!address) return noAddress();
+  return normalizeAddress(channel, address) === null ? "This contact's email address is not a valid address, so there is no address to record consent to marketing email for." : null;
 }
 
 // Express consent a workspace user records (the person asked them in person
 // or on the phone), or withdrawal. Kernel-only: the API here; the unsubscribe
 // link and provider events use withdrawFor below (#162). Any role may record a withdrawal; express consent
 // needs an Owner or a Marketer, and after a withdrawal an Owner (PR #175).
-// Express consent also needs an address on the channel that the kernel can
-// send to (noAddressFor above, issue #218), for every role: consent with
-// nothing to send to could never count, and a number the kernel cannot put
-// in full international form may, once a default country is set, turn out to
-// be the number of a contact who asked to stop.
+// Express consent also needs an address the kernel can send to (noAddressFor
+// above, issue #218), for every role: consent with nothing to send to could
+// never count.
 export class ConsentRefused extends Error {}
 export async function recordByUser(env: KernelEnv, contactId: unknown, input: unknown, user: { id: string; role: string }): Promise<{ consentId: string }> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("input must be an object");
@@ -105,12 +91,12 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
     // count is refused, for every role.
     if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
     if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
-      throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.`);
+      throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again.`);
     }
     // After the role's refusals, so a Marketer is told about a stop first,
     // as on the contact's page.
-    const contact = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(id).first<{ email: string | null; phone: string | null }>();
-    const why = await noAddressFor(env, channel, (channel === "email" ? contact?.email : contact?.phone) ?? null);
+    const contact = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(id).first<{ email: string | null }>();
+    const why = noAddressFor(channel, contact?.email ?? null);
     if (why !== null) throw new ConsentRefused(why);
   }
   if (i.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
@@ -136,8 +122,8 @@ export const BY_USER_MCP = "recorded by a workspace user through an MCP client";
 async function insertExpress(db: D1Database, env: KernelEnv, contactId: string, channel: Channel, userId: string, via: "app" | "mcp"): Promise<string | null> {
   const consentId = crypto.randomUUID();
   const now = new Date().toISOString();
-  const insert = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at)";
-  const row = "?, ?, 'marketing', ?, 'express', 'active', ?, 'core', ?, ?, ?";
+  const insert = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at)";
+  const row = "?, ?, 'marketing', ?, 'express', ?, 'core', ?, ?, ?";
   const values = [consentId, contactId, channel, via === "mcp" ? BY_USER_MCP : BY_USER, userId, now, now];
   const written =
     via === "mcp"
@@ -165,7 +151,6 @@ const WITHDRAWAL = {
   byUserMcp: { reason: BY_USER_MCP, summary: (ch: string) => `A workspace user recorded through an MCP client that the contact asked to stop getting marketing ${ch}` },
   link: { reason: "unsubscribe link", summary: (ch: string) => `The contact unsubscribed from marketing ${ch} with the unsubscribe link` },
   complaint: { reason: "spam complaint", summary: (ch: string) => `The email provider reported that the contact marked an email as spam, so consent to marketing ${ch} is withdrawn` },
-  stop: { reason: "STOP reply", summary: (ch: string) => `The contact replied STOP, so consent to marketing ${ch} is withdrawn` },
 } as const;
 export type WithdrawalHow = keyof typeof WITHDRAWAL;
 
@@ -174,7 +159,7 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
   const consentId = crypto.randomUUID();
   const now = new Date().toISOString();
   await db
-    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, state, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'withdrawn', 'active', ?, 'core', ?, ?, ?)")
+    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'withdrawn', ?, 'core', ?, ?, ?)")
     .bind(consentId, contactId, channel, w.reason, recordedBy, now, now)
     .run();
   await appendHistory(env, "core", contactId, {
@@ -197,10 +182,8 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
 //   withdrawal is kept with the contact, not with the address (issue #220).
 // - Each statement is recorded once: a client that repeats itself adds no
 //   record (`already`, with the express consent's id when there is one).
-// As in the app, "agreed" needs an address on the channel (noAddressFor
-// above): the one those lists are checked against, and one the kernel can
-// send to. A phone number that cannot be put in full international form
-// (phone.ts) is not an address, and the suppression list cannot hold it.
+// As in the app, "agreed" needs an email address (noAddressFor above): the
+// one those lists are checked against, and one the kernel can send to.
 // "asked_to_stop" is open to every role, as in the app: whoever hears "stop"
 // must be able to record it. Plugins still cannot write either.
 export type McpStatement = "agreed" | "asked_to_stop";
@@ -230,7 +213,7 @@ export async function stoppedOn(env: Pick<KernelEnv, "DB">, contactId: string, c
 
 // The stop that stands for the channel, with how it was made and who
 // recorded it (a workspace user; null for the unsubscribe link, a spam
-// complaint or a STOP reply). For the contact's page in the app (issue
+// complaint). For the contact's page in the app (issue
 // #218): consentFor's answer stays as the cards and the sends read it. Null
 // when the contact's own records do not say "withdrawn" now. `how` is one
 // of the kernel's own reasons (WITHDRAWAL above).
@@ -249,18 +232,9 @@ export async function standingStop(env: Pick<KernelEnv, "DB">, contactId: string
   return { at: last.given_at, how: last.reason ?? "", recordedBy: recorder(last) };
 }
 
-// The stored address is not one the kernel sends to. `cc`: the default
-// country code, for a phone number.
-function notAnAddress(channel: Channel, cc: string | null): string {
-  if (channel === "email") return "This contact's email address is not a valid address, so there is no address to record consent to marketing email for.";
-  return cc === null
-    ? "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for."
-    : "This contact's phone number cannot be put in full international form, so there is no address to record consent to marketing text messages for.";
-}
-
 export async function recordThroughMcp(env: KernelEnv, contactId: string, channel: Channel, statement: McpStatement, user: { id: string; role: string }): Promise<{ consentId: string | null; already: boolean }> {
   const db = await database(env);
-  const contact = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null; phone: string | null }>();
+  const contact = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null }>();
   if (!contact) return bad(`contact ${contactId} does not exist`);
   const now = await ownRecords(db, contactId, channel);
   const stopped = !now.valid && now.status === "withdrawn";
@@ -270,23 +244,18 @@ export async function recordThroughMcp(env: KernelEnv, contactId: string, channe
     return { consentId: await insertWithdrawal(db, env, contactId, channel, "byUserMcp", user.id), already: false };
   }
   if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused(MCP_AGREED_ROLES);
-  const address = channel === "email" ? contact.email : contact.phone;
+  const address = contact.email;
   // The lists below are checked for an address, so a contact without one is
   // refused first (the first half of noAddressFor).
-  if (!address) throw new ConsentRefused(noAddress(channel));
+  if (!address) throw new ConsentRefused(noAddress());
   if ((await listedAt(env, channel, address)) !== null) {
-    throw new ConsentRefused(`This contact's ${addressWords(channel)} is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
+    throw new ConsentRefused(`This contact's email address is on the do-not-contact list: it belonged to a contact deleted on request. ${MCP_NO_LIFT}`);
   }
   const suppressed = await activeSuppression(env, channel, address, "marketing");
-  if (suppressed) throw new ConsentRefused(`This contact's ${addressWords(channel)} is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
-  // "agreed" needs an address the kernel can send to (noAddressFor). A phone
-  // number that cannot be put in full international form is not one
-  // (phone.ts): the suppression list cannot hold it, so the check above had
-  // nothing to check, and once a default country is set it may turn out to
-  // be the number of a contact who asked to stop. A contact who asked to
-  // stop is told that instead, by the write below.
+  if (suppressed) throw new ConsentRefused(`This contact's email address is on the suppression list. ${suppressedText(suppressed, channel)} ${MCP_NO_LIFT}`);
+  // A contact who asked to stop is told that instead, by the write below.
   if (!stopped) {
-    const why = await noAddressFor(env, channel, address);
+    const why = noAddressFor(channel, address);
     if (why !== null) throw new ConsentRefused(why);
   }
   if (now.valid && now.basis === "express") return { consentId: now.consentId, already: true };
@@ -299,8 +268,8 @@ export async function recordThroughMcp(env: KernelEnv, contactId: string, channe
   return { consentId, already: false };
 }
 
-// A withdrawal no workspace user made: the unsubscribe link, a spam
-// complaint or a STOP reply (issue #162). Kernel-only, like every
+// A withdrawal no workspace user made: the unsubscribe link or a spam
+// complaint (issue #162). Kernel-only, like every
 // withdrawal. Idempotent: when the contact's consent for the channel is
 // already withdrawn (and no express consent counts after it), nothing is
 // written, so a link pressed twice or an event delivered twice adds one
@@ -323,21 +292,18 @@ export async function withdrawFor(env: KernelEnv, contactId: string, channel: Ch
 // relies on consent they recorded themselves (approvals.ts mayDecide).
 export type RecordedBy = { userId: string; name: string | null } | null;
 export type ConsentBasis =
-  | { valid: true; basis: "express"; consentId: string; givenAt: string; source: string; how: string; confirmedAt: string | null; recordedBy: RecordedBy }
+  | { valid: true; basis: "express"; consentId: string; givenAt: string; source: string; how: string; recordedBy: RecordedBy }
   | { valid: false; status: "none" | "withdrawn" | "do_not_contact"; at: string | null };
 
-// When an express consent counts from, against a withdrawal: a confirmed
-// sign-up from its confirmation (the person acting now), else when given.
-const effectiveAt = (r: ConsentRow) => r.confirmed_at ?? r.given_at;
 const recorder = (r: ConsentRow): RecordedBy => (r.recorded_by ? { userId: r.recorded_by, name: r.recorder_name ?? null } : null);
 
 export function decide(rows: readonly ConsentRow[], now: number): ConsentBasis {
   const withdrawals = rows.filter((r) => r.basis === "withdrawn").map((r) => r.given_at).sort();
   const lastWithdrawal = withdrawals.at(-1) ?? null;
   const express = rows
-    .filter((r) => r.basis === "express" && r.state === "active" && (lastWithdrawal === null || effectiveAt(r) > lastWithdrawal))
-    .sort((a, b) => (effectiveAt(a) < effectiveAt(b) ? 1 : -1))[0];
-  if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", confirmedAt: express.confirmed_at, recordedBy: recorder(express) };
+    .filter((r) => r.basis === "express" && (lastWithdrawal === null || r.given_at > lastWithdrawal))
+    .sort((a, b) => (a.given_at < b.given_at ? 1 : -1))[0];
+  if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", recordedBy: recorder(express) };
   if (lastWithdrawal !== null) return { valid: false, status: "withdrawn", at: lastWithdrawal };
   return { valid: false, status: "none", at: null };
 }
@@ -348,8 +314,8 @@ export function decide(rows: readonly ConsentRow[], now: number): ConsentBasis {
 // an import, a plugin or a form.
 export async function consentFor(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, contactId: string, channel: Channel, purpose: Purpose = "marketing", now = Date.now()): Promise<ConsentBasis> {
   const db = await database(env);
-  const contact = await db.prepare("SELECT email, phone FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null; phone: string | null }>();
-  const listed = contact ? await listedAt(env, channel, channel === "email" ? contact.email : contact.phone) : null;
+  const contact = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null }>();
+  const listed = contact ? await listedAt(env, channel, contact.email) : null;
   if (listed !== null) return { valid: false, status: "do_not_contact", at: listed };
   const rows = (
     await db
@@ -361,7 +327,7 @@ export async function consentFor(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, conta
 }
 
 // Kernel words for a marketing message that may not go out.
-const channelWords = (channel: Channel) => (channel === "sms" ? "text messages" : "email");
+const channelWords = (_channel: Channel) => "email";
 
 export function noConsentText(c: Exclude<ConsentBasis, { valid: true }>, channel: Channel): string {
   const ch = channelWords(channel);
@@ -369,7 +335,7 @@ export function noConsentText(c: Exclude<ConsentBasis, { valid: true }>, channel
     case "withdrawn":
       return `This contact withdrew consent to marketing ${ch}, so a marketing message cannot be sent to them.`;
     case "do_not_contact":
-      return `This contact's ${channel === "sms" ? "phone number" : "email address"} belonged to a contact deleted on request and is on the do-not-contact list, so a marketing message cannot be sent to it.`;
+      return `This contact's email address belonged to a contact deleted on request and is on the do-not-contact list, so a marketing message cannot be sent to it.`;
     default:
       return `This contact has not consented to marketing ${ch}, so a marketing message cannot be sent to them.`;
   }

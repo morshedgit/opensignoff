@@ -2,7 +2,7 @@
 // design review Q10). docs/kernel.md section 20.
 //
 // An Owner deletes a contact when the person asks. The kernel:
-// 1. lists a one-way fingerprint of the contact's email and phone on the
+// 1. lists a one-way fingerprint of the contact's email address on the
 //    do-not-contact list (do-not-contact.ts), so the address cannot be made
 //    marketable again by an import, a plugin or a form;
 // 2. in one D1 batch (one transaction) deletes the contact, its timeline, its
@@ -20,11 +20,10 @@
 //    }). A plugin confirms by handling it without an error; one that
 //    does not subscribe, or whose handler fails, is listed as not confirmed
 //    and gets an attention line in its log.
-// Companies are not touched: they hold no data about the person.
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { approvalQueue, signalTicket } from "./approvals.ts";
 import { listStatements } from "./do-not-contact.ts";
-import { defaultCountryCode, phoneForms } from "./phone.ts";
+import { phoneForms } from "./phone.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { emitEvent, pluginLog, subscribersOf } from "./events.ts";
 import { installedPlugins, keptPluginData } from "./registry.ts";
@@ -67,7 +66,7 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   // Fingerprints first: without VAULT_KEY this throws and nothing is deleted.
-  const listing = await listStatements(db, env, [{ channel: "email", value: contact.email }, { channel: "sms", value: contact.phone }], now);
+  const listing = await listStatements(db, env, [{ channel: "email", value: contact.email }], now);
 
   // Who is expected to confirm, decided now.
   const subscribers = new Set(await subscribersOf(env, CONTACT_DELETED_EVENT));
@@ -89,7 +88,7 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   // The text the contact can still be found by elsewhere. The name is not
   // swept: a short name would match unrelated text (docs/kernel.md section 20).
   // The phone in every form it may have been written in (issue #183).
-  const phoneNeedles = contact.phone === null ? [] : [contact.phone, ...phoneForms(contact.phone, await defaultCountryCode(env))];
+  const phoneNeedles = contact.phone === null ? [] : [contact.phone, ...phoneForms(contact.phone)];
   // Longest first: the short form of a number is inside its long forms.
   const needles = [...new Set([contact.id, contact.email, ...phoneNeedles].filter((n): n is string => n !== null && n !== ""))].sort((a, b) => b.length - a.length);
   const sweep = (table: string, cols: string[]) =>

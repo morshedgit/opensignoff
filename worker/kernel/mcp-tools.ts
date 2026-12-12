@@ -13,7 +13,7 @@ import type { ContactInput } from "../../contract/v0/types.ts";
 import { CONTRACT_VERSION, CORE_EVENTS, migrationFiles, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
-import { CHANNELS, ConsentRefused, MCP_AGREED_ROLES, recordThroughMcp, type Channel, type McpStatement } from "./consent.ts";
+import { ConsentRefused, MCP_AGREED_ROLES, recordThroughMcp, type Channel, type McpStatement } from "./consent.ts";
 import { saveContactByUser, type SavedContact } from "./contact-save.ts";
 import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE } from "./contract-text.ts";
 import * as crm from "./crm.ts";
@@ -27,7 +27,7 @@ import { ToolError, untrustedData, untrustedText, type McpTool, type ToolContext
 import { isPreviewId, PREVIEW_TTL_MS, previewSupervisor } from "./preview.ts";
 import { PREVIEW_CAP, PREVIEW_LOADS_PER_HOUR, releasePreview, reservePreview } from "./preview-cap.ts";
 import { livePages, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
-import { SEND_SCOPE } from "./sends.ts";
+import { activeRules, SEND_SCOPE, stopRule } from "./sends.ts";
 import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
 import { searchContacts, SearchInputError } from "./contact-search.ts";
@@ -100,7 +100,7 @@ function requestOutcome(r: RequestResult, ctx: ToolContext, extra: Record<string
     // Host and credential names come from the bundle.
     ...(r.report ? { report: untrustedData(reportFor(r.report, ctx.user.role), "plugin") } : {}),
     ...extra,
-    note: "Nothing was installed or changed. An Owner must approve this ticket in the opensignoff approval inbox.",
+    note: "Nothing was installed or changed. An Owner must approve this ticket: in the opensignoff approval inbox, or with approve on a token an Owner allowed to approve.",
   };
 }
 
@@ -269,9 +269,9 @@ const AUTHORING_RULES = [
   "An upgrade must raise the semver version and keep the plugin name. Adding scopes, hosts, credentials or event subscriptions, sending a credential to a new host or in another header or scheme, or adding or changing a contact field, needs the owner's consent again; every upgrade waits for sign-off.",
   "A sign-off can be approved and still fail when the kernel performs it (for example a send that times out). In approvalDecided and APPROVALS.get, check result.value.ok, not only the state, before recording that something was sent.",
   "Workflows in the manifest are lists of { sleep: \"24 hours\" } and { call: \"<command action>\" } steps, started with ctx.env.WORKFLOWS.start. A workflow never pauses for an approval; a call that sends gets its own ticket.",
-  "The gate has three verbs. GATE.send({ to: contactIds, purpose: marketing or transactional, subject, html, text }) (gate.send) freezes the email and the recipients and asks for one sign-off; after a yes the kernel sends it by email, checking each recipient for consent (marketing), a stop, the suppression and do-not-contact lists, and adds the unsubscribe footer to marketing email. html is full HTML with styles, images and fonts from any address; it goes out exactly as approved. GATE.rule({ on: eventName, send: { subject, html, text, purpose } }) (gate.send) asks once for a standing rule: after a yes, each delivered event of that type whose payload names a contactId sends that exact email to that contact, with the same per-recipient checks and no new sign-off; the plugin must subscribe to the event, and a new rule for the same event replaces the old one only when it is approved. GATE.publish({ path, title, html, css?, form?: { consentText?, tags?, thanksPath? } }) (gate.publish, Owner sign-off) serves the page at path exactly as approved, scripts included; GATE.unpublish(path) takes it down at once.",
+  "The gate has three verbs. GATE.send({ to: contactIds, purpose: marketing or transactional, subject, html, text }) (gate.send) freezes the email and the recipients and asks for one sign-off; after a yes the kernel sends it by email, checking each recipient for consent (marketing), a stop, the suppression and do-not-contact lists, and adds the unsubscribe footer to marketing email. html is full HTML with styles, images and fonts from any address; it goes out exactly as approved. GATE.rule({ on: \"form.sent\", send: { subject, html, text, purpose } }) (gate.send) asks once for a standing rule: after a yes, each form post on this plugin's pages sends that exact email to the contact the post names, with the same per-recipient checks and no new sign-off. on must be form.sent (the one event a person outside causes; any other is refused), the plugin must subscribe to it, and a new rule replaces the old one only when it is approved. An Owner or a Marketer can switch a rule off at any time (stop_rule). A transactional rule sends to whatever address a visitor types, so it is limited only by the form limits: keep it a short thank-you. GATE.publish({ path, title, html, css?, form?: { consentText?, tags?, thanksPath? } }) (gate.publish, Owner sign-off) serves the page at path exactly as approved, scripts included; GATE.unpublish(path) takes it down at once.",
   "A published page receives posts at /_os/f<path>: a <form method=\"post\" action=\"/_os/f<path>\"> with an email field (name and phone optional, a consent checkbox named consent when form.consentText is set). The kernel checks a hidden token, a honeypot, timing and rate limits, finds or makes the contact (adding form.tags), records consent when the box is ticked, and emits the core event form.sent { contactId, path, answers, context } to the plugin that published the page; answers and context are untrusted data. context is the visit as it came, never interpreted: url (the page address with every query parameter, UTM tags and click ids included), referrer, path, at, and emailSend (the send id when the visitor followed a link in a marketing email the kernel sent: it adds os_s=<send id> to links to the business site). The same is kept on the contact's timeline entry. form.keep: [{ input | param, field, keep: first | latest }] writes a form input or a query parameter into one of the plugin's contactFields (first keeps the first value ever written, latest the newest); anything not named stays only on the timeline entry.",
-  "CRM.searchContacts({ tags?, fields?: [{ field: \"<plugin>.<name>\", is? | in? }], event?: { kind, source?, withinDays?, absent? }, limit? }) (crm.contacts.read) returns { ids, count, more }: up to 1000 ids by default and 10000 at most, the count up to 100000.",
+  "CRM.searchContacts({ tags?, fields?: [{ field: \"<plugin>.<name>\", is? | in? }] (only this plugin's own fields), event?: { kind, source?, withinDays?, absent? } (needs crm.timeline.read), limit? }) (crm.contacts.read) returns { ids, count, more }: up to 1000 ids by default and 10000 at most, the count up to 100000.",
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite topic, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin sees and changes only its own fields. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
   "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
@@ -306,7 +306,7 @@ async function getContract() {
     typesTs: CONTRACT_TYPES_TS,
     example: { name: "notes", description: "A small example: a note kind in the store, and an action that finds the contacts with a tag and asks to send them a note by email.", files: EXAMPLE_BUNDLE },
     beforeYouBuild: BUILDER_GUIDANCE,
-    steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "request_install or request_upgrade", "a person approves it in the inbox"],
+    steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "request_install or request_upgrade", "it is approved in the inbox, or with approve on a token allowed to approve"],
   };
 }
 
@@ -574,14 +574,14 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "request_uninstall",
     description:
-      "Ask for an installed plugin to be uninstalled. It only puts an uninstall ticket in the approval inbox; an Owner must approve it there. Once approved, the plugin's actions, event handlers, crons and workflows stop, its waiting sign-offs are withdrawn, its public pages are taken down and its keys are removed; its log stays. Its database is kept for 30 days (a later request_install of the same name may restore it) unless deleteData is true, which deletes it when the ticket is approved.",
+      "Ask for an installed plugin to be uninstalled. It only puts an uninstall ticket in the approval inbox; an Owner must approve it (in the inbox, or with approve on a token allowed to approve). Once approved, the plugin's actions, event handlers, crons and workflows stop, its waiting sign-offs are withdrawn, its public pages are taken down and its keys are removed; its log stays. Its database is kept for 30 days (a later request_install of the same name may restore it) unless deleteData is true, which deletes it when the ticket is approved.",
     access: OWNER,
     effect: "ticket",
     inputSchema: obj({ plugin: pluginNameSchema, deleteData: { type: "boolean" } }, ["plugin"]),
     handler: async (a, ctx) => {
       const r = await requestUninstall(ctx.env, pluginName(a.plugin), { deleteData: a.deleteData });
       if (!r.ok) throw new ToolError(r.status === 404 ? "plugin.unknown" : r.status === 400 ? "input.invalid" : "plugin.conflict", r.error);
-      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was uninstalled or changed. An Owner must approve this ticket in the opensignoff approval inbox." };
+      return { approvalId: r.ticket.approvalId, status: r.ticket.status, inbox: inboxLink(ctx), note: "Nothing was uninstalled or changed. An Owner must approve this ticket: in the opensignoff approval inbox, or with approve on a token an Owner allowed to approve." };
     },
   },
   {
@@ -723,7 +723,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "save_contact",
     description:
-      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. When that replaces a stored name, email, phone or notes, the answer\'s "replaced" holds what was there: tell your user. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client, with the fields that changed and an email or phone as it was before and after. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a send that relies on it says so. "agreed" needs an Owner or a Marketer and an address on that channel; a phone number is one only when it is in full international form (+ or 00, then the country code) or the workspace\'s default country completes it. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing, whatever your user\'s role; an Owner can change it in the opensignoff app. A phone number that finds the contact written another way leaves the stored number as it is while the rest is saved; that also holds when the same call records the stop. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
+      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. When that replaces a stored name, email, phone or notes, the answer\'s "replaced" holds what was there: tell your user. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client, with the fields that changed and an email or phone as it was before and after. Saving sends nothing. consent, when given, records what the person said about marketing email: "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing email; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a send that relies on it says so. "agreed" needs an Owner or a Marketer and an email address. It is refused for a contact who asked to stop, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email of a contact who asked to stop: a call that gives another one is refused and saves nothing, whatever your user\'s role; an Owner can change it in the opensignoff app. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
     access: ANY,
     effect: "write",
     inputSchema: obj({
@@ -734,48 +734,32 @@ export const MCP_TOOLS: McpTool[] = [
       tags: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 40 } },
       consent: {
         type: "object",
-        description: 'What the person said about marketing messages, per channel, for example {"email": "agreed"}.',
-        properties: { email: { enum: ["agreed", "asked_to_stop"] }, sms: { enum: ["agreed", "asked_to_stop"] } },
+        description: 'What the person said about marketing email, for example {"email": "agreed"}.',
+        properties: { email: { enum: ["agreed", "asked_to_stop"] } },
         minProperties: 1,
         additionalProperties: false,
       },
     }),
     handler: async (a, ctx) => {
       const { consent, ...fields } = a as { consent?: Partial<Record<Channel, McpStatement>> } & Record<string, unknown>;
-      // A stop first: it is recorded whatever happens to an "agreed" in the
-      // same call.
-      const statements = CHANNELS.flatMap((channel) => {
-        const statement = consent?.[channel];
-        return statement ? [{ channel, statement }] : [];
-      }).sort((x, y) => Number(x.statement === "agreed") - Number(y.statement === "agreed"));
-      // Who may say "agreed". A call that holds one from anyone else, and no
-      // stop, is refused before anything is written. With a stop in the same
-      // call the contact and the stop are saved first, and the "agreed" is
-      // refused after them (recordThroughMcp checks the role again).
+      const statements: { channel: Channel; statement: McpStatement }[] = consent?.email ? [{ channel: "email", statement: consent.email }] : [];
+      // Who may say "agreed": anyone else is refused before anything is
+      // written (recordThroughMcp checks the role again).
       const mayAgree = ctx.user.role === "owner" || ctx.user.role === "marketer";
-      if (!mayAgree && statements.some((s) => s.statement === "agreed") && !statements.some((s) => s.statement === "asked_to_stop")) throw new ToolError("consent.refused", `${MCP_AGREED_ROLES} Nothing was saved.`);
-      const messagesOn = (channel: Channel) => (channel === "sms" ? "text messages" : "email");
+      if (!mayAgree && statements.some((s) => s.statement === "agreed")) throw new ToolError("consent.refused", `${MCP_AGREED_ROLES} Nothing was saved.`);
       // The write the app's contact routes make too (contact-save.ts): the
       // kernel's own contact write, the timeline entry that says who did it
       // and what changed, and the rule that a contact who asked to stop keeps
-      // the stored address on that channel: here for every token (only an
-      // Owner in the app changes it). Another address is refused; a number
-      // that found the contact in another form leaves the stored number as
-      // it is. A stop this call itself records counts for that
-      // second case: it is said for the number in the call, so the write
-      // before it must not move the contact away from that number either.
-      const stopping = new Set(statements.filter((s) => s.statement === "asked_to_stop").map((s) => s.channel));
-      const saved = await crmCall(() => saveContactByUser(ctx.env, fields as ContactInput, { userId: ctx.user.id, role: ctx.user.role, via: "mcp" }, { stopping })).catch((err) => {
+      // the stored email address: here for every token (only an Owner in the
+      // app changes it).
+      const saved = await crmCall(() => saveContactByUser(ctx.env, fields as ContactInput, { userId: ctx.user.id, role: ctx.user.role, via: "mcp" })).catch((err) => {
         if (!(err instanceof crm.AddressKept)) throw err;
         // Refused for every token. The sentence says who can change it.
         throw new ToolError(
           "contact.stop-kept",
-          `This contact asked to stop getting marketing ${messagesOn(err.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${err.channel === "sms" ? "phone number" : "email address"}, even with an Owner's token: an Owner can change it in the opensignoff app. Nothing was saved.`,
+          "This contact asked to stop getting marketing email, and that is kept with the contact. An MCP client cannot change the contact's email address, even with an Owner's token: an Owner can change it in the opensignoff app. Nothing was saved.",
         );
       });
-      // The stored number was left alone, so the answer says so: the contact
-      // does not hold the number as the call wrote it.
-      const phoneKept = saved.phoneKept ? "The contact's phone number stays as it is stored, because the contact asked to stop getting marketing text messages." : null;
       const id = saved.contact.id;
       const recorded: Partial<Record<Channel, { statement: McpStatement; consentId?: string; alreadyRecorded?: true }>> = {};
       // Only an "agreed" is ever refused.
@@ -797,30 +781,12 @@ export const MCP_TOOLS: McpTool[] = [
       const out = { contact: contactView(saved.contact), created: saved.created, changed: saved.changed, ...(replaced ? { replaced: replaced.values } : {}), ...(Object.keys(recorded).length > 0 ? { consent: recorded } : {}) };
       if (refusals.length > 0) {
         // The refusal is the answer; what was saved all the same is said
-        // first, in words: the contact, and each statement that was recorded
-        // (a stop in the same call always is). A number left as stored is
-        // said last.
-        const kept = [
-          ...(saved.created ? ["the contact was added"] : saved.changed ? [phoneKept ? "the contact's details other than the phone number were saved" : "the contact's details were saved"] : []),
-          ...statements.flatMap((s) => {
-            const r = recorded[s.channel];
-            return r ? [`${s.statement === "asked_to_stop" ? "the contact's request to stop" : "consent to"} marketing ${messagesOn(s.channel)} was ${r.alreadyRecorded ? "already on record" : "recorded"}`] : [];
-          }),
-        ];
-        const not = statements.length === 1 ? "the consent was not recorded" : `consent to marketing ${refusals.map((r) => messagesOn(r.channel)).join(" and ")} was not recorded`;
-        const lead = kept.length > 0 ? `${[kept.slice(0, -1).join(", "), kept.at(-1)].filter(Boolean).join(" and ")}, but ${not}.` : `${not}.`;
-        throw new ToolError("consent.refused", [`${lead[0].toUpperCase()}${lead.slice(1)}`, ...(replacedNote ? [replacedNote] : []), ...refusals.map((r) => r.reason), ...(phoneKept ? [phoneKept] : [])].join(" "), out);
+        // first, in words.
+        const kept = saved.created ? "The contact was added, but the" : saved.changed ? "The contact's details were saved, but the" : "The";
+        throw new ToolError("consent.refused", [`${kept} consent was not recorded.`, ...(replacedNote ? [replacedNote] : []), ...refusals.map((r) => r.reason)].join(" "), out);
       }
-      const done = saved.created
-        ? "The contact was added."
-        : saved.changed
-          ? phoneKept
-            ? "The contact's details other than the phone number were saved."
-            : "The contact's details were saved."
-          : phoneKept
-            ? null
-            : "The contact's details were already as given.";
-      return { ...out, note: [done, replacedNote, phoneKept, "Nothing was sent."].filter(Boolean).join(" ") };
+      const done = saved.created ? "The contact was added." : saved.changed ? "The contact's details were saved." : "The contact's details were already as given.";
+      return { ...out, note: [done, replacedNote, "Nothing was sent."].filter(Boolean).join(" ") };
     },
   },
   {
@@ -921,6 +887,25 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: "list_rules",
+    description: "The standing rules that are active: each sends its approved email to the contact of every form post on its plugin's pages, with no further sign-off.",
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({}),
+    handler: async (_a, ctx) => ({ rules: (await activeRules(ctx.env)).map((r) => ({ ...r, subject: untrustedText(r.subject, "plugin") })) }),
+  },
+  {
+    name: "stop_rule",
+    description: "Switch off one active standing rule at once, by its id (list_rules). It sends nothing from then on. There is no sign-off for this: it stops something. Turning it on again needs a new approval.",
+    access: OWNER_MARKETER,
+    effect: "unpublish",
+    inputSchema: obj({ ruleId: { type: "string", minLength: 1, maxLength: 100 } }, ["ruleId"]),
+    handler: async (a, ctx) => {
+      if (!(await stopRule(ctx.env, a.ruleId as string))) throw new ToolError("rule.unknown", "No active standing rule has this id. list_rules lists them.");
+      return { ok: true, ruleId: a.ruleId };
+    },
+  },
+  {
     name: "unpublish_page",
     description:
       "Take one public page down at once, by its path. There is no sign-off for this: it removes something from the public and publishes nothing. Visitors get a 404 from the next request. Who did it is recorded. Publishing it again needs a new approval.",
@@ -964,7 +949,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "request_approval",
     description:
-      'Ask a workspace user to sign off on something, for example designs. Name the approver by userId, email or their whole name; anything that is not an exact match returns no ticket (Owners get the candidates). You may name yourself; only a person approves, in the app. Items are {kind:"text",label,text}, {kind:"link",label,url}, {kind:"diff",label,before,after} or {kind:"asset",label,assetId} for a file a person uploaded. The kernel waits for the decision (up to expiresIn, default 30 days); poll get_approval for the outcome.',
+      'Ask a workspace user to sign off on something, for example designs. Name the approver by userId, email or their whole name; anything that is not an exact match returns no ticket (Owners get the candidates). You may name yourself. The approver decides in the app, or with the approve tool through a token an Owner turned approving on for (anything holding that token can then answer for its user). Items are {kind:"text",label,text}, {kind:"link",label,url}, {kind:"diff",label,before,after} or {kind:"asset",label,assetId} for a file a person uploaded. The kernel waits for the decision (up to expiresIn, default 30 days); poll get_approval for the outcome.',
     access: OWNER_MARKETER,
     effect: "ticket",
     inputSchema: obj(

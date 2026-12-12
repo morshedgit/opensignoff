@@ -17,7 +17,7 @@
 // The card shows exactly what goes out (approvals.ts shellPayload): the
 // email as a whole document with the footer, the recipient count and a few
 // of them. Its digest covers all of it, so what is approved is what is sent.
-import { SEND_MARKER } from "./forms.ts";
+import { markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, EmailContent, RuleStatus, SendStatus } from "../../contract/v0/types.ts";
 import { effectiveScopes } from "../../contract/v0/validate.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, type Approval } from "./approvals.ts";
@@ -115,7 +115,7 @@ export type SendTicket = EmailContent & {
 export async function askSend(env: KernelEnv, plugin: string, input: unknown, runBy: string | null): Promise<ApprovalTicket> {
   const content = checkContent(input);
   const to = (input as { to?: unknown }).to;
-  const max = (await sendingSettings(env)).campaignRecipients;
+  const max = (await sendingSettings(env)).sendRecipients;
   if (!Array.isArray(to) || to.length < 1 || to.length > max || to.some((x) => typeof x !== "string")) bad(`to must be a list of 1 to ${max.toLocaleString("en-US")} contact ids`);
   const ids = [...new Set(to as string[])];
   const problem = await emailProblem(env);
@@ -274,8 +274,9 @@ async function sendOne(env: KernelEnv, s: SendRow, r: RecipientRow): Promise<"ne
   }
   let res;
   try {
-    const mark = (x: string) => (s.purpose === "marketing" ? markLinks(x, publicOrigin(env), s.id) : x);
-    res = await ch.channel.send(r.address, { contactId: contact.id, subject: s.subject, body: mark(s.text) }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: mark(s.html) });
+    const marketing = s.purpose === "marketing";
+    const origin = publicOrigin(env);
+    res = await ch.channel.send(r.address, { contactId: contact.id, subject: s.subject, body: marketing ? markText(s.text, origin, s.id) : s.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: marketing ? markHtml(s.html, origin, s.id) : s.html });
   } catch (err) {
     console.error(`send ${s.id}: the channel threw: ${errorMessage(err)}`);
     await settle("unknown", THREW_REASON);
@@ -324,6 +325,10 @@ export async function deliverSends(env: KernelEnv, o: { only?: string; perRun?: 
     : (await db.prepare("SELECT * FROM sends WHERE state = 'sending' AND (waiting_until IS NULL OR waiting_until <= ?) ORDER BY approved_at, id").bind(now).all<SendRow>()).results;
   let handled = 0;
   for (const s of rows) {
+    if (!(await stillGranted(env, s.plugin))) {
+      await endSend(env, s.id, "stopped", `Plugin ${s.plugin} no longer holds gate.send or is no longer installed, so nothing more is sent.`);
+      continue;
+    }
     if (s.waiting_until) await db.prepare("UPDATE sends SET waiting_until = NULL WHERE id = ?").bind(s.id).run();
     for (;;) {
       if (handled >= perRun || Date.now() - start >= RUN_MS) return { handled };
@@ -374,12 +379,16 @@ export async function recipientCounts(env: KernelEnv, sendId: string): Promise<R
 // Standing rules
 // ---------------------------------------------------------------------------
 
+export const RULE_EVENT = "form.sent";
 export type RuleTicket = EmailContent & { kind: "rule"; on: string; business: Business };
 
 export async function askRule(env: KernelEnv, plugin: string, input: unknown, runBy: string | null): Promise<ApprovalTicket> {
   if (typeof input !== "object" || input === null) bad("the rule must be an object");
   const { on, send } = input as { on?: unknown; send?: unknown };
-  if (typeof on !== "string" || !/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(on) || on.length > 100) bad("on must be an event type, such as form.sent");
+  // Only form.sent: the one event a person outside causes. A rule on an
+  // event the plugin or the kernel raises could set itself off again and
+  // again (a cron's events, the timeline entry a send writes).
+  if (on !== RULE_EVENT) bad(`on must be ${RULE_EVENT}: a standing rule answers a visitor's form post, and no other event`);
   const m = await plugins(env, plugin).manifest();
   if (!m?.events?.subscribes?.includes(on as string)) bad(`plugin ${plugin} does not subscribe to ${on}, so the rule could never run; list it in events.subscribes`);
   const content = checkContent(send, "send: ");
@@ -413,10 +422,25 @@ async function activateRule(env: KernelEnv, a: Approval): Promise<unknown> {
   return { ok: true, rule: a.approvalId, on: req.on };
 }
 
-// An uninstalled plugin's rules end with it.
+// An uninstalled plugin's rules end with it, and so do its sends that have
+// not gone out yet.
 export async function endRulesOf(env: KernelEnv, plugin: string): Promise<void> {
   const db = await database(env);
   await db.prepare("UPDATE send_rules SET state = 'withdrawn' WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).run();
+  for (const r of (await db.prepare("SELECT id FROM sends WHERE plugin = ? AND state IN ('pending', 'sending')").bind(plugin).all<{ id: string }>()).results) await endSend(env, r.id, "withdrawn", `Plugin ${plugin} was uninstalled. Nothing more is sent.`);
+}
+
+// An Owner or a Marketer switches one active rule off (api.ts, MCP
+// stop_rule). True when it was active.
+export async function stopRule(env: KernelEnv, id: string): Promise<boolean> {
+  const db = await database(env);
+  const r = await db.prepare("UPDATE send_rules SET state = 'stopped' WHERE id = ? AND state = 'active'").bind(id).run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
+export async function activeRules(env: KernelEnv): Promise<{ id: string; plugin: string; on: string; subject: string; purpose: string; approvedAt: string | null }[]> {
+  const db = await database(env);
+  return (await db.prepare("SELECT id, plugin, on_event, subject, purpose, approved_at FROM send_rules WHERE state = 'active' ORDER BY approved_at").all<{ id: string; plugin: string; on_event: string; subject: string; purpose: string; approved_at: string | null }>()).results.map((r) => ({ id: r.id, plugin: r.plugin, on: r.on_event, subject: r.subject, purpose: r.purpose, approvedAt: r.approved_at }));
 }
 
 export async function ruleStatus(env: KernelEnv, plugin: string, id: string): Promise<RuleStatus | null> {
@@ -457,20 +481,4 @@ export async function fireRules(env: KernelEnv, plugin: string, event: { eventId
     n++;
   }
   return n;
-}
-
-// Marketing email only: every link to the business site's own address gets
-// one query parameter naming the send (forms.ts SEND_MARKER), so a form post
-// from a visitor who came from the email says which send brought them. Links
-// to any other address are left as written.
-export function markLinks(text: string, origin: string | null, sendId: string): string {
-  if (!origin) return text;
-  const esc = origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(`${esc}(?![\\w.-])([^\\s"'<>#]*)(#[^\\s"'<>]*)?`, "g"), (_m, link: string, hash: string | undefined) => {
-    // Punctuation that ends a sentence of plain text is not part of the link.
-    const tail = hash ? "" : (/[.,;:!?)\]]+$/.exec(link)?.[0] ?? "");
-    const rest = link.slice(0, link.length - tail.length);
-    const sep = rest.includes("?") ? (rest.endsWith("?") || rest.endsWith("&") ? "" : "&") : "?";
-    return `${origin}${rest}${sep}${SEND_MARKER}=${encodeURIComponent(sendId)}${hash ?? ""}${tail}`;
-  });
 }

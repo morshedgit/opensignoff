@@ -409,7 +409,6 @@ export class ContactsView {
     }
     const when = (iso: string | null) => timeNode(iso ?? "", "datetime", this.#o.format);
     const listed = this.#dncResult?.filter((e) => e.listed) ?? [];
-    const channelWord = (c: string) => (c === "sms" ? "phone number" : "email address");
     return [
       h(
         "div",
@@ -421,7 +420,7 @@ export class ContactsView {
           "form",
           { class: "form", id: "form-dnc-check" },
           { submit: (v) => this.checkDoNotContact(v) },
-          h("div", { class: "field" }, h("label", { for: "f-dnc-address" }, "Email address or phone number"), h("input", { id: "f-dnc-address", name: "address", value: this.#dncAddress, placeholder: "name@example.com", autocomplete: "off" })),
+          h("div", { class: "field" }, h("label", { for: "f-dnc-address" }, "Email address"), h("input", { id: "f-dnc-address", name: "address", value: this.#dncAddress, placeholder: "name@example.com", autocomplete: "off" })),
           h("button", { type: "submit" }, "Check"),
         ),
         this.#dncResult === null
@@ -429,7 +428,7 @@ export class ContactsView {
           : h(
               "div",
               { id: "dnc-result" },
-              this.#dncResult.map((e) => h("p", { class: e.listed ? "attention" : "muted" }, e.listed ? [`This ${channelWord(e.channel)} is on the do-not-contact list (since `, when(e.addedAt), ")."] : `This ${channelWord(e.channel)} is not on the list.`)),
+              this.#dncResult.map((e) => h("p", { class: e.listed ? "attention" : "muted" }, e.listed ? ["This email address is on the do-not-contact list (since ", when(e.addedAt), ")."] : "This email address is not on the list.")),
               listed.length === 0
                 ? null
                 : this.#dncConfirm
@@ -452,11 +451,11 @@ export class ContactsView {
           : h(
               "table",
               { class: "table", id: "dnc-removals-table" },
-              h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Removed"), h("th", { scope: "col" }, "By"), h("th", { scope: "col" }, "Kind"), h("th", { scope: "col" }, "Listed since"))),
+              h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Removed"), h("th", { scope: "col" }, "By"), h("th", { scope: "col" }, "Listed since"))),
               h(
                 "tbody",
                 {},
-                removals.map((r) => h("tr", { id: `dnc-removal-${r.id}` }, h("td", {}, when(r.removedAt)), h("td", {}, one(r.removedByName ?? r.removedBy)), h("td", {}, channelWord(r.channel)), h("td", {}, when(r.listedAt)))),
+                removals.map((r) => h("tr", { id: `dnc-removal-${r.id}` }, h("td", {}, when(r.removedAt)), h("td", {}, one(r.removedByName ?? r.removedBy)), h("td", {}, when(r.listedAt)))),
               ),
             ),
     ];

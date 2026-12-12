@@ -684,7 +684,7 @@ describe("approval inbox", () => {
     const runBy = { userId: "staff-1", email: "staff@example.test", name: "Staff", role: "staff", you: true };
     const plugin = { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0" };
     const waiting = { approvalId: "q1", state: "pending", scope: "http.write", plugin, createdAt: "2026-12-02T10:00:00Z", payload, runBy };
-    const failed = { ...waiting, approvalId: "q2", state: "approved", decidedAt: "2026-12-02T10:01:00Z", failure: { reason: "No text message (SMS) channel is connected yet, so nothing was sent." } };
+    const failed = { ...waiting, approvalId: "q2", state: "approved", decidedAt: "2026-12-02T10:01:00Z", failure: { reason: "No email channel is connected yet, so nothing was sent." } };
     const asked: unknown[] = [];
     const client = {
       listApprovals: async (f?: unknown) => (asked.push(f), [waiting, failed]),
@@ -703,7 +703,7 @@ describe("approval inbox", () => {
     assert.doesNotMatch(one, /Approve is not offered/);
     const two = textContent(byId(page, "approval-q2"));
     assert.match(two, /Approved, but it failed/);
-    assert.match(two, /No text message \(SMS\) channel is connected yet/);
+    assert.match(two, /No email channel is connected yet/);
     assert.deepEqual(parseHash("#/approvals/requested"), { kind: "approvals", filter: "requested" });
   });
 
@@ -1022,13 +1022,13 @@ describe("content frames, and the Business and Sending settings", () => {
     let view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(byId(view, "sent-today")), /Messages sent today \(UTC\): 12 of 1,000\./);
     assert.match(textContent(byId(view, "sending-changes")), /No changes yet; the defaults apply\./);
-    await byId(view, "form-sending").on.submit!({ dailyMessages: "0", pendingPerPlugin: "50", campaignRecipients: "2000" });
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "0", pendingPerPlugin: "50", sendRecipients: "2000" });
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Messages per day must be a whole number of at least 1\./);
     assert.equal(findAll(view, (e) => e.attrs.name === "dailyMessages")[0].attrs.value, "0", "what was typed is kept");
     assert.equal(kernel.sending.dailyMessages, 1000);
-    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", campaignRecipients: "2000" });
-    assert.deepEqual(kernel.sending, { campaignRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20 });
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000" });
+    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20 });
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Saved\./);
     const changes = textContent(byId(view, "sending-changes"));
@@ -1089,11 +1089,9 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
   }
   const person = (id: string, name: string | null, email: string | null, phone: string | null) => ({ id, name: name === null ? null : { kind: "untrusted_text" as const, text: name, source: "plugin" }, email, phone, updatedAt: "2026-12-11T10:00:00.000Z" });
   const pat = () => person("c-1", "Pat Example", "pat@example.com", "+12025550143");
-  const agreedBy = (name: string, how = "recorded by a workspace user"): FakeConsent => ({ consent: { valid: true, basis: "express", consentId: "k1", givenAt: "2026-12-01T10:00:00.000Z", source: "core", how, confirmedAt: null, recordedBy: { userId: "u9", name } }, withdrawal: null });
+  const agreedBy = (name: string, how = "recorded by a workspace user"): FakeConsent => ({ consent: { valid: true, basis: "express", consentId: "k1", givenAt: "2026-12-01T10:00:00.000Z", source: "core", how, recordedBy: { userId: "u9", name } }, withdrawal: null });
   const stoppedBy = (how: string): FakeConsent => ({ consent: { valid: false, status: "withdrawn", at: "2026-12-10T09:00:00.000Z" }, withdrawal: { at: "2026-12-10T09:00:00.000Z", how, recordedBy: null } });
   const complaint = () => ({ id: "s-1", channel: "email" as const, address: "pat@example.com", reason: "complaint" as const, source: "generic", createdAt: "2026-12-09T08:00:00.000Z" });
-  // The kernel's reason when a phone number is kept as typed, without a country code (consent.ts notAnAddress).
-  const NO_COUNTRY = "This contact's phone number is not in full international form, and no default country is set to complete it, so there is no address to record consent to marketing text messages for.";
   const has = (n: VNode, id: string) => findAll(n, (e) => e.attrs.id === id).length > 0;
   const alert = (n: VNode) => textContent(findAll(n, (e) => e.attrs.role === "alert")[0] ?? h("p", {}, "(no error is shown)"));
   const buttons = (n: VNode) => byTag(n, "button").map(textContent);
@@ -1512,7 +1510,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
   test("Delete on request is on the person's page: an Owner deletes after a confirm step and is sent to the log; a Marketer and Staff cannot", async () => {
     const SENTENCE =
-      "Delete this contact for good? Their history and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.";
+      "Delete this contact for good? Their history and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email address goes on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.";
     const { kernel, sent, page } = await as("owner");
     kernel.contacts.push(pat(), person("c-2", null, "other@example.com", null));
     // Nothing was deleted yet: the tab says where a deletion is made.
@@ -1597,7 +1595,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     const open = () => page("#/contacts/do-not-contact");
     let view = await open();
     const card = byId(view, "do-not-contact");
-    assert.equal(textContent(card), "Do-not-contact listHolds only fingerprints, so type an address to see whether it is on the list.Email address or phone numberCheck");
+    assert.equal(textContent(card), "Do-not-contact listHolds only fingerprints, so type an address to see whether it is on the list.Email addressCheck");
     assert.equal(byId(card, "f-dnc-address").attrs.placeholder, "name@example.com");
     assert.equal(textContent(byId(view, "dnc-about")), "An address goes on this list when its contact is deleted on request, and never gets marketing while it is listed. Removing it does not give consent: the person has to opt in again.");
     assert.match(textContent(view), /RemovalsNo address has been removed from the list\./);
@@ -1738,7 +1736,6 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       ],
     } as never);
     kernel.consents.set("c-1:email", agreedBy("Pat <b>Owner</b>", "recorded by a workspace user through an MCP client"));
-    kernel.consents.set("c-1:sms", { consent: { valid: true, basis: "express", consentId: "k2", givenAt: "2026-12-02T10:00:00.000Z", source: "event-checkin", how: "public form", confirmedAt: null, recordedBy: null }, withdrawal: null });
     const view = await page("#/contacts/c-1");
     const title = textContent(byTag(byId(view, "contact"), "h1")[0]);
     assert.ok(title.includes("U+202E") && !title.includes("‮"), "a hidden character in the name is shown as a marker");
@@ -1751,11 +1748,8 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.match(textContent(email), /^EmailAgreedMarketing email can go to this person\.Addresspat@example\.comRecorded byPat <b>Owner<\/b>HowThey told your team, and it was recorded through an MCP clientWhen/);
     assert.equal(byTag(email, "b").length, 0, "a person's name is text");
     assert.deepEqual(byTag(email, "time").map((t) => t.attrs.datetime), ["2026-12-01T10:00:00.000Z"]);
-    const sms = byId(view, "consent-sms");
-    assert.match(textContent(sms), /^Text messagesAgreedMarketing text messages can go to this person\.Number\+12025550143Recorded byPlugin event-checkinHow.*When/);
-    assert.deepEqual(byTag(sms, "time").map((t) => t.attrs.datetime), ["2026-12-02T10:00:00.000Z"]);
     // A state is words beside a drawn mark, never colour alone.
-    assert.deepEqual(findAll(byId(view, "contact"), (e) => (e.attrs.class ?? "").startsWith("badge")).map((b) => [b.attrs.class, textContent(b)]), [["badge state-approved", "Agreed"], ["badge state-approved", "Agreed"]]);
+    assert.deepEqual(findAll(byId(view, "contact"), (e) => (e.attrs.class ?? "").startsWith("badge")).map((b) => [b.attrs.class, textContent(b)]), [["badge state-approved", "Agreed"]]);
 
     const none = await page("#/contacts/nobody");
     assert.equal(alert(none), "Could not load the contact.No such contact.");
@@ -1764,75 +1758,24 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
   test("a contact's page words every state, and says when nothing can be recorded", async () => {
     const { kernel, page } = await as("owner");
-    kernel.contacts.push(person("c-1", null, "new@example.com", "2025550143"), person("c-2", "Gone Before", "gone@example.com", null));
+    kernel.contacts.push(person("c-1", null, "new@example.com", "2025550143"), person("c-2", "Gone Before", "gone@example.com", null), person("c-3", "Phone Only", null, "+12025550145"));
     kernel.consents.set("c-1:email", { consent: { valid: false, status: "none", at: null }, withdrawal: null });
-    kernel.consents.set("c-1:sms", { consent: { valid: false, status: "none", at: null }, withdrawal: null });
     kernel.doNotContact.add("gone@example.com");
     let view = await page("#/contacts/c-1");
     assert.equal(textContent(byTag(byId(view, "contact"), "h1")[0]), "Contact without a name");
     assert.match(textContent(byId(view, "consent-email")), /^EmailNone recordedNo marketing email goes to this person\.Addressnew@example\.com/);
-    const sms = textContent(byId(view, "consent-sms"));
-    assert.match(sms, /^Text messagesNone recordedNo marketing text message goes to this person\.Number2025550143/);
-    // A number kept as typed, without a country code: the kernel's reason, and what puts it right.
-    assert.equal(textContent(byId(view, "consent-sms-no-address")), `${NO_COUNTRY} Write the number with + and the country code under Details.`);
-    assert.ok(!has(view, "consent-sms-hint"));
 
     view = await page("#/contacts/c-2");
     const listed = byId(view, "consent-email");
     assert.match(textContent(listed), /^EmailOn the do-not-contact listThis email address belonged to a contact who was deleted on request, so no marketing email goes to it while it is on the do-not-contact list\. An Owner can take it off that list on the Do-not-contact tab of Contacts; that gives no consent by itself\./);
     assert.deepEqual(buttons(listed), [], "nothing is recorded for an address on the do-not-contact list");
-    // No phone number: nothing to agree to yet; a stop can still be recorded.
-    const empty = byId(view, "consent-sms");
-    assert.match(textContent(empty), /^Text messagesNone recordedNo marketing text message goes to this person\.NumberNo phone number/);
+    // No email address: nothing to agree to yet; a stop can still be recorded.
+    view = await page("#/contacts/c-3");
+    const empty = byId(view, "consent-email");
+    assert.match(textContent(empty), /^EmailNone recordedNo marketing email goes to this person\.AddressNo email address/);
     assert.deepEqual(buttons(empty), ["They asked to stop"]);
-    assert.equal(textContent(byId(view, "consent-sms-hint")), "Add a phone number under Details before you record that they agreed.");
-    assert.ok(!has(view, "consent-sms-no-address"), "no number is stored, so there is none to put right");
-  });
-
-  // Issue #218 (review): "agreed" is recorded for an address a message can
-  // go to. Whether the contact has one is the kernel's answer
-  // (`stops.<channel>.noAddress`), never worked out by the page.
-  test('"They agreed" is offered only when the kernel says the contact has an address a message can go to; the page gives the kernel\'s reason (issue #218)', async () => {
-    for (const role of ["owner", "marketer"] as const) {
-      const { kernel, client, sent, page } = await as(role);
-      // c-1: a number in full. c-2: the number as typed, without a country code. c-3: no number.
-      kernel.contacts.push(pat(), person("c-2", "Kept As Typed", "typed@example.com", "2025550144"), person("c-3", "No Number", "none@example.com", null));
-      assert.deepEqual(buttons(byId(await page("#/contacts/c-1"), "consent-sms")), ["They agreed", "They asked to stop"], role);
-      for (const id of ["c-2", "c-3"]) {
-        const card = byId(await page(`#/contacts/${id}`), "consent-sms");
-        assert.deepEqual(buttons(card), ["They asked to stop"], `${role} ${id}`);
-        assert.ok(!has(card, "consent-sms-agree"), `${role} ${id}`);
-        // Email has an address: nothing changes there.
-        assert.deepEqual(buttons(byId(await page(`#/contacts/${id}`), "consent-email")), ["They agreed", "They asked to stop"], `${role} ${id}`);
-      }
-      // The kernel refuses what the page does not offer, in the same words.
-      await assert.rejects(client.recordConsent("c-2", "sms", "express"), (err: unknown) => err instanceof KernelApiError && err.status === 403 && err.code === "consent.refused" && err.message === NO_COUNTRY);
-      await assert.rejects(client.recordConsent("c-3", "sms", "express"), (err: unknown) => err instanceof KernelApiError && err.code === "consent.refused" && err.message === "This contact has no phone number, so consent to marketing text messages has nothing to be recorded for.");
-      assert.ok(!kernel.consents.has("c-2:sms") && !kernel.consents.has("c-3:sms"), role);
-      // A stop is recorded all the same.
-      await byId(await page("#/contacts/c-3"), "consent-sms-stop").on.click!();
-      assert.equal(sent.at(-1), '/api/contacts/c-3/consent {"channel":"sms","basis":"withdrawn"}', role);
-      assert.equal(kernel.consents.get("c-3:sms")?.consent.status, "withdrawn", role);
-    }
-  });
-
-  test("consent on record with no address a message can go to: the page says that no message goes, and why (issue #218)", async () => {
-    const { kernel, page } = await as("staff");
-    const implied: FakeConsent = { consent: { valid: true, basis: "implied", consentId: "k2", givenAt: "2026-12-01T10:00:00.000Z", source: "event-checkin", how: "purchase", expiresAt: "2028-12-01T10:00:00.000Z", recordedBy: null }, withdrawal: null };
-    kernel.contacts.push(person("c-1", "Kept As Typed", "typed@example.com", "2025550144"), person("c-2", "No Number", "none@example.com", null), person("c-3", "In Full", "full@example.com", "+12025550145"));
-    for (const id of ["c-1", "c-2", "c-3"]) kernel.consents.set(`${id}:sms`, implied);
-    // The number as typed: the consent is shown, and it is not said that messages can go.
-    let card = byId(await page("#/contacts/c-1"), "consent-sms");
-    assert.equal(textContent(byId(card, "consent-sms-line")), "No marketing text message goes to this person: there is no phone number a message can go to.");
-    assert.match(textContent(card), /Recorded byPlugin event-checkinHowThey bought from you/);
-    assert.equal(textContent(byId(card, "consent-sms-no-address")), `${NO_COUNTRY} Write the number with + and the country code under Details.`);
-    // No number at all.
-    card = byId(await page("#/contacts/c-2"), "consent-sms");
-    assert.equal(textContent(byId(card, "consent-sms-line")), "No marketing text message goes to this person: there is no phone number a message can go to.");
-    assert.ok(!has(card, "consent-sms-no-address"));
-    // A number in full: messages can go.
-    card = byId(await page("#/contacts/c-3"), "consent-sms");
-    assert.equal(textContent(byId(card, "consent-sms-line")), "Marketing text messages can go to this person.");
+    assert.equal(textContent(byId(view, "consent-email-hint")), "Add an email address under Details before you record that they agreed.");
+    assert.ok(!has(view, "consent-email-no-address"), "no address is stored, so there is none to put right");
   });
 
   test("any role corrects a contact on its page: only the changed boxes are sent, and a refusal keeps the form", async () => {
@@ -1900,56 +1843,6 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     }
   });
 
-  test("a number stored without a country code, for a contact who asked to stop text messages: written another way by a Marketer or Staff it stays as stored, and the page says who can change it (issue #218)", async () => {
-    for (const role of ROLES) {
-      const { kernel, sent, page } = await as(role);
-      kernel.contacts.push(person("c-1", "Pat Example", "pat@example.com", "2025550143"));
-      kernel.consents.set("c-1:sms", stoppedBy("STOP reply"));
-      const open = () => page("#/contacts/c-1");
-      let view = await open();
-      // The kernel's reason, and who can write the number in full, are said beside it.
-      assert.equal(
-        textContent(byId(view, "consent-sms-no-address")),
-        role === "owner"
-          ? `${NO_COUNTRY} Write the number with + and the country code under Details.`
-          : `${NO_COUNTRY} This person asked to stop marketing text messages, so only an Owner can write the number with + and the country code under Details.`,
-        role,
-      );
-      await byId(view, "contact-edit").on.click!();
-      // The same digits with "+" in front: the stored number written another way.
-      await byId(await open(), "form-contact-edit").on.submit!({ name: "Pat Q. Example", email: "pat@example.com", phone: "+2025550143" });
-      assert.deepEqual(sent, [`/api/contacts/c-1 {"name":"Pat Q. Example","phone":"+2025550143"}`], role);
-      view = await open();
-      assert.ok(!has(view, "form-contact-edit"), "the save went through, so the form is closed");
-      const status = byId(view, "contact-status");
-      if (role === "owner") {
-        assert.equal(textContent(status), "The contact was changed.");
-        assert.equal(status.attrs.class, "notice ok");
-        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.phone, "+2025550143");
-      } else {
-        assert.equal(textContent(status), "The contact was changed. The phone number stays as it is stored: this person asked to stop marketing text messages, and only an Owner can change their phone number.", role);
-        assert.equal(status.attrs.class, "notice", "said plainly, not as a success");
-        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.phone, "2025550143");
-        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.name!.text, "Pat Q. Example", "the rest was saved");
-
-        // The number alone: nothing is changed, and the page says why.
-        await byId(view, "contact-edit").on.click!();
-        await byId(await open(), "form-contact-edit").on.submit!({ name: "Pat Q. Example", email: "pat@example.com", phone: "002025550143" });
-        view = await open();
-        assert.equal(textContent(byId(view, "contact-status")), "Nothing was changed. The phone number stays as it is stored: this person asked to stop marketing text messages, and only an Owner can change their phone number.", role);
-        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.phone, "2025550143");
-
-        // Another number is refused.
-        await byId(view, "contact-edit").on.click!();
-        await byId(await open(), "form-contact-edit").on.submit!({ name: "Pat Q. Example", email: "pat@example.com", phone: "+12025550199" });
-        view = await open();
-        assert.equal(alert(view), "Could not change the contact.This contact asked to stop getting marketing text messages, and that is kept with the contact. Only an Owner can change their phone number. Nothing was saved.", role);
-        assert.equal(kernel.contacts.find((c) => c.id === "c-1")!.phone, "2025550143");
-      }
-      assert.equal(kernel.consents.get("c-1:sms")!.consent.status, "withdrawn", "the stop stays with the contact");
-    }
-  });
-
   test("recording what a person said: an Owner records both, and \"agreed\" is offered only until it stands", async () => {
     const { kernel, sent, page } = await as("owner");
     kernel.contacts.push(pat());
@@ -1963,7 +1856,6 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.ok(has(byId(view, "consent-email"), "contact-status"), "the answer is in the card whose button was pressed, not at the top of the page");
     assert.match(textContent(byId(view, "consent-email")), /^EmailAgreedMarketing email can go to this person\.Addresspat@example\.comRecorded byOwnerHowThey told your teamWhen/);
     assert.deepEqual(buttons(byId(view, "consent-email")), ["They asked to stop"]);
-    assert.match(textContent(byId(view, "consent-sms")), /None recorded/, "the other channel is untouched");
 
     await byId(view, "consent-email-stop").on.click!();
     view = await open();
@@ -1976,12 +1868,12 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
   test("recording what a person said: a Marketer records \"agreed\", but not after a stop, and the kernel refuses a page older than the stop", async () => {
     const { kernel, client, page } = await as("marketer");
     kernel.contacts.push(pat(), person("c-2", "Alex Example", "alex@example.com", null));
-    let view = await page("#/contacts/c-1");
-    assert.deepEqual(buttons(byId(view, "consent-sms")), ["They agreed", "They asked to stop"]);
-    await byId(view, "consent-sms-agree").on.click!();
-    view = await page("#/contacts/c-1");
-    assert.equal(textContent(byId(view, "contact-status")), "Recorded: this person agreed to marketing text messages.");
-    assert.equal(kernel.consents.get("c-1:sms")!.consent.valid, true);
+    let view = await page("#/contacts/c-2");
+    assert.deepEqual(buttons(byId(view, "consent-email")), ["They agreed", "They asked to stop"]);
+    await byId(view, "consent-email-agree").on.click!();
+    view = await page("#/contacts/c-2");
+    assert.equal(textContent(byId(view, "contact-status")), "Recorded: this person agreed to marketing email.");
+    assert.equal(kernel.consents.get("c-2:email")!.consent.valid, true);
 
     // After a stop the button is gone, and the page says who can.
     kernel.consents.set("c-2:email", stoppedBy("unsubscribe link"));
@@ -1995,7 +1887,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     kernel.consents.set("c-1:email", stoppedBy("unsubscribe link"));
     await byId(old, "consent-email-agree").on.click!();
     view = await page("#/contacts/c-1");
-    assert.equal(alert(view), "Could not record it.This contact withdrew consent to marketing email. Only an Owner can record that they asked for these messages again, or the contact can sign up again through a form and confirm it.");
+    assert.equal(alert(view), "Could not record it.This contact withdrew consent to marketing email. Only an Owner can record that they asked for these messages again.");
     assert.equal(findAll(byId(view, "consent-email"), (e) => e.attrs.role === "alert").length, 1, "the refusal is in the card whose button was pressed");
     assert.equal(kernel.consents.get("c-1:email")!.consent.status, "withdrawn");
     assert.ok(!has(view, "consent-email-confirm"), "a Marketer is not asked to confirm what only an Owner may do");
@@ -2005,10 +1897,8 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     const { kernel, client, page } = await as("staff");
     kernel.contacts.push(pat());
     let view = await page("#/contacts/c-1");
-    for (const channel of ["email", "sms"]) {
-      assert.deepEqual(buttons(byId(view, `consent-${channel}`)), ["They asked to stop"], channel);
-      assert.equal(textContent(byId(view, `consent-${channel}-hint`)), "Only an Owner or a Marketer can record that a person agreed.");
-    }
+    assert.deepEqual(buttons(byId(view, "consent-email")), ["They asked to stop"]);
+    assert.equal(textContent(byId(view, "consent-email-hint")), "Only an Owner or a Marketer can record that a person agreed.");
     await assert.rejects(client.recordConsent("c-1", "email", "express"), refused("consent.refused"));
     assert.equal(kernel.consents.size, 0);
     await byId(view, "consent-email-stop").on.click!();
@@ -2122,7 +2012,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
   test("a press on a contact's page that is still on the screen while another contact loads does nothing (issue #218)", async () => {
     const { kernel, sent, page, hold } = await as("owner");
     kernel.contacts.push(pat(), person("c-2", "Alex Example", "alex@example.com", "+12025550144"));
-    kernel.consents.set("c-1:sms", stoppedBy("STOP reply"));
+    kernel.consents.set("c-1:email", stoppedBy("unsubscribe link"));
     kernel.suppressions.push(complaint());
     // The first contact's page as it is drawn at each step a person can be on.
     const open = () => page("#/contacts/c-1");
@@ -2133,13 +2023,13 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     await byId(await open(), "contact-delete").on.click!();
     const deleting = await open();
     await byId(deleting, "contact-delete-cancel").on.click!();
-    await byId(await open(), "consent-sms-agree").on.click!();
+    await byId(await open(), "consent-email-agree").on.click!();
     const lifting = await open();
-    await byId(lifting, "consent-sms-agree-cancel").on.click!();
+    await byId(lifting, "consent-email-agree-cancel").on.click!();
     await byId(await open(), "suppression-remove-s-1").on.click!();
     const removing = await open();
     await byId(removing, "suppression-remove-cancel-s-1").on.click!();
-    assert.ok(has(editing, "form-contact-edit") && has(deleting, "contact-delete-now") && has(lifting, "consent-sms-agree-now") && has(removing, "suppression-remove-now-s-1"));
+    assert.ok(has(editing, "form-contact-edit") && has(deleting, "contact-delete-now") && has(lifting, "consent-email-agree-now") && has(removing, "suppression-remove-now-s-1"));
     assert.deepEqual(sent, []);
 
     // The second contact is opened and is slow to load: until it has, the
@@ -2149,15 +2039,14 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     await slow.asked;
     const presses: [VNode, string][] = [
       [plain, "consent-email-agree"],
-      [plain, "consent-email-stop"],
       [plain, "contact-edit"],
       [plain, "contact-delete"],
       [plain, "suppression-remove-s-1"],
       [editing, "contact-edit-cancel"],
       [deleting, "contact-delete-now"],
       [deleting, "contact-delete-cancel"],
-      [lifting, "consent-sms-agree-now"],
-      [lifting, "consent-sms-agree-cancel"],
+      [lifting, "consent-email-agree-now"],
+      [lifting, "consent-email-agree-cancel"],
       [removing, "suppression-remove-now-s-1"],
       [removing, "suppression-remove-cancel-s-1"],
     ];
@@ -2168,14 +2057,15 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
     assert.deepEqual(sent, [], "nothing goes to the kernel, for either contact");
     assert.deepEqual(kernel.contacts.map((c) => [c.id, c.name?.text, c.email, c.phone]), [["c-1", "Pat Example", "pat@example.com", "+12025550143"], ["c-2", "Alex Example", "alex@example.com", "+12025550144"]]);
-    assert.deepEqual([...kernel.consents.keys()], ["c-1:sms"]);
+    assert.deepEqual([...kernel.consents.keys()], ["c-1:email"]);
+    assert.equal(kernel.consents.get("c-1:email")!.consent.status, "withdrawn");
     assert.equal(kernel.suppressions.length, 1);
     // The second contact's page is as the kernel has it: no form, no confirm step, no answer.
     const view = await page("#/contacts/c-2");
     assert.ok(!has(view, "form-contact-edit") && !has(view, "contact-status"));
     assert.equal(findAll(view, (e) => e.attrs.class === "confirm" || e.attrs.role === "alert" || (e.attrs.id ?? "").endsWith("-confirm")).length, 0);
     assert.deepEqual(buttons(byId(view, "contact-delete-card")), ["Delete on request"]);
-    for (const channel of ["email", "sms"]) assert.deepEqual(buttons(byId(view, `consent-${channel}`)), ["They agreed", "They asked to stop"], channel);
+    assert.deepEqual(buttons(byId(view, "consent-email")), ["They agreed", "They asked to stop"]);
   });
 
   test("an answer that comes after another contact was opened is not shown on that contact's page: a save, a stop, \"agreed\", a suppression entry and a deletion (issue #218)", async () => {
@@ -2270,12 +2160,10 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       const { kernel, page } = await as(role);
       kernel.contacts.push(pat());
       kernel.consents.set("c-1:email", agreedBy("Owner"));
-      kernel.suppressions.push(complaint(), { id: "s-2", channel: "sms", address: "+12025550143", reason: "hard_bounce", source: "generic", createdAt: "2026-12-08T08:00:00.000Z" });
+      kernel.suppressions.push(complaint());
       const view = await page("#/contacts/c-1");
       assert.match(textContent(byId(view, "consent-email")), /^EmailAgreedOn the suppression listNo marketing email goes to this person while the email address is on the suppression list\./);
       assert.match(textContent(byId(view, "consent-email-suppression-0")), /^On the suppression list\. This person marked an earlier email as spam, so no marketing email is sent to this address\.Since [^.]*\.Only an Owner can remove an entry from the suppression list\.$/);
-      // The kernel's words for a bounce already say who can remove it.
-      assert.match(textContent(byId(view, "consent-sms-suppression-0")), /^On the suppression list\. Text messages to this number failed permanently, so nothing more is sent to it\. An Owner can remove it from the suppression list once the number works again\.Since [^.]*\.$/);
       assert.equal(findAll(view, (e) => (e.attrs.id ?? "").startsWith("suppression-remove")).length, 0, role);
     }
 
@@ -2319,23 +2207,23 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     kernel.suppressions.push(
       { id: "s-3", channel: "email", address: null, reason: "hard_bounce", source: "generic", createdAt: "2026-12-07T08:00:00.000Z" },
       complaint(),
-      { id: "s-2", channel: "sms", address: "+12025550150", reason: "stop", source: "example-sms", createdAt: "2026-12-08T08:00:00.000Z" },
+      { id: "s-2", channel: "email", address: "old@example.com", reason: "hard_bounce", source: "example-mail", createdAt: "2026-12-08T08:00:00.000Z" },
     );
     const open = () => page("#/contacts/suppressions");
     const cards = (n: VNode) => findAll(n, (e) => e.attrs.class === "card" && (e.attrs.id ?? "").startsWith("suppression-"));
     let view = await open();
     // What the list holds, and what it does not: an unsubscribe by the link is a stop on the contact.
-    assert.equal(textContent(byId(view, "suppressions-holds")), "The addresses a provider reported: a permanent bounce, a spam complaint or a STOP reply. An address on this list gets no marketing, whatever its contact agreed to; after a permanent bounce it gets nothing at all.");
+    assert.equal(textContent(byId(view, "suppressions-holds")), "The addresses a provider reported: a permanent bounce or a spam complaint. An address on this list gets no marketing, whatever its contact agreed to; after a permanent bounce it gets nothing at all.");
     assert.equal(textContent(byId(view, "suppressions-not-unsubscribes")), "An unsubscribe by the link in an email is not on this list. It is kept with the contact as a stop: open the contact to see it, or to record that they agreed again.");
     assert.equal(textContent(byId(view, "suppressions-no-consent")), "Removing an entry gives no consent by itself: marketing goes to that person only if they agreed.");
     assert.equal(byTag(byId(view, "suppressions"), "table").length, 0, "blocks, not a table: nothing scrolls sideways on a phone");
     assert.deepEqual(cards(view).map((c) => c.attrs.id), ["suppression-s-1", "suppression-s-2", "suppression-s-3"], "the newest first");
     const first = byId(view, "suppression-s-1");
-    assert.match(textContent(first), /^EmailMarked as spamAddresspat@example\.comWhyThis person marked an earlier email as spam, so no marketing email is sent to this address\.SinceDec 9, 2026[^C]*ContactPat <i>Example<\/i>Reported byA provider's signed reportRemove from the list$/);
+    assert.match(textContent(first), /^Marked as spamAddresspat@example\.comWhyThis person marked an earlier email as spam, so no marketing email is sent to this address\.SinceDec 9, 2026[^C]*ContactPat <i>Example<\/i>Reported byA provider's signed reportRemove from the list$/);
     assert.equal(byTag(first, "a")[0].attrs.href, "#/contacts/c-1");
     assert.equal(byTag(first, "i").length, 0, "a contact's name is text");
-    assert.match(textContent(byId(view, "suppression-s-2")), /^Text messagesReplied STOPAddress\+12025550150WhyThis person replied STOP, so no marketing text messages are sent to this number\.Since.*ContactNo contact has this addressReported byPlugin example-sms/);
-    assert.match(textContent(byId(view, "suppression-s-3")), /^EmailBouncedAddressNot kept: its contact was deleted on request/);
+    assert.match(textContent(byId(view, "suppression-s-2")), /^BouncedAddressold@example\.comWhyEmail to this address bounced permanently, so nothing more is sent to it\.[^S]*Since.*ContactNo contact has this addressReported byPlugin example-mail/);
+    assert.match(textContent(byId(view, "suppression-s-3")), /^BouncedAddressNot kept: its contact was deleted on request/);
 
     await byId(view, "suppression-remove-s-2").on.click!();
     view = await open();
@@ -2385,7 +2273,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.match(await email("demo-contact-4"), /^EmailNone recorded/);
     assert.match(await email("demo-contact-5"), /^EmailAgreedOn the suppression list/);
     assert.match(await email("demo-contact-6"), /^EmailNone recorded/);
-    assert.equal(findAll(await shell.render(parseHash("#/contacts/suppressions")), (e) => e.attrs.class === "card" && (e.attrs.id ?? "").startsWith("suppression-")).length, 3);
+    assert.equal(findAll(await shell.render(parseHash("#/contacts/suppressions")), (e) => e.attrs.class === "card" && (e.attrs.id ?? "").startsWith("suppression-")).length, 2);
   });
 });
 
@@ -2479,7 +2367,7 @@ describe("sidebar and Home (issue #154)", () => {
       listKinds: async () => [{ name: "event-checkin.session", title: "Session", plural: "<b>Sessions</b>", owner: "event-checkin", fields: [] }],
       runAction: async () => ({ n: 7 }),
       listApprovals: async (f: { state?: string }) => (f.state === "pending" ? [{ approvalId: "a1" }] : f.state === "approved" ? [failed, { approvalId: "a3", state: "approved", plugin: failed.plugin, payload: failed.payload }] : []),
-      getSendingLimits: async () => ({ settings: { campaignRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 }, sentToday: 3 }),
+      getSendingLimits: async () => ({ settings: { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 }, sentToday: 3 }),
       ...over,
     }) as unknown as KernelClient;
   const links = (n: VNode) => findAll(n, (e) => e.tag === "a").map((a) => a.attrs.href);
@@ -2794,6 +2682,23 @@ describe("shell plumbing", () => {
     assert.match(textContent(page), /Mo Marketer.*Marketer.*Invited/);
     await byId(page, "hide-invite").on.click!();
     assert.ok(!JSON.stringify(await shell.render(parseHash("#/team"))).includes(code));
+  });
+
+  test("the approve switch: a checkbox on create, shown per token and changed with its button", async () => {
+    const { shell } = await setup();
+    let page = await shell.render(parseHash("#/tokens"));
+    assert.ok(!byId(page, "f-new-token-mayApprove").attrs.checked, "off by default");
+    assert.match(textContent(byId(page, "may-approve-note")), /cannot tell who answered/);
+    await byId(page, "form-new-token").on.submit!({ userId: "user_owner", label: "Plain" });
+    await byId(await shell.render(parseHash("#/tokens")), "form-new-token").on.submit!({ userId: "user_owner", label: "Trusted", mayApprove: true });
+    page = await shell.render(parseHash("#/tokens"));
+    const rows = findAll(byId(page, "tokens"), (e) => e.tag === "tr" && (e.attrs.id ?? "").startsWith("token-"));
+    assert.match(textContent(rows[0]), /Plain.*Active\s*No Turn on/);
+    assert.match(textContent(rows[1]), /Trusted.*Active\s*Yes Turn off/);
+    const id = rows[0].attrs.id!.slice("token-".length);
+    await byId(page, `approve-switch-${id}`).on.click!();
+    page = await shell.render(parseHash("#/tokens"));
+    assert.match(textContent(byId(page, `token-${id}`)), /Yes Turn off/);
   });
 
   // Issue #214.

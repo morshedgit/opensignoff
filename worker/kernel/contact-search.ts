@@ -21,7 +21,9 @@ const bad = (m: string): never => {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const short = (v: unknown, what: string, max = 100): string => (typeof v === "string" && v.length >= 1 && v.length <= max ? v : bad(`${what} must be text of 1 to ${max} characters`));
 
-export async function searchContacts(env: KernelEnv, input: unknown, now = Date.now()): Promise<ContactSearchResult> {
+// `by`: a plugin's call (CRM.searchContacts). It may match only its own
+// contact fields, and timeline entries only with crm.timeline.read.
+export async function searchContacts(env: KernelEnv, input: unknown, by?: { plugin: string; timeline: boolean }, now = Date.now()): Promise<ContactSearchResult> {
   if (!isObj(input)) bad("the search must be an object");
   const s = input as ContactSearch & Record<string, unknown>;
   for (const k of Object.keys(s)) if (!["tags", "fields", "event", "limit"].includes(k)) bad(`unknown search field ${k}`);
@@ -41,6 +43,7 @@ export async function searchContacts(env: KernelEnv, input: unknown, now = Date.
     for (const f of s.fields) {
       if (!isObj(f)) bad("each field condition must be an object");
       const key = short(f.field, "field", 81);
+      if (by && !key.startsWith(`${by.plugin}.`)) bad(`${key} is not one of this plugin's contact fields; a plugin searches only its own (${by.plugin}.<field>)`);
       const decl = declared.get(key) ?? bad(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
       const type = decl.type;
       const dot = key.indexOf(".");
@@ -66,6 +69,7 @@ export async function searchContacts(env: KernelEnv, input: unknown, now = Date.
   if (s.event !== undefined) {
     const e = s.event;
     if (!isObj(e)) bad("event must be an object");
+    if (by && !by.timeline) bad("searching by timeline entries needs the scope crm.timeline.read");
     let sql = "SELECT 1 FROM timeline t WHERE t.contact_id = c.id AND t.kind = ?";
     binds.push(short(e.kind, "event.kind"));
     if (e.source !== undefined) {

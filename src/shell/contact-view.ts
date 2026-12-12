@@ -1,11 +1,10 @@
 // One contact's page (issue #218, docs/kernel.md sections 17 and 19).
 //
-// Every role sees the contact's details and, for email and for text
-// messages, what a marketing message to this person would rely on: the
-// state, who recorded it, how and when, and whether the address is on the
-// suppression list and why. Any role corrects the name, email or phone and
-// records "They asked to stop"; the email or phone of a contact who asked to
-// stop on that channel is changed by an Owner only. An Owner or a Marketer
+// Every role sees the contact's details and what a marketing email to this
+// person would rely on: the state, who recorded it, how and when, and
+// whether the address is on the suppression list and why. Any role corrects
+// the name, email or phone and records "They asked to stop"; the email of a
+// contact who asked to stop is changed by an Owner only. An Owner or a Marketer
 // records "They agreed"; after a stop only an Owner can. That is the one
 // place where a person lifts a stop, so a confirmation says what it means
 // first. An Owner also removes a suppression entry here, after a
@@ -34,13 +33,11 @@ export type ContactOptions = {
   format?: FormatOptions;
 };
 
-export type ConsentChannel = "email" | "sms";
-const CHANNELS: readonly ConsentChannel[] = ["email", "sms"];
-// The words for each channel. `none`, `can` and `stays` are whole phrases so
-// "email" and "text messages" each read right.
+export type ConsentChannel = "email";
+const CHANNELS: readonly ConsentChannel[] = ["email"];
+// The words for the channel. `none`, `can` and `stays` are whole phrases.
 const WORDS = {
   email: { title: "Email", messages: "marketing email", address: "email address", add: "an email address", none: "No marketing email goes", can: "marketing email can go", stays: "marketing email stays blocked" },
-  sms: { title: "Text messages", messages: "marketing text messages", address: "phone number", add: "a phone number", none: "No marketing text message goes", can: "marketing text messages can go", stays: "marketing text messages stay blocked" },
 } as const;
 
 // The answer to the last action. With a channel it is shown in that
@@ -71,15 +68,12 @@ const HOW_AGREED: Record<string, string> = {
   [BY_USER]: "They told your team",
   [BY_USER_MCP]: "They told your team, and it was recorded through an MCP client",
   "public form": "They ticked the consent box on a public form",
-  purchase: "They bought from you",
-  enquiry: "They asked you something",
 };
 const HOW_STOPPED: Record<string, string> = {
   [BY_USER]: "They told your team",
   [BY_USER_MCP]: "They told your team, and it was recorded through an MCP client",
   "unsubscribe link": "They pressed the unsubscribe link in an email",
   "spam complaint": "They marked an email as spam",
-  "STOP reply": "They replied STOP to a text message",
   [DNC_REMOVED]: "Their address was taken off the do-not-contact list, which gives no consent",
 };
 
@@ -210,7 +204,7 @@ export class ContactView {
       st && (!st.channel || loaded instanceof Error) ? statusBox(st) : null,
       this.#details(contact, live),
       h("h2", {}, "Marketing consent"),
-      h("p", { class: "muted" }, "What a marketing message to this person relies on, for each way of reaching them. Record only what the person told you: each record is kept with your name and the time."),
+      h("p", { class: "muted" }, "What a marketing email to this person relies on. Record only what the person told you: each record is kept with your name and the time."),
       loaded instanceof Error ? errorBox("Could not load the consent records.", errorMessages(loaded)) : CHANNELS.map((channel) => this.#channel(me, contact, channel, loaded[channel], live)),
       this.#deletion(live),
     );
@@ -235,7 +229,7 @@ export class ContactView {
               h(
                 "span",
                 {},
-                "Delete this contact for good? Their history and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email and phone go on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.",
+                "Delete this contact for good? Their history and consent records are removed, waiting messages to them are withdrawn, and every plugin is told to delete what it keeps. Their email address goes on the do-not-contact list, so they never get marketing again, even if they are added back. This cannot be undone.",
               ),
               hOn("button", { type: "button", class: "danger", id: "contact-delete-now" }, { click: live(() => this.deleteContact()) }, "Delete for good"),
               hOn("button", { type: "button", id: "contact-delete-cancel" }, { click: live(() => ((this.#confirm = null), this.#o.onChange())) }, "Cancel"),
@@ -297,30 +291,29 @@ export class ContactView {
     );
   }
 
-  // One way of reaching the person: the state, the record behind it, the
+  // The email channel: the state, the record behind it, the
   // suppression list, and what this role may record.
   #channel(me: WorkspaceUser, contact: ContactSummary, channel: ConsentChannel, c: ChannelConsent, live: Live): VNode {
     const w = WORDS[channel];
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     const when = (iso: string) => h("time", { datetime: iso }, fmt(iso));
-    const address = channel === "email" ? contact.email : contact.phone;
+    const address = contact.email;
     const s = c.consent;
     const stop = stopped(c);
     const listed = !s.valid && s.status === "do_not_contact";
     const suppressed = c.suppressions.length > 0;
     // Whether the channel has an address a message can go to is the kernel's
     // answer, never worked out here (consent.ts noAddressFor): its sentence
-    // when the contact has no address, or a phone number the kernel cannot
-    // put in full international form; null when there is one.
+    // when the contact has no address, or one that is not valid; null when
+    // there is one.
     const noAddress = c.noAddress;
     // An address is stored, and it is not one a message can go to.
     const unusable = !!address && noAddress !== null;
 
     // Who recorded it, how and when.
-    const rows: [string, VNode | string][] = [[channel === "email" ? "Address" : "Number", address ? one(address) : h("span", { class: "muted" }, channel === "email" ? "No email address" : "No phone number")]];
+    const rows: [string, VNode | string][] = [["Address", address ? one(address) : h("span", { class: "muted" }, "No email address")]];
     if (s.valid) {
       rows.push(["Recorded by", recorder(s.recordedBy, s.source)], ["How", HOW_AGREED[s.how] ?? one(s.how)], ["When", when(s.givenAt)]);
-      if (s.confirmedAt) rows.push(["Confirmed by email", when(s.confirmedAt)]);
     } else if (stop) {
       if (c.withdrawal) rows.push(["Recorded by", recorder(c.withdrawal.recordedBy, "core")], ["How", HOW_STOPPED[c.withdrawal.how] ?? one(c.withdrawal.how)], ["When", when(c.withdrawal.at)]);
       else if (s.at) rows.push(["When", when(s.at)]);
@@ -341,7 +334,7 @@ export class ContactView {
             : `${cap(w.can)} to this person.`
         : `${w.none} to this person.`;
     // What puts an address right that is not one, under Details.
-    const fix = channel === "sms" ? "write the number with + and the country code" : "correct the address";
+    const fix = "correct the address";
 
     // The kernel's rules (worker/kernel/consent.ts recordByUser), so no role
     // is shown a button the kernel would refuse: "agreed" needs an address a
@@ -484,11 +477,7 @@ export class ContactView {
       this.#editing = false;
       this.#editKeep = null;
       const done = answer?.changed ? "The contact was changed." : "Nothing was changed.";
-      // The kernel left the stored number as it is (a Marketer or Staff wrote
-      // it another way, and the person asked to stop text messages).
-      this.#status = answer?.phoneKept
-        ? { kind: "note", messages: [done, "The phone number stays as it is stored: this person asked to stop marketing text messages, and only an Owner can change their phone number."] }
-        : { kind: "ok", messages: [done] };
+      this.#status = { kind: "ok", messages: [done] };
     } catch (err) {
       if (this.#gone(epoch)) return;
       // The form stays open with what was typed.

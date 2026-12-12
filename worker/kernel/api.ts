@@ -43,18 +43,17 @@ import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
-import { SEND_SCOPE } from "./sends.ts";
+import { activeRules, SEND_SCOPE, stopRule } from "./sends.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./team.ts";
-import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop, type Channel } from "./consent.ts";
+import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
 import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
-import { PhoneSettingsError, phoneSettings, setPhoneSettings } from "./phone.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
-import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
+import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { resolveChannel } from "./outbound.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
@@ -422,15 +421,12 @@ route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
 
 // A person adds or corrects a contact in the app (issue #218): name, email
 // and phone. The write is the one the MCP save_contact tool makes
-// (contact-save.ts), so its rules hold here too: the phone is kept in full
-// international form, and a change is noted on the timeline with who made
-// it. Any role, as for save_contact: every role already reads contacts, and
-// a plugin's action can save one for whoever that action allows. One rule
-// depends on the role: the email or phone of a contact who asked to stop on
-// that channel is changed by an Owner only. A Marketer or Staff is refused
-// (409 contact.stop-kept, which says who can), and a number of theirs that
-// is the stored one written another way leaves the stored number as it is
-// (`phoneKept` in the answer).
+// (contact-save.ts), so its rules hold here too: a change is noted on the
+// timeline with who made it. Any role, as for save_contact: every role
+// already reads contacts, and a plugin's action can save one for whoever
+// that action allows. One rule depends on the role: the email of a contact
+// who asked to stop is changed by an Owner only. A Marketer or Staff is
+// refused (409 contact.stop-kept, which says who can).
 //
 // POST /contacts adds a contact (201) and never changes one: when the email
 // or the phone finds a contact, nothing is written, and the answer (200) is
@@ -451,9 +447,8 @@ function contactInput(body: Record<string, unknown>): ContactInput | Response {
 }
 function contactSaveError(err: unknown): Response {
   if (err instanceof crm.AddressKept) {
-    const [messages, address] = err.channel === "sms" ? ["text messages", "phone number"] : ["email", "email address"];
     // Only a Marketer or Staff gets here: an Owner's save has no guard.
-    return apiError(409, "contact.stop-kept", `This contact asked to stop getting marketing ${messages}, and that is kept with the contact. Only an Owner can change their ${address}. Nothing was saved.`);
+    return apiError(409, "contact.stop-kept", "This contact asked to stop getting marketing email, and that is kept with the contact. Only an Owner can change their email address. Nothing was saved.");
   }
   if (err instanceof crm.ContactUnknown) return apiError(404, "contact.unknown", "No such contact.");
   if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
@@ -477,11 +472,8 @@ route("POST", "/contacts/:id", ANY_ROLE, async (c) => {
   if (input instanceof Response) return input;
   try {
     const user = c.get("user");
-    const { contact, changed, phoneKept } = await saveContactByUser(c.env, input, { userId: user.id, role: user.role, via: "app" }, { id: c.req.param("id")! });
-    // `phoneKept`: the number a Marketer or Staff sent is the stored one
-    // written another way, and the stored one was left as it is for the
-    // contact's stop.
-    return c.json({ contact, changed, ...(phoneKept ? { phoneKept: true } : {}) });
+    const { contact, changed } = await saveContactByUser(c.env, input, { userId: user.id, role: user.role, via: "app" }, { id: c.req.param("id")! });
+    return c.json({ contact, changed });
   } catch (err) {
     return contactSaveError(err);
   }
@@ -601,6 +593,13 @@ route("GET", "/pages", ANY_ROLE, async (c) => {
 });
 
 // Immediate, with no sign-off: it takes something down from the public.
+// Standing rules that are active; an Owner or a Marketer switches one off.
+route("GET", "/rules", ANY_ROLE, async (c) => c.json({ rules: await activeRules(c.env) }));
+route("POST", "/rules/:id/stop", OWNER_MARKETER, async (c) => {
+  if (!(await stopRule(c.env, c.req.param("id") ?? ""))) return apiError(404, "rule.unknown", "No active standing rule has this id.");
+  return c.json({ ok: true });
+});
+
 route("POST", "/pages/unpublish", OWNER_MARKETER, async (c) => {
   const path = c.get("body").path;
   if (typeof path !== "string") return apiError(400, "input.invalid", "path must be the path of a live page, such as /holidays.");
@@ -726,17 +725,6 @@ route("POST", "/settings/email", OWNER, async (c) => {
   }
 });
 
-route("GET", "/settings/phone", ANY_ROLE, async (c) => c.json({ settings: await phoneSettings(c.env) }));
-
-route("POST", "/settings/phone", OWNER, async (c) => {
-  try {
-    return c.json({ settings: await setPhoneSettings(c.env, c.get("body"), c.get("user").id) });
-  } catch (err) {
-    if (err instanceof PhoneSettingsError) return apiError(400, "input.invalid", err.message);
-    throw err;
-  }
-});
-
 // Sending limits (issue #164): anyone may read them and today's count; an
 // Owner changes them and sees every change (raising a limit is logged).
 route("GET", "/settings/sending", ANY_ROLE, async (c) => {
@@ -755,11 +743,11 @@ route("POST", "/settings/sending", OWNER, async (c) => {
 });
 
 // `consent` is the decision a send relies on. `stops` (issue #218, for the
-// contact's page) is what else the page shows per channel: the stop on
-// record, with how it was made and who recorded it; the suppression list's
-// entries for the contact's address there, in the kernel's words; and
-// `noAddress`, why the contact has no address on the channel that "agreed"
-// could be recorded for (consent.ts noAddressFor), or null when it has one.
+// contact's page) is what else the page shows: the stop on record, with how
+// it was made and who recorded it; the suppression list's entries for the
+// contact's email address, in the kernel's words; and `noAddress`, why the
+// contact has no address that "agreed" could be recorded for (consent.ts
+// noAddressFor), or null when it has one.
 //
 // Every role reads all of it. Any role can also give a contact an address
 // (the routes above), so for an address the reader knows this answers
@@ -773,13 +761,11 @@ route("GET", "/contacts/:id/consent", ANY_ROLE, async (c) => {
   const contact = await crm.getContact(c.env, id);
   if (!contact) return apiError(404, "contact.unknown", "No such contact.");
   const owner = c.get("user").role === "owner";
-  const stopsOn = async (channel: Channel) => {
-    const address = channel === "email" ? contact.email : contact.phone;
-    const [withdrawal, entries, noAddress] = await Promise.all([standingStop(c.env, id, channel), address ? suppressionsFor(c.env, channel, address) : [], noAddressFor(c.env, channel, address)]);
-    return { withdrawal, suppressions: entries.map((e) => ({ ...(owner ? { id: e.id } : {}), reason: e.reason, text: suppressedText(e.reason, channel), since: e.since })), noAddress };
-  };
-  const [email, sms, emailStops, smsStops] = await Promise.all([consentFor(c.env, id, "email"), consentFor(c.env, id, "sms"), stopsOn("email"), stopsOn("sms")]);
-  return c.json({ consent: { marketing: { email, sms } }, stops: { email: emailStops, sms: smsStops } });
+  const channel = "email";
+  const address = contact.email;
+  const [email, withdrawal, entries] = await Promise.all([consentFor(c.env, id, channel), standingStop(c.env, id, channel), address ? suppressionsFor(c.env, channel, address) : []]);
+  const stops = { withdrawal, suppressions: entries.map((e) => ({ ...(owner ? { id: e.id } : {}), reason: e.reason, text: suppressedText(e.reason, channel), since: e.since })), noAddress: noAddressFor(channel, address) };
+  return c.json({ consent: { marketing: { email } }, stops: { email: stops } });
 });
 
 // Any role records a withdrawal (a person at the front desk hears "stop");
@@ -904,6 +890,13 @@ route("POST", "/mcp/tokens", OWNER, async (c) => {
 route("POST", "/mcp/tokens/:id/revoke", OWNER, async (c) => {
   const ok = await revokeMcpToken(c.env, c.req.param("id")!);
   return ok ? c.json({ ok: true }) : apiError(404, "token.unknown", "No active token with this id.");
+});
+
+// The approve switch: { mayApprove: boolean }. With it on, an AI client
+// holding the token may decide approvals its user's role may decide.
+route("POST", "/mcp/tokens/:id/approve-switch", OWNER, async (c) => {
+  const r = await setMcpTokenMayApprove(c.env, c.req.param("id")!, c.get("body"));
+  return r.ok ? c.json({ info: r.info }) : apiError(r.status, r.code, r.message);
 });
 
 api.all("*", () => apiError(404, "route.unknown", "No such route."));
