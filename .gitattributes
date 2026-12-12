@@ -1,0 +1,2 @@
+# Icons are copied into the release package byte for byte (issue #216): LF on every platform.
+*.svg text eol=lf
