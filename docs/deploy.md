@@ -160,7 +160,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
      claude mcp list
      ```
 
-   - claude.ai or the desktop app: add a custom connector with the URL `$B/mcp`, choose a fixed credential sent as a request header, and set `Authorization` to `Bearer <token>`. Not verified.
+   - Claude, as a custom connector (the token card in the shell shows the same steps and has a button to copy the token and one to copy the address): in Claude, open Customize, then Connectors, and add a custom connector; paste the server address, `$B/mcp`; for "Sign-in method" choose "API key"; for "Send as" choose "Authorization: Bearer"; paste the token alone, without the word Bearer. Where the dialog has "Request headers" instead, the header name is `Authorization` and the value is `Bearer ` followed by the token, sent exactly as typed. The steps are taken from Claude's connector documentation, read 2026-12-11 (the "Request headers" line is not from that reading, docs/mcp.md section 6); it says a Free plan allows one custom connector and does not say whether the phone apps can add one. Not yet tried against a deployed kernel (docs/mcp.md section 6).
 
    Then ask Claude to read the contract and build a plugin; approve the install in the shell's inbox (`$B/#/approvals`).
 
@@ -168,7 +168,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
     1. In the Cloudflare dashboard, enable Email Routing and verify one destination address.
     2. Onboard the sending domain: **Compute** > **Email Service** > **Email Sending** > **Onboard Domain** (Cloudflare adds the SPF, DKIM, DMARC and bounce records; Workers Paid; the domain must use Cloudflare DNS). Until then Email Service sends only to the account's verified addresses.
     3. Uncomment `"send_email": [{ "name": "EMAIL" }]` in `wrangler.jsonc` and deploy.
-    4. As the Owner, set the sender with `POST $B/api/settings/email` (`fromAddress` on that domain, optional `fromName` and `replyTo`; no shell screen yet), and the business name and address under **Settings**, **Business**: every email carries them in its footer. `GET $B/api/settings/email` shows `connected: true` once the binding is deployed.
+    4. As the Owner, open **Settings**, **Business** in the shell and set both parts: the business name and address (every email carries them in its footer), and under **Email sender** the from address on that domain, with an optional from name and reply address (issue #214; the route is `POST $B/api/settings/email`). The same part says "Email channel: connected" once the binding is deployed (`GET $B/api/settings/email`: `connected: true`, `carrier: "cloudflare-email"`). Until both are set, a campaign email is refused when it is asked for (`campaign.no-business`, `campaign.no-sender`).
 
 Later deploys: `npm run deploy -- --workers-dev` again (another instance: `npm run deploy -- --workers-dev --new-worker`). Secrets stay; the database is found again. To rotate a secret: `npx wrangler secret put <NAME>` on the deployed Worker (another instance: add `--name <instance>`, or the command changes the live `opensignoff` Worker's secret). Changing `VAULT_KEY` makes stored plugin credentials unreadable; enter them again after. It also breaks every unsubscribe link already sent (the page still says unsubscribed but nothing is withdrawn) and empties the suppression list in effect; do not change `VAULT_KEY` once marketing email has gone out.
 

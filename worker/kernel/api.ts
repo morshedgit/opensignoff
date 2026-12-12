@@ -56,6 +56,7 @@ import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
+import { resolveChannel } from "./outbound.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 import { changeAutomationState, listAutomations, requestAutomation } from "./automations.ts";
 import { CampaignInputError, campaignRecipients, createCampaign, getCampaign, listCampaigns, RECIPIENTS_PAGE, stopCampaign } from "./campaigns.ts";
@@ -695,12 +696,21 @@ route("POST", "/settings/business", OWNER, async (c) => {
 
 // The sender of every email (issue #156): from address, optional name and
 // reply-to. Owners set it; `connected` says whether the deploy has the
-// Cloudflare Email Service binding at all.
-route("GET", "/settings/email", ANY_ROLE, async (c) => c.json({ sender: await getEmailSender(c.env), connected: c.env.EMAIL !== undefined }));
+// Cloudflare Email Service binding at all. `carrier` (issue #214) is what
+// would carry an email now, by the send path's own choice (outbound.ts
+// resolveChannel, as the campaign card's channelConnected): "plugin:<name>"
+// for the provider plugin an Owner picked, "cloudflare-email", "test-email"
+// on a test deploy, or null when no email can be sent.
+const emailCarrier = async (env: KernelEnv): Promise<string | null> => {
+  const r = await resolveChannel(env, "email");
+  return r.ok ? r.channel.name : null;
+};
+
+route("GET", "/settings/email", ANY_ROLE, async (c) => c.json({ sender: await getEmailSender(c.env), connected: c.env.EMAIL !== undefined, carrier: await emailCarrier(c.env) }));
 
 route("POST", "/settings/email", OWNER, async (c) => {
   try {
-    return c.json({ sender: await setEmailSender(c.env, c.get("body"), { userId: c.get("user").id }), connected: c.env.EMAIL !== undefined });
+    return c.json({ sender: await setEmailSender(c.env, c.get("body"), { userId: c.get("user").id }), connected: c.env.EMAIL !== undefined, carrier: await emailCarrier(c.env) });
   } catch (err) {
     if (err instanceof EmailSettingsError) return apiError(400, "input.invalid", err.message);
     throw err;

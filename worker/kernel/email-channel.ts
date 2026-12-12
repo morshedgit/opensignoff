@@ -214,6 +214,7 @@ export async function prepareEmail(env: KernelEnv, message: ContactMessage, ref:
 export function cloudflareEmailChannel(env: KernelEnv, binding: EmailBinding): OutboundChannel {
   return {
     name: EMAIL_CHANNEL_NAME,
+    fromEmailSender: true,
     async send(to: string, message: ContactMessage, ref: OutboundRef): Promise<SendOutcome> {
       const prepared = await prepareEmail(env, message, ref);
       if (!prepared.ok) return prepared;

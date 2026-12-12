@@ -11,6 +11,7 @@ import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import { CONTRACT_VERSION, CORE_EVENTS, migrationFiles, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
+import { CHANNELS, ConsentRefused, MCP_AGREED_ROLES, recordThroughMcp, stoppedOn, type Channel, type McpStatement } from "./consent.ts";
 import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE } from "./contract-text.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, wrapFieldView } from "./contact-fields.ts";
@@ -820,6 +821,94 @@ export const MCP_TOOLS: McpTool[] = [
       // Plugin-declared details (issue #168): wrapped as plugin text and data.
       const fields = (await contactFieldsView(ctx.env, id)).map(wrapFieldView);
       return { contact: { ...contactView(contact)!, fields }, timeline, deals };
+    },
+  },
+  {
+    name: "save_contact",
+    description:
+      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone: that message waits for its own approval. "agreed" needs an Owner or a Marketer and an address on that channel. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so the email or phone of a contact who asked to stop on that channel cannot be changed here. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
+    access: ANY,
+    effect: "write",
+    inputSchema: obj({
+      email: { type: "string", maxLength: 254 },
+      phone: { type: "string", maxLength: 40 },
+      name: { type: "string", maxLength: 200 },
+      notes: { type: "string", maxLength: 5000 },
+      tags: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 40 } },
+      consent: {
+        type: "object",
+        description: 'What the person said about marketing messages, per channel, for example {"email": "agreed"}.',
+        properties: { email: { enum: ["agreed", "asked_to_stop"] }, sms: { enum: ["agreed", "asked_to_stop"] } },
+        minProperties: 1,
+        additionalProperties: false,
+      },
+    }),
+    handler: async (a, ctx) => {
+      const { consent, ...fields } = a as { consent?: Partial<Record<Channel, McpStatement>> } & Record<string, unknown>;
+      // A stop first: it is recorded whatever happens to an "agreed" in the
+      // same call.
+      const statements = CHANNELS.flatMap((channel) => {
+        const statement = consent?.[channel];
+        return statement ? [{ channel, statement }] : [];
+      }).sort((x, y) => Number(x.statement === "agreed") - Number(y.statement === "agreed"));
+      // Who may say "agreed". A call that holds one from anyone else, and no
+      // stop, is refused before anything is written. With a stop in the same
+      // call the contact and the stop are saved first, and the "agreed" is
+      // refused after them (recordThroughMcp checks the role again).
+      const mayAgree = ctx.user.role === "owner" || ctx.user.role === "marketer";
+      if (!mayAgree && statements.some((s) => s.statement === "agreed") && !statements.some((s) => s.statement === "asked_to_stop")) throw new ToolError("consent.refused", `${MCP_AGREED_ROLES} Nothing was saved.`);
+      const messagesOn = (channel: Channel) => (channel === "sms" ? "text messages" : "email");
+      // A contact's "stop" is kept with the contact, not with the address. So
+      // this tool does not give such a contact another address on that
+      // channel: the stop would be left behind, and "agreed" could then be
+      // recorded for the old address on a new contact.
+      const keepStoppedAddress: crm.AddressGuard = async (change) => {
+        if (!(await stoppedOn(ctx.env, change.contactId, change.channel))) return;
+        throw new ToolError(
+          "contact.stop-kept",
+          `This contact asked to stop getting marketing ${messagesOn(change.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${change.channel === "sms" ? "phone number" : "email address"}, because the stop would be left behind. Nothing was saved.`,
+        );
+      };
+      // The kernel's own contact write, under "core" like every other record
+      // the kernel makes for a workspace user; who it was is on the timeline.
+      const saved = await crmCall(() => crm.saveContact(ctx.env, CORE_REQUESTER, fields as Parameters<typeof crm.saveContact>[2], null, keepStoppedAddress));
+      const id = saved.contact.id;
+      if (saved.changed) {
+        await crm.appendHistory(ctx.env, CORE_REQUESTER, id, {
+          kind: "contact.saved",
+          summary: saved.created ? "A workspace user added this contact through an MCP client" : "A workspace user changed this contact's details through an MCP client",
+          data: { by: ctx.user.id, via: "mcp", created: saved.created, fields: Object.keys(fields).sort() },
+        });
+      }
+      const recorded: Partial<Record<Channel, { statement: McpStatement; consentId?: string; alreadyRecorded?: true }>> = {};
+      // Only an "agreed" is ever refused.
+      const refusals: { channel: Channel; reason: string }[] = [];
+      for (const s of statements) {
+        try {
+          const r = await recordThroughMcp(ctx.env, id, s.channel, s.statement, ctx.user);
+          recorded[s.channel] = { statement: s.statement, ...(r.consentId !== null ? { consentId: r.consentId } : {}), ...(r.already ? { alreadyRecorded: true as const } : {}) };
+        } catch (err) {
+          if (!(err instanceof ConsentRefused)) throw err;
+          refusals.push({ channel: s.channel, reason: err.message });
+        }
+      }
+      const out = { contact: contactView(saved.contact), created: saved.created, changed: saved.changed, ...(Object.keys(recorded).length > 0 ? { consent: recorded } : {}) };
+      if (refusals.length > 0) {
+        // The refusal is the answer; what was saved all the same is said
+        // first, in words: the contact, and each statement that was recorded
+        // (a stop in the same call always is).
+        const kept = [
+          ...(saved.created ? ["the contact was added"] : saved.changed ? ["the contact's details were saved"] : []),
+          ...statements.flatMap((s) => {
+            const r = recorded[s.channel];
+            return r ? [`${s.statement === "asked_to_stop" ? "the contact's request to stop" : "consent to"} marketing ${messagesOn(s.channel)} was ${r.alreadyRecorded ? "already on record" : "recorded"}`] : [];
+          }),
+        ];
+        const not = statements.length === 1 ? "the consent was not recorded" : `consent to marketing ${refusals.map((r) => messagesOn(r.channel)).join(" and ")} was not recorded`;
+        const lead = kept.length > 0 ? `${[kept.slice(0, -1).join(", "), kept.at(-1)].filter(Boolean).join(" and ")}, but ${not}.` : `${not}.`;
+        throw new ToolError("consent.refused", `${lead[0].toUpperCase()}${lead.slice(1)} ${refusals.map((r) => r.reason).join(" ")}`, out);
+      }
+      return { ...out, note: `${saved.created ? "The contact was added." : saved.changed ? "The contact's details were saved." : "The contact's details were already as given."} Nothing was sent.` };
     },
   },
   // ----------------------------------------------------------------- segments (issue #158)

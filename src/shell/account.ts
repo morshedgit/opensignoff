@@ -9,7 +9,14 @@
 // shows an invite code or an MCP token only until the person clicks "Done"
 // or leaves the page. The kernel returns each of them once and keeps only a
 // hash, so after that it cannot be shown again.
+//
+// One exception the person asks for (issue #214): "Copy token" on the token
+// card puts the shown MCP token on the clipboard, inside that click and
+// nowhere else. The token is read from memory when the button is pressed; it
+// is never an attribute of the page, and the note about the copy never
+// repeats it.
 import { KernelApiError, type Invite, type KernelClient, type McpTokenInfo, type Role, type WorkspaceUser } from "./client.ts";
+import type { Copy, CopyOutcome } from "./clipboard.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type Attrs, type FormValues, type VNode } from "./vdom.ts";
@@ -34,8 +41,15 @@ export type AccountOptions = {
   // The site's origin (location.origin), for the addresses shown next to an
   // invite code or an MCP token. Left out in tests.
   origin?: string;
+  // Copies a shown value from inside a click (clipboard.ts, issue #214).
+  // Without it the Copy buttons say to copy by hand.
+  copy?: Copy;
   format?: FormatOptions;
 };
+
+// What the token card's Copy buttons copy, and the element that shows each.
+type Copied = "token" | "address";
+const COPY_SHOWN: Record<Copied, { id: string; word: string }> = { token: { id: "new-token", word: "token" }, address: { id: "mcp-address", word: "address" } };
 
 const str = (v: string | boolean | undefined): string => (typeof v === "string" ? v : "");
 
@@ -63,6 +77,8 @@ export class AccountViews {
   // Shown once: cleared by "Done", by leaving the page, and on sign-out.
   #shownInvite: Invite | null = null;
   #shownToken: { token: string; info: McpTokenInfo; userLabel: string } | null = null;
+  // What the last Copy button on the token card did. It goes with the card.
+  #copyNote: { what: Copied; outcome: CopyOutcome | "by-hand" } | null = null;
   #confirmRevoke: string | null = null;
   #confirmDisable: string | null = null;
   #confirmEnable: string | null = null;
@@ -92,6 +108,7 @@ export class AccountViews {
     }
     if (route !== "tokens") {
       this.#shownToken = null;
+      this.#copyNote = null;
       this.#confirmRevoke = null;
       this.#forms.delete("new-token");
       this.#forms.delete("tokens");
@@ -108,6 +125,7 @@ export class AccountViews {
     this.#forms.clear();
     this.#shownInvite = null;
     this.#shownToken = null;
+    this.#copyNote = null;
     this.#confirmRevoke = null;
     this.#confirmDisable = null;
     this.#confirmEnable = null;
@@ -547,25 +565,87 @@ export class AccountViews {
     );
   }
 
+  // The address an AI client connects to.
+  #mcpUrl(): string {
+    return `${this.#o.origin ?? ""}/mcp`;
+  }
+
   #tokenCard(shown: { token: string; info: McpTokenInfo; userLabel: string }): VNode {
-    const mcpUrl = `${this.#o.origin ?? ""}/mcp`;
+    const note = this.#copyNote;
+    const word = note ? COPY_SHOWN[note.what].word : "";
     return h(
       "div",
       { class: "card one-time", id: "shown-token", role: "status" },
       h("h2", {}, `New token "${shown.info.label}" for ${shown.userLabel}`),
       h("p", {}, h("strong", {}, "Copy it now."), " It is shown only this once: the server keeps only a fingerprint of it. Store it in your password manager."),
       h("pre", { class: "secret", id: "new-token" }, shown.token),
+      // Issue #214. Neither button carries the value: it is read when pressed.
+      h(
+        "p",
+        { class: "copy-buttons" },
+        hOn("button", { type: "button", id: "copy-token" }, { click: () => this.copyShown("token") }, "Copy token"),
+        " ",
+        hOn("button", { type: "button", id: "copy-address" }, { click: () => this.copyShown("address") }, "Copy address"),
+      ),
+      note
+        ? h(
+            "p",
+            { class: note.outcome === "copied" ? "notice ok" : "notice", id: "copy-note" },
+            note.outcome === "copied"
+              ? `The ${word} is copied.`
+              : note.outcome === "selected"
+                ? `Your browser did not allow copying, so the ${word} is selected instead. Copy it by hand.`
+                : `Copying is not available here. Select the ${word} and copy it by hand.`,
+          )
+        : null,
       h(
         "dl",
         { class: "meta" },
-        h("dt", {}, "Server URL"),
-        h("dd", {}, h("code", {}, mcpUrl)),
+        h("dt", {}, "Server address"),
+        h("dd", {}, h("code", { id: "mcp-address" }, this.#mcpUrl())),
         h("dt", {}, "Header"),
         h("dd", {}, h("code", {}, "Authorization: Bearer "), "followed by the token"),
       ),
-      h("p", { class: "muted" }, "How to add it to Claude Code or claude.ai: docs/deploy.md step 9 and docs/mcp.md section 6."),
-      hOn("button", { type: "button", id: "hide-token" }, { click: () => ((this.#shownToken = null), this.#o.onChange()) }, "Done, hide the token"),
+      // The steps in the words of Claude's own dialog (its connector
+      // documentation, read 2026-12-11; docs/mcp.md section 6).
+      h("h3", {}, "Add it to Claude"),
+      h(
+        "ol",
+        { class: "steps", id: "token-steps" },
+        h("li", {}, "In Claude, open Customize, then Connectors, and add a custom connector."),
+        h("li", {}, "Paste the server address."),
+        h("li", {}, 'For "Sign-in method", choose "API key".'),
+        h("li", {}, 'For "Send as", choose "Authorization: Bearer".'),
+        h("li", {}, "Paste the token alone, without the word Bearer."),
+      ),
+      // The dialog's other form: the person types the header's name and its
+      // whole value there, so the word Bearer is theirs to type.
+      h("p", { id: "token-steps-headers" }, 'Where the dialog has "Request headers" instead: the header name is ', h("code", {}, "Authorization"), " and the value is ", h("code", {}, "Bearer "), "followed by the token. The value is sent exactly as typed."),
+      h("p", { class: "muted" }, "Another AI client: give it the server address, and send the token in the header shown above."),
+      hOn("button", { type: "button", id: "hide-token" }, { click: () => ((this.#shownToken = null), (this.#copyNote = null), this.#o.onChange()) }, "Done, hide the token"),
     );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does. The copy
+  // starts before the first await here, so it runs inside the person's
+  // click. The token goes to the clipboard and nowhere else.
+  async copyShown(what: Copied): Promise<void> {
+    const shown = this.#shownToken;
+    if (!shown) return;
+    const epoch = this.#epoch;
+    const copy = this.#o.copy;
+    let outcome: CopyOutcome | "by-hand" = "by-hand";
+    if (copy) {
+      try {
+        outcome = await copy(what === "token" ? shown.token : this.#mcpUrl(), COPY_SHOWN[what].id);
+      } catch {
+        outcome = "by-hand";
+      }
+    }
+    // The card may be gone by now (Done, another page, signed out).
+    if (epoch !== this.#epoch || this.#shownToken !== shown) return;
+    this.#copyNote = { what, outcome };
+    this.#o.onChange();
   }
 
   async submitToken(v: FormValues, users: WorkspaceUser[]): Promise<void> {
@@ -580,6 +660,7 @@ export class AccountViews {
       if (epoch !== this.#epoch) return;
       const u = users.find((x) => x.id === r.info.userId);
       this.#shownToken = { token: r.token, info: r.info, userLabel: u ? `${u.name} (${u.email})` : r.info.userId };
+      this.#copyNote = null;
       this.#confirmRevoke = null;
       this.#forms.delete("new-token");
       this.#forms.delete("tokens");
@@ -595,7 +676,10 @@ export class AccountViews {
       await this.#o.client.revokeMcpToken(t.id);
       this.#forms.set("tokens", { kind: "ok", messages: [`Token "${t.label}" is revoked. Any AI client using it is refused from now on.`] });
       // The shown token is gone too if it was this one.
-      if (this.#shownToken?.info.id === t.id) this.#shownToken = null;
+      if (this.#shownToken?.info.id === t.id) {
+        this.#shownToken = null;
+        this.#copyNote = null;
+      }
     } catch (err) {
       this.#forms.set("tokens", { kind: "error", messages: errorMessages(err) });
     }
