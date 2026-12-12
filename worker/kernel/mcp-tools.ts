@@ -826,7 +826,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "save_contact",
     description:
-      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone: that message waits for its own approval. "agreed" needs an Owner or a Marketer and an address on that channel. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so the email or phone of a contact who asked to stop on that channel cannot be changed here. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
+      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client. Saving sends nothing. consent, when given, records what the person said about marketing messages on a channel (email or sms): "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing messages on that channel; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a message or a campaign that relies on it when the card is made says so, and an approved automation does not send on it alone: that message waits for its own approval. "agreed" needs an Owner or a Marketer and an address on that channel; a phone number is one only when it is in full international form (+ and the country code) or the workspace\'s default country completes it. It is refused for a contact who asked to stop on that channel, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email or phone of a contact who asked to stop on that channel: a call that gives another one is refused and saves nothing, and a phone number that finds the contact written another way leaves the stored number as it is while the rest is saved, also when that same call records the stop. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
     access: ANY,
     effect: "write",
     inputSchema: obj({
@@ -859,19 +859,30 @@ export const MCP_TOOLS: McpTool[] = [
       if (!mayAgree && statements.some((s) => s.statement === "agreed") && !statements.some((s) => s.statement === "asked_to_stop")) throw new ToolError("consent.refused", `${MCP_AGREED_ROLES} Nothing was saved.`);
       const messagesOn = (channel: Channel) => (channel === "sms" ? "text messages" : "email");
       // A contact's "stop" is kept with the contact, not with the address. So
-      // this tool does not give such a contact another address on that
-      // channel: the stop would be left behind, and "agreed" could then be
-      // recorded for the old address on a new contact.
-      const keepStoppedAddress: crm.AddressGuard = async (change) => {
-        if (!(await stoppedOn(ctx.env, change.contactId, change.channel))) return;
-        throw new ToolError(
-          "contact.stop-kept",
-          `This contact asked to stop getting marketing ${messagesOn(change.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${change.channel === "sms" ? "phone number" : "email address"}, because the stop would be left behind. Nothing was saved.`,
-        );
-      };
+      // this tool never changes the stored email or phone of a contact who
+      // asked to stop on that channel (crm.ts saveContact and its guard):
+      // another address is refused, because the stop would be left behind
+      // and "agreed" could then be recorded for the old address on a new
+      // contact; and a number that found the contact in another form leaves
+      // the stored number as it is, because the lookup matches loosely and
+      // rewriting it could move the contact to another number just the same.
+      // A stop this call itself records counts for that second case: it is
+      // said for the number in the call, so the write before it must not
+      // move the contact away from that number either.
+      const stopping = new Set(statements.filter((s) => s.statement === "asked_to_stop").map((s) => s.channel));
+      const keepsAddress: crm.AddressGuard = async ({ contactId, channel, same }) => (same && stopping.has(channel)) || (await stoppedOn(ctx.env, contactId, channel));
       // The kernel's own contact write, under "core" like every other record
       // the kernel makes for a workspace user; who it was is on the timeline.
-      const saved = await crmCall(() => crm.saveContact(ctx.env, CORE_REQUESTER, fields as Parameters<typeof crm.saveContact>[2], null, keepStoppedAddress));
+      const saved = await crmCall(() => crm.saveContact(ctx.env, CORE_REQUESTER, fields as Parameters<typeof crm.saveContact>[2], null, keepsAddress)).catch((err) => {
+        if (!(err instanceof crm.AddressKept)) throw err;
+        throw new ToolError(
+          "contact.stop-kept",
+          `This contact asked to stop getting marketing ${messagesOn(err.channel)}, and that is kept with the contact. An MCP client cannot change the contact's ${err.channel === "sms" ? "phone number" : "email address"}, because the stop would be left behind. Nothing was saved.`,
+        );
+      });
+      // The stored number was left alone, so the answer says so: the contact
+      // does not hold the number as the call wrote it.
+      const phoneKept = saved.phoneKept ? "The contact's phone number stays as it is stored, because the contact asked to stop getting marketing text messages." : null;
       const id = saved.contact.id;
       if (saved.changed) {
         await crm.appendHistory(ctx.env, CORE_REQUESTER, id, {
@@ -896,9 +907,10 @@ export const MCP_TOOLS: McpTool[] = [
       if (refusals.length > 0) {
         // The refusal is the answer; what was saved all the same is said
         // first, in words: the contact, and each statement that was recorded
-        // (a stop in the same call always is).
+        // (a stop in the same call always is). A number left as stored is
+        // said last.
         const kept = [
-          ...(saved.created ? ["the contact was added"] : saved.changed ? ["the contact's details were saved"] : []),
+          ...(saved.created ? ["the contact was added"] : saved.changed ? [phoneKept ? "the contact's details other than the phone number were saved" : "the contact's details were saved"] : []),
           ...statements.flatMap((s) => {
             const r = recorded[s.channel];
             return r ? [`${s.statement === "asked_to_stop" ? "the contact's request to stop" : "consent to"} marketing ${messagesOn(s.channel)} was ${r.alreadyRecorded ? "already on record" : "recorded"}`] : [];
@@ -906,9 +918,18 @@ export const MCP_TOOLS: McpTool[] = [
         ];
         const not = statements.length === 1 ? "the consent was not recorded" : `consent to marketing ${refusals.map((r) => messagesOn(r.channel)).join(" and ")} was not recorded`;
         const lead = kept.length > 0 ? `${[kept.slice(0, -1).join(", "), kept.at(-1)].filter(Boolean).join(" and ")}, but ${not}.` : `${not}.`;
-        throw new ToolError("consent.refused", `${lead[0].toUpperCase()}${lead.slice(1)} ${refusals.map((r) => r.reason).join(" ")}`, out);
+        throw new ToolError("consent.refused", [`${lead[0].toUpperCase()}${lead.slice(1)}`, ...refusals.map((r) => r.reason), ...(phoneKept ? [phoneKept] : [])].join(" "), out);
       }
-      return { ...out, note: `${saved.created ? "The contact was added." : saved.changed ? "The contact's details were saved." : "The contact's details were already as given."} Nothing was sent.` };
+      const done = saved.created
+        ? "The contact was added."
+        : saved.changed
+          ? phoneKept
+            ? "The contact's details other than the phone number were saved."
+            : "The contact's details were saved."
+          : phoneKept
+            ? null
+            : "The contact's details were already as given.";
+      return { ...out, note: [done, phoneKept, "Nothing was sent."].filter(Boolean).join(" ") };
     },
   },
   // ----------------------------------------------------------------- segments (issue #158)

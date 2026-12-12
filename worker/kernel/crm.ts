@@ -140,17 +140,38 @@ export async function upsertContact(env: KernelEnv, source: string, input: Conta
 // that changes nothing writes nothing). For the kernel's own callers: the MCP
 // save_contact tool notes a change on the timeline (issue #214). The
 // contract's upsertContact result stays `{ contact, created }`.
-// `guard`, when given, is asked before a stored email or phone is replaced
-// by a different one, and refuses the whole write by throwing (save_contact
-// keeps the address a contact's "stop" belongs to). The forms one phone
-// number may be stored in are one number (phone.ts phoneForms): a write that
-// only moves the stored number to its full form does not ask.
 // `source` "core" is the kernel writing for a workspace user (the MCP
 // save_contact tool): no plugin caused its event, so it is not counted
 // against a plugin's write budget (events.ts), as in appendHistory below.
-export type AddressChange = { contactId: string; channel: "email" | "sms"; from: string; to: string };
-export type AddressGuard = (change: AddressChange) => Promise<void>;
-export async function saveContact(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null = null, guard?: AddressGuard): Promise<{ contact: Contact; created: boolean; changed: boolean }> {
+//
+// `guard`, when given, is asked whenever the write would change the stored
+// email or phone of an existing contact, and answers whether that address
+// must stay exactly as it is (save_contact: the contact asked to stop on
+// that channel, and a stop is kept with the contact). When it must:
+// - a typed number that found the contact, in any form the lookup accepts
+//   (phone.ts phoneForms; `same` in the question), leaves the stored number
+//   as it is, and the rest of the write goes on (`phoneKept` in the result).
+//   The number is not even moved to its full form: the lookup matches
+//   loosely on purpose, so a number stored without its "+" is found by more
+//   than one full number, and settling the contact on one of them would
+//   leave the other free to be saved as a new contact;
+// - any other email or phone refuses the whole write (AddressKept), and
+//   nothing is written.
+// An email finds a contact only when it is the stored one, so a different
+// email is always another address. A contact with no address on the channel
+// can be given one, and a write without a guard (a plugin's, through the
+// stub) changes addresses as before.
+export type AddressChange = { contactId: string; channel: "email" | "sms"; same: boolean };
+export type AddressGuard = (change: AddressChange) => Promise<boolean>;
+export class AddressKept extends Error {
+  readonly channel: "email" | "sms";
+  constructor(channel: "email" | "sms") {
+    super(`the contact's stored ${channel === "sms" ? "phone" : "email"} is kept`);
+    this.channel = channel;
+  }
+}
+export type SavedContact = { contact: Contact; created: boolean; changed: boolean; phoneKept: boolean };
+export async function saveContact(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null = null, guard?: AddressGuard): Promise<SavedContact> {
   try {
     return await upsertContactOnce(env, source, input, cause, guard);
   } catch (err) {
@@ -161,7 +182,7 @@ export async function saveContact(env: KernelEnv, source: string, input: Contact
   }
 }
 
-async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null, guard?: AddressGuard): Promise<{ contact: Contact; created: boolean; changed: boolean }> {
+async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null, guard?: AddressGuard): Promise<SavedContact> {
   if (!isPlainObject(input)) return bad("input must be an object");
   for (const k of Object.keys(input)) if (!["email", "phone", "name", "notes", "tags"].includes(k)) bad(`unknown field ${k}`);
   const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
@@ -186,24 +207,33 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
       ...tagStatements(db, id, tags ?? []),
     ]);
     await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, causedBy, cause);
-    return { contact: (await getContact(env, id))!, created: true, changed: true };
+    return { contact: (await getContact(env, id))!, created: true, changed: true, phoneKept: false };
   }
   const mergedTags = [...new Set([...(JSON.parse(existing.tags) as string[]), ...(tags ?? [])])].slice(0, LIMITS.tags * 2);
   const next = { name: name ?? existing.name, email: email ?? existing.email, phone: phone ?? existing.phone, notes: notes ?? existing.notes, tags: JSON.stringify(mergedTags) };
+  // The guard, before anything is compared or written (saveContact above).
+  let phoneKept = false;
+  if (guard) {
+    if (existing.email !== null && next.email !== existing.email && (await guard({ contactId: existing.id, channel: "email", same: false }))) throw new AddressKept("email");
+    if (existing.phone !== null && next.phone !== existing.phone) {
+      // The typed number found this contact: the stored one in another form.
+      const same = phoneForms(input.phone, cc).includes(existing.phone);
+      if (await guard({ contactId: existing.id, channel: "sms", same })) {
+        if (!same) throw new AddressKept("sms");
+        next.phone = existing.phone;
+        phoneKept = true;
+      }
+    }
+  }
   const changed = next.name !== existing.name || next.email !== existing.email || next.phone !== existing.phone || next.notes !== existing.notes || next.tags !== existing.tags;
   // An upsert that changes nothing writes nothing and raises no event.
-  if (!changed) return { contact: toContact(existing), created: false, changed: false };
-  if (guard) {
-    if (existing.email !== null && next.email !== null && next.email !== existing.email) await guard({ contactId: existing.id, channel: "email", from: existing.email, to: next.email });
-    // Another number, not the stored one in another of its forms.
-    if (existing.phone !== null && phone !== undefined && !phoneForms(input.phone, cc).includes(existing.phone)) await guard({ contactId: existing.id, channel: "sms", from: existing.phone, to: phone });
-  }
+  if (!changed) return { contact: toContact(existing), created: false, changed: false, phoneKept };
   await db.batch([
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next.name, next.email, next.phone, next.notes, next.tags, now, existing.id),
     ...(next.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []),
   ]);
   await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, causedBy, cause);
-  return { contact: (await getContact(env, existing.id))!, created: false, changed: true };
+  return { contact: (await getContact(env, existing.id))!, created: false, changed: true, phoneKept };
 }
 
 // The public form mode of the contact write (issue #78, docs/public.md
