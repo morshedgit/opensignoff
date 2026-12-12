@@ -609,10 +609,13 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     assert.equal(r.approver.userId, owner.user.id);
   });
 
-  test("the requester is kernel-written, shown in the inbox heading, and cannot approve their own sign-off", async () => {
+  test("the requester is kernel-written, shown in the inbox heading, and may approve their own sign-off by role (issue #213)", async () => {
     const mc = await connect(tokens.marketer);
-    await fails(mc, "request_approval", ASK({ userId: marketer.user.id }), "approver.self");
     const oc = await connect(tokens.owner);
+    // An Owner may name themselves as approver; the ticket is in their own list and they approve it in the app.
+    const selfAsk = await ok(oc, "request_approval", ASK({ userId: owner.user.id }, "Self approver"));
+    assert.ok((await ok(oc, "list_approvals", {})).approvals.some((a: { approvalId: string }) => a.approvalId === selfAsk.approvalId));
+    assert.equal((await approveAsPerson(owner, selfAsk.approvalId)).state, "approved");
     const r = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }));
     const raw = (await k.get(`/test/approvals/${r.approvalId}`)).body;
     assert.deepEqual(raw.requestedBy, { userId: owner.user.id });
@@ -622,33 +625,28 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     assert.equal(asked.youAskedForIt, true, "the requester sees youAskedForIt");
     assert.equal(asked.youRanIt, undefined);
 
-    // The Owner, who asked, sees it marked as theirs and is not offered Approve.
+    // The Owner, who asked, sees it marked as theirs and is offered Approve.
     const mine = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
     assert.equal(mine.requestedBy.you, true);
     assert.equal(headline(mine), "Sign-off requested by workspace user owner@example.test (you)");
-    assert.ok(approvalProblems(mine).some((p) => /You asked for this sign-off/.test(p)));
-    // The decision route refuses it, even with the right digest.
-    const own = await A.post(`/approvals/${r.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(mine.payload) }, owner);
-    assert.equal(own.status, 403, JSON.stringify(own.body));
-    assert.equal(own.body.error.code, "approval.own_request");
-    // And so does the queue itself, for any other caller.
-    const direct = await k.post(`/test/approvals/${r.approvalId}/approve`, { userId: owner.user.id });
-    assert.equal(direct.status, 409, JSON.stringify(direct.body));
-    assert.equal((await k.get(`/test/approvals/${r.approvalId}`)).body.state, "pending");
+    assert.deepEqual(approvalProblems(mine), []);
+    // The Owner approves the ticket they asked for; no MCP tool can.
+    assert.equal((await approveAsPerson(owner, r.approvalId)).state, "approved");
 
     // The approver sees who asked and may approve.
-    const theirs = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
+    const r3 = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }, "Seen by the approver"));
+    const theirs = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r3.approvalId);
     assert.deepEqual(theirs.requestedBy, { userId: owner.user.id, email: "owner@example.test", name: "Owner", role: "owner", you: false });
     assert.equal(headline(theirs), "Sign-off requested by workspace user owner@example.test");
     assert.deepEqual(approvalProblems(theirs), []);
-    assert.equal((await approveAsPerson(marketer, r.approvalId)).state, "approved");
+    assert.equal((await approveAsPerson(marketer, r3.approvalId)).state, "approved");
 
     // The requester may still withdraw (reject) their own request.
     const r2 = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }, "Withdrawn"));
     assert.equal((await A.post(`/approvals/${r2.approvalId}/decision`, { decision: "reject", comment: "Not needed" }, owner)).status, 200);
 
     // A sign-off a plugin action asks for records the person who ran the
-    // action, who then cannot approve it, even when it names them.
+    // action; the person it names as approver may decide it.
     await installViaTestRoute(bundle({ name: "ask-probe", scopes: ["approvals.request"] }));
     const pr = await ok(mc, "call_plugin_action", { plugin: "ask-probe", action: "call", input: { o: { binding: "APPROVALS", method: "request", args: [ASK({ userId: marketer.user.id })] } } });
     const pid = pr.result.value.value.approvalId;
@@ -656,21 +654,17 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     const card = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === pid);
     assert.equal(card.requestedBy.you, true);
     assert.equal(headline(card), "Sign-off requested by plugin ask-probe");
-    assert.ok(approvalProblems(card).some((p) => /You asked for this sign-off/.test(p)));
-    const selfOk = await A.post(`/approvals/${pid}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, marketer);
-    assert.equal(selfOk.status, 403, JSON.stringify(selfOk.body));
-    assert.equal((await approveAsPerson(owner, pid)).state, "approved", "someone else may approve it");
+    assert.deepEqual(approvalProblems(card), []);
+    assert.equal((await approveAsPerson(marketer, pid)).state, "approved", "the named approver may approve it, though they ran the action");
     // The same action run by no person (here the test route) names no requester.
     const anon = await k.post("/test/plugins/ask-probe/actions/call", { input: { o: { binding: "APPROVALS", method: "request", args: [ASK({ userId: marketer.user.id })] } } });
     assert.equal((await k.get(`/test/approvals/${anon.body.result.value.approvalId}`)).body.requestedBy, undefined);
 
     // A ticket stored before this change (requester only inside the request)
-    // is backfilled, so the queue's own guard covers it.
+    // is backfilled, so its requester can read it.
     const legacy = await k.post("/test/approvals/legacy-requested", { requester: owner.user.id, approver: marketer.user.id });
     const lid = legacy.body.ticket.approvalId;
     assert.deepEqual((await k.get(`/test/approvals/${lid}`)).body.requestedBy, { userId: owner.user.id });
-    assert.equal((await k.post(`/test/approvals/${lid}/approve`, { userId: owner.user.id })).status, 409);
-    assert.equal((await k.get(`/test/approvals/${lid}`)).body.state, "pending");
   });
 
   test("the approver's notification names the requester, as the inbox card does (issue #31)", async () => {
@@ -1013,9 +1007,9 @@ export default {
   });
 });
 
-// Issue #167: turning on an automation over MCP keeps the requester rule.
+// Issue #167: turning on an automation over MCP; the requester may approve it by role (issue #213).
 describe("automations over MCP", () => {
-  test("list_automations wraps the plugin's texts; request_automation makes a ticket its requester cannot approve, Owner included", async () => {
+  test("list_automations wraps the plugin's texts; request_automation makes a ticket its requester, an Owner, approves in the app", async () => {
     const c = await connect(tokens.owner);
     const list = await ok(c, "list_automations", { plugin: "salon-walkin" });
     assert.equal(list.automations.kind, "untrusted_data");
@@ -1029,13 +1023,9 @@ describe("automations over MCP", () => {
     assert.equal(seen.youAskedForIt, true);
     assertWrapped(seen, "get_approval");
     assert.equal(seen.request.kind, "untrusted_data");
-    const list2 = (await A.get("/approvals?state=all", owner)).body.approvals as { approvalId: string; payload: unknown }[];
-    const a = list2.find((x) => x.approvalId === r.approvalId)!;
-    const mine = await A.post(`/approvals/${r.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(a.payload as never) }, owner);
-    assert.equal(mine.status, 403);
-    assert.equal(mine.body.error.code, "approval.own_request");
-    // A Marketer sees it in their inbox and may approve it.
-    assert.equal((await approveAsPerson(marketer, r.approvalId)).state, "approved");
+    // The Owner who asked approves it in the app; Staff cannot.
+    assert.equal((await A.post(`/approvals/${r.approvalId}/decision`, { decision: "reject" }, staff)).status, 404);
+    assert.equal((await approveAsPerson(owner, r.approvalId)).state, "approved");
     const after = await ok(c, "list_automations", { plugin: "salon-walkin" });
     assert.equal(after.automations.value[0].current.state, "active");
   });

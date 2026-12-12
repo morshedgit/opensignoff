@@ -144,7 +144,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
 
    This works only while the workspace has no users. A second try says the workspace already has an owner. The session cookie is `__Host-`, `Secure`, `SameSite=Strict`; **Sign out** is at the top right of every page.
 
-7. Invite a second person. Demo 2 needs one, because whoever asks for a sign-off can never approve it. Open **Team**, fill in **Invite someone** (name, email, role) and click **Create invite code**. The page shows the address to open (`$B/#/invite`) and a one-time invite code. Send both to the person privately, for example through a password manager, then click **Done, hide the code**. The code is not shown again. It works once and for 72 hours; if it is lost or expires, click **New invite code** on their row (the old code stops working).
+7. Invite a second person. Demo 2 needs one: the named approver. Open **Team**, fill in **Invite someone** (name, email, role) and click **Create invite code**. The page shows the address to open (`$B/#/invite`) and a one-time invite code. Send both to the person privately, for example through a password manager, then click **Done, hide the code**. The code is not shown again. It works once and for 72 hours; if it is lost or expires, click **New invite code** on their row (the old code stops working).
 
    The person opens `$B/#/invite`, pastes the code, chooses a password and is signed in.
 
@@ -187,7 +187,7 @@ curl -s -o /dev/null -w "%{http_code}\n" $B/test/plugins                    # 40
 **Plugin resource limits (issue #15).** `PLUGIN_LIMITS` (5000 ms CPU, 500 subrequests) is set on every plugin Worker but local workerd does not enforce it. The probe plugin is the real bundle in `scripts/probes/limits-probe/` (manifest, ui.json, one migration, `worker.ts`; scope `crm.contacts.read`; actions `quick`, `burn`, `spam`). Test routes are 404 on a deploy, so use the MCP tools (a Claude Code session connected as in step 9; the token stays out of the command line as in section 5):
 
 1. Read the four files of `scripts/probes/limits-probe/` and pass them as the `bundle` of `request_install` (keys `manifest.json`, `ui.json`, `migrations/0001_init.sql`, `worker.ts`). Nothing is installed by that call.
-2. The owner approves the ticket in the shell's approval inbox (a requester cannot approve their own sign-off).
+2. The owner approves the ticket in the shell's approval inbox.
 3. `call_plugin_action` `limits-probe` `quick` with `{}`: expect `{ok:true}`.
 4. CPU. The loop is bounded by iteration count, not by the clock: on deployed Workers the clock does not advance during synchronous code, so a clock loop would only stop at the platform's own 30 s CPU limit and prove nothing about 5 s. Calibrate: call `burn` with `{"o":{"n":20000000}}` and time the call from the client (the plugin's own `ms` can read 0). Suppose it takes T seconds of mostly CPU; then scale `n` to about 2 x 5 / T x 20000000 (roughly 10 s of CPU) and call again. If the first call already fails, halve `n` until one completes, then scale. Expected: the scaled call fails with an error at roughly 5 s, well before 30 s. If it completes, the limit is not enforced; if it fails only near 30 s, the limit is not 5 s. Record the result in docs/loader.md.
 5. Subrequests: call `spam` with `{"o":{"count":600}}`. Expected: an error rather than `{done:600}`. Try `{"o":{"count":100}}` first: it must complete.

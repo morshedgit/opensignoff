@@ -866,15 +866,15 @@ describe("approval inbox", () => {
     assert.match(textContent(card), /Action run by\s*Owner, owner@example\.test \(owner\), that is you/);
   });
 
-  test("a Marketer is not offered Approve on a send their own action queued (issue #165)", async () => {
-    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" } };
+  test("a Marketer is offered Approve on a send their own action queued (issue #213)", async () => {
+    const payload = { kind: "contact_message", message: { contactId: "c1", channel: "sms", body: "Hi" }, recipient: { contactId: "c1", name: "A", email: null, phone: "5550001234" }, purpose: { kind: "marketing" }, consent: { valid: true, basis: "implied", consentId: "k1", givenAt: "2026-12-01T10:00:00Z", source: "salon-walkin", how: "purchase", expiresAt: "2028-12-01T10:00:00Z" } };
     const client = { listApprovals: async () => [{ approvalId: "q4", state: "pending", scope: "notify.contact", plugin: { name: "salon-walkin", displayName: "Salon walk-ins", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "m1", email: "marketer@example.test", name: "Marketer", role: "marketer", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q4");
-    assert.equal(byTag(card, "button").some((b) => b.attrs.value === "approve"), false, "Approve is not offered");
-    assert.match(textContent(card), /You ran the action that asked for this send, so an Owner or another Marketer must approve it/);
+    assert.ok(byTag(card, "button").some((b) => b.attrs.value === "approve"), "Approve is offered");
+    assert.doesNotMatch(textContent(card), /must approve it/);
   });
 
-  test("a sign-off a workspace user asked for names them in the heading; the requester is not offered Approve (issue #27)", async () => {
+  test("a sign-off a workspace user asked for names them in the heading; the requester is offered Approve like anyone (issue #213)", async () => {
     const payload = { kind: "request", title: "Holiday designs", items: [{ kind: "text", label: "Copy", text: "Sale" }] };
     const base = { state: "pending", scope: "approvals.request", plugin: { name: "core", displayName: "core", version: "" }, createdAt: "2026-12-02T10:00:00Z", payload };
     const requester = { userId: "u1", email: "ana@example.test", name: `Ana${RLO}`, role: "marketer" };
@@ -897,14 +897,14 @@ describe("approval inbox", () => {
     assert.equal(approveButtons(other).length, 1);
     const mine = byId(view, "approval-r-mine");
     assert.equal(textContent(byTag(mine, "h2")[0]), "Sign-off requested by workspace user ana@example.test (you)");
-    assert.equal(approveButtons(mine).length, 0);
-    assert.match(textContent(mine), /You asked for this sign-off, so someone else must approve it/);
+    assert.equal(approveButtons(mine).length, 1);
+    assert.doesNotMatch(textContent(mine), /must approve it/);
     assert.equal(approveButtons(byId(view, "approval-r-bad")).length, 0, "a malformed requester blocks Approve");
     const action = byId(view, "approval-r-action");
     assert.equal(textContent(byTag(action, "h2")[0]), "Sign-off requested by plugin promo");
     assert.match(textContent(action), /Action run byAna<U\+202E>, ana@example\.test \(marketer\), that is you/);
     assert.match(textContent(action), /Written by the plugin: the title, labels and contents below/);
-    assert.equal(approveButtons(action).length, 0, "whoever ran the action cannot approve it");
+    assert.equal(approveButtons(action).length, 1, "whoever ran the action may approve it");
   });
 
   test("a card whose requester has since been disabled says so, and Approve is still offered to someone else (issue #35)", async () => {
@@ -2411,3 +2411,33 @@ class FakeDocument {
     return new FakeText(data);
   }
 }
+
+describe("what the shell says after asking for a campaign or an automation (issue #213)", () => {
+  const me = { id: "u1", email: "ana@example.test", name: "Ana", role: "marketer" } as never;
+  test("both messages say an Owner or a Marketer approves it, and never that someone else must", async () => {
+    const { CampaignsView } = await import("../src/shell/campaigns-view.ts");
+    const { AutomationsView } = await import("../src/shell/automations-view.ts");
+    const camp = new CampaignsView({
+      client: {
+        listCampaigns: async () => [],
+        listSegments: async () => ({ segments: [] }),
+        createCampaign: async () => ({ campaignId: "c1", recipients: 3, ticket: { status: "pending_approval", approvalId: "t1" } }),
+      } as unknown as KernelClient,
+      onChange() {},
+    });
+    await camp.create({ name: "Winter", segmentId: "s1", channel: "email", body: "Hello" });
+    const campText = textContent(await camp.render(me));
+    assert.match(campText, /Asked\. 3 recipients are on its list; it waits for sign-off in the inbox \(t1\)\. An Owner or a Marketer approves it\./);
+    const auto = new AutomationsView({
+      client: {
+        listAutomations: async () => [{ name: "followUp", title: "Follow up", description: "d", workflow: "aftercare", trigger: { action: "checkIn" }, steps: [], messages: [], current: null, pendingApprovalId: "t2" }],
+        requestAutomation: async () => ({ approvalId: "t2" }),
+      } as unknown as KernelClient,
+      onChange() {},
+    });
+    await auto.request("salon-walkin", "followUp", { dailyCap: "5", endsAt: "2099-01-01" });
+    const autoText = textContent(await auto.render(me, "salon-walkin"));
+    assert.match(autoText, /Asked\. It waits for sign-off in the inbox \(t2\); an Owner or a Marketer approves it\./);
+    for (const text of [campText, autoText]) assert.doesNotMatch(text, /someone else must approve/i);
+  });
+});
