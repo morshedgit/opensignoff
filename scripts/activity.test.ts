@@ -327,6 +327,11 @@ describe("sends: n of m sent, the rest tomorrow", () => {
     assert.equal(viaMcp.id, `send:${approvalId}`);
     assert.deepEqual(viaMcp.message, { kind: "untrusted_text", text: "1 of 3 sent, the rest tomorrow", source: "plugin" });
     assert.deepEqual((await tool("get_activity", { id: `send:${approvalId}` })).value.activity.message.text, "1 of 3 sent, the rest tomorrow");
+
+    // Once the wait is over the queued emails are due, not held: they move.
+    assert.ok((await k.post(`/test/sends/${approvalId}/due`, {})).body.changed >= 1);
+    [e] = (await activityOf(staff, item.id)).activity;
+    assert.deepEqual({ state: e.state, message: e.message }, { state: "running", message: "1 of 3 sent" });
   });
 
   test("a send waiting on the plugin is done once the people left are sent to: a deleted contact does not keep it waiting", async () => {

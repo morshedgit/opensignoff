@@ -349,16 +349,21 @@ const counts = (e: ActivityEntry) => e.kind !== "approval" && UNFINISHED.include
 
 // Everything running and what finished in the last 7 days, newest first,
 // with the running count. `items` keeps the entries for those store things
-// (at most 100), looked up by item, not picked from the newest 100.
+// (at most 100), looked up by item: the newest few of each, so one busy
+// item cannot crowd out another's.
 export const ITEMS_MAX = 100;
+const PER_ITEM = 5;
 export async function listActivity(env: KernelEnv, user: Pick<User, "id" | "role">, o: { items?: readonly string[]; now?: number } = {}): Promise<{ activity: ActivityEntry[]; running: number }> {
   const db = await database(env);
   const now = o.now ?? Date.now();
   const since = new Date(now - RECENT_MS).toISOString();
   const items = o.items?.filter((i) => ITEM_ID.test(i)).slice(0, ITEMS_MAX);
-  const inItems = items ? ` AND item IN (${items.map(() => "?").join(", ") || "NULL"})` : "";
+  const ownSql = items
+    ? `SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY item ORDER BY started_at DESC) AS nth FROM activity
+        WHERE (state = 'running' OR finished_at > ?) AND item IN (${items.map(() => "?").join(", ") || "NULL"})) WHERE nth <= ${PER_ITEM}`
+    : `SELECT * FROM activity WHERE state = 'running' OR finished_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`;
   const [own, runs, sends, waiting] = await Promise.all([
-    db.prepare(`SELECT * FROM activity WHERE (state = 'running' OR finished_at > ?)${inItems} ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since, ...(items ?? [])).all<Row>(),
+    db.prepare(ownSql).bind(since, ...(items ?? [])).all<Row>(),
     // Workflow runs are for no item.
     items ? Promise.resolve({ results: [] as RunRow[] }) : db.prepare(`SELECT * FROM workflow_runs WHERE phase != 'done' OR updated_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since).all<RunRow>(),
     sendRows(env, { since, now: new Date(now).toISOString(), items }),
@@ -368,7 +373,7 @@ export async function listActivity(env: KernelEnv, user: Pick<User, "id" | "role
   let all = [...own.results.map(pluginEntry), ...runs.results.map((r) => runEntry(r, owner)), ...sends.map(sendEntry), ...waiting.map(approvalEntry)];
   if (items) all = all.filter((e) => e.item !== null && items.includes(e.item));
   all.sort(newestFirst);
-  return { activity: all.slice(0, LIST_LIMIT), running: all.filter(counts).length };
+  return { activity: items ? all : all.slice(0, LIST_LIMIT), running: all.filter(counts).length };
 }
 
 // One entry by its id, or null (an approval this user may not read is null).
