@@ -571,7 +571,9 @@ route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
   const req = a?.request as ItemTicket | undefined;
   if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.samples) return apiError(404, "approval.unknown", "No such approval.");
-  // Read-only: looking at a card must change nothing (no GATE, no writes).
+  // Read-only stubs: it cannot send, ask, emit, write to the store or the
+  // contacts, or reach the network. It can still write its own plugin
+  // database through ctx.sql.
   return viewFrame(c, a.plugin, req.samples, { id: req.item.id }, true);
 });
 
