@@ -19,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 // The one version this kernel accepts.
-export type ContractVersion = "0.6";
+export type ContractVersion = "0.7";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -284,54 +284,72 @@ export interface ApprovalsRequest {
 // never sent to.
 export type MessagePurpose = "marketing" | "transactional";
 
-export interface EmailContent {
+// Sending works on approvable items: things of a store kind that declares
+// `approval` (docs/store.md section 9). The kernel does not know what the
+// item is (a one-time email, a campaign, an automation); it knows only that
+// a person approved it.
+//
+// ask: freezes a digest of the item's fields, fixes who it may go to (the
+// contacts in its audience field, or for an automation the contact of each
+// later form post) and puts one card in the inbox.
+//
+// send: one email to one contact under an approved item. The plugin renders
+// each person's email itself ("Hi Ann"). Refused (it throws) unless the item
+// is approved, unchanged since, the contact is one it was approved for, the
+// plugin still holds gate.send, a channel is connected, the business is the
+// one approved, and this item was not already sent, or queued, to
+// this contact (an automation: for this form post); a skipped, failed or
+// cancelled email does not count. Then the kernel's checks
+// for each person apply: consent for marketing (none for an address on the
+// do-not-contact list), stops, the suppression list, the daily limit, and the
+// unsubscribe footer and headers on marketing email.
+export interface ItemSend {
+  // The id of an approved item of one of this plugin's kinds.
+  readonly under: string;
+  // A contact id.
+  readonly to: string;
   readonly subject: string;
   // The whole HTML of the email, styles, images and fonts included. The
   // kernel adds its footer after it.
   readonly html: string;
   // The plain-text version, for mail apps that show no HTML.
   readonly text: string;
+  // The kind's purpose; when given it must be the same.
+  readonly purpose?: MessagePurpose;
+}
+
+export interface SendResult {
+  readonly sendId: string;
+  // queued: waiting for the next day's sending limit. skipped: the kernel
+  // did not send it to this person (no consent, a stop, a bounce); reason
+  // says why. unknown: it may have been sent.
+  readonly status: "sent" | "queued" | "skipped" | "failed" | "unknown" | "cancelled";
+  readonly reason?: string;
+}
+
+export interface ItemApprovalStatus {
+  readonly approvalId: string;
+  // active: approved and still sending. changed: the item was saved since,
+  // so it needs a new approval. withdrawn: an Owner or a Marketer withdrew
+  // it, or the plugin was uninstalled. replaced: a newer approval of the
+  // same item took over.
+  readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";
   readonly purpose: MessagePurpose;
-}
-
-export interface SendRequest extends EmailContent {
-  // Contact ids, 1 to the workspace's recipient limit (2,000 unless an
-  // Owner changed it). The list is frozen when asked.
-  readonly to: readonly string[];
-}
-
-export interface SendStatus {
-  readonly approvalId: string;
-  readonly state: "pending" | "sending" | "done" | "stopped" | "rejected" | "expired" | "withdrawn" | "failed";
+  // "form.sent" for an automation.
+  readonly on: string | null;
+  // How many contacts it was approved for (0 for an automation).
   readonly recipients: number;
-  readonly sent: number;
-  readonly skipped: number;
-  readonly failed: number;
-}
-
-// A standing rule: on each form post to a page this plugin published, the
-// kernel sends this exact email to the contact the post names, with no
-// further approval and through the same per-recipient checks. `on` must be
-// "form.sent", the one event a person outside causes, so a rule can never
-// set itself off. Asking again replaces the rule once approved; an Owner or
-// a Marketer can switch a rule off at any time.
-export interface RuleRequest {
-  readonly on: string;
-  readonly send: EmailContent;
-}
-export interface RuleStatus {
-  readonly approvalId: string;
-  readonly on: string;
-  // stopped: an Owner or a Marketer switched it off.
-  readonly state: "pending" | "active" | "replaced" | "rejected" | "expired" | "withdrawn" | "stopped";
+  // Contacts it was approved for that have not been sent it yet.
+  readonly unsent: readonly string[];
+  // Emails sent under this item, all approvals counted.
   readonly sent: number;
 }
 
 export interface GateSend {
-  send(request: SendRequest): Promise<ApprovalTicket>;
-  sendStatus(approvalId: string): Promise<SendStatus | null>;
-  rule(request: RuleRequest): Promise<ApprovalTicket>;
-  ruleStatus(approvalId: string): Promise<RuleStatus | null>;
+  ask(request: { readonly item: string }): Promise<ApprovalTicket>;
+  send(request: ItemSend): Promise<SendResult>;
+  // The item's latest approval, or null when none was asked for.
+  status(item: string): Promise<ItemApprovalStatus | null>;
 }
 
 // A public page: served exactly as approved at `path` on the business's
@@ -473,8 +491,8 @@ type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) exten
 
 // The env for a plugin holding scopes S. For example
 // PluginEnv<"crm.contacts.write" | "gate.send"> has CRM with getContact,
-// findContacts, searchContacts and upsertContact, and GATE with send,
-// sendStatus, rule and ruleStatus. Nothing else.
+// findContacts, searchContacts and upsertContact, and GATE with ask, send
+// and status. Nothing else.
 export type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;
 
 // ---------------------------------------------------------------------------

@@ -20,7 +20,7 @@ import { hasHidden } from "./hidden.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
 // accepts. Nothing has shipped, so there is no older version to carry.
-export const CONTRACT_VERSION = "0.6";
+export const CONTRACT_VERSION = "0.7";
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 
@@ -121,7 +121,10 @@ export type Manifest = {
 // The kinds a plugin declares (docs/store.md).
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; fields: StoreFieldDecl[] };
+// Items of the kind need a sign-off before anything is sent under them
+// (docs/store.md section 9). Exactly one of audience and on.
+export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: "form.sent" };
 export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
@@ -425,6 +428,21 @@ function checkStore(m: Manifest, add: Add): void {
         if (!actionNames.has(a)) bad(`/kinds/${i}/list/actions/${j}`, `no action named "${a}" in manifest.json`);
       });
     }
+    // An approvable kind: its card lists its own fields, and it names either
+    // its audience (a json field) or the one event an automation answers.
+    const ap = k.approval;
+    if (ap) {
+      const at = `/kinds/${i}/approval`;
+      if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
+      ap.card.fields.forEach((f, j) => {
+        if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
+      });
+      if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the event an automation answers)");
+      if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
+      // Only form.sent: the one event a person outside causes, so nothing the
+      // plugin or the kernel raises can set an automation off again and again.
+      if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on)) bad(`${at}/on`, `the plugin must subscribe to ${ap.on} (events.subscribes), or the automation could never send`);
+    }
   });
 }
 
@@ -577,6 +595,8 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
   const views = new Set(ui.pages.flatMap((p) => p.components).filter((c) => c.type === "View").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
     if (k.preview !== undefined && !views.has(k.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i}/preview`, `no View with id "${k.preview}" in ui.json`);
+    const samples = k.approval?.card.samples;
+    if (samples !== undefined && !views.has(samples)) add("manifest.store", "manifest.json", `/store/kinds/${i}/approval/card/samples`, `no View with id "${samples}" in ui.json`);
   });
 }
 

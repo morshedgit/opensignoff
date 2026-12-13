@@ -1,6 +1,6 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
-  "contractVersion": "0.6",
+  "contractVersion": "0.7",
   "reservedNames": [
     "core",
     "crm",
@@ -212,16 +212,15 @@
       "name": "gate.send",
       "binding": "GATE",
       "methods": [
+        "ask",
         "send",
-        "sendStatus",
-        "rule",
-        "ruleStatus"
+        "status"
       ],
       "implies": [],
       "effect": "send",
       "requiresApproval": true,
       "title": "Email your contacts (with your approval)",
-      "consent": "Prepare emails to your contacts, and ask for a standing rule that sends one exact email when one of its events names a contact. Nothing is sent until an Owner or a Marketer approves the email, or the rule with its exact email. Every marketing email is checked against consent and unsubscribes for each person and carries an unsubscribe link."
+      "consent": "Ask for approval of its emails, campaigns and automations, and once one is approved, email each of the people it was approved for. Nothing is sent until an Owner or a Marketer approves it, and editing it or withdrawing the approval stops it. Every marketing email is checked against consent and unsubscribes for each person and carries an unsubscribe link."
     },
     {
       "name": "gate.publish",

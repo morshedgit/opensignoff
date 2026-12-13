@@ -17,6 +17,7 @@ import {
   PreviewHttpStub,
   PreviewStoreStub,
   PreviewWorkflowsStub,
+  SCOPES,
   STUB_CLASSES,
   StoreStub,
   TicketWorkflow,
@@ -29,6 +30,7 @@ import {
   declaredFields,
   deleteFieldValuesOf,
   deletePluginThings,
+  effectiveScopes,
   embeddedKernelEnv,
   errorMessage,
   forgetKeptData,
@@ -47,7 +49,7 @@ import {
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-5PM7CNQ2.js";
+} from "./shared-BH32XVFF.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -533,7 +535,9 @@ var PluginSupervisor = class extends DurableObject {
   // action then gets stubs that carry the causation chain (events.ts).
   // `startedBy` (workflow steps only, issue #165): the user whose action
   // started the run; it fills run_by on gated sends and nothing else.
-  async callAction(action, input, meta, cause = null, startedBy = null) {
+  // `readOnly`: the action gets only the stubs of read scopes (no GATE, no
+  // writes, no emits, no network), for a View the kernel shows on a card.
+  async callAction(action, input, meta, cause = null, startedBy = null, readOnly = false) {
     const row = this.#row();
     if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
     const manifest = JSON.parse(JSON.parse(row.bundle)["manifest.json"]);
@@ -545,7 +549,7 @@ var PluginSupervisor = class extends DurableObject {
     const errors = validateSchema(def.inputSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
     const actor = meta.actor?.userId ?? null;
-    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy)));
+    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy, readOnly)));
     return { ok: true, result };
   }
   // Delivers one event to the plugin's `events` handler, if the installed
@@ -611,12 +615,15 @@ var PluginSupervisor = class extends DurableObject {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
-  #stubs(manifest, call, cause = null, actor = null, startedBy = null) {
+  #stubs(manifest, call, cause = null, actor = null, startedBy = null, readOnly = false) {
     const loopback = this.ctx.exports;
     const env = {};
     const p = this.#preview();
     const classes = p ? PREVIEW_STUB_CLASSES : STUB_CLASSES;
-    for (const [binding, methods] of Object.entries(bindingsFor(manifest.scopes))) {
+    const scopes = readOnly ? effectiveScopes(manifest.scopes).filter((s) => READ_SCOPES.has(s)) : manifest.scopes;
+    const bindings = bindingsFor(scopes);
+    if (readOnly && effectiveScopes(manifest.scopes).includes("gate.send")) bindings.GATE = ["status"];
+    for (const [binding, methods] of Object.entries(bindings)) {
       const cls = classes[binding];
       if (!cls) throw new Error(`no kernel stub for binding ${binding}`);
       env[binding] = loopback[cls]({
@@ -638,6 +645,7 @@ var PluginSupervisor = class extends DurableObject {
     return env;
   }
 };
+var READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.binding !== "HTTP").map((s) => s.name));
 function shapeProblem(manifest, shape) {
   if (!shape.isObject || shape.actions === null) return "worker.ts must default-export an object with an `actions` object";
   const declared = manifest.actions.map((a) => a.name).sort();
