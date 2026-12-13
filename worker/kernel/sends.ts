@@ -192,7 +192,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   const ap = kind.approval;
   let sender: FrozenSender | null = null;
   try {
-    sender = await senderForAsk(env, ap.sender, ap.sender !== undefined ? item.data[ap.sender] : undefined, item.createdBy);
+    sender = await senderForAsk(env, ap.sender, ap.sender !== undefined ? item.data[ap.sender] : undefined, item);
   } catch (err) {
     if (err instanceof SenderInputError) bad(err.message);
     throw err;
@@ -322,7 +322,7 @@ export async function performItemApproval(env: KernelEnv, a: Approval): Promise<
     await endApprovals(env, { id: a.approvalId }, "withdrawn", BUSINESS_CHANGED);
     return failed(BUSINESS_CHANGED);
   }
-  const senderGone = await senderProblem(env, frozenSender(row), item.createdBy);
+  const senderGone = await senderProblem(env, frozenSender(row), item);
   if (senderGone) {
     await endApprovals(env, { id: a.approvalId }, "withdrawn", senderGone);
     return failed(senderGone);
@@ -465,7 +465,7 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   }
   // What would cancel every email is refused before a row is made.
   if (!sameBusiness(JSON.parse(row!.business) as Business, await businessNow(env))) bad("the business name or address in Settings changed after this item was approved, and every email carries them at the bottom; ask for approval again");
-  const senderGone = await senderProblem(env, sender, item.createdBy);
+  const senderGone = await senderProblem(env, sender, item);
   if (senderGone) bad(senderGone);
   const ch = await resolveChannel(env);
   if (!ch.ok) bad(ch.reason);
@@ -536,7 +536,7 @@ async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop
   const business = JSON.parse(row.business) as Business;
   if (!sameBusiness(business, await businessNow(env))) return { stop: BUSINESS_CHANGED };
   const sender = frozenSender(row);
-  const senderGone = await senderProblem(env, sender, item.createdBy);
+  const senderGone = await senderProblem(env, sender, item);
   if (senderGone) return { stop: senderGone };
   return { business, sender };
 }

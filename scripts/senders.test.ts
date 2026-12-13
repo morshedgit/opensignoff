@@ -171,12 +171,42 @@ describe("sender identities", () => {
     assert.equal(r.ok, false);
     assert.match(r.error!, /limited to named users, and the person who created this item is not one of them/);
     const made = await stubOk("STORE", "save", [`${P}.mail`, { name: "By the plugin", data: { subject: "x", html: "<p>x</p>", text: "x", to: [contact], from: SARA } }]);
-    assert.match((await stub("GATE", "ask", [{ item: made.id }])).error!, /made by a plugin/);
+    assert.match((await stub("GATE", "ask", [{ item: made.id }])).error!, /created by a plugin, not by one of them/);
     // An identity open to everyone is fine on either.
     const open = await stubOk("STORE", "save", [`${P}.mail`, { name: "Team", data: { subject: "x", html: "<p>x</p>", text: "x", to: [contact], from: TEAM } }]);
     assert.equal((await stub("GATE", "ask", [{ item: open.id }])).ok, true);
     const unknown = await itemBy(owner, "Unknown sender", "nobody@example.com");
     assert.match((await stub("GATE", "ask", [{ item: unknown }])).error!, /is not a sender identity for email/);
+  });
+
+  test("PR #263 review: a Marketer or a plugin who changes someone's item cannot use an identity limited to that someone", async () => {
+    // Bob (another Marketer) sets Sara's identity on Sara's item.
+    const sarasItem = await itemBy(sara, "Sara's, then Bob's");
+    const edit = await A.post(`/store/${P}.mail/${sarasItem}`, { data: { from: SARA } }, marketer);
+    assert.equal(edit.status, 200, JSON.stringify(edit.body));
+    const r = await stub("GATE", "ask", [{ item: sarasItem }]);
+    assert.equal(r.ok, false);
+    assert.match(r.error!, /limited to named users, and the person who last changed this item is not one of them/);
+    // A plugin's save of Sara's item holds it to identities open to everyone.
+    const another = await itemBy(sara, "Sara's, then the plugin's", SARA);
+    await stubOk("STORE", "save", [`${P}.mail`, { id: another, name: "Changed by the plugin", data: { subject: "y" } }]);
+    assert.match((await stub("GATE", "ask", [{ item: another }])).error!, /last changed by a plugin, not by one of them/);
+    // Sara's own item, untouched by others, still asks.
+    assert.equal((await stub("GATE", "ask", [{ item: await itemBy(sara, "Only Sara's", SARA) }])).ok, true);
+  });
+
+  test("PR #263 review: an identity limited to a user who is now disabled is not usable", async () => {
+    const dana = await A.addUser(owner, "marketer", "dana@example.test");
+    await addSender({ address: "dana@example.com", users: [dana.user.id] });
+    const before = await itemBy(dana, "Dana's, approved", "dana@example.com");
+    const t = await stubOk("GATE", "ask", [{ item: before }]);
+    assert.equal((await decide(t.approvalId)).status, 200);
+    const later = await itemBy(dana, "Dana's, asked later", "dana@example.com");
+    assert.equal((await A.post(`/users/${dana.user.id}/disable`, {}, owner)).status, 200);
+    assert.match((await stub("GATE", "ask", [{ item: later }])).error!, /the person who created this item is no longer an active user/);
+    const r = await stub("GATE", "send", [mail(before)]);
+    assert.equal(r.ok, false);
+    assert.match(r.error!, /no longer an active user/);
   });
 
   test("an item with no sender uses the default, shown on the card; a changed default stops it", async () => {

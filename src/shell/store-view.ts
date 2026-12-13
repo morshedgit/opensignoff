@@ -213,10 +213,11 @@ export class StoreView {
     const t = read?.thing;
     const writable = mayWrite(me);
     // Issue #258: the field holding an approvable item's sender offers the
-    // sender identities this user may use. A list that does not load leaves
-    // the field as plain text.
+    // sender identities this user may use (an Owner is answered all of them,
+    // so the limited ones are filtered here). A list that does not load
+    // leaves the field as plain text.
     let senders: readonly SenderIdentity[] | null = null;
-    if (k.approval?.sender !== undefined) senders = await this.#o.client.listSenders().catch(() => null);
+    if (k.approval?.sender !== undefined) senders = (await this.#o.client.listSenders().catch(() => null))?.filter((s) => s.users === null || s.users.includes(me.id)) ?? null;
     if (this.#editing !== `${k.name}/${id}`) {
       this.#forgetEdits();
       this.#editing = `${k.name}/${id}`;

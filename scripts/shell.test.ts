@@ -2463,8 +2463,10 @@ describe("sidebar and Home (issue #154)", () => {
     const senders = [
       { id: "default", channel: "email", address: "hello@example.com", name: null, replyTo: null, users: null, default: true, checked: "declared" },
       { id: "s1", channel: "email", address: "sara@example.com", name: "Sara", replyTo: null, users: ["u1"], default: false, checked: "declared" },
+      // Limited to someone else: an Owner is answered it, but the form leaves it out.
+      { id: "s2", channel: "email", address: "bob@example.com", name: null, replyTo: null, users: ["u9"], default: false, checked: "declared" },
     ];
-    const view = await new Shell(clientFor("marketer", { listKinds: async () => [kind], listSenders: async () => senders }), () => {}).render(parseHash("#/store/event-checkin.mail/new"));
+    const view = await new Shell(clientFor("owner", { listKinds: async () => [kind], listSenders: async () => senders }), () => {}).render(parseHash("#/store/event-checkin.mail/new"));
     const select = findAll(view, (e) => e.attrs.id === "store-sender")[0];
     assert.equal(select.tag, "select");
     assert.equal(select.attrs.name, "f:from");

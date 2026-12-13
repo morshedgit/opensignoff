@@ -83,12 +83,32 @@ export async function sendersFor(env: KernelEnv, userId: string, channel: Channe
 
 const freeze = (s: SenderIdentity): FrozenSender => ({ id: s.id, channel: s.channel, address: s.address, name: s.name, replyTo: s.replyTo, default: s.default, checked: s.checked });
 
+// Who an item answers to: the user who created it and the user who last
+// changed it (null: a plugin). Any Owner or Marketer may change any item, and
+// a plugin its own kinds' items, so an identity limited to named users needs
+// both to be named and still active; a plugin's save holds the item to
+// identities open to everyone.
+export type ItemPeople = { createdBy: string | null; updatedBy: string | null };
+
+// Why these people may not use this identity, or null when they may.
+async function notUsable(env: KernelEnv, s: Pick<SenderIdentity, "users">, people: ItemPeople): Promise<string | null> {
+  if (s.users === null) return null;
+  const pairs: [string, string | null][] = [["created", people.createdBy], ["last changed", people.updatedBy]];
+  for (const [did, id] of pairs) {
+    if (id === null) return `this item was ${did} by a plugin, not by one of them`;
+    if (!s.users.includes(id)) return `the person who ${did} this item is not one of them`;
+    const u = await getUser(env, id);
+    if (!u || u.disabled) return `the person who ${did} this item is no longer an active user`;
+  }
+  return null;
+}
+
 // At ask time: the identity the item's sender field names, or the channel's
-// default when the kind names no field or the field is empty. `creator`: the
-// user who created the item (null when a plugin did: then only identities
-// open to everyone). Null with no default set; the caller decides whether
-// the channel needs one. Throws SenderInputError with the kernel's reason.
-export async function senderForAsk(env: KernelEnv, field: string | undefined, value: unknown, creator: string | null, channel: Channel = "email"): Promise<FrozenSender | null> {
+// default when the kind names no field or the field is empty. The item's
+// creator and last editor must both be allowed to use it (notUsable). Null
+// with no default set; the caller decides whether the channel needs one.
+// Throws SenderInputError with the kernel's reason.
+export async function senderForAsk(env: KernelEnv, field: string | undefined, value: unknown, people: ItemPeople, channel: Channel = "email"): Promise<FrozenSender | null> {
   if (field === undefined || value === undefined || value === null || value === "") {
     const d = await defaultSender(env, channel);
     return d ? freeze(d) : null;
@@ -97,20 +117,23 @@ export async function senderForAsk(env: KernelEnv, field: string | undefined, va
   const v = (value as string).trim();
   const found = (await listSenders(env, channel)).find((s) => same(s.address, v));
   if (!found) bad(`${v} is not a sender identity for ${channel}. An Owner adds one in Settings, Business (it needs an Owner's approval). Nothing was queued.`);
-  if (!usableBy(found!, creator)) bad(`the sender ${found!.address} is limited to named users, and ${creator ? "the person who created this item is not one of them" : "this item was made by a plugin, not by one of them"}. Nothing was queued.`);
+  const why = await notUsable(env, found!, people);
+  if (why) bad(`the sender ${found!.address} is limited to named users, and ${why}. Nothing was queued.`);
   return freeze(found!);
 }
 
 // When an email goes: the frozen identity still exists as it was frozen
 // (the default still the Owner's setting with the same address, name and
-// reply-to), and the item's creator may still use it. Kernel text, or null.
-export async function senderProblem(env: KernelEnv, frozen: FrozenSender | null, creator: string | null): Promise<string | null> {
+// reply-to), and the item's creator and last editor may still use it.
+// Kernel text, or null.
+export async function senderProblem(env: KernelEnv, frozen: FrozenSender | null, people: ItemPeople): Promise<string | null> {
   const now = frozen ? (await listSenders(env, frozen.channel)).find((s) => s.id === frozen.id) : await defaultSender(env);
   if (!frozen) return now ? "A sender address was set in Settings after this was approved, and the card showed none, so what was approved is no longer what would go out. Nothing was sent. Ask again." : null;
   if (!now || !same(now.address, frozen.address) || now.name !== frozen.name || now.replyTo !== frozen.replyTo) {
     return `The sender ${frozen.address} this was approved with is no longer a sender identity as it was approved (it changed or was removed), so nothing more is sent from it. Nothing was sent. Ask again.`;
   }
-  if (!usableBy(now, creator)) return `The sender ${frozen.address} is limited to named users, and the person who created this item is not one of them. Nothing was sent.`;
+  const why = await notUsable(env, now, people);
+  if (why) return `The sender ${frozen.address} is limited to named users, and ${why}. Nothing was sent.`;
   return null;
 }
 
