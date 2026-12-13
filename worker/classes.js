@@ -28,6 +28,7 @@ import {
   WorkflowsStub,
   activateOnInstall,
   bindingsFor,
+  bundleIcon,
   callLimitMs,
   causeForHandler,
   clearLeftoverFields,
@@ -54,7 +55,7 @@ import {
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-ET5EGWVT.js";
+} from "./shared-ZQKOCU3I.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -527,7 +528,7 @@ var PluginSupervisor = class extends DurableObject {
     }
     if (this.#preview()) return { ok: true, name: manifest.name, version: manifest.version, hash, appliedMigrations: pending };
     try {
-      await register(this.env, manifest, now);
+      await register(this.env, manifest, now, bundleIcon(bundle)?.contentType ?? null);
       if (!current) await activateOnInstall(this.env, manifest);
     } catch (err) {
       console.error(`plugin registry update failed for ${manifest.name}: ${errorMessage(err)}`);

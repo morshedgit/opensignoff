@@ -19,9 +19,12 @@ import {
   FORM_PATH,
   LOG_ATTENTION_KINDS,
   MAX_FILE_BYTES_CEILING,
+  MAX_ICON_PNG_BYTES,
+  MAX_ICON_SVG_BYTES,
   MAX_UNGROUPED_FIELDS,
   MCP_AGREED_ROLES,
   MENU_AREAS,
+  MIN_ICON_PNG_SIDE,
   MediaInputError,
   PREVIEW_CAP,
   PREVIEW_LOADS_PER_HOUR,
@@ -54,6 +57,7 @@ import {
   approvalQueue,
   askItem,
   base64Length,
+  bundleIcon,
   checkAddress,
   checkApprovalRequest,
   checkLogin,
@@ -82,6 +86,7 @@ import {
   enableUser,
   endSession,
   errorMessage,
+  failingPlugins,
   fileHeaders,
   findContacts,
   frameStyle,
@@ -96,6 +101,7 @@ import {
   handleProviderEvents,
   handleUnsubscribe,
   hiddenChars,
+  iconBytes,
   installedPlugins,
   inviteUser,
   isKeptChoice,
@@ -204,7 +210,7 @@ import {
   withdrawItemApproval,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-ET5EGWVT.js";
+} from "./shared-ZQKOCU3I.js";
 
 // node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2077,7 +2083,7 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "7c401ada9818754f8be647b333eddca1d27ff2dafec099b751b74bfe52a9307f";
+var CONTRACT_DIGEST = "36fae3e6f687650447c27112ca6a99191316b390b11f990a8c3015e0fc56e63d";
 var CONTRACT_HEADER = "x-opensignoff-contract";
 
 // worker/kernel/contact-save.ts
@@ -2369,15 +2375,46 @@ async function installedBundle(c, name) {
   if (!PLUGIN_NAME.test(name)) return null;
   return plugins(c.env, name).installed();
 }
+var iconUrl = (p) => p.icon ? `/api/plugins/${p.name}/icon?v=${encodeURIComponent(p.version)}` : null;
 route("GET", "/plugins", ANY_ROLE, async (c) => {
-  const list2 = await installedPlugins(c.env);
-  return c.json({ plugins: list2.map((p) => ({ name: p.name, displayName: p.displayName, version: p.version })) });
+  const owner = c.get("user").role === "owner";
+  const [list2, upgrades, failing] = await Promise.all([installedPlugins(c.env), owner ? approvalQueue(c.env).pendingPlugins("kernel.upgrade") : [], owner ? failingPlugins(c.env) : /* @__PURE__ */ new Set()]);
+  return c.json({
+    plugins: list2.map((p) => ({ name: p.name, displayName: p.displayName, version: p.version, icon: iconUrl(p), ...owner ? { updateWaiting: upgrades.includes(p.name), failing: failing.has(p.name) } : {} }))
+  });
 });
 route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
   const inst = await installedBundle(c, c.req.param("name"));
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const manifest = JSON.parse(inst.bundle["manifest.json"]);
-  return c.json({ name: inst.name, displayName: manifest.displayName ?? inst.name, version: inst.version, ui: JSON.parse(inst.bundle["ui.json"]) });
+  const icon = bundleIcon(inst.bundle);
+  return c.json({
+    name: inst.name,
+    displayName: manifest.displayName ?? inst.name,
+    version: inst.version,
+    // The manifest's scopes are an Owner's to see, as over MCP.
+    ...c.get("user").role === "owner" ? { scopes: manifest.scopes ?? [] } : {},
+    icon: iconUrl({ name: inst.name, version: inst.version, icon: icon?.contentType ?? null }),
+    ui: JSON.parse(inst.bundle["ui.json"])
+  });
+});
+function iconResponse(bundle, cache) {
+  const icon = bundleIcon(bundle);
+  if (!icon) return apiError(404, "icon.none", "This plugin has no icon.");
+  return new Response(iconBytes(icon), {
+    headers: { "content-type": icon.contentType, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "cache-control": cache }
+  });
+}
+route("GET", "/plugins/:name/icon", ANY_ROLE, async (c) => {
+  const inst = await installedBundle(c, c.req.param("name"));
+  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  return iconResponse(inst.bundle, "private, max-age=86400");
+});
+route("GET", "/approvals/:id/icon", ANY_ROLE, async (c) => {
+  const a = await approvalQueue(c.env).get(c.req.param("id"));
+  const bundle = a?.request?.bundle;
+  if (!a || a.scope !== "kernel.install" && a.scope !== "kernel.upgrade" || !mayRead(c.get("user"), a) || !bundle) return apiError(404, "approval.unknown", "No such approval.");
+  return iconResponse(bundle, "private, max-age=86400");
 });
 route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   const name = c.req.param("name");
@@ -20509,7 +20546,7 @@ function crmCall(fn) {
   });
 }
 var AUTHORING_RULES = [
-  "A plugin is a bundle of files: manifest.json, ui.json, worker.ts and migrations/NNNN_name.sql (numbered from 0001, no gaps). No other files. At most 1 MiB in total.",
+  "A plugin is a bundle of files: manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql (numbered from 0001, no gaps) and an optional icon.svg or icon.png (designSystem.icon). No other files. At most 1 MiB in total.",
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
   'No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from "@opensignoff/contract/v0" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.',
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
@@ -20560,7 +20597,17 @@ var DESIGN_SYSTEM = {
     space: SPACE_STEPS.map((s) => `--os-space-${s}`),
     shape: ["--os-radius", ...SHADOW_LEVELS.map((s) => `--os-shadow-${s}`)]
   },
-  menuAreas: MENU_AREAS
+  menuAreas: MENU_AREAS,
+  // Issue #270: the plugin's icon (docs/contract.md section 2).
+  icon: {
+    files: `An optional icon.svg (SVG text, up to ${MAX_ICON_SVG_BYTES / 1024} KiB), or icon.png (a PNG as base64 text, at least ${MIN_ICON_PNG_SIDE} x ${MIN_ICON_PNG_SIDE}, up to ${MAX_ICON_PNG_BYTES / 1024} KiB decoded). Not both. Without one, the app draws a tile of the plugin's initials.`,
+    rules: [
+      "A simple shape on a square: one bold symbol for what the plugin does, filling most of a square viewBox such as 0 0 48 48.",
+      "Readable at 48 px: few shapes, thick strokes, strong contrast; it is shown from 48 px up to 128 px and larger.",
+      "No text, no letters and no logos of other companies.",
+      "Draw with shapes only: svg, g, path, rect, circle, ellipse, line, polyline, polygon, gradients, masks and clip paths, with presentation attributes (fill, stroke). No script, event attributes, style, foreignObject, image or text; href only as #id and url() only as url(#id). The validator refuses anything else."
+    ]
+  }
 };
 var BUILDER_GUIDANCE = {
   title: "Before you build a plugin that collects information, ask the owner",

@@ -8562,6 +8562,282 @@ function kindWithLayout(k2, layout) {
   return { ...k2, list: { ...k2.list ?? { columns: [], actions: [] }, view } };
 }
 
+// contract/v0/icon.ts
+var ICON_FILES = ["icon.svg", "icon.png"];
+var MAX_ICON_SVG_BYTES = 64 * 1024;
+var MAX_ICON_PNG_BYTES = 256 * 1024;
+var MIN_ICON_PNG_SIDE = 256;
+var MAX_ICON_PNG_SIDE = 2048;
+var MAX_ICON_ATTRIBUTE_CHARS = 8 * 1024;
+function bundleIcon(files) {
+  if (typeof files["icon.svg"] === "string") return { file: "icon.svg", contentType: "image/svg+xml", text: files["icon.svg"] };
+  if (typeof files["icon.png"] === "string") return { file: "icon.png", contentType: "image/png", text: files["icon.png"] };
+  return null;
+}
+function iconBytes(icon) {
+  return icon.file === "icon.png" ? decodeBase64(icon.text) ?? new Uint8Array() : new TextEncoder().encode(icon.text);
+}
+function iconProblems(files) {
+  const out = [];
+  if (typeof files["icon.svg"] === "string" && typeof files["icon.png"] === "string") {
+    out.push({ code: "icon.both", file: "icon.png", message: "a bundle has one icon: icon.svg or icon.png, not both" });
+  }
+  if (typeof files["icon.svg"] === "string") out.push(...svgProblems(files["icon.svg"]).map((message2) => ({ code: message2.code, file: "icon.svg", message: message2.message })));
+  if (typeof files["icon.png"] === "string") out.push(...pngProblems(files["icon.png"]).map((message2) => ({ code: message2.code, file: "icon.png", message: message2.message })));
+  return out;
+}
+function decodeBase64(text2) {
+  const clean = text2.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 !== 0) return null;
+  try {
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i4 = 0; i4 < bin.length; i4++) out[i4] = bin.charCodeAt(i4);
+    return out;
+  } catch {
+    return null;
+  }
+}
+var PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+function pngSize(bytes) {
+  if (bytes.length < 24 || PNG_SIGNATURE.some((b3, i4) => bytes[i4] !== b3)) return null;
+  if (String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]) !== "IHDR") return null;
+  const u32 = (o3) => (bytes[o3] << 24 >>> 0) + (bytes[o3 + 1] << 16) + (bytes[o3 + 2] << 8) + bytes[o3 + 3];
+  return { width: u32(16), height: u32(20) };
+}
+function pngProblems(text2) {
+  const bytes = decodeBase64(text2);
+  if (!bytes) return [{ code: "icon.invalid", message: "icon.png holds the PNG as base64 text, and this is not base64" }];
+  if (bytes.length > MAX_ICON_PNG_BYTES) return [{ code: "icon.too-large", message: `icon.png is ${bytes.length} bytes; the limit is ${MAX_ICON_PNG_BYTES}` }];
+  const size = pngSize(bytes);
+  if (!size) return [{ code: "icon.invalid", message: "icon.png is not a PNG image" }];
+  if (size.width < MIN_ICON_PNG_SIDE || size.height < MIN_ICON_PNG_SIDE) {
+    return [{ code: "icon.too-small", message: `icon.png is ${size.width} x ${size.height}; it must be at least ${MIN_ICON_PNG_SIDE} x ${MIN_ICON_PNG_SIDE}` }];
+  }
+  if (size.width > MAX_ICON_PNG_SIDE || size.height > MAX_ICON_PNG_SIDE) {
+    return [{ code: "icon.too-large", message: `icon.png is ${size.width} x ${size.height}; it may be at most ${MAX_ICON_PNG_SIDE} x ${MAX_ICON_PNG_SIDE}` }];
+  }
+  return [];
+}
+var SVG_ELEMENTS = /* @__PURE__ */ new Set([
+  "svg",
+  "g",
+  "path",
+  "rect",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+  "defs",
+  "lineargradient",
+  "radialgradient",
+  "stop",
+  "clippath",
+  "mask",
+  "pattern",
+  "symbol",
+  "use",
+  "title",
+  "desc"
+]);
+var SVG_ATTRIBUTES = /* @__PURE__ */ new Set([
+  "xmlns",
+  "version",
+  "id",
+  "class",
+  "viewbox",
+  "preserveaspectratio",
+  "width",
+  "height",
+  "x",
+  "y",
+  "x1",
+  "y1",
+  "x2",
+  "y2",
+  "cx",
+  "cy",
+  "r",
+  "rx",
+  "ry",
+  "fx",
+  "fy",
+  "d",
+  "points",
+  "pathlength",
+  "transform",
+  "fill",
+  "fill-opacity",
+  "fill-rule",
+  "stroke",
+  "stroke-width",
+  "stroke-opacity",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "opacity",
+  "clip-path",
+  "clip-rule",
+  "mask",
+  "offset",
+  "stop-color",
+  "stop-opacity",
+  "gradientunits",
+  "gradienttransform",
+  "spreadmethod",
+  "patternunits",
+  "patterncontentunits",
+  "patterntransform",
+  "clippathunits",
+  "maskunits",
+  "maskcontentunits",
+  "href",
+  "role",
+  "aria-hidden",
+  "aria-label",
+  "focusable",
+  "space",
+  "color",
+  "visibility",
+  "display",
+  "vector-effect",
+  "shape-rendering"
+]);
+var SVG_FUNCTIONS = /* @__PURE__ */ new Set(["url", "matrix", "translate", "scale", "rotate", "skewx", "skewy", "rgb", "rgba", "hsl", "hsla"]);
+var NAMESPACES = /* @__PURE__ */ new Set(["http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/XML/1998/namespace"]);
+var NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+function decodeRefs(v) {
+  let bad12 = false;
+  const out = v.replace(/&([^;\s&]*);?/g, (all, ref) => {
+    if (!all.endsWith(";")) return bad12 = true, "";
+    if (ref in NAMED_ENTITIES) return NAMED_ENTITIES[ref];
+    const m = /^#(?:x([0-9a-f]{1,6})|([0-9]{1,7}))$/i.exec(ref);
+    if (!m) return bad12 = true, "";
+    const cp = m[1] ? parseInt(m[1], 16) : parseInt(m[2], 10);
+    if (cp > 1114111) return bad12 = true, "";
+    return String.fromCodePoint(cp);
+  });
+  return bad12 ? null : out;
+}
+var localName = (name) => name.slice(name.indexOf(":") + 1).toLowerCase();
+function svgProblems(text2) {
+  const problems = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (code, message2) => {
+    if (seen.has(message2)) return;
+    seen.add(message2);
+    problems.push({ code, message: message2 });
+  };
+  const bytes = new TextEncoder().encode(text2).length;
+  if (bytes > MAX_ICON_SVG_BYTES) return [{ code: "icon.too-large", message: `icon.svg is ${bytes} bytes; the limit is ${MAX_ICON_SVG_BYTES}` }];
+  const src = text2.replace(/^﻿/, "");
+  let i4 = 0;
+  let root = null;
+  const decl = /^\s*<\?xml\s[^?<>]*\?>/.exec(src);
+  if (decl) i4 = decl[0].length;
+  while (i4 < src.length) {
+    const lt = src.indexOf("<", i4);
+    if (lt < 0) break;
+    const rest = src.slice(lt);
+    if (rest.startsWith("<!--")) {
+      const end = src.indexOf("-->", lt + 4);
+      if (end < 0) return [{ code: "icon.invalid", message: "icon.svg has a comment that is never closed" }];
+      i4 = end + 3;
+      continue;
+    }
+    if (rest.startsWith("<!")) {
+      add("icon.unsafe", "icon.svg may not hold a DOCTYPE, an entity declaration or a CDATA section");
+      const end = src.indexOf(">", lt);
+      i4 = end < 0 ? src.length : end + 1;
+      continue;
+    }
+    if (rest.startsWith("<?")) {
+      add("icon.unsafe", "icon.svg may not hold a processing instruction (such as a stylesheet link)");
+      const end = src.indexOf("?>", lt);
+      i4 = end < 0 ? src.length : end + 2;
+      continue;
+    }
+    const tag = /^<(\/?)([A-Za-z_][\w.:-]*)/.exec(rest);
+    if (!tag) return [...problems, { code: "icon.invalid", message: "icon.svg is not well-formed: a '<' that starts no tag" }];
+    const closing = tag[1] === "/";
+    const name = tag[2];
+    const local = localName(name);
+    let j = lt + tag[0].length;
+    if (!closing) {
+      if (root === null) {
+        root = local;
+        if (local !== "svg") return [{ code: "icon.invalid", message: "icon.svg must be an SVG image: its first element is <svg>" }];
+      }
+      if (local === "script") add("icon.unsafe", "icon.svg may not hold a script");
+      else if (local === "foreignobject") add("icon.unsafe", "icon.svg may not hold foreignObject");
+      else if (!SVG_ELEMENTS.has(local)) add("icon.unsafe", `icon.svg may not use <${name}>: an icon uses only shapes, groups, gradients, masks and clip paths`);
+    }
+    for (; ; ) {
+      const ws = /^\s*/.exec(src.slice(j))[0];
+      j += ws.length;
+      if (j >= src.length) return [...problems, { code: "icon.invalid", message: `icon.svg is not well-formed: <${name}> is never closed` }];
+      if (src[j] === ">") {
+        j += 1;
+        break;
+      }
+      if (src.startsWith("/>", j)) {
+        j += 2;
+        break;
+      }
+      if (closing) return [...problems, { code: "icon.invalid", message: `icon.svg is not well-formed: </${name}> has attributes` }];
+      const attr2 = /^([A-Za-z_][\w.:-]*)\s*=\s*("([^"<]*)"|'([^'<]*)')/.exec(src.slice(j));
+      if (!attr2) return [...problems, { code: "icon.invalid", message: `icon.svg is not well-formed: an attribute of <${name}> is not name="value"` }];
+      j += attr2[0].length;
+      const attrName = attr2[1];
+      const lower = attrName.toLowerCase();
+      const raw = attr2[3] ?? attr2[4] ?? "";
+      if (raw.length > MAX_ICON_ATTRIBUTE_CHARS) {
+        add("icon.too-large", `icon.svg: the ${attrName} attribute holds ${raw.length} characters; the limit is ${MAX_ICON_ATTRIBUTE_CHARS}`);
+        continue;
+      }
+      const value = decodeRefs(raw);
+      if (value === null) {
+        add("icon.invalid", `icon.svg: the ${attrName} attribute holds a character reference XML does not define`);
+        continue;
+      }
+      const attrLocal = localName(attrName);
+      if (lower === "xmlns" || lower.startsWith("xmlns:")) {
+        if (!NAMESPACES.has(value.trim())) add("icon.unsafe", `icon.svg declares an unknown namespace: ${value.trim()}`);
+        continue;
+      }
+      if (attrLocal.startsWith("on")) {
+        add("icon.unsafe", `icon.svg may not use event attributes such as ${attrName}`);
+        continue;
+      }
+      if (attrLocal === "href") {
+        if (!/^#[A-Za-z_][\w.-]*$/.test(value.trim())) add("icon.unsafe", 'icon.svg may refer only to its own parts (href="#id"), never to another file or address');
+        continue;
+      }
+      if (!SVG_ATTRIBUTES.has(attrLocal)) {
+        add("icon.unsafe", attrLocal === "style" ? "icon.svg may not use the style attribute; use presentation attributes such as fill and stroke" : `icon.svg may not use the ${attrName} attribute`);
+        continue;
+      }
+      if (value.includes("\\")) {
+        add("icon.unsafe", `icon.svg: the ${attrName} attribute may not hold a backslash`);
+        continue;
+      }
+      const fns = [...value.matchAll(/(?<![\w-])([A-Za-z_-][\w-]*)\s*\(/g)].map((x2) => x2[1].toLowerCase());
+      if (fns.some((f3) => !SVG_FUNCTIONS.has(f3))) {
+        add("icon.unsafe", `icon.svg: the ${attrName} attribute uses a function an icon does not need (only url(#id), transforms and colours)`);
+        continue;
+      }
+      const urls = value.match(/url\s*\(([^)]*)\)?/gi) ?? [];
+      if (urls.some((u2) => !/^url\(\s*['"]?#[A-Za-z_][\w.-]*['"]?\s*\)$/i.test(u2))) add("icon.unsafe", "icon.svg may refer only to its own parts (url(#id)), never to another file or address");
+    }
+    i4 = j;
+  }
+  if (root === null) add("icon.invalid", "icon.svg must be an SVG image: it has no <svg> element");
+  return problems;
+}
+
 // contract/v0/validate.ts
 var CONTRACT_VERSION = "0.7";
 var CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
@@ -8724,8 +9000,8 @@ function validateBundle(files) {
       add("bundle.schema-sql", file, "", "contract v0 has no schema.sql; put each schema change in a new migrations/NNNN_name.sql file");
     } else if (file.startsWith("migrations/")) {
       if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
-    } else if (!["manifest.json", "ui.json", "worker.ts"].includes(file)) {
-      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts and migrations/NNNN_name.sql");
+    } else if (!["manifest.json", "ui.json", "worker.ts", ...ICON_FILES].includes(file)) {
+      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql and an optional icon.svg or icon.png");
     }
   }
   if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
@@ -8747,6 +9023,7 @@ function validateBundle(files) {
     if (schemaErrors.length === 0 && manifestOk) checkUi(ui, manifest, add);
   }
   checkMigrations(files, add);
+  for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
   return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui), manifest: manifestOk ? manifest : void 0 };
 }
@@ -10440,6 +10717,12 @@ var KERNEL_MIGRATIONS = [
         set_at TEXT NOT NULL
       )`
     ]
+  },
+  {
+    // Issue #270: the content type of the installed bundle's icon, or NULL
+    // when it has none. The icon itself stays in the supervisor's bundle.
+    name: "0041_plugin_icons",
+    statements: [`ALTER TABLE plugins ADD COLUMN icon TEXT`]
   }
 ];
 var SchemaAheadError = class extends Error {
@@ -10795,17 +11078,17 @@ async function markRead(env, userId, id) {
 }
 
 // worker/kernel/registry.ts
-async function register(env, manifest, installedAt) {
+async function register(env, manifest, installedAt, icon = null) {
   const db = await database(env);
   const displayName = manifest.displayName ?? manifest.name;
   await db.prepare(
-    "INSERT INTO plugins (name, display_name, version, manifest, installed_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET display_name = excluded.display_name, version = excluded.version, manifest = excluded.manifest, installed_at = excluded.installed_at"
-  ).bind(manifest.name, displayName, manifest.version, JSON.stringify(manifest), installedAt).run();
+    "INSERT INTO plugins (name, display_name, version, manifest, installed_at, icon) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET display_name = excluded.display_name, version = excluded.version, manifest = excluded.manifest, installed_at = excluded.installed_at, icon = excluded.icon"
+  ).bind(manifest.name, displayName, manifest.version, JSON.stringify(manifest), installedAt, icon).run();
 }
 async function installedPlugins(env) {
   const db = await database(env);
   const rows = (await db.prepare("SELECT * FROM plugins ORDER BY name").all()).results;
-  return rows.map((r3) => ({ name: r3.name, displayName: r3.display_name, version: r3.version, manifest: JSON.parse(r3.manifest), installedAt: r3.installed_at }));
+  return rows.map((r3) => ({ name: r3.name, displayName: r3.display_name, version: r3.version, manifest: JSON.parse(r3.manifest), installedAt: r3.installed_at, icon: r3.icon ?? null }));
 }
 async function registryEntry(env, name) {
   return (await installedPlugins(env)).find((p) => p.name === name) ?? null;
@@ -10847,6 +11130,13 @@ async function pluginLog(env, plugin, kind, message2, data) {
   await db.prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), plugin, (/* @__PURE__ */ new Date()).toISOString(), kind, message2, data === void 0 ? null : JSON.stringify(data)).run();
 }
 var LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed"];
+var FAILING_KINDS = ["workflow.failed", "approval.failed"];
+var FAILING_WINDOW_MS = 24 * 60 * 60 * 1e3;
+async function failingPlugins(env, now = Date.now()) {
+  const db = await database(env);
+  const rows = await db.prepare(`SELECT DISTINCT plugin FROM plugin_log WHERE kind IN (${FAILING_KINDS.map(() => "?").join(", ")}) AND at > ?`).bind(...FAILING_KINDS, new Date(now - FAILING_WINDOW_MS).toISOString()).all();
+  return new Set(rows.results.map((r3) => r3.plugin));
+}
 var LOG_ROUTINE_DAYS = 30;
 var LOG_ATTENTION_DAYS = 365;
 var LOG_TEXT_CAP = 2e3;
@@ -15391,6 +15681,11 @@ var ApprovalQueue = class extends DurableObject {
     const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
     const sql = `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ${limit}`;
     return this.ctx.storage.sql.exec(sql, ...args).toArray().map(fromRow3);
+  }
+  // The plugins with a pending ticket of this scope, such as an upgrade
+  // waiting for sign-off (the Plugins grid's badge, issue #270).
+  pendingPlugins(scope) {
+    return this.ctx.storage.sql.exec("SELECT DISTINCT plugin FROM approvals WHERE state = 'pending' AND scope = ?", scope).toArray().map((r3) => r3.plugin);
   }
   // Moves a pending ticket to a decision. `changed` is false when the ticket
   // was no longer pending (decided or expired): the caller must then perform
@@ -33004,7 +33299,7 @@ var CJSImportProcessor = class _CJSImportProcessor {
       const names = [
         ...importInfo.defaultNames,
         ...importInfo.wildcardNames,
-        ...importInfo.namedImports.map(({ localName }) => localName)
+        ...importInfo.namedImports.map(({ localName: localName2 }) => localName2)
       ];
       if (names.every((name) => this.shouldAutomaticallyElideImportedName(name))) {
         this.importsToReplace.set(path, "");
@@ -33050,10 +33345,10 @@ var CJSImportProcessor = class _CJSImportProcessor {
           "interopRequireDefault"
         )}(${primaryImportName});`;
       }
-      for (const { importedName, localName } of namedExports) {
+      for (const { importedName, localName: localName2 } of namedExports) {
         requireCode += ` ${this.helperManager.getHelperName(
           "createNamedExportFrom"
-        )}(${primaryImportName}, '${localName}', '${importedName}');`;
+        )}(${primaryImportName}, '${localName2}', '${importedName}');`;
       }
       for (const exportStarName of exportStarNames) {
         requireCode += ` exports.${exportStarName} = ${secondaryImportName};`;
@@ -33067,8 +33362,8 @@ var CJSImportProcessor = class _CJSImportProcessor {
       for (const defaultName of defaultNames) {
         this.identifierReplacements.set(defaultName, `${secondaryImportName}.default`);
       }
-      for (const { importedName, localName } of namedImports) {
-        this.identifierReplacements.set(localName, `${primaryImportName}.${importedName}`);
+      for (const { importedName, localName: localName2 } of namedImports) {
+        this.identifierReplacements.set(localName2, `${primaryImportName}.${importedName}`);
       }
     }
   }
@@ -33178,8 +33473,8 @@ var CJSImportProcessor = class _CJSImportProcessor {
     if (this.tokens.matchesContextualAtIndex(index, ContextualKeyword._from)) {
       index++;
     } else {
-      for (const { importedName: localName, localName: exportedName } of namedImports) {
-        this.addExportBinding(localName, exportedName);
+      for (const { importedName: localName2, localName: exportedName } of namedImports) {
+        this.addExportBinding(localName2, exportedName);
       }
       return;
     }
@@ -33260,11 +33555,11 @@ var CJSImportProcessor = class _CJSImportProcessor {
     this.importInfoByPath.set(path, newInfo);
     return newInfo;
   }
-  addExportBinding(localName, exportedName) {
-    if (!this.exportBindingsByLocalName.has(localName)) {
-      this.exportBindingsByLocalName.set(localName, []);
+  addExportBinding(localName2, exportedName) {
+    if (!this.exportBindingsByLocalName.has(localName2)) {
+      this.exportBindingsByLocalName.set(localName2, []);
     }
-    this.exportBindingsByLocalName.get(localName).push(exportedName);
+    this.exportBindingsByLocalName.get(localName2).push(exportedName);
   }
   /**
    * Return the code to use for the import for this path, or the empty string if
@@ -39409,9 +39704,9 @@ var CJSImportTransformer = class _CJSImportTransformer extends Transformer {
         } else {
           this.hadNamedExport = true;
         }
-        const localName = specifierInfo.leftName;
-        const newLocalName = this.importProcessor.getIdentifierReplacement(localName);
-        exportStatements.push(`exports.${exportedName} = ${newLocalName || localName};`);
+        const localName2 = specifierInfo.leftName;
+        const newLocalName = this.importProcessor.getIdentifierReplacement(localName2);
+        exportStatements.push(`exports.${exportedName} = ${newLocalName || localName2};`);
       }
       if (this.tokens.matches1(TokenType.braceR)) {
         this.tokens.removeToken();
@@ -41924,6 +42219,11 @@ export {
   themeProblems,
   MENU_AREAS,
   kindWithLayout,
+  MAX_ICON_SVG_BYTES,
+  MAX_ICON_PNG_BYTES,
+  MIN_ICON_PNG_SIDE,
+  bundleIcon,
+  iconBytes,
   CONTRACT_VERSION,
   SCOPES,
   CORE_EVENTS,
@@ -42004,6 +42304,7 @@ export {
   markRead,
   pluginLog,
   LOG_ATTENTION_KINDS,
+  failingPlugins,
   isLogCursor,
   readPluginLog,
   prunePluginLog,

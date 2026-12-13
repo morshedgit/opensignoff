@@ -9,6 +9,7 @@
 //   ui.json                  required
 //   worker.ts                required
 //   migrations/NNNN_name.sql zero or more, numbered 0001, 0002, ... with no gaps
+//   icon.svg or icon.png     optional, the plugin's icon (issue #270, icon.ts)
 //
 // Every rule reports a stable `code`; tests assert on codes, and the builder
 // can show `message` to the AI so it can fix the bundle.
@@ -18,6 +19,7 @@ import scopeList from "./scopes.json" with { type: "json" };
 import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
 import { hasHidden } from "./hidden.ts";
 import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
+import { ICON_FILES, iconProblems } from "./icon.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
 // accepts. Nothing has shipped, so there is no older version to carry.
@@ -301,8 +303,8 @@ export function validateBundle(files: Bundle): BundleReport {
       add("bundle.schema-sql", file, "", "contract v0 has no schema.sql; put each schema change in a new migrations/NNNN_name.sql file");
     } else if (file.startsWith("migrations/")) {
       if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
-    } else if (!["manifest.json", "ui.json", "worker.ts"].includes(file)) {
-      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts and migrations/NNNN_name.sql");
+    } else if (!["manifest.json", "ui.json", "worker.ts", ...ICON_FILES].includes(file)) {
+      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql and an optional icon.svg or icon.png");
     }
   }
   if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
@@ -329,6 +331,7 @@ export function validateBundle(files: Bundle): BundleReport {
   }
 
   checkMigrations(files, add);
+  for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
   return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui), manifest: manifestOk ? (manifest as Manifest) : undefined };
