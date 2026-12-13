@@ -65,6 +65,7 @@ import { DurableObject } from "cloudflare:workers";
 
 // worker/kernel/wrapper.ts
 var WRAPPER_MODULE = "_os_host.js";
+var WRAPPER_VERSION = "w2";
 var FACET_CLASS = "PluginFacet";
 var DESCRIBE_ENTRYPOINT = "Describe";
 function wrapperSource(pluginModule) {
@@ -115,7 +116,9 @@ export class ${FACET_CLASS} extends DurableObject {
   async osAction(name, input, meta, env) {
     const actions = plugin.actions;
     if (!Object.hasOwn(actions, name) || typeof actions[name] !== "function") throw new Error("no handler for action " + name);
-    return await actions[name](input, this.osContext(meta, env));
+    const start = Date.now();
+    const result = await actions[name](input, this.osContext(meta, env));
+    return { result, ms: Date.now() - start };
   }
 
   async osEvent(type, event, meta, env) {
@@ -160,12 +163,37 @@ var PluginSupervisor = class extends DurableObject {
   // running until it settles, but can no longer reach the kernel.
   // In memory only: a restarted supervisor has no running calls.
   #calls = /* @__PURE__ */ new Map();
+  // Server timing (issue #266): how many times the facet was started, so a
+  // call can tell whether it started the sandbox. And how many times this
+  // supervisor compiled code and for how long: an install, or the first
+  // start of a version stored without its code (a test reads the count).
+  // In memory only.
+  #starts = 0;
+  #compiles = 0;
+  #compileMs = 0;
+  // Test-only (issue #266): forgets the stored compiled code, as for a
+  // version installed before it was kept, and makes the next call cold.
+  dropCodeForTest() {
+    this.ctx.storage.sql.exec("DELETE FROM _os_code");
+    this.coolForTest();
+  }
+  compilesForTest() {
+    return this.#compiles;
+  }
   // Test-only (issue #166): registers a call that never settles and returns
   // its id, so a test can read its state across an uninstall.
   openCallForTest() {
     const call = crypto.randomUUID();
     this.#calls.set(call, Date.now() + callLimitMs(this.env));
     return call;
+  }
+  // Test-only (issue #266): the next call starts cold, as after Cloudflare
+  // evicted the sandbox. The facet is stopped and the loader id gets a salt,
+  // so the loader has no isolate for it and runs its code callback again.
+  #salt = "";
+  coolForTest() {
+    this.#salt = `:${crypto.randomUUID()}`;
+    this.ctx.facets.abort(FACET, new Error("cooled for a test"));
   }
   callState(call) {
     const deadline = this.#calls.get(call);
@@ -212,10 +240,34 @@ var PluginSupervisor = class extends DurableObject {
       -- Issue #166: set while an uninstalled plugin's database is kept. The
       -- facet, _os_migrations and _os_versions stay; the alarm deletes them
       -- at delete_after. Never set while _os_install has a row.
+      -- Issue #266: the installed version's compiled worker.ts (a Compiled,
+      -- as JSON), written with _os_install, so no call runs the compiler.
+      CREATE TABLE IF NOT EXISTS _os_code (id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL, code TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS _os_uninstalled (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, hash TEXT NOT NULL, uninstalled_at TEXT NOT NULL, delete_after TEXT NOT NULL);
     `);
     const cols = new Set(this.ctx.storage.sql.exec("PRAGMA table_info(_os_versions)").toArray().map((c) => c.name));
     if (!cols.has("code_migrations")) this.ctx.storage.sql.exec("ALTER TABLE _os_versions ADD COLUMN code_migrations TEXT");
+  }
+  // The installed version's parsed manifest and the parts of every stub's
+  // props that come from it, kept in memory per version (issue #266), so a
+  // call reads only the small head of the install row (which is what makes
+  // an uninstall or an upgrade take effect) and parses nothing.
+  #loaded = null;
+  #current() {
+    const head = this.ctx.storage.sql.exec("SELECT hash FROM _os_install WHERE id = 1").toArray()[0];
+    if (!head) return null;
+    if (this.#loaded?.hash === head.hash) return this.#loaded;
+    const row = this.#row();
+    const bundle = JSON.parse(row.bundle);
+    const manifest = JSON.parse(bundle["manifest.json"]);
+    this.#loaded = {
+      hash: row.hash,
+      manifest,
+      base: stubBase(manifest),
+      bindings: /* @__PURE__ */ new Map(),
+      page: { name: row.name, version: row.version, displayName: manifest.displayName ?? row.name, scopes: manifest.scopes, icon: bundleIcon(bundle)?.contentType ?? null, ui: JSON.parse(bundle["ui.json"]) }
+    };
+    return this.#loaded;
   }
   #row() {
     return this.ctx.storage.sql.exec("SELECT * FROM _os_install WHERE id = 1").toArray()[0] ?? null;
@@ -273,11 +325,11 @@ var PluginSupervisor = class extends DurableObject {
   // call time limit, refused.
   previewCall(binding, method, args, call) {
     const p = this.#preview();
-    const row = this.#row();
-    if (!p || !row) throw new Error("not a preview");
+    const m = this.#current()?.manifest;
+    if (!p || !m) throw new Error("not a preview");
     const state = this.callState(call);
-    if (state !== "running") throw refusedCallError(state, { plugin: row.name }, binding, method);
-    return previewOp(this.ctx.storage.sql, row.name, binding, method, args, declaredFields(this.manifest()), this.manifest()?.scopes ?? []);
+    if (state !== "running") throw refusedCallError(state, { plugin: m.name }, binding, method);
+    return previewOp(this.ctx.storage.sql, m.name, binding, method, args, declaredFields(m), m.scopes);
   }
   previewEffects(afterSeq = 0) {
     if (!this.#preview()) return [];
@@ -361,6 +413,7 @@ var PluginSupervisor = class extends DurableObject {
       }
       this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec("DELETE FROM _os_install WHERE id = 1");
+        this.ctx.storage.sql.exec("DELETE FROM _os_code");
         this.ctx.storage.sql.exec(
           "INSERT OR REPLACE INTO _os_uninstalled (id, name, version, hash, uninstalled_at, delete_after) VALUES (1, ?, ?, ?, ?, ?)",
           row.name,
@@ -418,8 +471,12 @@ var PluginSupervisor = class extends DurableObject {
     return { name: row.name, version: row.version, hash: row.hash, installedAt: row.installed_at, bundle: JSON.parse(row.bundle) };
   }
   manifest() {
-    const row = this.#row();
-    return row ? JSON.parse(JSON.parse(row.bundle)["manifest.json"]) : null;
+    return this.#current()?.manifest ?? null;
+  }
+  // The installed version's ui.json and the facts the app shows with it,
+  // parsed once per version (issue #266), without sending the bundle.
+  page() {
+    return this.#current()?.page ?? null;
   }
   async state() {
     const row = this.#row();
@@ -457,7 +514,8 @@ var PluginSupervisor = class extends DurableObject {
     }
     const manifest = report.manifest;
     const hash = await bundleHash(bundle);
-    const worker = this.#worker(manifest, hash, bundle["worker.ts"]);
+    const code = await this.#compile(bundle["worker.ts"]);
+    const worker = this.#worker(manifest, hash, code);
     const shape = await worker.getEntrypoint(DESCRIBE_ENTRYPOINT).describe();
     const mismatch = shapeProblem(manifest, shape);
     if (mismatch) return { ok: false, status: 422, error: mismatch };
@@ -507,6 +565,7 @@ var PluginSupervisor = class extends DurableObject {
         now
       );
       if (kept) this.ctx.storage.sql.exec("DELETE FROM _os_versions");
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _os_code (id, hash, code) VALUES (1, ?, ?)", hash, JSON.stringify(code));
       pending.forEach((f, i) => this.ctx.storage.sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", f, hashes[i], now));
       this.ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at, code_migrations) VALUES (?, ?, ?, ?, ?)",
@@ -545,9 +604,10 @@ var PluginSupervisor = class extends DurableObject {
   // `readOnly`: the action gets only the stubs of read scopes (no GATE, no
   // writes, no emits, no network), for a View the kernel shows on a card.
   async callAction(action, input, meta, cause = null, startedBy = null, readOnly = false) {
-    const row = this.#row();
-    if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
-    const manifest = JSON.parse(JSON.parse(row.bundle)["manifest.json"]);
+    const t0 = Date.now();
+    const manifest = this.#current()?.manifest;
+    if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
+    const t1 = Date.now();
     const def = manifest.actions.find((a) => a.name === action);
     if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
     if ((meta.origin === "ui" || meta.origin === "mcp") && def.roles !== void 0 && !(meta.actor && roleMayRun(def, meta.actor.role))) {
@@ -556,8 +616,49 @@ var PluginSupervisor = class extends DurableObject {
     const errors = validateSchema(def.inputSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
     const actor = meta.actor?.userId ?? null;
-    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy, readOnly)));
-    return { ok: true, result };
+    const starts = this.#starts;
+    const compiles = this.#compiles;
+    const compileMs = this.#compileMs;
+    let t2 = 0;
+    const { result, ms } = await this.#call((call) => {
+      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly);
+      t2 = Date.now();
+      return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
+    });
+    const t3 = Date.now();
+    const timing = {
+      supervisor: t3 - t0,
+      read: t1 - t0,
+      stubs: t2 - t1,
+      facet: t3 - t2,
+      handler: ms,
+      cold: this.#starts !== starts,
+      ...this.#compiles !== compiles ? { compile: this.#compileMs - compileMs } : {}
+    };
+    console.log(JSON.stringify({ event: "plugin.call", plugin: manifest.name, action, origin: meta.origin, ...timing }));
+    return { ok: true, result, timing };
+  }
+  // A page's queries in one supervisor call (issue #266): each named query
+  // action runs with `{}` as its input, side by side, each as its own call
+  // with its own stubs and the same checks as callAction. Only actions of
+  // kind "query" are run; a command is refused for that item alone, and one
+  // item failing leaves the others. `supervisor` is the whole batch's time.
+  async callQueries(names, meta) {
+    const t0 = Date.now();
+    const manifest = this.#current()?.manifest;
+    if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
+    const results = await Promise.all(
+      names.map(async (name) => {
+        const def = manifest.actions.find((a) => a.name === name);
+        if (def && def.kind !== "query") return { ok: false, status: 422, error: `action ${name} of plugin ${manifest.name} is not a query` };
+        try {
+          return await this.callAction(name, {}, meta);
+        } catch (err) {
+          return { ok: false, status: 500, error: errorMessage(err) };
+        }
+      })
+    );
+    return { ok: true, results, supervisor: Date.now() - t0 };
   }
   // Delivers one event to the plugin's `events` handler, if the installed
   // manifest still subscribes to it. Called by EventWorkflow.
@@ -593,8 +694,18 @@ var PluginSupervisor = class extends DurableObject {
         const row = this.#row();
         if (!row) throw new Error("plugin is not installed");
         const bundle = JSON.parse(row.bundle);
-        worker = this.#worker(JSON.parse(bundle["manifest.json"]), row.hash, bundle["worker.ts"]);
+        const stored = this.ctx.storage.sql.exec("SELECT code FROM _os_code WHERE hash = ?", row.hash).toArray()[0];
+        let code;
+        if (stored) code = JSON.parse(stored.code);
+        else {
+          const start = Date.now();
+          code = await this.#compile(bundle["worker.ts"]);
+          this.#compileMs += Date.now() - start;
+          this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _os_code (id, hash, code) SELECT 1, ?, ? WHERE EXISTS (SELECT 1 FROM _os_install WHERE id = 1 AND hash = ?)", row.hash, JSON.stringify(code), row.hash);
+        }
+        worker = this.#worker(JSON.parse(bundle["manifest.json"]), row.hash, code);
       }
+      this.#starts++;
       return { class: worker.getDurableObjectClass(FACET_CLASS, { limits: { ...PLUGIN_LIMITS } }) };
     });
   }
@@ -603,12 +714,11 @@ var PluginSupervisor = class extends DurableObject {
   // minted per call and passed with the call (issue #23), so there is no
   // long-lived stub in the plugin's isolate to keep or to reach with
   // `import { env } from "cloudflare:workers"`.
-  #worker(manifest, hash, source) {
+  #worker(manifest, hash, code) {
     const p = this.#preview();
-    const id = p ? `${previewName(p.previewId)}:${hash}` : `plugin:${manifest.name}:${hash}`;
+    const id = (p ? `${previewName(p.previewId)}:${hash}` : `plugin:${manifest.name}:${hash}`) + `:${WRAPPER_VERSION}` + this.#salt;
+    const { mainModule, modules } = code;
     return this.env.LOADER.get(id, async () => {
-      const { mainModule, modules } = await compilePlugin(source);
-      if (Object.hasOwn(modules, WRAPPER_MODULE)) throw new Error(`module name ${WRAPPER_MODULE} is reserved`);
       return {
         compatibilityDate: COMPAT_DATE,
         mainModule: WRAPPER_MODULE,
@@ -619,6 +729,22 @@ var PluginSupervisor = class extends DurableObject {
       };
     });
   }
+  // Compiles worker.ts for an install. The output is stored as JSON, so
+  // every module must be text the loader takes (a string, or { js }, { cjs },
+  // { text } or { json }); anything else refuses the install.
+  async #compile(source) {
+    this.#compiles++;
+    const code = await compilePlugin(source);
+    if (Object.hasOwn(code.modules, WRAPPER_MODULE)) throw new Error(`module name ${WRAPPER_MODULE} is reserved`);
+    for (const [name, m] of Object.entries(code.modules)) {
+      if (typeof m === "string") continue;
+      const keys = Object.keys(m);
+      if (keys.length !== 1 || !["js", "cjs", "text", "json"].includes(keys[0]) || keys[0] !== "json" && typeof m[keys[0]] !== "string") {
+        throw new Error(`the compiled module ${name} cannot be stored`);
+      }
+    }
+    return code;
+  }
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
@@ -627,20 +753,23 @@ var PluginSupervisor = class extends DurableObject {
     const env = {};
     const p = this.#preview();
     const classes = p ? PREVIEW_STUB_CLASSES : STUB_CLASSES;
-    const scopes = readOnly ? effectiveScopes(manifest.scopes).filter((s) => READ_SCOPES.has(s)) : manifest.scopes;
-    const bindings = bindingsFor(scopes);
-    if (readOnly && effectiveScopes(manifest.scopes).includes("gate.send")) bindings.GATE = ["status"];
+    const loaded = this.#current();
+    const fromCache = loaded?.manifest === manifest;
+    const base = fromCache ? loaded.base : stubBase(manifest);
+    let bindings = fromCache ? loaded.bindings.get(readOnly) : void 0;
+    if (!bindings) {
+      const scopes = readOnly ? effectiveScopes(manifest.scopes).filter((s) => READ_SCOPES.has(s)) : manifest.scopes;
+      bindings = bindingsFor(scopes);
+      if (readOnly && effectiveScopes(manifest.scopes).includes("gate.send")) bindings.GATE = ["status"];
+      if (fromCache) loaded.bindings.set(readOnly, bindings);
+    }
     for (const [binding, methods] of Object.entries(bindings)) {
       const cls = classes[binding];
       if (!cls) throw new Error(`no kernel stub for binding ${binding}`);
       env[binding] = loopback[cls]({
         props: {
-          plugin: manifest.name,
+          ...base,
           methods,
-          http: manifest.http ?? null,
-          emits: (manifest.events?.emits ?? []).map((e) => e.type),
-          workflows: manifest.workflows ?? [],
-          emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== void 0).map((e) => [e.type, e.payloadSchema])),
           cause,
           actor,
           ...startedBy ? { startedBy } : {},
@@ -652,6 +781,15 @@ var PluginSupervisor = class extends DurableObject {
     return env;
   }
 };
+function stubBase(manifest) {
+  return {
+    plugin: manifest.name,
+    http: manifest.http ?? null,
+    emits: (manifest.events?.emits ?? []).map((e) => e.type),
+    workflows: manifest.workflows ?? [],
+    emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== void 0).map((e) => [e.type, e.payloadSchema]))
+  };
+}
 var READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.binding !== "HTTP").map((s) => s.name));
 function shapeProblem(manifest, shape) {
   if (!shape.isObject || shape.actions === null) return "worker.ts must default-export an object with an `actions` object";
