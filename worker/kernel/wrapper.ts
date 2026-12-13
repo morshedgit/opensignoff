@@ -25,7 +25,9 @@ export type FacetApi = {
   // `env` is the call's own stubs, minted for this one call (issue #23): they
   // carry the call's causation chain (events.ts) and are refused once the
   // call has ended. The Dynamic Worker's own env is empty.
-  osAction(name: string, input: unknown, meta: ActionMeta, env: Record<string, unknown>): Promise<unknown>;
+  // `ms`: the handler's own time, read inside the sandbox (issue #266). The
+  // plugin shares that isolate, so it is a measurement, never a guard.
+  osAction(name: string, input: unknown, meta: ActionMeta, env: Record<string, unknown>): Promise<{ result: unknown; ms: number }>;
   osEvent(type: string, event: unknown, meta: ActionMeta, env: Record<string, unknown>): Promise<void>;
   osCron(name: string, meta: ActionMeta, env: Record<string, unknown>): Promise<void>;
   // false when the plugin has no approvalDecided handler.
@@ -86,7 +88,9 @@ export class ${FACET_CLASS} extends DurableObject {
   async osAction(name, input, meta, env) {
     const actions = plugin.actions;
     if (!Object.hasOwn(actions, name) || typeof actions[name] !== "function") throw new Error("no handler for action " + name);
-    return await actions[name](input, this.osContext(meta, env));
+    const start = Date.now();
+    const result = await actions[name](input, this.osContext(meta, env));
+    return { result, ms: Date.now() - start };
   }
 
   async osEvent(type, event, meta, env) {

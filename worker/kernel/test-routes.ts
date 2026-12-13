@@ -43,6 +43,11 @@ app.get("/plugins/:name/versions", async (c) => c.json({ versions: await plugins
 // A call that never settles, and the state its stubs would see.
 app.post("/plugins/:name/calls/open", async (c) => c.json({ call: await plugins(c.env, c.req.param("name")).openCallForTest() }));
 app.get("/plugins/:name/calls/:call", async (c) => c.json({ state: await plugins(c.env, c.req.param("name")).callState(c.req.param("call")) }));
+// Issue #266: the plugin's next call starts cold.
+app.post("/plugins/:name/cool", async (c) => {
+  await plugins(c.env, c.req.param("name")).coolForTest();
+  return c.json({ ok: true });
+});
 app.post("/plugins/:name/kept-data/expire", async (c) => {
   await plugins(c.env, c.req.param("name")).expireKeptDataForTest();
   return c.json({ ok: true });

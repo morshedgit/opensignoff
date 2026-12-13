@@ -24,6 +24,7 @@ import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithL
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { plugins, type KernelEnv } from "./env.ts";
+import type { CallTiming } from "./supervisor.ts";
 import {
   acceptInvite,
   checkLogin,
@@ -254,7 +255,32 @@ route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
   return c.json({ name: inst.name, displayName: manifest.displayName ?? inst.name, version: inst.version, ui: JSON.parse(inst.bundle["ui.json"]) });
 });
 
+// Server timing (issue #266): where one plugin call's time went, as a
+// Server-Timing header and one log line. `kernel` is the whole call as the
+// kernel route saw it, `rpc` the part outside the supervisor (reaching its
+// Durable Object and back). No input, result or user is logged.
+function callTimings(start: number, t: CallTiming): { name: string; ms: number }[] {
+  const kernel = Date.now() - start;
+  return [
+    { name: "kernel", ms: kernel },
+    { name: "rpc", ms: Math.max(0, kernel - t.supervisor) },
+    { name: "supervisor", ms: t.supervisor },
+    { name: "read", ms: t.read },
+    { name: "stubs", ms: t.stubs },
+    { name: "facet", ms: t.facet },
+    { name: "handler", ms: t.handler },
+    ...(t.compile !== undefined ? [{ name: "compile", ms: t.compile }] : []),
+  ];
+}
+function serverTiming(parts: { name: string; ms: number }[], cold: boolean): string {
+  return [...parts.map((p) => `${p.name};dur=${p.ms}`), ...(cold ? ["cold"] : [])].join(", ");
+}
+function logCall(plugin: string, action: string, parts: { name: string; ms: number }[], cold: boolean): void {
+  console.log(JSON.stringify({ event: "plugin.call", plugin, action, cold, ...Object.fromEntries(parts.map((p) => [p.name, p.ms])) }));
+}
+
 route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
+  const start = Date.now();
   const name = c.req.param("name")!;
   if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const body = c.get("body");
@@ -267,7 +293,11 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   } catch (err) {
     return apiError(500, "action.failed", `The action failed: ${err instanceof Error ? err.message : String(err)}`);
   }
-  if (r.ok) return c.json({ result: r.result ?? null });
+  if (r.ok) {
+    const parts = callTimings(start, r.timing);
+    logCall(name, c.req.param("action")!, parts, r.timing.cold);
+    return c.json({ result: r.result ?? null }, 200, { "server-timing": serverTiming(parts, r.timing.cold) });
+  }
   if (r.status === 409) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   if (r.status === 404) return apiError(404, "action.unknown", r.error);
   if (r.status === 403) return apiError(403, "action.forbidden", "Your role may not run this action. Ask an Owner.");

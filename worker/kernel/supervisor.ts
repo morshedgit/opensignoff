@@ -51,6 +51,12 @@ export type InstallOptions = {
 // The database an uninstalled plugin left behind (issue #166).
 export type KeptData = { name: string; version: string; hash: string; uninstalledAt: string; deleteAfter: string };
 
+// One plugin call's time inside the supervisor, in milliseconds (issue #266):
+// reading the installed row and manifest, minting the stubs, and the facet
+// call (starting the sandbox when cold, then the handler). `handler` is read
+// inside the sandbox; `compile` is set only when this call compiled code.
+export type CallTiming = { supervisor: number; read: number; stubs: number; facet: number; handler: number; cold: boolean; compile?: number };
+
 export type InstallResult = { ok: true; name: string; version: string; hash: string; appliedMigrations: string[] } | Refusal;
 
 // Order-independent hash of the whole bundle. The Worker Loader id uses it,
@@ -78,6 +84,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // running until it settles, but can no longer reach the kernel.
   // In memory only: a restarted supervisor has no running calls.
   #calls = new Map<string, number>();
+  // Server timing (issue #266): how many times the facet was started, and
+  // how long each compile in a loader callback took, so a call can tell
+  // whether it started the sandbox or compiled. In memory only.
+  #starts = 0;
+  #compiles = 0;
+  #compileMs = 0;
 
   // Test-only (issue #166): registers a call that never settles and returns
   // its id, so a test can read its state across an uninstall.
@@ -85,6 +97,15 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const call = crypto.randomUUID();
     this.#calls.set(call, Date.now() + callLimitMs(this.env));
     return call;
+  }
+
+  // Test-only (issue #266): the next call starts cold, as after Cloudflare
+  // evicted the sandbox. The facet is stopped and the loader id gets a salt,
+  // so the loader has no isolate for it and runs its code callback again.
+  #salt = "";
+  coolForTest(): void {
+    this.#salt = `:${crypto.randomUUID()}`;
+    this.ctx.facets.abort(FACET, new Error("cooled for a test"));
   }
 
   callState(call: string): CallState {
@@ -540,10 +561,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // started the run; it fills run_by on gated sends and nothing else.
   // `readOnly`: the action gets only the stubs of read scopes (no GATE, no
   // writes, no emits, no network), for a View the kernel shows on a card.
-  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false): Promise<{ ok: true; result: unknown } | Refusal> {
+  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false): Promise<{ ok: true; result: unknown; timing: CallTiming } | Refusal> {
+    const t0 = Date.now();
     const row = this.#row();
     if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
     const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
+    const t1 = Date.now();
     const def = manifest.actions.find((a) => a.name === action);
     if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
     // Contract 0.3 per-action roles (issue #22) govern people: a run from the
@@ -559,8 +582,26 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // the action asks for records that person as requester (issue #27).
     // Kernel-known, never from the input. It does not decide who may approve.
     const actor = meta.actor?.userId ?? null;
-    const result = await this.#call((call) => this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, this.#stubs(manifest, call, cause, actor, startedBy, readOnly)));
-    return { ok: true, result };
+    const starts = this.#starts;
+    const compiles = this.#compiles;
+    const compileMs = this.#compileMs;
+    let t2 = 0;
+    const { result, ms } = await this.#call((call) => {
+      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly);
+      t2 = Date.now();
+      return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
+    });
+    const t3 = Date.now();
+    const timing: CallTiming = {
+      supervisor: t3 - t0,
+      read: t1 - t0,
+      stubs: t2 - t1,
+      facet: t3 - t2,
+      handler: ms,
+      cold: this.#starts !== starts,
+      ...(this.#compiles !== compiles ? { compile: this.#compileMs - compileMs } : {}),
+    };
+    return { ok: true, result, timing };
   }
 
   // Delivers one event to the plugin's `events` handler, if the installed
@@ -603,6 +644,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         const bundle = JSON.parse(row.bundle) as Bundle;
         worker = this.#worker(JSON.parse(bundle["manifest.json"]) as Manifest, row.hash, bundle["worker.ts"]);
       }
+      this.#starts++;
       return { class: worker.getDurableObjectClass(FACET_CLASS, { limits: { ...PLUGIN_LIMITS } }) };
     }) as unknown as FacetApi;
   }
@@ -616,9 +658,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // A preview has its own loader id namespace, so a real install of the
     // same bundle never reuses the preview's Worker and its preview stubs.
     const p = this.#preview();
-    const id = p ? `${previewName(p.previewId)}:${hash}` : `plugin:${manifest.name}:${hash}`;
+    const id = (p ? `${previewName(p.previewId)}:${hash}` : `plugin:${manifest.name}:${hash}`) + this.#salt;
     return this.env.LOADER.get(id, async () => {
+      const start = Date.now();
       const { mainModule, modules } = await compilePlugin(source);
+      this.#compiles++;
+      this.#compileMs += Date.now() - start;
       if (Object.hasOwn(modules, WRAPPER_MODULE)) throw new Error(`module name ${WRAPPER_MODULE} is reserved`);
       return {
         compatibilityDate: COMPAT_DATE,
