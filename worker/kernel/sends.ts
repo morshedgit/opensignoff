@@ -200,6 +200,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     if (!Array.isArray(value)) search = value;
     reach = all.filter((c) => c.email);
     leftOut = all.length - reach.length;
+    if (all.length === 0) bad("no contact in the audience exists. Nothing was queued.");
     if (reach.length === 0) bad("none of the contacts in the audience has an email address. Nothing was queued.");
   }
   const business = (await businessNow(env))!;

@@ -350,7 +350,10 @@ describe("the slim core over MCP", () => {
   test("a contact outside the audience, and a second send to the same contact, are refused", async () => {
     assert.match((await act("campaigns", "sendTo", { id: ids.campaign, to: ids.cy })).error, /not one this item was approved for/);
     assert.match((await act("campaigns", "sendTo", { id: ids.campaign, to: ids.ann })).error, /already sent to this contact/);
-    assert.equal((await act("campaigns", "send", { id: ids.campaign })).results.length, 0, "everyone was sent it, or skipped, once");
+    // Dee was skipped (no consent), which does not use up her once: a second
+    // run tries her again and skips her again; Ann and Bob are not sent twice.
+    const again = (await act("campaigns", "send", { id: ids.campaign })).results as { to: string; status: string }[];
+    assert.deepEqual(again.map((r) => [r.to, r.status]), [[ids.dee, "skipped"]]);
     assert.equal((await outbound("campaigns")).filter((m) => m.to === "ann@example.com").length, 1);
   });
 

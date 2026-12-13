@@ -669,7 +669,7 @@ describe("gate.send: email to contacts after sign-off, consent and the address c
   test("negative: an unknown contact, no reachable address and an empty audience are refused before a ticket exists; a send of an item never approved, or with another purpose, is refused", async () => {
     const phoneOnly = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550100121" }])).contact.id;
     for (const [to, re] of [
-      [["nope"], /no contact has the id nope/],
+      [["nope"], /no contact in the audience exists/],
       [[phoneOnly], /none of the contacts in the audience has an email address/],
       [[], /the audience must be a list of contact ids/],
     ] as const) {
