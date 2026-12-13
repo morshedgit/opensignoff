@@ -2948,7 +2948,7 @@ is not a problem with esbuild. You need to fix your environment instead.
         let alias = getFlag(options, keys, "alias", mustBeObject);
         let loader = getFlag(options, keys, "loader", mustBeObject);
         let outExtension = getFlag(options, keys, "outExtension", mustBeObject);
-        let publicPath = getFlag(options, keys, "publicPath", mustBeString);
+        let publicPath2 = getFlag(options, keys, "publicPath", mustBeString);
         let entryNames = getFlag(options, keys, "entryNames", mustBeString);
         let chunkNames = getFlag(options, keys, "chunkNames", mustBeString);
         let assetNames = getFlag(options, keys, "assetNames", mustBeString);
@@ -2975,7 +2975,7 @@ is not a problem with esbuild. You need to fix your environment instead.
         if (tsconfig) flags.push(`--tsconfig=${tsconfig}`);
         if (packages) flags.push(`--packages=${packages}`);
         if (resolveExtensions) flags.push(`--resolve-extensions=${validateAndJoinStringArray(resolveExtensions, "resolve extension")}`);
-        if (publicPath) flags.push(`--public-path=${publicPath}`);
+        if (publicPath2) flags.push(`--public-path=${publicPath2}`);
         if (entryNames) flags.push(`--entry-names=${entryNames}`);
         if (chunkNames) flags.push(`--chunk-names=${chunkNames}`);
         if (assetNames) flags.push(`--asset-names=${assetNames}`);
@@ -6241,6 +6241,7 @@ var KERNEL_ENV_NAMES = [
   "PLUGIN_WORKFLOWS",
   "EVENT_DELIVERY",
   "DB",
+  "FILES",
   "VAULT_KEY",
   "SETUP_TOKEN",
   "PUBLIC_ORIGIN",
@@ -6372,12 +6373,14 @@ var manifest_schema_default = {
           "store.write",
           "gate.send",
           "gate.publish",
-          "activity.report"
+          "activity.report",
+          "media.read",
+          "media.import"
         ]
       }
     },
     http: {
-      description: "Required when the plugin holds http.read or http.write. Calls go through the kernel gateway, which checks the host and injects credentials.",
+      description: "Required when the plugin holds http.read, http.write or media.import. Calls go through the kernel gateway, which checks the host and injects credentials.",
       type: "object",
       required: [
         "allowedHosts"
@@ -6791,7 +6794,7 @@ var manifest_schema_default = {
                 }
               },
               list: {
-                description: `What the kind's list shows besides the name: columns (this kind's own field names), status (one of its fields; the list shows All and each value present as filter tabs), and actions (names of this plugin's own actions, each a button on every row, called with { "id": "<the thing's id>" } as the signed-in person).`,
+                description: `What the kind's list shows besides the name: columns (this kind's own field names), status (one of its fields; the list shows All and each value present as filter tabs), and actions (names of this plugin's own actions, each a button on every row, called with { "id": "<the thing's id>" } as the signed-in person), and view: table (the default), board (lanes by the status field, so it needs status) or cards.`,
                 type: "object",
                 additionalProperties: false,
                 minProperties: 1,
@@ -6816,6 +6819,58 @@ var manifest_schema_default = {
                       type: "string",
                       pattern: "^[a-z][a-zA-Z0-9]{0,47}$"
                     }
+                  },
+                  view: {
+                    $ref: "#/$defs/listView"
+                  }
+                }
+              },
+              detail: {
+                description: `How the app lays out one thing's screen (added in 0.7 without a new version). summary: up to 5 of this kind's field names, shown first. groups: titled groups of its other fields, each a panel that folds (closed unless open is true; a group holding a required field is shown open). Fields named nowhere come last, under "More". A field is named at most once. Layout only: a change to it alone needs no consent again.`,
+                type: "object",
+                additionalProperties: false,
+                minProperties: 1,
+                properties: {
+                  summary: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 5,
+                    uniqueItems: true,
+                    items: {
+                      $ref: "#/$defs/identifier"
+                    }
+                  },
+                  groups: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 8,
+                    items: {
+                      type: "object",
+                      required: [
+                        "title",
+                        "fields"
+                      ],
+                      additionalProperties: false,
+                      properties: {
+                        title: {
+                          type: "string",
+                          minLength: 1,
+                          maxLength: 60
+                        },
+                        fields: {
+                          type: "array",
+                          minItems: 1,
+                          maxItems: 30,
+                          uniqueItems: true,
+                          items: {
+                            $ref: "#/$defs/identifier"
+                          }
+                        },
+                        open: {
+                          type: "boolean"
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -6826,6 +6881,281 @@ var manifest_schema_default = {
                 items: {
                   $ref: "#/$defs/storeField"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    theme: {
+      description: "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
+      type: "object",
+      additionalProperties: false,
+      required: [
+        "colors"
+      ],
+      properties: {
+        colors: {
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "light",
+            "dark"
+          ],
+          properties: {
+            light: {
+              type: "object",
+              additionalProperties: false,
+              required: [
+                "background",
+                "surface",
+                "text",
+                "muted",
+                "accent",
+                "danger",
+                "success",
+                "border"
+              ],
+              properties: {
+                background: {
+                  $ref: "#/$defs/themeColor"
+                },
+                surface: {
+                  $ref: "#/$defs/themeColor"
+                },
+                text: {
+                  $ref: "#/$defs/themeColor"
+                },
+                muted: {
+                  $ref: "#/$defs/themeColor"
+                },
+                accent: {
+                  $ref: "#/$defs/themeColor"
+                },
+                danger: {
+                  $ref: "#/$defs/themeColor"
+                },
+                success: {
+                  $ref: "#/$defs/themeColor"
+                },
+                border: {
+                  $ref: "#/$defs/themeColor"
+                }
+              }
+            },
+            dark: {
+              type: "object",
+              additionalProperties: false,
+              required: [
+                "background",
+                "surface",
+                "text",
+                "muted",
+                "accent",
+                "danger",
+                "success",
+                "border"
+              ],
+              properties: {
+                background: {
+                  $ref: "#/$defs/themeColor"
+                },
+                surface: {
+                  $ref: "#/$defs/themeColor"
+                },
+                text: {
+                  $ref: "#/$defs/themeColor"
+                },
+                muted: {
+                  $ref: "#/$defs/themeColor"
+                },
+                accent: {
+                  $ref: "#/$defs/themeColor"
+                },
+                danger: {
+                  $ref: "#/$defs/themeColor"
+                },
+                success: {
+                  $ref: "#/$defs/themeColor"
+                },
+                border: {
+                  $ref: "#/$defs/themeColor"
+                }
+              }
+            }
+          }
+        },
+        fonts: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            body: {
+              $ref: "#/$defs/fontStack"
+            },
+            heading: {
+              $ref: "#/$defs/fontStack"
+            },
+            mono: {
+              $ref: "#/$defs/fontStack"
+            },
+            google: {
+              description: 'Google Fonts families the app loads, such as "Inter". Name them in a stack too.',
+              type: "array",
+              minItems: 1,
+              maxItems: 3,
+              uniqueItems: true,
+              items: {
+                type: "string",
+                pattern: "^[A-Z][A-Za-z0-9 ]{0,59}$"
+              }
+            }
+          }
+        },
+        type: {
+          description: "Font sizes, px or rem, 10px to 64px.",
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            xs: {
+              $ref: "#/$defs/themeLength"
+            },
+            sm: {
+              $ref: "#/$defs/themeLength"
+            },
+            base: {
+              $ref: "#/$defs/themeLength"
+            },
+            lg: {
+              $ref: "#/$defs/themeLength"
+            },
+            xl: {
+              $ref: "#/$defs/themeLength"
+            },
+            xxl: {
+              $ref: "#/$defs/themeLength"
+            }
+          }
+        },
+        space: {
+          description: "Spacing, px or rem, 0 to 48px.",
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            xs: {
+              $ref: "#/$defs/themeLength"
+            },
+            sm: {
+              $ref: "#/$defs/themeLength"
+            },
+            md: {
+              $ref: "#/$defs/themeLength"
+            },
+            lg: {
+              $ref: "#/$defs/themeLength"
+            },
+            xl: {
+              $ref: "#/$defs/themeLength"
+            }
+          }
+        },
+        radius: {
+          description: "Corner radius, px or rem, 0 to 32px.",
+          type: "string",
+          pattern: "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
+        },
+        shadows: {
+          description: 'Up to 3 layers of "x y blur [spread] #colour" each, in px; the colour may have an alpha.',
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            sm: {
+              type: "string",
+              maxLength: 120
+            },
+            md: {
+              type: "string",
+              maxLength: 120
+            },
+            lg: {
+              type: "string",
+              maxLength: 120
+            }
+          }
+        },
+        logo: {
+          description: "The id of an image a person uploaded.",
+          type: "string",
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    layout: {
+      description: `How the app lays out what plugins add (issue #259), as data: the order and icon of the menu's plugin sections, the Home cards in order ("<plugin>.<StatCard id>"), and how kinds' lists are shown. The app's own sections keep their places and nothing goes inside them. Installing it is an Owner sign-off; the Owner chooses the one active layout.`,
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        sections: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: [
+              "name"
+            ],
+            properties: {
+              name: {
+                type: "string",
+                minLength: 1,
+                maxLength: 40
+              },
+              icon: {
+                type: "string",
+                enum: [
+                  "mega",
+                  "tag",
+                  "target",
+                  "bars",
+                  "search",
+                  "pen",
+                  "gear",
+                  "layers",
+                  "flow",
+                  "case"
+                ]
+              }
+            }
+          }
+        },
+        home: {
+          type: "array",
+          minItems: 1,
+          maxItems: 12,
+          uniqueItems: true,
+          items: {
+            type: "string",
+            pattern: "^[a-z][a-z0-9-]{1,39}\\.[a-z][a-z0-9-]{0,39}$"
+          }
+        },
+        lists: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: [
+              "kind",
+              "view"
+            ],
+            properties: {
+              kind: {
+                type: "string",
+                pattern: "^[a-z][a-z0-9-]{1,39}\\.[a-z][a-zA-Z0-9]{0,47}$"
+              },
+              view: {
+                $ref: "#/$defs/listView"
               }
             }
           }
@@ -6933,6 +7263,30 @@ var manifest_schema_default = {
           maximum: 1e3
         }
       }
+    },
+    listView: {
+      type: "string",
+      enum: [
+        "table",
+        "board",
+        "cards"
+      ]
+    },
+    themeColor: {
+      description: "An opaque hex colour, #rgb or #rrggbb.",
+      type: "string",
+      pattern: "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"
+    },
+    themeLength: {
+      description: "A length in px or rem.",
+      type: "string",
+      pattern: "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
+    },
+    fontStack: {
+      description: "Family names separated by commas; quote names with spaces.",
+      type: "string",
+      minLength: 1,
+      maxLength: 200
     }
   }
 };
@@ -7002,6 +7356,12 @@ var ui_schema_default = {
                 },
                 {
                   $ref: "#/$defs/View"
+                },
+                {
+                  $ref: "#/$defs/Summary"
+                },
+                {
+                  $ref: "#/$defs/Section"
                 }
               ]
             }
@@ -7095,7 +7455,8 @@ var ui_schema_default = {
                   "number",
                   "date",
                   "select",
-                  "checkbox"
+                  "checkbox",
+                  "file"
                 ]
               },
               required: {
@@ -7127,6 +7488,37 @@ var ui_schema_default = {
                     }
                   }
                 }
+              }
+            }
+          }
+        },
+        groups: {
+          description: "Field groups (added in 0.7 without a new version): each names some of the form's fields, shown together under its title after the fields no group names. Each group is a panel that folds, closed unless open is true; the app shows a group holding a required field open. A field is in at most one group.",
+          type: "array",
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: "object",
+            required: [
+              "title",
+              "fields"
+            ],
+            additionalProperties: false,
+            properties: {
+              title: {
+                $ref: "#/$defs/label"
+              },
+              fields: {
+                type: "array",
+                minItems: 1,
+                maxItems: 40,
+                uniqueItems: true,
+                items: {
+                  $ref: "#/$defs/fieldRef"
+                }
+              },
+              open: {
+                type: "boolean"
               }
             }
           }
@@ -7352,6 +7744,114 @@ var ui_schema_default = {
           type: "integer",
           minimum: 120,
           maximum: 1200
+        }
+      }
+    },
+    Summary: {
+      description: "Three to five key facts at the top of a page (added in 0.7 without a new version): each item is one field of the object source returns, with its label and format. Lead a page with what matters.",
+      type: "object",
+      required: [
+        "type",
+        "id",
+        "source",
+        "items"
+      ],
+      additionalProperties: false,
+      properties: {
+        type: {
+          const: "Summary"
+        },
+        id: {
+          $ref: "#/$defs/id"
+        },
+        title: {
+          $ref: "#/$defs/label"
+        },
+        source: {
+          description: "Query action that returns one object.",
+          $ref: "#/$defs/actionRef"
+        },
+        items: {
+          type: "array",
+          minItems: 1,
+          maxItems: 5,
+          items: {
+            type: "object",
+            required: [
+              "field",
+              "label"
+            ],
+            additionalProperties: false,
+            properties: {
+              field: {
+                $ref: "#/$defs/fieldRef"
+              },
+              label: {
+                $ref: "#/$defs/label"
+              },
+              format: {
+                $ref: "#/$defs/format"
+              }
+            }
+          }
+        }
+      }
+    },
+    Section: {
+      description: 'A titled panel that folds (added in 0.7 without a new version), closed unless open is true. summary is the plain text shown on its closed line, such as "3 people, 2 dates". components: the components inside it, any type but Section.',
+      type: "object",
+      required: [
+        "type",
+        "id",
+        "title",
+        "components"
+      ],
+      additionalProperties: false,
+      properties: {
+        type: {
+          const: "Section"
+        },
+        id: {
+          $ref: "#/$defs/id"
+        },
+        title: {
+          $ref: "#/$defs/label"
+        },
+        summary: {
+          $ref: "#/$defs/label"
+        },
+        open: {
+          type: "boolean"
+        },
+        components: {
+          type: "array",
+          minItems: 1,
+          maxItems: 16,
+          items: {
+            oneOf: [
+              {
+                $ref: "#/$defs/Form"
+              },
+              {
+                $ref: "#/$defs/DataTable"
+              },
+              {
+                $ref: "#/$defs/Kanban"
+              },
+              {
+                $ref: "#/$defs/StatCard"
+              },
+              {
+                $ref: "#/$defs/ApprovalCard"
+              },
+              {
+                $ref: "#/$defs/View"
+              },
+              {
+                $ref: "#/$defs/Summary"
+              }
+            ]
+          }
         }
       }
     },
@@ -7629,6 +8129,31 @@ var scopes_default = {
       requiresApproval: false,
       title: "Show the progress of its work",
       consent: "Show how its longer work is going (how far along, a short message, and whether it finished or failed) on the item the work is for and on the Activity screen, and let the person who started the work know when it ends. It cannot read or change anything else."
+    },
+    {
+      name: "media.read",
+      binding: "MEDIA",
+      methods: [
+        "list",
+        "get"
+      ],
+      implies: [],
+      effect: "read",
+      requiresApproval: false,
+      title: "See your files",
+      consent: "See the list of files in your workspace (images, PDFs and text files that people uploaded or plugins copied in): their names, types, sizes and where they came from. It cannot change, delete or publish them."
+    },
+    {
+      name: "media.import",
+      binding: "MEDIA",
+      methods: [
+        "import"
+      ],
+      implies: [],
+      effect: "write",
+      requiresApproval: false,
+      title: "Copy files into your workspace from listed websites",
+      consent: "Copy images, PDFs and text files from the websites listed below into your workspace's files, within your file limits. A copied file is public only once a page or email that uses it is approved."
     }
   ]
 };
@@ -7861,6 +8386,182 @@ function hasHidden(s3) {
   return new RegExp(HIDDEN_CLASS, "u").test(s3);
 }
 
+// contract/v0/theme.ts
+var THEME_COLORS = ["background", "surface", "text", "muted", "accent", "danger", "success", "border"];
+var TYPE_STEPS = ["xs", "sm", "base", "lg", "xl", "xxl"];
+var SPACE_STEPS = ["xs", "sm", "md", "lg", "xl"];
+var SHADOW_LEVELS = ["sm", "md", "lg"];
+var COLOR_VAR = {
+  background: "--os-bg",
+  surface: "--os-surface",
+  text: "--os-text",
+  muted: "--os-muted",
+  accent: "--os-accent",
+  danger: "--os-danger",
+  success: "--os-success",
+  border: "--os-border"
+};
+var DEFAULT_THEME = {
+  colors: {
+    light: { background: "#f4f2f7", surface: "#fefdfe", text: "#221a26", muted: "#62586a", accent: "#7a2e6e", danger: "#a3261c", success: "#7a2e6e", border: "#ddd7e3" },
+    dark: { background: "#151118", surface: "#1e1922", text: "#eee8f1", muted: "#b0a6b8", accent: "#e29ad6", danger: "#ff9a8f", success: "#e29ad6", border: "#352d3b" }
+  },
+  fonts: {
+    body: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+    heading: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+    mono: 'ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace'
+  },
+  type: { xs: "0.8rem", sm: "0.87rem", base: "1rem", lg: "1.07rem", xl: "1.3rem", xxl: "1.7rem" },
+  space: { xs: "4px", sm: "10px", md: "20px", lg: "24px", xl: "40px" },
+  radius: "14px",
+  shadows: { sm: "0 1px 2px #2814320f", md: "0 1px 2px #2814320f, 0 6px 18px #2814320d", lg: "0 2px 4px #28143214, 0 12px 32px #28143214" }
+};
+var LENGTH = /^(\d{1,3}(?:\.\d{1,3})?)(px|rem)$/;
+var toPx = (v) => {
+  const m = LENGTH.exec(v);
+  return m ? Number(m[1]) * (m[2] === "rem" ? 16 : 1) : null;
+};
+var BOUNDS = { type: [10, 64], space: [0, 48], radius: [0, 32] };
+var COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+var FONT_FAMILY = /^(?:"[A-Za-z0-9 -]{1,60}"|'[A-Za-z0-9 -]{1,60}'|-?[A-Za-z][A-Za-z0-9 -]{0,59})$/;
+var GOOGLE_FAMILY = /^[A-Z][A-Za-z0-9 ]{0,59}$/;
+var SHADOW_LAYER = /^(-?\d{1,2}(?:px)?)( -?\d{1,2}(?:px)?){1,3} #(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var fontStackProblem = (stack) => {
+  const parts = stack.split(",").map((p) => p.trim());
+  if (stack.length > 200 || parts.length > 12 || parts.some((p) => !FONT_FAMILY.test(p))) return "a font stack is up to 12 family names separated by commas (letters, digits, spaces and hyphens; quote names with spaces)";
+  const unreadable = parts.find((p) => UNREADABLE_FONT.test(p.replace(/^["']|["']$/g, "")));
+  if (unreadable) return `${unreadable} shows symbols or blanks instead of letters`;
+  return null;
+};
+var UNREADABLE_FONT = /^(?:wingdings|webdings|symbol\b|flow\b|redacted|libre barcode)/i;
+var rgb = (hex3) => {
+  const h = hex3.slice(1);
+  const full2 = h.length === 3 ? [...h].map((c2) => c2 + c2).join("") : h;
+  return [0, 2, 4].map((i4) => parseInt(full2.slice(i4, i4 + 2), 16));
+};
+var luminance = (hex3) => {
+  const [r3, g, b3] = rgb(hex3).map((c2) => {
+    const s3 = c2 / 255;
+    return s3 <= 0.03928 ? s3 / 12.92 : ((s3 + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r3 + 0.7152 * g + 0.0722 * b3;
+};
+function contrast(a2, b3) {
+  const [x2, y] = [luminance(a2), luminance(b3)].sort((p, q) => q - p);
+  return (x2 + 0.05) / (y + 0.05);
+}
+var AA = 4.5;
+var TEXT_COLORS = ["text", "muted", "accent", "danger", "success"];
+function themeProblems(t4) {
+  const out = [];
+  const bad12 = (path, message2) => out.push({ code: "manifest.theme", path: `/theme${path}`, message: message2 });
+  for (const mode of ["light", "dark"]) {
+    for (const c2 of THEME_COLORS) if (!COLOR.test(t4.colors[mode][c2] ?? "")) bad12(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+  }
+  for (const [k2, v] of Object.entries(t4.fonts ?? {})) {
+    if (k2 === "google") {
+      for (const [i4, f3] of v.entries()) {
+        if (!GOOGLE_FAMILY.test(f3)) bad12(`/fonts/google/${i4}`, "a Google Fonts family name, such as Inter or Playfair Display");
+        else if (UNREADABLE_FONT.test(f3)) bad12(`/fonts/google/${i4}`, `${f3} shows symbols or blanks instead of letters`);
+      }
+    } else {
+      const p = fontStackProblem(v);
+      if (p) bad12(`/fonts/${k2}`, p);
+    }
+  }
+  const length = (path, v, [min, max2]) => {
+    const px = toPx(v);
+    if (px === null || px < min || px > max2) bad12(path, `a length in px or rem from ${min}px to ${max2}px`);
+  };
+  for (const [k2, v] of Object.entries(t4.type ?? {})) length(`/type/${k2}`, v, BOUNDS.type);
+  for (const [k2, v] of Object.entries(t4.space ?? {})) length(`/space/${k2}`, v, BOUNDS.space);
+  if (t4.radius !== void 0) length("/radius", t4.radius, BOUNDS.radius);
+  for (const [k2, v] of Object.entries(t4.shadows ?? {})) {
+    const layers = v.split(",").map((l2) => l2.trim());
+    if (layers.length > 3 || layers.some((l2) => !SHADOW_LAYER.test(l2))) bad12(`/shadows/${k2}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
+  }
+  if (t4.logo !== void 0 && !UUID.test(t4.logo)) bad12("/logo", "the logo is the id of an uploaded image");
+  if (out.length) return out;
+  for (const mode of ["light", "dark"]) {
+    const p = t4.colors[mode];
+    const lighter = luminance(p.background) > luminance(p.text);
+    if (lighter !== (mode === "light")) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/background`, message: mode === "light" ? "in light mode the background must be lighter than the text" : "in dark mode the background must be darker than the text" });
+    for (const on of ["background", "surface"]) {
+      for (const c2 of TEXT_COLORS) {
+        const ratio = contrast(p[c2], p[on]);
+        if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/${c2}`, message: `${c2} on ${on} in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
+      }
+    }
+  }
+  return out;
+}
+function mix(a2, b3, w) {
+  const [x2, y] = [rgb(a2), rgb(b3)];
+  return `#${x2.map((v, i4) => Math.round(v * w + y[i4] * (1 - w)).toString(16).padStart(2, "0")).join("")}`;
+}
+function softTint(color, base, w, texts) {
+  for (let x2 = w; x2 > 0; x2 -= 0.02) {
+    const tint = mix(color, base, x2);
+    if (texts.every((t4) => contrast(t4, tint) >= AA)) return tint;
+  }
+  return full(base);
+}
+var full = (hex3) => `#${rgb(hex3).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+function themeVars(t4, mode) {
+  const d = DEFAULT_THEME;
+  const p = (t4 ?? d).colors[mode];
+  const vars = {};
+  for (const c2 of THEME_COLORS) vars[COLOR_VAR[c2]] = full(p[c2]);
+  vars["--os-on-accent"] = contrast(p.accent, "#ffffff") >= contrast(p.accent, "#000000") ? "#ffffff" : "#000000";
+  vars["--os-accent-soft"] = softTint(p.accent, p.surface, mode === "light" ? 0.14 : 0.22, [p.text, p.accent]);
+  vars["--os-fill"] = softTint(p.border, p.background, 0.5, [p.text, p.muted]);
+  vars["--os-danger-soft"] = softTint(p.danger, p.surface, 0.12, [p.text, p.danger]);
+  vars["--os-success-soft"] = softTint(p.success, p.surface, 0.14, [p.text, p.success]);
+  const fonts = { ...d.fonts, ...t4?.fonts ?? {} };
+  vars["--os-font"] = fonts.body;
+  vars["--os-font-heading"] = t4?.fonts?.heading ?? t4?.fonts?.body ?? d.fonts.heading;
+  vars["--os-font-mono"] = fonts.mono;
+  for (const s3 of TYPE_STEPS) vars[`--os-size-${s3}`] = t4?.type?.[s3] ?? d.type[s3];
+  for (const s3 of SPACE_STEPS) vars[`--os-space-${s3}`] = t4?.space?.[s3] ?? d.space[s3];
+  vars["--os-radius"] = t4?.radius ?? d.radius;
+  for (const s3 of SHADOW_LEVELS) vars[`--os-shadow-${s3}`] = t4?.shadows?.[s3] ?? d.shadows[s3];
+  return vars;
+}
+function googleFontsHref(t4) {
+  const families = t4?.fonts?.google ?? [];
+  if (!families.length) return null;
+  return `https://fonts.googleapis.com/css2?${families.map((f3) => `family=${f3.replace(/ /g, "+")}:wght@400`).join("&")}&display=swap`;
+}
+function themeCss(t4, selector = ":root") {
+  const block = (vars) => Object.entries(vars).map(([k2, v]) => `${k2}: ${v};`).join(" ");
+  const href = googleFontsHref(t4);
+  const lines = [`${selector} { ${block(themeVars(t4, "light"))} }`, `@media (prefers-color-scheme: dark) { ${selector} { ${block(themeVars(t4, "dark"))} } }`];
+  if (href) lines.unshift(`@import url("${href}");`);
+  return `${lines.join("\n")}
+`;
+}
+var MENU_AREAS = [
+  { name: "Marketing", icon: "mega" },
+  { name: "Sales", icon: "tag" },
+  { name: "Ads", icon: "target" },
+  { name: "Analytics", icon: "bars" },
+  { name: "SEO", icon: "search" },
+  { name: "Content", icon: "pen" },
+  { name: "Operations", icon: "gear" }
+];
+function fixedStyles(worker) {
+  const colors = (worker.match(/(?<=[:\s,(])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])|\b(?:rgba?|hsla?)\(/g) ?? []).length;
+  const fonts = (worker.match(/font(?:-family)?\s*:\s*(?!\s*var\()/g) ?? []).length;
+  return { colors, fonts };
+}
+function kindWithLayout(k2, layout) {
+  const chosen = layout?.lists?.find((l2) => l2.kind === k2.name)?.view ?? k2.list?.view ?? "table";
+  const view = chosen === "board" && !k2.list?.status ? "table" : chosen;
+  if (view === (k2.list?.view ?? "table")) return k2;
+  return { ...k2, list: { ...k2.list ?? { columns: [], actions: [] }, view } };
+}
+
 // contract/v0/validate.ts
 var CONTRACT_VERSION = "0.7";
 var CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
@@ -7926,9 +8627,11 @@ var credentialHeaderForbidden = (header) => {
   const h = header.toLowerCase();
   return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
 };
+var KERNEL_SECTIONS = ["home", "contacts", "approvals", "activity", "plugins", "settings"];
 function menuLabelProblem(label) {
   if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
+  if (KERNEL_SECTIONS.includes(label.toLowerCase())) return `"${label}" is the name of one of the app's own sections`;
   return null;
 }
 var CONTACT_FIELD_TEXT_MAX = 500;
@@ -7954,6 +8657,37 @@ function contactFieldProblem(field, value) {
   }
 }
 var MAX_HOME_CARDS_PER_PLUGIN = 4;
+function pageComponents(page) {
+  const obj2 = (c2) => !!c2 && typeof c2 === "object" && !Array.isArray(c2);
+  return page.components.filter(obj2).flatMap((c2) => c2.type === "Section" && Array.isArray(c2.components) ? [c2, ...c2.components.filter(obj2)] : [c2]);
+}
+var MAX_UNGROUPED_FIELDS = 6;
+function layoutWarnings(files) {
+  const out = [];
+  const parse4 = (text2) => {
+    try {
+      return JSON.parse(text2 ?? "");
+    } catch {
+      return void 0;
+    }
+  };
+  const ui = parse4(files["ui.json"]);
+  for (const page of Array.isArray(ui?.pages) ? ui.pages : []) {
+    if (!page || typeof page !== "object" || !Array.isArray(page.components)) continue;
+    for (const c2 of pageComponents(page)) {
+      if (c2.type !== "Form" || !Array.isArray(c2.fields)) continue;
+      const grouped = new Set((Array.isArray(c2.groups) ? c2.groups : []).flatMap((g) => Array.isArray(g?.fields) ? g.fields : []));
+      const flat = c2.fields.filter((f3) => !grouped.has(f3?.name)).length;
+      if (flat > MAX_UNGROUPED_FIELDS) out.push(`The form "${String(c2.id)}" on the page "${String(page.id)}" shows ${flat} fields with no grouping. Lead with what matters and put the rest in groups (Form groups).`);
+    }
+  }
+  const m = parse4(files["manifest.json"]);
+  for (const k2 of Array.isArray(m?.store?.kinds) ? m.store.kinds : []) {
+    if (!k2 || typeof k2 !== "object" || !Array.isArray(k2.fields) || k2.detail !== void 0) continue;
+    if (k2.fields.length > MAX_UNGROUPED_FIELDS) out.push(`The kind "${String(k2.name)}" shows ${k2.fields.length} fields on one screen with no grouping. Give it a detail layout: summary fields, and groups of the rest.`);
+  }
+  return out;
+}
 function effectiveScopes(declared) {
   const out = /* @__PURE__ */ new Set();
   const visit = (name) => {
@@ -8014,7 +8748,16 @@ function validateBundle(files) {
   }
   checkMigrations(files, add);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
-  return { ok: errors.length === 0, errors, manifest: manifestOk ? manifest : void 0 };
+  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui), manifest: manifestOk ? manifest : void 0 };
+}
+function bundleWarnings(files, ui) {
+  const pages = ui?.pages;
+  const hasView = Array.isArray(pages) && pages.some((p) => Array.isArray(p?.components) && pageComponents(p).some((c2) => c2.type === "View"));
+  if (!hasView || typeof files["worker.ts"] !== "string") return [];
+  const { colors, fonts } = fixedStyles(files["worker.ts"]);
+  if (colors + fonts === 0) return [];
+  const parts = [colors ? `${colors} fixed colour${colors === 1 ? "" : "s"}` : "", fonts ? `${fonts} fixed font${fonts === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+  return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
 }
 function parseJson(text2, file, errors) {
   if (typeof text2 !== "string") return void 0;
@@ -8034,9 +8777,9 @@ function checkManifest(m, add) {
   const needScope = (scope, path, what) => {
     if (!scopes.has(scope)) add("manifest.scope-missing", F, path, `${what} requires the scope "${scope}"`);
   };
-  const holdsHttp = scopes.has("http.read") || scopes.has("http.write");
-  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read and http.write need http.allowedHosts");
-  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds neither http.read nor http.write");
+  const holdsHttp = scopes.has("http.read") || scopes.has("http.write") || scopes.has("media.import");
+  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read, http.write and media.import need http.allowedHosts");
+  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds none of http.read, http.write and media.import");
   for (const [i4, cred] of (m.http?.credentials ?? []).entries()) {
     for (const [j, host] of cred.hosts.entries()) {
       if (!m.http.allowedHosts.some((allowed) => hostCovers(allowed, host))) {
@@ -8106,24 +8849,33 @@ function checkManifest(m, add) {
     needScope("store.write", "/store", "store");
     checkStore(m, add);
   }
+  if (m.theme) for (const p of themeProblems(m.theme)) add(p.code, F, p.path, p.message);
+  m.layout?.sections?.forEach((s3, i4) => {
+    const problem = menuLabelProblem(s3.name);
+    if (problem) add("manifest.layout", F, `/layout/sections/${i4}/name`, problem);
+    if (m.layout.sections.findIndex((o3) => o3.name.toLowerCase() === s3.name.toLowerCase()) !== i4) add("manifest.layout", F, `/layout/sections/${i4}/name`, `section ${s3.name} is listed twice`);
+  });
+  m.layout?.lists?.forEach((l2, i4) => {
+    if (m.layout.lists.findIndex((o3) => o3.kind === l2.kind) !== i4) add("manifest.layout", F, `/layout/lists/${i4}/kind`, `${l2.kind} is listed twice`);
+  });
 }
 function checkStore(m, add) {
   const s3 = m.store;
-  const bad11 = (path, message2) => add("manifest.store", "manifest.json", `/store${path}`, message2);
+  const bad12 = (path, message2) => add("manifest.store", "manifest.json", `/store${path}`, message2);
   const own = new Set(s3.kinds.map((k2) => k2.name));
   const actionNames = new Set(m.actions.map((a2) => a2.name));
   const kindNames = /* @__PURE__ */ new Set();
   s3.kinds.forEach((k2, i4) => {
-    if (kindNames.has(k2.name)) bad11(`/kinds/${i4}/name`, `kind ${k2.name} is declared twice`);
+    if (kindNames.has(k2.name)) bad12(`/kinds/${i4}/name`, `kind ${k2.name} is declared twice`);
     kindNames.add(k2.name);
     const names = /* @__PURE__ */ new Set();
     k2.fields.forEach((f3, j) => {
       const at = `/kinds/${i4}/fields/${j}`;
-      if (names.has(f3.name)) bad11(`${at}/name`, `field ${f3.name} is declared twice`);
+      if (names.has(f3.name)) bad12(`${at}/name`, `field ${f3.name} is declared twice`);
       names.add(f3.name);
-      if (f3.type === "choice" !== (f3.options !== void 0)) bad11(at, "options belong to a choice field, and a choice field needs them");
-      if (f3.type === "link" !== (f3.to !== void 0)) bad11(at, "to belongs to a link field, and a link field needs it");
-      if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad11(`${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+      if (f3.type === "choice" !== (f3.options !== void 0)) bad12(at, "options belong to a choice field, and a choice field needs them");
+      if (f3.type === "link" !== (f3.to !== void 0)) bad12(at, "to belongs to a link field, and a link field needs it");
+      if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad12(`${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     });
     if (k2.menu) {
       const problem = menuLabelProblem(k2.menu.section);
@@ -8132,24 +8884,36 @@ function checkStore(m, add) {
     const l2 = k2.list;
     if (l2) {
       (l2.columns ?? []).forEach((col, j) => {
-        if (!names.has(col)) bad11(`/kinds/${i4}/list/columns/${j}`, `${k2.name} has no field "${col}"`);
+        if (!names.has(col)) bad12(`/kinds/${i4}/list/columns/${j}`, `${k2.name} has no field "${col}"`);
       });
-      if (l2.status !== void 0 && !names.has(l2.status)) bad11(`/kinds/${i4}/list/status`, `${k2.name} has no field "${l2.status}"`);
+      if (l2.status !== void 0 && !names.has(l2.status)) bad12(`/kinds/${i4}/list/status`, `${k2.name} has no field "${l2.status}"`);
       (l2.actions ?? []).forEach((a2, j) => {
-        if (!actionNames.has(a2)) bad11(`/kinds/${i4}/list/actions/${j}`, `no action named "${a2}" in manifest.json`);
+        if (!actionNames.has(a2)) bad12(`/kinds/${i4}/list/actions/${j}`, `no action named "${a2}" in manifest.json`);
       });
+      if (l2.view === "board" && l2.status === void 0) bad12(`/kinds/${i4}/list/view`, "a board groups the list by its status field: give list.status");
     }
     const ap = k2.approval;
     if (ap) {
       const at = `/kinds/${i4}/approval`;
       if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f3, j) => {
-        if (!names.has(f3)) bad11(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
+        if (!names.has(f3)) bad12(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
       });
-      if (ap.audience === void 0 === (ap.on === void 0)) bad11(at, "give exactly one of audience (who it goes to) or on (the event an automation answers)");
-      if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad11(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
-      if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad11(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
-      if (ap.on !== void 0 && !(m.events?.subscribes ?? []).includes(ap.on)) bad11(`${at}/on`, `the plugin must subscribe to ${ap.on} (events.subscribes), or the automation could never send`);
+      if (ap.audience === void 0 === (ap.on === void 0)) bad12(at, "give exactly one of audience (who it goes to) or on (the event an automation answers)");
+      if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad12(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
+      if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad12(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
+      if (ap.on !== void 0 && !(m.events?.subscribes ?? []).includes(ap.on)) bad12(`${at}/on`, `the plugin must subscribe to ${ap.on} (events.subscribes), or the automation could never send`);
+    }
+    const d = k2.detail;
+    if (d) {
+      const named = /* @__PURE__ */ new Set();
+      const name = (f3, path) => {
+        if (!names.has(f3)) bad12(path, `${k2.name} has no field "${f3}"`);
+        else if (named.has(f3)) bad12(path, `field "${f3}" is named twice in the detail layout`);
+        named.add(f3);
+      };
+      (d.summary ?? []).forEach((f3, j) => name(f3, `/kinds/${i4}/detail/summary/${j}`));
+      (d.groups ?? []).forEach((g, j) => g.fields.forEach((f3, n3) => name(f3, `/kinds/${i4}/detail/groups/${j}/fields/${n3}`)));
     }
   });
 }
@@ -8239,8 +9003,11 @@ function checkUi(ui, m, add) {
       const problem = menuLabelProblem(page.menu.section);
       if (problem) add("ui.menu", F, `/pages/${p}/menu/section`, problem);
     }
-    page.components.forEach((c2, i4) => {
+    const located = page.components.flatMap((c2, i4) => {
       const at = `/pages/${p}/components/${i4}`;
+      return [{ c: c2, at }, ...c2.type === "Section" ? c2.components.map((x2, j) => ({ c: x2, at: `${at}/components/${j}` })) : []];
+    });
+    located.forEach(({ c: c2, at }) => {
       claim(c2.id, `${at}/id`);
       if (c2.type === "StatCard" && c2.home !== void 0) {
         if (c2.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
@@ -8253,6 +9020,7 @@ function checkUi(ui, m, add) {
         }
         case "DataTable":
         case "StatCard":
+        case "Summary":
           ref(c2.source, "query", `${at}/source`);
           break;
         case "Kanban":
@@ -8270,7 +9038,7 @@ function checkUi(ui, m, add) {
       }
     });
   });
-  const views = new Set(ui.pages.flatMap((p) => p.components).filter((c2) => c2.type === "View").map((c2) => c2.id));
+  const views = new Set(ui.pages.flatMap(pageComponents).filter((c2) => c2.type === "View").map((c2) => c2.id));
   (m.store?.kinds ?? []).forEach((k2, i4) => {
     if (k2.preview !== void 0 && !views.has(k2.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/preview`, `no View with id "${k2.preview}" in ui.json`);
     const samples = k2.approval?.card.samples;
@@ -8284,7 +9052,24 @@ function checkFormFields(form, action, at, add) {
     if (f3.input === "select" && !f3.options) add("ui.form-options", F, `${at}/fields/${i4}`, "a select field needs options");
     if (f3.input !== "select" && f3.options) add("ui.form-options", F, `${at}/fields/${i4}/options`, "options are only for select fields");
   });
+  const fieldNames = new Set(fields.map((f3) => f3.name));
+  const grouped = /* @__PURE__ */ new Set();
+  (form.groups ?? []).forEach(
+    (g, j) => g.fields.forEach((name, n3) => {
+      const path = `${at}/groups/${j}/fields/${n3}`;
+      if (!fieldNames.has(name)) add("ui.form-group", F, path, `the form has no field "${name}"`);
+      else if (grouped.has(name)) add("ui.form-group", F, path, `field "${name}" is in two groups`);
+      grouped.add(name);
+    })
+  );
   if (!action || action.kind !== "command") return;
+  const needed = new Set(action.inputSchema.required ?? []);
+  (form.groups ?? []).forEach(
+    (g, j) => g.fields.forEach((name, n3) => {
+      const f3 = fields.find((x2) => x2.name === name);
+      if (f3 && needed.has(name) && f3.required !== true) add("ui.form-group", F, `${at}/groups/${j}/fields/${n3}`, `${action.name} requires "${name}": mark the field required: true, so its group is shown open`);
+    })
+  );
   const props = action.inputSchema.properties ?? {};
   const required = action.inputSchema.required ?? [];
   const names = new Set(fields.map((f3) => f3.name));
@@ -8311,8 +9096,8 @@ function checkMigrations(files, add) {
     const reserved = RESERVED_SQL_NAME.exec(sql);
     if (reserved) add("migrations.reserved", file, "", `"${reserved[1]}" uses a reserved prefix (_os_, _cf_, sqlite_)`);
     for (const s3 of statements) {
-      const bad11 = FORBIDDEN_SQL.exec(s3);
-      if (bad11) add("migrations.statement", file, "", `${bad11[1].toUpperCase()} is not allowed in a migration`);
+      const bad12 = FORBIDDEN_SQL.exec(s3);
+      if (bad12) add("migrations.statement", file, "", `${bad12[1].toUpperCase()} is not allowed in a migration`);
     }
   });
 }
@@ -8427,11 +9212,13 @@ function validateUpgrade(installed, next2) {
   const oldFields = new Map((before2?.contactFields ?? []).map((f3) => [f3.name, canonicalJson(f3)]));
   const changedFields = (after?.contactFields ?? []).filter((f3) => oldFields.get(f3.name) !== canonicalJson(f3)).map((f3) => f3.name);
   const removedFields = [...oldFields.keys()].filter((n3) => !(after?.contactFields ?? []).some((f3) => f3.name === n3));
-  const changedStore = !!before2 && canonicalJson(before2.store ?? null) !== canonicalJson(after?.store ?? null);
+  const noLayout = (s3) => s3 ? { ...s3, kinds: s3.kinds.map(({ detail: _d, ...k2 }) => k2) } : null;
+  const changedStore = !!before2 && canonicalJson(noLayout(before2.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before2 || !after ? [] : (before2.events?.emits ?? []).map((e3) => e3.type).filter((type) => (after.events?.emits ?? []).some((e3) => e3.type === type) && eventReadScopes(type, [before2]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
     ok: errors.length === 0,
     errors,
+    warnings: report.warnings,
     manifest: after,
     addedScopes,
     removedScopes: [...oldScopes].filter((s3) => !newScopes.includes(s3)).sort(),
@@ -8660,7 +9447,7 @@ var KERNEL_MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS workflow_runs_plugin ON workflow_runs (plugin, started_at)`,
       // Files a person uploads so a plugin can ask for sign-off on them
       // (approval items of kind "asset"). Served same-origin from
-      // /api/assets/:id.
+      // /api/assets/:id. (Replaced by 0039_media: files in R2.)
       `CREATE TABLE IF NOT EXISTS assets (
         id TEXT PRIMARY KEY,
         content_type TEXT NOT NULL,
@@ -9287,7 +10074,7 @@ var KERNEL_MIGRATIONS = [
     // Issue #234 (docs/store.md section 6): the images of approved email
     // campaigns, public at /_os/a/<id> from approval on (public-site.ts),
     // with the SHA-256 of the bytes the approver saw. Never removed: an
-    // email is read long after it is sent.
+    // email is read long after it is sent. (Replaced by 0039_media.)
     name: "0031_email_assets",
     statements: [
       `CREATE TABLE IF NOT EXISTS email_assets (
@@ -9325,7 +10112,7 @@ var KERNEL_MIGRATIONS = [
     // - published_pages: the live page at each path (gate.publish), the
     //   document exactly as approved.
     // - public_assets: uploaded images an approved page or email links at
-    //   /_os/a/<id>; they stay public.
+    //   /_os/a/<id>; they stay public. (Replaced by 0039_media: public_files.)
     name: "0033_slim_core",
     statements: [
       `DROP TABLE IF EXISTS campaign_recipients`,
@@ -9599,6 +10386,59 @@ var KERNEL_MIGRATIONS = [
       `CREATE INDEX activity_state ON activity (state, updated_at)`,
       `CREATE INDEX activity_plugin ON activity (plugin, state)`,
       `CREATE INDEX activity_started ON activity (started_at)`
+    ]
+  },
+  {
+    // Issue #262 (docs/kernel.md section 25): one file store. The bytes move
+    // to R2 (the FILES binding, media.ts); D1 keeps what each file is. No
+    // data is kept: nothing had shipped.
+    // - files: id, a safe file name, the type the kernel found, size, where
+    //   it came from (an upload, or an import with the plugin and the URL),
+    //   who added it and when.
+    // - public_files: files an approved page or email uses, public at
+    //   /_os/m/<id>/<name> from then on.
+    // - media_settings: one row, the Owner's limits (a file, the workspace).
+    name: "0039_media",
+    statements: [
+      `DROP TABLE IF EXISTS public_assets`,
+      `DROP TABLE IF EXISTS assets`,
+      `CREATE TABLE files (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('upload', 'import')),
+        plugin TEXT,
+        source_url TEXT,
+        added_by TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX files_created ON files (created_at, id)`,
+      `CREATE TABLE public_files (
+        file_id TEXT PRIMARY KEY,
+        published_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE media_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        max_file_bytes INTEGER NOT NULL,
+        quota_bytes INTEGER NOT NULL,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`
+    ]
+  },
+  {
+    // Issue #259 (docs/kernel.md section 26): which installed plugin gives
+    // the app its theme and which its layout. The values stay in the
+    // plugin's manifest.
+    name: "0040_appearance",
+    statements: [
+      `CREATE TABLE appearance (
+        slot TEXT PRIMARY KEY CHECK (slot IN ('theme', 'layout')),
+        plugin TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL
+      )`
     ]
   }
 ];
@@ -10292,6 +11132,15 @@ function setCredentialHeader(headers, credential, header, scheme, secret) {
   }
 }
 async function gatewayFetch(env, plugin, http, req, expected, timeoutMs = gatewayTimeoutMs(env)) {
+  const { res } = await gatewayResponse(env, plugin, http, req, expected, timeoutMs);
+  const out = {};
+  const text2 = await res.text();
+  res.headers.forEach((v, k2) => {
+    if (k2 !== "set-cookie") out[k2] = v;
+  });
+  return { status: res.status, headers: out, body: { kind: "untrusted_text", text: text2, source: "http" } };
+}
+async function gatewayResponse(env, plugin, http, req, expected, timeoutMs = gatewayTimeoutMs(env)) {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== void 0 && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
@@ -10310,12 +11159,7 @@ async function gatewayFetch(env, plugin, http, req, expected, timeoutMs = gatewa
     headers.set("x-test-original-host", host);
   }
   const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
-  const out = {};
-  const text2 = await res.text();
-  res.headers.forEach((v, k2) => {
-    if (k2 !== "set-cookie") out[k2] = v;
-  });
-  return { status: res.status, headers: out, body: { kind: "untrusted_text", text: text2, source: "http" } };
+  return { res, url: prepared.url };
 }
 
 // worker/kernel/approval-view.ts
@@ -10421,197 +11265,391 @@ function reveal(s3, opts = {}) {
   return s3.replace(/\r\n/g, "\n").replace(HIDDEN, (ch, i4, t4) => counts(ch, keepNewlines, t4, i4) ? marker(ch) : ch);
 }
 
-// worker/kernel/time.ts
-var UNIT_MS = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5 };
-function parseDuration(text2) {
-  if (typeof text2 !== "string") return null;
-  const m = /^([1-9][0-9]{0,3}) (second|minute|hour|day|week)s?$/.exec(text2);
-  return m ? Number(m[1]) * UNIT_MS[m[2]] : null;
-}
-var DAY_MS = UNIT_MS.day;
-function testSleepMs(ms, env) {
-  if (env.SPIKE_ROUTES !== "1" || env.TEST_TIME_SCALE === void 0) return ms;
-  const scale = Number(env.TEST_TIME_SCALE);
-  if (!Number.isFinite(scale) || scale <= 1) return ms;
-  return Math.max(1e3, Math.round(ms / scale));
-}
-var MAX_WAIT_MS = 365 * DAY_MS;
-var FIELDS = [
-  { min: 0, max: 59 },
-  // minute
-  { min: 0, max: 23 },
-  // hour
-  { min: 1, max: 31 },
-  // day of month
-  { min: 1, max: 12 },
-  // month
-  { min: 0, max: 7 }
-  // day of week, 0 and 7 are Sunday
-];
-function parseField(text2, f3) {
-  const out = /* @__PURE__ */ new Set();
-  for (const part of text2.split(",")) {
-    const m = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (!m) return null;
-    let lo = f3.min;
-    let hi = f3.max;
-    if (m[1] !== "*") {
-      lo = Number(m[2]);
-      hi = m[3] !== void 0 ? Number(m[3]) : m[4] !== void 0 ? f3.max : lo;
-    }
-    const step = m[4] !== void 0 ? Number(m[4]) : 1;
-    if (lo < f3.min || hi > f3.max || lo > hi || step < 1) return null;
-    for (let v = lo; v <= hi; v += step) out.add(v);
+// worker/kernel/media.ts
+var MediaInputError = class extends Error {
+  status;
+  code;
+  constructor(message2, status = 400, code = "input.invalid") {
+    super(message2);
+    this.status = status;
+    this.code = code;
   }
+};
+var bad = (m, status = 400, code = "input.invalid") => {
+  throw new MediaInputError(m, status, code);
+};
+var FILE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
+var RASTER_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+var EXTENSIONS = {
+  "image/png": ["png"],
+  "image/jpeg": ["jpg", "jpeg"],
+  "image/gif": ["gif"],
+  "image/webp": ["webp"],
+  "image/avif": ["avif"],
+  "image/svg+xml": ["svg"],
+  "application/pdf": ["pdf"],
+  "text/plain": ["txt"]
+};
+var MIB = 1024 * 1024;
+var DEFAULT_MEDIA_SETTINGS = { maxFileBytes: 25 * MIB, quotaBytes: 5 * 1024 * MIB };
+var MAX_FILE_BYTES_CEILING = 25 * MIB;
+var MAX_QUOTA_BYTES = 1024 * 1024 * MIB;
+var PUBLIC_FILE_PATH = "/_os/m/";
+var previewUrl = (id) => `/api/files/${id}`;
+var publicPath = (id, name) => `${PUBLIC_FILE_PATH}${id}/${name}`;
+var objectKey = (id) => `files/${id}`;
+var FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+var FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
+var COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, p.published_at";
+var FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id";
+var info = (r3) => ({
+  id: r3.id,
+  name: r3.name,
+  contentType: r3.content_type,
+  size: r3.size,
+  source: r3.source,
+  plugin: r3.plugin,
+  sourceUrl: r3.source_url,
+  addedBy: r3.added_by,
+  addedAt: r3.created_at,
+  previewUrl: previewUrl(r3.id),
+  publicPath: publicPath(r3.id, r3.name),
+  public: r3.published_at != null
+});
+var fileCard = (f3) => ({ id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, previewUrl: f3.previewUrl, publicPath: f3.publicPath });
+function bucket(env) {
+  if (!env.FILES) return bad("The file store is not connected (no FILES binding), so files cannot be stored or read.", 503, "files.unavailable");
+  return env.FILES;
+}
+function safeName(raw, contentType) {
+  const base = typeof raw === "string" ? raw.split(/[\\/]/).pop() ?? "" : "";
+  let s3 = base.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[-._]+|[-._]+$/g, "");
+  const exts = EXTENSIONS[contentType] ?? [];
+  const ext = /\.([A-Za-z0-9]+)$/.exec(s3)?.[1]?.toLowerCase();
+  if (!s3) s3 = "file";
+  if (!ext || !exts.includes(ext)) s3 = `${s3}.${exts[0] ?? "bin"}`;
+  if (s3.length > 100) {
+    const tail = s3.slice(s3.lastIndexOf("."));
+    s3 = s3.slice(0, 100 - tail.length).replace(/[-._]+$/, "") + tail;
+  }
+  return s3;
+}
+var startsWith = (b3, sig, at = 0) => b3.length >= at + sig.length && sig.every((x2, i4) => b3[at + i4] === x2);
+var ascii = (s3) => [...s3].map((c2) => c2.charCodeAt(0));
+function utf8(bytes) {
+  try {
+    const s3 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+    return s3.includes("\0") ? null : s3;
+  } catch {
+    return null;
+  }
+}
+function magicType(bytes) {
+  if (startsWith(bytes, [137, 80, 78, 71, 13, 10, 26, 10])) return "image/png";
+  if (startsWith(bytes, [255, 216, 255])) return "image/jpeg";
+  if (startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a"))) return "image/gif";
+  if (startsWith(bytes, ascii("RIFF")) && startsWith(bytes, ascii("WEBP"), 8)) return "image/webp";
+  if (startsWith(bytes, ascii("ftypavif"), 4) || startsWith(bytes, ascii("ftypavis"), 4)) return "image/avif";
+  if (startsWith(bytes, ascii("%PDF-"))) return "application/pdf";
+  return null;
+}
+function detectType(bytes, name, declared) {
+  const magic = magicType(bytes);
+  if (magic) return magic;
+  const text2 = utf8(bytes);
+  if (text2 === null) return null;
+  const ext = typeof name === "string" ? /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() : void 0;
+  const said = typeof declared === "string" ? declared.split(";")[0].trim().toLowerCase() : "";
+  if ((ext === "svg" || said === "image/svg+xml") && /<svg[\s>]/i.test(text2)) return "image/svg+xml";
+  if (ext === "txt" || said === "text/plain") return "text/plain";
+  return null;
+}
+async function mediaSettings(env) {
+  const db = await database(env);
+  const r3 = await db.prepare("SELECT max_file_bytes, quota_bytes, updated_at, updated_by FROM media_settings WHERE id = 1").first();
+  if (!r3) return { ...DEFAULT_MEDIA_SETTINGS, updatedAt: null, updatedBy: null };
+  return { maxFileBytes: r3.max_file_bytes, quotaBytes: r3.quota_bytes, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
+}
+async function setMediaSettings(env, input2, userId) {
+  for (const k2 of Object.keys(input2)) if (k2 !== "maxFileBytes" && k2 !== "quotaBytes") bad(`unknown field ${k2}`);
+  const now = await mediaSettings(env);
+  const int = (v, field, min, max2) => {
+    if (v === void 0) return field === "maxFileBytes" ? now.maxFileBytes : now.quotaBytes;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max2) bad(`${field} must be a whole number of bytes from ${min} to ${max2}`);
+    return v;
+  };
+  const maxFileBytes = int(input2.maxFileBytes, "maxFileBytes", 1024, MAX_FILE_BYTES_CEILING);
+  const quotaBytes = int(input2.quotaBytes, "quotaBytes", 1024, MAX_QUOTA_BYTES);
+  if (quotaBytes < maxFileBytes) bad("quotaBytes must be at least maxFileBytes");
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const db = await database(env);
+  await db.prepare("INSERT INTO media_settings (id, max_file_bytes, quota_bytes, updated_by, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET max_file_bytes = excluded.max_file_bytes, quota_bytes = excluded.quota_bytes, updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(maxFileBytes, quotaBytes, userId, at).run();
+  return { maxFileBytes, quotaBytes, updatedAt: at, updatedBy: userId };
+}
+async function mediaUsage(env) {
+  const db = await database(env);
+  const r3 = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files").first();
+  return { files: r3?.n ?? 0, bytes: r3?.bytes ?? 0 };
+}
+var mib = (n3) => n3 < MIB ? `${Math.round(n3 / 1024 * 10) / 10} KiB` : `${Math.round(n3 / MIB * 10) / 10} MiB`;
+async function checkSize(env, size, settings) {
+  const s3 = settings ?? await mediaSettings(env);
+  if (size === 0) bad("the file is empty");
+  if (size > s3.maxFileBytes) bad(`a file can be at most ${mib(s3.maxFileBytes)} (this one is ${mib(size)})`, 413, "file.too_large");
+  const used = (await mediaUsage(env)).bytes;
+  if (used + size > s3.quotaBytes) bad(`the workspace's files would pass its limit of ${mib(s3.quotaBytes)} (${mib(used)} is used). An Owner can raise it in Settings.`, 413, "files.quota");
+}
+async function storeFile(env, f3, settings) {
+  const store = bucket(env);
+  await checkSize(env, f3.bytes.length, settings);
+  const contentType = detectType(f3.bytes, f3.name, f3.declaredType);
+  if (!contentType) bad("this is not a file type the store keeps: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF or plain text (.txt)", 415, "file.type");
+  const id = crypto.randomUUID();
+  const name = safeName(f3.name, contentType);
+  await store.put(objectKey(id), f3.bytes, { httpMetadata: { contentType } });
+  return insertFile(env, { ...f3, id, name, contentType, size: f3.bytes.length });
+}
+async function insertFile(env, f3) {
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    const db = await database(env);
+    await db.prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(f3.id, f3.name, f3.contentType, f3.size, f3.source, f3.plugin ?? null, f3.sourceUrl ?? null, f3.addedBy, at).run();
+  } catch (err2) {
+    await bucket(env).delete(objectKey(f3.id)).catch(() => {
+    });
+    throw err2;
+  }
+  return { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, source: f3.source, plugin: f3.plugin ?? null, sourceUrl: f3.sourceUrl ?? null, addedBy: f3.addedBy, addedAt: at, previewUrl: previewUrl(f3.id), publicPath: publicPath(f3.id, f3.name), public: false };
+}
+function statedLength(headers) {
+  const raw = headers.get("content-length");
+  if (raw === null || !/^\d{1,15}$/.test(raw.trim())) return null;
+  return Number(raw.trim());
+}
+var tooLarge = (max2, size) => bad(`a file can be at most ${mib(max2)}${size === void 0 ? "" : ` (this one is ${mib(size)})`}`, 413, "file.too_large");
+var SNIFF_BYTES = 16;
+async function storeBody(env, body, length, meta) {
+  const store = bucket(env);
+  const settings = await mediaSettings(env);
+  const max2 = settings.maxFileBytes;
+  if (length !== null && length > max2) {
+    await body?.cancel().catch(() => {
+    });
+    tooLarge(max2, length);
+  }
+  if (!body || length === 0) {
+    await body?.cancel().catch(() => {
+    });
+    return bad("the file is empty");
+  }
+  const cap = length ?? max2;
+  const reader = body.getReader();
+  const fail = async (err2) => {
+    await reader.cancel().catch(() => {
+    });
+    throw err2;
+  };
+  const head = [];
+  let n3 = 0;
+  while (n3 < SNIFF_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n3 += value.length;
+    if (n3 > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    head.push(value);
+  }
+  const first = head.length === 1 ? head[0] : join(head, n3);
+  const magic = length !== null && n3 < length ? magicType(first) : null;
+  if (magic && length !== null) {
+    try {
+      await checkSize(env, length, settings);
+    } catch (err2) {
+      return fail(err2);
+    }
+    const id = crypto.randomUUID();
+    const name = safeName(meta.name, magic);
+    const fixed = new FixedLengthStream(length);
+    const writer = fixed.writable.getWriter();
+    const put2 = store.put(objectKey(id), fixed.readable, { httpMetadata: { contentType: magic } });
+    try {
+      await writer.write(first);
+      let total = n3;
+      for (; ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > length) throw new MediaInputError("the file is longer than its stated length", 400, "input.invalid");
+        await writer.write(value);
+      }
+      if (total !== length) throw new MediaInputError("the file ended before its stated length", 400, "input.invalid");
+      await writer.close();
+      await put2;
+    } catch (err2) {
+      await writer.abort(err2).catch(() => {
+      });
+      await reader.cancel().catch(() => {
+      });
+      await put2.catch(() => {
+      });
+      await store.delete(objectKey(id)).catch(() => {
+      });
+      throw err2 instanceof MediaInputError ? err2 : new MediaInputError("the file could not be stored", 503, "files.unavailable");
+    }
+    return insertFile(env, { ...meta, id, name, contentType: magic, size: length });
+  }
+  const buf = new Uint8Array(cap);
+  let at = 0;
+  for (const part of head) buf.set(part, at), at += part.length;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (at + value.length > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    buf.set(value, at);
+    at += value.length;
+  }
+  if (length !== null && at !== length) bad("the file ended before its stated length");
+  return storeFile(env, { ...meta, bytes: buf.subarray(0, at) }, settings);
+}
+function join(parts, n3) {
+  const out = new Uint8Array(n3);
+  let at = 0;
+  for (const p of parts) out.set(p, at), at += p.length;
   return out;
 }
-function cronMatches(schedule, at) {
-  const parts = schedule.trim().split(/\s+/);
-  if (parts.length !== 5) return false;
-  const sets = parts.map((p, i4) => parseField(p, FIELDS[i4]));
-  if (sets.some((s3) => s3 === null)) return false;
-  const [min, hour, dom, mon, dow] = sets;
-  if (dow.has(7)) dow.add(0);
-  const domStar = parts[2] === "*";
-  const dowStar = parts[4] === "*";
-  const dayOk = domStar && dowStar ? true : domStar ? dow.has(at.getUTCDay()) : dowStar ? dom.has(at.getUTCDate()) : dom.has(at.getUTCDate()) || dow.has(at.getUTCDay());
-  return min.has(at.getUTCMinutes()) && hour.has(at.getUTCHours()) && mon.has(at.getUTCMonth() + 1) && dayOk;
+async function uploadRequest(env, req, userId) {
+  bucket(env);
+  const url = new URL(req.url);
+  return storeBody(env, req.body, statedLength(req.headers), { name: url.searchParams.get("name") ?? void 0, declaredType: req.headers.get("x-file-type") ?? void 0, source: "upload", addedBy: userId });
 }
-function isWaitTimeout(err2) {
-  const e3 = err2;
-  if (typeof e3?.message !== "string") return false;
-  return e3.name === "WorkflowTimeoutError" || /^WorkflowTimeoutError: Execution timed out after \d+ms$/.test(e3.message);
-}
-
-// worker/kernel/assets.ts
-var ApprovalInputError = class extends Error {
-};
-var bad = (m) => {
-  throw new ApprovalInputError(m);
-};
-var ASSET_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
-var ASSET_MAX_BYTES = 1024 * 1024;
-async function putAsset(env, input2, by) {
-  if (typeof input2.contentType !== "string" || !ASSET_TYPES.includes(input2.contentType)) bad(`contentType must be one of ${ASSET_TYPES.join(", ")}`);
+var base64Length = (maxBytes) => Math.ceil(maxBytes / 3) * 4;
+async function uploadBase64(env, input2, userId) {
   if (typeof input2.data !== "string" || input2.data === "") bad("data must be the file as base64");
+  bucket(env);
+  const settings = await mediaSettings(env);
+  const data = input2.data;
+  if (data.length > base64Length(settings.maxFileBytes)) tooLarge(settings.maxFileBytes, Math.floor(data.length * 3 / 4));
   let bytes;
   try {
-    bytes = unb64(input2.data);
+    bytes = fromBase64(data);
   } catch {
     return bad("data is not valid base64");
   }
-  if (bytes.length > ASSET_MAX_BYTES) bad(`a file can be at most ${ASSET_MAX_BYTES} bytes`);
-  const db = await database(env);
-  const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO assets (id, content_type, bytes, size, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, input2.contentType, bytes, bytes.length, by.userId, (/* @__PURE__ */ new Date()).toISOString()).run();
-  return { assetId: id, url: assetUrl(id), contentType: input2.contentType, size: bytes.length };
+  return storeFile(env, { bytes, name: input2.name, declaredType: input2.contentType, source: "upload", addedBy: userId }, settings);
 }
-var PUBLIC_ASSET_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
-var PUBLIC_ASSET_PATH = "/_os/a/";
-var LINKED = /\/_os\/a\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
-async function publishAssets(env, ...texts) {
-  const ids = [...new Set(texts.flatMap((t4) => [...t4.matchAll(LINKED)].map((m) => m[1])))];
+function fromBase64(data) {
+  const native = Uint8Array.fromBase64;
+  if (native) return native(data);
+  const bin = atob(data);
+  const out = new Uint8Array(bin.length);
+  for (let i4 = 0; i4 < bin.length; i4++) out[i4] = bin.charCodeAt(i4);
+  return out;
+}
+async function importFile(env, plugin, http, input2) {
+  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad("MEDIA.import takes { url, name? }");
+  const o3 = input2;
+  for (const k2 of Object.keys(o3)) if (k2 !== "url" && k2 !== "name") bad(`unknown field ${k2}`);
+  if (typeof o3.url !== "string") bad("url must be a string");
+  if (o3.name !== void 0 && (typeof o3.name !== "string" || o3.name.length > 200)) bad("name must be text of at most 200 characters");
+  bucket(env);
+  let res;
+  let url;
+  try {
+    ({ res, url } = await gatewayResponse(env, plugin, http, { url: o3.url, method: "GET" }));
+  } catch (err2) {
+    if (err2 instanceof Error && !(err2 instanceof MediaInputError)) bad(err2.name === "TimeoutError" ? "the file took too long to fetch" : err2.message);
+    throw err2;
+  }
+  if (res.status !== 200) {
+    await res.body?.cancel().catch(() => {
+    });
+    bad(res.status >= 300 && res.status < 400 ? `the host answered with a redirect (${res.status}); give the file's own address` : `the host answered ${res.status}, not the file`);
+  }
+  const at = new URL(url);
+  at.search = "";
+  at.hash = "";
+  const segment = at.pathname.split("/").pop() ?? "";
+  let fromPath = segment;
+  try {
+    fromPath = decodeURIComponent(segment);
+  } catch {
+  }
+  const name = o3.name ?? fromPath.slice(0, 200);
+  return storeBody(env, res.body, statedLength(res.headers), { name, declaredType: res.headers.get("content-type") ?? void 0, source: "import", plugin, sourceUrl: at.toString(), addedBy: null });
+}
+async function getFile(env, id) {
+  if (typeof id !== "string" || !FILE_ID.test(id)) return null;
+  const db = await database(env);
+  const r3 = await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id = ?`).bind(id).first();
+  return r3 ? info(r3) : null;
+}
+var TYPE_GROUPS = { image: FILE_TYPES.filter((t4) => t4.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
+async function listFiles(env, options) {
+  const o3 = options ?? {};
+  if (typeof o3 !== "object" || Array.isArray(o3)) bad("MEDIA.list takes { text?, type?, after?, limit? }");
+  for (const k2 of Object.keys(o3)) if (!["text", "type", "after", "limit"].includes(k2)) bad(`unknown field ${k2}`);
+  const where = [];
+  const args = [];
+  if (o3.text !== void 0) {
+    if (typeof o3.text !== "string" || o3.text.length > 100) bad("text must be at most 100 characters");
+    where.push("instr(lower(f.name), lower(?)) > 0");
+    args.push(o3.text);
+  }
+  if (o3.type !== void 0) {
+    const types = typeof o3.type === "string" ? TYPE_GROUPS[o3.type] ?? (FILE_TYPES.includes(o3.type) ? [o3.type] : null) : null;
+    if (!types) return bad(`type must be image, pdf, text or one of ${FILE_TYPES.join(", ")}`);
+    where.push(`f.content_type IN (${types.map(() => "?").join(", ")})`);
+    args.push(...types);
+  }
+  const db = await database(env);
+  if (o3.after !== void 0) {
+    const at = typeof o3.after === "string" && FILE_ID.test(o3.after) ? await db.prepare("SELECT created_at FROM files WHERE id = ?").bind(o3.after).first() : null;
+    if (!at) bad("after must be the id of a file from the page before");
+    where.push("(f.created_at < ? OR (f.created_at = ? AND f.id < ?))");
+    args.push(at.created_at, at.created_at, o3.after);
+  }
+  const limit = o3.limit === void 0 ? 50 : o3.limit;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) bad("limit must be 1 to 100");
+  const rows = (await db.prepare(`SELECT ${COLUMNS} ${FROM}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY f.created_at DESC, f.id DESC LIMIT ?`).bind(...args, limit + 1).all()).results;
+  const page = rows.slice(0, limit).map(info);
+  return { files: page, next: rows.length > limit ? page[page.length - 1].id : null };
+}
+function fileHeaders(f3) {
+  return {
+    "content-type": f3.contentType,
+    "content-length": String(f3.size),
+    "content-disposition": `${RASTER_TYPES.includes(f3.contentType) ? "inline" : "attachment"}; filename="${f3.name}"`,
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox"
+  };
+}
+async function openFile(env, id) {
+  const file = await getFile(env, id);
+  if (!file) return null;
+  const obj2 = await bucket(env).get(objectKey(id));
+  return obj2 ? { file, body: obj2.body } : null;
+}
+async function openPublicFile(env, id, name) {
+  const file = await getFile(env, id);
+  if (!file || !file.public || file.name !== name || !env.FILES) return null;
+  const obj2 = await env.FILES.get(objectKey(id));
+  return obj2 ? { file, body: obj2.body } : null;
+}
+async function filesUsed(env, texts) {
+  const ids = [...new Set(texts.filter((t4) => typeof t4 === "string").flatMap((t4) => [...t4.matchAll(FILE_REF)].map((m) => m[1])))].slice(0, 100);
+  if (ids.length === 0) return [];
+  const db = await database(env);
+  const rows = (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all()).results;
+  const byId = new Map(rows.map((r3) => [r3.id, r3]));
+  return ids.flatMap((id) => byId.has(id) ? [fileCard(info(byId.get(id)))] : []);
+}
+async function publishFiles(env, files) {
+  const ids = [...new Set((files ?? []).map((f3) => f3.id).filter((id) => FILE_ID.test(id)))];
   if (ids.length === 0) return 0;
   const db = await database(env);
   const at = (/* @__PURE__ */ new Date()).toISOString();
-  const res = await db.batch(ids.map((id) => db.prepare("INSERT OR IGNORE INTO public_assets (asset_id, published_at) SELECT id, ? FROM assets WHERE id = ?").bind(at, id)));
-  return res.reduce((n3, r3) => n3 + (r3.meta.changes ?? 0), 0);
-}
-async function publicAsset(env, id) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT a.content_type AS content_type, a.bytes AS bytes FROM public_assets p JOIN assets a ON a.id = p.asset_id WHERE p.asset_id = ?").bind(id).first();
-  if (!r3 || !PUBLIC_ASSET_TYPES.includes(r3.content_type)) return null;
-  return { contentType: r3.content_type, bytes: r3.bytes instanceof ArrayBuffer ? r3.bytes : new Uint8Array(r3.bytes).buffer };
-}
-var assetUrl = (id) => `/api/assets/${id}`;
-async function getAsset(env, id) {
-  const db = await database(env);
-  const row = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first();
-  if (!row) return null;
-  const bytes = row.bytes instanceof ArrayBuffer ? row.bytes : new Uint8Array(row.bytes).buffer;
-  return { contentType: row.content_type, bytes };
-}
-var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function str(v, field, min, max2) {
-  if (typeof v !== "string" || v.length < min || v.length > max2) bad(`${field} must be ${min} to ${max2} characters`);
-  return v;
-}
-function only(o3, keys, where) {
-  for (const k2 of Object.keys(o3)) if (!keys.includes(k2)) bad(`${where}: unknown field ${k2}`);
-}
-function shapeItem(item, i4) {
-  const at = `items[${i4}]`;
-  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad(`${at} must be an object`);
-  const it = item;
-  const label = str(it.label, `${at}.label`, 1, 120);
-  switch (it.kind) {
-    case "text":
-      only(it, ["kind", "label", "text"], at);
-      return { kind: "text", label, text: str(it.text, `${at}.text`, 1, 2e4) };
-    case "link": {
-      only(it, ["kind", "label", "url"], at);
-      const url = str(it.url, `${at}.url`, 1, 2e3);
-      let u2;
-      try {
-        u2 = new URL(url);
-      } catch {
-        return bad(`${at}.url is not a valid URL`);
-      }
-      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad(`${at}.url must be an http or https URL`);
-      return { kind: "link", label, url };
-    }
-    case "diff":
-      only(it, ["kind", "label", "before", "after"], at);
-      return { kind: "diff", label, before: str(it.before, `${at}.before`, 0, 1e5), after: str(it.after, `${at}.after`, 0, 1e5) };
-    case "asset":
-      only(it, ["kind", "label", "assetId"], at);
-      if (typeof it.assetId !== "string" || !UUID.test(it.assetId)) return bad(`${at}.assetId is not an asset id`);
-      return { kind: "asset", label, assetId: it.assetId };
-    default:
-      return bad(`${at}.kind must be text, link, diff or asset`);
-  }
-}
-function checkApprovalShape(request) {
-  if (typeof request !== "object" || request === null || Array.isArray(request)) return bad("the request must be an object");
-  const r3 = request;
-  only(r3, ["title", "items", "approver", "expiresIn"], "request");
-  const title = str(r3.title, "title", 1, 200);
-  if (!Array.isArray(r3.items) || r3.items.length === 0 || r3.items.length > 50) bad("items must be a list of 1 to 50 items");
-  const items = r3.items.map((item, i4) => shapeItem(item, i4));
-  let approver = null;
-  if (r3.approver !== void 0) {
-    const a2 = r3.approver;
-    if (typeof a2 !== "object" || a2 === null || typeof a2.userId !== "string") return bad("approver must be { userId }");
-    only(a2, ["userId"], "approver");
-    approver = a2.userId;
-  }
-  let expiresInMs;
-  if (r3.expiresIn !== void 0) {
-    const ms = parseDuration(r3.expiresIn);
-    if (ms === null || ms > MAX_WAIT_MS) bad('expiresIn must look like "7 days" and be at most 365 days');
-    expiresInMs = ms;
-  }
-  return { title, items, approver, expiresInMs };
-}
-async function checkApprovalRequest(env, request) {
-  const shaped = checkApprovalShape(request);
-  const items = [];
-  for (let i4 = 0; i4 < shaped.items.length; i4++) {
-    const it = shaped.items[i4];
-    if (it.kind !== "asset") {
-      items.push(it);
-      continue;
-    }
-    const db = await database(env);
-    const row = await db.prepare("SELECT content_type FROM assets WHERE id = ?").bind(it.assetId).first();
-    if (!row) return bad(`items[${i4}].assetId: no such asset`);
-    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: assetUrl(it.assetId), contentType: row.content_type });
-  }
-  if (shaped.approver !== null) {
-    const user = await getUser(env, shaped.approver);
-    if (!user || !user.active) bad("approver must be an active workspace user");
-  }
-  return { ...shaped, items };
+  const r3 = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, published_at) SELECT id, ? FROM files WHERE id IN (SELECT value FROM json_each(?))").bind(at, JSON.stringify(ids)).run();
+  return r3.meta.changes ?? 0;
 }
 
 // worker/kernel/phone.ts
@@ -11864,7 +12902,8 @@ async function askPublish(env, plugin, input2, runBy) {
   for (const r3 of page.form.keep) if (!fields.some((d) => d.name === r3.field)) bad5(`form.keep: ${r3.field} is not one of the contact fields this plugin declares (${fields.map((d) => d.name).join(", ") || "none"})`);
   const live = await livePage(env, page.path);
   if (live && live.plugin !== plugin) bad5(`the path ${page.path} holds a page of plugin ${live.plugin}; it must be taken down first`);
-  return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request: page, runBy, maxPending: MAX_PENDING_PUBLISH });
+  const request = { ...page, files: await filesUsed(env, [page.document]) };
+  return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request, runBy, maxPending: MAX_PENDING_PUBLISH });
 }
 var failed = (reason) => ({ ok: false, error: reason, reason });
 async function performPublish(env, a2) {
@@ -11879,7 +12918,7 @@ async function performPublish(env, a2) {
        WHERE published_pages.plugin = excluded.plugin`
   ).bind(page.path, a2.plugin, page.title, page.document, JSON.stringify(page.form), a2.approvalId, at).run();
   if ((r3.meta.changes ?? 0) === 0) return failed(`The path ${page.path} now holds another plugin's page, so nothing was published.`);
-  await publishAssets(env, page.document);
+  await publishFiles(env, page.files);
   await pluginLog(env, a2.plugin, "page.published", `The page ${page.path} was published, approved in ${a2.approvalId}.`, { path: page.path, approvalId: a2.approvalId });
   return { ok: true, path: page.path };
 }
@@ -11899,7 +12938,7 @@ async function unpublishAllOf(env, plugin) {
 var SEARCH_DEFAULT_IDS = 1e3;
 var SEARCH_MAX_IDS = 1e4;
 var SEARCH_MAX_COUNT = 1e5;
-var DAY_MS2 = 864e5;
+var DAY_MS = 864e5;
 var SearchInputError = class extends Error {
 };
 var bad6 = (m) => {
@@ -11961,7 +13000,7 @@ async function searchContacts(env, input2, by, now = Date.now()) {
     if (e3.withinDays !== void 0) {
       if (!Number.isInteger(e3.withinDays) || e3.withinDays < 1 || e3.withinDays > 3650) bad6("event.withinDays must be a whole number from 1 to 3650");
       sql += " AND t.at >= ?";
-      binds.push(new Date(now - e3.withinDays * DAY_MS2).toISOString());
+      binds.push(new Date(now - e3.withinDays * DAY_MS).toISOString());
     }
     if (e3.absent !== void 0 && e3.absent !== true) bad6("event.absent can only be true");
     where.push(`${e3.absent ? "NOT " : ""}EXISTS (${sql})`);
@@ -12241,9 +13280,9 @@ var SendingInputError = class extends Error {
 var bad7 = (m) => {
   throw new SendingInputError(m);
 };
-var DAY_MS3 = 864e5;
-var utcDay = (now) => Math.floor(now / DAY_MS3) * DAY_MS3;
-var nextUtcDay = (now) => utcDay(now) + DAY_MS3;
+var DAY_MS2 = 864e5;
+var utcDay = (now) => Math.floor(now / DAY_MS2) * DAY_MS2;
+var nextUtcDay = (now) => utcDay(now) + DAY_MS2;
 async function sendingSettings(env) {
   const db = await database(env);
   const r3 = await db.prepare("SELECT send_recipients, daily_messages, pending_per_plugin, updated_at, updated_by FROM sending_settings WHERE id = 1").first();
@@ -12319,10 +13358,10 @@ async function takeSendSlot(env, channel, now = Date.now()) {
   const db = await database(env);
   const day = utcDay(now);
   const inList = keys.map(() => "?").join(", ");
-  const full = keys.map(() => "(key = ? AND n >= ?)").join(" OR ");
+  const full2 = keys.map(() => "(key = ? AND n >= ?)").join(" OR ");
   const res = await db.batch([
     db.prepare(`INSERT OR IGNORE INTO send_counters (key, day, n) VALUES ${keys.map(() => "(?, ?, 0)").join(", ")}`).bind(...keys.flatMap((k2) => [k2.key, day])),
-    db.prepare(`UPDATE send_counters SET n = n + 1 WHERE day = ? AND key IN (${inList}) AND NOT EXISTS (SELECT 1 FROM send_counters WHERE day = ? AND (${full})) RETURNING key`).bind(day, ...keys.map((k2) => k2.key), day, ...keys.flatMap((k2) => [k2.key, k2.lim]))
+    db.prepare(`UPDATE send_counters SET n = n + 1 WHERE day = ? AND key IN (${inList}) AND NOT EXISTS (SELECT 1 FROM send_counters WHERE day = ? AND (${full2})) RETURNING key`).bind(day, ...keys.map((k2) => k2.key), day, ...keys.flatMap((k2) => [k2.key, k2.lim]))
   ]);
   if (res[1].results.length !== keys.length) {
     const limit = Math.min(...keys.map((k2) => k2.lim));
@@ -12582,6 +13621,7 @@ async function allKinds(env, plugins2) {
       const list = k2.list ? {
         columns: k2.list.columns ?? [],
         ...k2.list.status ? { status: k2.list.status } : {},
+        ...k2.list.view ? { view: k2.list.view } : {},
         actions: (k2.list.actions ?? []).flatMap((n3) => {
           const a2 = actions.get(n3);
           return a2 ? [{ name: a2.name, title: a2.title ?? a2.name, ...a2.roles ? { roles: a2.roles } : {} }] : [];
@@ -12596,6 +13636,7 @@ async function allKinds(env, plugins2) {
         ...k2.preview ? { preview: k2.preview } : {},
         ...k2.menu ? { menu: { section: k2.menu.section, ...k2.menu.order !== void 0 ? { order: k2.menu.order } : {} } } : {},
         ...list ? { list } : {},
+        ...k2.detail ? { detail: k2.detail } : {},
         ...k2.approval && effectiveScopes(p.manifest.scopes).includes("gate.send") ? { approval: { ...k2.approval, purpose: k2.approval.purpose ?? "marketing" } } : {},
         fields: k2.fields.map((f3) => ({ ...f3, ...f3.to ? { to: resolveTo(p.name, f3.to) } : {} }))
       });
@@ -12693,7 +13734,7 @@ async function listThingViews(env, kindName, o3 = {}) {
   return { things: r3.things.map((t4) => thingView(t4, kind)), next: r3.next };
 }
 function kindView(k2) {
-  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, ...k2.menu ? { menu: k2.menu } : {}, ...k2.list ? { list: k2.list } : {}, ...k2.approval ? { approval: k2.approval } : {}, fields: k2.fields };
+  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, ...k2.menu ? { menu: k2.menu } : {}, ...k2.list ? { list: k2.list } : {}, ...k2.approval ? { approval: k2.approval } : {}, ...k2.detail ? { detail: k2.detail } : {}, fields: k2.fields };
 }
 
 // worker/kernel/senders.ts
@@ -12936,7 +13977,8 @@ async function askItem(env, plugin, input2, runBy) {
     search,
     sample: reach.slice(0, CARD_SAMPLES).map((c2) => ({ contactId: c2.id, name: c2.name?.text ?? null, email: c2.email })),
     business,
-    sender
+    sender,
+    files: await filesUsed(env, Object.values(item.data))
   };
   const title = ap.on ? `${kind.title} "${item.name}": an email to the contact of each form post` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
@@ -13011,7 +14053,7 @@ async function performItemApproval(env, a2) {
     db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, row.id)
   ]);
   if ((r3.meta.changes ?? 0) === 0) return failed2("This approval is no longer waiting for sign-off, so it was not made active.");
-  await publishAssets(env, ...Object.values(item.data).filter((v) => typeof v === "string"));
+  await publishFiles(env, req.files);
   return { ok: true, item: row.item_id, recipients: row.recipients, ...row.on_event ? { on: row.on_event } : {}, note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
 var ENDED = { rejected: "rejected", changes_requested: "rejected", expired: "expired", withdrawn: "withdrawn" };
@@ -13248,6 +14290,68 @@ async function deliverSends(env, o3 = {}) {
   return { handled };
 }
 
+// worker/kernel/time.ts
+var UNIT_MS = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5 };
+function parseDuration(text2) {
+  if (typeof text2 !== "string") return null;
+  const m = /^([1-9][0-9]{0,3}) (second|minute|hour|day|week)s?$/.exec(text2);
+  return m ? Number(m[1]) * UNIT_MS[m[2]] : null;
+}
+var DAY_MS3 = UNIT_MS.day;
+function testSleepMs(ms, env) {
+  if (env.SPIKE_ROUTES !== "1" || env.TEST_TIME_SCALE === void 0) return ms;
+  const scale = Number(env.TEST_TIME_SCALE);
+  if (!Number.isFinite(scale) || scale <= 1) return ms;
+  return Math.max(1e3, Math.round(ms / scale));
+}
+var MAX_WAIT_MS = 365 * DAY_MS3;
+var FIELDS = [
+  { min: 0, max: 59 },
+  // minute
+  { min: 0, max: 23 },
+  // hour
+  { min: 1, max: 31 },
+  // day of month
+  { min: 1, max: 12 },
+  // month
+  { min: 0, max: 7 }
+  // day of week, 0 and 7 are Sunday
+];
+function parseField(text2, f3) {
+  const out = /* @__PURE__ */ new Set();
+  for (const part of text2.split(",")) {
+    const m = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (!m) return null;
+    let lo = f3.min;
+    let hi = f3.max;
+    if (m[1] !== "*") {
+      lo = Number(m[2]);
+      hi = m[3] !== void 0 ? Number(m[3]) : m[4] !== void 0 ? f3.max : lo;
+    }
+    const step = m[4] !== void 0 ? Number(m[4]) : 1;
+    if (lo < f3.min || hi > f3.max || lo > hi || step < 1) return null;
+    for (let v = lo; v <= hi; v += step) out.add(v);
+  }
+  return out;
+}
+function cronMatches(schedule, at) {
+  const parts = schedule.trim().split(/\s+/);
+  if (parts.length !== 5) return false;
+  const sets = parts.map((p, i4) => parseField(p, FIELDS[i4]));
+  if (sets.some((s3) => s3 === null)) return false;
+  const [min, hour, dom, mon, dow] = sets;
+  if (dow.has(7)) dow.add(0);
+  const domStar = parts[2] === "*";
+  const dowStar = parts[4] === "*";
+  const dayOk = domStar && dowStar ? true : domStar ? dow.has(at.getUTCDay()) : dowStar ? dom.has(at.getUTCDate()) : dom.has(at.getUTCDate()) || dow.has(at.getUTCDay());
+  return min.has(at.getUTCMinutes()) && hour.has(at.getUTCHours()) && mon.has(at.getUTCMonth() + 1) && dayOk;
+}
+function isWaitTimeout(err2) {
+  const e3 = err2;
+  if (typeof e3?.message !== "string") return false;
+  return e3.name === "WorkflowTimeoutError" || /^WorkflowTimeoutError: Execution timed out after \d+ms$/.test(e3.message);
+}
+
 // worker/kernel/deletion.ts
 var CONTACT_DELETED_EVENT = "crm.contact.deleted";
 var DELETED_MARKER = "[deleted contact]";
@@ -13378,6 +14482,97 @@ async function getDeletion(env, id) {
 async function listDeletions(env) {
   const db = await database(env);
   return withPlugins(env, (await db.prepare("SELECT * FROM contact_deletions ORDER BY deleted_at DESC, id DESC LIMIT 50").all()).results);
+}
+
+// worker/kernel/appearance.ts
+var declares = (m, slot) => slot === "theme" ? m.theme !== void 0 : m.layout !== void 0;
+async function readAppearance(env) {
+  const db = await database(env);
+  const [rows, installed] = await Promise.all([db.prepare("SELECT slot, plugin FROM appearance").all(), installedPlugins(env)]);
+  const chosen = new Map(rows.results.map((r3) => [r3.slot, r3.plugin]));
+  const pick = (slot) => installed.find((p) => p.name === chosen.get(slot) && declares(p.manifest, slot) && (slot === "layout" || themeProblems(p.manifest.theme).length === 0));
+  const t4 = pick("theme");
+  const l2 = pick("layout");
+  const list = (slot) => installed.filter((p) => declares(p.manifest, slot)).map((p) => ({ name: p.name, displayName: p.displayName }));
+  return {
+    theme: t4 ? { plugin: t4.name, displayName: t4.displayName, version: t4.manifest.version, theme: t4.manifest.theme } : null,
+    layout: l2 ? { plugin: l2.name, displayName: l2.displayName, layout: l2.manifest.layout } : null,
+    themes: list("theme"),
+    layouts: list("layout")
+  };
+}
+var AppearanceError = class extends Error {
+};
+async function chooseAppearance(env, slot, plugin, by) {
+  const db = await database(env);
+  if (plugin === null) {
+    await db.prepare("DELETE FROM appearance WHERE slot = ?").bind(slot).run();
+    return;
+  }
+  const p = (await installedPlugins(env)).find((x2) => x2.name === plugin);
+  if (!p || !declares(p.manifest, slot)) throw new AppearanceError(`No installed plugin named ${plugin} declares a ${slot}.`);
+  await db.prepare("INSERT INTO appearance (slot, plugin, set_by, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (slot) DO UPDATE SET plugin = excluded.plugin, set_by = excluded.set_by, set_at = excluded.set_at").bind(slot, plugin, by, (/* @__PURE__ */ new Date()).toISOString()).run();
+}
+async function activateOnInstall(env, manifest) {
+  for (const slot of ["theme", "layout"]) if (declares(manifest, slot)) await chooseAppearance(env, slot, manifest.name, "install");
+}
+async function logoErrors(env, manifest) {
+  const id = manifest.theme?.logo;
+  if (!id) return [];
+  const file = await getFile(env, id);
+  if (file && RASTER_TYPES.includes(file.contentType)) return [];
+  return [{ code: "manifest.theme", file: "manifest.json", path: "/theme/logo", message: file ? `the logo is a ${file.contentType} file; it must be an image (PNG, JPEG, GIF, WebP or AVIF)` : "the logo is not a file of this workspace; upload the image first and use its id" }];
+}
+async function forgetAppearance(env, plugin) {
+  const db = await database(env);
+  await db.prepare("DELETE FROM appearance WHERE plugin = ?").bind(plugin).run();
+}
+function appStylesheet(theme) {
+  if (!theme) return "/* The app's own look: no theme is active. */\n";
+  const legacy = (mode) => {
+    const v = themeVars(theme, mode);
+    const p = theme.colors[mode];
+    return `--accent-soft: ${v["--os-accent-soft"]}; --fill: ${v["--os-fill"]}; --ok-bg: ${v["--os-success-soft"]}; --bad-bg: ${v["--os-danger-soft"]}; --edge: ${v["--os-muted"]}; --warn: ${v["--os-text"]}; --warn-bg: ${softTint("#d99a00", p.surface, 0.18, [p.text])}; --add: ${v["--os-success-soft"]}; --del: ${v["--os-danger-soft"]};`;
+  };
+  return `${themeCss(theme, ":root:root")}:root:root { ${legacy("light")} }
+@media (prefers-color-scheme: dark) { :root:root { ${legacy("dark")} } }
+`;
+}
+function frameStyle(theme) {
+  return `<style>${themeCss(theme)}</style>`;
+}
+var esc2 = (s3) => s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function themeSample(theme) {
+  const panel = (mode) => {
+    const v = themeVars(theme, mode);
+    const swatches = THEME_COLORS.map((c2) => `<li><span class="sw" style="background:${esc2(v[COLOR_VAR[c2]])}"></span>${esc2(c2)} <code>${esc2(v[COLOR_VAR[c2]])}</code></li>`).join("");
+    const vars = Object.entries(v).map(([k2, x2]) => `${k2}: ${esc2(x2)};`).join(" ");
+    return `<section class="mode" style="${vars}">
+<h2>${mode === "light" ? "Light" : "Dark"}</h2>
+<ul class="palette">${swatches}</ul>
+<div class="card">
+<h3>Approvals waiting</h3>
+<p>Text on a card. <span class="muted">Muted text.</span> <a href="#x">A link</a></p>
+<p><span class="danger">Something failed.</span> <span class="success">Approved.</span></p>
+<p><span class="button">Approve</span> <span class="button ghost">Request changes</span></p>
+</div>
+</section>`;
+  };
+  const href = googleFontsHref(theme);
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">${href ? `<link rel="stylesheet" href="${esc2(href)}">` : ""}<style>
+body { margin: 0; display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; font-family: system-ui, sans-serif; }
+.mode { flex: 1 1 260px; background: var(--os-bg); color: var(--os-text); font-family: var(--os-font); font-size: var(--os-size-base); padding: var(--os-space-md); border-radius: var(--os-radius); border: 1px solid var(--os-border); }
+h2 { font-family: var(--os-font-heading); font-size: var(--os-size-lg); margin: 0 0 var(--os-space-sm); }
+h3 { font-family: var(--os-font-heading); font-size: var(--os-size-base); margin: 0 0 var(--os-space-xs); }
+.palette { list-style: none; padding: 0; margin: 0 0 var(--os-space-md); display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: var(--os-size-sm); }
+.sw { display: inline-block; width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--os-border); vertical-align: -3px; margin-right: 6px; }
+code { font-family: var(--os-font-mono); }
+.card { background: var(--os-surface); border: 1px solid var(--os-border); border-radius: var(--os-radius); padding: var(--os-space-md); box-shadow: var(--os-shadow-md); }
+.card p { margin: var(--os-space-xs) 0; }
+.muted { color: var(--os-muted); } a { color: var(--os-accent); } .danger { color: var(--os-danger); } .success { color: var(--os-success); }
+.button { display: inline-block; padding: 6px 14px; border-radius: calc(var(--os-radius) * 0.7); background: var(--os-accent); color: var(--os-on-accent); font-weight: 600; }
+.button.ghost { background: transparent; color: var(--os-text); border: 1px solid var(--os-border); }
+</style></head><body>${panel("light")}${panel("dark")}</body></html>`;
 }
 
 // worker/kernel/workflows.ts
@@ -13650,13 +14845,13 @@ function count(v, what) {
   if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > COUNT_MAX) bad10(`${what} must be a whole number from 0 to ${COUNT_MAX}`);
   return v;
 }
-function only2(v, keys, what) {
+function only(v, keys, what) {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return bad10(`${what} must be an object`);
   for (const k2 of Object.keys(v)) if (!keys.includes(k2)) bad10(`${what} has an unknown field ${k2}`);
   return v;
 }
 async function startActivity(env, plugin, work, startedBy) {
-  const w = only2(work, ["title", "total", "item"], "the work");
+  const w = only(work, ["title", "total", "item"], "the work");
   const title = text(w.title, "title", TITLE_MAX, true);
   const total = count(w.total, "total");
   const item = w.item === void 0 || w.item === null ? null : typeof w.item === "string" && ITEM_ID.test(w.item) ? w.item : bad10("item must be the id of a store thing");
@@ -13688,7 +14883,7 @@ async function ownRow(env, plugin, handle) {
   return row ?? bad10("unknown handle: it was not started by this plugin, or it is gone");
 }
 async function progressActivity(env, plugin, handle, progress) {
-  const p = only2(progress, ["done", "total", "message"], "progress");
+  const p = only(progress, ["done", "total", "message"], "progress");
   const done = count(p.done, "done");
   const total = count(p.total, "total");
   const message2 = text(p.message, "message", MESSAGE_MAX, false);
@@ -13697,7 +14892,7 @@ async function progressActivity(env, plugin, handle, progress) {
   await (await database(env)).prepare("UPDATE activity SET done = COALESCE(?, done), total = COALESCE(?, total), message = COALESCE(?, message), updated_at = ? WHERE id = ? AND state = 'running'").bind(done, total, message2, (/* @__PURE__ */ new Date()).toISOString(), row.id).run();
 }
 async function finishActivity(env, plugin, handle, result) {
-  const r3 = only2(result, ["ok", "message"], "the result");
+  const r3 = only(result, ["ok", "message"], "the result");
   if (typeof r3.ok !== "boolean") bad10("ok must be true or false");
   const message2 = text(r3.message, "message", MESSAGE_MAX, false);
   const row = await ownRow(env, plugin, handle);
@@ -13996,7 +15191,7 @@ async function withdrawLeftovers(env, name) {
 async function performUninstall(env, a2) {
   const req = a2.request;
   const by = a2.decidedBy?.userId ?? "unknown";
-  const keepUntil = new Date(Date.now() + KEEP_DATA_DAYS * DAY_MS).toISOString();
+  const keepUntil = new Date(Date.now() + KEEP_DATA_DAYS * DAY_MS3).toISOString();
   const r3 = await plugins(env, a2.plugin).uninstall({ fromHash: req.fromHash, deleteData: req.deleteData, keepUntil });
   if (!r3.ok) {
     const reason2 = `The plugin was not uninstalled: ${r3.error}.`;
@@ -14013,6 +15208,7 @@ async function performUninstall(env, a2) {
   };
   const name = a2.plugin;
   await step("remove from the plugin list", () => unregister(env, name), void 0);
+  await step("give back the theme and layout", () => forgetAppearance(env, name), void 0);
   await step("take its pages down", () => unpublishAllOf(env, name), 0);
   await step("end its send approvals", () => endApprovalsOf(env, name), void 0);
   const reason = `The plugin ${name} was uninstalled (sign-off ${a2.approvalId}), so this request was withdrawn and nothing was performed.`;
@@ -14062,7 +15258,7 @@ async function deleteKeptData(env, name, by) {
 }
 
 // worker/kernel/approvals.ts
-var DEFAULT_EXPIRY_MS = 30 * DAY_MS;
+var DEFAULT_EXPIRY_MS = 30 * DAY_MS3;
 function requesterOf(r3) {
   if (r3.requested_by) return r3.requested_by;
   if (r3.plugin !== CORE_REQUESTER) return null;
@@ -14364,7 +15560,7 @@ async function shellPayload(env, a2) {
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r3 = req;
-      return { kind: "email_item", item: r3.item, purpose: r3.purpose, on: r3.on, fields: r3.fields, samples: r3.samples !== null, recipients: r3.recipients, leftOut: r3.leftOut, missing: r3.missing, search: r3.search, sample: r3.sample, business: r3.business, sender: r3.sender ?? null };
+      return { kind: "email_item", item: r3.item, purpose: r3.purpose, on: r3.on, fields: r3.fields, samples: r3.samples !== null, recipients: r3.recipients, leftOut: r3.leftOut, missing: r3.missing, search: r3.search, sample: r3.sample, business: r3.business, sender: r3.sender ?? null, files: r3.files ?? [] };
     }
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:
@@ -14400,7 +15596,7 @@ async function shellPayload(env, a2) {
     case PUBLISH_SCOPE: {
       const p = req;
       const live = a2.state === "pending" ? await livePage(env, p.path) : null;
-      return { kind: "page_publish", path: p.path, title: p.title, document: p.document, form: p.form, replaces: live ? { approvalId: live.approvalId, plugin: live.plugin } : null };
+      return { kind: "page_publish", path: p.path, title: p.title, document: p.document, form: p.form, replaces: live ? { approvalId: live.approvalId, plugin: live.plugin } : null, files: p.files ?? [] };
     }
     default:
       return { kind: `unknown:${a2.scope}` };
@@ -14408,11 +15604,11 @@ async function shellPayload(env, a2) {
 }
 async function toShell(env, a2, viewer, opts = {}) {
   const lookups = opts.lookups ?? shellLookups();
-  const full = await shellPayload(env, a2);
-  const digest = await payloadDigest(full);
-  let payload = full;
-  if (opts.summary && "document" in full) {
-    const { document: _d, text: _t, ...rest } = full;
+  const full2 = await shellPayload(env, a2);
+  const digest = await payloadDigest(full2);
+  let payload = full2;
+  if (opts.summary && "document" in full2) {
+    const { document: _d, text: _t, ...rest } = full2;
     payload = rest;
   }
   const { plugin, requester, runner } = await shellPeople(env, a2, viewer, lookups);
@@ -14597,6 +15793,94 @@ function callLimitMs(env) {
   return CALL_LIMIT_MS;
 }
 
+// worker/kernel/assets.ts
+var ApprovalInputError = class extends Error {
+};
+var bad11 = (m) => {
+  throw new ApprovalInputError(m);
+};
+var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function str(v, field, min, max2) {
+  if (typeof v !== "string" || v.length < min || v.length > max2) bad11(`${field} must be ${min} to ${max2} characters`);
+  return v;
+}
+function only2(o3, keys, where) {
+  for (const k2 of Object.keys(o3)) if (!keys.includes(k2)) bad11(`${where}: unknown field ${k2}`);
+}
+function shapeItem(item, i4) {
+  const at = `items[${i4}]`;
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad11(`${at} must be an object`);
+  const it = item;
+  const label = str(it.label, `${at}.label`, 1, 120);
+  switch (it.kind) {
+    case "text":
+      only2(it, ["kind", "label", "text"], at);
+      return { kind: "text", label, text: str(it.text, `${at}.text`, 1, 2e4) };
+    case "link": {
+      only2(it, ["kind", "label", "url"], at);
+      const url = str(it.url, `${at}.url`, 1, 2e3);
+      let u2;
+      try {
+        u2 = new URL(url);
+      } catch {
+        return bad11(`${at}.url is not a valid URL`);
+      }
+      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad11(`${at}.url must be an http or https URL`);
+      return { kind: "link", label, url };
+    }
+    case "diff":
+      only2(it, ["kind", "label", "before", "after"], at);
+      return { kind: "diff", label, before: str(it.before, `${at}.before`, 0, 1e5), after: str(it.after, `${at}.after`, 0, 1e5) };
+    case "asset":
+      only2(it, ["kind", "label", "assetId"], at);
+      if (typeof it.assetId !== "string" || !UUID2.test(it.assetId)) return bad11(`${at}.assetId is not an asset id`);
+      return { kind: "asset", label, assetId: it.assetId };
+    default:
+      return bad11(`${at}.kind must be text, link, diff or asset`);
+  }
+}
+function checkApprovalShape(request) {
+  if (typeof request !== "object" || request === null || Array.isArray(request)) return bad11("the request must be an object");
+  const r3 = request;
+  only2(r3, ["title", "items", "approver", "expiresIn"], "request");
+  const title = str(r3.title, "title", 1, 200);
+  if (!Array.isArray(r3.items) || r3.items.length === 0 || r3.items.length > 50) bad11("items must be a list of 1 to 50 items");
+  const items = r3.items.map((item, i4) => shapeItem(item, i4));
+  let approver = null;
+  if (r3.approver !== void 0) {
+    const a2 = r3.approver;
+    if (typeof a2 !== "object" || a2 === null || typeof a2.userId !== "string") return bad11("approver must be { userId }");
+    only2(a2, ["userId"], "approver");
+    approver = a2.userId;
+  }
+  let expiresInMs;
+  if (r3.expiresIn !== void 0) {
+    const ms = parseDuration(r3.expiresIn);
+    if (ms === null || ms > MAX_WAIT_MS) bad11('expiresIn must look like "7 days" and be at most 365 days');
+    expiresInMs = ms;
+  }
+  return { title, items, approver, expiresInMs };
+}
+async function checkApprovalRequest(env, request) {
+  const shaped = checkApprovalShape(request);
+  const items = [];
+  for (let i4 = 0; i4 < shaped.items.length; i4++) {
+    const it = shaped.items[i4];
+    if (it.kind !== "asset") {
+      items.push(it);
+      continue;
+    }
+    const file = await getFile(env, it.assetId);
+    if (!file) return bad11(`items[${i4}].assetId: no such asset (a file id from the workspace's store)`);
+    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: file.previewUrl, contentType: file.contentType });
+  }
+  if (shaped.approver !== null) {
+    const user = await getUser(env, shaped.approver);
+    if (!user || !user.active) bad11("approver must be an active workspace user");
+  }
+  return { ...shaped, items };
+}
+
 // worker/kernel/stubs.ts
 var STUB_CLASSES = {
   CRM: "CrmStub",
@@ -14606,7 +15890,8 @@ var STUB_CLASSES = {
   GATE: "GateStub",
   HTTP: "HttpStub",
   STORE: "StoreStub",
-  ACTIVITY: "ActivityStub"
+  ACTIVITY: "ActivityStub",
+  MEDIA: "MediaStub"
 };
 function allow(props, binding, method) {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
@@ -14882,6 +16167,31 @@ var ActivityStub = class extends WorkerEntrypoint {
     await activityCall(() => finishActivity(this.env, this.ctx.props.plugin, handle, result));
   }
 };
+async function mediaCall(fn) {
+  try {
+    return await fn();
+  } catch (err2) {
+    if (err2 instanceof MediaInputError) throw new Error(`MEDIA: ${err2.message}`);
+    throw err2;
+  }
+}
+var MediaStub = class extends WorkerEntrypoint {
+  async list(options) {
+    await admit(this.env, this.ctx.props, "MEDIA", "list");
+    await spy(this.env, this.ctx.props, "MEDIA", "list", [options ?? null]);
+    return mediaCall(() => listFiles(this.env, options ?? {}));
+  }
+  async get(id) {
+    await admit(this.env, this.ctx.props, "MEDIA", "get");
+    await spy(this.env, this.ctx.props, "MEDIA", "get", [id]);
+    return getFile(this.env, String(id));
+  }
+  async import(request) {
+    await admit(this.env, this.ctx.props, "MEDIA", "import");
+    await spy(this.env, this.ctx.props, "MEDIA", "import", [request ?? null]);
+    return mediaCall(() => importFile(this.env, this.ctx.props.plugin, this.ctx.props.http, request));
+  }
+};
 
 // worker/kernel/preview.ts
 import { WorkerEntrypoint as WorkerEntrypoint2 } from "cloudflare:workers";
@@ -14899,7 +16209,8 @@ var PREVIEW_STUB_CLASSES = {
   GATE: "PreviewGateStub",
   HTTP: "PreviewHttpStub",
   STORE: "PreviewStoreStub",
-  ACTIVITY: "PreviewActivityStub"
+  ACTIVITY: "PreviewActivityStub",
+  MEDIA: "PreviewMediaStub"
 };
 var PREVIEW_SKIPPED_LOOKUPS = "In a preview, asset ids and the approver are checked for shape only; they are looked up when the installed plugin makes the request.";
 function previewTables(sql) {
@@ -15059,6 +16370,17 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [])
       case "ACTIVITY.progress":
       case "ACTIVITY.finish":
         return null;
+      // MEDIA: no real file is read, fetched or stored.
+      case "MEDIA.list":
+        return { files: [], next: null };
+      case "MEDIA.get":
+        return null;
+      case "MEDIA.import": {
+        const r3 = args[0] ?? {};
+        const name = (r3.name ?? new URL(r3.url).pathname.split("/").pop() ?? "file").replace(/[^A-Za-z0-9._-]+/g, "-") || "file";
+        const id = `preview-${crypto.randomUUID()}`;
+        return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r3.url, addedBy: null, addedAt: now, previewUrl: "", publicPath: `/_os/m/${id}/${name}`, public: false, preview: "A preview fetches and stores nothing." };
+      }
       default:
         throw new Error(`${key} is not available in a preview`);
     }
@@ -15201,6 +16523,19 @@ var PreviewActivityStub = class extends PreviewStub {
   }
   finish(handle, result) {
     return this.op("ACTIVITY", "finish", [handle, result ?? null]);
+  }
+};
+var PreviewMediaStub = class extends PreviewStub {
+  list(options) {
+    return this.op("MEDIA", "list", [options ?? null]);
+  }
+  get(id) {
+    return this.op("MEDIA", "get", [id]);
+  }
+  import(request) {
+    allow(this.ctx.props, "MEDIA", "import");
+    const { url } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, { url: request?.url, method: "GET" });
+    return this.op("MEDIA", "import", [{ url, ...request?.name !== void 0 ? { name: request.name } : {} }]);
   }
 };
 
@@ -40583,12 +41918,21 @@ export {
   manifest_schema_default,
   ui_schema_default,
   validateSchema,
+  TYPE_STEPS,
+  SPACE_STEPS,
+  SHADOW_LEVELS,
+  themeProblems,
+  MENU_AREAS,
+  kindWithLayout,
   CONTRACT_VERSION,
   SCOPES,
   CORE_EVENTS,
   RESERVED_NAMES,
   credentialWire,
   credentialPlaceholder,
+  pageComponents,
+  MAX_UNGROUPED_FIELDS,
+  layoutWarnings,
   effectiveScopes,
   bindingsFor,
   validateBundle,
@@ -40599,6 +41943,12 @@ export {
   validateUpgrade,
   database,
   schemaRefusal,
+  register,
+  installedPlugins,
+  registryEntry,
+  KEEP_DATA_DAYS,
+  forgetKeptData,
+  keptPluginData,
   embeddedKernelEnv,
   plugins,
   sha256,
@@ -40622,14 +41972,36 @@ export {
   sessionCookie,
   clearedCookie,
   cookieToken,
+  VaultInputError,
+  checkSecret,
+  putSecret,
+  deleteSecret,
+  listSecrets,
+  MediaInputError,
+  MAX_FILE_BYTES_CEILING,
+  PUBLIC_FILE_PATH,
+  FILE_ID,
+  FILE_NAME,
+  mediaSettings,
+  setMediaSettings,
+  mediaUsage,
+  uploadRequest,
+  base64Length,
+  uploadBase64,
+  getFile,
+  fileHeaders,
+  openFile,
+  openPublicFile,
+  readAppearance,
+  AppearanceError,
+  chooseAppearance,
+  activateOnInstall,
+  logoErrors,
+  appStylesheet,
+  frameStyle,
+  themeSample,
   listNotifications,
   markRead,
-  register,
-  installedPlugins,
-  registryEntry,
-  KEEP_DATA_DAYS,
-  forgetKeptData,
-  keptPluginData,
   pluginLog,
   LOG_ATTENTION_KINDS,
   isLogCursor,
@@ -40653,19 +42025,8 @@ export {
   wrapFieldView,
   clearLeftoverFields,
   deleteFieldValuesOf,
-  VaultInputError,
-  checkSecret,
-  putSecret,
-  deleteSecret,
-  listSecrets,
   shellLookups,
   hiddenChars,
-  ApprovalInputError,
-  putAsset,
-  PUBLIC_ASSET_PATH,
-  publicAsset,
-  getAsset,
-  checkApprovalRequest,
   suppressedText,
   suppressionsFor,
   listSuppressions,
@@ -40764,6 +42125,8 @@ export {
   requestUninstall,
   withdrawLeftovers,
   deleteKeptData,
+  ApprovalInputError,
+  checkApprovalRequest,
   CALL_LIMIT_MS,
   callLimitMs,
   STUB_CLASSES,
@@ -40776,6 +42139,7 @@ export {
   HttpStub,
   StoreStub,
   ActivityStub,
+  MediaStub,
   compilePlugin,
   PREVIEW_TTL_MS,
   previewName,
@@ -40793,6 +42157,7 @@ export {
   PreviewHttpStub,
   PreviewStoreStub,
   PreviewActivityStub,
+  PreviewMediaStub,
   PREVIEW_CAP,
   PREVIEW_LOADS_PER_HOUR,
   reservePreview,

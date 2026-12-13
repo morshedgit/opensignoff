@@ -8,6 +8,7 @@ import {
   GateStub,
   HttpStub,
   KEEP_DATA_DAYS,
+  MediaStub,
   PREVIEW_STUB_CLASSES,
   PREVIEW_TTL_MS,
   PluginWorkflow,
@@ -17,6 +18,7 @@ import {
   PreviewEventsStub,
   PreviewGateStub,
   PreviewHttpStub,
+  PreviewMediaStub,
   PreviewStoreStub,
   PreviewWorkflowsStub,
   SCOPES,
@@ -24,6 +26,7 @@ import {
   StoreStub,
   TicketWorkflow,
   WorkflowsStub,
+  activateOnInstall,
   bindingsFor,
   callLimitMs,
   causeForHandler,
@@ -51,7 +54,7 @@ import {
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-HPJ3KLR5.js";
+} from "./shared-ET5EGWVT.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -525,6 +528,7 @@ var PluginSupervisor = class extends DurableObject {
     if (this.#preview()) return { ok: true, name: manifest.name, version: manifest.version, hash, appliedMigrations: pending };
     try {
       await register(this.env, manifest, now);
+      if (!current) await activateOnInstall(this.env, manifest);
     } catch (err) {
       console.error(`plugin registry update failed for ${manifest.name}: ${errorMessage(err)}`);
     }
@@ -730,6 +734,11 @@ var ActivityStub2 = class extends ActivityStub {
     super(ctx, embeddedKernelEnv(env));
   }
 };
+var MediaStub2 = class extends MediaStub {
+  constructor(ctx, env) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+};
 var PreviewCrmStub2 = class extends PreviewCrmStub {
   constructor(ctx, env) {
     super(ctx, embeddedKernelEnv(env));
@@ -770,6 +779,11 @@ var PreviewActivityStub2 = class extends PreviewActivityStub {
     super(ctx, embeddedKernelEnv(env));
   }
 };
+var PreviewMediaStub2 = class extends PreviewMediaStub {
+  constructor(ctx, env) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+};
 export {
   ActivityStub2 as ActivityStub,
   ApprovalQueue2 as ApprovalQueue,
@@ -779,6 +793,7 @@ export {
   EventsStub2 as EventsStub,
   GateStub2 as GateStub,
   HttpStub2 as HttpStub,
+  MediaStub2 as MediaStub,
   PluginSupervisor2 as PluginSupervisor,
   PluginWorkflow2 as PluginWorkflow,
   PreviewActivityStub2 as PreviewActivityStub,
@@ -787,6 +802,7 @@ export {
   PreviewEventsStub2 as PreviewEventsStub,
   PreviewGateStub2 as PreviewGateStub,
   PreviewHttpStub2 as PreviewHttpStub,
+  PreviewMediaStub2 as PreviewMediaStub,
   PreviewStoreStub2 as PreviewStoreStub,
   PreviewWorkflowsStub2 as PreviewWorkflowsStub,
   StoreStub2 as StoreStub,

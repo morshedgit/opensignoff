@@ -16,6 +16,12 @@
       "database_name": "{instance}-db"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "OS_FILES",
+      "bucket_name": "{instance}-files"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {
@@ -116,6 +122,7 @@
     "EventsStub",
     "GateStub",
     "HttpStub",
+    "MediaStub",
     "PluginSupervisor",
     "PluginWorkflow",
     "PreviewActivityStub",
@@ -124,13 +131,14 @@
     "PreviewEventsStub",
     "PreviewGateStub",
     "PreviewHttpStub",
+    "PreviewMediaStub",
     "PreviewStoreStub",
     "PreviewWorkflowsStub",
     "StoreStub",
     "TicketWorkflow",
     "WorkflowsStub"
   ],
-  "contract_digest": "53e102e6286c653529ceefeecc5b2f0f855eb2573cfff75f53cc1ca4cb07164d",
+  "contract_digest": "7c401ada9818754f8be647b333eddca1d27ff2dafec099b751b74bfe52a9307f",
   "test_only_names": [
     "SPIKE_ROUTES",
     "FAKE_CORE_ON",

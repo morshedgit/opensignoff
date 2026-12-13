@@ -17,6 +17,7 @@ import uiSchema from "./ui.schema.json" with { type: "json" };
 import scopeList from "./scopes.json" with { type: "json" };
 import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
 import { hasHidden } from "./hidden.ts";
+import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
 // accepts. Nothing has shipped, so there is no older version to carry.
@@ -116,12 +117,16 @@ export type Manifest = {
   contactFields?: ContactFieldDecl[];
   // Its own kinds of thing in the store (docs/store.md).
   store?: StoreDecl;
+  // Issue #259: design values for the app, and how the app lays out what
+  // plugins add (contract/v0/theme.ts).
+  theme?: ThemeDecl;
+  layout?: LayoutDecl;
 };
 
 // The kinds a plugin declares (docs/store.md).
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
@@ -131,14 +136,22 @@ export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
 // What a kind's list shows besides the name (docs/store.md section 1).
-export type ListDecl = { columns?: string[]; status?: string; actions?: string[] };
+// `view` (issue #259): table (the default), board (lanes by `status`) or cards.
+export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView };
+// How the app lays out one thing's screen (issue #260, docs/store.md section 1):
+// summary fields first, then groups that fold, then the rest under "More".
+export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
 
 // Why a menu section label cannot be used, or null. A label may hold no
 // character a reader cannot see (contract/v0/hidden.ts, the same set the
 // app shows as markers): one holding such a character could pass for another.
+export const KERNEL_SECTIONS: readonly string[] = ["home", "contacts", "approvals", "activity", "plugins", "settings"];
 export function menuLabelProblem(label: string): string | null {
   if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
+  // The app's own sections keep their names (issue #259 review): a plugin
+  // area called "Approvals" could pass for the kernel's.
+  if (KERNEL_SECTIONS.includes(label.toLowerCase())) return `"${label}" is the name of one of the app's own sections`;
   return null;
 }
 
@@ -183,7 +196,57 @@ type Ui = {
 // The most Home cards one plugin may declare.
 export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 
-export type BundleReport = { ok: boolean; errors: BundleError[]; manifest?: Manifest };
+// The components of a page, those inside a Section included (issue #260). A
+// Section holds no Section, so one level is all there is. The validator, the
+// kernel (serving a View) and the app all walk a page with this.
+export function pageComponents(page: { components: readonly Record<string, unknown>[] }): Record<string, unknown>[] {
+  // Runs on bundles not yet validated too (layoutWarnings): anything that
+  // is not an object is left out.
+  const obj = (c: unknown): c is Record<string, unknown> => !!c && typeof c === "object" && !Array.isArray(c);
+  return page.components.filter(obj).flatMap((c) => (c.type === "Section" && Array.isArray(c.components) ? [c, ...(c.components as unknown[]).filter(obj)] : [c]));
+}
+
+// Issue #260: more fields than this in one place, with no grouping, bury
+// what matters. The install card warns (it does not refuse), and
+// get_contract's guidance names the same number.
+export const MAX_UNGROUPED_FIELDS = 6;
+
+// Where a page or a kind shows a long flat list of fields: a Form with more
+// than MAX_UNGROUPED_FIELDS fields that no group names, or a kind whose
+// screen shows that many without a detail layout's summary or groups.
+// Warnings only: a bundle with them is valid and can be approved.
+export function layoutWarnings(files: Bundle): string[] {
+  const out: string[] = [];
+  const parse = (text: string | undefined): unknown => {
+    try {
+      return JSON.parse(text ?? "");
+    } catch {
+      return undefined;
+    }
+  };
+  const ui = parse(files["ui.json"]) as { pages?: unknown } | undefined;
+  for (const page of Array.isArray(ui?.pages) ? ui.pages : []) {
+    if (!page || typeof page !== "object" || !Array.isArray((page as { components?: unknown }).components)) continue;
+    for (const c of pageComponents(page as { components: Record<string, unknown>[] })) {
+      if (c.type !== "Form" || !Array.isArray(c.fields)) continue;
+      const grouped = new Set((Array.isArray(c.groups) ? c.groups : []).flatMap((g: { fields?: unknown }) => (Array.isArray(g?.fields) ? g.fields : [])));
+      const flat = c.fields.filter((f: { name?: unknown }) => !grouped.has(f?.name)).length;
+      if (flat > MAX_UNGROUPED_FIELDS) out.push(`The form "${String(c.id)}" on the page "${String((page as { id?: unknown }).id)}" shows ${flat} fields with no grouping. Lead with what matters and put the rest in groups (Form groups).`);
+    }
+  }
+  const m = parse(files["manifest.json"]) as { store?: { kinds?: unknown } } | undefined;
+  for (const k of Array.isArray(m?.store?.kinds) ? (m.store.kinds as Record<string, unknown>[]) : []) {
+    // With a detail layout the screen shows at most 5 summary fields and
+    // folds the rest; without one, every field is in one flat list.
+    if (!k || typeof k !== "object" || !Array.isArray(k.fields) || k.detail !== undefined) continue;
+    if (k.fields.length > MAX_UNGROUPED_FIELDS) out.push(`The kind "${String(k.name)}" shows ${k.fields.length} fields on one screen with no grouping. Give it a detail layout: summary fields, and groups of the rest.`);
+  }
+  return out;
+}
+
+// `warnings` (issue #259) never change `ok`: the install card shows them.
+export type BundleWarning = { code: string; file: string; message: string };
+export type BundleReport = { ok: boolean; errors: BundleError[]; warnings: BundleWarning[]; manifest?: Manifest };
 
 // ---------------------------------------------------------------------------
 // Scope helpers shared with the kernel
@@ -268,7 +331,20 @@ export function validateBundle(files: Bundle): BundleReport {
   checkMigrations(files, add);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
-  return { ok: errors.length === 0, errors, manifest: manifestOk ? (manifest as Manifest) : undefined };
+  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui), manifest: manifestOk ? (manifest as Manifest) : undefined };
+}
+
+// Issue #259: a View that sets its own colours and fonts may not follow the
+// theme. Counted in worker.ts's text when ui.json has a View; a warning only.
+export function bundleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
+  const pages = (ui as { pages?: { components?: { type?: unknown }[] }[] } | undefined)?.pages;
+  // A View inside a Section counts too (issue #260).
+  const hasView = Array.isArray(pages) && pages.some((p) => Array.isArray(p?.components) && pageComponents(p as { components: Record<string, unknown>[] }).some((c) => c.type === "View"));
+  if (!hasView || typeof files["worker.ts"] !== "string") return [];
+  const { colors, fonts } = fixedStyles(files["worker.ts"]);
+  if (colors + fonts === 0) return [];
+  const parts = [colors ? `${colors} fixed colour${colors === 1 ? "" : "s"}` : "", fonts ? `${fonts} fixed font${fonts === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+  return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
 }
 
 function parseJson(text: string | undefined, file: string, errors: BundleError[]): unknown {
@@ -298,9 +374,10 @@ function checkManifest(m: Manifest, add: Add): void {
   };
 
   // HTTP: the allowlist and the scope come together.
-  const holdsHttp = scopes.has("http.read") || scopes.has("http.write");
-  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read and http.write need http.allowedHosts");
-  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds neither http.read nor http.write");
+  // media.import (issue #262) copies files only from the same allowed hosts.
+  const holdsHttp = scopes.has("http.read") || scopes.has("http.write") || scopes.has("media.import");
+  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read, http.write and media.import need http.allowedHosts");
+  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds none of http.read, http.write and media.import");
   for (const [i, cred] of (m.http?.credentials ?? []).entries()) {
     for (const [j, host] of cred.hosts.entries()) {
       if (!m.http!.allowedHosts.some((allowed) => hostCovers(allowed, host))) {
@@ -392,6 +469,17 @@ function checkManifest(m: Manifest, add: Add): void {
     checkStore(m, add);
   }
 
+  // Issue #259: a theme's values by type and its contrast; a layout's
+  // section labels as any menu label.
+  if (m.theme) for (const p of themeProblems(m.theme)) add(p.code, F, p.path, p.message);
+  m.layout?.sections?.forEach((s, i) => {
+    const problem = menuLabelProblem(s.name);
+    if (problem) add("manifest.layout", F, `/layout/sections/${i}/name`, problem);
+    if (m.layout!.sections!.findIndex((o) => o.name.toLowerCase() === s.name.toLowerCase()) !== i) add("manifest.layout", F, `/layout/sections/${i}/name`, `section ${s.name} is listed twice`);
+  });
+  m.layout?.lists?.forEach((l, i) => {
+    if (m.layout!.lists!.findIndex((o) => o.kind === l.kind) !== i) add("manifest.layout", F, `/layout/lists/${i}/kind`, `${l.kind} is listed twice`);
+  });
 }
 
 // A plugin's kinds are "<plugin>.<name>" in the store. A link field points at
@@ -429,6 +517,7 @@ function checkStore(m: Manifest, add: Add): void {
       (l.actions ?? []).forEach((a, j) => {
         if (!actionNames.has(a)) bad(`/kinds/${i}/list/actions/${j}`, `no action named "${a}" in manifest.json`);
       });
+      if (l.view === "board" && l.status === undefined) bad(`/kinds/${i}/list/view`, "a board groups the list by its status field: give list.status");
     }
     // An approvable kind: its card lists its own fields, and it names either
     // its audience (a json field) or the one event an automation answers.
@@ -445,6 +534,18 @@ function checkStore(m: Manifest, add: Add): void {
       // Only form.sent: the one event a person outside causes, so nothing the
       // plugin or the kernel raises can set an automation off again and again.
       if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on)) bad(`${at}/on`, `the plugin must subscribe to ${ap.on} (events.subscribes), or the automation could never send`);
+    }
+    // A detail layout names the kind's own fields, each at most once.
+    const d = k.detail;
+    if (d) {
+      const named = new Set<string>();
+      const name = (f: string, path: string) => {
+        if (!names.has(f)) bad(path, `${k.name} has no field "${f}"`);
+        else if (named.has(f)) bad(path, `field "${f}" is named twice in the detail layout`);
+        named.add(f);
+      };
+      (d.summary ?? []).forEach((f, j) => name(f, `/kinds/${i}/detail/summary/${j}`));
+      (d.groups ?? []).forEach((g, j) => g.fields.forEach((f, n) => name(f, `/kinds/${i}/detail/groups/${j}/fields/${n}`)));
     }
   });
 }
@@ -563,8 +664,12 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
       const problem = menuLabelProblem(page.menu.section);
       if (problem) add("ui.menu", F, `/pages/${p}/menu/section`, problem);
     }
-    page.components.forEach((c, i) => {
+    // A Section's components are checked as the page's own (issue #260).
+    const located = page.components.flatMap((c, i) => {
       const at = `/pages/${p}/components/${i}`;
+      return [{ c, at }, ...(c.type === "Section" ? (c.components as Record<string, unknown>[]).map((x, j) => ({ c: x, at: `${at}/components/${j}` })) : [])];
+    });
+    located.forEach(({ c, at }) => {
       claim(c.id as string, `${at}/id`);
       if (c.type === "StatCard" && c.home !== undefined) {
         if (c.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
@@ -577,6 +682,7 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
         }
         case "DataTable":
         case "StatCard":
+        case "Summary":
           ref(c.source, "query", `${at}/source`);
           break;
         case "Kanban":
@@ -595,7 +701,7 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
     });
   });
   // A kind's preview names one of this plugin's Views (docs/store.md).
-  const views = new Set(ui.pages.flatMap((p) => p.components).filter((c) => c.type === "View").map((c) => c.id as string));
+  const views = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "View").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
     if (k.preview !== undefined && !views.has(k.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i}/preview`, `no View with id "${k.preview}" in ui.json`);
     const samples = k.approval?.card.samples;
@@ -610,7 +716,27 @@ function checkFormFields(form: Record<string, unknown>, action: Action | undefin
     if (f.input === "select" && !f.options) add("ui.form-options", F, `${at}/fields/${i}`, "a select field needs options");
     if (f.input !== "select" && f.options) add("ui.form-options", F, `${at}/fields/${i}/options`, "options are only for select fields");
   });
+  // Groups (issue #260) name the form's own fields, each at most once.
+  const fieldNames = new Set(fields.map((f) => f.name));
+  const grouped = new Set<string>();
+  ((form.groups ?? []) as { fields: string[] }[]).forEach((g, j) =>
+    g.fields.forEach((name, n) => {
+      const path = `${at}/groups/${j}/fields/${n}`;
+      if (!fieldNames.has(name)) add("ui.form-group", F, path, `the form has no field "${name}"`);
+      else if (grouped.has(name)) add("ui.form-group", F, path, `field "${name}" is in two groups`);
+      grouped.add(name);
+    }),
+  );
   if (!action || action.kind !== "command") return;
+  // A field the action requires is marked required, or a closed group could
+  // hide it; the app shows a group holding a required field open.
+  const needed = new Set((action.inputSchema.required ?? []) as string[]);
+  ((form.groups ?? []) as { fields: string[] }[]).forEach((g, j) =>
+    g.fields.forEach((name, n) => {
+      const f = fields.find((x) => x.name === name) as { required?: boolean } | undefined;
+      if (f && needed.has(name) && f.required !== true) add("ui.form-group", F, `${at}/groups/${j}/fields/${n}`, `${action.name} requires "${name}": mark the field required: true, so its group is shown open`);
+    }),
+  );
   const props = (action.inputSchema.properties ?? {}) as Record<string, unknown>;
   const required = (action.inputSchema.required ?? []) as string[];
   const names = new Set(fields.map((f) => f.name));
@@ -853,11 +979,15 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const removedFields = [...oldFields.keys()].filter((n) => !(after?.contactFields ?? []).some((f) => f.name === n));
   // A first install (no `before`) is not an upgrade: the install card shows
   // the whole description.
-  const changedStore = !!before && canonicalJson(before.store ?? null) !== canonicalJson(after?.store ?? null);
+  // A kind's detail is layout only (issue #260): a change to it alone needs
+  // no consent.
+  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, ...k }) => k) } : null);
+  const changedStore = !!before && canonicalJson(noLayout(before.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
     ok: errors.length === 0,
     errors,
+    warnings: report.warnings,
     manifest: after,
     addedScopes,
     removedScopes: [...oldScopes].filter((s) => !newScopes.includes(s)).sort(),

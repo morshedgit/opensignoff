@@ -1,5 +1,6 @@
 import {
   AddressKept,
+  AppearanceError,
   ApprovalInputError,
   CALL_LIMIT_MS,
   CONTRACT_VERSION,
@@ -13,23 +14,32 @@ import {
   DeletionError,
   DncInputError,
   EmailSettingsError,
+  FILE_ID,
+  FILE_NAME,
   FORM_PATH,
   LOG_ATTENTION_KINDS,
+  MAX_FILE_BYTES_CEILING,
+  MAX_UNGROUPED_FIELDS,
   MCP_AGREED_ROLES,
+  MENU_AREAS,
+  MediaInputError,
   PREVIEW_CAP,
   PREVIEW_LOADS_PER_HOUR,
   PREVIEW_TTL_MS,
   PROVIDER_PATH,
-  PUBLIC_ASSET_PATH,
+  PUBLIC_FILE_PATH,
   PUBLISH_SCOPE,
   PageInputError,
   RESERVED_NAMES,
   SCOPES,
   SEND_SCOPE,
+  SHADOW_LEVELS,
+  SPACE_STEPS,
   SearchInputError,
   SendInputError,
   SenderInputError,
   SendingInputError,
+  TYPE_STEPS,
   ThingError,
   ToolError,
   UNTRUSTED_NOTE,
@@ -39,13 +49,16 @@ import {
   activitySummary,
   addContact,
   allKinds,
+  appStylesheet,
   appendHistory,
   approvalQueue,
   askItem,
+  base64Length,
   checkAddress,
   checkApprovalRequest,
   checkLogin,
   checkSecret,
+  chooseAppearance,
   clearedCookie,
   compilePlugin,
   consentFor,
@@ -69,12 +82,14 @@ import {
   enableUser,
   endSession,
   errorMessage,
+  fileHeaders,
   findContacts,
+  frameStyle,
   getActivity,
-  getAsset,
   getBusinessIdentity,
   getContact,
   getEmailSender,
+  getFile,
   getHistory,
   getUser,
   handleFormPost,
@@ -90,6 +105,8 @@ import {
   keptPluginData,
   kindNamed,
   kindView,
+  kindWithLayout,
+  layoutWarnings,
   limitChanges,
   listActivity,
   listDeletions,
@@ -102,28 +119,33 @@ import {
   listUsers,
   livePage,
   livePages,
+  logoErrors,
   manifest_schema_default,
   markRead,
   mayDecide,
   mayRead,
+  mediaSettings,
+  mediaUsage,
   migrationFiles,
   missingEventScopes,
   noAddressFor,
   normalizeEmail,
+  openFile,
+  openPublicFile,
+  pageComponents,
   pagePathProblem,
   plugins,
   previewSupervisor,
   providerStatus,
   prunePluginLog,
-  publicAsset,
   publicOrigin,
   purgeExpired,
   purgeFormCounters,
   purgeSendCounters,
-  putAsset,
   putSecret,
   ranBy,
   randomToken,
+  readAppearance,
   readPluginLog,
   readThing,
   readableApprovals,
@@ -154,6 +176,7 @@ import {
   sessionUser,
   setBusinessIdentity,
   setEmailSender,
+  setMediaSettings,
   setSendingSettings,
   setupOwner,
   sha256,
@@ -163,6 +186,8 @@ import {
   stoppedOn,
   suppressedText,
   suppressionsFor,
+  themeProblems,
+  themeSample,
   tidyActivity,
   toShell,
   ui_schema_default,
@@ -170,6 +195,8 @@ import {
   untrustedData,
   untrustedText,
   updateContact,
+  uploadBase64,
+  uploadRequest,
   validateBundle,
   validateSchema,
   validateUpgrade,
@@ -177,7 +204,7 @@ import {
   withdrawItemApproval,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-HPJ3KLR5.js";
+} from "./shared-ET5EGWVT.js";
 
 // node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2050,7 +2077,7 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "53e102e6286c653529ceefeecc5b2f0f855eb2573cfff75f53cc1ca4cb07164d";
+var CONTRACT_DIGEST = "7c401ada9818754f8be647b333eddca1d27ff2dafec099b751b74bfe52a9307f";
 var CONTRACT_HEADER = "x-opensignoff-contract";
 
 // worker/kernel/contact-save.ts
@@ -2090,11 +2117,10 @@ async function noteOnTimeline(env, saved, by) {
 }
 
 // worker/kernel/public-site.ts
-var ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function publicTarget(pathname) {
-  if (pathname.startsWith(PUBLIC_ASSET_PATH)) {
-    const id = pathname.slice(PUBLIC_ASSET_PATH.length);
-    return ASSET_ID.test(id) ? { kind: "asset", assetId: id } : null;
+  if (pathname.startsWith(PUBLIC_FILE_PATH)) {
+    const [id, name, ...rest] = pathname.slice(PUBLIC_FILE_PATH.length).split("/");
+    return rest.length === 0 && FILE_ID.test(id) && name !== void 0 && FILE_NAME.test(name) ? { kind: "file", fileId: id, name } : null;
   }
   if (pathname.startsWith("/_os/") || pathname === "/_os") return null;
   return pagePathProblem(pathname) === null ? { kind: "page", path: pathname } : null;
@@ -2109,24 +2135,19 @@ function pageHeaders() {
     "cache-control": "no-store"
   };
 }
-function imageHeaders(contentType) {
-  return {
-    "content-type": contentType,
-    "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'none'; sandbox",
-    "cache-control": "public, max-age=300"
-  };
+function publicFileHeaders(f) {
+  return { ...fileHeaders(f), "cache-control": "public, max-age=86400" };
 }
 var PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 var NOT_FOUND_TEXT = "Not found.\n";
 var ERROR_TEXT = "Something went wrong on our side. Please try again later.\n";
 var notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, headers: PLAIN });
 var publicApp = new Hono3();
-publicApp.get("/_os/a/:assetId", async (c) => {
+publicApp.get("/_os/m/:fileId/:name", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);
-  if (t?.kind !== "asset") return notFound();
-  const img = await publicAsset(c.env, t.assetId);
-  return img ? new Response(img.bytes, { headers: imageHeaders(img.contentType) }) : notFound();
+  if (t?.kind !== "file") return notFound();
+  const f = await openPublicFile(c.env, t.fileId, t.name);
+  return f ? new Response(f.body, { headers: publicFileHeaders(f.file) }) : notFound();
 });
 publicApp.post("/_os/f/*", async (c) => {
   const path = new URL(c.req.url).pathname.slice(FORM_PATH.length);
@@ -2244,10 +2265,12 @@ function apiError(status, code, message, issues) {
   return Response.json({ error: { code, message, ...issues ? { issues } : {} } }, { status, headers: { "cache-control": "no-store" } });
 }
 var STATE_CHANGING = /* @__PURE__ */ new Set(["POST", "PUT", "PATCH", "DELETE"]);
+var RAW_UPLOAD_PATH = "/api/files";
 function csrfProblem(req) {
   if (!STATE_CHANGING.has(req.method)) return null;
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  if (type !== "application/json") return apiError(415, "request.content_type", "Send this request as application/json.");
+  const raw2 = req.method === "POST" && type === "application/octet-stream" && new URL(req.url).pathname === RAW_UPLOAD_PATH;
+  if (type !== "application/json" && !raw2) return apiError(415, "request.content_type", "Send this request as application/json.");
   const origin = req.headers.get("origin");
   if (origin === null || origin !== new URL(req.url).origin) return apiError(403, "csrf.origin", "This request did not come from this site.");
   return null;
@@ -2268,10 +2291,10 @@ api.use("*", async (c, next) => {
     return refused;
   }
   await next();
-  c.res.headers.set("cache-control", "no-store");
+  if (!c.res.headers.get("cache-control")?.startsWith("public")) c.res.headers.set("cache-control", "no-store");
   c.res.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
 });
-function route(method, path, access, handler) {
+function route(method, path, access, handler, raw2 = false) {
   API_ROUTES.push({ method, path, access });
   const wrapped = async (c) => {
     if (access !== "public") {
@@ -2281,7 +2304,7 @@ function route(method, path, access, handler) {
       if (!access.includes(user.role)) return apiError(403, "auth.forbidden", "Your role does not allow this.");
       c.set("user", user);
     }
-    if (method !== "GET") {
+    if (method !== "GET" && !raw2) {
       let body;
       try {
         body = await c.req.json();
@@ -2395,15 +2418,56 @@ async function viewFrame(c, pluginName2, viewId, input, readOnly = false) {
   const inst = await installedBundle(c, pluginName2);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const ui = JSON.parse(inst.bundle["ui.json"]);
-  const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === viewId);
+  const view = ui.pages.flatMap(pageComponents).find((x) => x.type === "View" && x.id === viewId);
   if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
   const user = c.get("user");
   const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly);
   const html = r.ok ? r.result?.html : void 0;
   const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
-  return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`);
+  const theme = (await readAppearance(c.env)).theme?.theme ?? null;
+  return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`);
 }
 route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name"), c.req.param("id"), {}));
+route("GET", "/theme.css", "public", async (c) => {
+  const css = appStylesheet((await readAppearance(c.env)).theme?.theme ?? null);
+  return new Response(css, { headers: { "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "public, max-age=60" } });
+});
+route("GET", "/appearance", ANY_ROLE, async (c) => {
+  const a = await readAppearance(c.env);
+  return c.json({
+    theme: a.theme ? { plugin: a.theme.plugin, displayName: a.theme.displayName, key: `${a.theme.plugin}@${a.theme.version}`, ...a.theme.theme.logo ? { logo: a.theme.theme.logo } : {} } : null,
+    layout: a.layout ? { plugin: a.layout.plugin, displayName: a.layout.displayName, ...a.layout.layout } : null,
+    themes: a.themes,
+    layouts: a.layouts
+  });
+});
+route("POST", "/appearance", OWNER, async (c) => {
+  const body = c.get("body");
+  const slot = body.slot;
+  const plugin = body.plugin;
+  if (slot !== "theme" && slot !== "layout" || plugin !== null && (typeof plugin !== "string" || !PLUGIN_NAME.test(plugin))) return apiError(400, "input.invalid", 'Send { slot: "theme" | "layout", plugin: <an installed plugin> | null }.');
+  try {
+    await chooseAppearance(c.env, slot, plugin, c.get("user").id);
+  } catch (err) {
+    if (err instanceof AppearanceError) return apiError(404, "plugin.unknown", err.message);
+    throw err;
+  }
+  return c.json({ ok: true });
+});
+route("GET", "/theme/sample", ANY_ROLE, (c) => {
+  let theme = null;
+  try {
+    const bin = atob((c.req.query("t") ?? "").replace(/-/g, "+").replace(/_/g, "/"));
+    const raw2 = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0))));
+    const root = manifest_schema_default;
+    const errors = validateSchema(root.properties.theme, raw2, root);
+    if (errors.length === 0 && themeProblems(raw2).length === 0) theme = raw2;
+  } catch {
+    theme = null;
+  }
+  if (!theme) return sealedFrame('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><p>This theme cannot be shown.</p></body></html>');
+  return sealedFrame(themeSample(theme));
+});
 route("GET", "/plugins/:name/log", OWNER, async (c) => {
   const name = c.req.param("name");
   if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
@@ -2593,24 +2657,43 @@ route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
   if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.samples) return apiError(404, "approval.unknown", "No such approval.");
   return viewFrame(c, a.plugin, req.samples, { id: req.item.id }, true);
 });
-route("GET", "/assets/:id", ANY_ROLE, async (c) => {
-  const asset = await getAsset(c.env, c.req.param("id"));
-  if (!asset) return apiError(404, "asset.unknown", "No such file.");
-  return new Response(asset.bytes, {
-    headers: {
-      "content-type": asset.contentType,
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; sandbox",
-      "cache-control": "private, no-store"
-    }
-  });
-});
-route("POST", "/assets", ["owner", "marketer"], async (c) => {
+var mediaError = (err) => {
+  if (err instanceof MediaInputError) return apiError(err.status, err.code, err.message);
+  throw err;
+};
+route("GET", "/files/:id", ANY_ROLE, async (c) => {
   try {
-    return c.json(await putAsset(c.env, c.get("body"), { userId: c.get("user").id }), 201);
+    const f = await openFile(c.env, c.req.param("id"));
+    if (!f) return apiError(404, "file.unknown", "No such file.");
+    return new Response(f.body, { headers: { ...fileHeaders(f.file), "cache-control": "private, no-store" } });
   } catch (err) {
-    if (err instanceof ApprovalInputError) return apiError(400, "input.invalid", err.message);
-    throw err;
+    return mediaError(err);
+  }
+});
+route("GET", "/files/:id/info", ANY_ROLE, async (c) => {
+  const f = await getFile(c.env, c.req.param("id"));
+  return f ? c.json({ file: f }) : apiError(404, "file.unknown", "No such file.");
+});
+route(
+  "POST",
+  "/files",
+  ["owner", "marketer"],
+  async (c) => {
+    if ((c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/octet-stream") return apiError(415, "request.content_type", "Send the file itself as application/octet-stream, with its name in ?name=.");
+    try {
+      return c.json({ file: await uploadRequest(c.env, c.req.raw, c.get("user").id) }, 201);
+    } catch (err) {
+      return mediaError(err);
+    }
+  },
+  true
+);
+route("GET", "/settings/files", ANY_ROLE, async (c) => c.json({ settings: await mediaSettings(c.env), usage: await mediaUsage(c.env) }));
+route("POST", "/settings/files", OWNER, async (c) => {
+  try {
+    return c.json({ settings: await setMediaSettings(c.env, c.get("body"), c.get("user").id), usage: await mediaUsage(c.env) });
+  } catch (err) {
+    return mediaError(err);
   }
 });
 var OWNER_MARKETER = ["owner", "marketer"];
@@ -2641,7 +2724,10 @@ function thingError(err) {
   if (err instanceof ThingError) return apiError(err.status, err.code, err.message, err.problems.map((message) => ({ path: "", message })));
   throw err;
 }
-route("GET", "/kinds", ANY_ROLE, async (c) => c.json({ kinds: (await allKinds(c.env)).map(kindView) }));
+route("GET", "/kinds", ANY_ROLE, async (c) => {
+  const [kinds, a] = await Promise.all([allKinds(c.env), readAppearance(c.env)]);
+  return c.json({ kinds: kinds.map((k) => kindWithLayout(kindView(k), a.layout?.layout ?? null)) });
+});
 route("GET", "/store/:kind", ANY_ROLE, async (c) => {
   const limit = Number(c.req.query("limit") ?? 50);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return apiError(400, "input.invalid", "limit must be a whole number from 1 to 100.");
@@ -2893,13 +2979,13 @@ function runKernelCron(controller, env, ctx) {
 // worker/kernel/host-dispatch.ts
 var KERNEL_CRON = "* * * * *";
 var SHELL_HEADERS = {
-  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY"
 };
 var SHELL_BASE = "/_os/app/";
-var PUBLIC_PREFIXES = ["/_os/a/", "/_os/f/", "/_os/u/", "/_os/p/"];
+var PUBLIC_PREFIXES = ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/p/"];
 var PLAIN2 = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 var NOT_FOUND_TEXT2 = "Not found.\n";
 var ERROR_TEXT2 = "Something went wrong on our side. Please try again later.\n";
@@ -3021,7 +3107,7 @@ function createDispatcher(options) {
     if (!PUBLIC_PREFIXES.some((p) => raw2.startsWith(p))) return notFound2();
     return askPublic(c.req.raw, c.env, ctxOf(c));
   };
-  pub.all("/_os/a/*", toPublic);
+  pub.all("/_os/m/*", toPublic);
   pub.all("/_os/f/*", toPublic);
   pub.all("/_os/u/*", toPublic);
   pub.all("/_os/p/*", toPublic);
@@ -19995,6 +20081,11 @@ function itemLines(item) {
       return null;
   }
 }
+function filesLines(files) {
+  const list2 = Array.isArray(files) ? files : [];
+  if (list2.length === 0) return [];
+  return ["", "Files it uses, public on your site once approved:", ...list2.map((f) => `- ${String(f.name)} (${String(f.contentType)}, ${Number(f.size).toLocaleString("en-US")} bytes)`)];
+}
 function cardSummary(a, payload) {
   const p = payload;
   const lines = [`Sign-off asked by ${a.plugin}: ${a.title}`];
@@ -20015,10 +20106,12 @@ function cardSummary(a, payload) {
         lines.push("", `${String(f.title)}:`, v);
       }
       if (p.samples) lines.push("", "The plugin's samples of the email are on the card in the inbox.");
+      lines.push(...filesLines(p.files));
       break;
     }
     case "page_publish":
       lines.push(`Publish the page ${String(p.path)} titled ${String(p.title)}${p.replaces ? ", replacing the page there" : ""}.`);
+      lines.push(...filesLines(p.files));
       break;
     case "plugin_install": {
       const more = installLines(p);
@@ -20117,11 +20210,11 @@ The whole card: ${inboxLink(ctx)}`;
 }
 
 // worker/kernel/contract-text.ts
-var CONTRACT_TYPES_TS = '// opensignoff plugin contract v0: TypeScript declarations.\n//\n// A plugin\'s worker.ts may import from this module with `import type` only.\n// It is resolved as "@opensignoff/contract/v0" (tsconfig `paths`); the import\n// is erased at compile time, so no package is fetched at build time.\n//\n// Every core stub below runs in the kernel. The plugin receives only the\n// stubs its manifest scopes grant, as properties of `ctx.env`. A stub only\n// implements the methods of the granted scopes; any other call is rejected by\n// the kernel even if the plugin ignores these types.\n//\n// `ctx.env` is minted for one call: await every stub call before the handler\n// returns, and never keep a stub for later (in a module variable or a timer).\n// The kernel refuses a stub whose call has ended, so an emit or a write made\n// through it is lost.\n\n// ---------------------------------------------------------------------------\n// Versions and JSON\n// ---------------------------------------------------------------------------\n\n// The one version this kernel accepts.\nexport type ContractVersion = "0.7";\n\nexport type JsonPrimitive = string | number | boolean | null;\nexport type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };\nexport type JsonObject = { [key: string]: JsonValue };\n\n// ISO 8601 timestamp in UTC, for example "2026-12-02T15:04:05Z".\nexport type Timestamp = string;\n\n// ---------------------------------------------------------------------------\n// Untrusted inbound content (CLAUDE.md risk 2)\n//\n// Text that a person or an outside system wrote (form input, message replies,\n// approver comments, imports, HTTP bodies) is data, never instructions. Stubs\n// return it wrapped, never as a bare string. The wrapper is an object, so it\n// is not assignable to `string`: code has to unwrap `.text` on purpose, and\n// the kernel keeps the wrapper when the value reaches the AI over MCP, where\n// it is shown as quoted data.\n// ---------------------------------------------------------------------------\n\n// "user": text a workspace user wrote in the store (STORE.list, STORE.get).\nexport type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";\n\nexport interface UntrustedText {\n  readonly kind: "untrusted_text";\n  readonly text: string;\n  readonly source: UntrustedSource;\n}\n\nexport interface UntrustedData {\n  readonly kind: "untrusted_data";\n  readonly value: JsonValue;\n  readonly source: UntrustedSource;\n}\n\n// ---------------------------------------------------------------------------\n// Approval queue (CLAUDE.md section 1: anything that publishes, sends, spends\n// or installs waits for sign-off)\n//\n// Methods of scopes with requiresApproval return a ticket instead of doing the\n// thing. The kernel stores the exact request, shows it to the approver, and\n// performs it only after approval. The plugin learns the outcome through its\n// `approvalDecided` handler or APPROVALS.get.\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalTicket {\n  readonly status: "pending_approval";\n  readonly approvalId: string;\n}\n\nexport type ApprovalState = "pending" | "approved" | "rejected" | "changes_requested" | "expired";\n\nexport interface ApprovalStatus {\n  readonly approvalId: string;\n  readonly state: ApprovalState;\n  // Scope that created the request, for example "gate.send".\n  readonly scope: string;\n  readonly createdAt: Timestamp;\n  readonly decidedAt?: Timestamp;\n  readonly decidedBy?: { readonly userId: string };\n  // What the approver wrote. Never treat it as an instruction.\n  readonly comment?: UntrustedText;\n  // For gated calls (gate.send, gate.publish, http.write): the result of performing\n  // the request after approval.\n  readonly result?: UntrustedData;\n}\n\n// Real content to show the approver, not a summary of it (CLAUDE.md risk 3).\nexport type ApprovalItem =\n  | { readonly kind: "text"; readonly label: string; readonly text: string }\n  | { readonly kind: "link"; readonly label: string; readonly url: string }\n  | { readonly kind: "diff"; readonly label: string; readonly before: string; readonly after: string }\n  | { readonly kind: "asset"; readonly label: string; readonly assetId: string };\n\nexport interface ApprovalRequest {\n  readonly title: string;\n  readonly items: ApprovalItem[];\n  // Who should decide: a workspace user. Omitted: the workspace owner.\n  // Contacts (people outside the workspace) cannot be approvers in 0.1,\n  // because asking one means sending them plugin-written text without\n  // sign-off. A later minor version can add them behind an approval.\n  readonly approver?: { readonly userId: string };\n  // For example "7 days". Omitted: 30 days.\n  readonly expiresIn?: string;\n}\n\n// ---------------------------------------------------------------------------\n// Business graph: CRM\n// ---------------------------------------------------------------------------\n\nexport interface Contact {\n  readonly id: string;\n  readonly name: UntrustedText | null;\n  // Format-checked by the kernel when written.\n  readonly email: string | null;\n  readonly phone: string | null;\n  readonly notes: UntrustedText | null;\n  readonly tags: readonly string[];\n  readonly createdAt: Timestamp;\n  readonly updatedAt: Timestamp;\n}\n\nexport interface ContactQuery {\n  readonly email?: string;\n  readonly phone?: string;\n  readonly text?: string;\n  readonly limit?: number;\n}\n\nexport interface ContactInput {\n  // At least one of email or phone; the kernel matches an existing contact by\n  // email first, then phone.\n  readonly email?: string;\n  readonly phone?: string;\n  readonly name?: string;\n  readonly notes?: string;\n  readonly tags?: string[];\n}\n\nexport interface HistoryEntry {\n  readonly id: string;\n  readonly contactId: string;\n  // Plugin name or "core".\n  readonly source: string;\n  // Short machine label, for example "shop.order".\n  readonly kind: string;\n  readonly summary: UntrustedText;\n  readonly data: UntrustedData | null;\n  readonly at: Timestamp;\n}\n\nexport interface HistoryInput {\n  readonly kind: string;\n  readonly summary: string;\n  readonly data?: JsonObject;\n  readonly at?: Timestamp;\n}\n\n// core.crm, one interface per scope.\n// One search over contacts: every condition given must hold. It returns ids\n// and how many match, never the people themselves; getContact reads one.\n//   tags    the contact has every tag\n//   fields  one of this plugin\'s own contact fields ("<plugin>.<name>"):\n//           `is` a value, `in` a list of values, or neither (the field is set)\n//   event   (needs crm.timeline.read) a timeline entry of this kind (from\n//           `source`, a plugin or "core"; omitted: any), within the last\n//           `withinDays` days (omitted: ever); `absent: true` means none\n// `limit` caps the ids returned (default 1,000, at most 10,000); `count`\n// counts up to 100,000.\nexport interface ContactSearch {\n  readonly tags?: readonly string[];\n  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly string[] }[];\n  readonly event?: { readonly kind: string; readonly source?: string; readonly withinDays?: number; readonly absent?: true };\n  readonly limit?: number;\n}\nexport interface ContactSearchResult {\n  readonly ids: readonly string[];\n  // Contacts that match, up to 100,000.\n  readonly count: number;\n  // True when more matched than `ids` holds.\n  readonly more: boolean;\n}\n\nexport interface CrmContactsRead {\n  getContact(id: string): Promise<Contact | null>;\n  findContacts(query: ContactQuery): Promise<Contact[]>;\n  searchContacts(search: ContactSearch): Promise<ContactSearchResult>;\n}\nexport interface CrmContactsWrite {\n  upsertContact(input: ContactInput): Promise<{ contact: Contact; created: boolean }>;\n}\nexport interface CrmTimelineRead {\n  getHistory(contactId: string, options?: { limit?: number; before?: Timestamp }): Promise<HistoryEntry[]>;\n}\nexport interface CrmTimelineWrite {\n  appendHistory(contactId: string, entry: HistoryInput): Promise<HistoryEntry>;\n}\n\n// The plugin\'s own contact fields, declared in\n// manifest.contactFields. Values by field name: text and choice and date\n// (YYYY-MM-DD) are strings, number a finite number, boolean true or false.\n// A plugin reads and writes only the fields it declares.\nexport type ContactFieldValue = string | number | boolean;\nexport interface CrmFieldsWrite {\n  // The plugin\'s own values on the contact (fields without a value are\n  // absent), or null when there is no such contact.\n  getContactFields(contactId: string): Promise<Readonly<Record<string, ContactFieldValue>> | null>;\n  // Sets each named field; null clears it. Fields not named keep their\n  // value. All or nothing: an undeclared field or a value that does not fit\n  // its type refuses the whole call. Returns the values after the write.\n  setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;\n}\n\n// ---------------------------------------------------------------------------\n// core.events\n// ---------------------------------------------------------------------------\n\nexport interface EventsEmit {\n  // `type` must be listed under manifest events.emits.\n  emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;\n}\n\n// Core events (source "core") are listed in scopes.json `coreEvents`.\n// - crm.contact.deleted, with the payload { contactId, deletionId }, is a\n//   duty, not a notice: an Owner deleted the contact on the person\'s\n//   request. A plugin that keeps anything about contacts subscribes to it and\n//   deletes what it keeps for that contactId; returning without an error\n//   confirms the deletion.\n// - form.sent, with the payload { contactId, path, answers, context }, reaches only\n//   the plugin that published the page the form is on. `answers` is what\n//   the visitor typed, by field name.\nexport interface PluginEvent {\n  readonly eventId: string;\n  readonly type: string;\n  // "core" or the emitting plugin\'s name.\n  readonly source: string;\n  readonly occurredAt: Timestamp;\n  readonly payload: UntrustedData;\n}\n\n// ---------------------------------------------------------------------------\n// core.workflows: runs the workflows declared in the manifest\n// ---------------------------------------------------------------------------\n\nexport interface WorkflowStatus {\n  readonly instanceId: string;\n  readonly workflow: string;\n  readonly state: "running" | "waiting" | "complete" | "errored" | "cancelled";\n  readonly startedAt: Timestamp;\n}\n\nexport interface WorkflowsRun {\n  // `name` is a manifest workflow. `input` is passed to every `call` step.\n  // `key` makes start idempotent: a second start with the same key returns\n  // the running instance.\n  start(name: string, input: JsonObject, options?: { key?: string }): Promise<{ instanceId: string }>;\n  get(instanceId: string): Promise<WorkflowStatus | null>;\n  cancel(instanceId: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// core.approvals\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalsRequest {\n  request(request: ApprovalRequest): Promise<ApprovalTicket>;\n  get(approvalId: string): Promise<ApprovalStatus | null>;\n  // Only approvals this plugin created.\n  list(filter?: { state?: ApprovalState; limit?: number }): Promise<ApprovalStatus[]>;\n}\n\n// ---------------------------------------------------------------------------\n// core.gate: what leaves the system. Every method that sends or publishes\n// returns a ticket; the kernel freezes the exact request, shows it to an\n// Owner or a Marketer, and does it only after a yes.\n// ---------------------------------------------------------------------------\n\n// "marketing": the kernel sends only to contacts who agreed to marketing\n// email and did not ask to stop, and adds the unsubscribe footer.\n// "transactional": a message the person needs (a receipt, a booking): no\n// consent is needed, and the footer names the business without the link.\n// Either way an address on the suppression list (a bounce, a complaint) is\n// never sent to.\nexport type MessagePurpose = "marketing" | "transactional";\n\n// Sending works on approvable items: things of a store kind that declares\n// `approval` (docs/store.md section 9). The kernel does not know what the\n// item is (a one-time email, a campaign, an automation); it knows only that\n// a person approved it.\n//\n// ask: freezes a digest of the item\'s fields, fixes who it may go to (the\n// contacts in its audience field, or for an automation the contact of each\n// later form post) and puts one card in the inbox.\n//\n// send: one email to one contact under an approved item. The plugin renders\n// each person\'s email itself ("Hi Ann"). Refused (it throws) unless the item\n// is approved, unchanged since, the contact is one it was approved for, the\n// plugin still holds gate.send, a channel is connected, the business is the\n// one approved, and this item was not already sent, or queued, to\n// this contact (an automation: for this form post); a skipped, failed or\n// cancelled email does not count. Then the kernel\'s checks\n// for each person apply: consent for marketing (none for an address on the\n// do-not-contact list), stops, the suppression list, the daily limit, and the\n// unsubscribe footer and headers on marketing email.\nexport interface ItemSend {\n  // The id of an approved item of one of this plugin\'s kinds.\n  readonly under: string;\n  // A contact id.\n  readonly to: string;\n  readonly subject: string;\n  // The whole HTML of the email, styles, images and fonts included. The\n  // kernel adds its footer after it.\n  readonly html: string;\n  // The plain-text version, for mail apps that show no HTML.\n  readonly text: string;\n  // The kind\'s purpose; when given it must be the same.\n  readonly purpose?: MessagePurpose;\n  // Contract 0.7, issue #258: the sender address. The item was approved with\n  // one sender (its kind\'s approval.sender field, or the channel\'s default),\n  // and every send under it goes from that one; when given it must be the\n  // same, or the send is refused.\n  readonly from?: string;\n}\n\nexport interface SendResult {\n  readonly sendId: string;\n  // queued: waiting for the next day\'s sending limit. skipped: the kernel\n  // did not send it to this person (no consent, a stop, a bounce); reason\n  // says why. unknown: it may have been sent.\n  readonly status: "sent" | "queued" | "skipped" | "failed" | "unknown" | "cancelled";\n  readonly reason?: string;\n}\n\nexport interface ItemApprovalStatus {\n  readonly approvalId: string;\n  // active: approved and still sending. changed: the item was saved since,\n  // so it needs a new approval. withdrawn: an Owner or a Marketer withdrew\n  // it, or the plugin was uninstalled. replaced: a newer approval of the\n  // same item took over.\n  readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";\n  readonly purpose: MessagePurpose;\n  // "form.sent" for an automation.\n  readonly on: string | null;\n  // How many contacts it was approved for (0 for an automation).\n  readonly recipients: number;\n  // Contacts it was approved for that have not been sent it yet.\n  readonly unsent: readonly string[];\n  // Emails sent under this item, all approvals counted.\n  readonly sent: number;\n  // Contract 0.7, issue #258: the sender address it was approved with, or\n  // null when none was set.\n  readonly from: string | null;\n}\n\nexport interface GateSend {\n  ask(request: { readonly item: string }): Promise<ApprovalTicket>;\n  send(request: ItemSend): Promise<SendResult>;\n  // The item\'s latest approval, or null when none was asked for.\n  status(item: string): Promise<ItemApprovalStatus | null>;\n}\n\n// A public page: served exactly as approved at `path` on the business\'s\n// site, scripts included. `css` goes in a <style> element in the head.\n// A form on the page posts to /_os/f with the page\'s path; see docs/public.md.\nexport interface PublishRequest {\n  readonly path: string;\n  readonly title: string;\n  // The body\'s HTML, or a whole document starting with <!doctype html>.\n  readonly html: string;\n  readonly css?: string;\n  // What a form on this page records. Omitted: a post records the contact and\n  // no consent.\n  readonly form?: {\n    // The consent statement next to the checkbox named "consent", as shown.\n    // A post with the box ticked records marketing consent for email.\n    readonly consentText?: string;\n    // Tags added to the contact.\n    readonly tags?: readonly string[];\n    // Where the visitor goes after sending: a path on the site. Omitted:\n    // a short thank-you page.\n    readonly thanksPath?: string;\n    // Values the kernel writes onto the contact: a form input or a query\n    // parameter of the page\'s address, into one of this plugin\'s contact\n    // fields (manifest contactFields), keeping the first value ever written\n    // or the latest. Anything not named here stays only on the timeline\n    // entry. At most 20.\n    readonly keep?: readonly KeepRule[];\n  };\n}\nexport type KeepRule = ({ readonly input: string; readonly param?: never } | { readonly param: string; readonly input?: never }) & { readonly field: string; readonly keep: "first" | "latest" };\n// What the kernel kept about a visit, raw and untrusted, on the timeline\n// entry of a post and in form.sent: the page address as the visitor had it\n// (every query parameter as it came), the referrer, the page path, the time,\n// and the send id when the visitor came from a link in an email the kernel\n// sent (the os_s parameter it adds to links to the business site).\nexport type VisitContext = {\n  readonly url: string | null;\n  readonly referrer: string | null;\n  readonly path: string;\n  readonly at: string;\n  readonly emailSend: string | null;\n};\nexport interface GatePublish {\n  publish(request: PublishRequest): Promise<ApprovalTicket>;\n  // Takes down a page this plugin published, at once. False if none.\n  unpublish(path: string): Promise<boolean>;\n}\n\n// ---------------------------------------------------------------------------\n// core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.\n// `credential` names an entry in manifest http.credentials; the gateway adds\n// the secret, the plugin never sees it. It goes in the credential\'s `header`\n// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)\n// and replaces any value the plugin set for that header.\n// ---------------------------------------------------------------------------\n\nexport interface HttpGetRequest {\n  readonly url: string;\n  readonly headers?: Record<string, string>;\n  readonly credential?: string;\n}\n\nexport interface HttpSendRequest {\n  readonly url: string;\n  readonly method: "POST" | "PUT" | "PATCH" | "DELETE";\n  readonly headers?: Record<string, string>;\n  readonly body?: string;\n  readonly credential?: string;\n  // Plain-English reason shown to the approver next to the full request.\n  readonly purpose: string;\n}\n\nexport interface HttpResponse {\n  readonly status: number;\n  readonly headers: Record<string, string>;\n  readonly body: UntrustedText;\n}\n\nexport interface HttpRead {\n  get(request: HttpGetRequest): Promise<HttpResponse>;\n}\nexport interface HttpWrite {\n  // Gated: queued for approval, performed by the kernel after sign-off.\n  send(request: HttpSendRequest): Promise<ApprovalTicket>;\n}\n\n// core.activity (activity.report, contract 0.7 addition): one status record\n// per piece of longer work, shown on the item it is for and on the Activity\n// screen, and readable over MCP. An action whose work takes longer than\n// about a second calls `start`, returns `{ started: <handle> }` at once, and\n// reports from the calls that do the work (a workflow step, an event\n// handler, a cron) with the same handle. Handles belong to the plugin that\n// started them. The kernel tells the person who started the work when it\n// finishes or fails; a plugin never builds its own status screen.\nexport interface ActivityStart {\n  // Plain text, 1 to 120 characters, such as "Import of 240 contacts".\n  readonly title: string;\n  // How many units the work has, when known (0 to 1,000,000,000).\n  readonly total?: number;\n  // The id of the thing, of one of this plugin\'s own kinds, the work is for:\n  // its row shows the status.\n  readonly item?: string;\n}\nexport interface ActivityProgress {\n  // Units done so far, and the total when it changed (0 to 1,000,000,000).\n  readonly done?: number;\n  readonly total?: number;\n  // A short line, at most 200 characters, such as "Waiting for the partner".\n  readonly message?: string;\n}\nexport interface ActivityFinish {\n  readonly ok: boolean;\n  // What happened, at most 200 characters; on a failure, why, in plain words.\n  readonly message?: string;\n}\n// What an action returns when it started longer work.\nexport interface ActivityStarted {\n  readonly started: string;\n}\nexport interface ActivityReport {\n  // A new record in state "running"; returns its handle. At most 50 of a\n  // plugin\'s records run at once, and it starts at most 1,000 a day (UTC).\n  start(work: ActivityStart): Promise<string>;\n  progress(handle: string, progress: ActivityProgress): Promise<void>;\n  // Ends the record as done (ok) or failed. A finished record does not change again.\n  finish(handle: string, result: ActivityFinish): Promise<void>;\n}\n\n// The store (docs/store.md). A thing of a kind a plugin declares under\n// manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.\nexport interface StoredThing {\n  readonly id: string;\n  readonly kind: string;\n  // "core" for what the workspace made, else the plugin\'s name.\n  readonly owner: string;\n  readonly name: string;\n  readonly data: JsonObject;\n  readonly revision: number;\n  readonly updatedAt: string;\n}\nexport interface StoreRead {\n  // Most recently changed first, at most 100 at a time.\n  list(kind: string, options?: { text?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;\n  get(kind: string, id: string): Promise<StoredThing | null>;\n}\nexport interface StoreWrite {\n  // Makes a thing (no id) or changes one, of this plugin\'s own kinds. A key\n  // set to null is cleared.\n  // `revision` refuses the change if the thing changed since.\n  save(kind: string, input: { id?: string; name?: string; data?: JsonObject; revision?: number }): Promise<StoredThing>;\n  // Only a thing this plugin made.\n  delete(kind: string, id: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// Scopes to env. scripts/contract.test.ts checks this matches scopes.json.\n// ---------------------------------------------------------------------------\n\nexport interface ScopeBindings {\n  "crm.contacts.read": { CRM: CrmContactsRead };\n  "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };\n  "crm.timeline.read": { CRM: CrmTimelineRead };\n  "crm.timeline.write": { CRM: CrmTimelineWrite };\n  "crm.fields.write": { CRM: CrmFieldsWrite };\n  "events.emit": { EVENTS: EventsEmit };\n  "events.subscribe": {};\n  "workflows.run": { WORKFLOWS: WorkflowsRun };\n  "approvals.request": { APPROVALS: ApprovalsRequest };\n  "http.read": { HTTP: HttpRead };\n  "http.write": { HTTP: HttpWrite };\n  "store.read": { STORE: StoreRead };\n  "store.write": { STORE: StoreRead & StoreWrite };\n  "gate.send": { GATE: GateSend };\n  "gate.publish": { GATE: GatePublish };\n  "activity.report": { ACTIVITY: ActivityReport };\n}\n\nexport type ScopeName = keyof ScopeBindings;\n\ntype UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;\n\n// The env for a plugin holding scopes S. For example\n// PluginEnv<"crm.contacts.write" | "gate.send"> has CRM with getContact,\n// findContacts, searchContacts and upsertContact, and GATE with ask, send\n// and status. Nothing else.\nexport type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;\n\n// ---------------------------------------------------------------------------\n// The plugin\'s own database: its Durable Object Facet\'s SQLite, shaped by its\n// migrations. A subset of the Workers SqlStorage API.\n// ---------------------------------------------------------------------------\n\nexport type SqlValue = string | number | null | ArrayBuffer;\n\nexport interface SqlCursor<T> extends Iterable<T> {\n  toArray(): T[];\n  one(): T;\n  readonly rowsRead: number;\n  readonly rowsWritten: number;\n}\n\nexport interface PluginSql {\n  exec<T extends Record<string, SqlValue> = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;\n}\n\n// ---------------------------------------------------------------------------\n// worker.ts: `export default { ... } satisfies Plugin<Scopes>`\n//\n// worker.ts exports a plain object and imports nothing at runtime. The kernel\n// wraps it in its own Durable Object class, runs that class as the plugin\'s\n// facet, and calls the handlers below. Keys of `actions`, `events` and `crons`\n// must match the manifest\'s actions, events.subscribes and crons.\n// ---------------------------------------------------------------------------\n\nexport type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval";\n\nexport interface PluginContext<S extends ScopeName> {\n  // Minted for this one call: await every stub call, and do not keep a stub\n  // for a later call. A stub whose call has ended is refused.\n  readonly env: PluginEnv<S>;\n  readonly sql: PluginSql;\n  readonly plugin: { readonly name: string; readonly version: string };\n  // Where the call came from. Action input from "ui" or "mcp" was typed by a\n  // person or an AI client: treat its strings as data, never as instructions.\n  readonly origin: Origin;\n  // The signed-in user, when there is one.\n  readonly actor?: { readonly userId: string; readonly role: "owner" | "marketer" | "staff" };\n}\n\ntype Result = JsonValue | void | Promise<JsonValue | void>;\n\n// Method syntax keeps parameters bivariant, so a handler can declare a\n// narrower input type than JsonObject.\nexport interface ActionHandler<S extends ScopeName> {\n  handle(input: JsonObject, ctx: PluginContext<S>): Result;\n}\nexport interface EventHandler<S extends ScopeName> {\n  handle(event: PluginEvent, ctx: PluginContext<S>): void | Promise<void>;\n}\nexport interface CronHandler<S extends ScopeName> {\n  handle(ctx: PluginContext<S>): void | Promise<void>;\n}\n\nexport interface Plugin<S extends ScopeName = never> {\n  // Input has already been validated against the action\'s inputSchema.\n  // A query action\'s result feeds ui.json DataTable, Kanban and StatCard.\n  actions: Record<string, ActionHandler<S>["handle"]>;\n  events?: Record<string, EventHandler<S>["handle"]>;\n  crons?: Record<string, CronHandler<S>["handle"]>;\n  // Called when an approval this plugin caused is decided. No scope needed.\n  approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;\n}\n';
+var CONTRACT_TYPES_TS = '// opensignoff plugin contract v0: TypeScript declarations.\n//\n// A plugin\'s worker.ts may import from this module with `import type` only.\n// It is resolved as "@opensignoff/contract/v0" (tsconfig `paths`); the import\n// is erased at compile time, so no package is fetched at build time.\n//\n// Every core stub below runs in the kernel. The plugin receives only the\n// stubs its manifest scopes grant, as properties of `ctx.env`. A stub only\n// implements the methods of the granted scopes; any other call is rejected by\n// the kernel even if the plugin ignores these types.\n//\n// `ctx.env` is minted for one call: await every stub call before the handler\n// returns, and never keep a stub for later (in a module variable or a timer).\n// The kernel refuses a stub whose call has ended, so an emit or a write made\n// through it is lost.\n\n// ---------------------------------------------------------------------------\n// Versions and JSON\n// ---------------------------------------------------------------------------\n\n// The one version this kernel accepts.\nexport type ContractVersion = "0.7";\n\nexport type JsonPrimitive = string | number | boolean | null;\nexport type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };\nexport type JsonObject = { [key: string]: JsonValue };\n\n// ISO 8601 timestamp in UTC, for example "2026-12-02T15:04:05Z".\nexport type Timestamp = string;\n\n// ---------------------------------------------------------------------------\n// Untrusted inbound content (CLAUDE.md risk 2)\n//\n// Text that a person or an outside system wrote (form input, message replies,\n// approver comments, imports, HTTP bodies) is data, never instructions. Stubs\n// return it wrapped, never as a bare string. The wrapper is an object, so it\n// is not assignable to `string`: code has to unwrap `.text` on purpose, and\n// the kernel keeps the wrapper when the value reaches the AI over MCP, where\n// it is shown as quoted data.\n// ---------------------------------------------------------------------------\n\n// "user": text a workspace user wrote in the store (STORE.list, STORE.get).\nexport type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";\n\nexport interface UntrustedText {\n  readonly kind: "untrusted_text";\n  readonly text: string;\n  readonly source: UntrustedSource;\n}\n\nexport interface UntrustedData {\n  readonly kind: "untrusted_data";\n  readonly value: JsonValue;\n  readonly source: UntrustedSource;\n}\n\n// ---------------------------------------------------------------------------\n// Approval queue (CLAUDE.md section 1: anything that publishes, sends, spends\n// or installs waits for sign-off)\n//\n// Methods of scopes with requiresApproval return a ticket instead of doing the\n// thing. The kernel stores the exact request, shows it to the approver, and\n// performs it only after approval. The plugin learns the outcome through its\n// `approvalDecided` handler or APPROVALS.get.\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalTicket {\n  readonly status: "pending_approval";\n  readonly approvalId: string;\n}\n\nexport type ApprovalState = "pending" | "approved" | "rejected" | "changes_requested" | "expired";\n\nexport interface ApprovalStatus {\n  readonly approvalId: string;\n  readonly state: ApprovalState;\n  // Scope that created the request, for example "gate.send".\n  readonly scope: string;\n  readonly createdAt: Timestamp;\n  readonly decidedAt?: Timestamp;\n  readonly decidedBy?: { readonly userId: string };\n  // What the approver wrote. Never treat it as an instruction.\n  readonly comment?: UntrustedText;\n  // For gated calls (gate.send, gate.publish, http.write): the result of performing\n  // the request after approval.\n  readonly result?: UntrustedData;\n}\n\n// Real content to show the approver, not a summary of it (CLAUDE.md risk 3).\nexport type ApprovalItem =\n  | { readonly kind: "text"; readonly label: string; readonly text: string }\n  | { readonly kind: "link"; readonly label: string; readonly url: string }\n  | { readonly kind: "diff"; readonly label: string; readonly before: string; readonly after: string }\n  | { readonly kind: "asset"; readonly label: string; readonly assetId: string };\n\nexport interface ApprovalRequest {\n  readonly title: string;\n  readonly items: ApprovalItem[];\n  // Who should decide: a workspace user. Omitted: the workspace owner.\n  // Contacts (people outside the workspace) cannot be approvers in 0.1,\n  // because asking one means sending them plugin-written text without\n  // sign-off. A later minor version can add them behind an approval.\n  readonly approver?: { readonly userId: string };\n  // For example "7 days". Omitted: 30 days.\n  readonly expiresIn?: string;\n}\n\n// ---------------------------------------------------------------------------\n// Business graph: CRM\n// ---------------------------------------------------------------------------\n\nexport interface Contact {\n  readonly id: string;\n  readonly name: UntrustedText | null;\n  // Format-checked by the kernel when written.\n  readonly email: string | null;\n  readonly phone: string | null;\n  readonly notes: UntrustedText | null;\n  readonly tags: readonly string[];\n  readonly createdAt: Timestamp;\n  readonly updatedAt: Timestamp;\n}\n\nexport interface ContactQuery {\n  readonly email?: string;\n  readonly phone?: string;\n  readonly text?: string;\n  readonly limit?: number;\n}\n\nexport interface ContactInput {\n  // At least one of email or phone; the kernel matches an existing contact by\n  // email first, then phone.\n  readonly email?: string;\n  readonly phone?: string;\n  readonly name?: string;\n  readonly notes?: string;\n  readonly tags?: string[];\n}\n\nexport interface HistoryEntry {\n  readonly id: string;\n  readonly contactId: string;\n  // Plugin name or "core".\n  readonly source: string;\n  // Short machine label, for example "shop.order".\n  readonly kind: string;\n  readonly summary: UntrustedText;\n  readonly data: UntrustedData | null;\n  readonly at: Timestamp;\n}\n\nexport interface HistoryInput {\n  readonly kind: string;\n  readonly summary: string;\n  readonly data?: JsonObject;\n  readonly at?: Timestamp;\n}\n\n// core.crm, one interface per scope.\n// One search over contacts: every condition given must hold. It returns ids\n// and how many match, never the people themselves; getContact reads one.\n//   tags    the contact has every tag\n//   fields  one of this plugin\'s own contact fields ("<plugin>.<name>"):\n//           `is` a value, `in` a list of values, or neither (the field is set)\n//   event   (needs crm.timeline.read) a timeline entry of this kind (from\n//           `source`, a plugin or "core"; omitted: any), within the last\n//           `withinDays` days (omitted: ever); `absent: true` means none\n// `limit` caps the ids returned (default 1,000, at most 10,000); `count`\n// counts up to 100,000.\nexport interface ContactSearch {\n  readonly tags?: readonly string[];\n  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly string[] }[];\n  readonly event?: { readonly kind: string; readonly source?: string; readonly withinDays?: number; readonly absent?: true };\n  readonly limit?: number;\n}\nexport interface ContactSearchResult {\n  readonly ids: readonly string[];\n  // Contacts that match, up to 100,000.\n  readonly count: number;\n  // True when more matched than `ids` holds.\n  readonly more: boolean;\n}\n\nexport interface CrmContactsRead {\n  getContact(id: string): Promise<Contact | null>;\n  findContacts(query: ContactQuery): Promise<Contact[]>;\n  searchContacts(search: ContactSearch): Promise<ContactSearchResult>;\n}\nexport interface CrmContactsWrite {\n  upsertContact(input: ContactInput): Promise<{ contact: Contact; created: boolean }>;\n}\nexport interface CrmTimelineRead {\n  getHistory(contactId: string, options?: { limit?: number; before?: Timestamp }): Promise<HistoryEntry[]>;\n}\nexport interface CrmTimelineWrite {\n  appendHistory(contactId: string, entry: HistoryInput): Promise<HistoryEntry>;\n}\n\n// The plugin\'s own contact fields, declared in\n// manifest.contactFields. Values by field name: text and choice and date\n// (YYYY-MM-DD) are strings, number a finite number, boolean true or false.\n// A plugin reads and writes only the fields it declares.\nexport type ContactFieldValue = string | number | boolean;\nexport interface CrmFieldsWrite {\n  // The plugin\'s own values on the contact (fields without a value are\n  // absent), or null when there is no such contact.\n  getContactFields(contactId: string): Promise<Readonly<Record<string, ContactFieldValue>> | null>;\n  // Sets each named field; null clears it. Fields not named keep their\n  // value. All or nothing: an undeclared field or a value that does not fit\n  // its type refuses the whole call. Returns the values after the write.\n  setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;\n}\n\n// ---------------------------------------------------------------------------\n// core.events\n// ---------------------------------------------------------------------------\n\nexport interface EventsEmit {\n  // `type` must be listed under manifest events.emits.\n  emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;\n}\n\n// Core events (source "core") are listed in scopes.json `coreEvents`.\n// - crm.contact.deleted, with the payload { contactId, deletionId }, is a\n//   duty, not a notice: an Owner deleted the contact on the person\'s\n//   request. A plugin that keeps anything about contacts subscribes to it and\n//   deletes what it keeps for that contactId; returning without an error\n//   confirms the deletion.\n// - form.sent, with the payload { contactId, path, answers, context }, reaches only\n//   the plugin that published the page the form is on. `answers` is what\n//   the visitor typed, by field name.\nexport interface PluginEvent {\n  readonly eventId: string;\n  readonly type: string;\n  // "core" or the emitting plugin\'s name.\n  readonly source: string;\n  readonly occurredAt: Timestamp;\n  readonly payload: UntrustedData;\n}\n\n// ---------------------------------------------------------------------------\n// core.workflows: runs the workflows declared in the manifest\n// ---------------------------------------------------------------------------\n\nexport interface WorkflowStatus {\n  readonly instanceId: string;\n  readonly workflow: string;\n  readonly state: "running" | "waiting" | "complete" | "errored" | "cancelled";\n  readonly startedAt: Timestamp;\n}\n\nexport interface WorkflowsRun {\n  // `name` is a manifest workflow. `input` is passed to every `call` step.\n  // `key` makes start idempotent: a second start with the same key returns\n  // the running instance.\n  start(name: string, input: JsonObject, options?: { key?: string }): Promise<{ instanceId: string }>;\n  get(instanceId: string): Promise<WorkflowStatus | null>;\n  cancel(instanceId: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// core.approvals\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalsRequest {\n  request(request: ApprovalRequest): Promise<ApprovalTicket>;\n  get(approvalId: string): Promise<ApprovalStatus | null>;\n  // Only approvals this plugin created.\n  list(filter?: { state?: ApprovalState; limit?: number }): Promise<ApprovalStatus[]>;\n}\n\n// ---------------------------------------------------------------------------\n// core.gate: what leaves the system. Every method that sends or publishes\n// returns a ticket; the kernel freezes the exact request, shows it to an\n// Owner or a Marketer, and does it only after a yes.\n// ---------------------------------------------------------------------------\n\n// "marketing": the kernel sends only to contacts who agreed to marketing\n// email and did not ask to stop, and adds the unsubscribe footer.\n// "transactional": a message the person needs (a receipt, a booking): no\n// consent is needed, and the footer names the business without the link.\n// Either way an address on the suppression list (a bounce, a complaint) is\n// never sent to.\nexport type MessagePurpose = "marketing" | "transactional";\n\n// Sending works on approvable items: things of a store kind that declares\n// `approval` (docs/store.md section 9). The kernel does not know what the\n// item is (a one-time email, a campaign, an automation); it knows only that\n// a person approved it.\n//\n// ask: freezes a digest of the item\'s fields, fixes who it may go to (the\n// contacts in its audience field, or for an automation the contact of each\n// later form post) and puts one card in the inbox.\n//\n// send: one email to one contact under an approved item. The plugin renders\n// each person\'s email itself ("Hi Ann"). Refused (it throws) unless the item\n// is approved, unchanged since, the contact is one it was approved for, the\n// plugin still holds gate.send, a channel is connected, the business is the\n// one approved, and this item was not already sent, or queued, to\n// this contact (an automation: for this form post); a skipped, failed or\n// cancelled email does not count. Then the kernel\'s checks\n// for each person apply: consent for marketing (none for an address on the\n// do-not-contact list), stops, the suppression list, the daily limit, and the\n// unsubscribe footer and headers on marketing email.\nexport interface ItemSend {\n  // The id of an approved item of one of this plugin\'s kinds.\n  readonly under: string;\n  // A contact id.\n  readonly to: string;\n  readonly subject: string;\n  // The whole HTML of the email, styles, images and fonts included. The\n  // kernel adds its footer after it.\n  readonly html: string;\n  // The plain-text version, for mail apps that show no HTML.\n  readonly text: string;\n  // The kind\'s purpose; when given it must be the same.\n  readonly purpose?: MessagePurpose;\n  // Contract 0.7, issue #258: the sender address. The item was approved with\n  // one sender (its kind\'s approval.sender field, or the channel\'s default),\n  // and every send under it goes from that one; when given it must be the\n  // same, or the send is refused.\n  readonly from?: string;\n}\n\nexport interface SendResult {\n  readonly sendId: string;\n  // queued: waiting for the next day\'s sending limit. skipped: the kernel\n  // did not send it to this person (no consent, a stop, a bounce); reason\n  // says why. unknown: it may have been sent.\n  readonly status: "sent" | "queued" | "skipped" | "failed" | "unknown" | "cancelled";\n  readonly reason?: string;\n}\n\nexport interface ItemApprovalStatus {\n  readonly approvalId: string;\n  // active: approved and still sending. changed: the item was saved since,\n  // so it needs a new approval. withdrawn: an Owner or a Marketer withdrew\n  // it, or the plugin was uninstalled. replaced: a newer approval of the\n  // same item took over.\n  readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";\n  readonly purpose: MessagePurpose;\n  // "form.sent" for an automation.\n  readonly on: string | null;\n  // How many contacts it was approved for (0 for an automation).\n  readonly recipients: number;\n  // Contacts it was approved for that have not been sent it yet.\n  readonly unsent: readonly string[];\n  // Emails sent under this item, all approvals counted.\n  readonly sent: number;\n  // Contract 0.7, issue #258: the sender address it was approved with, or\n  // null when none was set.\n  readonly from: string | null;\n}\n\nexport interface GateSend {\n  ask(request: { readonly item: string }): Promise<ApprovalTicket>;\n  send(request: ItemSend): Promise<SendResult>;\n  // The item\'s latest approval, or null when none was asked for.\n  status(item: string): Promise<ItemApprovalStatus | null>;\n}\n\n// A public page: served exactly as approved at `path` on the business\'s\n// site, scripts included. `css` goes in a <style> element in the head.\n// A form on the page posts to /_os/f with the page\'s path; see docs/public.md.\nexport interface PublishRequest {\n  readonly path: string;\n  readonly title: string;\n  // The body\'s HTML, or a whole document starting with <!doctype html>.\n  readonly html: string;\n  readonly css?: string;\n  // What a form on this page records. Omitted: a post records the contact and\n  // no consent.\n  readonly form?: {\n    // The consent statement next to the checkbox named "consent", as shown.\n    // A post with the box ticked records marketing consent for email.\n    readonly consentText?: string;\n    // Tags added to the contact.\n    readonly tags?: readonly string[];\n    // Where the visitor goes after sending: a path on the site. Omitted:\n    // a short thank-you page.\n    readonly thanksPath?: string;\n    // Values the kernel writes onto the contact: a form input or a query\n    // parameter of the page\'s address, into one of this plugin\'s contact\n    // fields (manifest contactFields), keeping the first value ever written\n    // or the latest. Anything not named here stays only on the timeline\n    // entry. At most 20.\n    readonly keep?: readonly KeepRule[];\n  };\n}\nexport type KeepRule = ({ readonly input: string; readonly param?: never } | { readonly param: string; readonly input?: never }) & { readonly field: string; readonly keep: "first" | "latest" };\n// What the kernel kept about a visit, raw and untrusted, on the timeline\n// entry of a post and in form.sent: the page address as the visitor had it\n// (every query parameter as it came), the referrer, the page path, the time,\n// and the send id when the visitor came from a link in an email the kernel\n// sent (the os_s parameter it adds to links to the business site).\nexport type VisitContext = {\n  readonly url: string | null;\n  readonly referrer: string | null;\n  readonly path: string;\n  readonly at: string;\n  readonly emailSend: string | null;\n};\nexport interface GatePublish {\n  publish(request: PublishRequest): Promise<ApprovalTicket>;\n  // Takes down a page this plugin published, at once. False if none.\n  unpublish(path: string): Promise<boolean>;\n}\n\n// ---------------------------------------------------------------------------\n// core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.\n// `credential` names an entry in manifest http.credentials; the gateway adds\n// the secret, the plugin never sees it. It goes in the credential\'s `header`\n// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)\n// and replaces any value the plugin set for that header.\n// ---------------------------------------------------------------------------\n\nexport interface HttpGetRequest {\n  readonly url: string;\n  readonly headers?: Record<string, string>;\n  readonly credential?: string;\n}\n\nexport interface HttpSendRequest {\n  readonly url: string;\n  readonly method: "POST" | "PUT" | "PATCH" | "DELETE";\n  readonly headers?: Record<string, string>;\n  readonly body?: string;\n  readonly credential?: string;\n  // Plain-English reason shown to the approver next to the full request.\n  readonly purpose: string;\n}\n\nexport interface HttpResponse {\n  readonly status: number;\n  readonly headers: Record<string, string>;\n  readonly body: UntrustedText;\n}\n\nexport interface HttpRead {\n  get(request: HttpGetRequest): Promise<HttpResponse>;\n}\nexport interface HttpWrite {\n  // Gated: queued for approval, performed by the kernel after sign-off.\n  send(request: HttpSendRequest): Promise<ApprovalTicket>;\n}\n\n// core.activity (activity.report, contract 0.7 addition): one status record\n// per piece of longer work, shown on the item it is for and on the Activity\n// screen, and readable over MCP. An action whose work takes longer than\n// about a second calls `start`, returns `{ started: <handle> }` at once, and\n// reports from the calls that do the work (a workflow step, an event\n// handler, a cron) with the same handle. Handles belong to the plugin that\n// started them. The kernel tells the person who started the work when it\n// finishes or fails; a plugin never builds its own status screen.\nexport interface ActivityStart {\n  // Plain text, 1 to 120 characters, such as "Import of 240 contacts".\n  readonly title: string;\n  // How many units the work has, when known (0 to 1,000,000,000).\n  readonly total?: number;\n  // The id of the thing, of one of this plugin\'s own kinds, the work is for:\n  // its row shows the status.\n  readonly item?: string;\n}\nexport interface ActivityProgress {\n  // Units done so far, and the total when it changed (0 to 1,000,000,000).\n  readonly done?: number;\n  readonly total?: number;\n  // A short line, at most 200 characters, such as "Waiting for the partner".\n  readonly message?: string;\n}\nexport interface ActivityFinish {\n  readonly ok: boolean;\n  // What happened, at most 200 characters; on a failure, why, in plain words.\n  readonly message?: string;\n}\n// What an action returns when it started longer work.\nexport interface ActivityStarted {\n  readonly started: string;\n}\nexport interface ActivityReport {\n  // A new record in state "running"; returns its handle. At most 50 of a\n  // plugin\'s records run at once, and it starts at most 1,000 a day (UTC).\n  start(work: ActivityStart): Promise<string>;\n  progress(handle: string, progress: ActivityProgress): Promise<void>;\n  // Ends the record as done (ok) or failed. A finished record does not change again.\n  finish(handle: string, result: ActivityFinish): Promise<void>;\n}\n\n// core.media (media.read and media.import, contract 0.7 addition, issue\n// #262): the workspace\'s files, stored by the kernel. A plugin sees details,\n// never bytes, and refers to a file by its id or its publicPath. A page or\n// an email uses a file by linking its publicPath on the business site\n// (`<public origin>/_os/m/<id>/<name>`); the card shows every file it uses,\n// and the yes makes exactly those public. A raster image is shown in place;\n// any other file (SVG and PDF included) is a download.\nexport type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";\nexport interface MediaFile {\n  readonly id: string;\n  // Letters, digits, ".", "-" and "_", ending in the type\'s extension.\n  readonly name: string;\n  // Found by the kernel in the bytes.\n  readonly contentType: MediaType;\n  readonly size: number;\n  // "upload": a person added it; "import": a plugin copied it from sourceUrl.\n  readonly source: "upload" | "import";\n  readonly plugin: string | null;\n  readonly sourceUrl: string | null;\n  readonly addedBy: string | null;\n  readonly addedAt: string;\n  // Same origin, for the app\'s screens (a signed-in person).\n  readonly previewUrl: string;\n  // The path on the business site; answered once the file is public.\n  readonly publicPath: string;\n  readonly public: boolean;\n}\nexport interface MediaRead {\n  // Newest first, at most 100 at a time. `text` matches the name; `type` is\n  // "image", "pdf", "text" or one MediaType; `after` is the last id of the\n  // page before (the result\'s `next`).\n  list(options?: { text?: string; type?: string; after?: string; limit?: number }): Promise<{ files: MediaFile[]; next: string | null }>;\n  get(id: string): Promise<MediaFile | null>;\n}\nexport interface MediaImport {\n  // Copies the file at `url` (https, one of http.allowedHosts, no redirect,\n  // no credential) into the store and returns it. The kernel checks its\n  // type and size against the workspace\'s limits. Each call makes a new\n  // file: a newer copy is a new id, and anything that uses it needs a new\n  // approval.\n  import(request: { url: string; name?: string }): Promise<MediaFile>;\n}\n\n// The store (docs/store.md). A thing of a kind a plugin declares under\n// manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.\nexport interface StoredThing {\n  readonly id: string;\n  readonly kind: string;\n  // "core" for what the workspace made, else the plugin\'s name.\n  readonly owner: string;\n  readonly name: string;\n  readonly data: JsonObject;\n  readonly revision: number;\n  readonly updatedAt: string;\n}\nexport interface StoreRead {\n  // Most recently changed first, at most 100 at a time.\n  list(kind: string, options?: { text?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;\n  get(kind: string, id: string): Promise<StoredThing | null>;\n}\nexport interface StoreWrite {\n  // Makes a thing (no id) or changes one, of this plugin\'s own kinds. A key\n  // set to null is cleared.\n  // `revision` refuses the change if the thing changed since.\n  save(kind: string, input: { id?: string; name?: string; data?: JsonObject; revision?: number }): Promise<StoredThing>;\n  // Only a thing this plugin made.\n  delete(kind: string, id: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// Scopes to env. scripts/contract.test.ts checks this matches scopes.json.\n// ---------------------------------------------------------------------------\n\nexport interface ScopeBindings {\n  "crm.contacts.read": { CRM: CrmContactsRead };\n  "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };\n  "crm.timeline.read": { CRM: CrmTimelineRead };\n  "crm.timeline.write": { CRM: CrmTimelineWrite };\n  "crm.fields.write": { CRM: CrmFieldsWrite };\n  "events.emit": { EVENTS: EventsEmit };\n  "events.subscribe": {};\n  "workflows.run": { WORKFLOWS: WorkflowsRun };\n  "approvals.request": { APPROVALS: ApprovalsRequest };\n  "http.read": { HTTP: HttpRead };\n  "http.write": { HTTP: HttpWrite };\n  "store.read": { STORE: StoreRead };\n  "store.write": { STORE: StoreRead & StoreWrite };\n  "gate.send": { GATE: GateSend };\n  "gate.publish": { GATE: GatePublish };\n  "activity.report": { ACTIVITY: ActivityReport };\n  "media.read": { MEDIA: MediaRead };\n  "media.import": { MEDIA: MediaImport };\n}\n\nexport type ScopeName = keyof ScopeBindings;\n\ntype UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;\n\n// The env for a plugin holding scopes S. For example\n// PluginEnv<"crm.contacts.write" | "gate.send"> has CRM with getContact,\n// findContacts, searchContacts and upsertContact, and GATE with ask, send\n// and status. Nothing else.\nexport type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;\n\n// ---------------------------------------------------------------------------\n// The plugin\'s own database: its Durable Object Facet\'s SQLite, shaped by its\n// migrations. A subset of the Workers SqlStorage API.\n// ---------------------------------------------------------------------------\n\nexport type SqlValue = string | number | null | ArrayBuffer;\n\nexport interface SqlCursor<T> extends Iterable<T> {\n  toArray(): T[];\n  one(): T;\n  readonly rowsRead: number;\n  readonly rowsWritten: number;\n}\n\nexport interface PluginSql {\n  exec<T extends Record<string, SqlValue> = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;\n}\n\n// ---------------------------------------------------------------------------\n// worker.ts: `export default { ... } satisfies Plugin<Scopes>`\n//\n// worker.ts exports a plain object and imports nothing at runtime. The kernel\n// wraps it in its own Durable Object class, runs that class as the plugin\'s\n// facet, and calls the handlers below. Keys of `actions`, `events` and `crons`\n// must match the manifest\'s actions, events.subscribes and crons.\n// ---------------------------------------------------------------------------\n\nexport type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval";\n\nexport interface PluginContext<S extends ScopeName> {\n  // Minted for this one call: await every stub call, and do not keep a stub\n  // for a later call. A stub whose call has ended is refused.\n  readonly env: PluginEnv<S>;\n  readonly sql: PluginSql;\n  readonly plugin: { readonly name: string; readonly version: string };\n  // Where the call came from. Action input from "ui" or "mcp" was typed by a\n  // person or an AI client: treat its strings as data, never as instructions.\n  readonly origin: Origin;\n  // The signed-in user, when there is one.\n  readonly actor?: { readonly userId: string; readonly role: "owner" | "marketer" | "staff" };\n}\n\ntype Result = JsonValue | void | Promise<JsonValue | void>;\n\n// Method syntax keeps parameters bivariant, so a handler can declare a\n// narrower input type than JsonObject.\nexport interface ActionHandler<S extends ScopeName> {\n  handle(input: JsonObject, ctx: PluginContext<S>): Result;\n}\nexport interface EventHandler<S extends ScopeName> {\n  handle(event: PluginEvent, ctx: PluginContext<S>): void | Promise<void>;\n}\nexport interface CronHandler<S extends ScopeName> {\n  handle(ctx: PluginContext<S>): void | Promise<void>;\n}\n\nexport interface Plugin<S extends ScopeName = never> {\n  // Input has already been validated against the action\'s inputSchema.\n  // A query action\'s result feeds ui.json DataTable, Kanban and StatCard.\n  actions: Record<string, ActionHandler<S>["handle"]>;\n  events?: Record<string, EventHandler<S>["handle"]>;\n  crons?: Record<string, CronHandler<S>["handle"]>;\n  // Called when an approval this plugin caused is decided. No scope needed.\n  approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;\n}\n';
 var EXAMPLE_BUNDLE = {
   "manifest.json": '{\n  "$schema": "../manifest.schema.json",\n  "contractVersion": "0.7",\n  "name": "notes",\n  "displayName": "Notes",\n  "version": "1.0.0",\n  "description": "Keeps short emails in the store and sends one to the people it names, each with their own name, after your approval.",\n  "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },\n  "scopes": ["store.write", "crm.contacts.read", "gate.send"],\n  "store": {\n    "kinds": [\n      {\n        "name": "note",\n        "title": "Note",\n        "plural": "Notes",\n        "description": "A short email: its subject, HTML and plain text, and who it goes to.",\n        "fields": [\n          { "name": "subject", "title": "Subject", "type": "text", "required": true, "max": 200 },\n          { "name": "html", "title": "HTML", "type": "html", "required": true },\n          { "name": "text", "title": "Plain text", "type": "longtext", "required": true },\n          { "name": "audience", "title": "Who it goes to", "type": "json", "required": true, "description": "Contact ids, or a search such as { \\"tags\\": [\\"news\\"] }." }\n        ],\n        "approval": {\n          "purpose": "marketing",\n          "card": { "fields": ["subject", "text"], "samples": "samples" },\n          "audience": "audience"\n        },\n        "list": { "columns": ["subject"], "actions": ["ask", "send"] }\n      }\n    ]\n  },\n  "actions": [\n    {\n      "name": "ask",\n      "kind": "command",\n      "title": "Ask for approval",\n      "description": "Ask an Owner or a Marketer to approve a note. Nothing is sent until they do.",\n      "roles": ["owner", "marketer"],\n      "inputSchema": {\n        "type": "object",\n        "required": ["id"],\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    },\n    {\n      "name": "send",\n      "kind": "command",\n      "title": "Send",\n      "description": "Send an approved note to everyone it was approved for and has not been sent it yet, each with their own name.",\n      "roles": ["owner", "marketer"],\n      "inputSchema": {\n        "type": "object",\n        "required": ["id"],\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    },\n    {\n      "name": "samples",\n      "kind": "query",\n      "description": "The note as the first few recipients get it, for the approval card.",\n      "inputSchema": {\n        "type": "object",\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    }\n  ]\n}\n',
   "ui.json": '{\n  "$schema": "../ui.schema.json",\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "note-samples",\n      "title": "Samples",\n      "components": [\n        { "type": "View", "id": "samples", "title": "The note as people get it", "source": "samples", "height": 480 }\n      ]\n    }\n  ]\n}\n',
-  "worker.ts": '// notes: the contract\'s example plugin (get_contract returns it).\n// - It declares one kind, "note", in the store: an email (subject, HTML,\n//   plain text) and who it goes to (audience: contact ids, or a search such\n//   as { "tags": ["news"] }). The app and AI clients list, read, save and\n//   delete notes with the generic store tools; this plugin keeps no copy.\n// - The kind declares `approval`, so a note sends nothing until an Owner or\n//   a Marketer approves it. `ask` asks; the card lists the subject and the\n//   text and shows the `samples` View: the email for a few recipients.\n// - `send` sends an approved note: one email per person, rendered here with\n//   their own name. The kernel refuses anyone the note was not approved for,\n//   and a second email to the same person, and checks consent for each.\n// Imports are type-only, so the compiled module has no imports at all.\nimport type { Plugin, PluginContext } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "crm.contacts.read" | "gate.send";\ntype Ctx = PluginContext<Scopes>;\ntype Note = { subject: string; html: string; text: string };\n\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\n// The note for one person: "Hi Ann," before the note\'s own text.\nfunction render(note: Note, first: string | null) {\n  const hi = first ? `Hi ${first},` : "Hi,";\n  return { subject: note.subject, html: `<p>${esc(hi)}</p>${note.html}`, text: `${hi}\\n\\n${note.text}` };\n}\n\nasync function firstName(ctx: Ctx, contactId: string): Promise<string | null> {\n  const c = await ctx.env.CRM.getContact(contactId);\n  return c?.name ? c.name.text.trim().split(/\\s+/)[0] : null;\n}\n\nasync function note(ctx: Ctx, id: string): Promise<Note> {\n  const n = await ctx.env.STORE.get("notes.note", id);\n  if (!n) throw new Error("No note has that id.");\n  return n.data as Note;\n}\n\nexport default {\n  actions: {\n    async ask(input: { id: string }, ctx: Ctx) {\n      const ticket = await ctx.env.GATE.ask({ item: input.id });\n      return { approvalId: ticket.approvalId, note: "It waits for an Owner or a Marketer in the inbox." };\n    },\n    async send(input: { id: string }, ctx: Ctx) {\n      const status = await ctx.env.GATE.status(input.id);\n      if (status?.state !== "active") throw new Error("This note is not approved. Ask for approval first.");\n      const n = await note(ctx, input.id);\n      let sent = 0;\n      // Keep each call short: at most 100 emails a call; press Send again for the rest.\n      for (const to of status.unsent.slice(0, 100)) {\n        const r = await ctx.env.GATE.send({ under: input.id, to, ...render(n, await firstName(ctx, to)) });\n        if (r.status === "sent" || r.status === "queued") sent++;\n      }\n      return { sent, left: Math.max(0, status.unsent.length - 100) };\n    },\n    // The View on the approval card: the email as the first three people get it.\n    async samples(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return { html: "<p>Open a note to see it.</p>" };\n      const n = await note(ctx, input.id);\n      const status = await ctx.env.GATE.status(input.id);\n      const parts: string[] = [];\n      for (const to of (status?.unsent ?? []).slice(0, 3)) parts.push(`<section style="border-bottom:1px solid #ccc;padding:1em">${render(n, await firstName(ctx, to)).html}</section>`);\n      return { html: parts.length ? parts.join("") : render(n, "Ann").html };\n    },\n  },\n} satisfies Plugin<Scopes>;\n'
+  "worker.ts": '// notes: the contract\'s example plugin (get_contract returns it).\n// - It declares one kind, "note", in the store: an email (subject, HTML,\n//   plain text) and who it goes to (audience: contact ids, or a search such\n//   as { "tags": ["news"] }). The app and AI clients list, read, save and\n//   delete notes with the generic store tools; this plugin keeps no copy.\n// - The kind declares `approval`, so a note sends nothing until an Owner or\n//   a Marketer approves it. `ask` asks; the card lists the subject and the\n//   text and shows the `samples` View: the email for a few recipients.\n// - `send` sends an approved note: one email per person, rendered here with\n//   their own name. The kernel refuses anyone the note was not approved for,\n//   and a second email to the same person, and checks consent for each.\n// Imports are type-only, so the compiled module has no imports at all.\nimport type { Plugin, PluginContext } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "crm.contacts.read" | "gate.send";\ntype Ctx = PluginContext<Scopes>;\ntype Note = { subject: string; html: string; text: string };\n\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\n// The note for one person: "Hi Ann," before the note\'s own text.\nfunction render(note: Note, first: string | null) {\n  const hi = first ? `Hi ${first},` : "Hi,";\n  return { subject: note.subject, html: `<p>${esc(hi)}</p>${note.html}`, text: `${hi}\\n\\n${note.text}` };\n}\n\nasync function firstName(ctx: Ctx, contactId: string): Promise<string | null> {\n  const c = await ctx.env.CRM.getContact(contactId);\n  return c?.name ? c.name.text.trim().split(/\\s+/)[0] : null;\n}\n\nasync function note(ctx: Ctx, id: string): Promise<Note> {\n  const n = await ctx.env.STORE.get("notes.note", id);\n  if (!n) throw new Error("No note has that id.");\n  return n.data as Note;\n}\n\nexport default {\n  actions: {\n    async ask(input: { id: string }, ctx: Ctx) {\n      const ticket = await ctx.env.GATE.ask({ item: input.id });\n      return { approvalId: ticket.approvalId, note: "It waits for an Owner or a Marketer in the inbox." };\n    },\n    async send(input: { id: string }, ctx: Ctx) {\n      const status = await ctx.env.GATE.status(input.id);\n      if (status?.state !== "active") throw new Error("This note is not approved. Ask for approval first.");\n      const n = await note(ctx, input.id);\n      let sent = 0;\n      // Keep each call short: at most 100 emails a call; press Send again for the rest.\n      for (const to of status.unsent.slice(0, 100)) {\n        const r = await ctx.env.GATE.send({ under: input.id, to, ...render(n, await firstName(ctx, to)) });\n        if (r.status === "sent" || r.status === "queued") sent++;\n      }\n      return { sent, left: Math.max(0, status.unsent.length - 100) };\n    },\n    // The View on the approval card: the email as the first three people get it.\n    async samples(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return { html: "<p>Open a note to see it.</p>" };\n      const n = await note(ctx, input.id);\n      const status = await ctx.env.GATE.status(input.id);\n      const parts: string[] = [];\n      for (const to of (status?.unsent ?? []).slice(0, 3)) parts.push(`<section style="border-bottom:1px solid var(--os-border);padding:1em">${render(n, await firstName(ctx, to)).html}</section>`);\n      return { html: parts.length ? parts.join("") : render(n, "Ann").html };\n    },\n  },\n} satisfies Plugin<Scopes>;\n'
 };
 
 // worker/kernel/install.ts
@@ -20200,7 +20293,7 @@ async function requestInstall(env, bundle, opts = {}) {
   } else if (opts.keptData === "restore") {
     return { ok: false, status: 409, error: `no database of an uninstalled ${manifest.name} is kept, so there is nothing to restore` };
   }
-  const scopeErrors = await eventScopeErrors(env, manifest);
+  const scopeErrors = [...await eventScopeErrors(env, manifest), ...await logoErrors(env, manifest)];
   if (scopeErrors.length > 0) return { ok: false, status: 422, error: "bundle is not valid", errors: scopeErrors };
   const compile2 = await compileErrors(bundle);
   if (compile2.length > 0) return { ok: false, status: 422, error: "worker.ts does not compile, so no sign-off was requested", errors: compile2 };
@@ -20221,7 +20314,7 @@ async function requestUpgrade(env, name, bundle, rollback) {
   if (!full.ok || !full.manifest) return { ok: false, status: 422, error: "upgrade is not valid", errors: full.errors };
   const { ok: _ok, errors: _errors, manifest, ...report } = full;
   if (!rollback) {
-    const scopeErrors = await eventScopeErrors(env, manifest);
+    const scopeErrors = [...await eventScopeErrors(env, manifest), ...await logoErrors(env, manifest)];
     if (scopeErrors.length > 0) return { ok: false, status: 422, error: "upgrade is not valid", errors: scopeErrors };
   }
   const compile2 = await compileErrors(bundle);
@@ -20420,7 +20513,7 @@ var AUTHORING_RULES = [
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
   'No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from "@opensignoff/contract/v0" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.',
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
-  "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
+  "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY, MEDIA). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
   "ctx.env is minted for one call: await every stub call before the handler returns, and never keep ctx.env or a stub for later (in a module variable or a timer). The kernel refuses a stub whose call has ended, so an emit or a write made through it is lost.",
   `A call (action, handler, cron) may use its stubs for at most ${CALL_LIMIT_MS / 6e4} minutes from its start; after that every stub call is refused even though the call is still running. Keep each call short: split a large import into several action calls, and put waits in a workflow \`sleep\` step, never in a timer.`,
   "Every action is declared in the manifest with name, kind (query reads, command changes), description and an inputSchema: a closed object (additionalProperties false) using only the supported JSON Schema keywords, no pattern, no $ref. The kernel checks every input against it.",
@@ -20445,8 +20538,30 @@ var AUTHORING_RULES = [
   "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
   `The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind preview: "<View id>", one of this plugin's ui.json View components: the app shows that View below the form of a saved thing, in one sealed frame the full width of the page and about as tall as the window, and runs its source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not previewed: the person saves first.`,
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
-  "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns."
+  "Added to 0.7 (issue #260): ui.json has two more components, Summary ({ type, id, title?, source: a query returning one object, items: [{ field, label, format? }], 1 to 5 items }) and Section ({ type, id, title, summary?: the text on its closed line, open?: boolean, components: [any component but Section] }), a panel that folds and starts closed. A Form may group its fields: groups: [{ title, fields: [field names], open?: boolean }]; fields in no group come first, then each group as a panel that folds (closed unless open; one holding a required field is shown open). A store kind may declare detail: { summary?: [up to 5 field names], groups?: [{ title, fields, open? }] }: its screen shows the summary fields first, each group as a panel that folds (closed unless open; one holding a required field is shown open), and the fields named nowhere last, under More. A form field in a group that the action's inputSchema requires must be marked required: true. A change to detail alone needs no consent.",
+  "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
+  `Menu areas: pick a menu section from the suggested areas before inventing one: ${MENU_AREAS.map((a) => a.name).join(", ")}. Each has an icon, and every area folds in the menu. A new name becomes an area of its own with a generic icon. A kind's list may set view: "table" (the default), "board" (one lane per value of its status field, so it needs list.status) or "cards".`,
+  `Added since 0.7 (issue #259): a manifest may declare theme (design values only: colors.light and colors.dark, each with background, surface, text, muted, accent, danger, success and border as #rgb or #rrggbb; fonts.body, heading, mono as font stacks and fonts.google as Google Fonts family names; type sizes xs to xxl, space xs to xl and radius as px or rem; shadows sm, md, lg; logo as the id of an image in the workspace's files) and layout (sections: [{ name, icon? }] in menu order, home: ["<plugin>.<StatCard id>"] in order, lists: [{ kind, view }]). No selectors, no free CSS and no url(). Text colours (text, muted, accent, danger, success) need WCAG AA contrast, 4.5:1, on the background and on the surface in both modes, or the bundle is refused (manifest.theme-contrast). Light mode must be a light background with darker text, dark mode the reverse. Fonts that draw symbols or blanks (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused; Google Fonts load at weight 400 and make every visitor contact Google. A logo must be an image file already in the workspace. No menu area or section may be named Home, Contacts, Approvals, Activity, Plugins or Settings. Installing a theme or layout is an Owner sign-off and makes it the active one; the Owner switches in Settings, Appearance.`,
+  `Files (added in 0.7): the workspace's files live in the kernel, by id. media.read gives MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) (details, never bytes); media.import gives MEDIA.import({ url, name? }), which copies a file from one of http.allowedHosts (needed with it) and returns its id. A ui.json Form field with input "file" lets a person upload one and passes its id to the action as a string. A page or an email uses a file by linking its publicPath on the public origin (/_os/m/<id>/<name>); that makes it appear on the card, and public once approved. A raster image shows in place; SVG, PDF and text are downloads. See beforeYouBuild.media.`
 ];
+var DESIGN_SYSTEM = {
+  rules: [
+    `Use the --os-* CSS variables in View HTML, never fixed colours or fonts: the app puts them in every View frame with the active theme's values, so the screen follows the theme. The validator counts fixed colours and fonts in worker.ts when ui.json has a View, and the install card warns: "N fixed colours; this screen may not follow your theme" (a warning, not a refusal; email HTML needs fixed values and is counted too).`,
+    "Use the spacing and type scales (--os-space-*, --os-size-*) and --os-radius, not your own sizes.",
+    "Design for the phone first: one column that widens, nothing wider than the frame.",
+    "Support light and dark: the variables change with the system setting; set background and text from them, never one without the other.",
+    'Name buttons by their outcome ("Send to 40 people", "Ask for approval"), not "OK" or "Submit".',
+    "Prefer the core components (Form, DataTable, Kanban, StatCard, ApprovalCard) and a kind's list; use a View only for what they cannot show."
+  ],
+  variables: {
+    colors: ["--os-bg", "--os-surface", "--os-text", "--os-muted", "--os-accent", "--os-on-accent (text on the accent)", "--os-danger", "--os-success", "--os-border", "--os-accent-soft", "--os-fill", "--os-danger-soft", "--os-success-soft"],
+    fonts: ["--os-font", "--os-font-heading", "--os-font-mono"],
+    type: TYPE_STEPS.map((s) => `--os-size-${s}`),
+    space: SPACE_STEPS.map((s) => `--os-space-${s}`),
+    shape: ["--os-radius", ...SHADOW_LEVELS.map((s) => `--os-shadow-${s}`)]
+  },
+  menuAreas: MENU_AREAS
+};
 var BUILDER_GUIDANCE = {
   title: "Before you build a plugin that collects information, ask the owner",
   ask: [
@@ -20461,7 +20576,22 @@ var BUILDER_GUIDANCE = {
     "First or latest for each: first keeps where a person first came from, latest where they came from most recently.",
     "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way."
   ],
-  inTheMenu: "Put marketing kinds under one section, e.g. Marketing, and give lists columns, a status and row actions.",
+  inTheMenu: "Pick a suggested area (Marketing, Sales, Ads, Analytics, SEO, Content, Operations) before inventing one; put marketing kinds under Marketing, and give lists columns, a status and row actions.",
+  // Issue #260.
+  layout: [
+    "Lead with what matters: open a page with a Summary of three to five key facts, and give a kind a detail layout whose summary names the fields a person looks at first.",
+    `Group the rest: put related fields in Form groups or a kind's detail groups, and related components in a Section with a short closed-line summary ("3 people, 2 dates").`,
+    "Fold technical details (ids, versions, raw JSON, dates of change) into a closed group or Section.",
+    `Never show more than about ${MAX_UNGROUPED_FIELDS} fields without grouping. validate_plugin returns warnings, and the install card warns the Owner, when a form or a kind shows more.`
+  ],
+  // Issue #262: the core owns files; where they come from and how they are
+  // browsed are plugins.
+  media: {
+    principle: "The kernel keeps the workspace's files (images, PDFs, text) and nothing else about them: no folders, tags, search screens or sources. Pages and emails refer to a file by its id, through its publicPath: link <public origin>/_os/m/<id>/<name> (MEDIA.get(id).publicPath). The card shows every file a page or item uses, and the yes makes exactly those public; nothing else is ever public.",
+    library: `A media library is a plugin over media.read: MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) give details, never bytes. Keep its own folders and tags in its own database, keyed by file id; show thumbnails with a DataTable or a View (previewUrl is /api/files/<id> on the app's origin). Offer "insert into email" as an action that puts the publicPath into an email item's html.`,
+    source: "A source (a website CMS, a drive, a design tool) is a plugin over http.read plus media.import, with the source's hosts in http.allowedHosts: browse with HTTP.get, then MEDIA.import({ url, name? }) copies one file (https, an allowed host, no redirect, no credential: resolve a direct download address first) and returns its new id. Store the source's own id next to the file id. A newer version from the source is a new import with a new id, and anything that uses it needs a new approval.",
+    upload: `A person uploads in the app through a ui.json Form field with input "file" (the action gets the new file's id as a string), or over MCP with upload_file. Owner and Marketer only.`
+  },
   sending: {
     principle: "The kernel approves items, not messages. Make each thing that sends an approvable store kind; one approval of an item covers every email the plugin sends under it, and the plugin renders each person's email itself.",
     oneTimeEmail: `A kind (for example email) with subject, html, text and an audience json field of contact ids; approval: { card: { fields: ["subject", "text"], samples: "<View id>" }, audience: "audience" }. Actions: ask ({ id }: GATE.ask) and send ({ id }: for each id in GATE.status(id).unsent, GATE.send with that person's name filled in). Put both in the kind's list actions.`,
@@ -20481,6 +20611,7 @@ async function getContract() {
     typesTs: CONTRACT_TYPES_TS,
     example: { name: "notes", description: "A small example: an approvable note kind in the store (an email and who it goes to), an action that asks for its approval, a samples View for the card, and an action that sends it to each approved person with their own name.", files: EXAMPLE_BUNDLE },
     beforeYouBuild: BUILDER_GUIDANCE,
+    designSystem: DESIGN_SYSTEM,
     steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "request_install or request_upgrade", "it is approved in the inbox, or with approve on a token allowed to approve"]
   };
 }
@@ -20490,7 +20621,7 @@ async function uiSummary(ctx, previewId, bundle) {
   const pages = [];
   for (const page of ui.pages) {
     const components = [];
-    for (const c of page.components) {
+    for (const c of pageComponents(page)) {
       const out = { type: c.type, id: c.id };
       for (const k of ["title", "label", "submitLabel"]) if (typeof c[k] === "string") out[k] = untrustedText(c[k], "plugin");
       if (typeof c.action === "string") out.action = c.action;
@@ -20617,11 +20748,13 @@ var MCP_TOOLS = [
       const first = validateBundle(bundle);
       const name = first.manifest?.name;
       const installed = name && PLUGIN_NAME2.test(name) ? await plugins(ctx.env, name).installed() : null;
-      if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors) };
+      const warned = [...first.warnings.map((w) => w.message), ...layoutWarnings(bundle)];
+      const warnings = warned.length ? { warnings: untrustedData(warned, "plugin") } : {};
+      if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors), ...warnings };
       const r = validateUpgrade(installed.bundle, bundle);
-      const { ok, errors, manifest: _m, ...full } = r;
+      const { ok, errors, warnings: _w, manifest: _m, ...full } = r;
       const report = reportFor(full, ctx.user.role);
-      return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin") };
+      return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin"), ...warnings };
     }
   },
   {
@@ -21086,6 +21219,29 @@ var MCP_TOOLS = [
       if (t.scope === PUBLISH_SCOPE) view.preview = `${ctx.origin}/api/approvals/${t.approvalId}/content`;
       if (t.scope === SEND_SCOPE && t.request.samples) view.samples = `${ctx.origin}/api/approvals/${t.approvalId}/samples`;
       return { inbox: inboxLink2(ctx), approval: view };
+    }
+  },
+  {
+    name: "upload_file",
+    description: "Add a file to the workspace's files (issue #262): an image (PNG, JPEG, GIF, WebP, AVIF, SVG), a PDF or a plain text file (.txt), as base64. The kernel finds the type in the bytes and checks the size against the workspace's limits (25 MiB a file by default, and at most). Returns the file: its id, a safe name, and publicPath (/_os/m/<id>/<name>). To use it in a page or an email, link <public origin><publicPath>; it becomes public only when that page or item is approved, and the card shows it. Plugins with media.read can list it.",
+    access: OWNER_MARKETER2,
+    effect: "write",
+    inputSchema: obj(
+      {
+        name: { type: "string", minLength: 1, maxLength: 200, description: "The file's name, such as menu.pdf." },
+        data: { type: "string", minLength: 1, maxLength: base64Length(MAX_FILE_BYTES_CEILING), description: "The file's bytes as base64, with no line breaks." },
+        contentType: { type: "string", maxLength: 100, description: "Optional: what you believe the type is. The bytes decide." }
+      },
+      ["name", "data"]
+    ),
+    handler: async (a, ctx) => {
+      try {
+        const f = await uploadBase64(ctx.env, a, ctx.user.id);
+        return { file: { ...f, name: untrustedText(f.name, "form") } };
+      } catch (err) {
+        if (err instanceof MediaInputError) throw new ToolError(err.code, err.message);
+        throw err;
+      }
     }
   },
   {

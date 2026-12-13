@@ -11,6 +11,7 @@ export declare class EventWorkflow extends WorkflowEntrypoint {}
 export declare class EventsStub extends WorkerEntrypoint {}
 export declare class GateStub extends WorkerEntrypoint {}
 export declare class HttpStub extends WorkerEntrypoint {}
+export declare class MediaStub extends WorkerEntrypoint {}
 export declare class PluginSupervisor extends DurableObject {}
 export declare class PluginWorkflow extends WorkflowEntrypoint {}
 export declare class PreviewActivityStub extends WorkerEntrypoint {}
@@ -19,6 +20,7 @@ export declare class PreviewCrmStub extends WorkerEntrypoint {}
 export declare class PreviewEventsStub extends WorkerEntrypoint {}
 export declare class PreviewGateStub extends WorkerEntrypoint {}
 export declare class PreviewHttpStub extends WorkerEntrypoint {}
+export declare class PreviewMediaStub extends WorkerEntrypoint {}
 export declare class PreviewStoreStub extends WorkerEntrypoint {}
 export declare class PreviewWorkflowsStub extends WorkerEntrypoint {}
 export declare class StoreStub extends WorkerEntrypoint {}
