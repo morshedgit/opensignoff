@@ -28,7 +28,7 @@ const input = { type: "object", additionalProperties: false, properties: { id: {
 function letters(o: { preview?: string; views?: boolean } = {}): Bundle {
   return {
     "manifest.json": JSON.stringify({
-      contractVersion: "0.6",
+      contractVersion: "0.7",
       name: "letters",
       displayName: "Letters",
       version: "1.0.0",
@@ -44,7 +44,7 @@ function letters(o: { preview?: string; views?: boolean } = {}): Bundle {
       },
       actions: [{ name: "sample", kind: "query", description: "A letter with sample values.", inputSchema: input }],
     }),
-    "ui.json": JSON.stringify({ contractVersion: "0.6", pages: o.views === false ? [] : [{ id: "look", title: "Look", components: [{ type: "View", id: "sample", title: "Sample", source: "sample" }] }] }),
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: o.views === false ? [] : [{ id: "look", title: "Look", components: [{ type: "View", id: "sample", title: "Sample", source: "sample" }] }] }),
     "worker.ts": `export default { actions: { async sample(i: { id?: string }, ctx: any) {
       if (!i.id) return { html: "<p>No letter</p>" };
       const t = await ctx.env.STORE.get("letters.letter", i.id);
@@ -154,7 +154,7 @@ const byId = { type: "object", additionalProperties: false, required: ["id"], pr
 function mailing(o: { kind?: Record<string, unknown>; page?: Record<string, unknown> } = {}): Bundle {
   return {
     "manifest.json": JSON.stringify({
-      contractVersion: "0.6",
+      contractVersion: "0.7",
       name: "mailing",
       displayName: "Mailing",
       version: "1.0.0",
@@ -180,7 +180,7 @@ function mailing(o: { kind?: Record<string, unknown>; page?: Record<string, unkn
       },
       actions: [{ name: "sendCampaign", kind: "command", title: "Send", description: "Marks the campaign as waiting and says which one.", roles: ["owner", "marketer"], inputSchema: byId }],
     }),
-    "ui.json": JSON.stringify({ contractVersion: "0.6", pages: o.page ? [{ id: "report", title: "Report", components: [{ type: "Form", id: "send", action: "sendCampaign", fields: [{ name: "id", label: "Campaign id", input: "text", required: true }] }], ...o.page }] : [] }),
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: o.page ? [{ id: "report", title: "Report", components: [{ type: "Form", id: "send", action: "sendCampaign", fields: [{ name: "id", label: "Campaign id", input: "text", required: true }] }], ...o.page }] : [] }),
     "worker.ts": `export default { actions: { async sendCampaign(i: { id: string }, ctx: any) {
       const t = await ctx.env.STORE.get("mailing.campaign", i.id);
       await ctx.env.STORE.save("mailing.campaign", { id: i.id, data: { status: "waiting" } });

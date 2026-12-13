@@ -262,7 +262,7 @@ The name is not swept from free text, because a short name would match unrelated
 
 **`GATE.status(item)`**: the latest approval's `state`, `purpose`, `on`, `recipients`, `unsent` (approved for and not yet sent) and `sent`, or null.
 
-**Ending an approval.** Saving or deleting the item ends its pending and active approvals (`changed`). An Owner or a Marketer withdraws an active one (Withdraw in the approval list, `POST /api/approvals/:id/withdraw`, MCP `withdraw_approval`): it becomes `withdrawn` and its queued emails are cancelled at once. Uninstalling the plugin withdraws all of its approvals and cancels its queued emails. A plugin that no longer holds `gate.send` is refused, and its queued emails are cancelled at delivery. `get_approval` and the approval list show where an approval stands and how many emails went out under it.
+**Ending an approval.** Saving or deleting the item ends its pending and active approvals (`changed`). An Owner or a Marketer withdraws an active one (Withdraw in the approval list, `POST /api/approvals/:id/withdraw`, MCP `withdraw_approval`): it becomes `withdrawn` and its queued emails are cancelled at once. Uninstalling the plugin withdraws all of its approvals and cancels its queued emails. So does an upgrade or rollback for the approvals of a kind it no longer declares, or no longer declares with approval, and for all of them when it no longer holds `gate.send` (`endUndeclaredApprovals`); delivery checks the same again. `get_approval` and the approval list show where an approval stands and how many emails went out under it.
 
 ## 22. Contact fields declared by plugins
 

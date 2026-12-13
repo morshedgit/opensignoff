@@ -1,6 +1,6 @@
 {
   "$comment": "opensignoff plugin contract v0: the scope list. `consent` is the exact text the install consent screen shows; docs/contract.md repeats it and a test keeps the two in sync. `requiresApproval` belongs to the scope, not the plugin: a manifest can only list scope names, so a plugin cannot turn approval off. `effect` send, spend, publish or install always means requiresApproval true.",
-  "contractVersion": "0.6",
+  "contractVersion": "0.7",
   "reservedNames": [
     "core",
     "crm",

@@ -271,7 +271,7 @@ describe("builder: contract, validate, preview, request install", () => {
   test("get_contract returns scopes with consent text, schemas, types, rules, builder guidance and the example", async () => {
     const c = await connect(tokens.staff);
     const r = await ok(c, "get_contract");
-    assert.equal(r.contractVersion, "0.6");
+    assert.equal(r.contractVersion, "0.7");
     const scopes = JSON.parse(readFileSync(new URL("../contract/v0/scopes.json", import.meta.url), "utf8")).scopes as { name: string; consent: string }[];
     assert.deepEqual(r.scopes.map((s: { name: string; consent: string }) => [s.name, s.consent]), scopes.map((s) => [s.name, s.consent]));
     assert.ok(r.rules.some((x: string) => /npm/.test(x)) && r.rules.some((x: string) => /append-only/.test(x)) && r.rules.some((x: string) => /default-exports/.test(x)));
@@ -871,7 +871,7 @@ describe("untrusted text is always wrapped", () => {
     ];
     m.workflows = [{ name: "fail", description: "Fails.", steps: [{ call: "longBoom" }] }];
     b["ui.json"] = JSON.stringify({
-      contractVersion: "0.6",
+      contractVersion: "0.7",
       pages: [{ id: "main", title: `Page ${MARK}`, components: [{ type: "DataTable", id: "rows", title: `Table ${MARK}`, source: "rows", columns: [{ field: "x", label: `Col ${MARK}` }] }] }],
     });
     b["manifest.json"] = JSON.stringify(m);

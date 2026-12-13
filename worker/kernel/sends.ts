@@ -332,6 +332,23 @@ export async function endApprovalsOf(env: KernelEnv, plugin: string): Promise<vo
   await endApprovals(env, { plugin }, "withdrawn", `Plugin ${plugin} was uninstalled. Nothing more is sent.`);
 }
 
+// After an upgrade or a rollback: an approval whose kind the plugin no longer
+// declares, or declares without approval, ends, and so does everything queued
+// under it. Losing gate.send ends them all, with that reason.
+export async function endUndeclaredApprovals(env: KernelEnv, plugin: string): Promise<void> {
+  const m = await plugins(env, plugin).manifest();
+  if (!m) return;
+  const granted = effectiveScopes(m.scopes).includes(SEND_SCOPE);
+  const approvable = new Set(granted ? (m.store?.kinds ?? []).filter((k) => k.approval).map((k) => `${plugin}.${k.name}`) : []);
+  const db = await database(env);
+  const open = (await db.prepare("SELECT id, kind FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).all<{ id: string; kind: string }>()).results;
+  for (const a of open) {
+    if (approvable.has(a.kind)) continue;
+    const why = granted ? `Plugin ${plugin} no longer declares ${a.kind} with approval, so nothing more is sent under it.` : `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
+    await endApprovals(env, { id: a.id }, "withdrawn", why);
+  }
+}
+
 // Where an item approval stands, for the card and the approval list.
 export async function standingOf(env: KernelEnv, approvalId: string): Promise<{ state: ItemApprovalStatus["state"]; reason: string | null; sent: number } | null> {
   const row = await approvalRow(env, approvalId);
@@ -443,6 +460,12 @@ async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop
   const row = await approvalRow(env, approvalId);
   if (!row || row.state !== "active") return { stop: row?.reason ?? "The approval this email went under no longer holds. Nothing was sent." };
   if (!(await stillGranted(env, row.plugin))) return { stop: `Plugin ${row.plugin} no longer holds gate.send or is no longer installed, so nothing more is sent.` };
+  const declared = await kindNamed(env, row.kind).then((k) => !!k.approval, (err) => { if (err instanceof ThingError) return false; throw err; });
+  if (!declared) {
+    const why = `Plugin ${row.plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
+    await endApprovals(env, { id: row.id }, "withdrawn", why);
+    return { stop: why };
+  }
   const item = await getThing(env, row.item_id);
   if (!item || (await itemDigest(item)) !== row.digest) {
     await endApprovals(env, { id: row.id }, "changed", CHANGED);

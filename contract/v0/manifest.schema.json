@@ -20,9 +20,9 @@
       "type": "string"
     },
     "contractVersion": {
-      "description": "Contract version this plugin was written against. This kernel accepts \"0.6\" only.",
+      "description": "Contract version this plugin was written against. This kernel accepts \"0.7\" only.",
       "type": "string",
-      "const": "0.6"
+      "const": "0.7"
     },
     "name": {
       "description": "Plugin id. Lowercase, digits and hyphens. Also the prefix of every event the plugin emits.",

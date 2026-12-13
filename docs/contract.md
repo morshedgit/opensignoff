@@ -17,7 +17,7 @@ Tests: `scripts/contract.test.ts` (validator, schemas, scope list, this document
 
 ## 1. Versioning
 
-- `contractVersion` is `MAJOR.MINOR`. This kernel accepts one version, `"0.6"`, in both `manifest.json` and `ui.json`. Nothing has been released on 0.6 yet; it follows 0.5 (section 12).
+- `contractVersion` is `MAJOR.MINOR`. This kernel accepts one version, `"0.7"`, in both `manifest.json` and `ui.json`. It follows 0.6, released in v0.5.x (section 12).
 - A bundle written for another version is refused with `manifest.contract-version`. There is no older version to carry: no plugin has shipped on an earlier one.
 - A change that a valid bundle could break on, or that widens what a plugin can do without a new consent, is a new minor version while the major is 0.
 - `contract/digest.ts` holds a digest of the contract files. The shell and the kernel each embed it, and the shell offers Approve only when the kernel's `x-opensignoff-contract` header carries the same digest (docs/deploy.md section 1).
@@ -169,7 +169,7 @@ A keep rule is `{ input | param, field, keep: "first" | "latest" }`: a form inpu
 
 ## 6. ui.json
 
-`{ "contractVersion": "0.6", "pages": [ { "id", "title", "menu"?, "components": [...] } ] }`. The shell renders the components; a plugin writes no markup into the app. A page's optional `menu: { section, order? }` lists it under a top-level menu section, as a store kind's does (section 3; a bad label is `ui.menu`); a page without one stays on the plugin's own screen.
+`{ "contractVersion": "0.7", "pages": [ { "id", "title", "menu"?, "components": [...] } ] }`. The shell renders the components; a plugin writes no markup into the app. A page's optional `menu: { section, order? }` lists it under a top-level menu section, as a store kind's does (section 3; a bad label is `ui.menu`); a page without one stays on the plugin's own screen.
 
 | Component | What it shows |
 |-----------|---------------|
@@ -227,7 +227,18 @@ Text a person or an outside system wrote (form input, contact names, notes, appr
 
 `scripts/fixtures/event-checkin/` is a larger sample with migrations, events, a workflow and its own tests (section 13).
 
-## 12. What 0.6 changed
+## 12. What 0.7 adds, and what 0.6 changed
+
+### What 0.7 adds
+
+From 0.6 (issue #244). `gate.send` changed in a way a 0.6 bundle breaks on, so this is a new minor version:
+
+- **Approvable kinds:** a store kind's `approval` (section 3, docs/store.md section 9). What a plugin sends is an item of such a kind: a one-time email, a campaign or an automation (`on: "form.sent"`).
+- **`gate.send` is `ask`, `send` and `status` on approvable items** (section 5): approving an item once covers every email the plugin sends under it, and the plugin renders each person's email. Its consent text changed.
+- **Removed:** the 0.6 `GATE.send` of one frozen email to a list, `sendStatus`, the standing rule `GATE.rule` and `ruleStatus`; the MCP tools `list_rules` and `stop_rule`. **Added** MCP `request_send_approval` and `withdraw_approval`.
+- **Ending an approval:** saving the item, withdrawing it (an Owner or a Marketer), uninstalling the plugin, losing `gate.send`, or an upgrade that removes the kind or its `approval` ends the item's approvals and cancels its queued emails.
+
+### What 0.6 changed
 
 From 0.5:
 
@@ -235,9 +246,8 @@ From 0.5:
 - **Removed manifest fields:** `transactionalMessages`, `automations`, `provider`, `public`. A message's purpose is now given on each send.
 - **Removed core events:** `crm.deal.created`, `crm.deal.updated`.
 - **Store kinds come only from plugins.** The kernel has no kinds of its own.
-- **Added since, without a new version** (an optional field: every valid bundle stays valid, and a change to it needs consent like any store change): a kind's `preview` (section 3); a kind's `menu` and `list`, and a `ui.json` page's `menu` (sections 3 and 6); a kind's `approval` (section 3).
-- **Added:** the `GATE` stub with `gate.send` and `gate.publish` (`publish`, `unpublish`); `CRM.searchContacts`; the core event `form.sent`; the reserved names `gate` and `form`.
-- **Changed since, without a new version (issue #244):** `gate.send` is `ask`, `send` and `status` on approvable items (section 5). The earlier `send` of one frozen email to a list, `sendStatus`, the standing rule `rule` and `ruleStatus` are gone.
+- **Added since, without a new version** (an optional field: every valid bundle stays valid, and a change to it needs consent like any store change): a kind's `preview` (section 3); a kind's `menu` and `list`, and a `ui.json` page's `menu` (sections 3 and 6).
+- **Added:** the `GATE` stub with `gate.send` (in 0.6: `send` of one email to a list, `sendStatus`, `rule`, `ruleStatus`; 0.7 replaced them) and `gate.publish` (`publish`, `unpublish`); `CRM.searchContacts`; the core event `form.sent`; the reserved names `gate` and `form`.
 
 ## 13. Plugin tests
 

@@ -107,7 +107,7 @@ describe("ui.json validation", () => {
   });
 
   test("a View is the plugin's own HTML in a frame with an empty sandbox: no scripts, no same origin", async () => {
-    const ui = { contractVersion: "0.6", pages: [{ id: "look", title: "Look", components: [{ type: "View", id: "card", title: "Card", source: "listVisits", height: 900 }] }] };
+    const ui = { contractVersion: "0.7", pages: [{ id: "look", title: "Look", components: [{ type: "View", id: "card", title: "Card", source: "listVisits", height: 900 }] }] };
     const view = new PluginView({ client: {} as never, plugin: { name: "event-checkin", displayName: "Event check-in", version: "1", ui }, onChange() {}, format: FORMAT });
     const frames = findAll(await view.render("look"), (e) => e.tag === "iframe");
     assert.deepEqual(frames.map((f) => [f.attrs.src, f.attrs.sandbox, f.attrs.class]), [["/api/plugins/event-checkin/views/card", "", "plugin-view tall"]]);
@@ -2347,7 +2347,7 @@ describe("uninstall and kept data (issue #166)", () => {
 // Issue #154: the sidebar and Home.
 describe("sidebar and Home (issue #154)", () => {
   const stat = (home: boolean) => ({ type: "StatCard", id: "booked", label: "<i>Booked</i> today", source: "booked", field: "n", ...(home ? { home: true } : {}) });
-  const uiOf = (pages: unknown[]) => ({ contractVersion: "0.6", pages });
+  const uiOf = (pages: unknown[]) => ({ contractVersion: "0.7", pages });
   const pluginUis: Record<string, unknown> = {
     "event-checkin": uiOf([
       { id: "offers", title: "<b>Offers</b>", components: [stat(true)] },

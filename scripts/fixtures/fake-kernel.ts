@@ -1011,7 +1011,7 @@ export function examplePagePayload(o: { title?: string; document?: string; repla
 // Each Send answers what a gate send answers: a ticket waiting for sign-off.
 export function marketingBundles(): { files: Bundle; actions: Record<string, (input: any, ctx: any) => unknown> }[] {
   const manifest = (name: string, displayName: string, kinds: unknown[], actions: unknown[]) =>
-    JSON.stringify({ contractVersion: "0.6", name, displayName, version: "1.0.0", description: `${displayName} for the business.`, author: { name: "morshedgit" }, scopes: ["store.write"], store: { kinds }, actions });
+    JSON.stringify({ contractVersion: "0.7", name, displayName, version: "1.0.0", description: `${displayName} for the business.`, author: { name: "morshedgit" }, scopes: ["store.write"], store: { kinds }, actions });
   const byId = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } };
   const none = { type: "object", additionalProperties: false, properties: {} };
   return [
@@ -1037,7 +1037,7 @@ export function marketingBundles(): { files: Bundle; actions: Record<string, (in
           ],
           [{ name: "sendCampaign", kind: "command", title: "Send", description: "Asks for sign-off to send the campaign to its audience.", roles: ["owner", "marketer"], inputSchema: byId }],
         ),
-        "ui.json": JSON.stringify({ contractVersion: "0.6", pages: [] }),
+        "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }),
         "worker.ts": "export default { actions: { async sendCampaign() { return null; } } };",
       },
       actions: { sendCampaign: (input: { id: string }) => ({ status: "pending_approval", approvalId: `ap-${input.id}` }) },
@@ -1054,7 +1054,7 @@ export function marketingBundles(): { files: Bundle; actions: Record<string, (in
           [{ name: "countSegments", kind: "query", title: "Count", description: "How many segments there are.", inputSchema: none }],
         ),
         "ui.json": JSON.stringify({
-          contractVersion: "0.6",
+          contractVersion: "0.7",
           pages: [
             { id: "overview", title: "Overview", components: [{ type: "StatCard", id: "segments", label: "Segments", source: "countSegments", field: "count" }] },
             { id: "report", title: "Campaign report", menu: { section: "Marketing", order: 4 }, components: [{ type: "StatCard", id: "report-count", label: "Segments in use", source: "countSegments", field: "count" }] },

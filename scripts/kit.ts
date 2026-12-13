@@ -83,7 +83,7 @@ function mailKinds(o: BundleOpts): unknown[] {
 
 export function bundle(o: BundleOpts): Bundle {
   const manifest: Record<string, unknown> = {
-    contractVersion: "0.6",
+    contractVersion: "0.7",
     name: o.name,
     displayName: `Test ${o.name}`,
     version: o.version ?? "1.0.0",
@@ -98,7 +98,7 @@ export function bundle(o: BundleOpts): Bundle {
   if (o.mail || o.automation) manifest.store = { kinds: mailKinds(o) };
   const files: Bundle = {
     "manifest.json": JSON.stringify(manifest, null, 2),
-    "ui.json": JSON.stringify({ contractVersion: "0.6", pages: [] }),
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }),
     "worker.ts": o.worker ?? probeWorker(),
   };
   (o.migrations ?? ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);"]).forEach((sql, i) => {

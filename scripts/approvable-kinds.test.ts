@@ -52,7 +52,7 @@ describe("the validator", () => {
   });
   test("samples names a View in ui.json", () => {
     assert.ok(codes((m) => (kind(m, "mail").approval.card.samples = "missing")).length > 0);
-    const ui = { contractVersion: "0.6", pages: [{ id: "s", title: "S", components: [{ type: "View", id: "missing", title: "S", source: "version" }] }] };
+    const ui = { contractVersion: "0.7", pages: [{ id: "s", title: "S", components: [{ type: "View", id: "missing", title: "S", source: "version" }] }] };
     const asQuery = (m: any) => (m.actions.find((a: { name: string }) => a.name === "version").kind = "query");
     assert.deepEqual(codes((m) => (asQuery(m), (kind(m, "mail").approval.card.samples = "missing")), ui), []);
   });
@@ -218,11 +218,42 @@ describe("sending stops with the plugin's grant", () => {
     const up = await k.post(`/test/plugins/${p}/upgrade`, { bundle: plugin(p, [], "1.1.0") });
     assert.equal(up.status, 202, JSON.stringify(up.body));
     await approveTest(up.body.ticket.approvalId);
-    assert.equal((await k.post(`/test/sends/${id}/due`, {})).body.changed, 1);
-    await k.post("/test/sends/run", {});
+    // Ended by the upgrade itself, with no delivery run.
     const s = await sendOf(id);
+    assert.equal(s.approval.state, "withdrawn");
     assert.deepEqual(s.sends.map((r) => r.status).sort(), ["cancelled", "sent"]);
     assert.match(s.sends.find((r) => r.status === "cancelled").reason, /no longer holds gate\.send/);
+  });
+
+  test("an upgrade that drops the kind, or its approval, ends the item's approval and cancels what is queued", async () => {
+    // Without the approval on the kinds, keeping gate.send and the kinds.
+    const noApproval = (name: string) => {
+      const b = plugin(name, ["gate.send"], "1.1.0");
+      const m = JSON.parse(b["manifest.json"]);
+      for (const k of m.store.kinds) delete k.approval;
+      b["manifest.json"] = JSON.stringify(m);
+      return b;
+    };
+    // Without the kinds at all, keeping gate.send.
+    const noKinds = (name: string) => {
+      const b = plugin(name, ["gate.send"], "1.1.0");
+      const m = JSON.parse(b["manifest.json"]);
+      delete m.store;
+      m.scopes = m.scopes.filter((s: string) => s !== "store.write");
+      b["manifest.json"] = JSON.stringify(m);
+      return b;
+    };
+    for (const [p, next] of [["undeclared-probe", noApproval], ["dropped-probe", noKinds]] as const) {
+      await install(plugin(p, ["gate.send"]));
+      const id = await waiting(p);
+      const up = await k.post(`/test/plugins/${p}/upgrade`, { bundle: next(p) });
+      assert.equal(up.status, 202, `${p}: ${JSON.stringify(up.body)}`);
+      await approveTest(up.body.ticket.approvalId);
+      const s = await sendOf(id);
+      assert.equal(s.approval.state, "withdrawn", p);
+      assert.match(s.approval.reason, /no longer declares .* with approval/, p);
+      assert.deepEqual(s.sends.map((r) => r.status).sort(), ["cancelled", "sent"], p);
+    }
   });
 
   test("an uninstall ends the plugin's approvals, its automation included, and its emails not yet sent", async () => {

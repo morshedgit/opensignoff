@@ -1,6 +1,6 @@
 {
   "$schema": "../../../contract/v0/manifest.schema.json",
-  "contractVersion": "0.6",
+  "contractVersion": "0.7",
   "name": "event-checkin",
   "displayName": "Event check-in",
   "version": "1.3.0",

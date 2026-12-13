@@ -20,7 +20,7 @@ import { hasHidden } from "./hidden.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
 // accepts. Nothing has shipped, so there is no older version to carry.
-export const CONTRACT_VERSION = "0.6";
+export const CONTRACT_VERSION = "0.7";
 export const CONTRACT_TYPES_MODULE = "@opensignoff/contract/v0";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 

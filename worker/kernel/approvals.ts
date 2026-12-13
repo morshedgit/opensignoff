@@ -22,7 +22,7 @@ export { shellLookups } from "./approval-view.ts";
 import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
-import { performItemApproval, SEND_SCOPE, standingOf, type ItemTicket } from "./sends.ts";
+import { endUndeclaredApprovals, performItemApproval, SEND_SCOPE, standingOf, type ItemTicket } from "./sends.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -618,7 +618,10 @@ const PERFORMERS: Record<string, Performer> = {
   },
   "kernel.upgrade": async (env, a) => {
     const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
-    return plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
+    const result = await plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
+    // Issue #244: a kind dropped, or no longer approvable, ends its approvals.
+    await endUndeclaredApprovals(env, a.plugin);
+    return result;
   },
   // Makes the item's approval active (sends.ts).
   [SEND_SCOPE]: async (env, a) => performItemApproval(env, a),

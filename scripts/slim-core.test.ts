@@ -82,8 +82,8 @@ async function approve(approvalId: string) {
 // A bundle written as an AI client writes one.
 function plugin(m: Record<string, unknown>, worker: string, o: { migrations?: string[]; ui?: unknown } = {}): Record<string, string> {
   const files: Record<string, string> = {
-    "manifest.json": JSON.stringify({ contractVersion: "0.6", version: "1.0.0", author: { name: "morshedgit" }, ...m }),
-    "ui.json": JSON.stringify({ contractVersion: "0.6", pages: [], ...(o.ui ?? {}) }),
+    "manifest.json": JSON.stringify({ contractVersion: "0.7", version: "1.0.0", author: { name: "morshedgit" }, ...m }),
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [], ...(o.ui ?? {}) }),
     "worker.ts": worker,
   };
   (o.migrations ?? []).forEach((sql, i) => (files[`migrations/000${i + 1}_init.sql`] = sql));

@@ -19,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 // The one version this kernel accepts.
-export type ContractVersion = "0.6";
+export type ContractVersion = "0.7";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };

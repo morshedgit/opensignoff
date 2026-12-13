@@ -1,6 +1,6 @@
 {
   "$schema": "../ui.schema.json",
-  "contractVersion": "0.6",
+  "contractVersion": "0.7",
   "pages": [
     {
       "id": "note-samples",
