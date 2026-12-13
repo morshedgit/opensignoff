@@ -45,8 +45,8 @@ const PATHS = [
   "/_os/app/index.html",
   "/_os/app/_astro/shell.abc123.css",
   "/_os/app/approvals/",
-  `/_os/a/${UUID}`,
-  "/_os/a/",
+  `/_os/m/${UUID}/pic.png`,
+  "/_os/m/",
   "/_os/f/event-checkin/checkin",
   "/_os/f/",
   "/_os/u/v1.email.x.y",
@@ -58,7 +58,7 @@ const PATHS = [
   "/%5Fos/app/index.html",
   "/%5fOS/a/x",
   "//_os/app/index.html",
-  `//_os/a/${UUID}`,
+  `//_os/m/${UUID}/pic.png`,
   "/_os//app/index.html",
   "/about",
   "/about/",
@@ -146,7 +146,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
     return "404";
   }
   if (reserved) {
-    if (kind === "public" && ["/_os/a/", "/_os/f/", "/_os/u/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
+    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
     return "404";
   }
   return "site";
@@ -354,7 +354,7 @@ describe("hosts from config: fail closed", () => {
     s = setup({ vars: { OS_APP_HOST: PUBLIC } });
     assert.deepEqual((await s.send(PUBLIC, "GET", "/api/me")).calls.map((c) => c.who), ["site"]);
     s = setup({ vars: { OS_PUBLIC_ORIGIN: undefined }, siteStatus: 404 });
-    assert.deepEqual((await s.send(PUBLIC, "GET", `/_os/a/${UUID}`)).calls, []);
+    assert.deepEqual((await s.send(PUBLIC, "GET", `/_os/m/${UUID}/pic.png`)).calls, []);
     assert.deepEqual((await s.send(PUBLIC, "GET", "/holidays")).calls.map((c) => c.who), ["site"]);
     assert.deepEqual((await s.send(ALIAS, "GET", "/holidays")).calls.map((c) => c.who), ["site"]);
     // The admin app still answers on its own host.
@@ -374,7 +374,7 @@ describe("kernel errors stay in the kernel (risk R5)", () => {
 
   test("a throwing public router on /_os is a plain 500, and the site's pages keep working", async () => {
     const s = setup({ publicThrows: true });
-    const r = await s.send(PUBLIC, "GET", `/_os/a/${UUID}`);
+    const r = await s.send(PUBLIC, "GET", `/_os/m/${UUID}/pic.png`);
     assert.equal(r.res.status, 500);
     assert.equal(r.text, ERROR_TEXT);
     const page = await s.send(PUBLIC, "GET", "/about");
@@ -486,7 +486,7 @@ describe("reserved paths that do not decode as a whole (issue #139)", () => {
 
   test("the app host with a trailing dot serves nothing: plain 404, no site, no kernel", async () => {
     const s = setup();
-    for (const path of ["/", "/about", "/api/me", "/mcp", "/_os/app/index.html", `/_os/a/${UUID}`]) {
+    for (const path of ["/", "/about", "/api/me", "/mcp", "/_os/app/index.html", `/_os/m/${UUID}/pic.png`]) {
       for (const method of METHODS) {
         const { res, calls } = await s.send(`${APP}.`, method, path, COOKIES);
         assert.equal(res.status, 404, `${method} ${APP}.${path}`);
@@ -506,10 +506,10 @@ describe("the local option", () => {
   test("given, its hosts replace OS_APP_HOST and OS_PUBLIC_ORIGIN", async () => {
     const s = setup({ local: LOCAL });
     assert.deepEqual((await s.send("app.localhost", "GET", "/api/me")).calls.map((c) => c.who), ["api"]);
-    assert.deepEqual((await s.send("localhost", "GET", `/_os/a/${UUID}`)).calls.map((c) => c.who), ["public"]);
+    assert.deepEqual((await s.send("localhost", "GET", `/_os/m/${UUID}/pic.png`)).calls.map((c) => c.who), ["public"]);
     // The configured hosts no longer serve the kernel.
     assert.deepEqual((await s.send(APP, "GET", "/api/me")).calls.map((c) => c.who), ["site"]);
-    const r = await s.send(PUBLIC, "GET", `/_os/a/${UUID}`);
+    const r = await s.send(PUBLIC, "GET", `/_os/m/${UUID}/pic.png`);
     assert.deepEqual([r.res.status, r.calls], [404, []]);
   });
 
@@ -539,7 +539,7 @@ describe("the local option", () => {
     assert.equal(embedHosts({}, { appHost: "localhost", publicOrigin: "http://localhost:4321" }).app, null, "the admin app never shares the site's host");
     const s = setup({ local: { appHost: "app.localhost:4321", publicOrigin: "http://localhost:4321/x" } });
     for (const host of ["app.localhost", "localhost", APP, PUBLIC]) {
-      for (const path of ["/api/me", "/mcp", `/_os/a/${UUID}`]) assert.ok(!(await s.send(host, "GET", path)).calls.some((c) => c.who !== "site"), `${host}${path}`);
+      for (const path of ["/api/me", "/mcp", `/_os/m/${UUID}/pic.png`]) assert.ok(!(await s.send(host, "GET", path)).calls.some((c) => c.who !== "site"), `${host}${path}`);
     }
   });
 });
