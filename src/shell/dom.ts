@@ -31,10 +31,14 @@ export function toDom(node: VNode, doc: DocLike): Node {
       const values = readForm(form, submitter);
       setBusy(form, true);
       const label = busy ? relabel(submitter ?? firstSubmit(form), busy) : null;
-      Promise.resolve(submit(values)).finally(() => {
-        setBusy(form, false);
-        label?.();
-      });
+      // A handler that throws at once still ends busy.
+      Promise.resolve()
+        .then(() => submit(values))
+        .finally(() => {
+          setBusy(form, false);
+          label?.();
+        })
+        .catch(handlerFailed);
     });
   }
   if (click) {
@@ -48,11 +52,14 @@ export function toDom(node: VNode, doc: DocLike): Node {
       button.disabled = true;
       button.setAttribute("aria-busy", "true");
       const restore = relabel(button, busy);
-      Promise.resolve(click()).finally(() => {
-        button.disabled = false;
-        button.setAttribute("aria-busy", "false");
-        restore();
-      });
+      Promise.resolve()
+        .then(click)
+        .finally(() => {
+          button.disabled = false;
+          button.setAttribute("aria-busy", "false");
+          restore();
+        })
+        .catch(handlerFailed);
     });
   }
   return el;
@@ -134,6 +141,12 @@ export function readForm(form: HTMLFormElement, submitter: HTMLButtonElement | n
   }
   if (submitter && submitter.name) values[submitter.name] = submitter.value;
   return values;
+}
+
+// A handler that throws (a bug: handlers show their own errors) is logged
+// for the developer; its control is already free again.
+function handlerFailed(err: unknown): void {
+  console.error(err);
 }
 
 function setBusy(form: HTMLFormElement, busy: boolean): void {

@@ -131,12 +131,6 @@ export class StoreView {
       return h("section", { class: "store" }, h("h1", {}, one(kindName)), errorBox("Could not load the list.", errorMessages(err)));
     }
     const k = kind;
-    // The work going on for these things (issue #261); a list without it
-    // still shows.
-    const activity = await this.#o.client
-      .listActivity()
-      .then((r) => r.activity)
-      .catch(() => null);
     // The kind's list declaration: its columns (the status among them), the
     // status tabs, and the actions this person's role may run.
     const byName = new Map(k.fields.map((f) => [f.name, f]));
@@ -160,6 +154,14 @@ export class StoreView {
       ? h("div", { class: "segs status-tabs", id: "store-status", role: "group", "aria-label": `Show by ${one(status.title)}` }, tab("status-all", "All", null), values.map((v, i) => tab(`status-${i}`, v === "" ? "(none)" : one(v), v)))
       : null;
     this.#shown = { kind: k, actions, ids: list.map((t) => t.id) };
+    // The work going on for these things (issue #261), asked for by their
+    // ids; a list without it still shows.
+    const activity = list.length
+      ? await this.#o.client
+          .listActivity(this.#shown.ids)
+          .then((r) => r.activity)
+          .catch(() => null)
+      : [];
     const rows = list.map((t) =>
       h(
         "tr",
@@ -208,8 +210,9 @@ export class StoreView {
     return this.#shown ? this.#shown.ids.map((id) => rowActivity(id, entries)) : [];
   }
 
-  get showsList(): boolean {
-    return this.#shown !== null;
+  // The things on the page, whose status a poll asks for; null without a list.
+  get shownIds(): readonly string[] | null {
+    return this.#shown ? this.#shown.ids : null;
   }
 
   #setFilter(kind: string, value: string | null): void {

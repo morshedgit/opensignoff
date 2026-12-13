@@ -3269,6 +3269,29 @@ describe("activity: every tap answers at once, background work has a status (iss
     assert.equal(rerenders, 0);
   });
 
+  test("the list asks for the status of its own rows by id; a handler that throws at once still frees its button", async () => {
+    const kernel = await store();
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    await shell.render(parseHash("#/store/campaigns.campaign"));
+    assert.ok(kernel.requests.includes("GET /api/activity?item=c-1"), kernel.requests.join("\n"));
+    assert.ok(!kernel.requests.includes("GET /api/activity"), "not the workspace-wide list");
+
+    const dom = toDom(hOn("button", { type: "button" }, { click: () => { throw new Error("boom"); }, busy: "Working…" }, "Go"), new FakeDocument() as unknown as Document) as unknown as FakeElement;
+    const logged: unknown[] = [];
+    const log = console.error;
+    console.error = (e: unknown) => void logged.push(e);
+    try {
+      await dom.dispatch("click", {});
+      await settle();
+      assert.equal(dom.disabled, false);
+      assert.equal(dom.attrs.get("aria-busy"), "false");
+      assert.equal(dom.textContent, "Go");
+      assert.equal((logged[0] as Error).message, "boom", "logged for the developer");
+    } finally {
+      console.error = log;
+    }
+  });
+
   test("a plugin's progress updates its row without a reload; a failure is shown to the person who started it; nothing polls while the page is hidden", async () => {
     const kernel = await store();
     kernel.activity.push(work({ title: "Import ‮" }));

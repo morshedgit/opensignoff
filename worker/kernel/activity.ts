@@ -52,8 +52,11 @@ export const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 export const STALE_MS = 24 * 60 * 60 * 1000;
 // Finished plugin records are deleted after this long.
 export const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
-// At most this many unfinished records per plugin.
+// At most this many unfinished records per plugin, and at most this many
+// started by one plugin per UTC day (a plugin that starts a record per
+// contact in a loop is refused, not stored).
 export const OPEN_PER_PLUGIN = 50;
+export const STARTS_PER_DAY = 1000;
 const LIST_LIMIT = 100;
 const TITLE_MAX = 120;
 const MESSAGE_MAX = 200;
@@ -97,14 +100,32 @@ export async function startActivity(env: KernelEnv, plugin: string, work: Activi
   const total = count(w.total, "total");
   const item = w.item === undefined || w.item === null ? null : typeof w.item === "string" && ITEM_ID.test(w.item) ? w.item : bad("item must be the id of a store thing");
   const db = await database(env);
-  const open = await db.prepare("SELECT COUNT(*) AS n FROM activity WHERE plugin = ? AND state = 'running'").bind(plugin).first<{ n: number }>();
-  if ((open?.n ?? 0) >= OPEN_PER_PLUGIN) bad(`this plugin already has ${OPEN_PER_PLUGIN} pieces of work running; finish some first`);
+  // The status shows on the item's row, so the item must be a thing of one
+  // of this plugin's own kinds ("<plugin>.<name>"): no status on another
+  // plugin's rows.
+  if (item !== null) {
+    const own = await db.prepare("SELECT 1 AS ok FROM things WHERE id = ?1 AND substr(kind, 1, length(?2) + 1) = ?2 || '.'").bind(item, plugin).first();
+    if (!own) bad("item must be the id of a thing of one of this plugin's own kinds");
+  }
   const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  await db
-    .prepare("INSERT INTO activity (id, plugin, title, item, state, done, total, message, started_by, started_at, updated_at) VALUES (?, ?, ?, ?, 'running', NULL, ?, NULL, ?, ?, ?)")
-    .bind(id, plugin, title, item, total, startedBy, now, now)
+  const now = new Date();
+  const at = now.toISOString();
+  const day = at.slice(0, 10) + "T00:00:00.000Z";
+  // One statement, so parallel starts cannot pass either cap.
+  const r = await db
+    .prepare(
+      `INSERT INTO activity (id, plugin, title, item, state, done, total, message, started_by, started_at, updated_at)
+       SELECT ?1, ?2, ?3, ?4, 'running', NULL, ?5, NULL, ?6, ?7, ?7
+       WHERE (SELECT COUNT(*) FROM activity WHERE plugin = ?2 AND state = 'running') < ${OPEN_PER_PLUGIN}
+         AND (SELECT COUNT(*) FROM activity WHERE plugin = ?2 AND started_at >= ?8) < ${STARTS_PER_DAY}`,
+    )
+    .bind(id, plugin, title, item, total, startedBy, at, day)
     .run();
+  if (r.meta.changes === 0) {
+    const open = await db.prepare("SELECT COUNT(*) AS n FROM activity WHERE plugin = ? AND state = 'running'").bind(plugin).first<{ n: number }>();
+    if ((open?.n ?? 0) >= OPEN_PER_PLUGIN) bad(`this plugin already has ${OPEN_PER_PLUGIN} pieces of work running; finish some first`);
+    bad(`this plugin already started ${STARTS_PER_DAY} pieces of work today (UTC); report bigger pieces, not one per contact`);
+  }
   return id;
 }
 
@@ -165,11 +186,13 @@ export async function tidyActivity(env: KernelEnv, now = Date.now()): Promise<nu
   return rows.length;
 }
 
-// Uninstall: the plugin's running records end as failed.
+// Uninstall: the plugin's running records end as failed, and whoever
+// started each is told.
 export async function endActivityOf(env: KernelEnv, plugin: string): Promise<number> {
   const at = new Date().toISOString();
-  const r = await (await database(env)).prepare("UPDATE activity SET state = 'failed', message = ?, updated_at = ?, finished_at = ? WHERE plugin = ? AND state = 'running'").bind(`The plugin ${plugin} was uninstalled.`, at, at, plugin).run();
-  return r.meta.changes;
+  const rows = (await (await database(env)).prepare("UPDATE activity SET state = 'failed', message = ?, updated_at = ?, finished_at = ? WHERE plugin = ? AND state = 'running' RETURNING *").bind(`The plugin ${plugin} was uninstalled.`, at, at, plugin).all<Row>()).results;
+  for (const r of rows) await tell(env, r);
+  return rows.length;
 }
 
 // ---------------------------------------------------------------------------
@@ -193,10 +216,13 @@ const pluginEntry = (r: Row): ActivityEntry => ({
   link: null,
 });
 
-type SendRow = { id: string; item_id: string; kind: string; plugin: string; recipients: number; state: string; created_at: string; approved_at: string; ended_at: string | null; item_name: string | null; sent: number; moving: number; held: number; settled: number; last_at: string | null };
+type SendRow = { id: string; item_id: string; kind: string; plugin: string; recipients: number; state: string; created_at: string; approved_at: string; ended_at: string | null; item_name: string | null; sent: number; moving: number; held: number; settled: number; unsent: number; last_at: string | null };
 
-// "n of m sent": the emails sent under this approval, of the contacts it
-// covers. Emails held by the daily limit wait for the next UTC day.
+// "n of m sent": the people sent to under this approval, of the contacts it
+// was approved for. Emails held by the daily limit wait for the next UTC
+// day. `unsent` counts the people still in its audience (a deleted contact
+// leaves it) with no settled email, so deleting contacts cannot leave it
+// waiting for ever.
 export function sendEntry(r: SendRow): ActivityEntry {
   const of = `${r.sent} of ${r.recipients} sent`;
   let state: ActivityState;
@@ -204,7 +230,7 @@ export function sendEntry(r: SendRow): ActivityEntry {
   if (r.held > 0) [state, message] = ["waiting", `${of}, the rest tomorrow`];
   else if (r.moving > 0) [state, message] = ["running", of];
   else if (r.state !== "active") [state, message] = ["done", `${of}; the approval ended (${r.state})`];
-  else if (r.settled >= r.recipients) [state, message] = ["done", r.settled > r.sent ? `${of}; ${r.settled - r.sent} not sent (see the item's approval)` : of];
+  else if (r.unsent === 0) [state, message] = ["done", r.settled > r.sent ? `${of}; ${r.settled - r.sent} not sent (see the item's approval)` : of];
   else [state, message] = ["waiting", `${of}; the plugin has not sent the rest yet`];
   const finished = state === "done" ? (r.ended_at ?? r.last_at ?? r.approved_at) : null;
   return {
@@ -226,36 +252,56 @@ export function sendEntry(r: SendRow): ActivityEntry {
 }
 
 // Approvals that cover a list of people (automations have no end, so they
-// are not work), active or ended lately, with their emails counted.
-async function sendRows(env: KernelEnv, since: string, approvalId?: string): Promise<SendRow[]> {
+// are not work), active or ended lately, with the people counted (a person
+// can have more than one send row: a skipped one, then a sent one). `items`
+// keeps the approvals of those store things.
+const SETTLED = "('sent', 'skipped', 'failed', 'unknown', 'cancelled')";
+async function sendRows(env: KernelEnv, o: { since: string; now: string; approvalId?: string; items?: readonly string[] }): Promise<SendRow[]> {
   const db = await database(env);
-  const where = approvalId ? "a.id = ?1" : "(a.state = 'active' OR a.ended_at > ?1)";
+  const binds: string[] = [o.now];
+  let where: string;
+  if (o.approvalId) {
+    binds.push(o.approvalId);
+    where = "a.id = ?2";
+  } else {
+    binds.push(o.since);
+    where = "(a.state = 'active' OR a.ended_at > ?2)";
+    if (o.items) {
+      where += ` AND a.item_id IN (${o.items.map((_, i) => `?${i + 3}`).join(", ") || "NULL"})`;
+      binds.push(...o.items);
+    }
+  }
   return (
     await db
       .prepare(
         `SELECT a.id, a.item_id, a.kind, a.plugin, a.recipients, a.state, a.created_at, a.approved_at, a.ended_at, t.name AS item_name,
-          (SELECT COUNT(*) FROM sends s WHERE s.approval_id = a.id AND s.status = 'sent') AS sent,
-          (SELECT COUNT(*) FROM sends s WHERE s.approval_id = a.id AND s.status IN ('queued', 'sending')) AS moving,
-          (SELECT COUNT(*) FROM sends s WHERE s.approval_id = a.id AND s.status = 'queued' AND s.waiting_until IS NOT NULL) AS held,
-          (SELECT COUNT(*) FROM sends s WHERE s.approval_id = a.id AND s.status IN ('sent', 'skipped', 'failed', 'unknown', 'cancelled')) AS settled,
+          (SELECT COUNT(DISTINCT s.contact_id) FROM sends s WHERE s.approval_id = a.id AND s.status = 'sent') AS sent,
+          (SELECT COUNT(DISTINCT s.contact_id) FROM sends s WHERE s.approval_id = a.id AND s.status IN ('queued', 'sending')) AS moving,
+          (SELECT COUNT(DISTINCT s.contact_id) FROM sends s WHERE s.approval_id = a.id AND s.status = 'queued' AND s.waiting_until > ?1) AS held,
+          (SELECT COUNT(DISTINCT s.contact_id) FROM sends s WHERE s.approval_id = a.id AND s.status IN ${SETTLED}) AS settled,
+          (SELECT COUNT(*) FROM item_audience au WHERE au.approval_id = a.id
+            AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.approval_id = a.id AND s.contact_id = au.contact_id AND s.status IN ${SETTLED})) AS unsent,
           (SELECT MAX(COALESCE(s.at, s.created_at)) FROM sends s WHERE s.approval_id = a.id) AS last_at
         FROM item_approvals a LEFT JOIN things t ON t.id = a.item_id
         WHERE a.on_event IS NULL AND a.approved_at IS NOT NULL AND ${where}
         ORDER BY a.approved_at DESC LIMIT ${LIST_LIMIT}`,
       )
-      .bind(approvalId ?? since)
+      .bind(...binds)
       .all<SendRow>()
   ).results;
 }
 
 type RunRow = { instance_id: string; plugin: string; workflow: string; phase: string; outcome: string | null; started_at: string; updated_at: string };
-function runEntry(r: RunRow): ActivityEntry {
+// The error and stop reason are the plugin log's (Owner only): other roles
+// see that a step failed, not why.
+function runEntry(r: RunRow, owner: boolean): ActivityEntry {
   const out = r.outcome ? (JSON.parse(r.outcome) as { outcome?: string; step?: number; error?: string; reason?: string }) : null;
   let state: ActivityState = r.phase === "sleeping" ? "waiting" : "running";
   let message = r.phase === "sleeping" ? "Waiting for its next step" : "Running";
   if (r.phase === "done") {
-    if (out?.outcome === "failed") [state, message] = ["failed", `Step ${(out.step ?? 0) + 1} failed: ${out.error ?? "no reason given"}`];
-    else if (out?.outcome === "stopped") [state, message] = ["failed", `Stopped: ${out.reason ?? "no reason given"}`];
+    const step = `Step ${(out?.step ?? 0) + 1} failed`;
+    if (out?.outcome === "failed") [state, message] = ["failed", owner ? `${step}: ${out.error ?? "no reason given"}` : step];
+    else if (out?.outcome === "stopped") [state, message] = ["failed", owner ? `Stopped: ${out.reason ?? "no reason given"}` : "Stopped"];
     else if (out?.outcome === "cancelled") [state, message] = ["done", "Cancelled"];
     else [state, message] = ["done", "Finished"];
   }
@@ -302,18 +348,25 @@ const newestFirst = (x: ActivityEntry, y: ActivityEntry) => (x.startedAt < y.sta
 const counts = (e: ActivityEntry) => e.kind !== "approval" && UNFINISHED.includes(e.state);
 
 // Everything running and what finished in the last 7 days, newest first,
-// with the running count. `item` keeps the entries for one store thing.
-export async function listActivity(env: KernelEnv, user: Pick<User, "id" | "role">, o: { item?: string; now?: number } = {}): Promise<{ activity: ActivityEntry[]; running: number }> {
+// with the running count. `items` keeps the entries for those store things
+// (at most 100), looked up by item, not picked from the newest 100.
+export const ITEMS_MAX = 100;
+export async function listActivity(env: KernelEnv, user: Pick<User, "id" | "role">, o: { items?: readonly string[]; now?: number } = {}): Promise<{ activity: ActivityEntry[]; running: number }> {
   const db = await database(env);
-  const since = new Date((o.now ?? Date.now()) - RECENT_MS).toISOString();
+  const now = o.now ?? Date.now();
+  const since = new Date(now - RECENT_MS).toISOString();
+  const items = o.items?.filter((i) => ITEM_ID.test(i)).slice(0, ITEMS_MAX);
+  const inItems = items ? ` AND item IN (${items.map(() => "?").join(", ") || "NULL"})` : "";
   const [own, runs, sends, waiting] = await Promise.all([
-    db.prepare(`SELECT * FROM activity WHERE state = 'running' OR finished_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since).all<Row>(),
-    db.prepare(`SELECT * FROM workflow_runs WHERE phase != 'done' OR updated_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since).all<RunRow>(),
-    sendRows(env, since),
+    db.prepare(`SELECT * FROM activity WHERE (state = 'running' OR finished_at > ?)${inItems} ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since, ...(items ?? [])).all<Row>(),
+    // Workflow runs are for no item.
+    items ? Promise.resolve({ results: [] as RunRow[] }) : db.prepare(`SELECT * FROM workflow_runs WHERE phase != 'done' OR updated_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since).all<RunRow>(),
+    sendRows(env, { since, now: new Date(now).toISOString(), items }),
     readableApprovals(env, user, { state: "pending" }),
   ]);
-  let all = [...own.results.map(pluginEntry), ...runs.results.map(runEntry), ...sends.map(sendEntry), ...waiting.map(approvalEntry)];
-  if (o.item !== undefined) all = all.filter((e) => e.item === o.item);
+  const owner = user.role === "owner";
+  let all = [...own.results.map(pluginEntry), ...runs.results.map((r) => runEntry(r, owner)), ...sends.map(sendEntry), ...waiting.map(approvalEntry)];
+  if (items) all = all.filter((e) => e.item !== null && items.includes(e.item));
   all.sort(newestFirst);
   return { activity: all.slice(0, LIST_LIMIT), running: all.filter(counts).length };
 }
@@ -330,10 +383,10 @@ export async function getActivity(env: KernelEnv, user: Pick<User, "id" | "role"
   }
   if (kind === "workflow") {
     const r = await db.prepare("SELECT * FROM workflow_runs WHERE instance_id = ?").bind(key).first<RunRow>();
-    return r ? runEntry(r) : null;
+    return r ? runEntry(r, user.role === "owner") : null;
   }
   if (kind === "send") {
-    const [r] = await sendRows(env, "", key);
+    const [r] = await sendRows(env, { since: "", now: new Date().toISOString(), approvalId: key });
     return r ? sendEntry(r) : null;
   }
   const a = (await readableApprovals(env, user, { state: "pending" })).find((x) => x.approvalId === key);
@@ -350,7 +403,7 @@ export async function activitySummary(env: KernelEnv, userId: string, now = Date
   const [own, runs, sends, notices] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS n FROM activity WHERE state = 'running'").first<{ n: number }>(),
     db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(phase = 'running'), 0) AS moving FROM workflow_runs WHERE phase != 'done'").first<{ n: number; moving: number }>(),
-    sendRows(env, since),
+    sendRows(env, { since, now: new Date(now).toISOString() }),
     db.prepare("SELECT id, title, body, created_at FROM notifications WHERE user_id = ? AND source = ? AND read_at IS NULL ORDER BY created_at DESC LIMIT 5").bind(userId, ACTIVITY_SOURCE).all<{ id: string; title: string; body: string; created_at: string }>(),
   ]);
   const sendWork = sends.map(sendEntry);

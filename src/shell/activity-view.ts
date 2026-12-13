@@ -43,7 +43,8 @@ export function rowActivity(thingId: string, entries: readonly ActivityInfo[] | 
   );
 }
 
-const when = (iso: string) => iso.slice(0, 16).replace("T", " ");
+// Times are the kernel's, in UTC, and say so.
+const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
 export class ActivityView {
   readonly #client: KernelClient;
@@ -125,7 +126,9 @@ export type PollerOptions = {
   visible: () => boolean;
   // Whether the page now shown holds records by item or the Activity list,
   // so a tick reads the list too, and not only the summary.
-  wantsList: () => boolean;
+  // What the page shows: the whole list (the Activity screen), the status of
+  // these store things (a store list), or nothing.
+  wantsList: () => "all" | readonly string[] | null;
   // What the tick read: the summary always, the list when wanted.
   apply: (summary: ActivitySummary, list: readonly ActivityInfo[] | null) => void;
   after: Timer;
@@ -174,6 +177,11 @@ export class ActivityPoller {
     });
   }
 
+  #listFor(want: "all" | readonly string[] | null): Promise<readonly ActivityInfo[] | null> {
+    if (want === null || (want !== "all" && want.length === 0)) return Promise.resolve(want === null ? null : []);
+    return this.#o.client.listActivity(want === "all" ? undefined : want).then((r) => r.activity);
+  }
+
   // One poll. Public so tests can drive it without a clock.
   async tick(): Promise<void> {
     // A tick run by hand replaces the one waiting on the timer.
@@ -182,7 +190,7 @@ export class ActivityPoller {
     this.#ticking = true;
     let again = false;
     try {
-      const [summary, list] = await Promise.all([this.#o.client.activitySummary(), this.#o.wantsList() ? this.#o.client.listActivity().then((r) => r.activity) : Promise.resolve(null)]);
+      const [summary, list] = await Promise.all([this.#o.client.activitySummary(), this.#listFor(this.#o.wantsList())]);
       this.#o.apply(summary, list);
       again = summary.moving > 0 || (list ?? []).some(moving);
     } catch {

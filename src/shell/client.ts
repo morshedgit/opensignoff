@@ -367,11 +367,11 @@ export interface KernelClient {
   // An Owner or a Marketer withdraws an active send approval.
   withdraw(approvalId: string): Promise<ShellApproval>;
   // Activity (issue #261, docs/kernel.md section 24): work running and what
-  // finished lately, newest first, with the running count; `item` keeps one
-  // store thing's. The summary is for the menu on every render: the running
+  // finished lately, newest first, with the running count; `items` keeps
+  // those store things' (the rows on screen, at most 100). The summary is for the menu on every render: the running
   // count, how many move (the app polls only while one does) and the user's
   // unread notices about work that ended.
-  listActivity(item?: string): Promise<{ activity: readonly ActivityInfo[]; running: number }>;
+  listActivity(items?: readonly string[]): Promise<{ activity: readonly ActivityInfo[]; running: number }>;
   activitySummary(): Promise<ActivitySummary>;
   // Marks one of the user's own notices read.
   dismissNotice(id: string): Promise<void>;
@@ -619,8 +619,8 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async withdraw(approvalId) {
       return (await call<{ approval: ShellApproval }>("POST", `/approvals/${seg(approvalId)}/withdraw`, {})).approval;
     },
-    async listActivity(item) {
-      return call<{ activity: ActivityInfo[]; running: number }>("GET", `/activity${item ? `?item=${seg(item)}` : ""}`);
+    async listActivity(items) {
+      return call<{ activity: ActivityInfo[]; running: number }>("GET", `/activity${items ? `?${items.length ? items.map((i) => `item=${seg(i)}`).join("&") : "item="}` : ""}`);
     },
     async activitySummary() {
       return call<ActivitySummary>("GET", "/activity/summary");

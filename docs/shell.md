@@ -113,10 +113,10 @@ The app uses the kernel's identity and token routes (docs/kernel.md section 2, d
 
 Issue #261, docs/kernel.md section 24 (`activity-view.ts`).
 
-- **The Activity screen** (`#/activity`): each record's start time, what it is and its plugin, its state, its progress and message (a failure's in plain words), and a link where there is more (the approval list).
+- **The Activity screen** (`#/activity`): each record's start time (UTC, labelled so), what it is and its plugin, its state, its progress and message (a failure's in plain words), and a link where there is more (the approval list).
 - **A store row** shows, under the thing's name, its newest record (`#activity-<id>`): "Running: 3 of 4, Importing", "Waiting: 1 of 3 sent, the rest tomorrow", "Waiting: Waiting for approval".
 - **A row's action** that returns `{ started }` answers "Started"; a sign-off ticket answers "Asked for approval"; an error is shown as an alert.
-- **Polling.** The app asks again every 5 seconds only while something moves (queued or running), never for work that only waits, and never while the page is hidden (it asks once when the page is shown again). A poll reads `GET /api/activity/summary`, and the list only on a store list or the Activity screen, and changes the badges, the notices, each row's status and the Activity list by their ids; the rest of the page stays as it is.
+- **Polling.** The app asks again every 5 seconds only while something moves (queued or running), never for work that only waits, and never while the page is hidden (it asks once when the page is shown again). A poll reads `GET /api/activity/summary`, and the list only on the Activity screen, or on a store list the records of the rows shown (`?item=` per row), and changes the badges, the notices, each row's status and the Activity list by their ids; the rest of the page stays as it is.
 - **Notices.** When work a person started ends, a notice sits at the top of every page (`#activity-notices`) until they dismiss it.
 
 ## 4. Kernel API the shell calls

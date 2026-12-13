@@ -755,8 +755,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         return json(200, { running: activity.filter(unfinished).length, moving: activity.filter((a) => a.state === "queued" || a.state === "running").length, notices: notices as never });
       }
       if (request.method === "GET" && path === "/api/activity") {
-        const item = url.searchParams.get("item");
-        return json(200, { activity: activity.filter((a) => !item || a.item === item) as never, running: activity.filter(unfinished).length });
+        const items = url.searchParams.has("item") ? url.searchParams.getAll("item") : null;
+        return json(200, { activity: activity.filter((a) => !items || (a.item !== null && items.includes(a.item))) as never, running: activity.filter(unfinished).length });
       }
       if (request.method === "POST" && (match = m(/^\/api\/notifications\/([^/]+)\/read$/))) {
         const i = notices.findIndex((n) => n.id === decodeURIComponent(match![1]));

@@ -240,7 +240,7 @@ export class Shell {
     this.#poller = new ActivityPoller({
       client,
       visible: opts.visible ?? (() => true),
-      wantsList: () => this.#route === "activity" || (this.#route === "store" && this.#store.showsList),
+      wantsList: () => (this.#route === "activity" ? "all" : this.#route === "store" ? this.#store.shownIds : null),
       apply: (summary, list) => this.#applyActivity(summary, list),
       after: opts.timer ?? (() => () => {}),
     });

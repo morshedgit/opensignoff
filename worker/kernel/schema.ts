@@ -743,7 +743,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
-    // Issue #194 (automations.ts, docs/kernel.md section 24): an event can be
+    // Issue #194 (automations.ts, docs/kernel.md section 23): an event can be
     // delivered twice, and each delivery starts its own run. `event_id` is the
     // triggering event of the run ('' for a run not started by an event, or
     // started before this version); at most one covered send per automation

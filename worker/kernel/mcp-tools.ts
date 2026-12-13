@@ -977,7 +977,7 @@ export const MCP_TOOLS: McpTool[] = [
     effect: "read",
     inputSchema: obj({ item: { type: "string", minLength: 1, maxLength: 100, description: "A store thing's id." } }),
     handler: async (a, ctx) => {
-      const r = await listActivity(ctx.env, ctx.user, a.item !== undefined ? { item: a.item as string } : {});
+      const r = await listActivity(ctx.env, ctx.user, a.item !== undefined ? { items: [a.item as string] } : {});
       return { running: r.running, activity: r.activity.map((e) => activityView(e, ctx)), app: `${ctx.origin}/#/activity` };
     },
   },

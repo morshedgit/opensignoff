@@ -914,8 +914,9 @@ route("DELETE", "/settings/provider-events/:name/secret", OWNER, async (c) => {
 route("GET", "/activity/summary", ANY_ROLE, async (c) => c.json(await activitySummary(c.env, c.get("user").id)));
 
 route("GET", "/activity", ANY_ROLE, async (c) => {
-  const item = c.req.query("item");
-  return c.json(await listActivity(c.env, c.get("user"), item ? { item } : {}));
+  // ?item= once per store thing (the rows on screen, at most 100).
+  const items = c.req.queries("item");
+  return c.json(await listActivity(c.env, c.get("user"), items ? { items } : {}));
 });
 
 route("GET", "/activity/:id", ANY_ROLE, async (c) => {

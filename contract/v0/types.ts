@@ -450,7 +450,8 @@ export interface ActivityStart {
   readonly title: string;
   // How many units the work has, when known (0 to 1,000,000,000).
   readonly total?: number;
-  // The id of the store thing the work is for: its row shows the status.
+  // The id of the thing, of one of this plugin's own kinds, the work is for:
+  // its row shows the status.
   readonly item?: string;
 }
 export interface ActivityProgress {
@@ -470,7 +471,8 @@ export interface ActivityStarted {
   readonly started: string;
 }
 export interface ActivityReport {
-  // A new record in state "running"; returns its handle.
+  // A new record in state "running"; returns its handle. At most 50 of a
+  // plugin's records run at once, and it starts at most 1,000 a day (UTC).
   start(work: ActivityStart): Promise<string>;
   progress(handle: string, progress: ActivityProgress): Promise<void>;
   // Ends the record as done (ok) or failed. A finished record does not change again.
