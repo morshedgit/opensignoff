@@ -23,6 +23,7 @@ import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
 import { endUndeclaredApprovals, performItemApproval, SEND_SCOPE, sendApprovalsAfter, standingOf, type ItemTicket } from "./sends.ts";
+import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -521,8 +522,11 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r = req as unknown as ItemTicket;
-      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business };
+      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null };
     }
+    // Issue #258: a sender identity to add, and how its domain was checked.
+    case SENDER_SCOPE:
+      return senderPayload(env, req as unknown as SenderRequest);
     case "http.write":
       return { kind: "http_send", request: req };
     case "approvals.request":
@@ -673,6 +677,8 @@ const PERFORMERS: Record<string, Performer> = {
   // Issue #166: stops the plugin, withdraws its tickets, takes its pages
   // down, ends its runs; keeps or deletes its database (uninstall.ts).
   [UNINSTALL_SCOPE]: async (env, a) => performUninstall(env, a),
+  // Issue #258: the sender identity is added (senders.ts).
+  [SENDER_SCOPE]: async (env, a) => performSenderAdd(env, a),
   // The decision is the outcome; there is nothing to perform.
   "approvals.request": async () => ({ ok: true }),
   // The ticket's own document becomes the live page at its path.

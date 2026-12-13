@@ -55,6 +55,7 @@ import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
+import { DECLARED_TEXT, listSenders, requestSender, SenderInputError, sendersFor } from "./senders.ts";
 import { resolveChannel } from "./outbound.ts";
 import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, saveThing, ThingError, type StoreActor } from "./things.ts";
@@ -761,6 +762,25 @@ route("POST", "/settings/email", OWNER, async (c) => {
     return c.json({ sender: await setEmailSender(c.env, c.get("body"), { userId: c.get("user").id }), connected: c.env.EMAIL !== undefined, carrier: await emailCarrier(c.env) });
   } catch (err) {
     if (err instanceof EmailSettingsError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+// Sender identities (issue #258, docs/kernel.md section 23). Everyone reads
+// the ones they may use (an item's sender field offers them); an Owner reads
+// all, with whom each is limited to. Adding one is a kernel.sender ticket an
+// Owner approves.
+route("GET", "/senders", ANY_ROLE, async (c) => {
+  const user = c.get("user");
+  const senders = user.role === "owner" ? await listSenders(c.env) : await sendersFor(c.env, user.id);
+  return c.json({ senders, checkedText: DECLARED_TEXT });
+});
+
+route("POST", "/senders", OWNER_MARKETER, async (c) => {
+  try {
+    return c.json({ ticket: await requestSender(c.env, c.get("body"), c.get("user").id) }, 202);
+  } catch (err) {
+    if (err instanceof SenderInputError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
 });

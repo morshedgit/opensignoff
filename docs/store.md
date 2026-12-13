@@ -168,23 +168,27 @@ What goes out is a one-time email, a campaign or an automation, and whichever it
 
 The audience field holds a list of contact ids or a contact search (`{ "tags": ["news"] }`, the `searchContacts` shape). An automation has `"on": "form.sent"` in place of `audience`.
 
+**The sender** (issue #258). The kind may name the field that holds who it is sent from, the same way it names the audience: `"approval": { ..., "sender": "from" }`, one of its `text` fields. The field holds the address of a sender identity (docs/kernel.md section 23): the app's form offers the ones the person may use, and an AI client reads them with `list_senders`. Empty, or with no sender field, the channel's default is used. Kinds without approval (templates, pages) have no sender, and publishing has none.
+
 **Ask.** `GATE.ask({ item })` from the plugin, or `request_send_approval { id }` over MCP. The kernel:
 
 - freezes a digest of the item (its name and data);
+- reads the sender and freezes it: the identity the sender field names, or the channel's default. The identity must exist for the channel, and the people who created the item and last changed it must both be allowed to use it and still active (an item a plugin made or last saved may use only identities open to everyone); otherwise the ask is refused;
 - resolves the audience to a fixed list of contacts now, with the plugin's own search rights (at most the recipient limit; a search that matches more is refused); contacts with no email address are left out, and ids whose contact no longer exists are skipped, both counted on the card;
-- makes one card: the kind's card fields, the samples View in a sealed frame (`GET /api/approvals/:id/samples` runs the View's source with `{ id }`, the item's id, read-only: only the read stubs and `GATE.status`, so it cannot send, ask, emit, write to the store or the contacts, or reach the network; it can still write its own plugin database through `ctx.sql`), the audience whatever `card.fields` lists (the recipient count with the first few names, and the search criteria if the audience is a search), the purpose, the business the footer names, and this sentence: "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."
+- makes one card: the kind's card fields, the samples View in a sealed frame (`GET /api/approvals/:id/samples` runs the View's source with `{ id }`, the item's id, read-only: only the read stubs and `GATE.status`, so it cannot send, ask, emit, write to the store or the contacts, or reach the network; it can still write its own plugin database through `ctx.sql`), the audience whatever `card.fields` lists (the recipient count with the first few names, and the search criteria if the audience is a search), the purpose, the sender (and its Reply-To, when it has one; "the default sender" when it is the default), the business the footer names, and this sentence: "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."
 
 An approval has no expiry: it stays active until it is withdrawn, the item changes, or the plugin loses the kind, its `approval` or `gate.send`.
 
 Approve, Reject and Request changes work as for any ticket; Owners and Marketers decide. The pending cap counts it like any send request.
 
-**Send.** `GATE.send({ under, to, subject, html, text, purpose? })`, one call per person. The kernel refuses (the call throws) unless:
+**Send.** `GATE.send({ under, to, subject, html, text, purpose?, from? })`, one call per person. The kernel refuses (the call throws) unless:
 
 - the item is approved, and its digest is unchanged: saving the item again ends the approval (state `changed`), pending or active;
 - `to` is in the frozen list, or for an automation is the contact of the `form.sent` being handled (section below);
 - the plugin still holds `gate.send`;
 - this item was not already sent to this contact, and is not waiting to go (for an automation, for this post). Only an email `sent`, `queued`, `sending` or `unknown` counts: one `skipped` (for example no consent yet), `failed` or `cancelled` frees the contact, so the plugin may send to them again, for example after they opt in or after a re-approval. Once per contact is per item, across approvals: approving an edited item again sends nothing twice to the people already sent it.
-- a channel is connected and the business name and address are the ones approved; otherwise the send is refused before anything is recorded.
+- a channel is connected and the business name and address are the ones approved; otherwise the send is refused before anything is recorded;
+- `from`, when given, is the sender the item was approved with, and that sender is still an identity as approved (the default not changed in Settings) that the item's creator and last editor may use. Every email under the item goes from it; changing the sender field is a change to the item and needs a new approval.
 
 The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.
 

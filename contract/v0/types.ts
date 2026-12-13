@@ -316,6 +316,11 @@ export interface ItemSend {
   readonly text: string;
   // The kind's purpose; when given it must be the same.
   readonly purpose?: MessagePurpose;
+  // Contract 0.7, issue #258: the sender address. The item was approved with
+  // one sender (its kind's approval.sender field, or the channel's default),
+  // and every send under it goes from that one; when given it must be the
+  // same, or the send is refused.
+  readonly from?: string;
 }
 
 export interface SendResult {
@@ -343,6 +348,9 @@ export interface ItemApprovalStatus {
   readonly unsent: readonly string[];
   // Emails sent under this item, all approvals counted.
   readonly sent: number;
+  // Contract 0.7, issue #258: the sender address it was approved with, or
+  // null when none was set.
+  readonly from: string | null;
 }
 
 export interface GateSend {

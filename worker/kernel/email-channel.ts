@@ -44,7 +44,7 @@ export class EmailSettingsError extends Error {}
 
 // A plain address: no display name, no comments, no spaces. Email Service
 // checks the rest (and refuses a domain that is not onboarded).
-const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+export const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 
 export async function getEmailSender(env: Pick<KernelEnv, "DB">): Promise<EmailSender | null> {
   const db = await database(env);
@@ -144,7 +144,7 @@ export function emailHtml(html: string, footer: { business: { name: string; addr
 // ---------------------------------------------------------------------------
 
 const NOT_SENT = "Nothing was sent.";
-const SENDER_DOMAIN = `The sender address in Settings is not on a domain set up for Cloudflare Email Sending. Onboard its domain in Cloudflare's Email Service, or change the sender address, then ask again. ${NOT_SENT}`;
+const SENDER_DOMAIN = `The sender address is not on a domain set up for Cloudflare Email Sending. Onboard its domain in Cloudflare's Email Service, or use another sender, then ask again. ${NOT_SENT}`;
 const RECIPIENT_RESTRICTED = `Cloudflare Email Service may only send to the account's verified addresses for now (the sender's domain is not onboarded for sending, or the plan allows only verified addresses). ${NOT_SENT}`;
 const LIMIT = `Cloudflare Email Service's sending limit was reached. ${NOT_SENT} Ask again later.`;
 const MALFORMED = `Cloudflare Email Service refused the message as malformed. ${NOT_SENT}`;
@@ -209,7 +209,8 @@ export type PreparedEmail = {
 };
 
 export async function prepareEmail(env: KernelEnv, message: OutMessage, ref: OutboundRef): Promise<{ ok: true; email: PreparedEmail } | { ok: false; error: string; reason: string }> {
-  const sender = await getEmailSender(env);
+  // Issue #258: the sender the approval froze, else the Owner's default.
+  const sender: EmailSender | null = ref.sender ? { fromAddress: ref.sender.address, fromName: ref.sender.name, replyTo: ref.sender.replyTo, updatedAt: "", updatedBy: "" } : await getEmailSender(env);
   if (!sender) return { ok: false, error: "no sender address is set; nothing was sent", reason: NO_SENDER_REASON };
   const body = await emailBody(env, message, ref);
   return body.ok ? { ok: true, email: { sender, ...body.email } } : body;

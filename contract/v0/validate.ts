@@ -124,7 +124,9 @@ export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType
 export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: "form.sent" };
+// `sender` (issue #258): one of the kind's text fields, holding the address
+// of a sender identity; empty means the channel's default.
+export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: "form.sent"; sender?: string };
 export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
@@ -439,6 +441,7 @@ function checkStore(m: Manifest, add: Add): void {
       });
       if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the event an automation answers)");
       if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
+      if (ap.sender !== undefined && k.fields.find((f) => f.name === ap.sender)?.type !== "text") bad(`${at}/sender`, `sender must name one of ${k.name}'s text fields`);
       // Only form.sent: the one event a person outside causes, so nothing the
       // plugin or the kernel raises can set an automation off again and again.
       if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on)) bad(`${at}/on`, `the plugin must subscribe to ${ap.on} (events.subscribes), or the automation could never send`);

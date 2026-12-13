@@ -37,7 +37,7 @@ export type Kind = {
   approval?: KindApproval;
   fields: FieldDecl[];
 };
-export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: "form.sent" };
+export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: "form.sent"; sender?: string };
 export type KindAction = { name: string; title: string; roles?: string[] };
 
 export const NAME_MAX = 120;
