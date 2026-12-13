@@ -252,7 +252,7 @@ const iconUrl = (p: { name: string; version: string; icon: string | null }) => (
 // failure in its log (the log and upgrades are an Owner's).
 route("GET", "/plugins", ANY_ROLE, async (c) => {
   const owner = c.get("user").role === "owner";
-  const [list, upgrades, failing] = await Promise.all([installedPlugins(c.env), owner ? approvalQueue(c.env).pendingPlugins("kernel.upgrade") : [], owner ? failingPlugins(c.env) : new Set<string>()]);
+  const [list, upgrades, failing] = await Promise.all([installedPlugins(c.env), owner ? approvalQueue(c.env).pendingPlugins("kernel.upgrade") : ([] as string[]), owner ? failingPlugins(c.env) : new Set<string>()]);
   return c.json({
     plugins: list.map((p) => ({ name: p.name, displayName: p.displayName, version: p.version, icon: iconUrl(p), ...(owner ? { updateWaiting: upgrades.includes(p.name), failing: failing.has(p.name) } : {}) })),
   });
