@@ -185,3 +185,5 @@ Issue #4 extended this queue: Workflow waits, expiry, `changes_requested`, appro
 - That the limits below are enforced. They are set, but local workerd does not enforce them (see Resource limits).
 - Two upgrades of one plugin approved at the same moment. `blockConcurrencyWhile` serializes them and `fromHash` makes the second one fail (tested one after the other, not concurrently).
 - Large bundles near the 1 MiB limit stored in a ticket row.
+- Server timing on deployed Cloudflare (issue #266): the split, how often a call is `cold` after a quiet spell, and what starting a sandbox from stored code costs there. Locally the loader keeps an isolate per id for the whole run, so a cold call was made with a test-only salt on the loader id (`POST /test/plugins/<name>/cool`).
+- Stored compiled code near the limits: a bundle of about 1 MiB in `_os_install` plus its compiled output in `_os_code` (separate rows, each under the 2 MB row limit).
