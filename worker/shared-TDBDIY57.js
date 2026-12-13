@@ -12827,6 +12827,10 @@ async function withdrawItemApproval(env, approvalId, userId) {
   if (row?.state !== "active") return false;
   return (await endApprovals(env, { id: approvalId }, "withdrawn", "An Owner or a Marketer withdrew this approval. Nothing more is sent under it.", userId)).length > 0;
 }
+async function activeApprovalsOf(env, plugin) {
+  const db = await database(env);
+  return (await db.prepare("SELECT COUNT(*) AS n FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).first())?.n ?? 0;
+}
 async function endApprovalsOf(env, plugin) {
   await endApprovals(env, { plugin }, "withdrawn", `Plugin ${plugin} was uninstalled. Nothing more is sent.`);
 }
@@ -13433,8 +13437,12 @@ async function uninstallFacts(env, plugin, self2) {
   const runs = await db.prepare("SELECT COUNT(*) AS n FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).first();
   const pending = (await approvalQueue(env).list({ plugin, state: "pending", limit: 500 })).filter((a2) => a2.approvalId !== self2);
   return {
+    // Its public pages, which the uninstall takes down (issue #255).
+    livePages: (await livePages(env)).filter((p) => p.plugin === plugin).map((p) => p.path),
     pendingTickets: pending.length,
     runningWorkflows: runs?.n ?? 0,
+    // Its approved items that may still send; the uninstall ends them.
+    activeSendApprovals: await activeApprovalsOf(env, plugin),
     credentials: (await listSecrets(env, plugin)).map((s3) => s3.name)
   };
 }

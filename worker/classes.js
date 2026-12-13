@@ -49,7 +49,7 @@ import {
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-BH32XVFF.js";
+} from "./shared-TDBDIY57.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };

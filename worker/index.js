@@ -168,7 +168,7 @@ import {
   withdrawItemApproval,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-BH32XVFF.js";
+} from "./shared-TDBDIY57.js";
 
 // node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -20001,6 +20001,7 @@ function cardSummary(a, payload) {
       lines.push(
         `Uninstall version ${String(p.fromVersion)}. ${p.deleteData ? "Its data is deleted." : `Its data is kept for ${String(p.keepDays)} days.`}`,
         `It stops ${String(p.runningWorkflows)} running workflow(s) and withdraws ${String(p.pendingTickets)} other pending approval(s).`,
+        ...typeof p.activeSendApprovals === "number" ? [`It ends ${String(p.activeSendApprovals)} active send approval(s); nothing more is sent under them.`] : [],
         `Keys removed: ${list(creds)}`,
         ...pages.length ? [`Pages taken down: ${list(pages)}`] : []
       );
