@@ -302,7 +302,8 @@ export class StoreView {
   // The kind's fields in its detail layout (issue #260, docs/store.md
   // section 1): the summary fields first, then each group as a panel that
   // folds (closed unless the kind opens it), then the fields named nowhere
-  // under "More", closed. A kind without one lists every field. A closed
+  // under "More", closed. A panel holding a required field is shown open,
+  // so nothing a save needs is hidden. A kind without one lists every field. A closed
   // panel still holds its inputs, so Save keeps what is in it.
   #laidOut(k: KindInfo, input: (f: KindFieldInfo) => VNode): Child[] {
     const d = k.detail;
@@ -313,7 +314,7 @@ export class StoreView {
     const rest = k.fields.filter((f) => !named.has(f.name));
     const fold = (key: string, title: string, initial: boolean, fields: readonly KindFieldInfo[]) => {
       const id = `${k.name}/${key}`;
-      return hOn("details", { class: "group", id: `detail-${key}`, open: this.#folds.get(id) ?? initial }, { toggle: (o) => void this.#folds.set(id, o) }, h("summary", {}, one(title), h("small", { class: "muted" }, ` ${fields.length} field${fields.length === 1 ? "" : "s"}`)), fields.map(input));
+      return hOn("details", { class: "group", id: `detail-${key}`, open: fields.some((f) => f.required === true) || (this.#folds.get(id) ?? initial) }, { toggle: (o) => void this.#folds.set(id, o) }, h("summary", {}, one(title), h("small", { class: "muted" }, ` ${fields.length} field${fields.length === 1 ? "" : "s"}`)), fields.map(input));
     };
     return [
       d.summary?.length ? h("div", { class: "detail-summary", id: "detail-summary" }, pick(d.summary).map(input)) : null,

@@ -190,7 +190,10 @@ export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 // Section holds no Section, so one level is all there is. The validator, the
 // kernel (serving a View) and the app all walk a page with this.
 export function pageComponents(page: { components: readonly Record<string, unknown>[] }): Record<string, unknown>[] {
-  return page.components.flatMap((c) => (c.type === "Section" && Array.isArray(c.components) ? [c, ...(c.components as Record<string, unknown>[])] : [c]));
+  // Runs on bundles not yet validated too (layoutWarnings): anything that
+  // is not an object is left out.
+  const obj = (c: unknown): c is Record<string, unknown> => !!c && typeof c === "object" && !Array.isArray(c);
+  return page.components.filter(obj).flatMap((c) => (c.type === "Section" && Array.isArray(c.components) ? [c, ...(c.components as unknown[]).filter(obj)] : [c]));
 }
 
 // Issue #260: more fields than this in one place, with no grouping, bury

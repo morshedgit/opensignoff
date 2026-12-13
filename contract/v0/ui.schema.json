@@ -198,7 +198,7 @@
           }
         },
         "groups": {
-          "description": "Field groups (added in 0.7 without a new version): each names some of the form's fields, shown together under its title after the fields no group names. folded: the group starts closed, as a panel the person opens; the app shows a group holding a required field open. A field is in at most one group.",
+          "description": "Field groups (added in 0.7 without a new version): each names some of the form's fields, shown together under its title after the fields no group names. Each group is a panel that folds, closed unless open is true; the app shows a group holding a required field open. A field is in at most one group.",
           "type": "array",
           "minItems": 1,
           "maxItems": 8,
@@ -222,7 +222,7 @@
                   "$ref": "#/$defs/fieldRef"
                 }
               },
-              "folded": {
+              "open": {
                 "type": "boolean"
               }
             }

@@ -268,6 +268,11 @@ export class ApprovalInbox {
           gate ? this.#gateView(a, summary) : email ? email.lead : payloadView(a.payload, direct ? "requester" : "plugin"),
           hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
           email?.warnings,
+          // A person who asked for it, or ran the action, and is now disabled
+          // bears on the decision: said in the lead, not only in a panel.
+          runBy?.disabled === true || (direct && requester.disabled === true)
+            ? h("p", { class: "notice error", id: `disabled-${id}` }, direct ? "Requested by " : "Action run by ", requesterText(direct ? requester : runBy!), ".")
+            : null,
           email && isObj(a.standing) ? this.#standingView(a, readOnly) : null,
           readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
           a.state === "pending" && !readOnly && !summary && problems.length ? errorBox("Approve is not offered because:", problems) : null,
@@ -477,7 +482,7 @@ export function headline(a: ShellApproval): string {
       const from = isObj(p.sender) ? `, from ${senderLine(p.sender)}` : "";
       return p.on
         ? `${what}: a ${email} to the contact of each ${one(p.on)}${from}, which the plugin may send each time one comes in, requested by ${who}`
-        : `${what}: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once you approve, requested by ${who}`;
+        : `${what}: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once approved, requested by ${who}`;
     }
     case "page_publish":
       return `Publish the public page ${one(p.path)}, requested by ${who}`;

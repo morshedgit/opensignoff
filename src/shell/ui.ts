@@ -17,7 +17,7 @@ export type FieldInput = "text" | "textarea" | "email" | "phone" | "number" | "d
 export type FormField = { name: string; label: string; input: FieldInput; required?: boolean; placeholder?: string; options?: { value: string; label: string }[] };
 
 // Issue #260: groups of fields, shown after the fields no group names.
-export type FormGroup = { title: string; fields: string[]; folded?: boolean };
+export type FormGroup = { title: string; fields: string[]; open?: boolean };
 export type FormDef = { type: "Form"; id: string; title?: string; action: string; submitLabel?: string; fields: FormField[]; groups?: FormGroup[] };
 export type DataTableDef = { type: "DataTable"; id: string; title?: string; source: string; pageSize?: number; columns: { field: string; label: string; format?: Format }[] };
 export type KanbanDef = {

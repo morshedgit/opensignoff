@@ -843,7 +843,7 @@ describe("summary first (issue #260)", () => {
 
   test("a Form's groups name its own fields, each once", () => {
     const groups = (g: unknown) => mutate((p) => (p.ui.pages[0].components[1].groups = g));
-    assert.deepEqual(validateBundle(groups([{ title: "Contact", fields: ["phone", "email"], folded: true }])).errors, []);
+    assert.deepEqual(validateBundle(groups([{ title: "Contact", fields: ["phone", "email"], open: false }])).errors, []);
     expectOnly(groups([{ title: "Contact", fields: ["fax"] }]), "ui.form-group", { path: "/pages/0/components/1/groups/0/fields/0" });
     expectOnly(groups([{ title: "A", fields: ["phone"] }, { title: "B", fields: ["phone"] }]), "ui.form-group", { path: "/pages/0/components/1/groups/1/fields/0" });
   });
@@ -858,6 +858,8 @@ describe("summary first (issue #260)", () => {
 
   test("long flat lists of fields are warned about, never refused", () => {
     assert.deepEqual(layoutWarnings(example()), [], "the fixtures lead with few fields");
+    // It runs on bundles not yet validated: odd shapes give no warning, never an error.
+    for (const ui of ['{"pages":[{"components":[null, 3, {"type":"Section","components":[null]}]}]}', '{"pages":[null]}', "not json"]) assert.deepEqual(layoutWarnings({ "ui.json": ui, "manifest.json": '{"store":{"kinds":[null,{"fields":[null]}]}}' }), []);
     assert.deepEqual(layoutWarnings(readPluginBundle(EXAMPLE_DIR)), []);
     const extra = Array.from({ length: MAX_UNGROUPED_FIELDS - 4 }, (_, i) => `note${i}`);
     const long = (groups?: unknown) =>
@@ -869,7 +871,7 @@ describe("summary first (issue #260)", () => {
       });
     assert.deepEqual(validateBundle(long()).errors, [], "valid");
     assert.deepEqual(layoutWarnings(long()), [`The form "check-in" on the page "front-desk" shows ${MAX_UNGROUPED_FIELDS + 1} fields with no grouping. Lead with what matters and put the rest in groups (Form groups).`]);
-    assert.deepEqual(layoutWarnings(long([{ title: "Notes", fields: extra, folded: true }])), []);
+    assert.deepEqual(layoutWarnings(long([{ title: "Notes", fields: extra, open: false }])), []);
     const fields = Array.from({ length: MAX_UNGROUPED_FIELDS + 1 }, (_, i) => ({ name: `f${i}`, title: "F", type: "text" }));
     const kind = (detail?: unknown) => mutate((p) => (p.manifest.store.kinds[0] = { name: "wide", title: "Wide", plural: "Wides", fields, ...(detail ? { detail } : {}) }));
     assert.match(layoutWarnings(kind()).join(" "), /The kind "wide" shows 7 fields on one screen with no grouping/);

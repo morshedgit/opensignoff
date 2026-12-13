@@ -55,7 +55,7 @@ Components:
 
 | Component | Calls | Shows |
 |-----------|-------|-------|
-| `Form` | The command `action` with the field values | One input per field. Required fields and options are checked before sending; the kernel checks the `inputSchema` again. On failure the kernel's message is shown and the typed values are kept. With `groups`, the fields no group names come first, then each group under its title as a panel; a `folded` group starts closed unless it holds a required field. |
+| `Form` | The command `action` with the field values | One input per field. Required fields and options are checked before sending; the kernel checks the `inputSchema` again. On failure the kernel's message is shown and the typed values are kept. With `groups`, the fields no group names come first, then each group under its title as a panel, closed unless `open` or it holds a required field. |
 | `DataTable` | The query `source` with `{}` | `rows` as a table, `pageSize` rows a page |
 | `Kanban` | The query `source`; `move` with `{ id, to }` | One lane per `lanes` entry; each card has a "Move to" control |
 | `StatCard` | The query `source` | `field` of the result, with `format` |
@@ -72,12 +72,12 @@ Each card shows what will actually happen if it is approved, never a summary wri
 
 **Summary first** (issue #260). The list shows each card as one line (its state and headline) until the person opens it; the whole card is in the page either way. An open card shows first, always:
 
-- the headline: what, to whom, how many, from whom (the frozen sender), the purpose and when, in one line (for a send: `Campaign "Spring": marketing email to 1,204 contacts, from Sara <sara@example.com>, which the plugin may send once you approve, requested by plugin p`);
+- the headline: what, to whom, how many, from whom (the frozen sender), the purpose and when, in one line (for a send: `Campaign "Spring": marketing email to 1,204 contacts, from Sara <sara@example.com>, which the plugin may send once approved, requested by plugin p`);
 - the samples or the document, large;
 - every warning that bears on the decision: hidden characters, the trust sentence, contacts left out or skipped, why Approve is not offered, a rollback or kept data;
 - the decision buttons.
 
-Then panels, closed, each with a closed line written from kernel facts: Recipients (N), Content (the card fields and the footer), Plugin and permissions (the plugin, who ran the action, the scope, the name the plugin shows for itself), Technical details (the approval and item ids, when it was asked for and decided). Approving never needs a panel opened: "shown in full" means the app received and could read every part (`approvalProblems`), not that the person opened it. Install and update cards keep every consent line in the lead; only the files are folded.
+Then panels, closed, each with a closed line written from kernel facts: Recipients (N), Content (the card fields and the footer), Plugin and permissions (the plugin, who ran the action, the scope, the name the plugin shows for itself), Technical details (the approval and item ids, when it was asked for and decided). Approving never needs a panel opened: "shown in full" means the app received and could read every part (`approvalProblems`), not that the person opened it. Install and update cards keep every consent line and the file diff in the lead (an added or changed file open, an unchanged one closed, as before); only the plugin and technical panels fold. A requester or runner who is now disabled is a warning in the lead.
 
 | Payload | The card shows |
 |---------|----------------|

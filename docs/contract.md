@@ -176,7 +176,7 @@ A keep rule is `{ input | param, field, keep: "first" | "latest" }`: a form inpu
 
 | Component | What it shows |
 |-----------|---------------|
-| `Form` | Fields (`text`, `textarea`, `email`, `phone`, `number`, `date`, `select`, `checkbox`) that run a command action. Each field must be a property of the action's `inputSchema`, and every required property needs a field. Optional `groups: [{ title, fields, folded? }]` gather fields under a title, after the fields no group names; a field named in no form field or in two groups is `ui.form-group`. |
+| `Form` | Fields (`text`, `textarea`, `email`, `phone`, `number`, `date`, `select`, `checkbox`) that run a command action. Each field must be a property of the action's `inputSchema`, and every required property needs a field. Optional `groups: [{ title, fields, open? }]` gather fields under a title, after the fields no group names, each a panel that folds, closed unless `open` or it holds a required field; a field named in no form field or in two groups is `ui.form-group`. |
 | `DataTable` | Rows from a query action's `rows`, with columns and a page size |
 | `Kanban` | Rows grouped by a field into lanes; `move` names the command action that moves a card |
 | `StatCard` | One value from a query action. `home: true` also shows it on the app's Home page (at most 4 per plugin). |

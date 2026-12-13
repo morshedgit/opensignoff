@@ -163,9 +163,9 @@ export class PluginView {
   #form(def: FormDef): VNode {
     const state = this.#forms.get(def.id);
     const values = state?.kind === "error" ? (state.values ?? {}) : {};
-    // Fields no group names first, then each group (issue #260). A folded
-    // group holding a required field is shown open, so nothing required is
-    // hidden.
+    // Fields no group names first, then each group (issue #260), closed
+    // unless it opens itself; one holding a required field is shown open, so
+    // nothing required is hidden.
     const groups = def.groups ?? [];
     const grouped = new Set(groups.flatMap((g) => g.fields));
     const byName = new Map(def.fields.map((f) => [f.name, f]));
@@ -176,7 +176,7 @@ export class PluginView {
         const id = `group-${def.id}-${i}`;
         const shown = inner.map((f) => field(def.id, f, values[f.name]));
         if (inner.some((f) => f.required === true)) return h("details", { class: "group", id, open: true }, h("summary", {}, g.title), shown);
-        return this.#fold(id, g.folded !== true, "group", [g.title], shown);
+        return this.#fold(id, g.open === true, "group", [g.title], shown);
       }),
     ];
     const status = state
