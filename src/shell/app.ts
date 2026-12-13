@@ -5,6 +5,7 @@ import { errorBox, errorMessage } from "./common.ts";
 import { mount, replaceById, showOpenTabs } from "./dom.ts";
 import { areaStore, installMenu } from "./menu.ts";
 import { Shell, parseHash } from "./routes.ts";
+import type { VNode } from "./vdom.ts";
 
 const target = document.getElementById("app");
 if (!target) throw new Error("shell: #app is missing");
@@ -18,6 +19,9 @@ let again = false;
 // page is drawn again to say so, which replaces its nodes, so the text is
 // selected after that render.
 let selectNext: string | null = null;
+// Issue #266: plugin components whose data arrived while the page was being
+// drawn, put in once it is shown.
+let fills: VNode[] = [];
 
 async function render(): Promise<void> {
   if (running) {
@@ -37,6 +41,9 @@ async function render(): Promise<void> {
         app.setAttribute("aria-busy", "false");
       }
     } while (again);
+    const pending = fills;
+    fills = [];
+    for (const node of pending) replaceById(app, node, document);
     // The page's nodes are new: a row of tabs wider than the screen starts
     // at its first tab again.
     showOpenTabs(app);
@@ -80,6 +87,13 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   // that does not hold the element is left as it is.
   replace: (node) => {
     if (running) again = true;
+    else replaceById(app, node, document);
+  },
+  // Issue #266: a plugin page's component, filled in as its data arrives.
+  // During a render it waits for the page to be shown; it never asks for
+  // another render, so data arriving early cannot start a loop of renders.
+  fill: (node) => {
+    if (running) fills.push(node);
     else replaceById(app, node, document);
   },
   // Issue #261: activity is asked for again while something moves, never

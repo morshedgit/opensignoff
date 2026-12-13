@@ -223,6 +223,41 @@ describe("event-checkin round trip", () => {
     assert.match(textContent(await run(undefined)), /Saved\./);
   });
 
+  test("with fill, a plugin page shows its frame at once and fills each component as its data arrives (issue #266)", async () => {
+    let answer!: (r: Record<string, unknown>) => void;
+    const asked: string[][] = [];
+    const client = {
+      runAction: async () => assert.fail("the page's queries go in one request"),
+      runQueries: (_p: string, sources: string[]) => {
+        asked.push(sources);
+        return new Promise((ok) => (answer = ok));
+      },
+    } as any;
+    const filled: VNode[] = [];
+    const view = new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: studioUi() }, onChange() {}, format: FORMAT, fill: (n) => filled.push(n) });
+    const page = await view.render("front-desk");
+    assert.deepEqual(asked, [["visitStats", "listVisits"]]);
+    const stat = byId(page, "stat-today");
+    assert.equal(stat.attrs["aria-busy"], "true");
+    assert.match(textContent(stat), /Visitors todayLoading/);
+    assert.ok(byId(page, "form-check-in"), "the form is there before any data");
+    answer({ visitStats: { ok: true, result: { today: 3 } }, listVisits: { ok: false, error: new Error("the plugin broke") } });
+    await new Promise((r) => setTimeout(r, 0));
+    const byIdOf = new Map(filled.map((n) => [(n as any).attrs.id, n]));
+    assert.equal(textContent(byIdOf.get("stat-today")!), "Visitors today3");
+    assert.equal(byIdOf.get("stat-today")!.kind === "el" && byIdOf.get("stat-today")!.attrs["aria-busy"], undefined);
+    assert.match(textContent(byIdOf.get("slot-sessions")!), /Could not load "sessions"\.the plugin broke/);
+    // Drawn again: the last data shows at once while fresh data is asked
+    // for; a render that was left fills nothing.
+    filled.length = 0;
+    const again = await view.render("front-desk");
+    assert.equal(textContent(byId(again, "stat-today")), "Visitors today3");
+    view.leave();
+    answer({ visitStats: { ok: true, result: { today: 4 } }, listVisits: { ok: true, result: { rows: [] } } });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(filled, []);
+  });
+
   test("missing required fields are caught before the kernel is called", () => {
     const def = studioUi().pages[0].components[1] as FormDef;
     const { input, problems } = formInput(def, { name: " ", phone: "5550101", session: "classes", interest: "x" });

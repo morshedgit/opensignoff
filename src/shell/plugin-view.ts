@@ -25,7 +25,48 @@ export type PluginViewOptions = {
   // Called after a command changed data; the app re-renders the page.
   onChange: () => void;
   format?: FormatOptions;
+  // Issue #266: puts a component drawn again in place of the element with
+  // its id. With it, the page shows at once and fills in as data arrives.
+  fill?: (node: VNode) => void;
 };
+
+// What a component's data is now.
+type Got = { state: "ready"; value: unknown } | { state: "error"; error: unknown } | { state: "busy" };
+const BUSY: Got = { state: "busy" };
+const APPROVALS = "approvals:";
+type DataDef = DataTableDef | KanbanDef | StatCardDef | SummaryDef | ApprovalCardDef;
+
+function dataKeyOf(def: DataDef): string {
+  return def.type === "ApprovalCard" ? `${APPROVALS}${def.status ?? "pending"}` : def.source;
+}
+
+// The data a component (and the components in a Section) waits for.
+function dataKeys(c: CheckedComponent): string[] {
+  if (!c.ok) return [];
+  const def = c.def;
+  if (def.type === "Section") return def.components.flatMap(dataKeys);
+  if (def.type === "Form" || def.type === "View") return [];
+  return [dataKeyOf(def)];
+}
+
+function usersOf(components: CheckedComponent[], key: string): CheckedComponent[] {
+  return components.flatMap((c) => (!c.ok ? [] : c.def.type === "Section" ? usersOf(c.def.components, key) : dataKeys(c).includes(key) ? [c] : []));
+}
+
+// The id a data component's outer element has, busy or filled, so a fill
+// finds it.
+function slotId(def: DataDef): string {
+  switch (def.type) {
+    case "StatCard":
+      return `stat-${def.id}`;
+    case "Summary":
+      return `summary-${def.id}`;
+    case "ApprovalCard":
+      return `approvals-${def.id}`;
+    default:
+      return `slot-${def.id}`;
+  }
+}
 
 export class PluginView {
   readonly #opts: PluginViewOptions;
@@ -35,6 +76,11 @@ export class PluginView {
   // Sections and form groups the person opened or closed (issue #260), by
   // id, so drawing the page again leaves them as they were.
   readonly #folds = new Map<string, boolean>();
+  // Issue #266: the last data each source gave, so drawing the page again
+  // shows it while fresh data is asked for, and the number of the newest
+  // render, so data for an older one is not filled in.
+  readonly #last = new Map<string, Got>();
+  #gen = 0;
   // The About panel (issue #270): open or closed, and the uninstall form.
   #aboutOpen = false;
   #uninstalling = false;
@@ -163,46 +209,107 @@ export class PluginView {
     this.#opts.onChange();
   }
 
+  // Issue #266: with `fill`, the page is drawn at once, each component that
+  // waits for data in its busy state (or with the data it showed last), and
+  // each is drawn again through `fill` as its data arrives. Without it (the
+  // tests' renders), the page waits for its data as before.
   async #renderComponents(page: CheckedPage): Promise<VNode> {
-    // One request per source and render, even when two components share it.
-    const cache = new Map<string, Promise<unknown>>();
-    const query = (source: string) => {
-      if (!cache.has(source)) cache.set(source, this.#opts.client.runAction(this.#opts.plugin.name, source, {}));
-      return cache.get(source)!;
-    };
-    const nodes = await Promise.all(page.components.map((c) => this.#renderComponent(c, query)));
-    return h("div", { class: "components" }, nodes);
+    const gen = ++this.#gen;
+    const keys = [...new Set(page.components.flatMap(dataKeys))];
+    const loads = this.#load(keys);
+    const fill = this.#opts.fill;
+    if (!fill) {
+      const got = new Map(await Promise.all([...loads].map(async ([k, p]) => [k, await p] as const)));
+      for (const [k, g] of got) this.#last.set(k, g);
+      return h("div", { class: "components" }, page.components.map((c) => this.#renderComponent(c, (k) => got.get(k) ?? BUSY)));
+    }
+    const now = (k: string) => this.#last.get(k) ?? BUSY;
+    for (const [key, p] of loads) {
+      void p.then((got) => {
+        this.#last.set(key, got);
+        // A newer render, or another page, has the screen now.
+        if (gen !== this.#gen) return;
+        for (const c of usersOf(page.components, key)) fill(this.#renderComponent(c, now));
+      });
+    }
+    return h("div", { class: "components" }, page.components.map((c) => this.#renderComponent(c, now)));
   }
 
-  async #renderComponent(c: CheckedComponent, query: (source: string) => Promise<unknown>): Promise<VNode> {
+  // Stops filling the page this view drew last: the app shows another page.
+  leave(): void {
+    this.#gen++;
+  }
+
+  // One request for the page's queries when the client can batch them (one
+  // supervisor call on the kernel), else one per query; ApprovalCards ask
+  // for their approvals.
+  #load(keys: string[]): Map<string, Promise<Got>> {
+    const { client, plugin } = this.#opts;
+    const out = new Map<string, Promise<Got>>();
+    const sources = keys.filter((k) => !k.startsWith(APPROVALS));
+    if (sources.length && client.runQueries) {
+      const batch = client.runQueries(plugin.name, sources);
+      for (const s of sources) {
+        out.set(
+          s,
+          batch.then(
+            (r): Got => {
+              const o = r[s];
+              return o?.ok ? { state: "ready", value: o.result } : { state: "error", error: o ? o.error : new Error("The kernel gave no answer for this query.") };
+            },
+            (error): Got => ({ state: "error", error }),
+          ),
+        );
+      }
+    } else {
+      for (const s of sources) out.set(s, client.runAction(plugin.name, s, {}).then((value): Got => ({ state: "ready", value }), (error): Got => ({ state: "error", error })));
+    }
+    for (const k of keys.filter((k) => k.startsWith(APPROVALS))) {
+      // Only approvals the plugin caused through a scope; the kernel's own
+      // install and update items for this plugin (scope null) are not.
+      const state = k.slice(APPROVALS.length) as NonNullable<ApprovalCardDef["status"]>;
+      out.set(k, client.listApprovals({ plugin: plugin.name, state }).then((list): Got => ({ state: "ready", value: list.filter((a) => a.scope !== null) }), (error): Got => ({ state: "error", error })));
+    }
+    return out;
+  }
+
+  #renderComponent(c: CheckedComponent, get: (key: string) => Got): VNode {
     if (!c.ok) {
       const label = c.id ? `Component "${c.id}" (${c.type}) cannot be shown.` : `A component (${c.type}) cannot be shown.`;
       return h("div", { class: "component" }, errorBox(label, c.problems));
     }
     const def = c.def;
+    switch (def.type) {
+      case "Form":
+        return this.#form(def);
+      case "View":
+        return this.#view(def);
+      case "Section":
+        return this.#section(def, def.components.map((x) => this.#renderComponent(x, get)));
+    }
+    const got = get(dataKeyOf(def));
+    const id = slotId(def);
+    if (got.state === "busy") {
+      const title = def.type === "StatCard" ? def.label : def.type === "ApprovalCard" ? (def.title ?? "Approvals") : def.title;
+      const wide = def.type === "DataTable" || def.type === "Kanban" ? " wide" : def.type === "Summary" ? " summary" : "";
+      return h("div", { class: `component card busy${wide}`, id, "aria-busy": "true" }, title ? h("h3", {}, title) : null, h("p", { class: "muted" }, "Loading…"));
+    }
+    if (got.state === "error") return h("div", { class: "component", id }, errorBox(`Could not load "${def.id}".`, [errorMessage(got.error)]));
     try {
       switch (def.type) {
-        case "Form":
-          return this.#form(def);
         case "DataTable":
-          return this.#table(def, await query(def.source));
+          return this.#table(def, got.value);
         case "Kanban":
-          return this.#kanban(def, await query(def.source));
+          return this.#kanban(def, got.value);
         case "StatCard":
-          return this.#stat(def, await query(def.source));
+          return this.#stat(def, got.value);
         case "ApprovalCard":
-          // Only approvals the plugin caused through a scope; the kernel's own
-          // install and update items for this plugin (scope null) are not.
-          return this.#approvals(def, (await this.#opts.client.listApprovals({ plugin: this.#opts.plugin.name, state: def.status ?? "pending" })).filter((a) => a.scope !== null));
-        case "View":
-          return this.#view(def);
+          return this.#approvals(def, got.value as ShellApproval[]);
         case "Summary":
-          return this.#summary(def, await query(def.source));
-        case "Section":
-          return this.#section(def, await Promise.all(def.components.map((x) => this.#renderComponent(x, query))));
+          return this.#summary(def, got.value);
       }
     } catch (err) {
-      return h("div", { class: "component" }, errorBox(`Could not load "${def.id}".`, [errorMessage(err)]));
+      return h("div", { class: "component", id }, errorBox(`Could not load "${def.id}".`, [errorMessage(err)]));
     }
   }
 
@@ -331,7 +438,7 @@ export class PluginView {
         : null;
     return h(
       "div",
-      { class: "component card" },
+      { class: "component card", id: `slot-${def.id}` },
       def.title ? h("h3", {}, def.title) : null,
       h("table", { class: "table", id: `table-${def.id}` }, h("thead", {}, h("tr", {}, def.columns.map((c) => h("th", { scope: "col" }, c.label)))), h("tbody", {}, body)),
       pager,
@@ -373,7 +480,7 @@ export class PluginView {
       );
     return h(
       "div",
-      { class: "component card" },
+      { class: "component card", id: `slot-${def.id}` },
       def.title ? h("h3", {}, def.title) : null,
       status ? h("div", { class: `notice ${status.kind}`, role: "alert" }, status.messages.join(" ")) : null,
       h(

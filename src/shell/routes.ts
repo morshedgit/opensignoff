@@ -196,6 +196,11 @@ export type ShellOptions = {
   // A search box changes the list under it this way while the person types.
   // Without it the shell draws the whole page again.
   replace?: (node: VNode) => void;
+  // Issue #266: like `replace`, for a plugin page's components filling in as
+  // their data arrives. While the page is being drawn, the app keeps the
+  // node and puts it in after (app.ts); it never draws the page again for
+  // it. Without it a plugin page waits for all its data before it shows.
+  fill?: (node: VNode) => void;
   // The wait before a search asks the kernel (contacts-view.ts). Without it
   // the wait is a timer; a test hands in its own and needs no clock.
   after?: After;
@@ -220,6 +225,7 @@ export class Shell {
   readonly #format?: FormatOptions;
   readonly #navigate: (hash: string) => void;
   readonly #replace?: (node: VNode) => void;
+  readonly #fill?: (node: VNode) => void;
   readonly #after?: After;
   readonly #areas?: AreaStore;
   readonly #themeChanged: () => void;
@@ -254,6 +260,8 @@ export class Shell {
     // tables framed, as the whole page does.
     const replace = opts.replace;
     this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
+    const fill = opts.fill;
+    this.#fill = fill ? (node) => fill(frameTables(node)) : undefined;
     this.#after = opts.after;
     this.#areas = opts.areas;
     this.#themeChanged = opts.themeChanged ?? (() => {});
@@ -347,6 +355,8 @@ export class Shell {
     this.#sending.leave(route.kind);
     this.#store.leave(route.kind);
     this.#plugins.leave(route.kind);
+    // Data still on its way for the plugin page shown last is not filled in.
+    this.#view?.view.leave();
     if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
       // Someone already signed in has no use for these forms: open Home. Any
       // failure to ask (not signed in, network) shows the form.
@@ -514,7 +524,7 @@ export class Shell {
   async pluginView(plugin: string): Promise<PluginView> {
     if (this.#view?.plugin !== plugin) {
       const ui = await this.#client.getPluginUi(plugin);
-      this.#view = { plugin, view: new PluginView({ client: this.#client, plugin: ui, onChange: this.#rerender, format: this.#format }) };
+      this.#view = { plugin, view: new PluginView({ client: this.#client, plugin: ui, onChange: this.#rerender, format: this.#format, fill: this.#fill }) };
     }
     return this.#view.view;
   }
