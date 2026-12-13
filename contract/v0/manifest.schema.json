@@ -85,7 +85,8 @@
           "store.read",
           "store.write",
           "gate.send",
-          "gate.publish"
+          "gate.publish",
+          "activity.report"
         ]
       }
     },

@@ -18,6 +18,7 @@ import { DAY_MS } from "./time.ts";
 import { deleteSecret, listSecrets } from "./vault.ts";
 import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
+import { endActivityOf } from "./activity.ts";
 import { livePages, unpublishAllOf } from "./pages.ts";
 import { activeApprovalsOf, endApprovalsOf } from "./sends.ts";
 
@@ -159,6 +160,7 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
   const withdrawn = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), [] as string[]);
   for (const id of withdrawn) await signalTicket(env, id);
   const runs = await step("stop its workflow runs", () => stopRunsOf(env, name, `plugin ${name} was uninstalled`), 0);
+  await step("end its reported activity", () => endActivityOf(env, name), 0);
   // Keys are not kept with the data: a reinstall asks the Owner for them
   // again, so a key never outlives the plugin it was given to.
   const keys = await step(

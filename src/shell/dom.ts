@@ -19,24 +19,65 @@ export function toDom(node: VNode, doc: DocLike): Node {
     el.setAttribute(name, value);
   }
   for (const child of node.children) el.appendChild(toDom(child, doc));
-  const { submit, click, input } = node.on;
+  const { submit, click, input, busy } = node.on;
   if (input) el.addEventListener("input", () => input((el as HTMLInputElement).value));
   if (submit) {
     el.addEventListener("submit", (event) => {
       event.preventDefault();
       const form = el as HTMLFormElement;
       const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+      // A second submit while the first runs does nothing.
+      if (form.getAttribute("aria-busy") === "true") return;
+      const values = readForm(form, submitter);
       setBusy(form, true);
-      Promise.resolve(submit(readForm(form, submitter))).finally(() => setBusy(form, false));
+      const label = busy ? relabel(submitter ?? firstSubmit(form), busy) : null;
+      // A handler that throws at once still ends busy.
+      Promise.resolve()
+        .then(() => submit(values))
+        .finally(() => {
+          setBusy(form, false);
+          label?.();
+        })
+        .catch(handlerFailed);
     });
   }
   if (click) {
     el.addEventListener("click", (event) => {
       event.preventDefault();
-      void click();
+      if (!busy) return void click();
+      // Issue #261: the button says it is working and takes no second
+      // press until the request returns.
+      const button = el as HTMLButtonElement;
+      if (button.disabled) return;
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      const restore = relabel(button, busy);
+      Promise.resolve()
+        .then(click)
+        .finally(() => {
+          button.disabled = false;
+          button.setAttribute("aria-busy", "false");
+          restore();
+        })
+        .catch(handlerFailed);
     });
   }
   return el;
+}
+
+// Shows `label` on a button (as text) and returns how to put its own label
+// back. A button with no text is left as it is.
+function relabel(button: HTMLElement | null, label: string): () => void {
+  if (!button) return () => {};
+  const before = button.textContent;
+  if (!before) return () => {};
+  button.textContent = label;
+  return () => void (button.textContent = before);
+}
+
+function firstSubmit(form: HTMLFormElement): HTMLButtonElement | null {
+  for (const control of Array.from(form.elements) as HTMLButtonElement[]) if (control.tagName === "BUTTON" && control.type === "submit") return control;
+  return null;
 }
 
 // A frame, checked again here: a same-origin path from vdom.ts and an empty
@@ -100,6 +141,12 @@ export function readForm(form: HTMLFormElement, submitter: HTMLButtonElement | n
   }
   if (submitter && submitter.name) values[submitter.name] = submitter.value;
   return values;
+}
+
+// A handler that throws (a bug: handlers show their own errors) is logged
+// for the developer; its control is already free again.
+function handlerFailed(err: unknown): void {
+  console.error(err);
 }
 
 function setBusy(form: HTMLFormElement, busy: boolean): void {

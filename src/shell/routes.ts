@@ -10,6 +10,7 @@
 //   #/approvals                 approvals waiting for a decision
 //   #/approvals/all             every approval
 //   #/approvals/requested       what you asked for, read only (issue #52)
+//   #/activity                  work running and finished lately (issue #261)
 //   #/store/<kind>[/<id>|/new]  a kind a plugin keeps in the store: its list and editor (docs/store.md)
 //   #/plugins                   installed plugins (Owner: uninstall, kept data)
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
@@ -24,7 +25,8 @@
 // Every route but the last three needs a session: the shell asks the kernel
 // who is signed in (GET /api/me) on each render and shows the sign-in form in
 // place of the page when nobody is.
-import { KernelApiError, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { KernelApiError, type ActivityInfo, type ActivityNotice, type ActivitySummary, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { ActivityPoller, ActivityView, noticesRegion, type Timer } from "./activity-view.ts";
 import { AccountViews } from "./account.ts";
 import { ApprovalInbox } from "./approvals.ts";
 import { BusinessView } from "./business-view.ts";
@@ -37,7 +39,7 @@ import { SuppressionsView } from "./suppressions-view.ts";
 import { pageHref, PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
-import { EMPTY_NAV, loadNavData, settingsTabs, sidebar, topBar, type MenuFrame, type NavData } from "./nav.ts";
+import { EMPTY_NAV, loadNavData, runningCount, settingsTabs, sidebar, topBar, type MenuFrame, type NavData } from "./nav.ts";
 import { reveal } from "./visible.ts";
 import { StoreView, storeHref } from "./store-view.ts";
 import { SendingView } from "./sending-view.ts";
@@ -48,6 +50,7 @@ export type Route =
   | { kind: "plugins" }
   | { kind: "plugin"; plugin: string; page?: string }
   | { kind: "approvals"; filter: "pending" | "all" | "requested" }
+  | { kind: "activity" }
   | { kind: "team" }
   | { kind: "tokens" }
   | { kind: "contacts"; tab: ContactsTab }
@@ -60,7 +63,7 @@ export type Route =
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["plugins", "team", "tokens", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["plugins", "activity", "team", "tokens", "sign-in", "setup", "invite"] as const;
 // A contact's id as the kernel writes it into an unsubscribe link: letters,
 // digits and dashes.
 const CONTACT_ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -137,6 +140,8 @@ function labelOf(route: Route, nav: NavData): string {
       return "Home";
     case "approvals":
       return "Approvals";
+    case "activity":
+      return "Activity";
     case "plugins":
       return "Plugins";
     case "plugin": {
@@ -186,6 +191,11 @@ export type ShellOptions = {
   // The wait before a search asks the kernel (contacts-view.ts). Without it
   // the wait is a timer; a test hands in its own and needs no clock.
   after?: After;
+  // Issue #261: the timer the activity poller waits with, and whether the
+  // page is shown. Without a timer nothing polls (a test ticks by hand
+  // through pollActivity).
+  timer?: Timer;
+  visible?: () => boolean;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -210,6 +220,11 @@ export class Shell {
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
   #userId: string | null = null;
+  #activity!: ActivityView;
+  readonly #poller: ActivityPoller;
+  readonly #polls: boolean;
+  #route: Route["kind"] | null = null;
+  #notices: readonly ActivityNotice[] = [];
 
   constructor(client: KernelClient, rerender: () => void, format?: FormatOptions, opts: ShellOptions = {}) {
     this.#client = client;
@@ -221,6 +236,14 @@ export class Shell {
     const replace = opts.replace;
     this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
     this.#after = opts.after;
+    this.#polls = !!opts.timer;
+    this.#poller = new ActivityPoller({
+      client,
+      visible: opts.visible ?? (() => true),
+      wantsList: () => (this.#route === "activity" ? "all" : this.#route === "store" ? this.#store.shownIds : null),
+      apply: (summary, list) => this.#applyActivity(summary, list),
+      after: opts.timer ?? (() => () => {}),
+    });
     this.#views();
     this.#account = new AccountViews({
       client,
@@ -247,7 +270,8 @@ export class Shell {
     this.#contacts = this.#contactsView();
     this.#contact = new ContactView(o);
     this.#sending = new SendingView(o);
-    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash) });
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, started: () => this.#poller.kick() });
+    this.#activity = new ActivityView(this.#client);
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
   }
@@ -272,6 +296,8 @@ export class Shell {
     this.#inbox = null;
     this.#views();
     this.#nav = null;
+    this.#notices = [];
+    this.#poller.stop();
     this.#account.reset();
   }
 
@@ -284,6 +310,7 @@ export class Shell {
   }
 
   async #render(route: Route): Promise<VNode> {
+    this.#route = route.kind;
     this.#account.leave(route.kind);
     this.#business.leave(route.kind);
     this.#contacts.leave(route.kind);
@@ -324,12 +351,17 @@ export class Shell {
     // ask every plugin for its pages again.
     if (!this.#nav || route.kind === "home" || route.kind === "plugins" || route.kind === "business" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
-    const [page, waiting] = await Promise.all([this.#page(route, me), this.#waiting()]);
+    const [page, waiting, summary] = await Promise.all([this.#page(route, me), this.#waiting(), this.#summary()]);
+    if (summary) {
+      this.#notices = summary.notices;
+    }
+    // Poll only while something moves (issue #261).
+    if (this.#polls) this.#poller.watch((summary?.moving ?? 0) > 0);
     // A plugin page placed in a menu section is marked there, any other
     // under Plugins.
     const placed = route.kind === "plugin" && route.page ? nav.pages.find((e) => e.href === pageHref(route.plugin, route.page!)) : undefined;
     const current = placed ? placed.href : hashOf(route);
-    const frame: MenuFrame = { business: nav.business, waiting, session: this.#account.sessionBar(me) };
+    const frame: MenuFrame = { business: nav.business, waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me) };
     // The settings pages share one menu entry, so they get tabs to each other.
     const tabs = settingsTabs(me);
     const settings = tabs.some((t) => t.href === current)
@@ -341,8 +373,62 @@ export class Shell {
       sidebar(me, nav, current, frame),
       // Shown by menu.ts while the phone's menu is open; a press closes it.
       h("button", { type: "button", class: "scrim", id: "menu-scrim", "aria-label": "Close the menu", hidden: true }),
-      h("div", { class: "col", id: "page" }, topBar(labelOf(route, nav), frame), h("div", { class: "content" }, settings ? h("p", { class: "crumb muted small" }, "Settings") : null, settings, frameTables(page))),
+      h("div", { class: "col", id: "page" }, topBar(labelOf(route, nav), frame), h("div", { class: "content" }, this.#noticesNode(), settings ? h("p", { class: "crumb muted small" }, "Settings") : null, settings, frameTables(page))),
     );
+  }
+
+  // The running count, how many move, and this user's notices about work
+  // that ended (issue #261). Null when it could not be read: the menu then
+  // shows no number.
+  async #summary(): Promise<ActivitySummary | null> {
+    try {
+      return await this.#client.activitySummary();
+    } catch {
+      return null;
+    }
+  }
+
+  #noticesNode(): VNode {
+    return noticesRegion(this.#notices, async (id) => {
+      try {
+        await this.#client.dismissNotice(id);
+      } catch {
+        // It shows again on the next render.
+      }
+      this.#notices = this.#notices.filter((n) => n.id !== id);
+      if (this.#replace) this.#replace(this.#noticesNode());
+      else this.#rerender();
+    });
+  }
+
+  // What a poll read, put in place by id: the badges, the notices, each
+  // shown row's status and the Activity list. The rest of the page, a form
+  // being typed in included, stays as it is.
+  #applyActivity(summary: ActivitySummary, list: readonly ActivityInfo[] | null): void {
+    const replace = this.#replace;
+    this.#notices = summary.notices;
+    if (!replace) return this.#rerender();
+    replace(runningCount(summary.running, "activity-count"));
+    replace(runningCount(summary.running, "activity-count-bar"));
+    replace(this.#noticesNode());
+    if (!list) return;
+    if (this.#route === "store") for (const node of this.#store.activityNodes(list)) replace(node);
+    if (this.#route === "activity") replace(this.#activity.list(list));
+  }
+
+  // The page is shown again (it was hidden): ask for activity now.
+  pageShown(): void {
+    if (this.#polls) this.#poller.kick();
+  }
+
+  // One poll, as the timer would run it. For tests.
+  pollActivity(): Promise<void> {
+    return this.#poller.tick();
+  }
+
+  // Whether a poll waits on the timer. For tests.
+  get polling(): boolean {
+    return this.#poller.scheduled;
   }
 
   // How many approvals wait, for the menu. Null when it could not be read:
@@ -380,6 +466,8 @@ export class Shell {
       case "approvals":
         this.#inbox ??= new ApprovalInbox({ client: this.#client, onChange: this.#rerender, format: this.#format });
         return this.#inbox.render(route.filter);
+      case "activity":
+        return this.#activity.render();
       case "not-found":
         return h("section", {}, h("h1", {}, "Page not found"), h("p", {}, h("a", { href: "#/" }, "Back to Home")));
     }

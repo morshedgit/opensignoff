@@ -17,6 +17,10 @@ export type Handlers = {
   // On a text box: called with what the box holds each time the person
   // changes it (a key, a paste, the search box's own clear button).
   input?: (value: string) => void;
+  // Issue #261: the label a button shows while its click (or a form's
+  // submit button while its submit) runs, such as "Sending…". The control
+  // is disabled until the request returns; the rest of the page stays.
+  busy?: string;
 };
 
 export type VElement = {

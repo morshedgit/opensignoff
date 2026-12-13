@@ -41,6 +41,7 @@ Everything else (templates, lists, campaigns, page builders, automations) is a p
 | `worker/kernel/team.ts` | In-app notifications to workspace users |
 | `worker/kernel/uninstall.ts` | Uninstalling a plugin (section 13) |
 | `worker/kernel/time.ts` | Durations and cron matching |
+| `worker/kernel/activity.ts` | Activity: one status record per piece of background work (section 24) |
 
 Tests: `scripts/slim-core.test.ts` runs the whole core over MCP (plugins for templates, segments, campaigns and a page with a form, written in the test as an AI client would write them). Others: `scripts/kernel.test.ts`, `scripts/flow.test.ts`, `scripts/approval-outcomes.test.ts`, `scripts/email-channel.test.ts`, `scripts/public-site.test.ts`, `scripts/unsubscribe.test.ts`, `scripts/contact-deletion.test.ts`, `scripts/contact-fields.test.ts`, `scripts/senders.test.ts`, and the plain Node unit tests (`*.unit.test.ts`).
 
@@ -104,6 +105,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `POST /api/senders` | owner, marketer | asks to add a sender identity: a `kernel.sender` ticket an Owner decides (section 23) |
 | `POST /api/settings/business`, `/email`, `/sending` | owner | |
 | `GET /api/notifications`; `POST /api/notifications/:id/read` | any role | the user's own |
+| `GET /api/activity?item=`; `GET /api/activity/:id`; `GET /api/activity/summary` | any role | section 24; a waiting approval only for who may read it |
 
 ## 4. Vault
 
@@ -186,11 +188,11 @@ Tickets live in the `ApprovalQueue` Durable Object, one per workspace. Deciding 
 - **While a plugin handles a `form.sent`** from its own page, it may send an approved automation item to the contact of that post (section 21).
 - **Event loops.** Every event carries its causation chain. The kernel never delivers an event to a plugin whose handler is already on the chain (no echo), stops a chain at 5 handler hops, and lets a plugin cause at most 60 events a minute inside chains and 1,000 core events a minute from writes outside any chain. A cut event is stored as `cut`, logged, and the Owners are told at most once per plugin every 10 minutes.
 - **Per-call stubs.** Every call into a plugin (action, handler, cron, `approvalDecided`, workflow step) gets stubs minted for that call alone. A stub whose call has ended, or that is used more than 5 minutes after its call started, is refused and logged. The Dynamic Worker is loaded with an empty `env`, so no long-lived stub exists in the plugin's isolate.
-- **Cron.** One Cron Trigger, every minute (`cron.ts`). It runs the plugin crons whose five-field UTC schedule matches, sends the next recipients of approved sends (section 21), and deletes expired sessions, old login attempts, old plugin log lines, ended form counter windows and old sending counters.
+- **Cron.** One Cron Trigger, every minute (`cron.ts`). It runs the plugin crons whose five-field UTC schedule matches, sends the next recipients of approved sends (section 21), deletes expired sessions, old login attempts, old plugin log lines, ended form counter windows and old sending counters, and fails plugin activity that reported nothing for a day (section 24).
 
 ## 13. Uninstall
 
-An Owner asks (Plugins screen or MCP `request_uninstall`); the ask becomes a `kernel.uninstall` ticket only an Owner can approve. Approving it stops the plugin's actions, handlers, crons and workflow runs, withdraws its pending tickets, takes its public pages down, withdraws its send approvals and cancels its emails not yet sent, removes its keys and removes it from the registry. Its log stays. Its database, its contact field values and its store things are kept for 30 days (or deleted at once if the ticket says so); a later install of the same name chooses to restore them or start clean. docs/loader.md has the details.
+An Owner asks (Plugins screen or MCP `request_uninstall`); the ask becomes a `kernel.uninstall` ticket only an Owner can approve. Approving it stops the plugin's actions, handlers, crons and workflow runs, fails its running activity, withdraws its pending tickets, takes its public pages down, withdraws its send approvals and cancels its emails not yet sent, removes its keys and removes it from the registry. Its log stays. Its database, its contact field values and its store things are kept for 30 days (or deleted at once if the ticket says so); a later install of the same name chooses to restore them or start clean. docs/loader.md has the details.
 
 ## 14. Published pages
 
@@ -288,3 +290,21 @@ A plugin lists the details it keeps on contacts in `manifest.contactFields` (doc
 - **On a send approval.** A kind that registers send approval may name the field that holds the sender (`approval.sender`, docs/store.md section 9). At the ask the kernel reads it, checks that the identity exists for the channel and that the item's creator and last editor may use it, and freezes it (`item_approvals.sender`); with no field or no value, the channel's default. The card shows it, with its Reply-To. Every `GATE.send` under the item goes from it; an optional `from` must be the same address, or the send is refused. Delivery checks again that the identity is still as approved. A plugin can never send from an address that is not an identity.
 - **Consent and unsubscribe** stay per business and per channel, never per identity: email consent does not cover SMS.
 - `GET /api/senders` lists the identities the user may use (an Owner: all of them); the app's item form offers them for the sender field. MCP `list_senders` does the same for an AI client.
+
+## 24. Activity
+
+`activity.ts` (issue #261). Work that goes on after a tap has one status record that the app (`GET /api/activity`, the Activity screen, a store row) and MCP (`list_activity`, `get_activity`) read the same way. Each record has a state (`queued`, `running`, `waiting` for an approval, the daily limit or the plugin's next step, `done`, `failed`), progress (`done` of `total`), a short message, the store item it belongs to, who started it, and when it started, changed and ended.
+
+Only what plugins report is stored (table `activity`, migration `0038_activity`). The rest is read where it already lives, and activity writes nothing there:
+
+| Id | What | Read from |
+|----|------|-----------|
+| `plugin:<handle>` | Longer plugin work reported through `ACTIVITY` (docs/contract.md section 5) | `activity` |
+| `send:<approval id>` | The emails under an approved item that covers a list of people (an automation has no end and is left out): "n of m sent", "the rest tomorrow" while emails wait for the daily limit, done once every person still in its audience is settled (a deleted contact leaves it) or the approval ended; people are counted, not send rows | `item_approvals`, `sends` (read only) |
+| `workflow:<instance id>` | A plugin workflow run: running, waiting for its next step, done, or failed with the step (and, for Owners only, the error or stop reason: it is the plugin log's) | `workflow_runs` |
+| `approval:<ticket id>` | A ticket waiting for a decision, for the users who may read it (section 9), with the item for a send ask | the approval queue |
+
+- **Listed:** what runs and what finished in the last 7 days, newest first, at most 100; `?item=` (once per thing, at most 100) keeps those store things' records, looked up by item. Any role reads it.
+- **The running count** (the menu's badge) counts what is not finished, approvals left out (they have their own badge). `GET /api/activity/summary` is D1 only: the count, how many move (queued or running; the app polls only while one does) and the user's unread notices about ended work.
+- **Telling.** When a plugin record ends, the person who started it gets an in-app notice (source `activity`), shown at the top of every page until dismissed; a failure nobody started goes to the Owners. Uninstall tells them too. Sends and workflows add no notice of their own here: failed approved actions already notify (section 9).
+- **Limits and tidying.** A record's `item` must be a thing of one of the reporting plugin's own kinds. At most 50 running records per plugin and 1,000 started per plugin per UTC day, both checked in the one statement that inserts the record, so parallel starts cannot pass them; titles up to 120 characters, messages up to 200. The cron fails a record that reported nothing for 24 hours and deletes finished ones after 30 days. Uninstall fails the plugin's running records. Deleting a contact sweeps its id and email from titles and messages (section 20).

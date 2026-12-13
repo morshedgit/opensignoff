@@ -23,6 +23,7 @@ import { addSuppression } from "./suppression.ts";
 import { contactFieldValues } from "./contact-fields.ts";
 import { searchContacts } from "./contact-search.ts";
 import { deliverSends } from "./sends.ts";
+import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -452,5 +453,34 @@ app.post("/embed", async (c) => {
 });
 
 app.get("/fake-core/log", async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));
+
+// Activity (issue #261): plugin records written as a test needs them (old,
+// or many), a workflow run's kernel row, and the cron's tidy at a given time.
+app.post("/activity/seed", async (c) => {
+  const b = await c.req.json<{ plugin: string; count?: number; state?: string; title?: string; message?: string; startedAt?: string; updatedAt?: string; finishedAt?: string | null; startedBy?: string | null }>();
+  const db = await database(c.env);
+  const at = new Date().toISOString();
+  const ids: string[] = [];
+  const stmts = [];
+  for (let i = 0; i < (b.count ?? 1); i++) {
+    const id = crypto.randomUUID();
+    ids.push(id);
+    stmts.push(
+      db
+        .prepare("INSERT INTO activity (id, plugin, title, item, state, done, total, message, started_by, started_at, updated_at, finished_at) VALUES (?, ?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?)")
+        .bind(id, b.plugin, b.title ?? "Seeded", b.state ?? "done", b.message ?? null, b.startedBy ?? null, b.startedAt ?? at, b.updatedAt ?? b.startedAt ?? at, b.finishedAt === undefined ? (b.state === "running" ? null : at) : b.finishedAt),
+    );
+  }
+  for (let i = 0; i < stmts.length; i += 100) await db.batch(stmts.slice(i, i + 100));
+  return c.json({ ids });
+});
+app.get("/activity/:id", async (c) => c.json({ row: await (await database(c.env)).prepare("SELECT * FROM activity WHERE id = ?").bind(c.req.param("id")).first() }));
+app.post("/activity/tidy", async (c) => c.json({ failed: await tidyActivity(c.env, (await c.req.json<{ now: number }>()).now) }));
+app.post("/workflow-row/seed", async (c) => {
+  const b = await c.req.json<{ instanceId: string; plugin: string; workflow: string; phase: string; outcome?: unknown }>();
+  const at = new Date().toISOString();
+  await (await database(c.env)).prepare("INSERT INTO workflow_runs (instance_id, plugin, workflow, phase, outcome, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(b.instanceId, b.plugin, b.workflow, b.phase, b.outcome === undefined ? null : JSON.stringify(b.outcome), at, at).run();
+  return c.json({ ok: true });
+});
 
 export default app;

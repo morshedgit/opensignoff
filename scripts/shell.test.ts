@@ -2432,8 +2432,8 @@ describe("sidebar and Home (issue #154)", () => {
   test("the sections: Home, Contacts, Approvals, one entry per kind from the store, Plugins and Settings by role; kind text is text", async () => {
     const owner = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/"));
     const bar = byId(owner, "sidebar");
-    assert.deepEqual(links(bar).filter((l) => l !== "#/"), ["#/contacts", "#/approvals", "#/store/event-checkin.session", "#/plugins", "#/settings/business"]);
-    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Approvals", "Plugins", "Settings"]);
+    assert.deepEqual(links(bar).filter((l) => l !== "#/"), ["#/contacts", "#/approvals", "#/activity", "#/store/event-checkin.session", "#/plugins", "#/settings/business"]);
+    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Approvals", "Activity", "Plugins", "Settings"]);
     // Issue #210: Settings is one entry; the four settings pages are tabs to each other.
     assert.equal(byId(bar, "nav-settings").attrs.href, "#/settings/business");
     const ownerTabs = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "settings-tabs");
@@ -2663,7 +2663,7 @@ describe("sidebar and Home (issue #154)", () => {
     await byId(view, "act-sendCampaign-c-2").on.click!();
     assert.ok(kernel.requests.slice(before).some((r) => /POST \/api\/plugins\/campaigns\/actions\/sendCampaign/.test(r)), kernel.requests.slice(before).join());
     view = await page();
-    assert.match(textContent(byId(view, "result-c-2")), /pending_approval.*ap-c-2/);
+    assert.equal(textContent(byId(view, "result-c-2")), "Asked for approval. It waits in Approvals.");
     assert.equal(findAll(view, (e) => /^result-/.test(e.attrs.id ?? "")).length, 1);
 
     // An action that fails shows its error on the row.
@@ -3239,6 +3239,200 @@ describe("build", () => {
   });
 });
 
+describe("activity: every tap answers at once, background work has a status (issue #261)", () => {
+  const T0 = "2026-12-13T10:00:00.000Z";
+  const work = (over: Record<string, unknown>) =>
+    ({ id: "plugin:h1", kind: "plugin", plugin: "campaigns", title: "Import", state: "running", done: 1, total: 4, message: "Importing", item: "c-1", startedBy: "u1", startedAt: T0, updatedAt: T0, finishedAt: null, link: null, ...over }) as FakeKernel["activity"][number];
+  async function store() {
+    const kernel = await createFakeKernel({ seed: false });
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    kernel.things.push({ id: "c-1", kind: "campaigns.campaign", owner: "core", name: "Spring", data: { subject: "Hi", audience: "Locals", status: "draft" }, revision: 1, updatedAt: T0, updatedBy: null });
+    return kernel;
+  }
+  const settle = async () => {
+    for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r));
+  };
+  const last = (nodes: VNode[], id: string) => nodes.filter((n) => n.kind === "el" && n.attrs.id === id).at(-1);
+
+  test("a row button shows its busy state, takes no second press, and shows the result in place without drawing the page again", async () => {
+    const kernel = await store();
+    const base = httpClient("http://kernel.test/api", kernel.fetch);
+    let calls = 0;
+    let release: () => void = () => {};
+    let answer: () => Promise<unknown> = () => base.runAction("campaigns", "sendCampaign", { id: "c-1" });
+    const client: KernelClient = {
+      ...base,
+      runAction: () => {
+        calls++;
+        return new Promise((resolve, reject) => (release = () => void answer().then(resolve, reject)));
+      },
+    };
+    const replaced: VNode[] = [];
+    let rerenders = 0;
+    const shell = new Shell(client, () => void rerenders++, FORMAT, { replace: (n) => void replaced.push(n) });
+    const dom = toDom(await shell.render(parseHash("#/store/campaigns.campaign")), new FakeDocument() as unknown as Document) as unknown as FakeElement;
+    const button = dom.find((e) => e.attrs.get("id") === "act-sendCampaign-c-1")!;
+    assert.equal(button.textContent, "Send");
+
+    await button.dispatch("click", {});
+    assert.equal(button.disabled, true, "disabled while it runs");
+    assert.equal(button.textContent, "Working…");
+    assert.equal(button.attrs.get("aria-busy"), "true");
+    await button.dispatch("click", {});
+    assert.equal(calls, 1, "a second press while it runs does nothing");
+
+    release();
+    await settle();
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, "Send");
+    assert.equal(rerenders, 0, "the page was not drawn again");
+    const cell = last(replaced, "actions-c-1")!;
+    assert.equal(textContent(byId(cell, "result-c-1")), "Asked for approval. It waits in Approvals.");
+    assert.equal(byId(cell, "result-c-1").attrs.role, "status");
+
+    // Longer work answers "Started"; an error shows in plain words, as an alert.
+    answer = async () => ({ started: "h1" });
+    await button.dispatch("click", {});
+    release();
+    await settle();
+    assert.equal(textContent(byId(last(replaced, "actions-c-1")!, "result-c-1")), "Started. Its progress shows on this row and in Activity.");
+    answer = async () => {
+      throw new KernelApiError(500, "action.failed", "The action failed: the partner is down");
+    };
+    await button.dispatch("click", {});
+    release();
+    await settle();
+    const failed = byId(last(replaced, "actions-c-1")!, "result-c-1");
+    assert.equal(textContent(failed), "The action failed: the partner is down");
+    assert.equal(failed.attrs.role, "alert");
+    assert.equal(rerenders, 0);
+  });
+
+  test("the list asks for the status of its own rows by id; a handler that throws at once still frees its button", async () => {
+    const kernel = await store();
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    await shell.render(parseHash("#/store/campaigns.campaign"));
+    assert.ok(kernel.requests.includes("GET /api/activity?item=c-1"), kernel.requests.join("\n"));
+    assert.ok(!kernel.requests.includes("GET /api/activity"), "not the workspace-wide list");
+
+    const dom = toDom(hOn("button", { type: "button" }, { click: () => { throw new Error("boom"); }, busy: "Working…" }, "Go"), new FakeDocument() as unknown as Document) as unknown as FakeElement;
+    const logged: unknown[] = [];
+    const log = console.error;
+    console.error = (e: unknown) => void logged.push(e);
+    try {
+      await dom.dispatch("click", {});
+      await settle();
+      assert.equal(dom.disabled, false);
+      assert.equal(dom.attrs.get("aria-busy"), "false");
+      assert.equal(dom.textContent, "Go");
+      assert.equal((logged[0] as Error).message, "boom", "logged for the developer");
+    } finally {
+      console.error = log;
+    }
+  });
+
+  test("a plugin's progress updates its row without a reload; a failure is shown to the person who started it; nothing polls while the page is hidden", async () => {
+    const kernel = await store();
+    kernel.activity.push(work({ title: "Import ‮" }));
+    const replaced: VNode[] = [];
+    let rerenders = 0;
+    let visible = true;
+    const timers: number[] = [];
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => void rerenders++, FORMAT, {
+      replace: (n) => void replaced.push(n),
+      timer: (ms) => {
+        timers.push(ms);
+        return () => {};
+      },
+      visible: () => visible,
+    });
+    const view = await shell.render(parseHash("#/store/campaigns.campaign"));
+    assert.equal(textContent(byId(view, "activity-c-1")), "Running: 1 of 4, Importing");
+    assert.equal(textContent(byId(view, "activity-count")), "1");
+    assert.equal(byId(view, "activity-count-bar").attrs.hidden, undefined);
+    assert.equal(shell.polling, true, "something moves: a poll waits");
+    assert.ok(timers.every((ms) => ms >= 1000), "a modest rate");
+
+    kernel.activity[0] = work({ done: 3, message: "Almost there" });
+    await shell.pollActivity();
+    assert.equal(textContent(last(replaced, "activity-c-1")!), "Running: 3 of 4, Almost there");
+    assert.equal(shell.polling, true);
+
+    // It fails: the row says so, and the person who started it is told in
+    // the notices at the top of whatever page they are on.
+    kernel.activity[0] = work({ state: "failed", done: 3, message: "The partner refused row 4", finishedAt: T0 });
+    kernel.notices.push({ id: "n-1", title: "Failed: Import", body: "The partner refused row 4", createdAt: T0 });
+    await shell.pollActivity();
+    const row = last(replaced, "activity-c-1")!;
+    assert.equal(textContent(row), "Failed: 3 of 4, The partner refused row 4");
+    assert.equal(row.attrs.role, "alert");
+    const notices = last(replaced, "activity-notices")!;
+    assert.match(textContent(notices), /Failed: Import.*The partner refused row 4/);
+    assert.equal(byId(notices, "notice-n-1").attrs.role, "alert");
+    assert.equal(last(replaced, "activity-count")!.kind === "el" && (last(replaced, "activity-count") as VElement).attrs.hidden, "", "no work runs: the badge hides");
+    assert.equal(shell.polling, false, "nothing moves: polling stops");
+    assert.equal(rerenders, 0, "only the parts by id changed");
+    // On another page the notice is there too, until dismissed.
+    const home = await shell.render(parseHash("#/"));
+    assert.match(textContent(byId(home, "activity-notices")), /Failed: Import/);
+    await byId(home, "notice-dismiss-n-1").on.click!();
+    assert.equal(kernel.notices.length, 0);
+    assert.equal(textContent(last(replaced, "activity-notices")!), "");
+
+    // A hidden page is not polled, and asks again once shown.
+    kernel.activity.push(work({ id: "plugin:h2", item: "c-1", done: 0 }));
+    await shell.render(parseHash("#/store/campaigns.campaign"));
+    visible = false;
+    const before = kernel.requests.length;
+    await shell.pollActivity();
+    assert.equal(kernel.requests.length, before, "no request while hidden");
+    assert.equal(shell.polling, false);
+    visible = true;
+    shell.pageShown();
+    assert.equal(shell.polling, true);
+  });
+
+  test("a send held by the daily limit shows n of m sent, the rest tomorrow, on its item and in Activity; waiting work is not polled", async () => {
+    const kernel = await store();
+    kernel.activity.push(
+      work({ id: "send:ap-1", kind: "send", title: "Emails: Spring", state: "waiting", done: 1, total: 3, message: "1 of 3 sent, the rest tomorrow", startedBy: null, link: "#/approvals/all" }),
+      work({ id: "approval:ap-9", kind: "approval", title: "Campaign \"Autumn\"", state: "waiting", done: null, total: null, message: "Waiting for approval", item: "c-9", link: "#/approvals" }),
+    );
+    const timers: number[] = [];
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { replace: () => {}, timer: (ms) => (timers.push(ms), () => {}) });
+    const list = await shell.render(parseHash("#/store/campaigns.campaign"));
+    assert.equal(textContent(byId(list, "activity-c-1")), "Waiting: 1 of 3 sent, the rest tomorrow");
+    assert.equal(textContent(byId(list, "activity-count")), "1", "approvals have their own badge");
+    assert.equal(shell.polling, false, "waiting for tomorrow is not polled");
+
+    assert.deepEqual(parseHash("#/activity"), { kind: "activity" });
+    const page = await shell.render(parseHash("#/activity"));
+    assert.equal(byId(page, "nav-activity").attrs["aria-current"], "page");
+    const rows = findAll(byId(page, "activity-list"), (e) => e.tag === "tr" && /^work-/.test(e.attrs.id ?? ""));
+    assert.deepEqual(rows.map((r) => r.attrs.id), ["work-send-ap-1", "work-approval-ap-9"]);
+    assert.match(textContent(rows[0]), /Emails: Spring.*plugin: campaigns.*Waiting.*1 of 3.*1 of 3 sent, the rest tomorrow/);
+    assert.equal(byTag(rows[0], "a")[0].attrs.href, "#/approvals/all");
+    assert.match(textContent(rows[1]), /Waiting for approval/);
+    // Plugin text stays text.
+    assert.equal(findAll(page, (e) => e.tag === "b").length, 0);
+    // Empty.
+    kernel.activity.length = 0;
+    assert.match(textContent(await shell.render(parseHash("#/activity"))), /Nothing is running/);
+  });
+
+  test("Activity is in the menu for every role, and a shell whose client cannot read it still renders", async () => {
+    for (const role of ["owner", "marketer", "staff"] as const) {
+      const kernel = await createFakeKernel({ seed: false, role });
+      const bar = byId(await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT).render(parseHash("#/")), "sidebar");
+      assert.ok(findAll(bar, (e) => e.tag === "a").some((a) => a.attrs.href === "#/activity"), role);
+    }
+    const base = httpClient("http://kernel.test/api", (await createFakeKernel({ seed: false })).fetch);
+    const broken: KernelClient = { ...base, activitySummary: async () => Promise.reject(new Error("down")) };
+    const view = await new Shell(broken, () => {}, FORMAT).render(parseHash("#/"));
+    assert.equal(byId(view, "activity-count").attrs.hidden, "");
+  });
+});
+
 // ---------------------------------------------------------------- fake DOM
 // Just enough of the DOM for toDom: createElement, createTextNode,
 // setAttribute, appendChild, addEventListener. Writing innerHTML throws.
@@ -3270,6 +3464,14 @@ class FakeElement extends FakeNode {
   set innerHTML(_: string) {
     this.doc.htmlWrites++;
     throw new Error("innerHTML must not be used");
+  }
+  // Text only, as the DOM's textContent: setting it leaves one text node.
+  get textContent(): string {
+    return this.childNodes.map((c) => (c instanceof FakeText ? c.data : c instanceof FakeElement ? c.textContent : "")).join("");
+  }
+  set textContent(v: string) {
+    this.childNodes.length = 0;
+    this.appendChild(new FakeText(v));
   }
   setAttribute(name: string, value: string) {
     this.attrs.set(name, String(value));

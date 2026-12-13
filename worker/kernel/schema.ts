@@ -1091,6 +1091,31 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `ALTER TABLE item_approvals ADD COLUMN sender TEXT`,
     ],
   },
+  {
+    // Issue #261 (docs/kernel.md section 24): the work plugins report
+    // through ACTIVITY (activity.report). Sends, workflow runs and waiting
+    // approvals are read where they live; only plugin reports are kept here.
+    name: "0038_activity",
+    statements: [
+      `CREATE TABLE activity (
+        id TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        title TEXT NOT NULL,
+        item TEXT,
+        state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed')),
+        done INTEGER,
+        total INTEGER,
+        message TEXT,
+        started_by TEXT,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT
+      )`,
+      `CREATE INDEX activity_state ON activity (state, updated_at)`,
+      `CREATE INDEX activity_plugin ON activity (plugin, state)`,
+      `CREATE INDEX activity_started ON activity (started_at)`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

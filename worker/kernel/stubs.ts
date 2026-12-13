@@ -21,7 +21,7 @@
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -41,6 +41,7 @@ import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
 import { askItem, itemStatus, queueSend, sendUnder } from "./sends.ts";
 import { askPublish, unpublishPage } from "./pages.ts";
+import { ActivityInputError, finishActivity, progressActivity, startActivity } from "./activity.ts";
 
 export type StubProps = {
   plugin: string;
@@ -81,6 +82,7 @@ export const STUB_CLASSES: Record<string, string> = {
   GATE: "GateStub",
   HTTP: "HttpStub",
   STORE: "StoreStub",
+  ACTIVITY: "ActivityStub",
 };
 
 export function allow(props: StubProps, binding: string, method: string): void {
@@ -372,5 +374,36 @@ export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "STORE", "delete", [kind, id]);
     const m = await installedManifest(this.env, this.ctx.props.plugin);
     await storeCall(() => things.removeThing(this.env, kind, id, { kind: "plugin", manifest: m }));
+  }
+}
+
+// ACTIVITY (activity.report, issue #261; activity.ts): the plugin reports
+// how its longer work goes. A handle belongs to the plugin that started it,
+// and is used from later calls (a workflow step, an event, a cron): the
+// record outlives the call that started it.
+async function activityCall<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ActivityInputError) throw new Error(`ACTIVITY: ${err.message}`);
+    throw err;
+  }
+}
+export class ActivityStub extends WorkerEntrypoint<KernelEnv, StubProps> {
+  async start(work: ActivityStart): Promise<string> {
+    await admit(this.env, this.ctx.props, "ACTIVITY", "start");
+    await spy(this.env, this.ctx.props, "ACTIVITY", "start", [work ?? null]);
+    // The person whose action (or workflow run) this is.
+    return activityCall(() => startActivity(this.env, this.ctx.props.plugin, work, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null));
+  }
+  async progress(handle: string, progress: ActivityProgress): Promise<void> {
+    await admit(this.env, this.ctx.props, "ACTIVITY", "progress");
+    await spy(this.env, this.ctx.props, "ACTIVITY", "progress", [handle, progress ?? null]);
+    await activityCall(() => progressActivity(this.env, this.ctx.props.plugin, handle, progress));
+  }
+  async finish(handle: string, result: ActivityFinish): Promise<void> {
+    await admit(this.env, this.ctx.props, "ACTIVITY", "finish");
+    await spy(this.env, this.ctx.props, "ACTIVITY", "finish", [handle, result ?? null]);
+    await activityCall(() => finishActivity(this.env, this.ctx.props.plugin, handle, result));
   }
 }

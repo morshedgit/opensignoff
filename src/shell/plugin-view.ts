@@ -140,7 +140,7 @@ export class PluginView {
       "div",
       { class: "component card" },
       def.title ? h("h3", {}, def.title) : null,
-      hOn("form", { class: "form", id: `form-${def.id}` }, { submit: (v) => this.submitForm(def, v) }, fields, status, h("button", { type: "submit", class: "primary" }, def.submitLabel ?? "Submit")),
+      hOn("form", { class: "form", id: `form-${def.id}` }, { submit: (v) => this.submitForm(def, v), busy: "Sending…" }, fields, status, h("button", { type: "submit", class: "primary" }, def.submitLabel ?? "Submit")),
     );
   }
 
@@ -215,7 +215,7 @@ export class PluginView {
           ? hOn(
               "form",
               { class: "move" },
-              { submit: (v) => this.moveCard(def, row.id, String(v.to ?? "")) },
+              { submit: (v) => this.moveCard(def, row.id, String(v.to ?? "")), busy: "Moving…" },
               h(
                 "select",
                 { name: "to", "aria-label": "Move to" },

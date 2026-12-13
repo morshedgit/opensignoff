@@ -108,8 +108,30 @@ export type FakeKernel = {
   // Sending limits (issue #164), as GET /api/settings/sending answers them.
   sending: { sendRecipients: number; dailyMessages: number; pendingPerPlugin: number };
   sendingChanges: { at: string; by: string; byName: string | null; setting: string; from: number; to: number; raised: boolean }[];
+  // Activity (issue #261): the records GET /api/activity lists as they are
+  // (a test writes them, newest first), and the signed-in user's unread
+  // notices. The running count and how many move come from the records.
+  readonly activity: ActivityRecord[];
+  readonly notices: { id: string; title: string; body: string; createdAt: string }[];
   // Every request the fixture answered, as "GET /api/..." (for tests).
   readonly requests: string[];
+};
+
+export type ActivityRecord = {
+  id: string;
+  kind: "plugin" | "send" | "workflow" | "approval";
+  plugin: string | null;
+  title: string;
+  state: "queued" | "running" | "waiting" | "done" | "failed";
+  done: number | null;
+  total: number | null;
+  message: string | null;
+  item: string | null;
+  startedBy: string | null;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  link: string | null;
 };
 
 // What the fixture keeps for one contact and channel (issue #218): the
@@ -717,12 +739,33 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     return null;
   }
 
+  const activity: ActivityRecord[] = [];
+  const notices: FakeKernel["notices"] = [];
+  const unfinished = (a: ActivityRecord) => a.kind !== "approval" && (a.state === "queued" || a.state === "running" || a.state === "waiting");
+
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
     requests.push(`${request.method} ${url.pathname}${url.search}`);
     const path = url.pathname.replace(/\/+$/, "");
     const m = (re: RegExp) => path.match(re);
     let match: RegExpMatchArray | null;
+    if (path === "/api/activity" || path.startsWith("/api/activity/") || path.startsWith("/api/notifications/")) {
+      if (!signedIn) return error(401, "auth.required", "Sign in first.");
+      if (request.method === "GET" && path === "/api/activity/summary") {
+        return json(200, { running: activity.filter(unfinished).length, moving: activity.filter((a) => a.state === "queued" || a.state === "running").length, notices: notices as never });
+      }
+      if (request.method === "GET" && path === "/api/activity") {
+        const items = url.searchParams.has("item") ? url.searchParams.getAll("item") : null;
+        return json(200, { activity: activity.filter((a) => !items || (a.item !== null && items.includes(a.item))) as never, running: activity.filter(unfinished).length });
+      }
+      if (request.method === "POST" && (match = m(/^\/api\/notifications\/([^/]+)\/read$/))) {
+        const i = notices.findIndex((n) => n.id === decodeURIComponent(match![1]));
+        if (i < 0) return error(404, "notification.unknown", "No such notification.");
+        notices.splice(i, 1);
+        return json(200, { ok: true });
+      }
+      return error(404, "route.unknown", "No such route.");
+    }
     if (/^\/api\/(setup|login|logout|me|users|invites|mcp)(\/|$)/.test(path)) {
       if (request.method === "POST" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
       const r = await identity(request, path);
@@ -908,6 +951,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     },
     sending: state.sending,
     sendingChanges: state.sendingChanges,
+    activity,
+    notices,
     requests,
   };
 }

@@ -114,6 +114,7 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     ...sweep("plugin_log", ["message", "data"]),
     ...sweep("notifications", ["title", "body"]),
     ...sweep("workflow_runs", ["outcome"]),
+    ...sweep("activity", ["title", "message"]),
     // The contact leaves every approval's frozen list (its address with it)
     // and every email to it goes, sent or queued, so nothing waiting or
     // approved later reaches it.
