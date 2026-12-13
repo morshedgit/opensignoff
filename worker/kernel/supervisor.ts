@@ -9,7 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, effectiveScopes, migrationFiles, SCOPES, roleMayRun, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import { compilePlugin } from "./compile.ts";
+import { compilePlugin, type Compiled } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
@@ -54,8 +54,9 @@ export type KeptData = { name: string; version: string; hash: string; uninstalle
 // One plugin call's time inside the supervisor, in milliseconds (issue #266):
 // reading the installed row and manifest, minting the stubs, and the facet
 // call (starting the sandbox when cold, then the handler). `handler` is read
-// inside the sandbox; `compile` is set only when this call compiled code.
-export type CallTiming = { supervisor: number; read: number; stubs: number; facet: number; handler: number; cold: boolean; compile?: number };
+// inside the sandbox; `cold` says this call started the sandbox. No call
+// compiles: the code was compiled when it was installed.
+export type CallTiming = { supervisor: number; read: number; stubs: number; facet: number; handler: number; cold: boolean };
 
 export type InstallResult = { ok: true; name: string; version: string; hash: string; appliedMigrations: string[] } | Refusal;
 
@@ -84,12 +85,16 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // running until it settles, but can no longer reach the kernel.
   // In memory only: a restarted supervisor has no running calls.
   #calls = new Map<string, number>();
-  // Server timing (issue #266): how many times the facet was started, and
-  // how long each compile in a loader callback took, so a call can tell
-  // whether it started the sandbox or compiled. In memory only.
+  // Server timing (issue #266): how many times the facet was started, so a
+  // call can tell whether it started the sandbox. And how many times this
+  // supervisor compiled code, which only an install does (a test reads it).
+  // In memory only.
   #starts = 0;
   #compiles = 0;
-  #compileMs = 0;
+
+  compilesForTest(): number {
+    return this.#compiles;
+  }
 
   // Test-only (issue #166): registers a call that never settles and returns
   // its id, so a test can read its state across an uninstall.
@@ -157,6 +162,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       -- Issue #166: set while an uninstalled plugin's database is kept. The
       -- facet, _os_migrations and _os_versions stay; the alarm deletes them
       -- at delete_after. Never set while _os_install has a row.
+      -- Issue #266: the installed version's compiled worker.ts (a Compiled,
+      -- as JSON), written with _os_install, so no call runs the compiler.
+      CREATE TABLE IF NOT EXISTS _os_code (id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL, code TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS _os_uninstalled (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, hash TEXT NOT NULL, uninstalled_at TEXT NOT NULL, delete_after TEXT NOT NULL);
     `);
     // Issue #27: the migrations each kept version's code was written for.
@@ -327,6 +335,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       }
       this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec("DELETE FROM _os_install WHERE id = 1");
+        this.ctx.storage.sql.exec("DELETE FROM _os_code");
         this.ctx.storage.sql.exec(
           "INSERT OR REPLACE INTO _os_uninstalled (id, name, version, hash, uninstalled_at, delete_after) VALUES (1, ?, ?, ?, ?, ?)",
           row.name,
@@ -444,7 +453,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const manifest = report.manifest;
 
     const hash = await bundleHash(bundle);
-    const worker = this.#worker(manifest, hash, bundle["worker.ts"]);
+    // Compiled once, here, and stored with the version (issue #266): a call
+    // that starts the sandbox loads this code and never runs the compiler.
+    const code = await this.#compile(bundle["worker.ts"]);
+    const worker = this.#worker(manifest, hash, code);
     // Compiles and loads the code; a syntax error or a bad default export
     // stops here, before anything changes.
     const shape = (await (worker.getEntrypoint(DESCRIBE_ENTRYPOINT) as unknown as { describe(): Promise<PluginShape> }).describe()) as PluginShape;
@@ -516,6 +528,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       // never reaches the uninstalled plugin's code (manager decision,
       // issue #166). Clean already removed it; restore removes it here.
       if (kept) this.ctx.storage.sql.exec("DELETE FROM _os_versions");
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _os_code (id, hash, code) VALUES (1, ?, ?)", hash, JSON.stringify(code));
       pending.forEach((f, i) => this.ctx.storage.sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", f, hashes[i], now));
       this.ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at, code_migrations) VALUES (?, ?, ?, ?, ?)",
@@ -583,8 +596,6 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // Kernel-known, never from the input. It does not decide who may approve.
     const actor = meta.actor?.userId ?? null;
     const starts = this.#starts;
-    const compiles = this.#compiles;
-    const compileMs = this.#compileMs;
     let t2 = 0;
     const { result, ms } = await this.#call((call) => {
       const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly);
@@ -599,7 +610,6 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       facet: t3 - t2,
       handler: ms,
       cold: this.#starts !== starts,
-      ...(this.#compiles !== compiles ? { compile: this.#compileMs - compileMs } : {}),
     };
     return { ok: true, result, timing };
   }
@@ -641,8 +651,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       if (!worker) {
         const row = this.#row();
         if (!row) throw new Error("plugin is not installed");
-        const bundle = JSON.parse(row.bundle) as Bundle;
-        worker = this.#worker(JSON.parse(bundle["manifest.json"]) as Manifest, row.hash, bundle["worker.ts"]);
+        const stored = this.ctx.storage.sql.exec<{ code: string }>("SELECT code FROM _os_code WHERE hash = ?", row.hash).toArray()[0];
+        // A version stored before compiled code was kept with it (nothing
+        // shipped that way): refused rather than compiled here.
+        if (!stored) throw new Error(`plugin ${row.name} ${row.version} has no compiled code stored; install it again`);
+        worker = this.#worker(JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest, row.hash, JSON.parse(stored.code) as Compiled);
       }
       this.#starts++;
       return { class: worker.getDurableObjectClass(FACET_CLASS, { limits: { ...PLUGIN_LIMITS } }) };
@@ -654,17 +667,13 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // minted per call and passed with the call (issue #23), so there is no
   // long-lived stub in the plugin's isolate to keep or to reach with
   // `import { env } from "cloudflare:workers"`.
-  #worker(manifest: Manifest, hash: string, source: string): WorkerStub {
+  #worker(manifest: Manifest, hash: string, code: Compiled): WorkerStub {
     // A preview has its own loader id namespace, so a real install of the
     // same bundle never reuses the preview's Worker and its preview stubs.
     const p = this.#preview();
     const id = (p ? `${previewName(p.previewId)}:${hash}` : `plugin:${manifest.name}:${hash}`) + this.#salt;
+    const { mainModule, modules } = code;
     return this.env.LOADER.get(id, async () => {
-      const start = Date.now();
-      const { mainModule, modules } = await compilePlugin(source);
-      this.#compiles++;
-      this.#compileMs += Date.now() - start;
-      if (Object.hasOwn(modules, WRAPPER_MODULE)) throw new Error(`module name ${WRAPPER_MODULE} is reserved`);
       return {
         compatibilityDate: COMPAT_DATE,
         mainModule: WRAPPER_MODULE,
@@ -674,6 +683,23 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         limits: { ...PLUGIN_LIMITS },
       };
     });
+  }
+
+  // Compiles worker.ts for an install. The output is stored as JSON, so
+  // every module must be text the loader takes (a string, or { js }, { cjs },
+  // { text } or { json }); anything else refuses the install.
+  async #compile(source: string): Promise<Compiled> {
+    this.#compiles++;
+    const code = await compilePlugin(source);
+    if (Object.hasOwn(code.modules, WRAPPER_MODULE)) throw new Error(`module name ${WRAPPER_MODULE} is reserved`);
+    for (const [name, m] of Object.entries(code.modules)) {
+      if (typeof m === "string") continue;
+      const keys = Object.keys(m);
+      if (keys.length !== 1 || !["js", "cjs", "text", "json"].includes(keys[0]) || (keys[0] !== "json" && typeof (m as Record<string, unknown>)[keys[0]] !== "string")) {
+        throw new Error(`the compiled module ${name} cannot be stored`);
+      }
+    }
+    return code;
   }
 
   // One stub per granted binding, carrying the methods of the granted scopes
