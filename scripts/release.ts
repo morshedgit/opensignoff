@@ -203,6 +203,8 @@ export function requiredConfig(raw: Raw, classes: readonly string[], digest: str
     assets: { binding: "ASSETS", run_worker_first: true },
     worker_loaders: (raw.worker_loaders as Raw[]).filter((l) => keep(l.binding)).map((l) => ({ binding: os(l.binding) })),
     d1_databases: (raw.d1_databases as Raw[]).filter((d) => keep(d.binding)).map((d) => ({ binding: os(d.binding), database_name: "{instance}-db" })),
+    // Issue #262: the file store, one bucket per instance.
+    r2_buckets: (raw.r2_buckets as Raw[]).filter((b) => keep(b.binding)).map((b) => ({ binding: os(b.binding), bucket_name: "{instance}-files" })),
     durable_objects: { bindings: (raw.durable_objects.bindings as Raw[]).filter((b) => keep(b.name)).map((b) => ({ name: os(b.name), class_name: b.class_name })) },
     exports: Object.fromEntries(doClasses.map((c) => [c, { type: "durable-object", storage: "sqlite" }])),
     migrations,

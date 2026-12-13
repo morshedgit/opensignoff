@@ -75,6 +75,7 @@ export function ourNames(required, instance, appHost) {
     ...required.worker_loaders.map((l) => l.binding),
     ...required.d1_databases.map((d) => d.binding),
     ...required.d1_databases.map((d) => fill(d.database_name, instance)),
+    ...(required.r2_buckets ?? []).flatMap((b) => [b.binding, fill(b.bucket_name, instance)]),
     ...required.durable_objects.bindings.map((b) => b.name),
     ...required.workflows.flatMap((w) => [w.binding, fill(w.name, instance)]),
     ...required.ratelimits.map((l) => l.name),
@@ -166,6 +167,11 @@ export function mergeConfig(text, required, o) {
   const dbs = missing(required.d1_databases, cfg.d1_databases, "binding").map((d) => ({ ...d, database_name: fill(d.database_name, o.instance) }));
   put(["d1_databases"], dbs);
   named("d1_databases", dbs.map((d) => `${d.binding} (${d.database_name})`));
+  // Issue #262: the file store. Like the database, a deploy creates the
+  // bucket when it is missing (R2 must be enabled on the account).
+  const buckets = missing(required.r2_buckets ?? [], cfg.r2_buckets, "binding").map((b) => ({ ...b, bucket_name: fill(b.bucket_name, o.instance) }));
+  put(["r2_buckets"], buckets);
+  named("r2_buckets", buckets.map((b) => `${b.binding} (${b.bucket_name})`));
   const dos = missing(required.durable_objects.bindings, cfg.durable_objects?.bindings, "name");
   put(["durable_objects", "bindings"], dos);
   named("durable_objects", dos.map((b) => `${b.name} (${b.class_name})`));

@@ -110,7 +110,7 @@ async function main(): Promise<void> {
     ...environmentProblems(),
   ]);
 
-  console.log(`  instance ${config.name}: database ${(config.d1_databases as { database_name: string }[])[0]?.database_name}, Workflows ${(config.workflows as { name: string }[]).map((w) => w.name).join(", ")}, rate-limit ids ${(config.ratelimits as { namespace_id: string }[]).map((l) => l.namespace_id).join(", ")}`);
+  console.log(`  instance ${config.name}: database ${(config.d1_databases as { database_name: string }[])[0]?.database_name}, files bucket ${(config.r2_buckets as { bucket_name: string }[] | undefined)?.[0]?.bucket_name}, Workflows ${(config.workflows as { name: string }[]).map((w) => w.name).join(", ")}, rate-limit ids ${(config.ratelimits as { namespace_id: string }[]).map((l) => l.namespace_id).join(", ")}`);
 
   if (args.dryRun) {
     console.log("\n> dry run: the account's names and the Worker's secrets are not checked (that needs a Cloudflare login)");

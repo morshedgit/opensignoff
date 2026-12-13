@@ -352,6 +352,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     const today = {
       worker: "opensignoff",
       database: "opensignoff",
+      bucket: "opensignoff-files",
       workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" },
       ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802" },
     };
@@ -376,16 +377,18 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     const names = (c: Record<string, unknown>) => ({
       worker: [c.name as string],
       database: (c.d1_databases as { database_name: string }[]).map((d) => d.database_name),
+      bucket: (c.r2_buckets as { bucket_name: string }[]).map((b) => b.bucket_name),
       workflows: (c.workflows as { name: string }[]).map((w) => w.name),
       ratelimits: (c.ratelimits as { namespace_id: string }[]).map((l) => l.namespace_id),
     });
     assert.deepEqual(names(a), {
       worker: ["studio-a"],
       database: ["studio-a-db"],
+      bucket: ["studio-a-files"],
       workflows: ["studio-a-approval-workflow", "studio-a-approval-ticket", "studio-a-plugin-workflow", "studio-a-event-delivery"],
       ratelimits: [String(instanceRateLimitBase("studio-a")), String(instanceRateLimitBase("studio-a") + 1)],
     });
-    for (const key of ["worker", "database", "workflows", "ratelimits"] as const) {
+    for (const key of ["worker", "database", "bucket", "workflows", "ratelimits"] as const) {
       const all = [...names(a)[key], ...names(b)[key], ...names(def)[key]];
       assert.equal(new Set(all).size, all.length, `${key} names are disjoint: ${all.join(", ")}`);
     }

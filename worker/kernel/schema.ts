@@ -1116,6 +1116,45 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX activity_started ON activity (started_at)`,
     ],
   },
+  {
+    // Issue #262 (docs/kernel.md section 25): one file store. The bytes move
+    // to R2 (the FILES binding, media.ts); D1 keeps what each file is. No
+    // data is kept: nothing had shipped.
+    // - files: id, a safe file name, the type the kernel found, size, where
+    //   it came from (an upload, or an import with the plugin and the URL),
+    //   who added it and when.
+    // - public_files: files an approved page or email uses, public at
+    //   /_os/m/<id>/<name> from then on.
+    // - media_settings: one row, the Owner's limits (a file, the workspace).
+    name: "0039_media",
+    statements: [
+      `DROP TABLE IF EXISTS public_assets`,
+      `DROP TABLE IF EXISTS assets`,
+      `CREATE TABLE files (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('upload', 'import')),
+        plugin TEXT,
+        source_url TEXT,
+        added_by TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX files_created ON files (created_at, id)`,
+      `CREATE TABLE public_files (
+        file_id TEXT PRIMARY KEY,
+        published_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE media_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        max_file_bytes INTEGER NOT NULL,
+        quota_bytes INTEGER NOT NULL,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

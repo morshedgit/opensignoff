@@ -1,0 +1,444 @@
+// The workspace's files (issue #262, docs/kernel.md section 25): one store
+// in R2, what each file is in D1.
+//
+// - In: an upload from the app (POST /api/files, Owner or Marketer) or over
+//   MCP (upload_file), or MEDIA.import from a plugin's allowed hosts
+//   (scope media.import). The kernel decides the type from the bytes, never
+//   from a name or a header alone, and checks the size against the Owner's
+//   limits (one file, the whole workspace).
+// - Read: MEDIA.list and MEDIA.get (scope media.read) give details, never
+//   bytes; the app shows a file at /api/files/<id>.
+// - Out: a file becomes public at /_os/m/<id>/<name> only when an approved
+//   page or approved item uses it. The ticket lists the files it uses when it
+//   is asked for, the card shows them, and the yes makes exactly those
+//   public. They stay public: an email is read long after it is sent.
+// - A stored file never changes. A plugin that fetches a newer copy gets a
+//   new id, so anything that uses it needs a new approval.
+//
+// Folders, tags, search screens and sources (a CMS, a drive, a design tool)
+// are plugins over media.read and media.import.
+import type { HttpConfig } from "./gateway.ts";
+import { gatewayResponse } from "./gateway.ts";
+import type { KernelEnv } from "./env.ts";
+import { database } from "./schema.ts";
+
+// Plain fields (no parameter properties), so Node's type stripping can load
+// this module in unit tests.
+export class MediaInputError extends Error {
+  readonly status: 400 | 404 | 413 | 415 | 503;
+  readonly code: string;
+  constructor(message: string, status: 400 | 404 | 413 | 415 | 503 = 400, code = "input.invalid") {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+const bad = (m: string, status: MediaInputError["status"] = 400, code = "input.invalid"): never => {
+  throw new MediaInputError(m, status, code);
+};
+
+// The types a file may have. Others are refused.
+export const FILE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"] as const;
+// Shown in place (a thumbnail in the app, an image on a page). Everything
+// else, SVG included, is served as a download, so it never runs.
+export const RASTER_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+const EXTENSIONS: Record<string, string[]> = {
+  "image/png": ["png"],
+  "image/jpeg": ["jpg", "jpeg"],
+  "image/gif": ["gif"],
+  "image/webp": ["webp"],
+  "image/avif": ["avif"],
+  "image/svg+xml": ["svg"],
+  "application/pdf": ["pdf"],
+  "text/plain": ["txt"],
+};
+
+const MIB = 1024 * 1024;
+export const DEFAULT_MEDIA_SETTINGS = { maxFileBytes: 25 * MIB, quotaBytes: 5 * 1024 * MIB };
+// A Worker request body is at most 100 MB on Cloudflare's plans; a file
+// limit above that could never be reached by an upload.
+export const MAX_FILE_BYTES_CEILING = 100 * MIB;
+export const MAX_QUOTA_BYTES = 1024 * 1024 * MIB;
+
+export const PUBLIC_FILE_PATH = "/_os/m/";
+export const previewUrl = (id: string) => `/api/files/${id}`;
+export const publicPath = (id: string, name: string) => `${PUBLIC_FILE_PATH}${id}/${name}`;
+const objectKey = (id: string) => `files/${id}`;
+
+export const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+// A file a text uses: its public address, with or without the name.
+const FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
+
+export type FileSource = "upload" | "import";
+// What the kernel tells about a file: the app, MCP and plugins (MEDIA.get).
+export type FileInfo = {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  // "upload" (a person, in the app or over MCP) or "import" (a plugin).
+  source: FileSource;
+  // The plugin that imported it; null for an upload.
+  plugin: string | null;
+  // Where an imported file was copied from.
+  sourceUrl: string | null;
+  // The workspace user who uploaded it; null for an import.
+  addedBy: string | null;
+  addedAt: string;
+  // Same origin, for the app (any signed-in role).
+  previewUrl: string;
+  // The address on the business site, answered once the file is public.
+  publicPath: string;
+  public: boolean;
+};
+// What a card shows of each file an item or page uses.
+export type FileCard = Pick<FileInfo, "id" | "name" | "contentType" | "size" | "previewUrl" | "publicPath">;
+
+type FileRow = { id: string; name: string; content_type: string; size: number; source: FileSource; plugin: string | null; source_url: string | null; added_by: string | null; created_at: string; published_at?: string | null };
+const COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, p.published_at";
+const FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id";
+
+const info = (r: FileRow): FileInfo => ({
+  id: r.id,
+  name: r.name,
+  contentType: r.content_type,
+  size: r.size,
+  source: r.source,
+  plugin: r.plugin,
+  sourceUrl: r.source_url,
+  addedBy: r.added_by,
+  addedAt: r.created_at,
+  previewUrl: previewUrl(r.id),
+  publicPath: publicPath(r.id, r.name),
+  public: r.published_at != null,
+});
+export const fileCard = (f: FileInfo): FileCard => ({ id: f.id, name: f.name, contentType: f.contentType, size: f.size, previewUrl: f.previewUrl, publicPath: f.publicPath });
+
+function bucket(env: Pick<KernelEnv, "FILES">): R2Bucket {
+  if (!env.FILES) return bad("The file store is not connected (no FILES binding), so files cannot be stored or read.", 503, "files.unavailable");
+  return env.FILES!;
+}
+
+// ---------------------------------------------------------------------------
+// Names and types
+// ---------------------------------------------------------------------------
+
+// A name that is safe in a URL path and a download: letters, digits, dot,
+// dash and underscore, at most 100 characters, ending in the type's
+// extension. "Menu (May) 2026.PDF" becomes "Menu-May-2026.PDF".
+export function safeName(raw: unknown, contentType: string): string {
+  const base = typeof raw === "string" ? (raw.split(/[\\/]/).pop() ?? "") : "";
+  let s = base
+    .normalize("NFKD")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^[-._]+|[-._]+$/g, "");
+  const exts = EXTENSIONS[contentType] ?? [];
+  const ext = /\.([A-Za-z0-9]+)$/.exec(s)?.[1]?.toLowerCase();
+  if (!s) s = "file";
+  if (!ext || !exts.includes(ext)) s = `${s}.${exts[0] ?? "bin"}`;
+  if (s.length > 100) {
+    const tail = s.slice(s.lastIndexOf("."));
+    s = s.slice(0, 100 - tail.length).replace(/[-._]+$/, "") + tail;
+  }
+  return s;
+}
+
+const startsWith = (b: Uint8Array, sig: number[], at = 0) => b.length >= at + sig.length && sig.every((x, i) => b[at + i] === x);
+const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
+
+function utf8(bytes: Uint8Array): string | null {
+  try {
+    const s = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+    return s.includes("\u0000") ? null : s;
+  } catch {
+    return null;
+  }
+}
+
+// The type, from the bytes. Images and PDF by their signature; SVG and plain
+// text are text, told apart by what the uploader said (the name's extension
+// or the declared type) and, for SVG, an <svg element. Null: not a type the
+// store keeps.
+export function detectType(bytes: Uint8Array, name: unknown, declared?: unknown): string | null {
+  if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (startsWith(bytes, [0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a"))) return "image/gif";
+  if (startsWith(bytes, ascii("RIFF")) && startsWith(bytes, ascii("WEBP"), 8)) return "image/webp";
+  if (startsWith(bytes, ascii("ftypavif"), 4) || startsWith(bytes, ascii("ftypavis"), 4)) return "image/avif";
+  if (startsWith(bytes, ascii("%PDF-"))) return "application/pdf";
+  const text = utf8(bytes);
+  if (text === null) return null;
+  const ext = typeof name === "string" ? /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() : undefined;
+  const said = typeof declared === "string" ? declared.split(";")[0].trim().toLowerCase() : "";
+  if ((ext === "svg" || said === "image/svg+xml") && /<svg[\s>]/i.test(text)) return "image/svg+xml";
+  if (ext === "txt" || said === "text/plain") return "text/plain";
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+export type MediaSettings = { maxFileBytes: number; quotaBytes: number; updatedAt: string | null; updatedBy: string | null };
+
+export async function mediaSettings(env: Pick<KernelEnv, "DB">): Promise<MediaSettings> {
+  const db = await database(env);
+  const r = await db.prepare("SELECT max_file_bytes, quota_bytes, updated_at, updated_by FROM media_settings WHERE id = 1").first<{ max_file_bytes: number; quota_bytes: number; updated_at: string; updated_by: string }>();
+  if (!r) return { ...DEFAULT_MEDIA_SETTINGS, updatedAt: null, updatedBy: null };
+  return { maxFileBytes: r.max_file_bytes, quotaBytes: r.quota_bytes, updatedAt: r.updated_at, updatedBy: r.updated_by };
+}
+
+// An Owner's change (POST /api/settings/files). Lowering a limit removes no
+// file; it only refuses new ones over it.
+export async function setMediaSettings(env: Pick<KernelEnv, "DB">, input: Record<string, unknown>, userId: string): Promise<MediaSettings> {
+  for (const k of Object.keys(input)) if (k !== "maxFileBytes" && k !== "quotaBytes") bad(`unknown field ${k}`);
+  const now = await mediaSettings(env);
+  const int = (v: unknown, field: string, min: number, max: number): number => {
+    if (v === undefined) return field === "maxFileBytes" ? now.maxFileBytes : now.quotaBytes;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) bad(`${field} must be a whole number of bytes from ${min} to ${max}`);
+    return v as number;
+  };
+  const maxFileBytes = int(input.maxFileBytes, "maxFileBytes", 1024, MAX_FILE_BYTES_CEILING);
+  const quotaBytes = int(input.quotaBytes, "quotaBytes", 1024, MAX_QUOTA_BYTES);
+  if (quotaBytes < maxFileBytes) bad("quotaBytes must be at least maxFileBytes");
+  const at = new Date().toISOString();
+  const db = await database(env);
+  await db
+    .prepare("INSERT INTO media_settings (id, max_file_bytes, quota_bytes, updated_by, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET max_file_bytes = excluded.max_file_bytes, quota_bytes = excluded.quota_bytes, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
+    .bind(maxFileBytes, quotaBytes, userId, at)
+    .run();
+  return { maxFileBytes, quotaBytes, updatedAt: at, updatedBy: userId };
+}
+
+export async function mediaUsage(env: Pick<KernelEnv, "DB">): Promise<{ files: number; bytes: number }> {
+  const db = await database(env);
+  const r = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files").first<{ n: number; bytes: number }>();
+  return { files: r?.n ?? 0, bytes: r?.bytes ?? 0 };
+}
+
+const mib = (n: number) => `${Math.round((n / MIB) * 10) / 10} MiB`;
+
+// The size checks, before any byte is stored. Two uploads at the same moment
+// can both pass the quota check (it is a sum, not a reservation); the quota
+// is a guard against a runaway plugin, not a bill.
+async function checkSize(env: Pick<KernelEnv, "DB">, size: number, settings?: MediaSettings): Promise<void> {
+  const s = settings ?? (await mediaSettings(env));
+  if (size === 0) bad("the file is empty");
+  if (size > s.maxFileBytes) bad(`a file can be at most ${mib(s.maxFileBytes)} (this one is ${mib(size)})`, 413, "file.too_large");
+  const used = (await mediaUsage(env)).bytes;
+  if (used + size > s.quotaBytes) bad(`the workspace's files would pass its limit of ${mib(s.quotaBytes)} (${mib(used)} is used). An Owner can raise it in Settings.`, 413, "files.quota");
+}
+
+// ---------------------------------------------------------------------------
+// Store
+// ---------------------------------------------------------------------------
+
+export type NewFile = { bytes: Uint8Array; name?: unknown; declaredType?: unknown; source: FileSource; plugin?: string | null; sourceUrl?: string | null; addedBy: string | null };
+
+export async function storeFile(env: Pick<KernelEnv, "DB" | "FILES">, f: NewFile): Promise<FileInfo> {
+  const store = bucket(env);
+  await checkSize(env, f.bytes.length);
+  const contentType = detectType(f.bytes, f.name, f.declaredType);
+  if (!contentType) bad("this is not a file type the store keeps: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF or plain text (.txt)", 415, "file.type");
+  const id = crypto.randomUUID();
+  const name = safeName(f.name, contentType!);
+  await store.put(objectKey(id), f.bytes, { httpMetadata: { contentType: contentType! } });
+  const at = new Date().toISOString();
+  try {
+    const db = await database(env);
+    await db
+      .prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, name, contentType, f.bytes.length, f.source, f.plugin ?? null, f.sourceUrl ?? null, f.addedBy, at)
+      .run();
+  } catch (err) {
+    await store.delete(objectKey(id)).catch(() => {});
+    throw err;
+  }
+  return { id, name, contentType: contentType!, size: f.bytes.length, source: f.source, plugin: f.plugin ?? null, sourceUrl: f.sourceUrl ?? null, addedBy: f.addedBy, addedAt: at, previewUrl: previewUrl(id), publicPath: publicPath(id, name), public: false };
+}
+
+// Reads a body up to `max` bytes; more is refused before it is all read.
+export async function readCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<Uint8Array> {
+  if (!body) return new Uint8Array();
+  const reader = body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      await reader.cancel().catch(() => {});
+      return bad(`a file can be at most ${mib(max)}`, 413, "file.too_large");
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) out.set(p, at), (at += p.length);
+  return out;
+}
+
+// POST /api/files: the request body is the file itself.
+export async function uploadRequest(env: Pick<KernelEnv, "DB" | "FILES">, req: Request, userId: string): Promise<FileInfo> {
+  bucket(env);
+  const settings = await mediaSettings(env);
+  const length = Number(req.headers.get("content-length") ?? "");
+  if (Number.isFinite(length) && length > settings.maxFileBytes) bad(`a file can be at most ${mib(settings.maxFileBytes)} (this one is ${mib(length)})`, 413, "file.too_large");
+  const url = new URL(req.url);
+  const bytes = await readCapped(req.body, settings.maxFileBytes);
+  return storeFile(env, { bytes, name: url.searchParams.get("name") ?? undefined, declaredType: req.headers.get("x-file-type") ?? undefined, source: "upload", addedBy: userId });
+}
+
+// upload_file over MCP: the bytes as base64.
+export async function uploadBase64(env: Pick<KernelEnv, "DB" | "FILES">, input: { name?: unknown; data?: unknown; contentType?: unknown }, userId: string): Promise<FileInfo> {
+  if (typeof input.data !== "string" || input.data === "") bad("data must be the file as base64");
+  let bytes: Uint8Array;
+  try {
+    const bin = atob((input.data as string).replace(/\s+/g, ""));
+    bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  } catch {
+    return bad("data is not valid base64");
+  }
+  return storeFile(env, { bytes, name: input.name, declaredType: input.contentType, source: "upload", addedBy: userId });
+}
+
+// MEDIA.import (media.import): a copy of a file on one of the plugin's
+// allowed hosts. The gateway checks the URL (https, an allowed host, no
+// redirect); no credential is sent.
+export async function importFile(env: KernelEnv, plugin: string, http: HttpConfig | null, input: unknown): Promise<FileInfo> {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) bad("MEDIA.import takes { url, name? }");
+  const o = input as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (k !== "url" && k !== "name") bad(`unknown field ${k}`);
+  if (typeof o.url !== "string") bad("url must be a string");
+  if (o.name !== undefined && (typeof o.name !== "string" || o.name.length > 200)) bad("name must be text of at most 200 characters");
+  bucket(env);
+  const settings = await mediaSettings(env);
+  let res: Response;
+  let url: string;
+  try {
+    ({ res, url } = await gatewayResponse(env, plugin, http, { url: o.url as string, method: "GET" }));
+  } catch (err) {
+    if (err instanceof Error && !(err instanceof MediaInputError)) bad(err.name === "TimeoutError" ? "the file took too long to fetch" : err.message);
+    throw err;
+  }
+  if (res.status !== 200) {
+    await res.body?.cancel().catch(() => {});
+    bad(res.status >= 300 && res.status < 400 ? `the host answered with a redirect (${res.status}); give the file's own address` : `the host answered ${res.status}, not the file`);
+  }
+  const length = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(length) && length > settings.maxFileBytes) {
+    await res.body?.cancel().catch(() => {});
+    bad(`a file can be at most ${mib(settings.maxFileBytes)} (this one is ${mib(length)})`, 413, "file.too_large");
+  }
+  const bytes = await readCapped(res.body, settings.maxFileBytes);
+  const name = (o.name as string | undefined) ?? decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "").slice(0, 200);
+  return storeFile(env, { bytes, name, declaredType: res.headers.get("content-type") ?? undefined, source: "import", plugin, sourceUrl: url, addedBy: null });
+}
+
+// ---------------------------------------------------------------------------
+// Read
+// ---------------------------------------------------------------------------
+
+export async function getFile(env: Pick<KernelEnv, "DB">, id: string): Promise<FileInfo | null> {
+  if (typeof id !== "string" || !FILE_ID.test(id)) return null;
+  const db = await database(env);
+  const r = await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id = ?`).bind(id).first<FileRow>();
+  return r ? info(r) : null;
+}
+
+const TYPE_GROUPS: Record<string, string[]> = { image: FILE_TYPES.filter((t) => t.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
+
+// MEDIA.list: newest first. `text` matches the name; `type` is image, pdf,
+// text or one content type; `after` is the last id of the page before.
+export async function listFiles(env: Pick<KernelEnv, "DB">, options: unknown): Promise<{ files: FileInfo[]; next: string | null }> {
+  const o = (options ?? {}) as Record<string, unknown>;
+  if (typeof o !== "object" || Array.isArray(o)) bad("MEDIA.list takes { text?, type?, after?, limit? }");
+  for (const k of Object.keys(o)) if (!["text", "type", "after", "limit"].includes(k)) bad(`unknown field ${k}`);
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (o.text !== undefined) {
+    if (typeof o.text !== "string" || o.text.length > 100) bad("text must be at most 100 characters");
+    where.push("instr(lower(f.name), lower(?)) > 0");
+    args.push(o.text);
+  }
+  if (o.type !== undefined) {
+    const types = typeof o.type === "string" ? (TYPE_GROUPS[o.type] ?? ((FILE_TYPES as readonly string[]).includes(o.type) ? [o.type] : null)) : null;
+    if (!types) return bad(`type must be image, pdf, text or one of ${FILE_TYPES.join(", ")}`);
+    where.push(`f.content_type IN (${types.map(() => "?").join(", ")})`);
+    args.push(...types);
+  }
+  const db = await database(env);
+  if (o.after !== undefined) {
+    const at = typeof o.after === "string" && FILE_ID.test(o.after) ? await db.prepare("SELECT created_at FROM files WHERE id = ?").bind(o.after).first<{ created_at: string }>() : null;
+    if (!at) bad("after must be the id of a file from the page before");
+    where.push("(f.created_at < ? OR (f.created_at = ? AND f.id < ?))");
+    args.push(at!.created_at, at!.created_at, o.after);
+  }
+  const limit = o.limit === undefined ? 50 : o.limit;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) bad("limit must be 1 to 100");
+  const rows = (
+    await db
+      .prepare(`SELECT ${COLUMNS} ${FROM}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY f.created_at DESC, f.id DESC LIMIT ?`)
+      .bind(...args, (limit as number) + 1)
+      .all<FileRow>()
+  ).results;
+  const page = rows.slice(0, limit as number).map(info);
+  return { files: page, next: rows.length > (limit as number) ? page[page.length - 1].id : null };
+}
+
+// The file's headers wherever it is served: never sniffed, never run. A
+// raster image is shown in place; anything else is a download.
+export function fileHeaders(f: Pick<FileInfo, "name" | "contentType" | "size">): Record<string, string> {
+  return {
+    "content-type": f.contentType,
+    "content-length": String(f.size),
+    "content-disposition": `${RASTER_TYPES.includes(f.contentType) ? "inline" : "attachment"}; filename="${f.name}"`,
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+  };
+}
+
+// The bytes, for the app (GET /api/files/:id).
+export async function openFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string): Promise<{ file: FileInfo; body: ReadableStream } | null> {
+  const file = await getFile(env, id);
+  if (!file) return null;
+  const obj = await bucket(env).get(objectKey(id));
+  return obj ? { file, body: obj.body } : null;
+}
+
+// The bytes for the public router: only a public file, and only at its
+// exact name.
+export async function openPublicFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, name: string): Promise<{ file: FileInfo; body: ReadableStream } | null> {
+  const file = await getFile(env, id);
+  if (!file || !file.public || file.name !== name || !env.FILES) return null;
+  const obj = await env.FILES.get(objectKey(id));
+  return obj ? { file, body: obj.body } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Use and publish
+// ---------------------------------------------------------------------------
+
+// The files these texts use, at their public address, in the order first
+// used. An id that names no file is left out (it can never become a file).
+export async function filesUsed(env: Pick<KernelEnv, "DB">, texts: unknown[]): Promise<FileCard[]> {
+  const ids = [...new Set(texts.filter((t): t is string => typeof t === "string").flatMap((t) => [...t.matchAll(FILE_REF)].map((m) => m[1])))].slice(0, 100);
+  if (ids.length === 0) return [];
+  const db = await database(env);
+  const rows = (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all<FileRow>()).results;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.flatMap((id) => (byId.has(id) ? [fileCard(info(byId.get(id)!))] : []));
+}
+
+// At an approval's yes: exactly the files its card showed become public.
+export async function publishFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string }[] | undefined): Promise<number> {
+  const ids = [...new Set((files ?? []).map((f) => f.id).filter((id) => FILE_ID.test(id)))];
+  if (ids.length === 0) return 0;
+  const db = await database(env);
+  const at = new Date().toISOString();
+  const r = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, published_at) SELECT id, ? FROM files WHERE id IN (SELECT value FROM json_each(?))").bind(at, JSON.stringify(ids)).run();
+  return r.meta.changes ?? 0;
+}

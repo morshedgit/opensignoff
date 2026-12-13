@@ -220,6 +220,8 @@ pre.diff .skip { color: var(--muted); }
 .item { margin: 0 0 var(--pad); }
 .item figcaption { font-weight: 600; margin-bottom: 6px; }
 .asset { max-width: 100%; max-height: 24rem; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.file-list { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
+.asset.thumb { display: block; max-width: 10rem; max-height: 7.5rem; }
 .decision { border-top: 1px solid var(--line); margin-top: var(--pad); padding-top: 16px; display: grid; gap: 10px; }
 .buttons { display: flex; gap: 10px; flex-wrap: wrap; }
 .plugin-list { list-style: none; padding: 0; margin: 0 0 var(--gap); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }

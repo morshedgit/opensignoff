@@ -66,6 +66,8 @@ export const INSTANCE_PATTERN = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 export const DEFAULT_NAMES = {
   worker: "opensignoff",
   database: "opensignoff",
+  // Issue #262: the file store.
+  bucket: "opensignoff-files",
   workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" } as Record<string, string>,
   ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802" } as Record<string, string>,
 };
@@ -74,7 +76,7 @@ export const DEFAULT_NAMES = {
 // is optional; appDomain and publicOrigin come together or not at all.
 export type LocalConfig = { instance?: string; appDomain?: string; publicOrigin?: string };
 
-export type InstanceNames = { worker: string; database: string; workflows: Record<string, string>; ratelimits: Record<string, string> };
+export type InstanceNames = { worker: string; database: string; bucket: string; workflows: Record<string, string>; ratelimits: Record<string, string> };
 
 // FNV-1a, 32-bit: a stable hash with no dependency.
 function fnv1a(text: string): number {
@@ -97,11 +99,13 @@ export function instanceNames(raw: Record<string, unknown>, instance: string = D
   const workflows = Object.fromEntries(((raw.workflows as { binding: string; name: string }[] | undefined) ?? []).map((w) => [w.binding, w.name]));
   const limits = (raw.ratelimits as { name: string; namespace_id: string }[] | undefined) ?? [];
   const database = (raw.d1_databases as { database_name: string }[] | undefined)?.[0]?.database_name ?? DEFAULT_NAMES.database;
-  if (instance === DEFAULT_INSTANCE) return { worker: String(raw.name), database, workflows, ratelimits: Object.fromEntries(limits.map((l) => [l.name, l.namespace_id])) };
+  const bucket = (raw.r2_buckets as { bucket_name: string }[] | undefined)?.[0]?.bucket_name ?? DEFAULT_NAMES.bucket;
+  if (instance === DEFAULT_INSTANCE) return { worker: String(raw.name), database, bucket, workflows, ratelimits: Object.fromEntries(limits.map((l) => [l.name, l.namespace_id])) };
   const base = instanceRateLimitBase(instance);
   return {
     worker: instance,
     database: `${instance}-db`,
+    bucket: `${instance}-files`,
     workflows: Object.fromEntries(Object.entries(workflows).map(([b, n]) => [b, `${instance}-${n}`])),
     ratelimits: Object.fromEntries(limits.map((l, i) => [l.name, String(base + i)])),
   };
@@ -128,6 +132,8 @@ export function committedConfigProblems(config: Record<string, unknown>): string
   const dbs = (config.d1_databases as unknown[] | undefined) ?? [];
   if (dbs.some((d) => d !== null && typeof d === "object" && "database_id" in d)) out.push("d1_databases must not carry a database_id in the committed config. An id would bind every instance to one database whatever its name; Wrangler finds the database by name (docs/deploy.md section 4).");
   if (dbs.length !== 1 || names.database !== DEFAULT_NAMES.database) out.push(`d1_databases must hold exactly one database named "${DEFAULT_NAMES.database}" in the committed config. Another instance's database name comes from deploy.local.json.`);
+  const buckets = (config.r2_buckets as unknown[] | undefined) ?? [];
+  if (buckets.length !== 1 || names.bucket !== DEFAULT_NAMES.bucket) out.push(`r2_buckets must hold exactly one bucket named "${DEFAULT_NAMES.bucket}" in the committed config. Another instance's bucket name comes from deploy.local.json.`);
   if (!sameRecord(names.workflows, DEFAULT_NAMES.workflows)) out.push(`the Workflows in the committed config must keep their names (${Object.values(DEFAULT_NAMES.workflows).join(", ")}). A new Workflow is added to DEFAULT_NAMES in scripts/predeploy-check.ts in a reviewed change.`);
   if (!sameRecord(names.ratelimits, DEFAULT_NAMES.ratelimits)) out.push(`the rate limits in the committed config must keep their namespace ids (${Object.entries(DEFAULT_NAMES.ratelimits).map(([n, id]) => `${n} ${id}`).join(", ")}). A change goes to DEFAULT_NAMES in scripts/predeploy-check.ts in a reviewed change.`);
   return out;
@@ -287,6 +293,7 @@ export function deployConfig(raw: Record<string, unknown>, opts: CheckOptions = 
     const names = instanceNames(raw, instance);
     config.name = names.worker;
     config.d1_databases = ((config.d1_databases as Record<string, unknown>[] | undefined) ?? []).map((d) => ({ ...d, database_name: names.database }));
+    config.r2_buckets = ((config.r2_buckets as Record<string, unknown>[] | undefined) ?? []).map((b) => ({ ...b, bucket_name: names.bucket }));
     config.workflows = ((config.workflows as { binding: string }[] | undefined) ?? []).map((w) => ({ ...w, name: names.workflows[w.binding] }));
     config.ratelimits = ((config.ratelimits as { name: string }[] | undefined) ?? []).map((l) => ({ ...l, namespace_id: names.ratelimits[l.name] }));
   }
