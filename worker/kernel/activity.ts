@@ -1,4 +1,4 @@
-// Activity (issue #261, docs/kernel.md section 23): one status record per
+// Activity (issue #261, docs/kernel.md section 24): one status record per
 // piece of work that runs on after a tap, read the same way by the app
 // (GET /api/activity) and MCP (list_activity, get_activity).
 //

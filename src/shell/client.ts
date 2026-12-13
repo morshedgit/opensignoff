@@ -366,7 +366,7 @@ export interface KernelClient {
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
   // An Owner or a Marketer withdraws an active send approval.
   withdraw(approvalId: string): Promise<ShellApproval>;
-  // Activity (issue #261, docs/kernel.md section 23): work running and what
+  // Activity (issue #261, docs/kernel.md section 24): work running and what
   // finished lately, newest first, with the running count; `item` keeps one
   // store thing's. The summary is for the menu on every render: the running
   // count, how many move (the app polls only while one does) and the user's

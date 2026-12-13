@@ -743,7 +743,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
-    // Issue #194 (automations.ts, docs/kernel.md section 23): an event can be
+    // Issue #194 (automations.ts, docs/kernel.md section 24): an event can be
     // delivered twice, and each delivery starts its own run. `event_id` is the
     // triggering event of the run ('' for a run not started by an event, or
     // started before this version); at most one covered send per automation
@@ -1065,10 +1065,10 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
-    // Issue #261 (docs/kernel.md section 23): the work plugins report
+    // Issue #261 (docs/kernel.md section 24): the work plugins report
     // through ACTIVITY (activity.report). Sends, workflow runs and waiting
     // approvals are read where they live; only plugin reports are kept here.
-    name: "0037_activity",
+    name: "0038_activity",
     statements: [
       `CREATE TABLE activity (
         id TEXT PRIMARY KEY,

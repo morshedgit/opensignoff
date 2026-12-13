@@ -1,5 +1,5 @@
 // Activity (issue #261, docs/shell.md section 3d): work that goes on after a
-// tap, one record each (docs/kernel.md section 23): emails under an approval,
+// tap, one record each (docs/kernel.md section 24): emails under an approval,
 // workflow runs, longer plugin work, approvals waiting.
 //
 // - ActivityView is the Activity screen (#/activity), newest first.
@@ -176,6 +176,8 @@ export class ActivityPoller {
 
   // One poll. Public so tests can drive it without a clock.
   async tick(): Promise<void> {
+    // A tick run by hand replaces the one waiting on the timer.
+    this.stop();
     if (this.#ticking || !this.#o.visible()) return;
     this.#ticking = true;
     let again = false;

@@ -1,5 +1,5 @@
 // Issue #261: one status record per piece of work that goes on after a tap,
-// in the local runtime (docs/kernel.md section 23). A plugin reports through
+// in the local runtime (docs/kernel.md section 24). A plugin reports through
 // ACTIVITY (activity.report) from calls after the one that started the work;
 // the person who started it is told when it ends; a send held by the daily
 // limit shows "n of m sent, the rest tomorrow" on its item and in Activity;

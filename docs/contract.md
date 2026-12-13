@@ -109,6 +109,7 @@ The consent text below is what the install and update screens show, word for wor
 - `store.read` (`STORE`: `list`, `get`). **Read the things in your store.** Read the things in your store: whatever your plugins keep there, such as notes or message drafts. It cannot send, publish or change any of them.
 - `store.write` (`STORE`: `save`, `delete`; implies `store.read`). **Keep its own things in your store.** Make, change and delete things of its own kinds in your store. It cannot change what other plugins made. Saving sends and publishes nothing.
 - `gate.send` (`GATE`: `ask`, `send`, `status`; needs approval). **Email your contacts (with your approval).** Ask for approval of its emails, campaigns and automations, and once one is approved, email each of the people it was approved for. Nothing is sent until an Owner or a Marketer approves it, and editing it or withdrawing the approval stops it. Every marketing email is checked against consent and unsubscribes for each person and carries an unsubscribe link.
+- `activity.report` (`ACTIVITY`: `start`, `progress`, `finish`). **Show the progress of its work.** Show how its longer work is going (how far along, a short message, and whether it finished or failed) on the item the work is for and on the Activity screen, and let the person who started the work know when it ends. It cannot read or change anything else.
 - `gate.publish` (`GATE`: `publish`, `unpublish`; needs approval). **Publish pages on your site (with your approval).** Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts.
 
 ### Core events
@@ -164,6 +165,8 @@ Sending works on items of a kind that declares `approval` (section 3, docs/store
 A keep rule is `{ input | param, field, keep: "first" | "latest" }`: a form input or a query parameter of the page's address, written into one of the plugin's `contactFields`, keeping the first value ever written or the latest. At most 20.
 
 **`HTTP`**: `get` (`http.read`) runs at once; `send` (`http.write`) is gated. Responses come back with the body as untrusted text.
+
+**`ACTIVITY`** (`activity.report`): one status record per piece of longer work (docs/kernel.md section 24). Anything slower than about a second is started, not waited for: the action calls `start({ title, total?, item? })` (title 1 to 120 characters; `item` the id of the store thing the work is for, so its row shows the status), starts the work (a workflow, an event, the next calls) and returns `{ started: <handle> }` at once. The calls that do the work report with that handle: `progress(handle, { done?, total?, message? })` and, once, `finish(handle, { ok, message? })` (messages up to 200 characters; a failure's says why in plain words). A handle belongs to the plugin that started it and outlives the call that started it. The kernel records who started the work (the person whose action or workflow run it is), shows the status on the item's row and on the Activity screen, tells that person in the app when it ends (a failure nobody started goes to the Owners), and fails a record that reported nothing for a day. A plugin builds no status screen of its own. At most 50 records of one plugin run at once.
 
 **`STORE`**: `list(kind, { text?, after?, limit? })` and `get(kind, id)` (`store.read`); `save(kind, { id?, name?, data?, revision? })` and `delete(kind, id)` (`store.write`), only for the plugin's own kinds. `revision` refuses a change if the thing changed since.
 
@@ -228,6 +231,12 @@ Text a person or an outside system wrote (form input, contact names, notes, appr
 `scripts/fixtures/event-checkin/` is a larger sample with migrations, events, a workflow and its own tests (section 13).
 
 ## 12. What 0.7 adds, and what 0.6 changed
+
+### Added to 0.7 without a new version
+
+Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle that was valid stays valid, and the new scope needs consent like any scope.
+
+- The scope `activity.report` and its stub `ACTIVITY` (`start`, `progress`, `finish`; section 5), and the `{ started: <handle> }` result convention for an action that starts longer work.
 
 ### What 0.7 adds
 

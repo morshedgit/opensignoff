@@ -905,7 +905,7 @@ route("DELETE", "/settings/provider-events/:name/secret", OWNER, async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// Activity (issue #261, docs/kernel.md section 23): work that runs on after a
+// Activity (issue #261, docs/kernel.md section 24): work that runs on after a
 // tap. Any role reads it; a waiting approval only for who may read the ticket.
 // ---------------------------------------------------------------------------
 
