@@ -154,6 +154,18 @@ export function setCredentialHeader(headers: Headers, credential: string, header
 // `expected` is given (a stored http.write request), the prepared request must
 // equal it, so what is sent is exactly what was approved.
 export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env)): Promise<GatewayResponse> {
+  const { res } = await gatewayResponse(env, plugin, http, req, expected, timeoutMs);
+  const out: Record<string, string> = {};
+  const text = await res.text();
+  res.headers.forEach((v, k) => {
+    if (k !== "set-cookie") out[k] = v;
+  });
+  return { status: res.status, headers: out, body: { kind: "untrusted_text", text, source: "http" } };
+}
+
+// The checks and the send, with the answer as it came: gatewayFetch reads it
+// as text, MEDIA.import (media.ts) as a file. `url` is the prepared URL.
+export async function gatewayResponse(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env)): Promise<{ res: Response; url: string }> {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
@@ -174,10 +186,5 @@ export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpCon
     headers.set("x-test-original-host", host);
   }
   const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
-  const out: Record<string, string> = {};
-  const text = await res.text();
-  res.headers.forEach((v, k) => {
-    if (k !== "set-cookie") out[k] = v;
-  });
-  return { status: res.status, headers: out, body: { kind: "untrusted_text", text, source: "http" } };
+  return { res, url: prepared.url };
 }

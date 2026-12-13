@@ -123,7 +123,7 @@ Issue #261, docs/kernel.md section 24 (`activity-view.ts`).
 
 ## 3e. Themes and layouts
 
-Issue #259, docs/kernel.md section 25 (`appearance-view.ts`, `nav.ts`, `menu.ts`).
+Issue #259, docs/kernel.md section 26 (`appearance-view.ts`, `nav.ts`, `menu.ts`).
 
 - **The theme applies everywhere.** `index.html` links `/api/theme.css` (`#os-theme`) after the app's own stylesheet. `shell.css` keeps every design value in an `--os-*` custom property, with the app's own look as its value (the same values as `contract/v0/theme.ts`; a test keeps them equal), and the names its rules use (`--bg`, `--card`, `--accent`, `--radius`, the fonts and heading sizes) point at them, so a theme changes colours, fonts, sizes and radius on every screen, approvals included, in light and dark. It can hide or move nothing: a value has a type and nothing else. Plugin Views get the same variables in their frames.
 - **Settings, Appearance** (`#/settings/appearance`): a Theme and a Layout choice, each "The app's own" or an installed plugin that declares one. An Owner saves; the app then asks for the stylesheet again and draws the menu and Home with the new layout. Others read.
@@ -145,8 +145,8 @@ The shell's API is part of the kernel's `/api` (docs/kernel.md section 3 lists e
 - **The digest** (`src/shell/digest.ts`, used by both sides): SHA-256 over canonical JSON of the payload (keys sorted, no whitespace).
 - **`GET /api/activity?item=`**: `{ activity, running }`; **`GET /api/activity/summary`**: `{ running, moving, notices }`; **`POST /api/notifications/:id/read`** dismisses a notice (docs/kernel.md section 24).
 - **`GET /api/store/:kind/:id/view`**: a kind's preview View for one thing, for a frame, under a View's CSP (docs/store.md section 8).
-- **`GET /api/appearance`**, **`POST /api/appearance`** (Owner), **`GET /api/theme.css`** (public) and **`GET /api/theme/sample`**: the active theme and layout, the Owner's choice, the app's stylesheet and a theme's sample (docs/kernel.md section 25).
-- **`GET /api/assets/:id`**: an uploaded file, with `x-content-type-options: nosniff` and `content-security-policy: default-src 'none'; sandbox`.
+- **`GET /api/appearance`**, **`POST /api/appearance`** (Owner), **`GET /api/theme.css`** (public) and **`GET /api/theme/sample`**: the active theme and layout, the Owner's choice, the app's stylesheet and a theme's sample (docs/kernel.md section 26).
+- **`GET /api/files/:id`**: a file of the workspace's store, with `x-content-type-options: nosniff` and `content-security-policy: default-src 'none'; sandbox`; non-images are downloads. **`POST /api/files?name=`**: a plugin form's `file` field uploads the chosen file here (the body is the file) before it runs the action with the new id. A sign-off card lists the files its page or email uses (`files`), each as a thumbnail or a name with its type and size (`src/shell/files-view.ts`).
 - **Every response** carries `x-opensignoff-contract`, the contract digest the kernel was built with. The app sends its own; a state-changing request that names another digest is refused with `409 contract.mismatch`.
 
 ## 5. The fixture kernel

@@ -216,7 +216,7 @@ describe("auth: the MCP endpoint needs a workspace user's token", () => {
 // ---------------------------------------------------------------------------
 
 const OWNER_ONLY = ["request_install", "request_upgrade", "rollback_plugin", "request_uninstall", "get_plugin_log"];
-const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval"];
+const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval", "upload_file"];
 
 describe("roles: tools act as the token's user", () => {
   test("an owner lists every tool; staff do not see Owner-only or Marketer tools", async () => {
@@ -542,8 +542,9 @@ describe("orchestrator: plugin actions, CRM reads, approvals", () => {
     const designer = await A.addUser(owner, "marketer", "approver1@example.test");
     const designer2 = await A.addUser(owner, "staff", "approver2@example.test");
     // addUser names each user after its role, so "marketer" matches several.
-    const asset = await A.post("/assets", { contentType: "image/png", data: Buffer.from("png-bytes").toString("base64") }, marketer);
+    const asset = await A.upload(marketer, Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), "banner.png");
     assert.equal(asset.status, 201);
+    asset.body.assetId = asset.body.file.id;
     const c = await connect(tokens.marketer);
     const amb = await fails(c, "request_approval", { title: "Holiday designs", items: [{ kind: "text", label: "Note", text: "x" }], approver: { name: "marketer" } }, "approver.ambiguous");
     // Issue #27: a Marketer is told how many, not who (GET /api/users is

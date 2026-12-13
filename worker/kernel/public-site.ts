@@ -6,7 +6,7 @@
 // path the site forwards.
 //
 // - GET/HEAD <page path>   the published page at exactly that path, or 404
-// - GET/HEAD /_os/a/<id>    an uploaded image an approved page or email links
+// - GET/HEAD /_os/m/<id>/<name>  a file an approved page or email uses
 // - POST /_os/f<page path>  a visitor's post on that page (forms.ts)
 // - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts)
 // - POST /_os/p/<provider>   signed provider events (suppression.ts)
@@ -20,7 +20,7 @@
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
-import { publicAsset, PUBLIC_ASSET_PATH } from "./assets.ts";
+import { FILE_ID, FILE_NAME, fileHeaders, openPublicFile, PUBLIC_FILE_PATH } from "./media.ts";
 import { FORM_PATH, handleFormPost, livePage, withTokens, type FormEnv } from "./forms.ts";
 import { schemaRefusal } from "./schema.ts";
 import { handleProviderEvents, isProvider } from "./suppression.ts";
@@ -32,7 +32,7 @@ export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string
 // status and headers, no body). A test compares this with what Hono
 // registered (scripts/public-site.test.ts).
 export const PUBLIC_ROUTES: PublicRoute[] = [
-  { method: "GET", path: "/_os/a/:assetId", serves: "an uploaded image an approved page or email links" },
+  { method: "GET", path: "/_os/m/:fileId/:name", serves: "a file an approved page or email uses" },
   { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path" },
   { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)" },
   { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target" },
@@ -40,17 +40,15 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "GET", path: "/*", serves: "the published page at exactly this path" },
 ];
 
-const ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export type PublicTarget = { kind: "page"; path: string } | { kind: "asset"; assetId: string } | null;
+export type PublicTarget = { kind: "page"; path: string } | { kind: "file"; fileId: string; name: string } | null;
 
 // What a raw URL path (URL.pathname, never decoded) may serve. Exported for
 // a unit test with raw strings: by the time a request reaches the Worker the
 // URL parser has already resolved "." and ".." segments, as a browser does.
 export function publicTarget(pathname: string): PublicTarget {
-  if (pathname.startsWith(PUBLIC_ASSET_PATH)) {
-    const id = pathname.slice(PUBLIC_ASSET_PATH.length);
-    return ASSET_ID.test(id) ? { kind: "asset", assetId: id } : null;
+  if (pathname.startsWith(PUBLIC_FILE_PATH)) {
+    const [id, name, ...rest] = pathname.slice(PUBLIC_FILE_PATH.length).split("/");
+    return rest.length === 0 && FILE_ID.test(id) && name !== undefined && FILE_NAME.test(name) ? { kind: "file", fileId: id, name } : null;
   }
   // The kernel's reserved prefix. A page path cannot hold "_" anyway.
   if (pathname.startsWith("/_os/") || pathname === "/_os") return null;
@@ -77,14 +75,11 @@ export function pageHeaders(): Record<string, string> {
   };
 }
 
-// An uploaded image on the business site.
-export function imageHeaders(contentType: string): Record<string, string> {
-  return {
-    "content-type": contentType,
-    "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'none'; sandbox",
-    "cache-control": "public, max-age=300",
-  };
+// A public file on the business site (media.ts fileHeaders): a raster image
+// in place, anything else (SVG and PDF included) as a download. A file
+// never changes under its id, so it may be kept a day.
+export function publicFileHeaders(f: Parameters<typeof fileHeaders>[0]): Record<string, string> {
+  return { ...fileHeaders(f), "cache-control": "public, max-age=86400" };
 }
 
 const PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
@@ -94,11 +89,11 @@ export const notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, header
 
 export const publicApp = new Hono<{ Bindings: KernelEnv }>();
 
-publicApp.get("/_os/a/:assetId", async (c) => {
+publicApp.get("/_os/m/:fileId/:name", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);
-  if (t?.kind !== "asset") return notFound();
-  const img = await publicAsset(c.env, t.assetId);
-  return img ? new Response(img.bytes, { headers: imageHeaders(img.contentType) }) : notFound();
+  if (t?.kind !== "file") return notFound();
+  const f = await openPublicFile(c.env, t.fileId, t.name);
+  return f ? new Response(f.body, { headers: publicFileHeaders(f.file) }) : notFound();
 });
 
 publicApp.post("/_os/f/*", async (c) => {

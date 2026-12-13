@@ -232,7 +232,7 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame
       { class: "side-brand", href: "#/" },
       // The active theme's logo (issue #259): an uploaded image, from the
       // kernel's own address.
-      data.appearance?.theme?.logo ? h("img", { class: "logo", src: `/api/assets/${encodeURIComponent(data.appearance.theme.logo)}`, alt: "" }) : null,
+      data.appearance?.theme?.logo ? h("img", { class: "logo", src: `/api/files/${encodeURIComponent(data.appearance.theme.logo)}`, alt: "" }) : null,
       frame.business ? [h("strong", {}, one(frame.business)), h("span", {}, "opensignoff")] : h("strong", {}, "opensignoff"),
     ),
     h(

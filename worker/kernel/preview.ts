@@ -48,6 +48,7 @@ export const PREVIEW_STUB_CLASSES: Record<string, string> = {
   HTTP: "PreviewHttpStub",
   STORE: "PreviewStoreStub",
   ACTIVITY: "PreviewActivityStub",
+  MEDIA: "PreviewMediaStub",
 };
 
 // Recorded with every APPROVALS.request in a preview.
@@ -236,6 +237,17 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
       case "ACTIVITY.progress":
       case "ACTIVITY.finish":
         return null;
+      // MEDIA: no real file is read, fetched or stored.
+      case "MEDIA.list":
+        return { files: [], next: null };
+      case "MEDIA.get":
+        return null;
+      case "MEDIA.import": {
+        const r = (args[0] ?? {}) as { url: string; name?: string };
+        const name = (r.name ?? new URL(r.url).pathname.split("/").pop() ?? "file").replace(/[^A-Za-z0-9._-]+/g, "-") || "file";
+        const id = `preview-${crypto.randomUUID()}`;
+        return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r.url, addedBy: null, addedAt: now, previewUrl: "", publicPath: `/_os/m/${id}/${name}`, public: false, preview: "A preview fetches and stores nothing." };
+      }
       default:
         throw new Error(`${key} is not available in a preview`);
     }
@@ -404,5 +416,22 @@ export class PreviewActivityStub extends PreviewStub {
   }
   finish(handle: unknown, result: unknown) {
     return this.op("ACTIVITY", "finish", [handle, result ?? null]);
+  }
+}
+
+// MEDIA in a preview reads no real file, and an import fetches nothing and
+// stores nothing: the URL is checked like a real import (https, an allowed
+// host) and the call is recorded.
+export class PreviewMediaStub extends PreviewStub {
+  list(options?: unknown) {
+    return this.op("MEDIA", "list", [options ?? null]);
+  }
+  get(id: unknown) {
+    return this.op("MEDIA", "get", [id]);
+  }
+  import(request: { url: string; name?: string }) {
+    allow(this.ctx.props, "MEDIA", "import");
+    const { url } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, { url: request?.url, method: "GET" });
+    return this.op("MEDIA", "import", [{ url, ...(request?.name !== undefined ? { name: request.name } : {}) }]);
   }
 }

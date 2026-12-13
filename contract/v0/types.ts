@@ -487,6 +487,49 @@ export interface ActivityReport {
   finish(handle: string, result: ActivityFinish): Promise<void>;
 }
 
+// core.media (media.read and media.import, contract 0.7 addition, issue
+// #262): the workspace's files, stored by the kernel. A plugin sees details,
+// never bytes, and refers to a file by its id or its publicPath. A page or
+// an email uses a file by linking its publicPath on the business site
+// (`<public origin>/_os/m/<id>/<name>`); the card shows every file it uses,
+// and the yes makes exactly those public. A raster image is shown in place;
+// any other file (SVG and PDF included) is a download.
+export type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";
+export interface MediaFile {
+  readonly id: string;
+  // Letters, digits, ".", "-" and "_", ending in the type's extension.
+  readonly name: string;
+  // Found by the kernel in the bytes.
+  readonly contentType: MediaType;
+  readonly size: number;
+  // "upload": a person added it; "import": a plugin copied it from sourceUrl.
+  readonly source: "upload" | "import";
+  readonly plugin: string | null;
+  readonly sourceUrl: string | null;
+  readonly addedBy: string | null;
+  readonly addedAt: string;
+  // Same origin, for the app's screens (a signed-in person).
+  readonly previewUrl: string;
+  // The path on the business site; answered once the file is public.
+  readonly publicPath: string;
+  readonly public: boolean;
+}
+export interface MediaRead {
+  // Newest first, at most 100 at a time. `text` matches the name; `type` is
+  // "image", "pdf", "text" or one MediaType; `after` is the last id of the
+  // page before (the result's `next`).
+  list(options?: { text?: string; type?: string; after?: string; limit?: number }): Promise<{ files: MediaFile[]; next: string | null }>;
+  get(id: string): Promise<MediaFile | null>;
+}
+export interface MediaImport {
+  // Copies the file at `url` (https, one of http.allowedHosts, no redirect,
+  // no credential) into the store and returns it. The kernel checks its
+  // type and size against the workspace's limits. Each call makes a new
+  // file: a newer copy is a new id, and anything that uses it needs a new
+  // approval.
+  import(request: { url: string; name?: string }): Promise<MediaFile>;
+}
+
 // The store (docs/store.md). A thing of a kind a plugin declares under
 // manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.
 export interface StoredThing {
@@ -534,6 +577,8 @@ export interface ScopeBindings {
   "gate.send": { GATE: GateSend };
   "gate.publish": { GATE: GatePublish };
   "activity.report": { ACTIVITY: ActivityReport };
+  "media.read": { MEDIA: MediaRead };
+  "media.import": { MEDIA: MediaImport };
 }
 
 export type ScopeName = keyof ScopeBindings;

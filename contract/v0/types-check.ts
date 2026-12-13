@@ -1,7 +1,7 @@
 // Compile-time checks for types.ts, run by `tsc` in `npm test`. Each line
 // below an expect-error directive must fail to compile; if the types ever
 // allow it, tsc reports an unused directive and the test run fails.
-import type { ApprovalTicket, ContactSearchResult, Plugin, PluginContext, PluginEnv, SendResult, UntrustedText } from "./types.ts";
+import type { ApprovalTicket, ContactSearchResult, MediaFile, Plugin, PluginContext, PluginEnv, SendResult, UntrustedText } from "./types.ts";
 
 declare const readOnly: PluginEnv<"crm.contacts.read">;
 readOnly.CRM.getContact("c1");
@@ -56,6 +56,17 @@ reporter.ACTIVITY.finish("h1", { ok: false, message: "The partner refused the fi
 reporter.ACTIVITY.finish("h1", { message: "Done" });
 // @ts-expect-error activity.report grants no other stub
 reporter.CRM;
+
+declare const library: PluginEnv<"media.read">;
+export const files: Promise<{ files: MediaFile[]; next: string | null }> = library.MEDIA.list({ text: "menu", type: "image", limit: 20 });
+library.MEDIA.get("f1");
+// @ts-expect-error media.read does not grant import
+library.MEDIA.import({ url: "https://cdn.example.com/a.png" });
+
+declare const importer: PluginEnv<"media.import">;
+export const copied: Promise<MediaFile> = importer.MEDIA.import({ url: "https://cdn.example.com/a.png", name: "a.png" });
+// @ts-expect-error media.import does not grant reading the list
+importer.MEDIA.list();
 
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs

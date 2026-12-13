@@ -77,7 +77,7 @@ describe("embedded dispatcher with the real kernel", () => {
     assert.equal(r.status, 200);
     assert.deepEqual(r.assets.map((a) => a.path), ["/_os/app/"]);
     for (const [name, value] of Object.entries(SHELL_HEADERS)) assert.equal(header(r, name), value, name);
-    for (const path of ["/about", "/test/api-routes", "/spike/compile", `/_os/a/${UUID}`]) {
+    for (const path of ["/about", "/test/api-routes", "/spike/compile", `/_os/m/${UUID}/pic.png`]) {
       const x = await send(`${APP}${path}`);
       assert.equal(x.status, 404, path);
       assert.equal(x.body, NOT_FOUND_TEXT, path);
@@ -99,8 +99,8 @@ describe("embedded dispatcher with the real kernel", () => {
     assert.equal(miss.body, "site page");
   });
 
-  test("public host: /_os/a/* is the real public router, the site is not called; /_os/app/* is 404", async () => {
-    const img = await send(`${PUBLIC}/_os/a/${UUID}`, { headers: { cookie: owner.cookie } });
+  test("public host: /_os/m/* is the real public router, the site is not called; /_os/app/* is 404", async () => {
+    const img = await send(`${PUBLIC}/_os/m/${UUID}/pic.png`, { headers: { cookie: owner.cookie } });
     assert.equal(img.status, 404);
     assert.equal(img.body, NOT_FOUND_TEXT);
     assert.deepEqual(img.site, []);
@@ -121,7 +121,7 @@ describe("embedded dispatcher with the real kernel", () => {
       assert.equal(r.body, "site page", path);
       assert.deepEqual(r.assets, [], path);
     }
-    for (const path of ["/_os/app/", `/_os/a/${UUID}`]) {
+    for (const path of ["/_os/app/", `/_os/m/${UUID}/pic.png`]) {
       const r = await send(`${OTHER}${path}`);
       assert.equal(r.status, 404, path);
       assert.deepEqual([r.site, r.assets], [[], []], path);

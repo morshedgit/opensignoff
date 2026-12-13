@@ -175,7 +175,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS workflow_runs_plugin ON workflow_runs (plugin, started_at)`,
       // Files a person uploads so a plugin can ask for sign-off on them
       // (approval items of kind "asset"). Served same-origin from
-      // /api/assets/:id.
+      // /api/assets/:id. (Replaced by 0039_media: files in R2.)
       `CREATE TABLE IF NOT EXISTS assets (
         id TEXT PRIMARY KEY,
         content_type TEXT NOT NULL,
@@ -802,7 +802,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // Issue #234 (docs/store.md section 6): the images of approved email
     // campaigns, public at /_os/a/<id> from approval on (public-site.ts),
     // with the SHA-256 of the bytes the approver saw. Never removed: an
-    // email is read long after it is sent.
+    // email is read long after it is sent. (Replaced by 0039_media.)
     name: "0031_email_assets",
     statements: [
       `CREATE TABLE IF NOT EXISTS email_assets (
@@ -840,7 +840,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // - published_pages: the live page at each path (gate.publish), the
     //   document exactly as approved.
     // - public_assets: uploaded images an approved page or email links at
-    //   /_os/a/<id>; they stay public.
+    //   /_os/a/<id>; they stay public. (Replaced by 0039_media: public_files.)
     name: "0033_slim_core",
     statements: [
       `DROP TABLE IF EXISTS campaign_recipients`,
@@ -1117,10 +1117,49 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
-    // Issue #259 (docs/kernel.md section 25): which installed plugin gives
+    // Issue #262 (docs/kernel.md section 25): one file store. The bytes move
+    // to R2 (the FILES binding, media.ts); D1 keeps what each file is. No
+    // data is kept: nothing had shipped.
+    // - files: id, a safe file name, the type the kernel found, size, where
+    //   it came from (an upload, or an import with the plugin and the URL),
+    //   who added it and when.
+    // - public_files: files an approved page or email uses, public at
+    //   /_os/m/<id>/<name> from then on.
+    // - media_settings: one row, the Owner's limits (a file, the workspace).
+    name: "0039_media",
+    statements: [
+      `DROP TABLE IF EXISTS public_assets`,
+      `DROP TABLE IF EXISTS assets`,
+      `CREATE TABLE files (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('upload', 'import')),
+        plugin TEXT,
+        source_url TEXT,
+        added_by TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX files_created ON files (created_at, id)`,
+      `CREATE TABLE public_files (
+        file_id TEXT PRIMARY KEY,
+        published_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE media_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        max_file_bytes INTEGER NOT NULL,
+        quota_bytes INTEGER NOT NULL,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
+    // Issue #259 (docs/kernel.md section 26): which installed plugin gives
     // the app its theme and which its layout. The values stay in the
     // plugin's manifest.
-    name: "0039_appearance",
+    name: "0040_appearance",
     statements: [
       `CREATE TABLE appearance (
         slot TEXT PRIMARY KEY CHECK (slot IN ('theme', 'layout')),

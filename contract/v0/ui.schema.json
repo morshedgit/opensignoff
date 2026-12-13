@@ -155,7 +155,8 @@
                   "number",
                   "date",
                   "select",
-                  "checkbox"
+                  "checkbox",
+                  "file"
                 ]
               },
               "required": {

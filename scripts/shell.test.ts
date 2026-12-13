@@ -218,6 +218,39 @@ describe("event-checkin round trip", () => {
     assert.equal(input.email, undefined, "empty optional fields are left out");
   });
 
+  test("a file field uploads the chosen file first and the action gets the file's id (#262)", async () => {
+    const def = { type: "Form", id: "menu", action: "saveMenu", fields: [{ name: "title", label: "Title", input: "text" }, { name: "menu", label: "Menu", input: "file", required: true }] } as unknown as FormDef;
+    const ui = { contractVersion: "0.7", pages: [{ id: "p", title: "P", components: [def] }] };
+    const runs: unknown[] = [];
+    const uploads: { name: string; size: number }[] = [];
+    let refuse = false;
+    const client = {
+      runAction: async (_p: string, _a: string, input: unknown) => (runs.push(input), { ok: true }),
+      uploadFile: async (file: Blob, name: string) => {
+        if (refuse) throw Object.assign(new Error("forbidden"), { status: 403 });
+        uploads.push({ name, size: file.size });
+        return { id: "0f8fad5b-d9cb-469f-a165-70867728950e", name };
+      },
+    } as any;
+    const view = new PluginView({ client, plugin: { name: "menus", displayName: "Menus", version: "1", ui }, onChange() {}, format: FORMAT });
+    const control = byId(await view.render("p"), "f-menu-menu");
+    assert.equal(control.attrs.type, "file");
+    assert.match(String(control.attrs.accept), /image\/png/);
+    // Required and no file: caught before any upload or action.
+    await view.submitForm(def, { title: "Lunch" }, {});
+    assert.match(textContent(byId(await view.render("p"), "form-menu")), /Menu: choose a file\./);
+    assert.deepEqual([runs, uploads], [[], []]);
+    const file = Object.assign(new Blob(["%PDF-1.4"], { type: "application/pdf" }), { name: "lunch.pdf" });
+    await view.submitForm(def, { title: "Lunch" }, { menu: file });
+    assert.deepEqual(uploads, [{ name: "lunch.pdf", size: 8 }]);
+    assert.deepEqual(runs, [{ title: "Lunch", menu: "0f8fad5b-d9cb-469f-a165-70867728950e" }]);
+    // A Staff member's upload is refused with a plain reason; the action is not run.
+    refuse = true;
+    await view.submitForm(def, { title: "Dinner" }, { menu: file });
+    assert.match(textContent(byId(await view.render("p"), "form-menu")), /Menu: only an Owner or a Marketer can upload files\./);
+    assert.equal(runs.length, 1);
+  });
+
   test("the DOM applier builds text nodes only and its submit path reaches the kernel", async () => {
     const { shell } = await setup();
     const front = await shell.render(parseHash("#/plugins/event-checkin/front-desk"));
@@ -327,6 +360,25 @@ describe("approval inbox", () => {
     assert.match(textContent(card), /It stays active until you withdraw it; it does not expire\./);
     assert.equal(approveButtons(card).length, 1);
     assert.match(payloadProblems({ ...exampleEmailPayload(), missing: undefined } as never).join(" "), /skipped is not known/);
+  });
+
+  test("a send card shows the files it uses, a thumbnail for an image and a name with its size for others (#262)", async () => {
+    const { kernel, shell } = await setup();
+    const img = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", name: "banner.png", contentType: "image/png", size: 2048, previewUrl: "/api/files/0f8fad5b-d9cb-469f-a165-70867728950e", publicPath: "/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/banner.png" };
+    const pdf = { id: "1f8fad5b-d9cb-469f-a165-70867728950e", name: "terms.pdf", contentType: "application/pdf", size: 1536000, previewUrl: "/api/files/1f8fad5b-d9cb-469f-a165-70867728950e", publicPath: "/_os/m/1f8fad5b-d9cb-469f-a165-70867728950e/terms.pdf" };
+    const id = kernel.queueGate({ ...exampleEmailPayload(), files: [img, pdf] });
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const files = byId(card, `files-${id}`);
+    assert.match(textContent(files), /Files it uses \(2\)/);
+    assert.match(textContent(files), /public/);
+    assert.deepEqual(byTag(files, "img").map((i) => i.attrs.src), [img.previewUrl], "a thumbnail for the image only");
+    assert.match(textContent(files), /terms\.pdf/);
+    assert.match(textContent(files), /banner\.png/);
+    assert.match(textContent(files), /1\.5 MB|1,500 KB|1\.46 MiB|1\.5 MiB/);
+    assert.equal(approveButtons(card).length, 1);
+    // A malformed list withholds Approve.
+    const bad = kernel.queueGate({ ...exampleEmailPayload(), files: [{ ...img, id: "../../evil" }] });
+    assert.equal(approveButtons(byId(await shell.render(parseHash("#/approvals")), `approval-${bad}`)).length, 0);
   });
 
   test("a send card shows who it is sent from and the Reply-To (issue #258)", async () => {
@@ -525,7 +577,7 @@ describe("approval inbox", () => {
       items: [
         { kind: "link", label: "bad", url: "javascript:alert(1)" },
         { kind: "link", label: "good", url: "https://example.com/x" },
-        { kind: "asset", label: "Banner", assetId: "a", url: "/api/assets/a", contentType: "image/png" },
+        { kind: "asset", label: "Banner", assetId: "a", url: "/api/files/a", contentType: "image/png" },
         { kind: "asset", label: "Outside", assetId: "b", url: "https://cdn.example.com/b.png", contentType: "image/png" },
         { kind: "diff", label: "Headline", before: "Old", after: "New" },
       ],
@@ -534,7 +586,7 @@ describe("approval inbox", () => {
     assert.ok(!links.includes("javascript:alert(1)"));
     assert.ok(links.includes("https://example.com/x"));
     assert.ok(textContent(view).includes("javascript:alert(1)"), "shown as text");
-    assert.deepEqual(byTag(view, "img").map((i) => i.attrs.src), ["/api/assets/a"]);
+    assert.deepEqual(byTag(view, "img").map((i) => i.attrs.src), ["/api/files/a"]);
     assert.match(textContent(view), /not served by opensignoff/);
     assert.equal(textContent(byTag(view, "ins")[0]), "+  New\n");
   });
@@ -984,7 +1036,7 @@ describe("content frames, and the Business and Sending settings", () => {
   test("the frame node: only an approval's content or a plugin View, sandbox fixed; h() still refuses iframe", () => {
     assert.throws(() => h("iframe", { src: "/api/approvals/x/content" }), /not allowed/);
     assert.throws(() => h("div", { sandbox: "" }), /not allowed/);
-    for (const bad of ["https://evil.example/", "/api/assets/x", "/api/pages/preview/x", "/api/approvals/../x/content", "/api/approvals/x/content/other", "//evil.example/api/approvals/x/content", "/api/approvals//content", "/api/plugins/p/views/../x"]) {
+    for (const bad of ["https://evil.example/", "/api/files/x", "/api/pages/preview/x", "/api/approvals/../x/content", "/api/approvals/x/content/other", "//evil.example/api/approvals/x/content", "/api/approvals//content", "/api/plugins/p/views/../x"]) {
       assert.throws(() => previewFrame(bad, "t", "c"), /only show/, bad);
     }
     // A forged node (not from previewFrame) never becomes a frame without a sandbox.
@@ -3150,7 +3202,7 @@ describe("shell plumbing", () => {
     assert.throws(() => h("div", { onclick: "x" }), /not allowed/);
     assert.throws(() => h("div", { style: "x" }), /not allowed/);
     for (const bad of ["javascript:alert(1)", "data:text/html,x", "//evil.example", "/\\evil.example", "vbscript:x"]) assert.equal(safeUrl(bad), false, bad);
-    for (const good of ["/api/assets/a", "https://example.com", "#/approvals"]) assert.equal(safeUrl(good), true, good);
+    for (const good of ["/api/files/a", "https://example.com", "#/approvals"]) assert.equal(safeUrl(good), true, good);
     const doc = new FakeDocument();
     const a = toDom(h("a", { href: "javascript:alert(1)" }, "x"), doc as unknown as Document) as unknown as FakeElement;
     assert.equal(a.getAttribute("href"), null);

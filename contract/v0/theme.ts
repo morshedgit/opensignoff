@@ -25,7 +25,7 @@ export type ThemeDecl = {
   space?: Partial<Record<(typeof SPACE_STEPS)[number], string>>;
   radius?: string;
   shadows?: Partial<Record<(typeof SHADOW_LEVELS)[number], string>>;
-  // The id of a file a person uploaded (GET /api/assets/:id): an image.
+  // The id of a file a person uploaded (GET /api/files/:id, docs/kernel.md section 25): an image.
   logo?: string;
 };
 

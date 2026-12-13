@@ -1,4 +1,4 @@
-// Issue #259 (docs/kernel.md section 25, docs/contract.md section 3): themes
+// Issue #259 (docs/kernel.md section 26, docs/contract.md section 3): themes
 // and layouts from plugins, against the real kernel. A theme's values reach
 // the app's stylesheet and every View frame as --os-* variables in both
 // modes; a low-contrast theme is refused; the Owner chooses the active
