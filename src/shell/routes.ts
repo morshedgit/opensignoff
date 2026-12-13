@@ -222,6 +222,9 @@ export class Shell {
   readonly #after?: After;
   readonly #areas?: AreaStore;
   readonly #themeChanged: () => void;
+  // The active theme as last read ("" for none), so a theme an Owner approved
+  // elsewhere (an install) reloads the stylesheet when the menu is read again.
+  #themeKey: string | undefined;
   #appearance!: AppearanceView;
   readonly #account: AccountViews;
   #business!: BusinessView;
@@ -294,6 +297,8 @@ export class Shell {
     this.#appearance = new AppearanceView({ client: this.#client, onChange: () => {
       // The menu and Home follow the new layout at once.
       this.#nav = null;
+      // Asked for here, so the next read of the menu does not ask again.
+      this.#themeKey = undefined;
       this.#themeChanged();
       this.#rerender();
     } });
@@ -373,6 +378,12 @@ export class Shell {
     // and otherwise at most every 15 seconds, so a form's re-render does not
     // ask every plugin for its pages again.
     if (!this.#nav || route.kind === "home" || route.kind === "plugins" || route.kind === "business" || route.kind === "appearance" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
+    const appearance = this.#nav?.data.appearance;
+    if (appearance) {
+      const key = appearance.theme ? (appearance.theme.key ?? appearance.theme.plugin) : "";
+      if (this.#themeKey !== undefined && key !== this.#themeKey) this.#themeChanged();
+      this.#themeKey = key;
+    }
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
     const [page, waiting, summary] = await Promise.all([this.#page(route, me), this.#waiting(), this.#summary()]);
     if (summary) {

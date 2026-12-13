@@ -12,7 +12,7 @@
 // once it is approved, and a plugin that is uninstalled or no longer
 // declares one leaves its slot empty.
 export { kindWithLayout } from "../../contract/v0/theme.ts";
-import { COLOR_VAR, googleFontsHref, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
+import { COLOR_VAR, googleFontsHref, mix, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
 import type { Manifest } from "../../contract/v0/validate.ts";
 import type { KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
@@ -20,7 +20,7 @@ import { database } from "./schema.ts";
 
 export type Slot = "theme" | "layout";
 export type Appearance = {
-  theme: { plugin: string; displayName: string; theme: ThemeDecl } | null;
+  theme: { plugin: string; displayName: string; version: string; theme: ThemeDecl } | null;
   layout: { plugin: string; displayName: string; layout: LayoutDecl } | null;
   // The installed plugins that declare one, for the Owner's choice.
   themes: { name: string; displayName: string }[];
@@ -40,7 +40,7 @@ export async function readAppearance(env: KernelEnv): Promise<Appearance> {
   const l = pick("layout");
   const list = (slot: Slot) => installed.filter((p) => declares(p.manifest, slot)).map((p) => ({ name: p.name, displayName: p.displayName }));
   return {
-    theme: t ? { plugin: t.name, displayName: t.displayName, theme: t.manifest.theme! } : null,
+    theme: t ? { plugin: t.name, displayName: t.displayName, version: t.manifest.version, theme: t.manifest.theme! } : null,
     layout: l ? { plugin: l.name, displayName: l.displayName, layout: l.manifest.layout! } : null,
     themes: list("theme"),
     layouts: list("layout"),
@@ -83,7 +83,10 @@ export function appStylesheet(theme: ThemeDecl | null): string {
   if (!theme) return "/* The app's own look: no theme is active. */\n";
   const legacy = (mode: "light" | "dark") => {
     const v = themeVars(theme, mode);
-    return `--accent-soft: ${v["--os-accent-soft"]}; --fill: ${v["--os-fill"]}; --ok-bg: ${v["--os-success-soft"]}; --bad-bg: ${v["--os-danger-soft"]}; --edge: ${v["--os-muted"]};`;
+    // The app's warning and diff colours follow too, so no fixed light tint sits
+    // under a theme's text: warnings are text on a soft amber of the surface.
+    const p = theme.colors[mode];
+    return `--accent-soft: ${v["--os-accent-soft"]}; --fill: ${v["--os-fill"]}; --ok-bg: ${v["--os-success-soft"]}; --bad-bg: ${v["--os-danger-soft"]}; --edge: ${v["--os-muted"]}; --warn: ${v["--os-text"]}; --warn-bg: ${mix("#d99a00", p.surface, 0.18)}; --add: ${v["--os-success-soft"]}; --del: ${v["--os-danger-soft"]};`;
   };
   return `${themeCss(theme, ":root:root")}:root:root { ${legacy("light")} }\n@media (prefers-color-scheme: dark) { :root:root { ${legacy("dark")} } }\n`;
 }

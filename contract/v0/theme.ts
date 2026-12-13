@@ -66,7 +66,7 @@ const toPx = (v: string): number | null => {
   const m = LENGTH.exec(v);
   return m ? Number(m[1]) * (m[2] === "rem" ? 16 : 1) : null;
 };
-export const BOUNDS = { type: [10, 64], space: [0, 96], radius: [0, 32] } as const;
+export const BOUNDS = { type: [10, 64], space: [0, 48], radius: [0, 32] } as const;
 const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 // A font stack: family names, quoted or bare, separated by commas.
 const FONT_FAMILY = /^(?:"[A-Za-z0-9 -]{1,60}"|'[A-Za-z0-9 -]{1,60}'|-?[A-Za-z][A-Za-z0-9 -]{0,59})$/;
@@ -138,6 +138,10 @@ export function themeProblems(t: ThemeDecl): ThemeProblem[] {
   if (out.length) return out;
   for (const mode of ["light", "dark"] as const) {
     const p = t.colors[mode];
+    // Light is dark text on a light page and dark the reverse: the browser's
+    // own controls and scrollbars follow the mode, not the theme.
+    const lighter = luminance(p.background) > luminance(p.text);
+    if (lighter !== (mode === "light")) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/background`, message: mode === "light" ? "in light mode the background must be lighter than the text" : "in dark mode the background must be darker than the text" });
     for (const on of ["background", "surface"] as const) {
       for (const c of TEXT_COLORS) {
         const ratio = contrast(p[c], p[on]);
@@ -149,7 +153,7 @@ export function themeProblems(t: ThemeDecl): ThemeProblem[] {
 }
 
 // Mixes two colours, `w` of the first: for the tints the app derives.
-function mix(a: string, b: string, w: number): string {
+export function mix(a: string, b: string, w: number): string {
   const [x, y] = [rgb(a), rgb(b)];
   return `#${x.map((v, i) => Math.round(v * w + y[i] * (1 - w)).toString(16).padStart(2, "0")).join("")}`;
 }

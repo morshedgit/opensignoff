@@ -699,7 +699,7 @@
           }
         },
         "space": {
-          "description": "Spacing, px or rem, 0 to 96px.",
+          "description": "Spacing, px or rem, 0 to 48px.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

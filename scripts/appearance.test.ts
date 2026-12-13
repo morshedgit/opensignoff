@@ -7,7 +7,9 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
-import { DEFAULT_THEME, type ThemeDecl } from "../contract/v0/theme.ts";
+import { AREA_ICONS, DEFAULT_THEME, LIST_VIEWS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS, type ThemeDecl } from "../contract/v0/theme.ts";
+import { appStylesheet } from "../worker/kernel/appearance.ts";
+import { existsSync, readFileSync } from "node:fs";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
 
@@ -155,7 +157,35 @@ describe("contrast and types", () => {
     assert.ok(bad({ colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "#0b1f3300" } } }).some((c) => c.startsWith("schema.")));
     assert.ok(bad({ shadows: { md: "0 0 0 9999px red" } }).includes("manifest.theme"));
     assert.ok(bad({ logo: "https://example.com/logo.png" }).some((c) => c.startsWith("schema.")));
+    assert.ok(bad({ space: { md: "96px" } }).includes("manifest.theme"));
     assert.ok(validateBundle(themeBundle("ok", OCEAN)).ok);
+  });
+
+  test("an inverted palette is refused: light mode is a light page, dark mode a dark one", () => {
+    // Passes AA everywhere, but swaps the modes, so the browser's own light
+    // controls and the app's tints would sit under light text.
+    const inverted = { ...OCEAN, colors: { light: OCEAN.colors.dark, dark: OCEAN.colors.light } };
+    const errs = validateBundle(themeBundle("inv", inverted)).errors.filter((e) => e.code === "manifest.theme-contrast");
+    assert.deepEqual(errs.map((e) => e.path).sort(), ["/theme/colors/dark/background", "/theme/colors/light/background"]);
+  });
+
+  test("the app's warning and diff tints follow the theme, so none is a fixed light colour under its text", () => {
+    const css = appStylesheet(OCEAN);
+    for (const name of ["--warn", "--warn-bg", "--add", "--del"]) assert.match(css, new RegExp(`${name}: #[0-9a-f]{6};[^]*@media[^]*${name}: #[0-9a-f]{6};`), name);
+  });
+
+  test("the schema's enums and bounds are the table's: icons, list views, steps", () => {
+    const schema = JSON.parse(readFileSync(new URL("../contract/v0/manifest.schema.json", import.meta.url), "utf8"));
+    const layout = schema.properties.layout.properties;
+    assert.deepEqual(layout.sections.items.properties.icon.enum, [...AREA_ICONS]);
+    assert.deepEqual(schema.$defs.listView.enum, [...LIST_VIEWS]);
+    const theme = schema.properties.theme.properties;
+    assert.deepEqual(Object.keys(theme.type.properties), [...TYPE_STEPS]);
+    assert.deepEqual(Object.keys(theme.space.properties), [...SPACE_STEPS]);
+    assert.deepEqual(Object.keys(theme.shadows.properties), [...SHADOW_LEVELS]);
+    for (const i of AREA_ICONS) assert.ok(existsSync(new URL(`../src/styles/icons/${i}.svg`, import.meta.url)), `${i}.svg`);
+    const shell = readFileSync(new URL("../src/styles/shell.css", import.meta.url), "utf8");
+    for (const i of AREA_ICONS) assert.ok(shell.includes(`.ic-${i}`), `.ic-${i}`);
   });
 });
 

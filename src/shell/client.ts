@@ -308,7 +308,7 @@ export type KindList = { columns: readonly string[]; status?: string; actions: r
 // GET /api/appearance (issue #259): the active theme and layout (null: the
 // app's own), and the installed plugins that declare one, for the Owner.
 export type AppearanceInfo = {
-  theme: { plugin: string; displayName: string; logo?: string } | null;
+  theme: { plugin: string; displayName: string; key?: string; logo?: string } | null;
   layout: { plugin: string; displayName: string; sections?: readonly { name: string; icon?: string }[]; home?: readonly string[] } | null;
   themes: readonly { name: string; displayName: string }[];
   layouts: readonly { name: string; displayName: string }[];

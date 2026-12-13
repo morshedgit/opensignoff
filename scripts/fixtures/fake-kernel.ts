@@ -742,7 +742,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const l = one("layout");
       const list = (slot: "theme" | "layout") => [...plugins.values()].filter((p) => p.manifest[slot]).map((p) => ({ name: p.manifest.name, displayName: p.manifest.displayName }));
       return json(200, {
-        theme: t ? { plugin: t.manifest.name, displayName: t.manifest.displayName, ...(t.manifest.theme!.logo ? { logo: t.manifest.theme!.logo } : {}) } : null,
+        theme: t ? { plugin: t.manifest.name, displayName: t.manifest.displayName, key: `${t.manifest.name}@${t.manifest.version}`, ...(t.manifest.theme!.logo ? { logo: t.manifest.theme!.logo } : {}) } : null,
         layout: l ? { plugin: l.manifest.name, displayName: l.manifest.displayName, ...l.manifest.layout } : null,
         themes: list("theme"),
         layouts: list("layout"),

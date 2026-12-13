@@ -68,12 +68,12 @@ Added since 0.7 (issue #259; `contract/v0/theme.ts` holds the table the validato
 | `colors.light`, `colors.dark` (required) | `background`, `surface`, `text`, `muted`, `accent`, `danger`, `success`, `border`, each an opaque hex colour (`#rgb` or `#rrggbb`) |
 | `fonts` | `body`, `heading`, `mono`: font stacks (family names separated by commas, quoted when they hold spaces, up to 12); `google`: up to 3 Google Fonts family names the app loads |
 | `type` | `xs`, `sm`, `base`, `lg`, `xl`, `xxl`: px or rem, 10 to 64 px |
-| `space` | `xs`, `sm`, `md`, `lg`, `xl`: px or rem, 0 to 96 px |
+| `space` | `xs`, `sm`, `md`, `lg`, `xl`: px or rem, 0 to 48 px |
 | `radius` | px or rem, 0 to 32 px |
 | `shadows` | `sm`, `md`, `lg`: up to 3 layers of `x y blur [spread] #colour`, px, the colour with an optional alpha |
 | `logo` | The id of an image a person uploaded |
 
-Contrast: `text`, `muted`, `accent`, `danger` and `success` must each reach WCAG AA (4.5:1) on `background` and on `surface`, in both modes, or the bundle is refused (`manifest.theme-contrast`, naming the colour and the ratio). A value of the wrong type is a schema error or `manifest.theme`.
+Contrast: `text`, `muted`, `accent`, `danger` and `success` must each reach WCAG AA (4.5:1) on `background` and on `surface`, in both modes, and light mode must be a light background with darker text (dark mode the reverse), or the bundle is refused (`manifest.theme-contrast`, naming the colour and the ratio). A value of the wrong type is a schema error or `manifest.theme`.
 
 The app applies the active theme everywhere, approvals included, as CSS custom properties: `--os-bg`, `--os-surface`, `--os-text`, `--os-muted`, `--os-accent`, `--os-danger`, `--os-success`, `--os-border`, and derived `--os-on-accent` (black or white, whichever reads better on the accent), `--os-accent-soft`, `--os-fill`, `--os-danger-soft`, `--os-success-soft`; `--os-font`, `--os-font-heading`, `--os-font-mono`; `--os-size-xs` to `--os-size-xxl`; `--os-space-xs` to `--os-space-xl`; `--os-radius`; `--os-shadow-sm`, `-md`, `-lg`. The same names, with the active theme's values or the app's own, are in every View frame (section 6).
 

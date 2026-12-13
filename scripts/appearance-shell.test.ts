@@ -206,6 +206,21 @@ describe("the install card and Settings, Appearance", () => {
     await (form as VElement & { on: { submit: (v: Record<string, string>) => Promise<void> } }).on.submit({ plugin: "" });
     assert.equal(changed, 1);
     assert.equal((await (await kernel.fetch(new Request("http://kernel.test/api/appearance"))).json()).theme, null);
+    // The next read of the menu does not ask again for the same change.
+    await shell.render(parseHash("#/"));
+    assert.equal(changed, 1);
+  });
+
+  test("a theme that becomes active elsewhere (an approved install) reloads the stylesheet at the next read of the menu", async () => {
+    const kernel = await createFakeKernel({ seed: false, role: "owner" });
+    let changed = 0;
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, undefined, { themeChanged: () => changed++ });
+    await shell.render(parseHash("#/"));
+    await shell.render(parseHash("#/"));
+    assert.equal(changed, 0, "nothing changed");
+    kernel.installInline(themeBundle(OCEAN), {});
+    await shell.render(parseHash("#/"));
+    assert.equal(changed, 1);
   });
 });
 
