@@ -20,7 +20,7 @@ import { deletePluginThings } from "./store.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
-import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
+import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, WRAPPER_VERSION, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
 
 const FACET = "app";
 export const COMPAT_DATE = "2026-11-25";
@@ -189,7 +189,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (this.#loaded?.hash === head.hash) return this.#loaded;
     const row = this.#row()!;
     const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
-    this.#loaded = { hash: row.hash, manifest, base: stubBase(manifest), bindings: new Map() };
+    const bundle = JSON.parse(row.bundle) as Bundle;
+    this.#loaded = {
+      hash: row.hash,
+      manifest,
+      base: stubBase(manifest),
+      bindings: new Map(),
+      page: { name: row.name, version: row.version, displayName: (manifest as { displayName?: string }).displayName ?? row.name, scopes: manifest.scopes, icon: bundleIcon(bundle)?.contentType ?? null, ui: JSON.parse(bundle["ui.json"]) },
+    };
     return this.#loaded;
   }
 
@@ -428,6 +435,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     return this.#current()?.manifest ?? null;
   }
 
+  // The installed version's ui.json and the facts the app shows with it,
+  // parsed once per version (issue #266), without sending the bundle.
+  page(): PluginPage | null {
+    return this.#current()?.page ?? null;
+  }
+
   async state(): Promise<{ installed: InstalledInfo | null; migrations: { name: string; sha256: string; appliedAt: string }[]; facetTables: string[] | null }> {
     const row = this.#row();
     const migrations = this.ctx.storage.sql
@@ -629,6 +642,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       handler: ms,
       cold: this.#starts !== starts,
     };
+    console.log(JSON.stringify({ event: "plugin.call", plugin: manifest.name, action, origin: meta.origin, ...timing }));
     return { ok: true, result, timing };
   }
 
@@ -695,7 +709,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         const stored = this.ctx.storage.sql.exec<{ code: string }>("SELECT code FROM _os_code WHERE hash = ?", row.hash).toArray()[0];
         // A version stored before compiled code was kept with it (nothing
         // shipped that way): refused rather than compiled here.
-        if (!stored) throw new Error(`plugin ${row.name} ${row.version} has no compiled code stored; install it again`);
+        if (!stored) throw new Error(`plugin ${row.name} ${row.version} has no compiled code stored; approve an upgrade or a rollback of it, which compiles and stores its code`);
         worker = this.#worker(JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest, row.hash, JSON.parse(stored.code) as Compiled);
       }
       this.#starts++;
@@ -712,7 +726,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // A preview has its own loader id namespace, so a real install of the
     // same bundle never reuses the preview's Worker and its preview stubs.
     const p = this.#preview();
-    const id = (p ? `${previewName(p.previewId)}:${hash}` : `plugin:${manifest.name}:${hash}`) + this.#salt;
+    // WRAPPER_VERSION changes with the wrapper's code, so the loader never
+    // reuses an isolate holding an older wrapper for the same bundle.
+    const id = (p ? `${previewName(p.previewId)}:${hash}` : `plugin:${manifest.name}:${hash}`) + `:${WRAPPER_VERSION}` + this.#salt;
     const { mainModule, modules } = code;
     return this.env.LOADER.get(id, async () => {
       return {
@@ -784,7 +800,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 }
 
-type Loaded = { hash: string; manifest: Manifest; base: StubBase; bindings: Map<boolean, Record<string, string[]>> };
+type Loaded = { hash: string; manifest: Manifest; base: StubBase; bindings: Map<boolean, Record<string, string[]>>; page: PluginPage };
+
+// What the app needs to draw a plugin's pages, from the cached version.
+export type PluginPage = { name: string; version: string; displayName: string; scopes: string[]; icon: string | null; ui: unknown };
 
 // The parts of a stub's props that come from the manifest alone.
 type StubBase = Pick<StubProps, "plugin" | "http" | "emits" | "workflows" | "emitSchemas">;

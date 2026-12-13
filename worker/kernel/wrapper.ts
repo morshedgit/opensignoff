@@ -9,6 +9,9 @@
 // names may be called.
 
 export const WRAPPER_MODULE = "_os_host.js";
+// Part of every loader id (supervisor.ts): change it with the wrapper's code.
+// 2: osAction answers { result, ms } (issue #266).
+export const WRAPPER_VERSION = "w2";
 export const FACET_CLASS = "PluginFacet";
 export const DESCRIBE_ENTRYPOINT = "Describe";
 

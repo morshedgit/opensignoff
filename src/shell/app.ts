@@ -32,6 +32,8 @@ async function render(): Promise<void> {
   try {
     do {
       again = false;
+      // Fills meant for an earlier pass: this pass draws that data itself.
+      fills = [];
       app.setAttribute("aria-busy", "true");
       try {
         mount(app, await shell.render(parseHash(location.hash)), document);

@@ -24,7 +24,7 @@ import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithL
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { plugins, type KernelEnv, type Refusal } from "./env.ts";
-import type { CallTiming } from "./supervisor.ts";
+import type { CallTiming, PluginPage } from "./supervisor.ts";
 import {
   acceptInvite,
   checkLogin,
@@ -259,19 +259,22 @@ route("GET", "/plugins", ANY_ROLE, async (c) => {
   });
 });
 
+// The supervisor's cached page facts (issue #266): no bundle is sent.
+async function pluginPage(name: string, env: KernelEnv): Promise<PluginPage | null> {
+  return PLUGIN_NAME.test(name) ? plugins(env, name).page() : null;
+}
+
 route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
-  const inst = await installedBundle(c, c.req.param("name")!);
-  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const manifest = JSON.parse(inst.bundle["manifest.json"]) as { displayName?: string; scopes?: string[] };
-  const icon = bundleIcon(inst.bundle);
+  const page = await pluginPage(c.req.param("name")!, c.env);
+  if (!page) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   return c.json({
-    name: inst.name,
-    displayName: manifest.displayName ?? inst.name,
-    version: inst.version,
+    name: page.name,
+    displayName: page.displayName,
+    version: page.version,
     // The manifest's scopes are an Owner's to see, as over MCP.
-    ...(c.get("user").role === "owner" ? { scopes: manifest.scopes ?? [] } : {}),
-    icon: iconUrl({ name: inst.name, version: inst.version, icon: icon?.contentType ?? null }),
-    ui: JSON.parse(inst.bundle["ui.json"]),
+    ...(c.get("user").role === "owner" ? { scopes: page.scopes } : {}),
+    icon: iconUrl({ name: page.name, version: page.version, icon: page.icon }),
+    ui: page.ui,
   });
 });
 
@@ -301,9 +304,9 @@ route("GET", "/approvals/:id/icon", ANY_ROLE, async (c) => {
 });
 
 // Server timing (issue #266): where one plugin call's time went, as a
-// Server-Timing header and one log line. `kernel` is the whole call as the
-// kernel route saw it, `rpc` the part outside the supervisor (reaching its
-// Durable Object and back). No input, result or user is logged.
+// Server-Timing header (the supervisor logs each call's line). `kernel` is
+// the whole call as the kernel route saw it, `rpc` the part outside the
+// supervisor (reaching its Durable Object and back).
 function callTimings(start: number, t: CallTiming): { name: string; ms: number }[] {
   const kernel = Date.now() - start;
   return [
@@ -318,9 +321,6 @@ function callTimings(start: number, t: CallTiming): { name: string; ms: number }
 }
 function serverTiming(parts: { name: string; ms: number }[], cold: boolean): string {
   return [...parts.map((p) => `${p.name};dur=${p.ms}`), ...(cold ? ["cold"] : [])].join(", ");
-}
-function logCall(plugin: string, action: string, parts: { name: string; ms: number }[], cold: boolean): void {
-  console.log(JSON.stringify({ event: "plugin.call", plugin, action, cold, ...Object.fromEntries(parts.map((p) => [p.name, p.ms])) }));
 }
 
 route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
@@ -339,7 +339,6 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   }
   if (r.ok) {
     const parts = callTimings(start, r.timing);
-    logCall(name, c.req.param("action")!, parts, r.timing.cold);
     return c.json({ result: r.result ?? null }, 200, { "server-timing": serverTiming(parts, r.timing.cold) });
   }
   const e = actionRefusal(r);
@@ -390,7 +389,6 @@ route("POST", "/plugins/:name/queries", ANY_ROLE, async (c) => {
     const x = r.results[i];
     if (x.ok) {
       results[source] = { result: x.result ?? null };
-      logCall(name, source, callTimings(start, x.timing), x.timing.cold);
     } else {
       const e = actionRefusal(x);
       results[source] = { error: { code: e.code, message: e.message, ...(e.issues ? { issues: e.issues } : {}) } };
@@ -427,9 +425,9 @@ function sealedFrame(document: string): Response {
 // wrote it in a sealed frame.
 const VIEW_MAX_BYTES = 200 * 1024;
 async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>, readOnly = false): Promise<Response> {
-  const inst = await installedBundle(c, pluginName);
+  const inst = await pluginPage(pluginName, c.env);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: Record<string, unknown>[] }[] };
+  const ui = inst.ui as { pages: { components: Record<string, unknown>[] }[] };
   // A View may sit in a Section (issue #260).
   const view = ui.pages.flatMap(pageComponents).find((x) => x.type === "View" && x.id === viewId) as { source?: string } | undefined;
   if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
