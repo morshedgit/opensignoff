@@ -64,7 +64,7 @@ export type ApprovalPayload =
   // `rollback` is set by the kernel when the update restores an earlier
   // version's code (MCP rollback_plugin). `newerMigrations` are the applied
   // migrations the restored code was not written for; they stay applied.
-  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel };
+  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel; readonly sendApprovals?: { readonly stay: number; readonly end: number } };
 
 // The business name and address the email's footer carries.
 export type EmailBusiness = { readonly name: string; readonly address: string };
@@ -81,6 +81,10 @@ export type EmailItemPayload = {
   readonly recipients: number;
   // Contacts in the audience that have no email address: left out.
   readonly leftOut: number;
+  // Ids in the audience whose contact no longer exists: skipped.
+  readonly missing: number;
+  // The contact search the audience is, as the plugin wrote it, or null.
+  readonly search: unknown;
   readonly sample: readonly { readonly contactId: string; readonly name: string | null; readonly email: string }[];
   readonly business: EmailBusiness;
 };

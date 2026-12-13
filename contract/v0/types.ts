@@ -296,11 +296,13 @@ export type MessagePurpose = "marketing" | "transactional";
 // send: one email to one contact under an approved item. The plugin renders
 // each person's email itself ("Hi Ann"). Refused (it throws) unless the item
 // is approved, unchanged since, the contact is one it was approved for, the
-// plugin still holds gate.send, and this item has not already been sent to
-// this contact (an automation: for this form post). Then the kernel's checks
-// for each person apply: consent for marketing, stops, the suppression and
-// do-not-contact lists, the daily limit, and the unsubscribe footer and
-// headers on marketing email.
+// plugin still holds gate.send, a channel is connected, the business is the
+// one approved, and this item was not already sent, or queued, to
+// this contact (an automation: for this form post); a skipped, failed or
+// cancelled email does not count. Then the kernel's checks
+// for each person apply: consent for marketing (none for an address on the
+// do-not-contact list), stops, the suppression list, the daily limit, and the
+// unsubscribe footer and headers on marketing email.
 export interface ItemSend {
   // The id of an approved item of one of this plugin's kinds.
   readonly under: string;

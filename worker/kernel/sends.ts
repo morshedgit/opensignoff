@@ -27,7 +27,7 @@
 // links to the business site get the os_s marker naming the message.
 import { FORM_SENT_EVENT, markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
-import { effectiveScopes } from "../../contract/v0/validate.ts";
+import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
@@ -141,13 +141,18 @@ export type ItemTicket = {
   recipients: number;
   // Contacts in the audience that have no email address: left out.
   leftOut: number;
+  // Ids in the audience whose contact no longer exists: skipped.
+  missing: number;
+  // The contact search the audience is, as the plugin wrote it; null for a
+  // list of ids or an automation. The card shows it whatever card.fields says.
+  search: unknown;
   sample: { contactId: string; name: string | null; email: string }[];
   business: Business;
 };
 
 // The audience field: contact ids, or a contact search with the plugin's
 // own search rights. At most the workspace's recipient limit.
-async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, max: number): Promise<Contact[]> {
+async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, max: number): Promise<{ contacts: Contact[]; missing: number }> {
   if (value === undefined) bad("the audience field is empty: give contact ids or a contact search");
   let ids: string[];
   if (Array.isArray(value)) {
@@ -166,12 +171,9 @@ async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, m
       throw err;
     }
   }
+  // An id whose contact was deleted since is skipped and counted on the card.
   const contacts = await crm.getContacts(env, ids!);
-  if (contacts.length !== ids!.length) {
-    const known = new Set(contacts.map((c) => c.id));
-    bad(`no contact has the id ${ids!.find((i) => !known.has(i))}`);
-  }
-  return contacts;
+  return { contacts, missing: ids!.length - contacts.length };
 }
 
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
@@ -188,8 +190,14 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   const ap = kind.approval;
   let reach: Contact[] = [];
   let leftOut = 0;
+  let missing = 0;
+  let search: unknown = null;
   if (ap.audience !== undefined) {
-    const all = await resolveAudience(env, owner, item.data[ap.audience], (await sendingSettings(env)).sendRecipients);
+    const value = item.data[ap.audience];
+    const r = await resolveAudience(env, owner, value, (await sendingSettings(env)).sendRecipients);
+    const all = r.contacts;
+    missing = r.missing;
+    if (!Array.isArray(value)) search = value;
     reach = all.filter((c) => c.email);
     leftOut = all.length - reach.length;
     if (reach.length === 0) bad("none of the contacts in the audience has an email address. Nothing was queued.");
@@ -205,6 +213,8 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     samples: ap.card.samples ?? null,
     recipients: reach.length,
     leftOut,
+    missing,
+    search,
     sample: reach.slice(0, CARD_SAMPLES).map((c) => ({ contactId: c.id, name: c.name?.text ?? null, email: c.email! })),
     business,
   };
@@ -240,6 +250,8 @@ async function stillGranted(env: KernelEnv, plugin: string): Promise<boolean> {
 // The business on the card is the business now: the footer names it.
 const sameBusiness = (a: Business | null, b: Business | null) => !!a && !!b && a.name === b.name && a.address === b.address;
 const BUSINESS_CHANGED = "The business name or address in Settings changed after this was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask again.";
+// What uses up once per contact (the partial unique index sends_once, schema 0036).
+const ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
 const CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 
 type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_event: string | null; business: string; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
@@ -335,6 +347,17 @@ export async function endApprovalsOf(env: KernelEnv, plugin: string): Promise<vo
 // After an upgrade or a rollback: an approval whose kind the plugin no longer
 // declares, or declares without approval, ends, and so does everything queued
 // under it. Losing gate.send ends them all, with that reason.
+// For an upgrade or rollback card: how many of the plugin's active send
+// approvals stay active under the new code, and how many it ends.
+export async function sendApprovalsAfter(env: KernelEnv, plugin: string, next: Manifest | null): Promise<{ stay: number; end: number }> {
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT kind FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).all<{ kind: string }>()).results;
+  const granted = !!next && effectiveScopes(next.scopes).includes(SEND_SCOPE);
+  const approvable = new Set(granted ? (next!.store?.kinds ?? []).filter((k) => k.approval).map((k) => `${plugin}.${k.name}`) : []);
+  const stay = rows.filter((r) => approvable.has(r.kind)).length;
+  return { stay, end: rows.length - stay };
+}
+
 export async function endUndeclaredApprovals(env: KernelEnv, plugin: string): Promise<void> {
   const m = await plugins(env, plugin).manifest();
   if (!m) return;
@@ -367,7 +390,7 @@ export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown
   const unsent = row.on_event
     ? []
     : (await db
-        .prepare("SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id) ORDER BY a.contact_id")
+        .prepare(`SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id AND s.status IN (${ONCE_STATUSES})) ORDER BY a.contact_id`)
         .bind(row.id, itemId)
         .all<{ id: string }>()).results.map((r) => r.id);
   const sent = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE item_id = ? AND status = 'sent'").bind(itemId).first<{ n: number }>();
@@ -407,6 +430,10 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   }
   if (!(await stillGranted(env, plugin))) bad(`plugin ${plugin} no longer holds gate.send`);
   if (purpose !== undefined && purpose !== row!.purpose) bad(`this item was approved as ${row!.purpose} email; purpose must be ${row!.purpose} or left out`);
+  // What would cancel every email is refused before a row is made.
+  if (!sameBusiness(JSON.parse(row!.business) as Business, await businessNow(env))) bad("the business name or address in Settings changed after this item was approved, and every email carries them at the bottom; ask for approval again");
+  const ch = await resolveChannel(env);
+  if (!ch.ok) bad(ch.reason);
   let address: string;
   let onceKey: string;
   let eventId: string | null = null;
@@ -434,7 +461,7 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
     .bind(sendId, row!.id, item.id, plugin, to, address!, eventId, onceKey!, row!.purpose, subject, html, text, now)
     .run();
-  if ((ins.meta.changes ?? 0) === 0) bad(row!.on_event ? "this item was already sent for this form post" : "this item was already sent to this contact");
+  if ((ins.meta.changes ?? 0) === 0) bad(row!.on_event ? "this item was already sent for this form post, or is waiting to go" : "this item was already sent to this contact, or is waiting to go");
   await deliverSends(env, { only: sendId });
   const s = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first<{ status: SendResult["status"]; reason: string | null; waiting_until: string | null }>();
   const reason = s?.reason ?? (s?.status === "queued" && s.waiting_until ? `The daily sending limit is reached; it goes from ${s.waiting_until}.` : null);

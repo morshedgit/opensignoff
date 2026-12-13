@@ -317,6 +317,36 @@ describe("approval inbox", () => {
     assert.equal(approveButtons(card).length, 1);
   });
 
+  test("a send card says the plugin writes each email, shows the audience search and the skipped ids, and that it does not expire", async () => {
+    const { kernel, shell } = await setup();
+    const id = kernel.queueGate({ ...exampleEmailPayload(), missing: 2, search: { tags: ["news"] } });
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(textContent(byId(card, `trust-${id}`)), "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
+    assert.match(textContent(byId(card, `recipients-${id}`)), /2 contacts named in the audience no longer exist and are skipped/);
+    assert.match(textContent(byId(card, `audience-search-${id}`)), /Chosen now by this contact search, and fixed:[\s\S]*"news"/);
+    assert.match(textContent(card), /It stays active until you withdraw it; it does not expire\./);
+    assert.equal(approveButtons(card).length, 1);
+    assert.match(payloadProblems({ ...exampleEmailPayload(), missing: undefined } as never).join(" "), /skipped is not known/);
+  });
+
+  test("an update card says how many send approvals stay active under the new code and how many end", async () => {
+    const installed = readExampleBundle("event-checkin");
+    const next = exampleUpgrade(installed);
+    const base = { state: "pending", scope: null, plugin: { name: "event-checkin", displayName: "Studio", version: "1.3.0" }, createdAt: "2026-12-02T10:00:00Z" };
+    const client = {
+      listApprovals: async () => [
+        { ...base, approvalId: "sa", payload: { kind: "plugin_upgrade", installed, next, sendApprovals: { stay: 2, end: 1 } } },
+        { ...base, approvalId: "sa-none", payload: { kind: "plugin_upgrade", installed, next, sendApprovals: { stay: 0, end: 0 } } },
+      ],
+      kernelContract: () => CONTRACT_DIGEST,
+    } as unknown as KernelClient;
+    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const notice = textContent(byId(byId(view, "approval-sa"), "send-approvals"));
+    assert.match(notice, /^2 send approvals of this plugin stay active under the new code/);
+    assert.match(notice, /1 send approval ends, with any emails still waiting/);
+    assert.ok(!/send approval/.test(textContent(byId(view, "approval-sa-none"))));
+  });
+
   test("a page: the path, the title, what it replaces and the form settings; opened, the page in a sandboxed frame; Approve is offered", async () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(examplePagePayload({ replaces: { approvalId: "apr_old", plugin: "event-checkin" } }));

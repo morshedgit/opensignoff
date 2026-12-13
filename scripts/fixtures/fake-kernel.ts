@@ -983,6 +983,8 @@ export function exampleEmailPayload(o: { purpose?: "marketing" | "transactional"
     samples: o.samples ?? false,
     recipients: o.on ? 0 : 1,
     leftOut: 0,
+    missing: 0,
+    search: null,
     sample: o.on ? [] : [{ contactId: "contact-1", name: "Sample Client", email: "sample.client@example.com" }],
     business: { name: "Example Studio", address: "1 Example Street" },
   };

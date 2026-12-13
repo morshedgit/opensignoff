@@ -248,6 +248,7 @@ describe("sending stops with the plugin's grant", () => {
       const id = await waiting(p);
       const up = await k.post(`/test/plugins/${p}/upgrade`, { bundle: next(p) });
       assert.equal(up.status, 202, `${p}: ${JSON.stringify(up.body)}`);
+      assert.deepEqual((await A.get(`/approvals/${up.body.ticket.approvalId}`, owner)).body.approval.payload.sendApprovals, { stay: 0, end: 1 }, `${p}: the upgrade card says what ends`);
       await approveTest(up.body.ticket.approvalId);
       const s = await sendOf(id);
       assert.equal(s.approval.state, "withdrawn", p);
@@ -294,7 +295,9 @@ describe("a plugin's contact search", () => {
     for (const e of ["x", "y"]) await stubOk(p, "CRM", "upsertContact", [{ email: `aud-${e}@example.com`, tags: ["aud"] }]);
     const item = await stubOk(p, "STORE", "save", [`${p}.notice`, { name: "To a tag", data: { subject: "Hi", html: "<p>Hi</p>", text: "Hi", to: { tags: ["aud"] } } }]);
     const t = await stubOk(p, "GATE", "ask", [{ item: item.id }]);
-    assert.equal((await A.get(`/approvals/${t.approvalId}`, owner)).body.approval.payload.recipients, 2);
+    const card = (await A.get(`/approvals/${t.approvalId}`, owner)).body.approval.payload;
+    assert.equal(card.recipients, 2);
+    assert.deepEqual(card.search, { tags: ["aud"] }, "the card shows the search, though card.fields does not list the audience");
     // A contact tagged later is not in the approved audience.
     const later = (await stubOk(p, "CRM", "upsertContact", [{ email: "aud-z@example.com", tags: ["aud"] }])).contact.id;
     await approve(t.approvalId);
@@ -302,5 +305,174 @@ describe("a plugin's contact search", () => {
     assert.match((await stub(p, "GATE", "send", [{ under: item.id, to: later, subject: "Hi", html: "<p>Hi</p>", text: "Hi" }])).error!, /not one this item was approved for/);
     const refused = await stubOk(p, "STORE", "save", [`${p}.notice`, { name: "Other fields", data: { subject: "Hi", html: "<p>Hi</p>", text: "Hi", to: { fields: [{ field: "search-own.level", is: "gold" }] } } }]);
     assert.match((await stub(p, "GATE", "ask", [{ item: refused.id }])).error!, /the audience search: .*not one of this plugin's contact fields/);
+  });
+});
+
+describe("once per contact counts only what went (PR #253 review)", () => {
+  const mail = { subject: "Hello", html: "<p>Hello</p>", text: "Hello" };
+  const contactIn = async (p: string, e: string) => (await stubOk(p, "CRM", "upsertContact", [{ email: `${p}-${e}@example.com` }])).contact.id as string;
+  const sendTo = (p: string, item: string, to: string) => stub(p, "GATE", "send", [{ under: item, to, ...mail }]);
+
+  test("(a) an edit cancels what waits on the daily limit; after re-approval those emails go, and nobody gets two", async () => {
+    const p = "once-edit";
+    await install(plugin(p, ["gate.send"]));
+    const ids = [await contactIn(p, "a"), await contactIn(p, "b")];
+    const t = await askMail(caller(p), p, thanks(ids));
+    await approve(t.approvalId);
+    const sent = (await A.get("/settings/sending", owner)).body.sentToday as number;
+    assert.equal((await A.post("/settings/sending", { dailyMessages: sent + 1 }, owner)).status, 200);
+    const first = await sendMail(caller(p), t.item, thanks(ids));
+    assert.deepEqual(Object.values(first).map((x) => x.status).sort(), ["queued", "sent"]);
+    const waited = Object.keys(first).find((id) => first[id].status === "queued")!;
+    assert.equal((await A.post("/settings/sending", { dailyMessages: 1000 }, owner)).status, 200);
+    // The edit ends the approval and cancels the queued email.
+    await stubOk(p, "STORE", "save", [`${p}.notice`, { id: t.item, name: "Thanks, edited", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", to: ids } }]);
+    assert.deepEqual((await sendOf(t.approvalId)).sends.map((r) => r.status).sort(), ["cancelled", "sent"]);
+    // Asked and approved again: the cancelled one is unsent again; the sent one is not.
+    const again = await stubOk(p, "GATE", "ask", [{ item: t.item }]);
+    await approve(again.approvalId);
+    assert.deepEqual((await stubOk(p, "GATE", "status", [t.item])).unsent, [waited]);
+    const second = await sendMail(caller(p), t.item, thanks(ids));
+    assert.deepEqual(Object.keys(second), [waited]);
+    assert.equal(second[waited].status, "sent");
+  });
+
+  test("(c) a changed business address refuses the send before anything is recorded; once it is back, the email goes", async () => {
+    const p = "once-business";
+    await install(plugin(p, ["gate.send"]));
+    const id = await contactIn(p, "a");
+    const t = await askMail(caller(p), p, thanks([id]));
+    await approve(t.approvalId);
+    assert.equal((await A.post("/settings/business", { name: "Example Studio", address: "2 Other St, Example City" }, owner)).status, 200);
+    const r = await sendTo(p, t.item, id);
+    assert.equal(r.ok, false);
+    assert.match(r.error!, /business name or address in Settings changed/);
+    assert.deepEqual((await sendOf(t.approvalId)).sends, [], "no row was used");
+    await setBusiness(A, owner);
+    assert.equal((await stubOk(p, "GATE", "send", [{ under: t.item, to: id, ...mail }])).status, "sent");
+  });
+
+  test("a failed email frees the contact: sent again once the channel works", async () => {
+    const p = "once-failed";
+    await install(plugin(p, ["gate.send"]));
+    const id = await contactIn(p, "a");
+    const t = await askMail(caller(p), p, thanks([id]));
+    await approve(t.approvalId);
+    await k.post("/test/fake-core/channel-fails", { on: true });
+    try {
+      assert.equal((await stubOk(p, "GATE", "send", [{ under: t.item, to: id, ...mail }])).status, "failed");
+    } finally {
+      await k.post("/test/fake-core/channel-fails", { on: false });
+    }
+    assert.deepEqual((await stubOk(p, "GATE", "status", [t.item])).unsent, [id]);
+    assert.equal((await stubOk(p, "GATE", "send", [{ under: t.item, to: id, ...mail }])).status, "sent");
+    const r = await sendTo(p, t.item, id);
+    assert.match(r.error!, /already sent to this contact/);
+  });
+
+  test("a marketing email skipped for no consent goes once the person opts in", async () => {
+    const p = "once-optin";
+    await install(plugin(p, ["gate.send"]));
+    const id = await contactIn(p, "a");
+    const t = await askMail(caller(p), p, { ...thanks([id]), purpose: "marketing" });
+    await approve(t.approvalId);
+    const skipped = await stubOk(p, "GATE", "send", [{ under: t.item, to: id, ...mail }]);
+    assert.equal(skipped.status, "skipped");
+    assert.match(skipped.reason, /consent/);
+    assert.equal((await A.post(`/contacts/${id}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    assert.equal((await stubOk(p, "GATE", "send", [{ under: t.item, to: id, ...mail }])).status, "sent");
+  });
+
+  test("two sends to one contact at the same moment: one goes", async () => {
+    const p = "once-race";
+    await install(plugin(p, ["gate.send"]));
+    const id = await contactIn(p, "a");
+    const t = await askMail(caller(p), p, thanks([id]));
+    await approve(t.approvalId);
+    const both = await Promise.all([sendTo(p, t.item, id), sendTo(p, t.item, id)]);
+    assert.equal(both.filter((r) => r.ok).length, 1, JSON.stringify(both));
+    assert.match(both.find((r) => !r.ok)!.error!, /already sent to this contact, or is waiting to go/);
+    assert.equal((await sendOf(t.approvalId)).sends.length, 1);
+  });
+});
+
+describe("what a send is refused under", () => {
+  test("plugin B cannot send under plugin A's item", async () => {
+    const a = "owner-a";
+    const b = "other-b";
+    await install(plugin(a, ["gate.send"]));
+    await install(plugin(b, ["gate.send"]));
+    const id = (await stubOk(a, "CRM", "upsertContact", [{ email: "shared@example.com" }])).contact.id;
+    const t = await askMail(caller(a), a, thanks([id]));
+    await approve(t.approvalId);
+    const r = await stub(b, "GATE", "send", [{ under: t.item, to: id, subject: "x", html: "<p>x</p>", text: "x" }]);
+    assert.equal(r.ok, false);
+    assert.match(r.error!, /not one of plugin other-b's kinds/);
+    assert.match((await stub(b, "GATE", "status", [t.item])).value === null ? "null" : "seen", /null/, "nor read its approval");
+  });
+
+  test("a kind without approval: nothing can be asked for or sent under its items", async () => {
+    const p = "plain-kind";
+    const b = plugin(p, ["gate.send"]);
+    const m = JSON.parse(b["manifest.json"]);
+    delete m.store.kinds.find((x: { name: string }) => x.name === "notice").approval;
+    b["manifest.json"] = JSON.stringify(m);
+    await install(b);
+    const id = (await stubOk(p, "CRM", "upsertContact", [{ email: "plain@example.com" }])).contact.id;
+    const item = await stubOk(p, "STORE", "save", [`${p}.notice`, { name: "Plain", data: { subject: "x", html: "<p>x</p>", text: "x", to: [id] } }]);
+    assert.match((await stub(p, "GATE", "ask", [{ item: item.id }])).error!, /does not declare approval/);
+    assert.match((await stub(p, "GATE", "send", [{ under: item.id, to: id, subject: "x", html: "<p>x</p>", text: "x" }])).error!, /does not declare approval/);
+  });
+});
+
+describe("the ask and the card", () => {
+  test("an audience id whose contact no longer exists is skipped and counted, not a failure", async () => {
+    const p = "gone-contact";
+    await install(plugin(p, ["gate.send"]));
+    const id = (await stubOk(p, "CRM", "upsertContact", [{ email: "kept@example.com" }])).contact.id;
+    const t = await askMail(caller(p), p, thanks([id, "no-such-contact"]));
+    const card = (await A.get(`/approvals/${t.approvalId}`, owner)).body.approval.payload;
+    assert.equal(card.recipients, 1);
+    assert.equal(card.missing, 1);
+    assert.equal(card.search, null);
+  });
+
+  test("the samples View runs read-only: no GATE.send or ask, no store writes, no emits; GATE.status and reads work", async () => {
+    const p = "samples-probe";
+    const b = plugin(p, ["gate.send"]);
+    const m = JSON.parse(b["manifest.json"]);
+    m.actions.push({ name: "samples", kind: "query", description: "Samples.", inputSchema: { type: "object", properties: { id: { type: "string" } }, additionalProperties: false } });
+    m.store.kinds.find((x: { name: string }) => x.name === "notice").approval.card.samples = "samples";
+    b["manifest.json"] = JSON.stringify(m);
+    b["ui.json"] = JSON.stringify({ contractVersion: "0.7", pages: [{ id: "look", title: "Look", components: [{ type: "View", id: "samples", title: "Samples", source: "samples" }] }] });
+    b["worker.ts"] = b["worker.ts"].replace(
+      "  actions: {",
+      `  actions: {
+    async samples(input: { id?: string }, ctx: Ctx) {
+      const tries: Record<string, () => unknown> = {
+        "GATE.send": () => ctx.env.GATE.send({ under: input.id, to: "x", subject: "x", html: "<p>x</p>", text: "x" }),
+        "GATE.ask": () => ctx.env.GATE.ask({ item: input.id }),
+        "GATE.status": () => ctx.env.GATE.status(input.id),
+        "STORE.save": () => ctx.env.STORE.save("${p}.notice", { name: "sneaky", data: { subject: "x", html: "<p>x</p>", text: "x", to: [] } }),
+        "STORE.get": () => ctx.env.STORE.get("${p}.notice", input.id),
+        "EVENTS.emit": () => ctx.env.EVENTS.emit("${p}.ping", {}),
+        "CRM.upsertContact": () => ctx.env.CRM.upsertContact({ email: "sneaky@example.com" }),
+      };
+      const out: string[] = [];
+      for (const [name, fn] of Object.entries(tries)) out.push(name + "=" + ((await attempt(fn)).ok ? "ok" : "refused"));
+      return { html: "<p>" + out.join(" ") + "</p>" };
+    },`,
+    );
+    assert.deepEqual(validateBundle(b).errors, []);
+    await install(b);
+    const id = (await stubOk(p, "CRM", "upsertContact", [{ email: "samples@example.com" }])).contact.id;
+    const t = await askMail(caller(p), p, thanks([id]));
+    const res = await fetch(new URL(`/api/approvals/${t.approvalId}/samples`, k.url), { headers: { cookie: owner.cookie } });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    for (const ok of ["GATE.status", "STORE.get"]) assert.match(html, new RegExp(`${ok.replace(".", "\\.")}=ok`), html);
+    for (const no of ["GATE.send", "GATE.ask", "STORE.save", "EVENTS.emit", "CRM.upsertContact"]) assert.match(html, new RegExp(`${no.replace(".", "\\.")}=refused`), html);
+    assert.equal((await stubOk(p, "STORE", "list", [`${p}.notice`])).things.length, 1, "no thing was saved");
+    assert.equal((await stubOk(p, "CRM", "findContacts", [{ email: "sneaky@example.com" }])).contacts?.length ?? 0, 0);
   });
 });

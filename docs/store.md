@@ -171,8 +171,10 @@ The audience field holds a list of contact ids or a contact search (`{ "tags": [
 **Ask.** `GATE.ask({ item })` from the plugin, or `request_send_approval { id }` over MCP. The kernel:
 
 - freezes a digest of the item (its name and data);
-- resolves the audience to a fixed list of contacts now, with the plugin's own search rights (at most the recipient limit; a search that matches more is refused); contacts with no email address are left out;
-- makes one card: the kind's card fields, the samples View in a sealed frame (`GET /api/approvals/:id/samples` runs the View's source with `{ id }`, the item's id), the recipient count with the first few names, the purpose, and the business the footer names.
+- resolves the audience to a fixed list of contacts now, with the plugin's own search rights (at most the recipient limit; a search that matches more is refused); contacts with no email address are left out, and ids whose contact no longer exists are skipped, both counted on the card;
+- makes one card: the kind's card fields, the samples View in a sealed frame (`GET /api/approvals/:id/samples` runs the View's source with `{ id }`, the item's id, read-only: only the read stubs and `GATE.status`, so looking changes nothing), the audience whatever `card.fields` lists (the recipient count with the first few names, and the search criteria if the audience is a search), the purpose, the business the footer names, and this sentence: "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."
+
+An approval has no expiry: it stays active until it is withdrawn, the item changes, or the plugin loses the kind, its `approval` or `gate.send`.
 
 Approve, Reject and Request changes work as for any ticket; Owners and Marketers decide. The pending cap counts it like any send request.
 
@@ -181,7 +183,10 @@ Approve, Reject and Request changes work as for any ticket; Owners and Marketers
 - the item is approved, and its digest is unchanged: saving the item again ends the approval (state `changed`), pending or active;
 - `to` is in the frozen list, or for an automation is the contact of the `form.sent` being handled (section below);
 - the plugin still holds `gate.send`;
-- this item was not already sent to this contact (for an automation, for this post). Once per contact is per item, across approvals: approving an edited item again sends nothing twice to the people already sent it.
+- this item was not already sent to this contact, and is not waiting to go (for an automation, for this post). Only an email `sent`, `queued`, `sending` or `unknown` counts: one `skipped` (for example no consent yet), `failed` or `cancelled` frees the contact, so the plugin may send to them again, for example after they opt in or after a re-approval. Once per contact is per item, across approvals: approving an edited item again sends nothing twice to the people already sent it.
+- a channel is connected and the business name and address are the ones approved; otherwise the send is refused before anything is recorded.
+
+The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.
 
 Then every check for one person applies, as for any email: consent and stops for marketing, the suppression list, the do-not-contact list for marketing, the footer, the unsubscribe link and List-Unsubscribe headers on marketing, the daily limit (an email over it is `queued` for the next day), the pending cap at the ask. Links to the business site carry `os_s`, the send's id. Each email sent is a `message.sent` entry on the contact's timeline.
 

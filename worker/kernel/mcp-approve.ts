@@ -152,7 +152,11 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
       if (p.on) lines.push(`An automation: once approved, the plugin may email the contact of each later ${String(p.on)} on its pages, once per post, with no further sign-off.`);
       else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
+      if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
+      if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);
       lines.push(`Purpose: ${String(p.purpose)}`);
+      lines.push("The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
+      lines.push("The approval stays active until withdrawn; it does not expire.");
       for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
         const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
         lines.push("", `${String(f.title)}:`, v);

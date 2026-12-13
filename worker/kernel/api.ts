@@ -283,14 +283,14 @@ function sealedFrame(document: string): Response {
 // run as the signed-in user with `input`, its { html } shown as the plugin
 // wrote it in a sealed frame.
 const VIEW_MAX_BYTES = 200 * 1024;
-async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>): Promise<Response> {
+async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>, readOnly = false): Promise<Response> {
   const inst = await installedBundle(c, pluginName);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: { type: string; id: string; source?: string }[] }[] };
   const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === viewId);
   if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
   const user = c.get("user");
-  const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly);
   const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
   const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
   return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`);
@@ -571,7 +571,8 @@ route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
   const req = a?.request as ItemTicket | undefined;
   if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.samples) return apiError(404, "approval.unknown", "No such approval.");
-  return viewFrame(c, a.plugin, req.samples, { id: req.item.id });
+  // Read-only: looking at a card must change nothing (no GATE, no writes).
+  return viewFrame(c, a.plugin, req.samples, { id: req.item.id }, true);
 });
 
 // Plugin-supplied files on the shell's origin: never sniffed, never run.

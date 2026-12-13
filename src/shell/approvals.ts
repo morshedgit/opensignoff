@@ -490,6 +490,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
       if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address the footer carries are missing.");
       if (p.on !== null && !isStr(p.on)) out.push("The event the automation answers is not known.");
+      if (p.on === null && !isCount(p.missing)) out.push("How many in the audience were skipped is not known.");
       if (p.on === null && (!isCount(p.recipients) || (p.recipients as number) < 1 || !isCount(p.leftOut) || !Array.isArray(p.sample) || !p.sample.every((s) => isObj(s) && isStr(s.contactId) && strOrNull(s.name) && isStr(s.email)))) {
         out.push("Who gets the email is not known.");
       }
@@ -640,8 +641,22 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       return isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next)) : bundleView(null, p.next);
     case "plugin_uninstall":
       return uninstallView(p);
-    case "plugin_upgrade":
-      return bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined);
+    case "plugin_upgrade": {
+      const s = isObj(p.sendApprovals) && isCount(p.sendApprovals.stay) && isCount(p.sendApprovals.end) ? p.sendApprovals : null;
+      const view = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined);
+      if (!s || s.stay + s.end === 0) return view;
+      return h(
+        "div",
+        {},
+        h(
+          "p",
+          { class: "notice", id: "send-approvals" },
+          `${count(s.stay, "send approval")} of this plugin ${s.stay === 1 ? "stays" : "stay"} active under the new code: it may go on emailing the people approved for them, with no new sign-off.`,
+          s.end ? ` ${count(s.end, "send approval")} ${s.end === 1 ? "ends" : "end"}, with any emails still waiting, because the new code no longer declares that kind with approval or no longer holds gate.send.` : "",
+        ),
+        view,
+      );
+    }
     default:
       return errorBox("Unknown approval type. It cannot be shown.", [reveal(String((p as { kind?: unknown })?.kind))]);
   }
@@ -661,6 +676,7 @@ function contentFrame(approvalId: string, bare: boolean, title: string, cls: str
 function itemSendView(approvalId: string, p: EmailItemPayload): VNode {
   const sample = Array.isArray(p.sample) ? p.sample.filter(isObj) : [];
   const leftOut = isCount(p.leftOut) ? p.leftOut : 0;
+  const missing = isCount(p.missing) ? p.missing : 0;
   const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
   return h(
     "div",
@@ -674,7 +690,8 @@ function itemSendView(approvalId: string, p: EmailItemPayload): VNode {
           " happens on this plugin's pages, the plugin may email the contact it names, once per post, with no further sign-off.",
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} below once, each email made for that person, and nobody else, with no further sign-off.`),
-    h("p", { class: "muted" }, "Any change to the item ends this approval. You can withdraw it at any time after you approve it."),
+    h("p", { class: "notice", id: `trust-${approvalId}` }, "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."),
+    h("p", { class: "muted" }, "Any change to the item ends this approval. It stays active until you withdraw it; it does not expire."),
     h(
       "dl",
       { class: "meta" },
@@ -699,6 +716,8 @@ function itemSendView(approvalId: string, p: EmailItemPayload): VNode {
               { id: `recipients-${approvalId}` },
               count(p.recipients, "contact"),
               leftOut ? `. ${count(leftOut, "contact")} in the audience have no email address and are left out.` : "",
+              missing ? `. ${count(missing, "contact")} named in the audience no longer exist and are skipped.` : "",
+              p.search !== null && p.search !== undefined ? h("div", { id: `audience-search-${approvalId}` }, "Chosen now by this contact search, and fixed: ", byPlugin("the search", pre(JSON.stringify(p.search, null, 2)))) : null,
               sample.length ? h("ul", {}, sample.map((s) => h("li", {}, s.name === null ? "(no name)" : one(s.name), ", ", one(s.email)))) : null,
               sample.length && sample.length < Number(p.recipients) ? h("small", { class: "muted" }, `The first ${sample.length} shown.`) : null,
             ),

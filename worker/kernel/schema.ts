@@ -1041,7 +1041,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         contact_id TEXT NOT NULL,
         address TEXT NOT NULL,
         event_id TEXT,
-        once_key TEXT NOT NULL UNIQUE,
+        once_key TEXT NOT NULL,
         purpose TEXT NOT NULL CHECK (purpose IN ('marketing', 'transactional')),
         subject TEXT NOT NULL,
         html TEXT NOT NULL,
@@ -1054,6 +1054,10 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         created_at TEXT NOT NULL,
         at TEXT
       )`,
+      // Once per contact (or per form post) counts only an email that went or
+      // may have gone, or is waiting to: a cancelled, skipped or failed one
+      // frees the key, so the plugin can send it again later.
+      `CREATE UNIQUE INDEX sends_once ON sends (once_key) WHERE status IN ('queued', 'sending', 'sent', 'unknown')`,
       `CREATE INDEX sends_status ON sends (status, created_at)`,
       `CREATE INDEX sends_approval ON sends (approval_id, status)`,
       `CREATE INDEX sends_item ON sends (item_id, status)`,

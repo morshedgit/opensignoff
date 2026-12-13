@@ -22,7 +22,7 @@ export { shellLookups } from "./approval-view.ts";
 import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
-import { endUndeclaredApprovals, performItemApproval, SEND_SCOPE, standingOf, type ItemTicket } from "./sends.ts";
+import { endUndeclaredApprovals, performItemApproval, SEND_SCOPE, sendApprovalsAfter, standingOf, type ItemTicket } from "./sends.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -503,6 +503,15 @@ function failureOf(a: Approval): ShellApproval["failure"] | undefined {
 // upgrade, `installed` is the bundle installed now: if another version is
 // installed while the ticket waits, the payload (and its digest) changes, so
 // an approval of the old view is refused.
+// The manifest of a stored bundle, or null when it does not parse.
+function nextManifest(bundle: unknown): Manifest | null {
+  try {
+    return JSON.parse(String((bundle as Record<string, unknown>)["manifest.json"])) as Manifest;
+  } catch {
+    return null;
+  }
+}
+
 export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<string, unknown>> {
   const req = a.request as Record<string, unknown>;
   switch (a.scope) {
@@ -512,7 +521,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r = req as unknown as ItemTicket;
-      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, sample: r.sample, business: r.business };
+      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business };
     }
     case "http.write":
       return { kind: "http_send", request: req };
@@ -540,6 +549,10 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         installed: installed?.bundle ?? {},
         next: req.bundle,
         ...(rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {}),
+        // Issue #244: the plugin's active send approvals, read now (so the
+        // digest changes if they do): how many stay active under the new
+        // code, and how many it ends.
+        ...(a.state === "pending" ? { sendApprovals: await sendApprovalsAfter(env, a.plugin, nextManifest(req.bundle)) } : {}),
       };
     }
     // The page exactly as it will be served, and whether it replaces the page
