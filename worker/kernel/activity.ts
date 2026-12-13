@@ -267,8 +267,9 @@ async function sendRows(env: KernelEnv, o: { since: string; now: string; approva
     binds.push(o.since);
     where = "(a.state = 'active' OR a.ended_at > ?2)";
     if (o.items) {
-      where += ` AND a.item_id IN (${o.items.map((_, i) => `?${i + 3}`).join(", ") || "NULL"})`;
-      binds.push(...o.items);
+      // One JSON value, not one bound value per id: D1 allows 100 per query.
+      where += " AND a.item_id IN (SELECT value FROM json_each(?3))";
+      binds.push(JSON.stringify(o.items));
     }
   }
   return (
@@ -360,10 +361,11 @@ export async function listActivity(env: KernelEnv, user: Pick<User, "id" | "role
   const items = o.items?.filter((i) => ITEM_ID.test(i)).slice(0, ITEMS_MAX);
   const ownSql = items
     ? `SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY item ORDER BY started_at DESC) AS nth FROM activity
-        WHERE (state = 'running' OR finished_at > ?) AND item IN (${items.map(() => "?").join(", ") || "NULL"})) WHERE nth <= ${PER_ITEM}`
+        WHERE (state = 'running' OR finished_at > ?) AND item IN (SELECT value FROM json_each(?))) WHERE nth <= ${PER_ITEM}`
     : `SELECT * FROM activity WHERE state = 'running' OR finished_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`;
   const [own, runs, sends, waiting] = await Promise.all([
-    db.prepare(ownSql).bind(since, ...(items ?? [])).all<Row>(),
+    // The ids go as one JSON value: D1 allows at most 100 bound values a query.
+    (items ? db.prepare(ownSql).bind(since, JSON.stringify(items)) : db.prepare(ownSql).bind(since)).all<Row>(),
     // Workflow runs are for no item.
     items ? Promise.resolve({ results: [] as RunRow[] }) : db.prepare(`SELECT * FROM workflow_runs WHERE phase != 'done' OR updated_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since).all<RunRow>(),
     sendRows(env, { since, now: new Date(now).toISOString(), items }),

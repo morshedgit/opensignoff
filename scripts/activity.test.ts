@@ -259,6 +259,16 @@ describe("a plugin reports its work through ACTIVITY", () => {
     assert.deepEqual({ title: e.title, message: e.message }, { title: "Import of [deleted contact]", message: "Waiting on [deleted contact]" });
   });
 
+  test("a store page of 100 rows asks for their status in one call", async () => {
+    // Deployed D1 refuses a query with more than 100 bound values; the local
+    // runtime does not, so this checks the answer and the code passes the
+    // ids as one JSON value (json_each), whatever their number.
+    const ids = [item1, ...Array.from({ length: 99 }, (_, i) => `row-${i}`)];
+    const r = await A.get(`/activity?${ids.map((i) => `item=${i}`).join("&")}`, staff);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.activity.length >= 1 && r.body.activity.every((e: any) => ids.includes(e.item)));
+  });
+
   test("MCP reads the same record, its text wrapped", async () => {
     const h = (await stubAs(owner, p, "ACTIVITY", "start", [{ title: "Import for MCP", total: 10, item: itemMcp }])).value as string;
     await stubOk(p, "ACTIVITY", "progress", [h, { done: 4, message: "Four in" }]);
