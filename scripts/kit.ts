@@ -166,6 +166,14 @@ export function api(k: Started) {
     call,
     get: <T = any>(path: string, session?: Session | null) => call<T>("GET", path, { session }),
     post: <T = any>(path: string, body: unknown, session?: Session | null) => call<T>("POST", path, { body, session }),
+    // Issue #262: an upload from the app, the file itself as the body.
+    async upload(session: Session | null, bytes: Uint8Array, name: string, type = ""): Promise<{ status: number; body: any }> {
+      const headers: Record<string, string> = { "content-type": "application/octet-stream", origin: k.url.origin };
+      if (session) headers.cookie = session.cookie;
+      if (type) headers["x-file-type"] = type;
+      const res = await fetch(`${k.url.origin}/api/files?name=${encodeURIComponent(name)}`, { method: "POST", headers, body: new Blob([new Uint8Array(bytes)]) });
+      return { status: res.status, body: await res.json() };
+    },
     sessionFrom,
     // The first Owner, through the one-time setup token.
     async setup(email = "owner@example.test", password = "owner-password-1"): Promise<Session> {

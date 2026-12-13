@@ -248,6 +248,31 @@
       "requiresApproval": false,
       "title": "Show the progress of its work",
       "consent": "Show how its longer work is going (how far along, a short message, and whether it finished or failed) on the item the work is for and on the Activity screen, and let the person who started the work know when it ends. It cannot read or change anything else."
+    },
+    {
+      "name": "media.read",
+      "binding": "MEDIA",
+      "methods": [
+        "list",
+        "get"
+      ],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "See your files",
+      "consent": "See the list of files in your workspace (images, PDFs and text files that people uploaded or plugins copied in): their names, types, sizes and where they came from. It cannot change, delete or publish them."
+    },
+    {
+      "name": "media.import",
+      "binding": "MEDIA",
+      "methods": [
+        "import"
+      ],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Copy files into your workspace from listed websites",
+      "consent": "Copy images, PDFs and text files from the websites listed below into your workspace's files, within your file limits. A copied file is public only once a page or email that uses it is approved."
     }
   ]
 }

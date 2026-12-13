@@ -974,7 +974,7 @@ function seedApprovals(k: { plugins: Map<string, Installed>; queueApproval: (m: 
     kind: "request",
     title: "Holiday campaign banner and post",
     items: [
-      { kind: "asset", label: "Banner", assetId: "asset_banner", url: "/api/assets/asset_banner", contentType: "image/svg+xml" },
+      { kind: "asset", label: "Banner", assetId: "asset_banner", url: "/api/files/asset_banner", contentType: "image/svg+xml" },
       { kind: "text", label: "Post text", text: "Holiday offers are here. 20% off gel sets until Dec 24. Book now!" },
       { kind: "diff", label: "Landing page headline", before: "Fall colors are here", after: "Holiday offers: 20% off gel sets" },
       { kind: "link", label: "Preview page", url: "https://example.com/holiday-preview" },

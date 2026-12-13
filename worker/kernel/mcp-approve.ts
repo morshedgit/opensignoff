@@ -142,6 +142,13 @@ function itemLines(item: unknown): string[] | null {
 // characters. Then the approve tool gives only the inbox link. Plugin text
 // is quoted as written: the person reads it in their own client, as they
 // would on the card.
+// Issue #262: the files a page or item uses, which the yes makes public.
+function filesLines(files: unknown): string[] {
+  const list = Array.isArray(files) ? (files as { name?: unknown; contentType?: unknown; size?: unknown }[]) : [];
+  if (list.length === 0) return [];
+  return ["", "Files it uses, public on your site once approved:", ...list.map((f) => `- ${String(f.name)} (${String(f.contentType)}, ${Number(f.size).toLocaleString("en-US")} bytes)`)];
+}
+
 export function cardSummary(a: Approval, payload: Record<string, unknown>): string | null {
   const p = payload as Record<string, unknown> & { kind?: string };
   const lines = [`Sign-off asked by ${a.plugin}: ${a.title}`];
@@ -162,10 +169,12 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
         lines.push("", `${String(f.title)}:`, v);
       }
       if (p.samples) lines.push("", "The plugin's samples of the email are on the card in the inbox.");
+      lines.push(...filesLines(p.files));
       break;
     }
     case "page_publish":
       lines.push(`Publish the page ${String(p.path)} titled ${String(p.title)}${p.replaces ? ", replacing the page there" : ""}.`);
+      lines.push(...filesLines(p.files));
       break;
     case "plugin_install": {
       const more = installLines(p);

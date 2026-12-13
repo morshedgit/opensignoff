@@ -44,7 +44,7 @@ import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
-import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
+import { fileHeaders, getFile, MediaInputError, mediaSettings, mediaUsage, openFile, setMediaSettings, uploadRequest } from "./media.ts";
 import { listNotifications, markRead } from "./team.ts";
 import { activitySummary, getActivity, listActivity } from "./activity.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
@@ -83,10 +83,17 @@ export function apiError(status: number, code: string, message: string, issues?:
 const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 // CSRF check. Exported for tests of the rule itself.
+// One exception to the JSON rule (issue #262): an upload, POST /api/files,
+// may also send the file itself as application/octet-stream. A form on
+// another site cannot send that type, and a script on another site that
+// sets it must pass a CORS preflight the kernel never answers; the Origin
+// check below still applies.
+export const RAW_UPLOAD_PATH = "/api/files";
 export function csrfProblem(req: Request): Response | null {
   if (!STATE_CHANGING.has(req.method)) return null;
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  if (type !== "application/json") return apiError(415, "request.content_type", "Send this request as application/json.");
+  const raw = req.method === "POST" && type === "application/octet-stream" && new URL(req.url).pathname === RAW_UPLOAD_PATH;
+  if (type !== "application/json" && !raw) return apiError(415, "request.content_type", "Send this request as application/json.");
   const origin = req.headers.get("origin");
   if (origin === null || origin !== new URL(req.url).origin) return apiError(403, "csrf.origin", "This request did not come from this site.");
   return null;
@@ -121,7 +128,8 @@ api.use("*", async (c, next) => {
   c.res.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
 });
 
-function route(method: Method, path: string, access: Access, handler: (c: C) => Promise<Response> | Response): void {
+// `raw`: the handler reads the body itself (the upload route only).
+function route(method: Method, path: string, access: Access, handler: (c: C) => Promise<Response> | Response, raw = false): void {
   API_ROUTES.push({ method, path, access });
   const wrapped = async (c: C) => {
     if (access !== "public") {
@@ -131,7 +139,7 @@ function route(method: Method, path: string, access: Access, handler: (c: C) => 
       if (!access.includes(user.role)) return apiError(403, "auth.forbidden", "Your role does not allow this.");
       c.set("user", user);
     }
-    if (method !== "GET") {
+    if (method !== "GET" && !raw) {
       let body: unknown;
       try {
         body = await c.req.json();
@@ -579,26 +587,53 @@ route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
   return viewFrame(c, a.plugin, req.samples, { id: req.item.id }, true);
 });
 
-// Plugin-supplied files on the shell's origin: never sniffed, never run.
-route("GET", "/assets/:id", ANY_ROLE, async (c) => {
-  const asset = await getAsset(c.env, c.req.param("id")!);
-  if (!asset) return apiError(404, "asset.unknown", "No such file.");
-  return new Response(asset.bytes, {
-    headers: {
-      "content-type": asset.contentType,
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; sandbox",
-      "cache-control": "private, no-store",
-    },
-  });
+// The workspace's files (issue #262, media.ts). Served on the shell's
+// origin never sniffed and never run: a raster image in place, anything
+// else as a download.
+const mediaError = (err: unknown): Response => {
+  if (err instanceof MediaInputError) return apiError(err.status, err.code, err.message);
+  throw err;
+};
+
+route("GET", "/files/:id", ANY_ROLE, async (c) => {
+  try {
+    const f = await openFile(c.env, c.req.param("id")!);
+    if (!f) return apiError(404, "file.unknown", "No such file.");
+    return new Response(f.body, { headers: { ...fileHeaders(f.file), "cache-control": "private, no-store" } });
+  } catch (err) {
+    return mediaError(err);
+  }
 });
 
-route("POST", "/assets", ["owner", "marketer"], async (c) => {
+route("GET", "/files/:id/info", ANY_ROLE, async (c) => {
+  const f = await getFile(c.env, c.req.param("id")!);
+  return f ? c.json({ file: f }) : apiError(404, "file.unknown", "No such file.");
+});
+
+// The body is the file (application/octet-stream), with ?name= and an
+// optional x-file-type header; the kernel finds the type in the bytes.
+route(
+  "POST",
+  "/files",
+  ["owner", "marketer"],
+  async (c) => {
+    if ((c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/octet-stream") return apiError(415, "request.content_type", "Send the file itself as application/octet-stream, with its name in ?name=.");
+    try {
+      return c.json({ file: await uploadRequest(c.env, c.req.raw, c.get("user").id) }, 201);
+    } catch (err) {
+      return mediaError(err);
+    }
+  },
+  true,
+);
+
+route("GET", "/settings/files", ANY_ROLE, async (c) => c.json({ settings: await mediaSettings(c.env), usage: await mediaUsage(c.env) }));
+
+route("POST", "/settings/files", OWNER, async (c) => {
   try {
-    return c.json(await putAsset(c.env, c.get("body"), { userId: c.get("user").id }), 201);
+    return c.json({ settings: await setMediaSettings(c.env, c.get("body"), c.get("user").id), usage: await mediaUsage(c.env) });
   } catch (err) {
-    if (err instanceof ApprovalInputError) return apiError(400, "input.invalid", err.message);
-    throw err;
+    return mediaError(err);
   }
 });
 

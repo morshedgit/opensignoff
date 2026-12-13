@@ -142,11 +142,18 @@ const unpublish = async (path: string) => assert.equal((await A.post("/pages/unp
 // A real (if tiny) PNG and a second, different one.
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 const PNG2 = Buffer.from("89504e470d0a1a0a0000000d4948445200", "hex");
+// Issue #262: the file itself as the body; returns the file's id.
+const EXT: Record<string, string> = { "image/png": "png", "image/svg+xml": "svg", "application/pdf": "pdf", "text/plain": "txt" };
+const names = new Map<string, string>();
 async function upload(contentType = "image/png", bytes: Buffer = PNG): Promise<string> {
-  const r = await A.post("/assets", { contentType, data: bytes.toString("base64") }, owner);
-  assert.equal(r.status, 201, JSON.stringify(r.body));
-  return r.body.assetId;
+  const res = await fetch(`${k.url.origin}/api/files?name=pic.${EXT[contentType]}`, { method: "POST", headers: { "content-type": "application/octet-stream", origin: k.url.origin, cookie: owner.cookie }, body: bytes });
+  const body = (await res.json()) as any;
+  assert.equal(res.status, 201, JSON.stringify(body));
+  names.set(body.file.id, body.file.name);
+  return body.file.id;
 }
+// A file's public path, /_os/m/<id>/<name>.
+const fp = (id: string) => `/_os/m/${id}/${names.get(id) ?? "pic.png"}`;
 
 // One page live for the tests that only read.
 let plugin: string;
@@ -162,8 +169,8 @@ async function publishFixture() {
   await publishLive(plugin, {
     path: pagePath,
     title: "Holidays",
-    html: `<h1>Holidays</h1><p>Book &amp; save</p><img src="/_os/a/${pageImage}" alt="pic"><p><a href="https://evil.test/x">x</a></p>`,
-    css: `h1 { color: red } p { background: url(/_os/a/${cssImage}) }`,
+    html: `<h1>Holidays</h1><p>Book &amp; save</p><img src="${fp(pageImage)}" alt="pic"><p><a href="https://evil.test/x">x</a></p>`,
+    css: `h1 { color: red } p { background: url(${fp(cssImage)}) }`,
   });
 }
 
@@ -175,15 +182,16 @@ describe("the route table", () => {
   test("Hono registered exactly the declared routes, the form posts among them", async () => {
     const r = (await k.get("/test/public-routes")).body as { routes: { method: string; path: string }[]; registered: { method: string; path: string }[] };
     const declared = r.routes.map((x) => `${x.method} ${x.path}`).sort();
-    assert.deepEqual(declared, ["GET /*", "GET /_os/a/:assetId", "GET /_os/u/:token", "POST /_os/f/*", "POST /_os/p/:provider", "POST /_os/u/:token"]);
+    assert.deepEqual(declared, ["GET /*", "GET /_os/m/:fileId/:name", "GET /_os/u/:token", "POST /_os/f/*", "POST /_os/p/:provider", "POST /_os/u/:token"]);
     assert.deepEqual(r.registered.map((x) => `${x.method} ${x.path}`).sort(), declared);
   });
 
-  test("publicTarget classifies raw paths: only an exact page path or an exact asset path", () => {
+  test("publicTarget classifies raw paths: only an exact page path or an exact file path", () => {
     const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
     assert.deepEqual(publicTarget("/holidays"), { kind: "page", path: "/holidays" });
     assert.deepEqual(publicTarget("/a/b-2"), { kind: "page", path: "/a/b-2" });
-    assert.deepEqual(publicTarget(`/_os/a/${id}`), { kind: "asset", assetId: id });
+    assert.deepEqual(publicTarget(`/_os/m/${id}/pic.png`), { kind: "file", fileId: id, name: "pic.png" });
+    assert.deepEqual(publicTarget(`/_os/m/${id}/Menu-2026_v2.pdf`), { kind: "file", fileId: id, name: "Menu-2026_v2.pdf" });
     for (const p of [
       "/",
       "",
@@ -209,14 +217,20 @@ describe("the route table", () => {
       "/_os",
       "/_os/",
       "/_os/f/signup",
-      "/_os/a/",
-      `/_os/a/${id.toUpperCase()}`,
-      `/_os/a/${id}/`,
-      `/_os/a/${id}x`,
-      `/_os/a/%30${id.slice(1)}`,
-      `/_os/a//${id}`,
-      `/_os/a/../a/${id}`,
-      `/_OS/a/${id}`,
+      "/_os/m/",
+      `/_os/m/${id}`,
+      `/_os/m/${id}/`,
+      `/_os/m/${id.toUpperCase()}/pic.png`,
+      `/_os/m/${id}x/pic.png`,
+      `/_os/m/%30${id.slice(1)}/pic.png`,
+      `/_os/m//${id}/pic.png`,
+      `/_os/m/../m/${id}/pic.png`,
+      `/_os/m/${id}/pic.png/`,
+      `/_os/m/${id}/pic.png/x`,
+      `/_os/m/${id}/.png`,
+      `/_os/m/${id}/pic%20x.png`,
+      `/_os/a/${id}`,
+      `/_OS/m/${id}/pic.png`,
       "/index.html",
       "/_astro/x.js",
       "/\\holidays",
@@ -261,7 +275,7 @@ describe("the binding reaches only the public router", () => {
   });
 
   test("every method on a page or image path: only GET and HEAD of a live page or image answer", async () => {
-    const targets = [pagePath, `/_os/a/${pageImage}`, "/nothing-here"];
+    const targets = [pagePath, fp(pageImage), "/nothing-here"];
     for (const path of targets) {
       for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
         const body = method === "OPTIONS" ? undefined : "a=b";
@@ -276,7 +290,7 @@ describe("the binding reaches only the public router", () => {
 
   test("the default entrypoint does not serve the public routes", async () => {
     assert.equal((await k.request("GET", pagePath)).status, 404);
-    assert.equal((await k.request("GET", `/_os/a/${pageImage}`)).status, 404);
+    assert.equal((await k.request("GET", fp(pageImage))).status, 404);
   });
 });
 
@@ -307,7 +321,7 @@ describe("a published page", () => {
 
   test("a request with business cookies and credentials gets exactly what one without gets", async () => {
     const jar = { cookie: `${owner.cookie}; shop_session=abc; cart=1`, authorization: `Bearer ${mcpToken}` };
-    for (const p of [pagePath, `/_os/a/${pageImage}`, "/nothing-here", "/api/me", "/_os/f/signup"]) {
+    for (const p of [pagePath, fp(pageImage), "/nothing-here", "/api/me", "/_os/f/signup"]) {
       const plain = await pub(p);
       const withCookies = await pub(p, { headers: jar });
       assert.equal(withCookies.status, plain.status, p);
@@ -375,7 +389,7 @@ describe("path spellings through the binding", () => {
     // (next test), the same path reaches PublicSite as "//x" and is the
     // router's 404. Whether the deployed binding keeps "//" is a post-deploy
     // check (docs/public.md section 12, point 1).
-    for (const [spelling, canonical] of [[`/${pagePath}`, pagePath], [`/_os/a//${pageImage}`, `/_os/a/${pageImage}`]]) {
+    for (const [spelling, canonical] of [[`/${pagePath}`, pagePath], [fp(pageImage).replace("/_os/m/", "/_os/m//"), fp(pageImage)]]) {
       const r = await pub(spelling);
       assert.equal(r.seenPath, spelling, "the site saw the double slash");
       const c = await pub(canonical);
@@ -388,7 +402,7 @@ describe("path spellings through the binding", () => {
 
   test("in-process (ctx.exports, no registry hop): a double slash is the router's 404, and the page header set is the same", async () => {
     const loop = async (path: string, method = "GET") => toPub((await k.post("/test/public-loopback", { path, method })).body);
-    for (const s of [`/${pagePath}`, `${pagePath}//`, `/pub/${pagePath}`.replace("/pub/", "/pub//"), `/_os/a//${pageImage}`]) {
+    for (const s of [`/${pagePath}`, `${pagePath}//`, `/pub/${pagePath}`.replace("/pub/", "/pub//"), fp(pageImage).replace("/_os/m/", "/_os/m//")]) {
       const r = await loop(s);
       assert.equal(r.seenPath, s, "the double slash reached the entrypoint");
       assertRouter404(r, `in-process ${s}`);
@@ -409,7 +423,7 @@ describe("path spellings through the binding", () => {
       assert.equal(r.status, 200, raw);
     }
     // The same resolution cannot reach outside the public routes.
-    for (const raw of ["/_os/../api/me", "/_os/%2e%2e/mcp", `/_os/a/../../index.html`, "/x/../_astro/"]) assertRouter404(await pubRaw(raw), raw);
+    for (const raw of ["/_os/../api/me", "/_os/%2e%2e/mcp", `/_os/m/../../index.html`, "/x/../_astro/"]) assertRouter404(await pubRaw(raw), raw);
   });
 });
 
@@ -418,16 +432,23 @@ describe("path spellings through the binding", () => {
 // ---------------------------------------------------------------------------
 
 describe("images", () => {
-  const imageHeaders = { "content-type": "image/png", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "cache-control": "public, max-age=300" };
+  const imageHeaders = (id: string, bytes: Buffer) => ({
+    "content-type": "image/png",
+    "content-length": String(bytes.length),
+    "content-disposition": `inline; filename="${names.get(id)}"`,
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+    "cache-control": "public, max-age=86400",
+  });
 
   test("an image in an approved page's HTML, and one only in its CSS, serve their bytes with the image headers", async () => {
     for (const [id, bytes] of [[pageImage, PNG], [cssImage, PNG2]] as const) {
-      const r = await pub(`/_os/a/${id}`);
+      const r = await pub(fp(id));
       assert.equal(r.status, 200, id);
       assert.ok(r.bytes.equals(bytes), "the uploaded bytes");
-      assert.deepEqual(r.headers, imageHeaders);
+      assert.deepEqual(r.headers, imageHeaders(id, bytes));
       assert.deepEqual(r.setCookies, []);
-      const head = await pub(`/_os/a/${id}`, { method: "HEAD" });
+      const head = await pub(fp(id), { method: "HEAD" });
       assert.equal(head.status, 200);
       assert.equal(head.bytes.length, 0);
     }
@@ -435,21 +456,23 @@ describe("images", () => {
 
   test("negative: an image no approved page links is 404: unused, only in a pending ticket, an SVG, an unknown id, another spelling", async () => {
     const unused = await upload();
-    assertRouter404(await pub(`/_os/a/${unused}`), "an uploaded image no page uses");
+    assertRouter404(await pub(fp(unused)), "an uploaded image no page uses");
     const name = uniqueName();
     await install(pagesBundle(name));
     const pending = await upload();
-    await publishTicket(name, { path: freshPath(), title: "Pending", html: `<img src="/_os/a/${pending}" alt="x">` });
-    assertRouter404(await pub(`/_os/a/${pending}`), "an image only in a pending ticket");
+    await publishTicket(name, { path: freshPath(), title: "Pending", html: `<img src="${fp(pending)}" alt="x">` });
+    assertRouter404(await pub(fp(pending)), "an image only in a pending ticket");
     const svg = await upload("image/svg+xml", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"));
-    assertRouter404(await pub(`/_os/a/${svg}`), "an SVG asset");
+    assertRouter404(await pub(fp(svg)), "an SVG no page uses");
     const pdf = await upload("application/pdf", Buffer.from("%PDF-1.4"));
-    assertRouter404(await pub(`/_os/a/${pdf}`), "a PDF asset");
-    assertRouter404(await pub("/_os/a/00000000-0000-4000-8000-000000000000"), "an unknown id");
-    assertRouter404(await pub(`/_os/a/${pageImage.toUpperCase()}`), "the id in upper case");
-    assertRouter404(await pub(`/_os/a/${pageImage}/`), "a trailing slash");
-    assertRouter404(await pub(`/_os/a/${pageImage}.png`), "an extension");
-    assertRouter404(await pub(`/api/assets/${unused}`), "the kernel's own asset route");
+    assertRouter404(await pub(fp(pdf)), "a PDF no page uses");
+    assertRouter404(await pub("/_os/m/00000000-0000-4000-8000-000000000000/pic.png"), "an unknown id");
+    assertRouter404(await pub(`/_os/m/${pageImage}/other.png`), "the id with another name");
+    assertRouter404(await pub(`/_os/a/${pageImage}`), "the old address");
+    assertRouter404(await pub(fp(pageImage).replace(pageImage, pageImage.toUpperCase())), "the id in upper case");
+    assertRouter404(await pub(`${fp(pageImage)}/`), "a trailing slash");
+    assertRouter404(await pub(`${fp(pageImage)}.png`), "an extension");
+    assertRouter404(await pub(`/api/files/${unused}`), "the kernel's own file route");
   });
 
 });
@@ -469,7 +492,7 @@ describe("servePublic without workerd", () => {
     const orig = console.error;
     console.error = (...a: unknown[]) => void errors.push(a.join(" "));
     try {
-      for (const p of ["/holidays", `/_os/a/0f8fad5b-d9cb-469f-a165-70867728950e`]) {
+      for (const p of ["/holidays", `/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/pic.png`]) {
         const r = await servePublic(new Request(`${ORIGIN}${p}`, { headers: { cookie: "a=b" } }), env(), ctx);
         assert.equal(r.status, 500, p);
         const text = await r.text();
@@ -485,7 +508,7 @@ describe("servePublic without workerd", () => {
   });
 
   test("a path that is not a page or an image, and any page without an https PUBLIC_ORIGIN, are 404 before the database", async () => {
-    for (const p of ["/Holidays", "/holidays/", "//holidays", "/a//b", "/_os/a//0f8fad5b-d9cb-469f-a165-70867728950e", "/_os/f/x", "/_os/a/x", "/index.html", "/"]) {
+    for (const p of ["/Holidays", "/holidays/", "//holidays", "/a//b", "/_os/m//0f8fad5b-d9cb-469f-a165-70867728950e/pic.png", "/_os/f/x", "/_os/m/x", "/_os/a/0f8fad5b-d9cb-469f-a165-70867728950e", "/index.html", "/"]) {
       const r = await servePublic(new Request(`${ORIGIN}${p}`), env(), ctx);
       assert.equal(r.status, 404, p);
     }

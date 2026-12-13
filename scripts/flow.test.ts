@@ -501,12 +501,14 @@ describe("approval API: shownDigest, decisions and who may decide", () => {
     }
   });
 
-  test("assets: uploaded by a person, served same-origin with nosniff and a sandbox CSP, shown with url and type", async () => {
-    const png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
-    assert.equal((await A.post("/assets", { contentType: "image/png", data: png }, staff)).status, 403);
-    assert.equal((await A.post("/assets", { contentType: "text/html", data: png }, marketer)).status, 400);
-    const up = await A.post("/assets", { contentType: "image/png", data: png }, marketer);
+  test("assets: a file uploaded by a person, served same-origin with nosniff and a sandbox CSP, shown with url and type", async () => {
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    assert.equal((await A.upload(staff, png, "banner.png")).status, 403);
+    assert.equal((await A.upload(marketer, Buffer.from("<html><body>x</body></html>"), "x.html")).status, 415);
+    const up = await A.upload(marketer, png, "banner.png");
     assert.equal(up.status, 201, JSON.stringify(up.body));
+    up.body.assetId = up.body.file.id;
+    up.body.url = up.body.file.previewUrl;
     const got = await k.request("GET", up.body.url, { headers: { cookie: staff.cookie } });
     assert.equal(got.status, 200);
     assert.equal(got.headers.get("content-type"), "image/png");
@@ -515,7 +517,7 @@ describe("approval API: shownDigest, decisions and who may decide", () => {
     assert.equal((await k.request("GET", up.body.url)).status, 401, "needs a session");
     const t = await ask([{ kind: "asset", label: "Banner", assetId: up.body.assetId }]);
     const a = await shown(t.value.approvalId);
-    assert.deepEqual(a.payload.items, [{ kind: "asset", label: "Banner", assetId: up.body.assetId, url: `/api/assets/${up.body.assetId}`, contentType: "image/png" }]);
+    assert.deepEqual(a.payload.items, [{ kind: "asset", label: "Banner", assetId: up.body.assetId, url: `/api/files/${up.body.assetId}`, contentType: "image/png" }]);
   });
 
   test("negative: expiry changes only a pending ticket whose time is up", async () => {

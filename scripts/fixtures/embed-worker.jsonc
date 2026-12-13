@@ -15,6 +15,7 @@
     { "binding": "OS_DB", "database_name": "embed-test-kernel" },
     { "binding": "DB", "database_name": "embed-test-site" }
   ],
+  "r2_buckets": [{ "binding": "OS_FILES", "bucket_name": "embed-test-files" }],
   "durable_objects": {
     "bindings": [
       { "name": "OS_PLUGINS", "class_name": "PluginSupervisor" },

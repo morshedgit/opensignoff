@@ -33,6 +33,7 @@ import { requestUninstall } from "./uninstall.ts";
 import { DECLARED_TEXT, sendersFor } from "./senders.ts";
 import { searchContacts, SearchInputError } from "./contact-search.ts";
 import { getActivity, listActivity, type ActivityEntry } from "./activity.ts";
+import { base64Length, MAX_FILE_BYTES_CEILING, MediaInputError, uploadBase64 } from "./media.ts";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -276,7 +277,7 @@ const AUTHORING_RULES = [
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
   "No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from \"@opensignoff/contract/v0\" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.",
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
-  "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
+  "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY, MEDIA). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
   "ctx.env is minted for one call: await every stub call before the handler returns, and never keep ctx.env or a stub for later (in a module variable or a timer). The kernel refuses a stub whose call has ended, so an emit or a write made through it is lost.",
   `A call (action, handler, cron) may use its stubs for at most ${CALL_LIMIT_MS / 60_000} minutes from its start; after that every stub call is refused even though the call is still running. Keep each call short: split a large import into several action calls, and put waits in a workflow \`sleep\` step, never in a timer.`,
   "Every action is declared in the manifest with name, kind (query reads, command changes), description and an inputSchema: a closed object (additionalProperties false) using only the supported JSON Schema keywords, no pattern, no $ref. The kernel checks every input against it.",
@@ -302,6 +303,7 @@ const AUTHORING_RULES = [
   "The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind preview: \"<View id>\", one of this plugin's ui.json View components: the app shows that View below the form of a saved thing, in one sealed frame the full width of the page and about as tall as the window, and runs its source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not previewed: the person saves first.",
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
   "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
+  "Files (added in 0.7): the workspace's files live in the kernel, by id. media.read gives MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) (details, never bytes); media.import gives MEDIA.import({ url, name? }), which copies a file from one of http.allowedHosts (needed with it) and returns its id. A ui.json Form field with input \"file\" lets a person upload one and passes its id to the action as a string. A page or an email uses a file by linking its publicPath on the public origin (/_os/m/<id>/<name>); that makes it appear on the card, and public once approved. A raster image shows in place; SVG, PDF and text are downloads. See beforeYouBuild.media.",
 ];
 
 // Guidance for the AI client, not rules the kernel checks.
@@ -320,6 +322,14 @@ const BUILDER_GUIDANCE = {
     "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way.",
   ],
   inTheMenu: "Put marketing kinds under one section, e.g. Marketing, and give lists columns, a status and row actions.",
+  // Issue #262: the core owns files; where they come from and how they are
+  // browsed are plugins.
+  media: {
+    principle: "The kernel keeps the workspace's files (images, PDFs, text) and nothing else about them: no folders, tags, search screens or sources. Pages and emails refer to a file by its id, through its publicPath: link <public origin>/_os/m/<id>/<name> (MEDIA.get(id).publicPath). The card shows every file a page or item uses, and the yes makes exactly those public; nothing else is ever public.",
+    library: "A media library is a plugin over media.read: MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) give details, never bytes. Keep its own folders and tags in its own database, keyed by file id; show thumbnails with a DataTable or a View (previewUrl is /api/files/<id> on the app's origin). Offer \"insert into email\" as an action that puts the publicPath into an email item's html.",
+    source: "A source (a website CMS, a drive, a design tool) is a plugin over http.read plus media.import, with the source's hosts in http.allowedHosts: browse with HTTP.get, then MEDIA.import({ url, name? }) copies one file (https, an allowed host, no redirect, no credential: resolve a direct download address first) and returns its new id. Store the source's own id next to the file id. A newer version from the source is a new import with a new id, and anything that uses it needs a new approval.",
+    upload: "A person uploads in the app through a ui.json Form field with input \"file\" (the action gets the new file's id as a string), or over MCP with upload_file. Owner and Marketer only.",
+  },
   sending: {
     principle: "The kernel approves items, not messages. Make each thing that sends an approvable store kind; one approval of an item covers every email the plugin sends under it, and the plugin renders each person's email itself.",
     oneTimeEmail: "A kind (for example email) with subject, html, text and an audience json field of contact ids; approval: { card: { fields: [\"subject\", \"text\"], samples: \"<View id>\" }, audience: \"audience\" }. Actions: ask ({ id }: GATE.ask) and send ({ id }: for each id in GATE.status(id).unsent, GATE.send with that person's name filled in). Put both in the kind's list actions.",
@@ -1034,6 +1044,30 @@ export const MCP_TOOLS: McpTool[] = [
       if (t.scope === PUBLISH_SCOPE) view.preview = `${ctx.origin}/api/approvals/${t.approvalId}/content`;
       if (t.scope === SEND_SCOPE && (t.request as { samples?: unknown }).samples) view.samples = `${ctx.origin}/api/approvals/${t.approvalId}/samples`;
       return { inbox: inboxLink(ctx), approval: view };
+    },
+  },
+  {
+    name: "upload_file",
+    description:
+      "Add a file to the workspace's files (issue #262): an image (PNG, JPEG, GIF, WebP, AVIF, SVG), a PDF or a plain text file (.txt), as base64. The kernel finds the type in the bytes and checks the size against the workspace's limits (25 MiB a file by default, and at most). Returns the file: its id, a safe name, and publicPath (/_os/m/<id>/<name>). To use it in a page or an email, link <public origin><publicPath>; it becomes public only when that page or item is approved, and the card shows it. Plugins with media.read can list it.",
+    access: OWNER_MARKETER,
+    effect: "write",
+    inputSchema: obj(
+      {
+        name: { type: "string", minLength: 1, maxLength: 200, description: "The file's name, such as menu.pdf." },
+        data: { type: "string", minLength: 1, maxLength: base64Length(MAX_FILE_BYTES_CEILING), description: "The file's bytes as base64, with no line breaks." },
+        contentType: { type: "string", maxLength: 100, description: "Optional: what you believe the type is. The bytes decide." },
+      },
+      ["name", "data"],
+    ),
+    handler: async (a, ctx) => {
+      try {
+        const f = await uploadBase64(ctx.env, a, ctx.user.id);
+        return { file: { ...f, name: untrustedText(f.name, "form") } };
+      } catch (err) {
+        if (err instanceof MediaInputError) throw new ToolError(err.code, err.message);
+        throw err;
+      }
     },
   },
   {

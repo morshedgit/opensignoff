@@ -24,6 +24,7 @@ import {
   PreviewEventsStub as BasePreviewEventsStub,
   PreviewHttpStub as BasePreviewHttpStub,
   PreviewGateStub as BasePreviewGateStub,
+  PreviewMediaStub as BasePreviewMediaStub,
   PreviewStoreStub as BasePreviewStoreStub,
   PreviewWorkflowsStub as BasePreviewWorkflowsStub,
 } from "./kernel/preview.ts";
@@ -34,6 +35,7 @@ import {
   EventsStub as BaseEventsStub,
   HttpStub as BaseHttpStub,
   GateStub as BaseGateStub,
+  MediaStub as BaseMediaStub,
   StoreStub as BaseStoreStub,
   WorkflowsStub as BaseWorkflowsStub,
 } from "./kernel/stubs.ts";
@@ -113,6 +115,11 @@ export class ActivityStub extends BaseActivityStub {
     super(ctx, embeddedKernelEnv(env));
   }
 }
+export class MediaStub extends BaseMediaStub {
+  constructor(ctx: StubCtx, env: object) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+}
 
 // The stubs a plugin preview holds
 type PreviewCtx = ConstructorParameters<typeof BasePreviewCrmStub>[0];
@@ -152,6 +159,11 @@ export class PreviewStoreStub extends BasePreviewStoreStub {
   }
 }
 export class PreviewActivityStub extends BasePreviewActivityStub {
+  constructor(ctx: PreviewCtx, env: object) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+}
+export class PreviewMediaStub extends BasePreviewMediaStub {
   constructor(ctx: PreviewCtx, env: object) {
     super(ctx, embeddedKernelEnv(env));
   }
