@@ -50,14 +50,18 @@ after(async () => {
 
 describe("plugin icons (issue #270)", () => {
   test("the plugin list names each icon's kernel address, or none", async () => {
-    const r = await A.get("/plugins", staff);
+    const r = await A.get("/plugins", owner);
     assert.equal(r.status, 200);
     const by = Object.fromEntries(r.body.plugins.map((p: { name: string }) => [p.name, p]));
     assert.deepEqual(by.iconic, { name: "iconic", displayName: "Plugin iconic", version: "1.0.0", icon: "/api/plugins/iconic/icon?v=1.0.0", updateWaiting: false, failing: false });
     assert.equal(by.plain.icon, null);
+    // Other roles get the icon, never the badges' facts or the scopes.
+    const s = (await A.get("/plugins", staff)).body.plugins.find((p: { name: string }) => p.name === "iconic");
+    assert.deepEqual(s, { name: "iconic", displayName: "Plugin iconic", version: "1.0.0", icon: "/api/plugins/iconic/icon?v=1.0.0" });
     const ui = await A.get("/plugins/iconic/ui", staff);
     assert.equal(ui.body.icon, "/api/plugins/iconic/icon?v=1.0.0");
-    assert.deepEqual(ui.body.scopes, ["store.read"]);
+    assert.equal(ui.body.scopes, undefined);
+    assert.deepEqual((await A.get("/plugins/iconic/ui", owner)).body.scopes, ["store.read"]);
   });
 
   test("the icon is served as an image that runs nothing, never sniffed", async () => {

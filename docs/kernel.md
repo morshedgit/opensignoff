@@ -79,7 +79,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `POST /api/logout`, `GET /api/me` | any role | |
 | `GET`, `POST /api/users`; `POST /api/users/:id/invite`, `/disable`, `/enable` | owner | |
 | `GET /api/mcp/tokens`, `POST /api/mcp/tokens`, `POST /api/mcp/tokens/:id/revoke`, `POST /api/mcp/tokens/:id/approve-switch` | owner | docs/mcp.md section 2 |
-| `GET /api/plugins`, `GET /api/plugins/:name/ui` | any role | each plugin's icon address and the Plugins grid's badges: `updateWaiting` (a pending `kernel.upgrade` ticket) and `failing` (a `workflow.failed` or `approval.failed` log line in the last 24 hours); the `ui.json` with the manifest's scopes (issue #270) |
+| `GET /api/plugins`, `GET /api/plugins/:name/ui` | any role | each plugin's icon address; for an Owner only, the Plugins grid's badges: `updateWaiting` (a pending `kernel.upgrade` ticket) and `failing` (a `workflow.failed` or `approval.failed` log line in the last 24 hours), and the manifest's scopes with the `ui.json` (issue #270) |
 | `GET /api/plugins/:name/icon` | any role | the installed bundle's `icon.svg` or `icon.png` as an image (`nosniff`, `content-security-policy: default-src 'none'; sandbox`), 404 without one (issue #270) |
 | `POST /api/plugins/:name/actions/:action` | any role | the action's manifest `roles` may refuse it (`403 action.forbidden`) |
 | `GET /api/plugins/:name/views/:id` | any role | a View component's HTML, in a sandboxed frame (docs/store.md section 7) |

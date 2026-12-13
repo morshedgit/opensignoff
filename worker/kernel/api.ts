@@ -247,12 +247,14 @@ async function installedBundle(c: C, name: string) {
 // The version keeps a browser from showing an old icon after an upgrade.
 const iconUrl = (p: { name: string; version: string; icon: string | null }) => (p.icon ? `/api/plugins/${p.name}/icon?v=${encodeURIComponent(p.version)}` : null);
 
-// The plugins, with each one's icon and the Plugins grid's badges (issue
-// #270): an upgrade waiting for sign-off, and a recent failure in its log.
+// The plugins, with each one's icon (issue #270). For an Owner only, the
+// Plugins grid's badges: an upgrade waiting for sign-off, and a recent
+// failure in its log (the log and upgrades are an Owner's).
 route("GET", "/plugins", ANY_ROLE, async (c) => {
-  const [list, upgrades, failing] = await Promise.all([installedPlugins(c.env), approvalQueue(c.env).pendingPlugins("kernel.upgrade"), failingPlugins(c.env)]);
+  const owner = c.get("user").role === "owner";
+  const [list, upgrades, failing] = await Promise.all([installedPlugins(c.env), owner ? approvalQueue(c.env).pendingPlugins("kernel.upgrade") : [], owner ? failingPlugins(c.env) : new Set<string>()]);
   return c.json({
-    plugins: list.map((p) => ({ name: p.name, displayName: p.displayName, version: p.version, icon: iconUrl(p), updateWaiting: upgrades.includes(p.name), failing: failing.has(p.name) })),
+    plugins: list.map((p) => ({ name: p.name, displayName: p.displayName, version: p.version, icon: iconUrl(p), ...(owner ? { updateWaiting: upgrades.includes(p.name), failing: failing.has(p.name) } : {}) })),
   });
 });
 
@@ -265,7 +267,8 @@ route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
     name: inst.name,
     displayName: manifest.displayName ?? inst.name,
     version: inst.version,
-    scopes: manifest.scopes ?? [],
+    // The manifest's scopes are an Owner's to see, as over MCP.
+    ...(c.get("user").role === "owner" ? { scopes: manifest.scopes ?? [] } : {}),
     icon: iconUrl({ name: inst.name, version: inst.version, icon: icon?.contentType ?? null }),
     ui: JSON.parse(inst.bundle["ui.json"]),
   });

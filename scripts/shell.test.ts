@@ -2476,11 +2476,8 @@ describe("uninstall and kept data (issue #166)", () => {
     const staff = new Shell(staffClient, () => {});
     assert.equal(byId(await staff.render(parseHash("#/plugins")), "kept-old-plugin"), undefined);
     const sv = await staff.render(parseHash("#/plugins/event-checkin"));
-    byId(sv, "plugin-about").on.toggle!(true);
-    const sv2 = await staff.render(parseHash("#/plugins/event-checkin"));
-    assert.equal(byId(sv2, "uninstall-event-checkin"), undefined);
-    assert.equal(byId(sv2, "plugin-log"), undefined);
-    assert.ok(byId(sv2, "plugin-permissions"), "everyone sees what it may do");
+    assert.equal(byId(sv, "plugin-about"), undefined, "the panel is an Owner's: the kernel gives the scopes and log to Owners only");
+    assert.equal(byId(sv, "uninstall-event-checkin"), undefined);
   });
 
   // Issue #270: an app-store grid of plugin tiles.

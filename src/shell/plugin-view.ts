@@ -7,15 +7,15 @@
 import type { KernelClient, PluginUi, ShellApproval, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
-
-// How many of the newest log lines the plugin's About panel shows.
-export const ABOUT_LOG_LINES = 20;
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
 import { h, hOn, type FormFiles, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import type { FormatOptions } from "./format.ts";
+
+// How many of the newest log lines the plugin's About panel shows.
+export const ABOUT_LOG_LINES = 20;
 
 type FormState = { kind: "ok" | "error"; messages: string[]; values?: FormValues };
 
@@ -89,9 +89,11 @@ export class PluginView {
 
   // The plugin's own page carries what it may do, its log and the uninstall
   // request (issue #270), folded under one line so its pages come first.
-  async #about(me?: Pick<WorkspaceUser, "role">): Promise<VNode> {
+  // An Owner's only: the kernel gives the scopes and the log to Owners.
+  async #about(me?: Pick<WorkspaceUser, "role">): Promise<VNode | null> {
     const { plugin, client } = this.#opts;
     const owner = me?.role === "owner";
+    if (!owner) return null;
     const scopes = consentLines(plugin.scopes ?? []);
     let log: VNode | null = null;
     if (owner && this.#aboutOpen) {
@@ -114,11 +116,15 @@ export class PluginView {
           if (load) this.#opts.onChange();
         },
       },
-      h("summary", {}, `About this plugin: ${scopes.length === 1 ? "1 permission" : `${scopes.length} permissions`}${owner ? ", its log and uninstall" : ""}`),
+      h("summary", {}, `About this plugin: ${scopes.length === 1 ? "1 permission" : `${scopes.length} permissions`}, its log and uninstall`),
       h("h3", {}, "What it may do"),
       scopes.length ? h("ul", { id: "plugin-permissions" }, scopes.map((s) => scopeItem(s, undefined))) : h("p", { class: "muted", id: "plugin-permissions" }, "It holds no permissions."),
-      owner ? [h("h3", {}, "Log"), h("p", { class: "muted" }, `The newest ${ABOUT_LOG_LINES} lines of what the kernel did for it. AI clients read the whole log with get_plugin_log.`), log] : null,
-      owner ? [h("h3", {}, "Uninstall"), this.#uninstallStatus ? (this.#uninstallStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#uninstallStatus.messages.join(" ")) : errorBox("That did not work.", this.#uninstallStatus.messages)) : null, this.#uninstallControl()] : null,
+      h("h3", {}, "Log"),
+      h("p", { class: "muted" }, `The newest ${ABOUT_LOG_LINES} lines of what the kernel did for it. AI clients read the whole log with get_plugin_log.`),
+      log,
+      h("h3", {}, "Uninstall"),
+      this.#uninstallStatus ? (this.#uninstallStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#uninstallStatus.messages.join(" ")) : errorBox("That did not work.", this.#uninstallStatus.messages)) : null,
+      this.#uninstallControl(),
     );
   }
 

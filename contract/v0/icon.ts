@@ -16,6 +16,9 @@ export const MAX_ICON_PNG_BYTES = 256 * 1024;
 // The smallest PNG, each side, so the icon stays sharp at 128 px on a
 // high-density screen.
 export const MIN_ICON_PNG_SIDE = 256;
+export const MAX_ICON_PNG_SIDE = 2048;
+// The longest attribute value an SVG icon may hold.
+export const MAX_ICON_ATTRIBUTE_CHARS = 8 * 1024;
 
 export type IconProblem = { code: string; file: string; message: string };
 
@@ -74,6 +77,9 @@ function pngProblems(text: string): { code: string; message: string }[] {
   if (!size) return [{ code: "icon.invalid", message: "icon.png is not a PNG image" }];
   if (size.width < MIN_ICON_PNG_SIDE || size.height < MIN_ICON_PNG_SIDE) {
     return [{ code: "icon.too-small", message: `icon.png is ${size.width} x ${size.height}; it must be at least ${MIN_ICON_PNG_SIDE} x ${MIN_ICON_PNG_SIDE}` }];
+  }
+  if (size.width > MAX_ICON_PNG_SIDE || size.height > MAX_ICON_PNG_SIDE) {
+    return [{ code: "icon.too-large", message: `icon.png is ${size.width} x ${size.height}; it may be at most ${MAX_ICON_PNG_SIDE} x ${MAX_ICON_PNG_SIDE}` }];
   }
   return [];
 }
@@ -200,6 +206,10 @@ export function svgProblems(text: string): { code: string; message: string }[] {
       const attrName = attr[1];
       const lower = attrName.toLowerCase();
       const raw = attr[3] ?? attr[4] ?? "";
+      if (raw.length > MAX_ICON_ATTRIBUTE_CHARS) {
+        add("icon.too-large", `icon.svg: the ${attrName} attribute holds ${raw.length} characters; the limit is ${MAX_ICON_ATTRIBUTE_CHARS}`);
+        continue;
+      }
       const value = decodeRefs(raw);
       if (value === null) {
         add("icon.invalid", `icon.svg: the ${attrName} attribute holds a character reference XML does not define`);
@@ -228,7 +238,9 @@ export function svgProblems(text: string): { code: string; message: string }[] {
         continue;
       }
       // Only transform and colour functions, and url(#id) below.
-      const fns = [...value.matchAll(/([A-Za-z_-][\w-]*)\s*\(/g)].map((x) => x[1].toLowerCase());
+      // The lookbehind starts each name at its first character, so a long
+      // run of name characters is read once, not once per start (linear).
+      const fns = [...value.matchAll(/(?<![\w-])([A-Za-z_-][\w-]*)\s*\(/g)].map((x) => x[1].toLowerCase());
       if (fns.some((f) => !SVG_FUNCTIONS.has(f))) {
         add("icon.unsafe", `icon.svg: the ${attrName} attribute uses a function an icon does not need (only url(#id), transforms and colours)`);
         continue;

@@ -819,11 +819,12 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await appRoutes(request, path);
       if (r) return r;
     }
-    // Issue #270: each plugin's icon as the kernel serves it; the fixture
-    // never has an upgrade waiting or a failure in a log.
+    // Issue #270: each plugin's icon as the kernel serves it; for an Owner,
+    // the badges (the fixture never has an upgrade waiting or a failure).
     const iconOf = (p: Installed) => (p.files && bundleIcon(p.files) ? `/api/plugins/${p.manifest.name}/icon?v=${encodeURIComponent(p.manifest.version)}` : null);
+    const ownerOnly = (v: Record<string, unknown>) => (users[0].role === "owner" ? v : {});
     if (request.method === "GET" && path === "/api/plugins") {
-      return json(200, { plugins: [...plugins.values()].map((p) => ({ name: p.manifest.name, displayName: p.manifest.displayName, version: p.manifest.version, icon: iconOf(p), updateWaiting: false, failing: false })) });
+      return json(200, { plugins: [...plugins.values()].map((p) => ({ name: p.manifest.name, displayName: p.manifest.displayName, version: p.manifest.version, icon: iconOf(p), ...ownerOnly({ updateWaiting: false, failing: false }) })) });
     }
     if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/icon$/))) {
       const p = plugins.get(decodeURIComponent(match[1]));
@@ -841,7 +842,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/ui$/))) {
       const p = plugins.get(decodeURIComponent(match[1]));
       if (!p) return error(404, "plugin.unknown", "No such plugin.");
-      return json(200, { name: p.manifest.name, displayName: p.manifest.displayName, version: p.manifest.version, scopes: p.manifest.scopes, icon: iconOf(p), ui: p.ui as Json });
+      return json(200, { name: p.manifest.name, displayName: p.manifest.displayName, version: p.manifest.version, ...ownerOnly({ scopes: p.manifest.scopes }), icon: iconOf(p), ui: p.ui as Json });
     }
     if (request.method === "POST" && (match = m(/^\/api\/plugins\/([^/]+)\/actions\/([^/]+)$/))) {
       if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");
