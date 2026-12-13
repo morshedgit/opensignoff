@@ -329,6 +329,30 @@ describe("approval inbox", () => {
     assert.match(payloadProblems({ ...exampleEmailPayload(), missing: undefined } as never).join(" "), /skipped is not known/);
   });
 
+  test("a send card shows who it is sent from and the Reply-To (issue #258)", async () => {
+    const { kernel, shell } = await setup();
+    const sender = { id: "s1", channel: "email", address: "sara@example.com", name: "Sara", replyTo: "replies@example.com", default: false, checked: "declared" };
+    const id = kernel.queueGate({ ...exampleEmailPayload(), sender });
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.match(textContent(byId(card, `sender-${id}`)), /^Sara <sara@example\.com>\. Every email under this approval goes from this address\. Its domain is declared by the Owner/);
+    assert.equal(textContent(byId(card, `reply-to-${id}`)), "replies@example.com");
+    assert.equal(approveButtons(card).length, 1);
+    const def = kernel.queueGate({ ...exampleEmailPayload(), sender: { ...sender, id: "default", default: true, name: null, replyTo: null } });
+    const defCard = byId(await shell.render(parseHash("#/approvals")), `approval-${def}`);
+    assert.match(textContent(byId(defCard, `sender-${def}`)), /^sara@example\.com \(the default sender in Settings\)/);
+    assert.equal(findAll(defCard, (e) => e.attrs.id === `reply-to-${def}`).length, 0);
+    assert.match(payloadProblems({ ...exampleEmailPayload(), sender: { address: 1 } } as never).join(" "), /sent from is not known/);
+  });
+
+  test("a sender to add says whom it is for and that its domain is declared (issue #258)", () => {
+    const p = { kind: "sender_add", channel: "email", address: "sara@example.com", name: "Sara", replyTo: null, users: [{ id: "u2", email: "sara@example.test" }], domain: "example.com", checked: "declared", checkedText: "Declared by the Owner: opensignoff cannot ask." };
+    assert.deepEqual(payloadProblems(p as never), []);
+    const text = textContent(payloadView(p as never, "requester"));
+    assert.match(text, /Only items these people create: sara@example\.test/);
+    assert.match(text, /example\.com\. Declared by the Owner/);
+    assert.match(payloadProblems({ ...p, checkedText: undefined } as never).join(" "), /domain was checked is not known/);
+  });
+
   test("an update card says how many send approvals stay active under the new code and how many end", async () => {
     const installed = readExampleBundle("event-checkin");
     const next = exampleUpgrade(installed);
@@ -2432,6 +2456,19 @@ describe("sidebar and Home (issue #154)", () => {
     const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
     assert.equal(findAll(staff, (e) => e.attrs.id === "nav-settings").length, 0, "no Settings for Staff");
     assert.ok(links(staff).includes("#/approvals") && links(staff).includes("#/contacts") && links(staff).includes("#/plugins"));
+  });
+
+  test("an approvable kind's sender field offers the senders the user may use (issue #258)", async () => {
+    const kind = { name: "event-checkin.mail", title: "Mail", plural: "Mails", owner: "event-checkin", approval: { sender: "from" }, fields: [{ name: "subject", title: "Subject", type: "text" }, { name: "from", title: "From", type: "text" }] };
+    const senders = [
+      { id: "default", channel: "email", address: "hello@example.com", name: null, replyTo: null, users: null, default: true, checked: "declared" },
+      { id: "s1", channel: "email", address: "sara@example.com", name: "Sara", replyTo: null, users: ["u1"], default: false, checked: "declared" },
+    ];
+    const view = await new Shell(clientFor("marketer", { listKinds: async () => [kind], listSenders: async () => senders }), () => {}).render(parseHash("#/store/event-checkin.mail/new"));
+    const select = findAll(view, (e) => e.attrs.id === "store-sender")[0];
+    assert.equal(select.tag, "select");
+    assert.equal(select.attrs.name, "f:from");
+    assert.deepEqual(findAll(select, (e) => e.tag === "option").map((o) => [o.attrs.value, textContent(o)]), [["", "The default sender, hello@example.com"], ["sara@example.com", "Sara <sara@example.com>"]]);
   });
 
   test("a kind opens the generic store screen: its list, a new thing saved by its declared fields, changed and deleted", async () => {

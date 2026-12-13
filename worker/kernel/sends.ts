@@ -32,7 +32,6 @@ import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from 
 import { consentFor, noConsentText } from "./consent.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
 import * as crm from "./crm.ts";
-import { getEmailSender } from "./email-channel.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
 import type { Cause } from "./events.ts";
 import type { Kind } from "./kinds.ts";
@@ -43,6 +42,7 @@ import { getThing, type Thing } from "./store.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
 import { publishAssets } from "./assets.ts";
 import { kindNamed, ThingError } from "./things.ts";
+import { senderForAsk, SenderInputError, senderProblem, type FrozenSender } from "./senders.ts";
 
 export const SEND_SCOPE = "gate.send";
 export const SUBJECT_MAX = 200;
@@ -63,11 +63,11 @@ export async function businessNow(env: KernelEnv): Promise<Business | null> {
 }
 
 // What every email needs before anything is asked for: the business name and
-// address (the footer) and, when the channel sends from it, the sender
-// address. Kernel text, or null.
-export async function emailProblem(env: KernelEnv): Promise<string | null> {
+// address (the footer) and, when the channel sends from one, a sender (the
+// item's, or the default). Kernel text, or null.
+export async function emailProblem(env: KernelEnv, sender: FrozenSender | null): Promise<string | null> {
   if (!(await businessNow(env))) return "Every email carries the business name and address, and they are not set. An Owner sets them in Settings, Business.";
-  if (!(await getEmailSender(env))) {
+  if (!sender) {
     const ch = await resolveChannel(env);
     if (ch.ok && ch.channel.fromEmailSender) return "Every email is sent from your sender address, and it is not set. An Owner sets it in Settings, Business, under Email sender.";
   }
@@ -148,6 +148,10 @@ export type ItemTicket = {
   search: unknown;
   sample: { contactId: string; name: string | null; email: string }[];
   business: Business;
+  // Issue #258: who it is sent from, frozen now: the identity the kind's
+  // sender field names, or the channel's default. Null only when no default
+  // is set and the channel needs none (the test channel).
+  sender: FrozenSender | null;
 };
 
 // The audience field: contact ids, or a contact search with the plugin's
@@ -185,9 +189,16 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   const owner = kind.owner;
   const m = await plugins(env, owner).manifest();
   if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) bad(`plugin ${owner} does not hold gate.send`);
-  const problem = await emailProblem(env);
-  if (problem) bad(`${problem} Nothing was queued.`);
   const ap = kind.approval;
+  let sender: FrozenSender | null = null;
+  try {
+    sender = await senderForAsk(env, ap.sender, ap.sender !== undefined ? item.data[ap.sender] : undefined, item.createdBy);
+  } catch (err) {
+    if (err instanceof SenderInputError) bad(err.message);
+    throw err;
+  }
+  const problem = await emailProblem(env, sender);
+  if (problem) bad(`${problem} Nothing was queued.`);
   let reach: Contact[] = [];
   let leftOut = 0;
   let missing = 0;
@@ -218,6 +229,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     search,
     sample: reach.slice(0, CARD_SAMPLES).map((c) => ({ contactId: c.id, name: c.name?.text ?? null, email: c.email! })),
     business,
+    sender,
   };
   const title = ap.on ? `${kind.title} "${item.name}": an email to the contact of each form post` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
@@ -225,8 +237,8 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   const now = new Date().toISOString();
   await db.batch([
     db
-      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_event, business, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, request.on, JSON.stringify(business), reach.length, now),
+      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_event, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, request.on, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
     ...chunks(reach, 200).map((part) =>
       db
         .prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)")
@@ -255,7 +267,9 @@ const BUSINESS_CHANGED = "The business name or address in Settings changed after
 const ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
 const CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 
-type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_event: string | null; business: string; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
+type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_event: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
+
+const frozenSender = (row: Pick<ApprovalRow, "sender">): FrozenSender | null => (row.sender ? (JSON.parse(row.sender) as FrozenSender | null) : null);
 
 async function approvalRow(env: KernelEnv, id: string): Promise<ApprovalRow | null> {
   const db = await database(env);
@@ -307,6 +321,11 @@ export async function performItemApproval(env: KernelEnv, a: Approval): Promise<
   if (!sameBusiness(req.business, await businessNow(env))) {
     await endApprovals(env, { id: a.approvalId }, "withdrawn", BUSINESS_CHANGED);
     return failed(BUSINESS_CHANGED);
+  }
+  const senderGone = await senderProblem(env, frozenSender(row), item.createdBy);
+  if (senderGone) {
+    await endApprovals(env, { id: a.approvalId }, "withdrawn", senderGone);
+    return failed(senderGone);
   }
   const db = await database(env);
   const at = new Date().toISOString();
@@ -402,7 +421,7 @@ export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown
         .bind(row.id, itemId)
         .all<{ id: string }>()).results.map((r) => r.id);
   const sent = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE item_id = ? AND status = 'sent'").bind(itemId).first<{ n: number }>();
-  return { approvalId: row.id, state: row.state, purpose: row.purpose, on: row.on_event, recipients: row.recipients, unsent, sent: sent?.n ?? 0 };
+  return { approvalId: row.id, state: row.state, purpose: row.purpose, on: row.on_event, recipients: row.recipients, unsent, sent: sent?.n ?? 0, from: frozenSender(row)?.address ?? null };
 }
 
 // ---------------------------------------------------------------------------
@@ -414,7 +433,7 @@ export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown
 // the form post an automation answers.
 export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, cause: Cause | null): Promise<SendResult> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("the send must be an object: { under, to, subject, html, text }");
-  const { under, to, subject, html, text, purpose } = input as Record<string, unknown>;
+  const { under, to, subject, html, text, purpose, from } = input as Record<string, unknown>;
   if (typeof to !== "string" || to === "" || to.length > 100) bad("to must be one contact id");
   if (typeof subject !== "string" || subject.trim() === "" || subject.length > SUBJECT_MAX || /[\r\n]/.test(subject)) bad(`subject must be one line of 1 to ${SUBJECT_MAX} characters`);
   if (typeof html !== "string" || html.trim() === "" || html.length > HTML_MAX) bad(`html must be 1 to ${HTML_MAX} characters`);
@@ -438,8 +457,16 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   }
   if (!(await stillGranted(env, plugin))) bad(`plugin ${plugin} no longer holds gate.send`);
   if (purpose !== undefined && purpose !== row!.purpose) bad(`this item was approved as ${row!.purpose} email; purpose must be ${row!.purpose} or left out`);
+  // Issue #258: every send under the item is from the sender it was approved
+  // with; `from`, when given, must be that address.
+  const sender = frozenSender(row!);
+  if (from !== undefined && (typeof from !== "string" || !sender || from.trim().toLowerCase() !== sender.address.toLowerCase())) {
+    bad(sender ? `this item was approved to be sent from ${sender.address}; from must be that address or left out` : "this item was approved with no sender address; leave from out");
+  }
   // What would cancel every email is refused before a row is made.
   if (!sameBusiness(JSON.parse(row!.business) as Business, await businessNow(env))) bad("the business name or address in Settings changed after this item was approved, and every email carries them at the bottom; ask for approval again");
+  const senderGone = await senderProblem(env, sender, item.createdBy);
+  if (senderGone) bad(senderGone);
   const ch = await resolveChannel(env);
   if (!ch.ok) bad(ch.reason);
   let address: string;
@@ -491,7 +518,7 @@ const THREW_REASON = "The send broke off before the kernel knew how it ended, so
 // Whether the approval a message goes under still holds; kernel text when
 // it does not. The item unchanged, the plugin holding gate.send, the
 // business in the footer unchanged.
-async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business }> {
+async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business; sender: FrozenSender | null }> {
   const row = await approvalRow(env, approvalId);
   if (!row || row.state !== "active") return { stop: row?.reason ?? "The approval this email went under no longer holds. Nothing was sent." };
   if (!(await stillGranted(env, row.plugin))) return { stop: `Plugin ${row.plugin} no longer holds gate.send or is no longer installed, so nothing more is sent.` };
@@ -508,7 +535,10 @@ async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop
   }
   const business = JSON.parse(row.business) as Business;
   if (!sameBusiness(business, await businessNow(env))) return { stop: BUSINESS_CHANGED };
-  return { business };
+  const sender = frozenSender(row);
+  const senderGone = await senderProblem(env, sender, item.createdBy);
+  if (senderGone) return { stop: senderGone };
+  return { business, sender };
 }
 
 // One claimed message.
@@ -559,7 +589,7 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
   try {
     const marketing = s.purpose === "marketing";
     const origin = publicOrigin(env);
-    res = await ch.channel.send(s.address, { contactId: contact.id, subject: s.subject, body: marketing ? markText(s.text, origin, s.id) : s.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: marketing ? markHtml(s.html, origin, s.id) : s.html });
+    res = await ch.channel.send(s.address, { contactId: contact.id, subject: s.subject, body: marketing ? markText(s.text, origin, s.id) : s.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: marketing ? markHtml(s.html, origin, s.id) : s.html, ...(holds.sender ? { sender: { address: holds.sender.address, name: holds.sender.name, replyTo: holds.sender.replyTo } } : {}) });
   } catch (err) {
     console.error(`send ${s.id}: the channel threw: ${errorMessage(err)}`);
     await settle("unknown", THREW_REASON);

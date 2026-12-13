@@ -105,6 +105,18 @@ describe("every card the kernel makes passes the shell's checks", () => {
     sendItem = t.item;
   });
 
+  test("a sender identity to add (issue #258), and a send approval with a sender", async () => {
+    const res = await A.post("/senders", { address: "cards@example.com", name: "Cards", users: [owner.user.id] }, owner);
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    await assertApprovable(res.body.ticket.approvalId, "sender_add");
+    assert.equal((await A.post("/settings/email", { fromAddress: "hello@example.com", replyTo: "replies@example.com" }, owner)).status, 200);
+    const contact = (await stub("CRM", "upsertContact", [{ email: "cards-sender@example.com" }])).contact.id;
+    const t = await askMail(stub, P, { to: [contact], purpose: "transactional", subject: "From", html: "<p>From</p>", text: "From" });
+    const c = await assertApprovable(t.approvalId, "email_item");
+    assert.equal(c.payload.sender.address, "hello@example.com");
+    assert.equal(c.payload.sender.replyTo, "replies@example.com");
+  });
+
   test("uninstall: it lists the plugin's live pages and its active send approvals", async () => {
     assert.ok(sendItem, "the send approval test ran first");
     const res = await A.post(`/plugins/${P}/uninstall`, {}, owner);

@@ -61,6 +61,7 @@ The endpoint needs a token in the `Authorization` header. A token belongs to one
 | `list_approvals`, `get_approval` | any | The tickets the user may read, with state, decision, comment, `failure` when an approved action did not go through, for a page ticket a link to its document, and for a send ticket its `standing` (where the approval stands and how many emails went out under it) and a `samples` link. Cannot decide. |
 | `request_send_approval` | owner, marketer | Asks for approval of one item of an approvable kind (docs/store.md section 9): the kernel freezes it, fixes its audience and puts one card in the inbox. Sends nothing; the plugin sends once it is approved. |
 | `withdraw_approval` | owner, marketer | Withdraws an active send approval at once; nothing more is sent under it, queued emails included |
+| `list_senders` | any role | The sender identities the caller may send as (docs/kernel.md section 23): the default and those an Owner approved, with whether each is limited to named users. A client fills a kind's `approval.sender` field with one of these addresses, or leaves it empty for the default. Adding one is done in the app, with an Owner's sign-off. |
 | `request_approval` | owner, marketer | Asks a workspace user (by exact id, email or whole name) to sign off on text, links, diffs or uploaded files |
 | `approve` | any | Through a token whose approve switch an Owner turned on: asks in the client to approve or reject one ticket, and the answer decides (section 5). Otherwise it returns the inbox link |
 

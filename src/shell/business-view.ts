@@ -9,7 +9,11 @@
 // email channel is connected. Anyone can read it; only an Owner sets it. A
 // save replaces all three values (the kernel's rule), so the form always
 // sends all three.
-import type { EmailSettings, KernelClient, WorkspaceUser } from "./client.ts";
+//
+// Senders (issue #258), on the same screen: the email sender above is the
+// default; other sender identities are listed, and an Owner asks to add one
+// (an Owner approves it in the inbox), optionally only for named users.
+import type { EmailSettings, KernelClient, SenderIdentity, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -50,6 +54,7 @@ export class BusinessView {
   readonly #o: BusinessOptions;
   #identityStatus: Status | undefined;
   #senderStatus: SenderStatus | undefined;
+  #identitiesStatus: SenderStatus | undefined;
 
   constructor(o: BusinessOptions) {
     this.#o = o;
@@ -60,6 +65,7 @@ export class BusinessView {
     if (route !== "business") {
       this.#identityStatus = undefined;
       this.#senderStatus = undefined;
+      this.#identitiesStatus = undefined;
     }
   }
 
@@ -110,7 +116,75 @@ export class BusinessView {
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
       await this.#emailSender(me),
+      await this.#senders(),
     );
+  }
+
+  // Issue #258: the sender identities besides the default, and the form that
+  // asks to add one. Owners only (this part of the screen is theirs).
+  async #senders(): Promise<VNode> {
+    const head = h("h2", {}, "Other senders");
+    let senders: readonly SenderIdentity[];
+    let users: readonly WorkspaceUser[];
+    try {
+      [senders, users] = await Promise.all([this.#o.client.listSenders(), this.#o.client.listUsers()]);
+    } catch (err) {
+      return h("section", { class: "senders", id: "senders" }, head, errorBox("Could not load the senders.", errorMessages(err)));
+    }
+    const email = (id: string) => users.find((u) => u.id === id)?.email ?? id;
+    const others = senders.filter((s) => !s.default);
+    const keep = this.#identitiesStatus?.keep;
+    return h(
+      "section",
+      { class: "senders", id: "senders" },
+      head,
+      h("p", { class: "muted" }, "An approvable item can be sent from one of these instead of the email sender above. Adding one needs an Owner's approval in the inbox, because it is who your business appears to be. opensignoff cannot ask Cloudflare Email Service which domains it may send from, so the domain is as you declare it; an email from a domain it cannot use is refused."),
+      others.length
+        ? h(
+            "ul",
+            { id: "senders-list" },
+            others.map((s) =>
+              h(
+                "li",
+                {},
+                s.name === null ? reveal(s.address, { newlines: false }) : [reveal(s.name, { newlines: false }), " <", reveal(s.address, { newlines: false }), ">"],
+                s.replyTo ? [", replies to ", reveal(s.replyTo, { newlines: false })] : "",
+                s.users ? `, only for ${s.users.map(email).join(", ")}` : ", for everyone",
+              ),
+            ),
+          )
+        : h("p", { id: "senders-list" }, "None yet."),
+      status(this.#identitiesStatus, "Could not ask to add the sender."),
+      hOn(
+        "form",
+        { class: "form card", id: "form-sender-add" },
+        { submit: (v) => this.requestSender(v) },
+        h("div", { class: "field" }, h("label", { for: "f-identity-address" }, "From address"), h("input", { id: "f-identity-address", name: "address", type: "email", required: true, value: keep?.fromAddress ?? "", autocomplete: "off" })),
+        h("div", { class: "field" }, h("label", { for: "f-identity-name" }, "From name (optional)"), h("input", { id: "f-identity-name", name: "name", type: "text", value: keep?.fromName ?? "", autocomplete: "off" })),
+        h("div", { class: "field" }, h("label", { for: "f-identity-reply" }, "Replies go to (optional)"), h("input", { id: "f-identity-reply", name: "replyTo", type: "email", value: keep?.replyTo ?? "", autocomplete: "off" })),
+        h(
+          "fieldset",
+          { class: "field" },
+          h("legend", {}, "Only for these people (optional; none ticked: everyone)"),
+          users.filter((u) => !u.disabled).map((u) => h("label", { class: "check" }, h("input", { type: "checkbox", name: `u:${u.id}` }), reveal(u.email, { newlines: false }))),
+        ),
+        h("button", { type: "submit", class: "primary" }, "Ask to add it"),
+      ),
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  async requestSender(values: FormValues): Promise<void> {
+    const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const keep: SenderValues = { fromAddress: text(values.address), fromName: text(values.name), replyTo: text(values.replyTo) };
+    const users = Object.keys(values).filter((k) => k.startsWith("u:") && (values[k] === true || values[k] === "on")).map((k) => k.slice(2));
+    try {
+      await this.#o.client.requestSender({ address: keep.fromAddress, name: keep.fromName, replyTo: keep.replyTo, users: users.length ? users : null });
+      this.#identitiesStatus = { kind: "ok", messages: ["Asked. It is waiting in the approval inbox for an Owner's sign-off."] };
+    } catch (err) {
+      this.#identitiesStatus = { kind: "error", messages: errorMessages(err), keep };
+    }
+    this.#o.onChange();
   }
 
   // Issue #214: the sender of every email, and whether an email channel is
