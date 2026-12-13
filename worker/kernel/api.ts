@@ -317,6 +317,7 @@ function callTimings(start: number, t: CallTiming): { name: string; ms: number }
     { name: "stubs", ms: t.stubs },
     { name: "facet", ms: t.facet },
     { name: "handler", ms: t.handler },
+    ...(t.compile !== undefined ? [{ name: "compile", ms: t.compile }] : []),
   ];
 }
 function serverTiming(parts: { name: string; ms: number }[], cold: boolean): string {

@@ -291,7 +291,8 @@ export class PluginView {
     const id = slotId(def);
     if (got.state === "busy") {
       const title = def.type === "StatCard" ? def.label : def.type === "ApprovalCard" ? (def.title ?? "Approvals") : def.title;
-      const wide = def.type === "DataTable" || def.type === "Kanban" ? " wide" : def.type === "Summary" ? " summary" : "";
+      // The classes of the filled card, so nothing moves when it fills.
+      const wide = def.type === "DataTable" || def.type === "Kanban" ? " wide" : def.type === "Summary" ? " summary" : def.type === "StatCard" ? " stat" : "";
       return h("div", { class: `component card busy${wide}`, id, "aria-busy": "true" }, title ? h("h3", {}, title) : null, h("p", { class: "muted" }, "Loading…"));
     }
     if (got.state === "error") return h("div", { class: "component", id }, errorBox(`Could not load "${def.id}".`, [errorMessage(got.error)]));

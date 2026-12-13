@@ -55,9 +55,10 @@ export type KeptData = { name: string; version: string; hash: string; uninstalle
 // One plugin call's time inside the supervisor, in milliseconds (issue #266):
 // reading the installed row and manifest, minting the stubs, and the facet
 // call (starting the sandbox when cold, then the handler). `handler` is read
-// inside the sandbox; `cold` says this call started the sandbox. No call
-// compiles: the code was compiled when it was installed.
-export type CallTiming = { supervisor: number; read: number; stubs: number; facet: number; handler: number; cold: boolean };
+// inside the sandbox; `cold` says this call started the sandbox. `compile` is
+// set only when this call compiled code: the first start of a version
+// installed before compiled code was stored with it (#facet).
+export type CallTiming = { supervisor: number; read: number; stubs: number; facet: number; handler: number; cold: boolean; compile?: number };
 
 // A query that threw is status 500, with the error's message.
 export type QueryResult = { ok: true; result: unknown; timing: CallTiming } | Refusal | { ok: false; status: 500; error: string; errors?: undefined };
@@ -91,10 +92,19 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   #calls = new Map<string, number>();
   // Server timing (issue #266): how many times the facet was started, so a
   // call can tell whether it started the sandbox. And how many times this
-  // supervisor compiled code, which only an install does (a test reads it).
+  // supervisor compiled code and for how long: an install, or the first
+  // start of a version stored without its code (a test reads the count).
   // In memory only.
   #starts = 0;
   #compiles = 0;
+  #compileMs = 0;
+
+  // Test-only (issue #266): forgets the stored compiled code, as for a
+  // version installed before it was kept, and makes the next call cold.
+  dropCodeForTest(): void {
+    this.ctx.storage.sql.exec("DELETE FROM _os_code");
+    this.coolForTest();
+  }
 
   compilesForTest(): number {
     return this.#compiles;
@@ -627,6 +637,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // Kernel-known, never from the input. It does not decide who may approve.
     const actor = meta.actor?.userId ?? null;
     const starts = this.#starts;
+    const compiles = this.#compiles;
+    const compileMs = this.#compileMs;
     let t2 = 0;
     const { result, ms } = await this.#call((call) => {
       const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly);
@@ -641,6 +653,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       facet: t3 - t2,
       handler: ms,
       cold: this.#starts !== starts,
+      ...(this.#compiles !== compiles ? { compile: this.#compileMs - compileMs } : {}),
     };
     console.log(JSON.stringify({ event: "plugin.call", plugin: manifest.name, action, origin: meta.origin, ...timing }));
     return { ok: true, result, timing };
@@ -706,11 +719,19 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       if (!worker) {
         const row = this.#row();
         if (!row) throw new Error("plugin is not installed");
+        const bundle = JSON.parse(row.bundle) as Bundle;
         const stored = this.ctx.storage.sql.exec<{ code: string }>("SELECT code FROM _os_code WHERE hash = ?", row.hash).toArray()[0];
-        // A version stored before compiled code was kept with it (nothing
-        // shipped that way): refused rather than compiled here.
-        if (!stored) throw new Error(`plugin ${row.name} ${row.version} has no compiled code stored; approve an upgrade or a rollback of it, which compiles and stores its code`);
-        worker = this.#worker(JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest, row.hash, JSON.parse(stored.code) as Compiled);
+        let code: Compiled;
+        if (stored) code = JSON.parse(stored.code) as Compiled;
+        else {
+          // A version installed before compiled code was stored with it:
+          // compiled once here and stored, so every later start loads it.
+          const start = Date.now();
+          code = await this.#compile(bundle["worker.ts"]);
+          this.#compileMs += Date.now() - start;
+          this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _os_code (id, hash, code) VALUES (1, ?, ?)", row.hash, JSON.stringify(code));
+        }
+        worker = this.#worker(JSON.parse(bundle["manifest.json"]) as Manifest, row.hash, code);
       }
       this.#starts++;
       return { class: worker.getDurableObjectClass(FACET_CLASS, { limits: { ...PLUGIN_LIMITS } }) };

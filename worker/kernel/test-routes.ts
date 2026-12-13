@@ -46,6 +46,10 @@ app.get("/plugins/:name/calls/:call", async (c) => c.json({ state: await plugins
 // Issue #266: the plugin's next call starts cold; how many times its
 // supervisor compiled code.
 app.get("/plugins/:name/compiles", async (c) => c.json({ compiles: await plugins(c.env, c.req.param("name")).compilesForTest() }));
+app.post("/plugins/:name/drop-code", async (c) => {
+  await plugins(c.env, c.req.param("name")).dropCodeForTest();
+  return c.json({ ok: true });
+});
 app.post("/plugins/:name/cool", async (c) => {
   await plugins(c.env, c.req.param("name")).coolForTest();
   return c.json({ ok: true });

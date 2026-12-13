@@ -54,6 +54,23 @@ describe("compiled at install", () => {
     assert.ok(!timing(warm.headers.get("server-timing")).has("cold"));
   });
 
+  test("a version stored without its compiled code compiles once at its first start, and never again", async () => {
+    await k.post(`/test/plugins/${P}/drop-code`, {});
+    const before = await compiles();
+    const first = await A.post(`/plugins/${P}/actions/visitStats`, { input: {} }, owner);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const t = timing(first.headers.get("server-timing"));
+    assert.ok(t.has("cold"));
+    assert.match(t.get("compile") ?? "", /^dur=\d+$/);
+    assert.equal(await compiles(), before + 1);
+    await k.post(`/test/plugins/${P}/cool`, {});
+    const next = await A.post(`/plugins/${P}/actions/visitStats`, { input: {} }, owner);
+    assert.equal(next.status, 200, JSON.stringify(next.body));
+    assert.ok(timing(next.headers.get("server-timing")).has("cold"));
+    assert.ok(!timing(next.headers.get("server-timing")).has("compile"));
+    assert.equal(await compiles(), before + 1);
+  });
+
   test("an upgrade compiles once, at the install", async () => {
     const before = await compiles();
     const b = exampleBundle();
