@@ -17,6 +17,7 @@ import uiSchema from "./ui.schema.json" with { type: "json" };
 import scopeList from "./scopes.json" with { type: "json" };
 import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
 import { hasHidden } from "./hidden.ts";
+import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
 // accepts. Nothing has shipped, so there is no older version to carry.
@@ -116,6 +117,10 @@ export type Manifest = {
   contactFields?: ContactFieldDecl[];
   // Its own kinds of thing in the store (docs/store.md).
   store?: StoreDecl;
+  // Issue #259: design values for the app, and how the app lays out what
+  // plugins add (contract/v0/theme.ts).
+  theme?: ThemeDecl;
+  layout?: LayoutDecl;
 };
 
 // The kinds a plugin declares (docs/store.md).
@@ -131,7 +136,8 @@ export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
 // What a kind's list shows besides the name (docs/store.md section 1).
-export type ListDecl = { columns?: string[]; status?: string; actions?: string[] };
+// `view` (issue #259): table (the default), board (lanes by `status`) or cards.
+export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView };
 
 // Why a menu section label cannot be used, or null. A label may hold no
 // character a reader cannot see (contract/v0/hidden.ts, the same set the
@@ -183,7 +189,9 @@ type Ui = {
 // The most Home cards one plugin may declare.
 export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 
-export type BundleReport = { ok: boolean; errors: BundleError[]; manifest?: Manifest };
+// `warnings` (issue #259) never change `ok`: the install card shows them.
+export type BundleWarning = { code: string; file: string; message: string };
+export type BundleReport = { ok: boolean; errors: BundleError[]; warnings: BundleWarning[]; manifest?: Manifest };
 
 // ---------------------------------------------------------------------------
 // Scope helpers shared with the kernel
@@ -268,7 +276,19 @@ export function validateBundle(files: Bundle): BundleReport {
   checkMigrations(files, add);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
-  return { ok: errors.length === 0, errors, manifest: manifestOk ? (manifest as Manifest) : undefined };
+  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui), manifest: manifestOk ? (manifest as Manifest) : undefined };
+}
+
+// Issue #259: a View that sets its own colours and fonts may not follow the
+// theme. Counted in worker.ts's text when ui.json has a View; a warning only.
+export function bundleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
+  const pages = (ui as { pages?: { components?: { type?: unknown }[] }[] } | undefined)?.pages;
+  const hasView = Array.isArray(pages) && pages.some((p) => Array.isArray(p?.components) && p.components.some((c) => c?.type === "View"));
+  if (!hasView || typeof files["worker.ts"] !== "string") return [];
+  const { colors, fonts } = fixedStyles(files["worker.ts"]);
+  if (colors + fonts === 0) return [];
+  const parts = [colors ? `${colors} fixed colour${colors === 1 ? "" : "s"}` : "", fonts ? `${fonts} fixed font${fonts === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+  return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
 }
 
 function parseJson(text: string | undefined, file: string, errors: BundleError[]): unknown {
@@ -392,6 +412,17 @@ function checkManifest(m: Manifest, add: Add): void {
     checkStore(m, add);
   }
 
+  // Issue #259: a theme's values by type and its contrast; a layout's
+  // section labels as any menu label.
+  if (m.theme) for (const p of themeProblems(m.theme)) add(p.code, F, p.path, p.message);
+  m.layout?.sections?.forEach((s, i) => {
+    const problem = menuLabelProblem(s.name);
+    if (problem) add("manifest.layout", F, `/layout/sections/${i}/name`, problem);
+    if (m.layout!.sections!.findIndex((o) => o.name.toLowerCase() === s.name.toLowerCase()) !== i) add("manifest.layout", F, `/layout/sections/${i}/name`, `section ${s.name} is listed twice`);
+  });
+  m.layout?.lists?.forEach((l, i) => {
+    if (m.layout!.lists!.findIndex((o) => o.kind === l.kind) !== i) add("manifest.layout", F, `/layout/lists/${i}/kind`, `${l.kind} is listed twice`);
+  });
 }
 
 // A plugin's kinds are "<plugin>.<name>" in the store. A link field points at
@@ -429,6 +460,7 @@ function checkStore(m: Manifest, add: Add): void {
       (l.actions ?? []).forEach((a, j) => {
         if (!actionNames.has(a)) bad(`/kinds/${i}/list/actions/${j}`, `no action named "${a}" in manifest.json`);
       });
+      if (l.view === "board" && l.status === undefined) bad(`/kinds/${i}/list/view`, "a board groups the list by its status field: give list.status");
     }
     // An approvable kind: its card lists its own fields, and it names either
     // its audience (a json field) or the one event an automation answers.
@@ -858,6 +890,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   return {
     ok: errors.length === 0,
     errors,
+    warnings: report.warnings,
     manifest: after,
     addedScopes,
     removedScopes: [...oldScopes].filter((s) => !newScopes.includes(s)).sort(),

@@ -42,6 +42,7 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
         ? {
             columns: k.list.columns ?? [],
             ...(k.list.status ? { status: k.list.status } : {}),
+            ...(k.list.view ? { view: k.list.view } : {}),
             actions: (k.list.actions ?? []).flatMap((n) => {
               const a = actions.get(n);
               return a ? [{ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }] : [];

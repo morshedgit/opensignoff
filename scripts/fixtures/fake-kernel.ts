@@ -30,6 +30,7 @@ import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../c
 import { payloadDigest } from "../../src/shell/digest.ts";
 import { PLUGINS_DIR, readPluginBundle } from "../plugin-bundle.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
+import { kindWithLayout } from "../../contract/v0/theme.ts";
 
 // The bundle reader skips the plugin's tests/ folder (docs/contract.md
 // section 13).
@@ -72,7 +73,7 @@ export type FakeKernel = {
     description?: string;
     preview?: string;
     menu?: { section: string; order?: number };
-    list?: { columns: string[]; status?: string; actions: { name: string; title: string; roles?: string[] }[] };
+    list?: { columns: string[]; status?: string; actions: { name: string; title: string; roles?: string[] }[]; view?: "table" | "board" | "cards" };
     fields: { name: string; title: string; type: string; required?: boolean; options?: string[] }[];
   }[];
   // Installs a bundle validated like any other, with handlers the test
@@ -296,11 +297,15 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         ? {
             columns: k.list.columns ?? [],
             ...(k.list.status ? { status: k.list.status } : {}),
+            ...(k.list.view ? { view: k.list.view } : {}),
             actions: (k.list.actions ?? []).flatMap((n) => manifest.actions.filter((a) => a.name === n).map((a) => ({ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }))),
           }
         : undefined;
       kinds.push({ name: `${manifest.name}.${k.name}`, title: k.title, plural: k.plural, owner: manifest.name, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(list ? { list } : {}), fields: k.fields });
     }
+    // Issue #259: a first install of a theme or layout makes it the active one.
+    if (manifest.theme) state.appearance.theme = manifest.name;
+    if (manifest.layout) state.appearance.layout = manifest.name;
   }
 
   function sqlFor(db: DatabaseSync) {
@@ -459,6 +464,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     emailCarrier: null as FakeKernel["emailCarrier"],
     sending: { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
     sendingChanges: [] as FakeKernel["sendingChanges"],
+    // Issue #259: which plugin gives the theme and which the layout.
+    appearance: { theme: null, layout: null } as { theme: string | null; layout: string | null },
   };
   const requests: string[] = [];
   function queueGate(payload: Record<string, unknown>): string {
@@ -474,7 +481,10 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
 
   // The store (docs/store.md), as far as the shell uses it.
   async function storeRoutes(request: Request, path: string): Promise<Response> {
-    if (request.method === "GET" && path === "/api/kinds") return json(200, { kinds: kinds as never });
+    if (request.method === "GET" && path === "/api/kinds") {
+      const layout = state.appearance.layout ? (plugins.get(state.appearance.layout)?.manifest.layout ?? null) : null;
+      return json(200, { kinds: kinds.map((k) => kindWithLayout(k, layout)) as never });
+    }
     const m = /^\/api\/store\/([^/]+)(?:\/([^/]+))?(\/delete)?$/.exec(path);
     const kind = m ? kinds.find((k) => k.name === decodeURIComponent(m[1])) : undefined;
     if (!m || !kind) return error(404, "kind.unknown", "No such kind.");
@@ -719,6 +729,30 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (optional(body.replyTo) !== null && !plain(body.replyTo)) return error(400, "input.invalid", "replyTo must be a plain email address, such as hello@example.com.");
       state.emailSender = { fromAddress: (body.fromAddress as string).trim(), fromName: optional(body.fromName), replyTo: optional(body.replyTo), updatedAt: iso(), updatedBy: users[0].id };
       return json(200, emailSettings());
+    }
+    // Issue #259, as worker/kernel/api.ts answers them.
+    if (request.method === "GET" && path === "/api/appearance") {
+      const one = (slot: "theme" | "layout") => {
+        const p = state.appearance[slot] ? plugins.get(state.appearance[slot]!) : undefined;
+        return p?.manifest[slot] ? p : undefined;
+      };
+      const t = one("theme");
+      const l = one("layout");
+      const list = (slot: "theme" | "layout") => [...plugins.values()].filter((p) => p.manifest[slot]).map((p) => ({ name: p.manifest.name, displayName: p.manifest.displayName }));
+      return json(200, {
+        theme: t ? { plugin: t.manifest.name, displayName: t.manifest.displayName, ...(t.manifest.theme!.logo ? { logo: t.manifest.theme!.logo } : {}) } : null,
+        layout: l ? { plugin: l.manifest.name, displayName: l.manifest.displayName, ...l.manifest.layout } : null,
+        themes: list("theme"),
+        layouts: list("layout"),
+      } as never);
+    }
+    if (request.method === "POST" && path === "/api/appearance") {
+      if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
+      const body = (await request.json().catch(() => ({}))) as { slot?: unknown; plugin?: unknown };
+      if (body.slot !== "theme" && body.slot !== "layout") return error(400, "input.invalid", "slot is theme or layout");
+      if (body.plugin !== null && !(typeof body.plugin === "string" && plugins.get(body.plugin)?.manifest[body.slot])) return error(404, "plugin.unknown", `No installed plugin declares a ${body.slot}.`);
+      state.appearance[body.slot] = body.plugin as string | null;
+      return json(200, { ok: true } as never);
     }
     if (request.method === "GET" && path === "/api/settings/sending") {
       return json(200, { settings: { ...state.sending, updatedAt: null, updatedBy: null }, sentToday: opts.demo ? 398 : 12, ...(role === "owner" ? { changes: state.sendingChanges } : {}) });

@@ -36,6 +36,7 @@
 // signed-in user asked for and the sends their plugin actions queued, with
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
+import { bundleAppearance } from "./appearance-view.ts";
 import { CORE_EVENTS, SCOPES, credentialPlaceholder, credentialWire, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
@@ -1086,6 +1087,8 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   if (hidden.length) {
     sections.push(errorBox(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters. They can hide code or reorder what is displayed.`, hidden));
   }
+  // Issue #259: the bundle's theme and layout, and the validator's warnings.
+  sections.push(...bundleAppearance(m, c.report.warnings ?? []));
   if (m) {
     sections.push(
       h(

@@ -10,6 +10,7 @@ import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, 
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput } from "../../contract/v0/types.ts";
+import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
 import { CONTRACT_VERSION, CORE_EVENTS, migrationFiles, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
@@ -302,7 +303,30 @@ const AUTHORING_RULES = [
   "The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind preview: \"<View id>\", one of this plugin's ui.json View components: the app shows that View below the form of a saved thing, in one sealed frame the full width of the page and about as tall as the window, and runs its source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not previewed: the person saves first.",
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
   "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
+  `Menu areas: pick a menu section from the suggested areas before inventing one: ${MENU_AREAS.map((a) => a.name).join(", ")}. Each has an icon, and every area folds in the menu. A new name becomes an area of its own with a generic icon. A kind's list may set view: "table" (the default), "board" (one lane per value of its status field, so it needs list.status) or "cards".`,
+  "Added since 0.7 (issue #259): a manifest may declare theme (design values only: colors.light and colors.dark, each with background, surface, text, muted, accent, danger, success and border as #rgb or #rrggbb; fonts.body, heading, mono as font stacks and fonts.google as Google Fonts family names; type sizes xs to xxl, space xs to xl and radius as px or rem; shadows sm, md, lg; logo as an uploaded image id) and layout (sections: [{ name, icon? }] in menu order, home: [\"<plugin>.<StatCard id>\"] in order, lists: [{ kind, view }]). No selectors, no free CSS and no url(). Text colours (text, muted, accent, danger, success) need WCAG AA contrast, 4.5:1, on the background and on the surface in both modes, or the bundle is refused (manifest.theme-contrast). Installing a theme or layout is an Owner sign-off and makes it the active one; the Owner switches in Settings, Appearance.",
 ];
+
+// The design system plugin screens follow (issue #259): what an AI builder
+// does in a View, and the variables it uses.
+const DESIGN_SYSTEM = {
+  rules: [
+    "Use the --os-* CSS variables in View HTML, never fixed colours or fonts: the app puts them in every View frame with the active theme's values, so the screen follows the theme. The validator counts fixed colours and fonts in worker.ts when ui.json has a View, and the install card warns: \"N fixed colours; this screen may not follow your theme\" (a warning, not a refusal; email HTML needs fixed values and is counted too).",
+    "Use the spacing and type scales (--os-space-*, --os-size-*) and --os-radius, not your own sizes.",
+    "Design for the phone first: one column that widens, nothing wider than the frame.",
+    "Support light and dark: the variables change with the system setting; set background and text from them, never one without the other.",
+    "Name buttons by their outcome (\"Send to 40 people\", \"Ask for approval\"), not \"OK\" or \"Submit\".",
+    "Prefer the core components (Form, DataTable, Kanban, StatCard, ApprovalCard) and a kind's list; use a View only for what they cannot show.",
+  ],
+  variables: {
+    colors: ["--os-bg", "--os-surface", "--os-text", "--os-muted", "--os-accent", "--os-on-accent (text on the accent)", "--os-danger", "--os-success", "--os-border", "--os-accent-soft", "--os-fill", "--os-danger-soft", "--os-success-soft"],
+    fonts: ["--os-font", "--os-font-heading", "--os-font-mono"],
+    type: TYPE_STEPS.map((s) => `--os-size-${s}`),
+    space: SPACE_STEPS.map((s) => `--os-space-${s}`),
+    shape: ["--os-radius", ...SHADOW_LEVELS.map((s) => `--os-shadow-${s}`)],
+  },
+  menuAreas: MENU_AREAS,
+};
 
 // Guidance for the AI client, not rules the kernel checks.
 const BUILDER_GUIDANCE = {
@@ -319,7 +343,7 @@ const BUILDER_GUIDANCE = {
     "First or latest for each: first keeps where a person first came from, latest where they came from most recently.",
     "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way.",
   ],
-  inTheMenu: "Put marketing kinds under one section, e.g. Marketing, and give lists columns, a status and row actions.",
+  inTheMenu: "Pick a suggested area (Marketing, Sales, Ads, Analytics, SEO, Content, Operations) before inventing one; put marketing kinds under Marketing, and give lists columns, a status and row actions.",
   sending: {
     principle: "The kernel approves items, not messages. Make each thing that sends an approvable store kind; one approval of an item covers every email the plugin sends under it, and the plugin renders each person's email itself.",
     oneTimeEmail: "A kind (for example email) with subject, html, text and an audience json field of contact ids; approval: { card: { fields: [\"subject\", \"text\"], samples: \"<View id>\" }, audience: \"audience\" }. Actions: ask ({ id }: GATE.ask) and send ({ id }: for each id in GATE.status(id).unsent, GATE.send with that person's name filled in). Put both in the kind's list actions.",
@@ -340,6 +364,7 @@ async function getContract() {
     typesTs: CONTRACT_TYPES_TS,
     example: { name: "notes", description: "A small example: an approvable note kind in the store (an email and who it goes to), an action that asks for its approval, a samples View for the card, and an action that sends it to each approved person with their own name.", files: EXAMPLE_BUNDLE },
     beforeYouBuild: BUILDER_GUIDANCE,
+    designSystem: DESIGN_SYSTEM,
     steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "request_install or request_upgrade", "it is approved in the inbox, or with approve on a token allowed to approve"],
   };
 }
@@ -520,13 +545,14 @@ export const MCP_TOOLS: McpTool[] = [
       const first = validateBundle(bundle);
       const name = first.manifest?.name;
       const installed = name && PLUGIN_NAME.test(name) ? await plugins(ctx.env, name).installed() : null;
-      if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors) };
+      // Issue #259: warnings (fixed colours and fonts in a View) never change ok.
+      if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors), warnings: first.warnings };
       const r = validateUpgrade(installed.bundle, bundle);
-      const { ok, errors, manifest: _m, ...full } = r;
+      const { ok, errors, warnings, manifest: _m, ...full } = r;
       // Credential names, hosts and removed scopes are an Owner's business
       // (issues #31, #61); needsConsent still says whether anything needs it.
       const report = reportFor(full, ctx.user.role);
-      return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin") };
+      return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), warnings, report: untrustedData(report, "plugin") };
     },
   },
   {

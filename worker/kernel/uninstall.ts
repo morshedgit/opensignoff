@@ -14,6 +14,7 @@ import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import type { RequestResult } from "./install.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, recordKeptData, unregister } from "./registry.ts";
+import { forgetAppearance } from "./appearance.ts";
 import { DAY_MS } from "./time.ts";
 import { deleteSecret, listSecrets } from "./vault.ts";
 import { database } from "./schema.ts";
@@ -152,6 +153,7 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
   };
   const name = a.plugin;
   await step("remove from the plugin list", () => unregister(env, name), undefined);
+  await step("give back the theme and layout", () => forgetAppearance(env, name), undefined);
   // Its pages come down and its send approvals end, so a later install of
   // the name starts with neither.
   await step("take its pages down", () => unpublishAllOf(env, name), 0);

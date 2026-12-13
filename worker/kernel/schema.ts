@@ -1116,6 +1116,20 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX activity_started ON activity (started_at)`,
     ],
   },
+  {
+    // Issue #259 (docs/kernel.md section 25): which installed plugin gives
+    // the app its theme and which its layout. The values stay in the
+    // plugin's manifest.
+    name: "0039_appearance",
+    statements: [
+      `CREATE TABLE appearance (
+        slot TEXT PRIMARY KEY CHECK (slot IN ('theme', 'layout')),
+        plugin TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

@@ -505,7 +505,7 @@
                 }
               },
               "list": {
-                "description": "What the kind's list shows besides the name: columns (this kind's own field names), status (one of its fields; the list shows All and each value present as filter tabs), and actions (names of this plugin's own actions, each a button on every row, called with { \"id\": \"<the thing's id>\" } as the signed-in person).",
+                "description": "What the kind's list shows besides the name: columns (this kind's own field names), status (one of its fields; the list shows All and each value present as filter tabs), and actions (names of this plugin's own actions, each a button on every row, called with { \"id\": \"<the thing's id>\" } as the signed-in person), and view: table (the default), board (lanes by the status field, so it needs status) or cards.",
                 "type": "object",
                 "additionalProperties": false,
                 "minProperties": 1,
@@ -530,6 +530,9 @@
                       "type": "string",
                       "pattern": "^[a-z][a-zA-Z0-9]{0,47}$"
                     }
+                  },
+                  "view": {
+                    "$ref": "#/$defs/listView"
                   }
                 }
               },
@@ -540,6 +543,285 @@
                 "items": {
                   "$ref": "#/$defs/storeField"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "theme": {
+      "description": "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "colors"
+      ],
+      "properties": {
+        "colors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "light",
+            "dark"
+          ],
+          "properties": {
+            "light": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "background",
+                "surface",
+                "text",
+                "muted",
+                "accent",
+                "danger",
+                "success",
+                "border"
+              ],
+              "properties": {
+                "background": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "surface": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "text": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "muted": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "accent": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "danger": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "success": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "border": {
+                  "$ref": "#/$defs/themeColor"
+                }
+              }
+            },
+            "dark": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "background",
+                "surface",
+                "text",
+                "muted",
+                "accent",
+                "danger",
+                "success",
+                "border"
+              ],
+              "properties": {
+                "background": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "surface": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "text": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "muted": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "accent": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "danger": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "success": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "border": {
+                  "$ref": "#/$defs/themeColor"
+                }
+              }
+            }
+          }
+        },
+        "fonts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "$ref": "#/$defs/fontStack"
+            },
+            "heading": {
+              "$ref": "#/$defs/fontStack"
+            },
+            "mono": {
+              "$ref": "#/$defs/fontStack"
+            },
+            "google": {
+              "description": "Google Fonts families the app loads, such as \"Inter\". Name them in a stack too.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Za-z0-9 ]{0,59}$"
+              }
+            }
+          }
+        },
+        "type": {
+          "description": "Font sizes, px or rem, 10px to 64px.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "xs": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "sm": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "base": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "lg": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "xl": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "xxl": {
+              "$ref": "#/$defs/themeLength"
+            }
+          }
+        },
+        "space": {
+          "description": "Spacing, px or rem, 0 to 96px.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "xs": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "sm": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "md": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "lg": {
+              "$ref": "#/$defs/themeLength"
+            },
+            "xl": {
+              "$ref": "#/$defs/themeLength"
+            }
+          }
+        },
+        "radius": {
+          "description": "Corner radius, px or rem, 0 to 32px.",
+          "type": "string",
+          "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
+        },
+        "shadows": {
+          "description": "Up to 3 layers of \"x y blur [spread] #colour\" each, in px; the colour may have an alpha.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sm": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "md": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "lg": {
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        },
+        "logo": {
+          "description": "The id of an image a person uploaded.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "layout": {
+      "description": "How the app lays out what plugins add (issue #259), as data: the order and icon of the menu's plugin sections, the Home cards in order (\"<plugin>.<StatCard id>\"), and how kinds' lists are shown. The app's own sections keep their places and nothing goes inside them. Installing it is an Owner sign-off; the Owner chooses the one active layout.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "icon": {
+                "type": "string",
+                "enum": [
+                  "mega",
+                  "tag",
+                  "target",
+                  "bars",
+                  "search",
+                  "pen",
+                  "gear",
+                  "layers",
+                  "flow",
+                  "case",
+                  "check",
+                  "sliders",
+                  "home",
+                  "puzzle"
+                ]
+              }
+            }
+          }
+        },
+        "home": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,39}\\.[a-z][a-z0-9-]{0,39}$"
+          }
+        },
+        "lists": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "view"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,39}\\.[a-z][a-zA-Z0-9]{0,47}$"
+              },
+              "view": {
+                "$ref": "#/$defs/listView"
               }
             }
           }
@@ -647,6 +929,30 @@
           "maximum": 1000
         }
       }
+    },
+    "listView": {
+      "type": "string",
+      "enum": [
+        "table",
+        "board",
+        "cards"
+      ]
+    },
+    "themeColor": {
+      "description": "An opaque hex colour, #rgb or #rrggbb.",
+      "type": "string",
+      "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"
+    },
+    "themeLength": {
+      "description": "A length in px or rem.",
+      "type": "string",
+      "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
+    },
+    "fontStack": {
+      "description": "Family names separated by commas; quote names with spaces.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     }
   }
 }

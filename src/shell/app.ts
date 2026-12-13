@@ -3,7 +3,7 @@ import { httpClient } from "./client.ts";
 import { copier, selectText } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import { mount, replaceById, showOpenTabs } from "./dom.ts";
-import { installMenu } from "./menu.ts";
+import { areaStore, installMenu } from "./menu.ts";
 import { Shell, parseHash } from "./routes.ts";
 
 const target = document.getElementById("app");
@@ -50,7 +50,23 @@ async function render(): Promise<void> {
   }
 }
 
+// The menu areas a person closed, per browser (issue #259).
+const areas = areaStore((() => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})());
+
 const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
+  areas,
+  // Issue #259: after the Owner chooses a theme, the stylesheet is asked
+  // for again.
+  themeChanged: () => {
+    const link = document.getElementById("os-theme");
+    if (link) link.setAttribute("href", `/api/theme.css?at=${Date.now()}`);
+  },
   origin: location.origin,
   navigate: (hash) => {
     if (location.hash === hash) void render();
@@ -77,6 +93,6 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") shell.pageShown();
 });
-installMenu(document, window);
+installMenu(document, window, areas);
 window.addEventListener("hashchange", () => void render());
 void render();

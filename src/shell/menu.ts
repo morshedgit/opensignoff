@@ -12,7 +12,37 @@
 // The same query as the stylesheet's phone rules, so the two never disagree.
 const PHONE = "(max-width: 800px)";
 
-export function installMenu(doc: Document, win: Window): void {
+// The menu areas a person closed, remembered per browser (issue #259). Keys
+// are area labels in lower case. Storage that cannot be read or written
+// (private modes) leaves every area open.
+export type AreaStore = { closed(): ReadonlySet<string>; set(key: string, open: boolean): void };
+const AREAS_KEY = "opensignoff.closedAreas";
+export function areaStore(storage: Pick<Storage, "getItem" | "setItem"> | null): AreaStore {
+  const read = (): Set<string> => {
+    try {
+      const v = JSON.parse(storage?.getItem(AREAS_KEY) ?? "[]") as unknown;
+      return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+      return new Set();
+    }
+  };
+  return {
+    closed: read,
+    set(key, open) {
+      if (!key) return;
+      const s = read();
+      if (open) s.delete(key);
+      else s.add(key);
+      try {
+        storage?.setItem(AREAS_KEY, JSON.stringify([...s].slice(0, 100)));
+      } catch {
+        // Not remembered; the area still folds.
+      }
+    },
+  };
+}
+
+export function installMenu(doc: Document, win: Window, areas?: AreaStore): void {
   const frame = () => doc.getElementById("frame");
   const isOpen = () => frame()?.classList.contains("menu-open") ?? false;
 
@@ -37,6 +67,17 @@ export function installMenu(doc: Document, win: Window): void {
     if (!target) return;
     if (target.closest("#menu-button")) return setOpen(!isOpen(), true);
     if (target.closest("#menu-scrim")) return setOpen(false, true);
+    // A menu area's button folds or unfolds it in place (issue #259) and
+    // the browser remembers it.
+    const fold = target.closest("#sidebar button.gh");
+    if (fold) {
+      const list = doc.getElementById(fold.getAttribute("aria-controls") ?? "");
+      const open = fold.getAttribute("aria-expanded") !== "true";
+      fold.setAttribute("aria-expanded", open ? "true" : "false");
+      if (list) (list as HTMLElement).hidden = !open;
+      areas?.set(fold.getAttribute("value") ?? "", open);
+      return;
+    }
     // A link in the menu opens its page; the menu must not stay over it, also
     // when the link is the open page and nothing re-renders.
     if (isOpen() && target.closest("#sidebar a")) setOpen(false, false);

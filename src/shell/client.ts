@@ -302,7 +302,17 @@ export type KindFieldInfo = { name: string; title: string; type: "text" | "longt
 // the plugin's actions as a button on each row (docs/store.md section 1).
 export type MenuPlace = { section: string; order?: number };
 export type KindListAction = { name: string; title: string; roles?: readonly string[] };
-export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[] };
+// `view` (issue #259): table, board (lanes by `status`) or cards; the kernel
+// resolves the active layout's choice into it.
+export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[]; view?: "table" | "board" | "cards" };
+// GET /api/appearance (issue #259): the active theme and layout (null: the
+// app's own), and the installed plugins that declare one, for the Owner.
+export type AppearanceInfo = {
+  theme: { plugin: string; displayName: string; logo?: string } | null;
+  layout: { plugin: string; displayName: string; sections?: readonly { name: string; icon?: string }[]; home?: readonly string[] } | null;
+  themes: readonly { name: string; displayName: string }[];
+  layouts: readonly { name: string; displayName: string }[];
+};
 // `approval.sender` (issue #258): the field that holds an approvable item's
 // sender address; the edit form offers the identities the user may use.
 export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; approval?: { sender?: string }; fields: readonly KindFieldInfo[] };
@@ -390,6 +400,10 @@ export interface KernelClient {
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
   setSendingLimits(input: Partial<Record<SendingSettingName, number>>): Promise<SendingLimits>;
+  // Issue #259: the active theme and layout; an Owner chooses them (null:
+  // the app's own).
+  getAppearance(): Promise<AppearanceInfo>;
+  setAppearance(slot: "theme" | "layout", plugin: string | null): Promise<void>;
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
@@ -638,6 +652,12 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async setSendingLimits(input) {
       return call<SendingLimits>("POST", "/settings/sending", input);
+    },
+    async getAppearance() {
+      return call<AppearanceInfo>("GET", "/appearance");
+    },
+    async setAppearance(slot, plugin) {
+      await call<unknown>("POST", "/appearance", { slot, plugin });
     },
     async decide(approvalId, decision, comment, shownDigest) {
       const body: Record<string, string> = { decision };
