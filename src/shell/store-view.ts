@@ -7,7 +7,7 @@
 import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, SenderIdentity, ThingRead, WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessages } from "./common.ts";
-import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, isPreviewPath, previewFrame, type Child, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 import { refusal } from "./plugin-view.ts";
 
@@ -90,6 +90,9 @@ export class StoreView {
   // The list on the page: its kind, the actions this person may run, and
   // the things shown, so a row's answer and a poll change only their rows.
   #shown: { kind: KindInfo; actions: readonly KindListAction[]; ids: readonly string[] } | null = null;
+  // The detail groups the person opened or closed (issue #260), by
+  // "<kind>/<group>", so a save that draws the page again keeps them.
+  readonly #folds = new Map<string, boolean>();
 
   constructor(o: StoreOptions) {
     this.#o = o;
@@ -275,7 +278,7 @@ export class StoreView {
       { class: "form store-form", id: "store-form" },
       { submit: (v) => this.save(k, t ? { id: t.id, revision: t.revision } : null, v) },
       h("label", {}, "Name", h("input", { name: "name", value: nameValue, required: true, disabled: !writable })),
-      k.fields.map((f) => (senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : this.#field(f, valueOf(f), writable))),
+      this.#laidOut(k, (f) => (senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : this.#field(f, valueOf(f), writable))),
       h(
         "div",
         { class: "actions" },
@@ -294,6 +297,30 @@ export class StoreView {
       read && read.links.length ? h("p", { class: "muted" }, "Uses: ", read.links.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, `${one(l.kind)} ${l.name ? shown(l.name) : "(gone)"}`)])) : null,
       read && read.linkedFrom.length ? h("p", { class: "muted" }, "Used by: ", read.linkedFrom.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, one(l.kind))])) : null,
     );
+  }
+
+  // The kind's fields in its detail layout (issue #260, docs/store.md
+  // section 1): the summary fields first, then each group as a panel that
+  // folds (closed unless the kind opens it), then the fields named nowhere
+  // under "More", closed. A panel holding a required field is shown open,
+  // so nothing a save needs is hidden. A kind without one lists every field. A closed
+  // panel still holds its inputs, so Save keeps what is in it.
+  #laidOut(k: KindInfo, input: (f: KindFieldInfo) => VNode): Child[] {
+    const d = k.detail;
+    if (!d) return k.fields.map(input);
+    const byName = new Map(k.fields.map((f) => [f.name, f]));
+    const pick = (names: readonly string[]) => names.flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
+    const named = new Set([...(d.summary ?? []), ...(d.groups ?? []).flatMap((g) => g.fields)]);
+    const rest = k.fields.filter((f) => !named.has(f.name));
+    const fold = (key: string, title: string, initial: boolean, fields: readonly KindFieldInfo[]) => {
+      const id = `${k.name}/${key}`;
+      return hOn("details", { class: "group", id: `detail-${key}`, open: fields.some((f) => f.required === true) || (this.#folds.get(id) ?? initial) }, { toggle: (o) => void this.#folds.set(id, o) }, h("summary", {}, one(title), h("small", { class: "muted" }, ` ${fields.length} field${fields.length === 1 ? "" : "s"}`)), fields.map(input));
+    };
+    return [
+      d.summary?.length ? h("div", { class: "detail-summary", id: "detail-summary" }, pick(d.summary).map(input)) : null,
+      (d.groups ?? []).map((g, i) => fold(String(i), g.title, g.open === true, pick(g.fields))),
+      rest.length ? fold("more", "More", false, rest) : null,
+    ];
   }
 
   // The kind's preview View for the thing as saved, below the form, in one

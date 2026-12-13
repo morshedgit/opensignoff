@@ -14,7 +14,7 @@
 import type { KernelClient, KindInfo, PluginSummary, WorkspaceUser } from "./client.ts";
 import { h, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
-import { checkUi, type StatCardDef } from "./ui.ts";
+import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
 import { storeHref } from "./store-view.ts";
 import { pageHref } from "./plugin-view.ts";
 
@@ -75,7 +75,7 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
     }
     let fromThisPlugin = 0;
     for (const page of checked.pages) {
-      for (const c of page.components) {
+      for (const c of flatComponents(page.components)) {
         if (!c.ok || c.def.type !== "StatCard" || c.def.home !== true) continue;
         if (fromThisPlugin >= MAX_HOME_CARDS_PER_PLUGIN || cards.length >= MAX_HOME_CARDS) continue;
         fromThisPlugin++;

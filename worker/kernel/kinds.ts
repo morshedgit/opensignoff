@@ -35,6 +35,9 @@ export type Kind = {
   // Its items need a sign-off before anything is sent under them
   // (docs/store.md section 9, sends.ts).
   approval?: KindApproval;
+  // How the app lays out one thing's screen (issue #260, docs/store.md
+  // section 1): summary fields first, then groups that fold.
+  detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
   fields: FieldDecl[];
 };
 export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: "form.sent"; sender?: string };

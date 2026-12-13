@@ -38,13 +38,14 @@ function letters(o: { preview?: string; views?: boolean } = {}): Bundle {
       store: {
         kinds: [
           { name: "letter", title: "Letter", plural: "Letters", ...(o.preview ? { preview: o.preview } : {}), fields: [{ name: "body", title: "Body", type: "html", required: true }] },
-          { name: "tag", title: "Tag", plural: "Tags", fields: [{ name: "label", title: "Label", type: "text", required: true }] },
+          { name: "tag", title: "Tag", plural: "Tags", detail: { summary: ["label"] }, fields: [{ name: "label", title: "Label", type: "text", required: true }] },
           { name: "draft", title: "Draft", plural: "Drafts", fields: [{ name: "body", title: "Body", type: "html", required: true }] },
         ],
       },
       actions: [{ name: "sample", kind: "query", description: "A letter with sample values.", inputSchema: input }],
     }),
-    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: o.views === false ? [] : [{ id: "look", title: "Look", components: [{ type: "View", id: "sample", title: "Sample", source: "sample" }] }] }),
+    // The View sits in a Section (issue #260): the kernel finds it there.
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: o.views === false ? [] : [{ id: "look", title: "Look", components: [{ type: "Section", id: "more", title: "More", components: [{ type: "View", id: "sample", title: "Sample", source: "sample" }] }] }] }),
     "worker.ts": `export default { actions: { async sample(i: { id?: string }, ctx: any) {
       if (!i.id) return { html: "<p>No letter</p>" };
       const t = await ctx.env.STORE.get("letters.letter", i.id);
@@ -103,6 +104,8 @@ describe("previews beside a thing's editor", () => {
     const kinds = (await A.get("/kinds", staff)).body.kinds as { name: string; preview?: string }[];
     assert.equal(kinds.find((x) => x.name === "letters.letter")?.preview, "sample");
     assert.equal(kinds.find((x) => x.name === "letters.tag")?.preview, undefined);
+    // Issue #260: and a kind's detail layout.
+    assert.deepEqual((kinds.find((x) => x.name === "letters.tag") as { detail?: unknown })?.detail, { summary: ["label"] });
   });
 
   test("the core serves no html field and keeps no drafts: those routes are gone (issue #248)", async () => {

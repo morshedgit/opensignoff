@@ -24,6 +24,10 @@ export type Handlers = {
   // submit button while its submit) runs, such as "Sending…". The control
   // is disabled until the request returns; the rest of the page stays.
   busy?: string;
+  // On a <details>: called with its new state when the person opens or
+  // closes it (issue #260), so the next render keeps it as they left it.
+  // The page is not drawn again.
+  toggle?: (open: boolean) => void;
 };
 
 export type VElement = {

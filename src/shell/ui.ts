@@ -9,14 +9,16 @@
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema, type SchemaError } from "../../contract/v0/jsonschema.ts";
 
-export const COMPONENT_TYPES = ["Form", "DataTable", "Kanban", "StatCard", "ApprovalCard", "View"] as const;
+export const COMPONENT_TYPES = ["Form", "DataTable", "Kanban", "StatCard", "ApprovalCard", "View", "Summary", "Section"] as const;
 export type ComponentType = (typeof COMPONENT_TYPES)[number];
 
 type Format = "text" | "number" | "currency" | "date" | "datetime" | "badge";
 export type FieldInput = "text" | "textarea" | "email" | "phone" | "number" | "date" | "select" | "checkbox" | "file";
 export type FormField = { name: string; label: string; input: FieldInput; required?: boolean; placeholder?: string; options?: { value: string; label: string }[] };
 
-export type FormDef = { type: "Form"; id: string; title?: string; action: string; submitLabel?: string; fields: FormField[] };
+// Issue #260: groups of fields, shown after the fields no group names.
+export type FormGroup = { title: string; fields: string[]; open?: boolean };
+export type FormDef = { type: "Form"; id: string; title?: string; action: string; submitLabel?: string; fields: FormField[]; groups?: FormGroup[] };
 export type DataTableDef = { type: "DataTable"; id: string; title?: string; source: string; pageSize?: number; columns: { field: string; label: string; format?: Format }[] };
 export type KanbanDef = {
   type: "Kanban";
@@ -32,7 +34,11 @@ export type StatCardDef = { type: "StatCard"; id: string; label: string; source:
 export type ApprovalCardDef = { type: "ApprovalCard"; id: string; title?: string; status?: "pending" | "approved" | "rejected" | "changes_requested" | "expired" | "all" };
 // Contract 0.5 (docs/store.md section 7).
 export type ViewDef = { type: "View"; id: string; title: string; source: string; height?: number };
-export type ComponentDef = FormDef | DataTableDef | KanbanDef | StatCardDef | ApprovalCardDef | ViewDef;
+// Issue #260: key facts, and a panel that folds. A Section's components
+// are checked one by one, as a page's are.
+export type SummaryDef = { type: "Summary"; id: string; title?: string; source: string; items: { field: string; label: string; format?: Format }[] };
+export type SectionDef = { type: "Section"; id: string; title: string; summary?: string; open?: boolean; components: CheckedComponent[] };
+export type ComponentDef = FormDef | DataTableDef | KanbanDef | StatCardDef | ApprovalCardDef | ViewDef | SummaryDef | SectionDef;
 export type { Format };
 
 export type CheckedComponent =
@@ -73,9 +79,22 @@ export function checkComponent(component: Record<string, unknown>): CheckedCompo
   // Map lookup, not obj[type]: a type of "constructor" or "__proto__" must
   // not resolve to anything.
   if (!KNOWN.has(type)) return { ok: false, type, id, problems: [`Unknown component type "${type}". Known types: ${COMPONENT_TYPES.join(", ")}.`] };
-  const errors = validateSchema({ $ref: `#/$defs/${type}` }, component, ROOT);
+  // A Section is checked with its components as plain objects, then each
+  // of them on its own: one broken component does not hide the others.
+  const section = type === "Section" && Array.isArray(component.components);
+  const shape = section ? { ...component, components: (component.components as unknown[]).map(() => ({ type: "View", id: "x", title: "x", source: "x" })) } : component;
+  const errors = validateSchema({ $ref: `#/$defs/${type}` }, shape, ROOT);
   if (errors.length) return { ok: false, type, id, problems: errors.map(describe) };
+  if (section) {
+    const inner = (component.components as Record<string, unknown>[]).map((c) => (!c || typeof c !== "object" ? { ok: false as const, type: "", id: "", problems: ["Not a component."] } : c.type === "Section" ? { ok: false as const, type: "Section", id: typeof c.id === "string" ? c.id : "", problems: ["A Section cannot hold another Section."] } : checkComponent(c)));
+    return { ok: true, def: { ...(component as unknown as SectionDef), components: inner } };
+  }
   return { ok: true, def: component as unknown as ComponentDef };
+}
+
+// A page's components with those inside its Sections (issue #260).
+export function flatComponents(components: readonly CheckedComponent[]): CheckedComponent[] {
+  return components.flatMap((c) => (c.ok && c.def.type === "Section" ? [c, ...c.def.components] : [c]));
 }
 
 function describe(e: SchemaError): string {
