@@ -36,7 +36,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const FORMAT = { locale: "en-US", timeZone: "UTC" };
 // frame-src 'self' (issue #93): the page sign-off's preview frame, same
 // origin only (/api/pages/preview/, under its own sandboxing CSP).
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'";
 const studioUi = () => JSON.parse(readExampleBundle("event-checkin")["ui.json"]);
 const consentOf = (name: string) => SCOPES.find((s) => s.name === name)!.consent;
 
@@ -2489,7 +2489,7 @@ describe("sidebar and Home (issue #154)", () => {
     // Issue #210: Settings is one entry; the four settings pages are tabs to each other.
     assert.equal(byId(bar, "nav-settings").attrs.href, "#/settings/business");
     const ownerTabs = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "settings-tabs");
-    assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/team", "#/tokens"]);
+    assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens"]);
     assert.equal(findAll(ownerTabs, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
     assert.equal(findAll(owner, (e) => e.attrs.id === "settings-tabs").length, 0, "no settings tabs on Home");
     // The kind's name and its plugin are text, with a marker that they come from the plugin.
@@ -2625,7 +2625,7 @@ describe("sidebar and Home (issue #154)", () => {
     return { kernel, shell };
   }
   const sectionsOf = (bar: VNode) =>
-    findAll(bar, (e) => /^nav-section-/.test(e.attrs.id ?? "")).map((s) => [textContent(findAll(s, (e) => e.attrs.class === "navlabel")[0]), findAll(s, (e) => e.tag === "a").map((a) => [textContent(a), a.attrs.href])]);
+    findAll(bar, (e) => /^nav-section-/.test(e.attrs.id ?? "")).map((s) => [textContent(findAll(s, (e) => (e.attrs.class ?? "").split(" ").includes("navlabel"))[0]), findAll(s, (e) => e.tag === "a").map((a) => [textContent(a), a.attrs.href])]);
 
   test("two plugins that both name Marketing show one Marketing section, entries by order; an undeclared kind stays under its plugin (issue #245)", async () => {
     const { shell } = await marketing();

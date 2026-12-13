@@ -1155,6 +1155,20 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #259 (docs/kernel.md section 26): which installed plugin gives
+    // the app its theme and which its layout. The values stay in the
+    // plugin's manifest.
+    name: "0040_appearance",
+    statements: [
+      `CREATE TABLE appearance (
+        slot TEXT PRIMARY KEY CHECK (slot IN ('theme', 'layout')),
+        plugin TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

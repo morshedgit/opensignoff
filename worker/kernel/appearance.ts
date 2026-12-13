@@ -1,0 +1,149 @@
+// The app's look and layout from plugins (issue #259, docs/kernel.md
+// section 25). A plugin may declare a theme (design values) and a layout
+// (the order and icons of menu sections, the Home cards, how kinds' lists
+// are shown). One theme and one layout are active at a time, and the Owner
+// chooses them: installing a plugin that declares one makes it the active
+// one (an Owner approved that install), and Settings, Appearance switches
+// between the installed ones or back to the app's own.
+//
+// What is stored is only which plugin fills each slot (table `appearance`,
+// migration 0040_appearance). The values are read from the installed
+// manifest (the D1 registry) each time, so an upgrade's new values apply
+// once it is approved, and a plugin that is uninstalled or no longer
+// declares one leaves its slot empty.
+export { kindWithLayout } from "../../contract/v0/theme.ts";
+import { COLOR_VAR, googleFontsHref, softTint, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
+import type { BundleError, Manifest } from "../../contract/v0/validate.ts";
+import type { KernelEnv } from "./env.ts";
+import { installedPlugins } from "./registry.ts";
+import { database } from "./schema.ts";
+import { getFile, RASTER_TYPES } from "./media.ts";
+
+export type Slot = "theme" | "layout";
+export type Appearance = {
+  theme: { plugin: string; displayName: string; version: string; theme: ThemeDecl } | null;
+  layout: { plugin: string; displayName: string; layout: LayoutDecl } | null;
+  // The installed plugins that declare one, for the Owner's choice.
+  themes: { name: string; displayName: string }[];
+  layouts: { name: string; displayName: string }[];
+};
+
+const declares = (m: Manifest, slot: Slot) => (slot === "theme" ? m.theme !== undefined : m.layout !== undefined);
+
+export async function readAppearance(env: KernelEnv): Promise<Appearance> {
+  const db = await database(env);
+  const [rows, installed] = await Promise.all([db.prepare("SELECT slot, plugin FROM appearance").all<{ slot: Slot; plugin: string }>(), installedPlugins(env)]);
+  const chosen = new Map(rows.results.map((r) => [r.slot, r.plugin]));
+  // A theme is checked again before its values are written into CSS, so only
+  // values of their type ever reach a stylesheet.
+  const pick = (slot: Slot) => installed.find((p) => p.name === chosen.get(slot) && declares(p.manifest, slot) && (slot === "layout" || themeProblems(p.manifest.theme!).length === 0));
+  const t = pick("theme");
+  const l = pick("layout");
+  const list = (slot: Slot) => installed.filter((p) => declares(p.manifest, slot)).map((p) => ({ name: p.name, displayName: p.displayName }));
+  return {
+    theme: t ? { plugin: t.name, displayName: t.displayName, version: t.manifest.version, theme: t.manifest.theme! } : null,
+    layout: l ? { plugin: l.name, displayName: l.displayName, layout: l.manifest.layout! } : null,
+    themes: list("theme"),
+    layouts: list("layout"),
+  };
+}
+
+export class AppearanceError extends Error {}
+
+// The Owner's choice; null goes back to the app's own.
+export async function chooseAppearance(env: KernelEnv, slot: Slot, plugin: string | null, by: string): Promise<void> {
+  const db = await database(env);
+  if (plugin === null) {
+    await db.prepare("DELETE FROM appearance WHERE slot = ?").bind(slot).run();
+    return;
+  }
+  const p = (await installedPlugins(env)).find((x) => x.name === plugin);
+  if (!p || !declares(p.manifest, slot)) throw new AppearanceError(`No installed plugin named ${plugin} declares a ${slot}.`);
+  await db
+    .prepare("INSERT INTO appearance (slot, plugin, set_by, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (slot) DO UPDATE SET plugin = excluded.plugin, set_by = excluded.set_by, set_at = excluded.set_at")
+    .bind(slot, plugin, by, new Date().toISOString())
+    .run();
+}
+
+// A first install of a plugin that declares a theme or a layout makes it the
+// active one: the Owner approved it for that.
+export async function activateOnInstall(env: KernelEnv, manifest: Manifest): Promise<void> {
+  for (const slot of ["theme", "layout"] as const) if (declares(manifest, slot)) await chooseAppearance(env, slot, manifest.name, "install");
+}
+
+// A theme's logo must be a picture the workspace has: an existing file of a
+// raster type (docs/kernel.md section 25). Checked when an install or
+// upgrade is asked for; the file store keeps files, so it stays true.
+export async function logoErrors(env: KernelEnv, manifest: Manifest): Promise<BundleError[]> {
+  const id = manifest.theme?.logo;
+  if (!id) return [];
+  const file = await getFile(env, id);
+  if (file && RASTER_TYPES.includes(file.contentType)) return [];
+  return [{ code: "manifest.theme", file: "manifest.json", path: "/theme/logo", message: file ? `the logo is a ${file.contentType} file; it must be an image (PNG, JPEG, GIF, WebP or AVIF)` : "the logo is not a file of this workspace; upload the image first and use its id" }];
+}
+
+// Uninstall empties the plugin's slots.
+export async function forgetAppearance(env: KernelEnv, plugin: string): Promise<void> {
+  const db = await database(env);
+  await db.prepare("DELETE FROM appearance WHERE plugin = ?").bind(plugin).run();
+}
+
+// The app's stylesheet (GET /api/theme.css): the active theme's values over
+// the app's own. `:root:root` outweighs the app's `:root`, whatever order
+// the two load in. The derived names the app's stylesheet uses go along.
+export function appStylesheet(theme: ThemeDecl | null): string {
+  if (!theme) return "/* The app's own look: no theme is active. */\n";
+  const legacy = (mode: "light" | "dark") => {
+    const v = themeVars(theme, mode);
+    // The app's warning and diff colours follow too, so no fixed light tint sits
+    // under a theme's text: warnings are text on a soft amber of the surface.
+    const p = theme.colors[mode];
+    return `--accent-soft: ${v["--os-accent-soft"]}; --fill: ${v["--os-fill"]}; --ok-bg: ${v["--os-success-soft"]}; --bad-bg: ${v["--os-danger-soft"]}; --edge: ${v["--os-muted"]}; --warn: ${v["--os-text"]}; --warn-bg: ${softTint("#d99a00", p.surface, 0.18, [p.text])}; --add: ${v["--os-success-soft"]}; --del: ${v["--os-danger-soft"]};`;
+  };
+  return `${themeCss(theme, ":root:root")}:root:root { ${legacy("light")} }\n@media (prefers-color-scheme: dark) { :root:root { ${legacy("dark")} } }\n`;
+}
+
+// The variables for a plugin View's frame, put in its head (api.ts): only
+// custom properties, never a rule on the View's own elements, so a View
+// that does not use them looks as it did.
+export function frameStyle(theme: ThemeDecl | null): string {
+  return `<style>${themeCss(theme)}</style>`;
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+// The install card's sample of a theme (GET /api/theme/sample): its palette
+// and a piece of the app, in light and in dark side by side. The kernel
+// writes it from the values, which passed the validator.
+export function themeSample(theme: ThemeDecl): string {
+  const panel = (mode: "light" | "dark") => {
+    const v = themeVars(theme, mode);
+    const swatches = THEME_COLORS.map((c) => `<li><span class="sw" style="background:${esc(v[COLOR_VAR[c]])}"></span>${esc(c)} <code>${esc(v[COLOR_VAR[c]])}</code></li>`).join("");
+    const vars = Object.entries(v).map(([k, x]) => `${k}: ${esc(x)};`).join(" ");
+    return `<section class="mode" style="${vars}">
+<h2>${mode === "light" ? "Light" : "Dark"}</h2>
+<ul class="palette">${swatches}</ul>
+<div class="card">
+<h3>Approvals waiting</h3>
+<p>Text on a card. <span class="muted">Muted text.</span> <a href="#x">A link</a></p>
+<p><span class="danger">Something failed.</span> <span class="success">Approved.</span></p>
+<p><span class="button">Approve</span> <span class="button ghost">Request changes</span></p>
+</div>
+</section>`;
+  };
+  const href = googleFontsHref(theme);
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">${href ? `<link rel="stylesheet" href="${esc(href)}">` : ""}<style>
+body { margin: 0; display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; font-family: system-ui, sans-serif; }
+.mode { flex: 1 1 260px; background: var(--os-bg); color: var(--os-text); font-family: var(--os-font); font-size: var(--os-size-base); padding: var(--os-space-md); border-radius: var(--os-radius); border: 1px solid var(--os-border); }
+h2 { font-family: var(--os-font-heading); font-size: var(--os-size-lg); margin: 0 0 var(--os-space-sm); }
+h3 { font-family: var(--os-font-heading); font-size: var(--os-size-base); margin: 0 0 var(--os-space-xs); }
+.palette { list-style: none; padding: 0; margin: 0 0 var(--os-space-md); display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: var(--os-size-sm); }
+.sw { display: inline-block; width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--os-border); vertical-align: -3px; margin-right: 6px; }
+code { font-family: var(--os-font-mono); }
+.card { background: var(--os-surface); border: 1px solid var(--os-border); border-radius: var(--os-radius); padding: var(--os-space-md); box-shadow: var(--os-shadow-md); }
+.card p { margin: var(--os-space-xs) 0; }
+.muted { color: var(--os-muted); } a { color: var(--os-accent); } .danger { color: var(--os-danger); } .success { color: var(--os-success); }
+.button { display: inline-block; padding: 6px 14px; border-radius: calc(var(--os-radius) * 0.7); background: var(--os-accent); color: var(--os-on-accent); font-weight: 600; }
+.button.ghost { background: transparent; color: var(--os-text); border: 1px solid var(--os-border); }
+</style></head><body>${panel("light")}${panel("dark")}</body></html>`;
+}

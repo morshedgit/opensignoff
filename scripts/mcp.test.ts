@@ -278,6 +278,9 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.ok(r.rules.some((x: string) => /may use its stubs for at most \d+ minutes/.test(x)), "the call time limit is in the builder's rules (issue #46)");
     assert.equal(r.manifestSchema.type, "object");
     assert.ok(r.uiSchema);
+    // Issue #259: the design system and the suggested menu areas.
+    assert.ok(r.designSystem.rules.some((x: string) => /--os-\*/.test(x)));
+    assert.deepEqual(r.designSystem.menuAreas.map((a: { name: string }) => a.name), ["Marketing", "Sales", "Ads", "Analytics", "SEO", "Content", "Operations"]);
     assert.match(r.typesTs, /export interface UntrustedText/);
     const dir = new URL("../contract/v0/example/", import.meta.url);
     for (const f of ["manifest.json", "ui.json", "worker.ts"]) assert.equal(r.example.files[f], readFileSync(new URL(f, dir), "utf8").replace(/\r\n/g, "\n"), f);

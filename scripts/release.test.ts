@@ -197,7 +197,10 @@ describe("the shell", () => {
 
   test("is built with base /_os/app/: every link in index.html is under it", () => {
     const html = read("shell/index.html");
-    const links = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((l) => !l.startsWith("#"));
+    // The active theme's stylesheet comes from the kernel API (issue #259), which the
+    // admin host serves at /api in both modes.
+    const links = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((l) => !l.startsWith("#") && l !== "/api/theme.css");
+    assert.ok(html.includes('href="/api/theme.css"'), "the theme's stylesheet is linked");
     assert.ok(links.length >= 2, html);
     for (const l of links) assert.ok(l.startsWith("/_os/app/"), l);
     for (const l of links) assert.ok(files(PKG).map(rel).includes(`shell/${l.slice("/_os/app/".length)}`), `${l} is in shell/`);

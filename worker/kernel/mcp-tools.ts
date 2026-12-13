@@ -10,6 +10,7 @@ import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, 
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput } from "../../contract/v0/types.ts";
+import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
 import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, pageComponents, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
@@ -304,8 +305,31 @@ const AUTHORING_RULES = [
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
   "Added to 0.7 (issue #260): ui.json has two more components, Summary ({ type, id, title?, source: a query returning one object, items: [{ field, label, format? }], 1 to 5 items }) and Section ({ type, id, title, summary?: the text on its closed line, open?: boolean, components: [any component but Section] }), a panel that folds and starts closed. A Form may group its fields: groups: [{ title, fields: [field names], open?: boolean }]; fields in no group come first, then each group as a panel that folds (closed unless open; one holding a required field is shown open). A store kind may declare detail: { summary?: [up to 5 field names], groups?: [{ title, fields, open? }] }: its screen shows the summary fields first, each group as a panel that folds (closed unless open; one holding a required field is shown open), and the fields named nowhere last, under More. A form field in a group that the action's inputSchema requires must be marked required: true. A change to detail alone needs no consent.",
   "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
+  `Menu areas: pick a menu section from the suggested areas before inventing one: ${MENU_AREAS.map((a) => a.name).join(", ")}. Each has an icon, and every area folds in the menu. A new name becomes an area of its own with a generic icon. A kind's list may set view: "table" (the default), "board" (one lane per value of its status field, so it needs list.status) or "cards".`,
+  "Added since 0.7 (issue #259): a manifest may declare theme (design values only: colors.light and colors.dark, each with background, surface, text, muted, accent, danger, success and border as #rgb or #rrggbb; fonts.body, heading, mono as font stacks and fonts.google as Google Fonts family names; type sizes xs to xxl, space xs to xl and radius as px or rem; shadows sm, md, lg; logo as the id of an image in the workspace's files) and layout (sections: [{ name, icon? }] in menu order, home: [\"<plugin>.<StatCard id>\"] in order, lists: [{ kind, view }]). No selectors, no free CSS and no url(). Text colours (text, muted, accent, danger, success) need WCAG AA contrast, 4.5:1, on the background and on the surface in both modes, or the bundle is refused (manifest.theme-contrast). Light mode must be a light background with darker text, dark mode the reverse. Fonts that draw symbols or blanks (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused; Google Fonts load at weight 400 and make every visitor contact Google. A logo must be an image file already in the workspace. No menu area or section may be named Home, Contacts, Approvals, Activity, Plugins or Settings. Installing a theme or layout is an Owner sign-off and makes it the active one; the Owner switches in Settings, Appearance.",
   "Files (added in 0.7): the workspace's files live in the kernel, by id. media.read gives MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) (details, never bytes); media.import gives MEDIA.import({ url, name? }), which copies a file from one of http.allowedHosts (needed with it) and returns its id. A ui.json Form field with input \"file\" lets a person upload one and passes its id to the action as a string. A page or an email uses a file by linking its publicPath on the public origin (/_os/m/<id>/<name>); that makes it appear on the card, and public once approved. A raster image shows in place; SVG, PDF and text are downloads. See beforeYouBuild.media.",
 ];
+
+// The design system plugin screens follow (issue #259): what an AI builder
+// does in a View, and the variables it uses.
+const DESIGN_SYSTEM = {
+  rules: [
+    "Use the --os-* CSS variables in View HTML, never fixed colours or fonts: the app puts them in every View frame with the active theme's values, so the screen follows the theme. The validator counts fixed colours and fonts in worker.ts when ui.json has a View, and the install card warns: \"N fixed colours; this screen may not follow your theme\" (a warning, not a refusal; email HTML needs fixed values and is counted too).",
+    "Use the spacing and type scales (--os-space-*, --os-size-*) and --os-radius, not your own sizes.",
+    "Design for the phone first: one column that widens, nothing wider than the frame.",
+    "Support light and dark: the variables change with the system setting; set background and text from them, never one without the other.",
+    "Name buttons by their outcome (\"Send to 40 people\", \"Ask for approval\"), not \"OK\" or \"Submit\".",
+    "Prefer the core components (Form, DataTable, Kanban, StatCard, ApprovalCard) and a kind's list; use a View only for what they cannot show.",
+  ],
+  variables: {
+    colors: ["--os-bg", "--os-surface", "--os-text", "--os-muted", "--os-accent", "--os-on-accent (text on the accent)", "--os-danger", "--os-success", "--os-border", "--os-accent-soft", "--os-fill", "--os-danger-soft", "--os-success-soft"],
+    fonts: ["--os-font", "--os-font-heading", "--os-font-mono"],
+    type: TYPE_STEPS.map((s) => `--os-size-${s}`),
+    space: SPACE_STEPS.map((s) => `--os-space-${s}`),
+    shape: ["--os-radius", ...SHADOW_LEVELS.map((s) => `--os-shadow-${s}`)],
+  },
+  menuAreas: MENU_AREAS,
+};
 
 // Guidance for the AI client, not rules the kernel checks.
 const BUILDER_GUIDANCE = {
@@ -322,7 +346,7 @@ const BUILDER_GUIDANCE = {
     "First or latest for each: first keeps where a person first came from, latest where they came from most recently.",
     "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way.",
   ],
-  inTheMenu: "Put marketing kinds under one section, e.g. Marketing, and give lists columns, a status and row actions.",
+  inTheMenu: "Pick a suggested area (Marketing, Sales, Ads, Analytics, SEO, Content, Operations) before inventing one; put marketing kinds under Marketing, and give lists columns, a status and row actions.",
   // Issue #260.
   layout: [
     "Lead with what matters: open a page with a Summary of three to five key facts, and give a kind a detail layout whose summary names the fields a person looks at first.",
@@ -358,6 +382,7 @@ async function getContract() {
     typesTs: CONTRACT_TYPES_TS,
     example: { name: "notes", description: "A small example: an approvable note kind in the store (an email and who it goes to), an action that asks for its approval, a samples View for the card, and an action that sends it to each approved person with their own name.", files: EXAMPLE_BUNDLE },
     beforeYouBuild: BUILDER_GUIDANCE,
+    designSystem: DESIGN_SYSTEM,
     steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "request_install or request_upgrade", "it is approved in the inbox, or with approve on a token allowed to approve"],
   };
 }
@@ -539,12 +564,13 @@ export const MCP_TOOLS: McpTool[] = [
       const first = validateBundle(bundle);
       const name = first.manifest?.name;
       const installed = name && PLUGIN_NAME.test(name) ? await plugins(ctx.env, name).installed() : null;
-      // Issue #260: long flat lists of fields are warned about, never refused.
-      const warned = layoutWarnings(bundle);
+      // Warnings never change ok: long flat lists of fields (issue #260),
+      // fixed colours and fonts in a View (issue #259).
+      const warned = [...first.warnings.map((w) => w.message), ...layoutWarnings(bundle)];
       const warnings = warned.length ? { warnings: untrustedData(warned, "plugin") } : {};
       if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors), ...warnings };
       const r = validateUpgrade(installed.bundle, bundle);
-      const { ok, errors, manifest: _m, ...full } = r;
+      const { ok, errors, warnings: _w, manifest: _m, ...full } = r;
       // Credential names, hosts and removed scopes are an Owner's business
       // (issues #31, #61); needsConsent still says whether anything needs it.
       const report = reportFor(full, ctx.user.role);

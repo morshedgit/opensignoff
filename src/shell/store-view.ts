@@ -4,7 +4,7 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, SenderIdentity, ThingRead, WorkspaceUser } from "./client.ts";
+import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, SenderIdentity, ThingInfo, ThingRead, WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, isPreviewPath, previewFrame, type Child, type FormValues, type VNode } from "./vdom.ts";
@@ -89,7 +89,7 @@ export class StoreView {
   readonly #rowResults = new Map<string, { kind: "ok" | "error"; text: string }>();
   // The list on the page: its kind, the actions this person may run, and
   // the things shown, so a row's answer and a poll change only their rows.
-  #shown: { kind: KindInfo; actions: readonly KindListAction[]; ids: readonly string[] } | null = null;
+  #shown: { kind: KindInfo; actions: readonly KindListAction[]; ids: readonly string[]; tag: "td" | "div" } | null = null;
   // The detail groups the person opened or closed (issue #260), by
   // "<kind>/<group>", so a save that draws the page again keeps them.
   readonly #folds = new Map<string, boolean>();
@@ -148,15 +148,18 @@ export class StoreView {
       const present = new Set(all.map((t) => cellText(status, t.data[status.name])));
       for (const v of [...(status.options ?? []), ...all.map((t) => cellText(status, t.data[status.name]))]) if (present.has(v) && !values.includes(v)) values.push(v);
     }
-    const filter = status ? this.#filter.get(k.name) : undefined;
+    // Issue #259: a table, a board with a lane per status value (the
+    // lanes take the tabs' place), or cards.
+    const view = k.list?.view === "board" && status ? "board" : k.list?.view === "cards" ? "cards" : "table";
+    const filter = status && view !== "board" ? this.#filter.get(k.name) : undefined;
     const showing = filter !== undefined && values.includes(filter) ? filter : null;
     const list = status && showing !== null ? all.filter((t) => cellText(status, t.data[status.name]) === showing) : all;
     const tab = (id: string, label: string, value: string | null) =>
       hOn("button", { type: "button", id, class: showing === value ? "seg on" : "seg", "aria-pressed": showing === value ? "true" : "false" }, { click: () => this.#setFilter(k.name, value) }, label);
-    const tabs = status && values.length
+    const tabs = status && values.length && view !== "board"
       ? h("div", { class: "segs status-tabs", id: "store-status", role: "group", "aria-label": `Show by ${one(status.title)}` }, tab("status-all", "All", null), values.map((v, i) => tab(`status-${i}`, v === "" ? "(none)" : one(v), v)))
       : null;
-    this.#shown = { kind: k, actions, ids: list.map((t) => t.id) };
+    this.#shown = { kind: k, actions, ids: list.map((t) => t.id), tag: view === "table" ? "td" : "div" };
     // The work going on for these things (issue #261), asked for by their
     // ids; a list without it still shows.
     const activity = list.length
@@ -184,7 +187,9 @@ export class StoreView {
       this.#statusBox(),
       mayWrite(me) ? h("p", {}, h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`)) : null,
       tabs,
-      rows.length
+      rows.length && view !== "table"
+        ? this.#cardsOrBoard(k, view, list, columns, status, values, actions, activity)
+        : rows.length
         ? h(
             "table",
             { id: "store-list" },
@@ -195,12 +200,39 @@ export class StoreView {
     );
   }
 
+  // Issue #259: the list as cards, or as a board with one lane per status
+  // value (a choice field's options in their order, then the values
+  // present). Each card shows the same as a row: the name, the columns,
+  // who made it and when it changed, its status line and its buttons.
+  #cardsOrBoard(k: KindInfo, view: "board" | "cards", things: readonly ThingInfo[], columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, values: readonly string[], actions: readonly KindListAction[], activity: readonly ActivityInfo[] | null): VNode {
+    const shownColumns = view === "board" ? columns.filter((f) => f.name !== status?.name) : columns;
+    const card = (t: ThingInfo) =>
+      h(
+        "article",
+        { class: "kanban-card thing-card", id: `row-${t.id}` },
+        h("strong", {}, h("a", { href: storeHref(k.name, t.id) }, shown(t.name))),
+        rowActivity(t.id, activity),
+        shownColumns.length ? h("dl", { class: "meta" }, shownColumns.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, one(cellText(f, t.data[f.name])))])) : null,
+        h("small", { class: "muted" }, `${t.owner === "core" ? "You" : one(t.owner)}, ${t.updatedAt.slice(0, 10)}`),
+        actions.length ? this.#actionsCell(k, actions, t.id, "div") : null,
+      );
+    if (view === "cards" || !status) return h("div", { class: "thing-cards", id: "store-cards" }, things.map(card));
+    return h(
+      "div",
+      { class: "kanban", id: "store-board", role: "group", "aria-label": `By ${one(status.title)}` },
+      [...(status.options ?? []), ...values.filter((v) => !(status.options ?? []).includes(v))].map((v, i) => {
+          const inLane = things.filter((t) => cellText(status, t.data[status.name]) === v);
+          return h("section", { class: "lane", id: `lane-${i}` }, h("h4", {}, v === "" ? "(none)" : one(v), ` (${inLane.length})`), h("ul", {}, inLane.map((t) => h("li", {}, card(t)))));
+        }),
+    );
+  }
+
   // A row's buttons and what the last one returned. Each button says it is
   // working while its action runs, and takes no second press (issue #261).
-  #actionsCell(k: KindInfo, actions: readonly KindListAction[], id: string): VNode {
+  #actionsCell(k: KindInfo, actions: readonly KindListAction[], id: string, tag: "td" | "div" = "td"): VNode {
     const result = this.#rowResults.get(`${k.name}/${id}`);
     return h(
-      "td",
+      tag,
       { class: "row-actions", id: `actions-${id}` },
       actions.map((a) => hOn("button", { type: "button", class: "small", id: `act-${a.name}-${id}` }, { click: () => this.runRowAction(k, a.name, id), busy: "Working…" }, one(a.title))),
       result ? h("div", { class: result.kind === "ok" ? "notice ok" : "notice error", id: `result-${id}`, role: result.kind === "ok" ? "status" : "alert" }, result.text) : null,
@@ -242,7 +274,7 @@ export class StoreView {
     // Anything the action started or asked for shows on the row soon.
     this.#o.started?.();
     const shown = this.#shown;
-    if (this.#o.replace && shown && shown.kind.name === kind.name && shown.ids.includes(id)) this.#o.replace(this.#actionsCell(shown.kind, shown.actions, id));
+    if (this.#o.replace && shown && shown.kind.name === kind.name && shown.ids.includes(id)) this.#o.replace(this.#actionsCell(shown.kind, shown.actions, id, shown.tag));
     else this.#o.onChange();
   }
 

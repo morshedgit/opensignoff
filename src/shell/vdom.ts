@@ -107,10 +107,11 @@ function flatten(children: readonly Child[]): VNode[] {
 // and /content/bare with styles refused), the samples View of a send
 // approval (/samples), or a plugin's View.
 // Also the View a kind names as its preview, for one thing (docs/store.md
-// section 8).
+// section 8). And a theme's sample, which the kernel writes from the theme's
+// checked values (issue #259).
 const KIND = String.raw`[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}`;
 const PREVIEW_PATH = new RegExp(
-  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples)|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view)$`,
+  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples)|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view|theme\/sample\?t=[A-Za-z0-9_-]{1,8000})$`,
 );
 
 export function isPreviewPath(value: string): boolean {

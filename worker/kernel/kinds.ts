@@ -31,7 +31,7 @@ export type Kind = {
   menu?: { section: string; order?: number };
   // What its list shows besides the name: the plugin's actions resolved to
   // their titles and the roles that may run them (docs/store.md section 1).
-  list?: { columns: string[]; status?: string; actions: KindAction[] };
+  list?: { columns: string[]; status?: string; actions: KindAction[]; view?: "table" | "board" | "cards" };
   // Its items need a sign-off before anything is sent under them
   // (docs/store.md section 9, sends.ts).
   approval?: KindApproval;

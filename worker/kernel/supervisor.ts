@@ -13,6 +13,7 @@ import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
+import { activateOnInstall } from "./appearance.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
 import { deletePluginThings } from "./store.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
@@ -521,6 +522,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // rewrites the entry.
     try {
       await register(this.env, manifest, now);
+      // Issue #259: a first install of a theme or a layout makes it the
+      // active one (an Owner approved it).
+      if (!current) await activateOnInstall(this.env, manifest);
     } catch (err) {
       console.error(`plugin registry update failed for ${manifest.name}: ${errorMessage(err)}`);
     }

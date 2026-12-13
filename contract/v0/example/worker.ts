@@ -59,7 +59,7 @@ export default {
       const n = await note(ctx, input.id);
       const status = await ctx.env.GATE.status(input.id);
       const parts: string[] = [];
-      for (const to of (status?.unsent ?? []).slice(0, 3)) parts.push(`<section style="border-bottom:1px solid #ccc;padding:1em">${render(n, await firstName(ctx, to)).html}</section>`);
+      for (const to of (status?.unsent ?? []).slice(0, 3)) parts.push(`<section style="border-bottom:1px solid var(--os-border);padding:1em">${render(n, await firstName(ctx, to)).html}</section>`);
       return { html: parts.length ? parts.join("") : render(n, "Ann").html };
     },
   },

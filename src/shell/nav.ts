@@ -2,7 +2,8 @@
 //
 // The menu has the kernel's sections, Home, Contacts and Approvals; then the
 // sections plugins name (a store kind's or a ui.json page's `menu`), one per
-// label across every plugin, in the order of their labels, each entry sorted
+// label across every plugin: since issue #259 each an area with an icon that
+// folds, in the active layout's order and then by label, each entry sorted
 // by `order` and then by name; then, under "From your plugins", every kind
 // that names no section (GET /api/kinds, each opening the store's list of
 // it); then Plugins and Settings, and the signed-in person at the foot.
@@ -11,7 +12,8 @@
 // name) is text, never markup, and each entry says which plugin it is from.
 // A plugin's ui.json is checked by checkUi before one of its Home cards or
 // placed pages is used.
-import type { KernelClient, KindInfo, PluginSummary, WorkspaceUser } from "./client.ts";
+import type { AppearanceInfo, KernelClient, KindInfo, PluginSummary, WorkspaceUser } from "./client.ts";
+import { areaIcon, type LayoutDecl } from "../../contract/v0/theme.ts";
 import { h, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
@@ -35,7 +37,12 @@ export type NavData = {
   // The business name for the menu's header, null when none is set or it
   // could not be read.
   readonly business: string | null;
+  // The active theme and layout (issue #259); null when unreadable.
+  readonly appearance?: AppearanceInfo | null;
 };
+
+// The active layout as the contract declares it, or null.
+export const layoutOf = (data: Pick<NavData, "appearance">): LayoutDecl | null => (data.appearance?.layout as LayoutDecl | null | undefined) ?? null;
 
 // At most this many plugin cards on Home, in all and from one plugin.
 export const MAX_HOME_CARDS = 12;
@@ -57,11 +64,13 @@ async function quietly<T>(p: Promise<T>, fallback: T): Promise<T> {
 export async function loadNavData(client: KernelClient): Promise<NavData> {
   const name = quietly(client.getBusinessIdentity().then((b) => b?.name || null), null);
   const kinds = quietly(client.listKinds(), [] as readonly KindInfo[]);
+  // Read like the rest: a failure (or a client without it) leaves the app's own.
+  const appearance = quietly(Promise.resolve().then(() => client.getAppearance()), null);
   let plugins: PluginSummary[];
   try {
     plugins = await client.listPlugins();
   } catch {
-    return { ...EMPTY_NAV, kinds: await kinds, business: await name };
+    return { ...EMPTY_NAV, kinds: await kinds, business: await name, appearance: await appearance };
   }
   const uis = await Promise.all(plugins.map((p) => quietly(client.getPluginUi(p.name).then((ui) => ({ p, ui })), null)));
   const cards: HomeCardDef[] = [];
@@ -83,7 +92,12 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
       }
     }
   }
-  return { plugins, kinds: await kinds, cards, pages, business: await name };
+  // Issue #259: a layout that lists Home cards ("<plugin>.<card id>") shows
+  // those, in its order; the kernel's own cards keep their place above them.
+  const a = await appearance;
+  const home = a?.layout?.home;
+  const ordered = home ? home.flatMap((ref) => cards.filter((c) => `${c.plugin}.${c.def.id}` === ref)) : cards;
+  return { plugins, kinds: await kinds, cards: ordered, pages, business: await name, appearance: a };
 }
 
 const one = (s: string) => reveal(s, { newlines: false });
@@ -96,6 +110,9 @@ export type MenuFrame = {
   readonly waiting: number | null;
   readonly running?: number | null;
   readonly session: VNode;
+  // The menu areas this person closed in this browser (keys: labels in
+  // lower case; menu.ts keeps them).
+  readonly closedAreas?: ReadonlySet<string>;
 };
 
 // An icon is an empty span painted by the stylesheet from one of the shell's
@@ -134,9 +151,13 @@ function kindItem(k: KindInfo, current: string): VNode {
   );
 }
 
-// The sections plugins name, each with its entries: sections by label,
-// entries by order (an entry without one after those with one), then by name.
-export function menuSections(data: Pick<NavData, "kinds" | "pages">): { label: string; entries: PlacedEntry[] }[] {
+// The sections plugins name, each with its entries: sections in the active
+// layout's order (issue #259), the rest by label; entries by order (an entry
+// without one after those with one), then by name. Each section is an area
+// with an icon: the layout's, else the suggested area's, else the generic
+// one. `key` is the label in lower case.
+export type MenuArea = { key: string; label: string; icon: string; entries: PlacedEntry[] };
+export function menuSections(data: Pick<NavData, "kinds" | "pages">, layout: LayoutDecl | null = null): MenuArea[] {
   const all: PlacedEntry[] = [
     ...data.kinds.flatMap((k) => (k.menu ? [{ section: k.menu.section, order: k.menu.order, label: k.plural, href: storeHref(k.name), plugin: k.owner }] : [])),
     ...data.pages,
@@ -152,9 +173,24 @@ export function menuSections(data: Pick<NavData, "kinds" | "pages">): { label: s
   }
   const rank = (e: PlacedEntry) => e.order ?? Number.POSITIVE_INFINITY;
   const byRank = (a: PlacedEntry, b: PlacedEntry) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1);
+  const placed = (layout?.sections ?? []).map((s) => s.name.toLowerCase());
+  const at = (key: string) => (placed.includes(key) ? placed.indexOf(key) : placed.length);
   return [...bySection.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([, s]) => ({ label: s.label, entries: s.entries.sort((a, b) => byRank(a, b) || a.label.localeCompare(b.label) || a.plugin.localeCompare(b.plugin)) }));
+    .sort(([a], [b]) => at(a) - at(b) || a.localeCompare(b))
+    .map(([key, s]) => ({ key, label: s.label, icon: areaIcon(s.label, layout), entries: s.entries.sort((a, b) => byRank(a, b) || a.label.localeCompare(b.label) || a.plugin.localeCompare(b.plugin)) }));
+}
+
+// One area of the menu: a button that folds it, with its icon and label, and
+// its entries. It is open unless the person closed it in this browser; the
+// area holding the open page is always open.
+function areaNode(s: MenuArea, i: number, current: string, closed: ReadonlySet<string>): VNode {
+  const open = !closed.has(s.key) || s.entries.some((e) => e.href === current);
+  return h(
+    "div",
+    { class: "nav area", id: `nav-section-${i}` },
+    h("button", { type: "button", class: "gh", id: `area-${i}`, value: s.key, "aria-expanded": open ? "true" : "false", "aria-controls": `nav-area-${i}` }, icon(s.icon), h("span", { class: "lab navlabel" }, one(s.label)), icon("chev")),
+    h("ul", { class: "nav sub", id: `nav-area-${i}`, hidden: !open }, s.entries.map((e) => placedItem(e, current))),
+  );
 }
 
 // An entry in a plugin's section: its name and the plugin's, both as text.
@@ -179,7 +215,7 @@ export function settingsTabs(me: WorkspaceUser): readonly { href: string; label:
   const tabs: { href: string; label: string }[] = [];
   if (owner) tabs.push({ href: "#/settings/business", label: "Business" });
   if (owner || me.role === "marketer") tabs.push({ href: "#/settings/sending", label: "Sending limits" });
-  if (owner) tabs.push({ href: "#/team", label: "Team" }, { href: "#/tokens", label: "MCP tokens" });
+  if (owner) tabs.push({ href: "#/settings/appearance", label: "Appearance" }, { href: "#/team", label: "Team" }, { href: "#/tokens", label: "MCP tokens" });
   return tabs;
 }
 
@@ -191,7 +227,14 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame
   return h(
     "nav",
     { class: "side", id: "sidebar", "aria-label": "Main" },
-    h("a", { class: "side-brand", href: "#/" }, frame.business ? [h("strong", {}, one(frame.business)), h("span", {}, "opensignoff")] : h("strong", {}, "opensignoff")),
+    h(
+      "a",
+      { class: "side-brand", href: "#/" },
+      // The active theme's logo (issue #259): an uploaded image, from the
+      // kernel's own address.
+      data.appearance?.theme?.logo ? h("img", { class: "logo", src: `/api/files/${encodeURIComponent(data.appearance.theme.logo)}`, alt: "" }) : null,
+      frame.business ? [h("strong", {}, one(frame.business)), h("span", {}, "opensignoff")] : h("strong", {}, "opensignoff"),
+    ),
     h(
       "ul",
       { class: "nav" },
@@ -200,7 +243,7 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame
       item("#/approvals", "Approvals", current, "check", frame.waiting),
       item("#/activity", "Activity", current, "flow", null, "nav-activity", runningCount(frame.running, "activity-count")),
     ),
-    menuSections(data).map((s, i) => h("div", { class: "nav", id: `nav-section-${i}` }, h("p", { class: "navlabel" }, one(s.label)), h("ul", { class: "nav" }, s.entries.map((e) => placedItem(e, current))))),
+    menuSections(data, layoutOf(data)).map((s, i) => areaNode(s, i, current, frame.closedAreas ?? new Set())),
     unplaced.length ? h("div", { class: "nav" }, h("p", { class: "navlabel" }, "From your plugins"), h("ul", { class: "nav", id: "nav-kinds" }, unplaced.map((k) => kindItem(k, current)))) : null,
     h(
       "ul",

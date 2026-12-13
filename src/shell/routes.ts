@@ -43,6 +43,8 @@ import { EMPTY_NAV, loadNavData, runningCount, settingsTabs, sidebar, topBar, ty
 import { reveal } from "./visible.ts";
 import { StoreView, storeHref } from "./store-view.ts";
 import { SendingView } from "./sending-view.ts";
+import { AppearanceView } from "./appearance-view.ts";
+import type { AreaStore } from "./menu.ts";
 import { h, type VElement, type VNode } from "./vdom.ts";
 
 export type Route =
@@ -58,6 +60,7 @@ export type Route =
   | { kind: "store"; thingKind: string; id?: string }
   | { kind: "business" }
   | { kind: "sending" }
+  | { kind: "appearance" }
   | { kind: "sign-in" }
   | { kind: "setup" }
   | { kind: "invite" }
@@ -88,6 +91,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "store" && STORE_KIND.test(parts[1] ?? "") && STORE_ID.test(parts[2] ?? "") && parts.length === 3) return { kind: "store", thingKind: parts[1], id: parts[2] };
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
+  if (parts[0] === "settings" && parts[1] === "appearance" && parts.length === 2) return { kind: "appearance" };
   if (parts[0] === "contacts" && parts.length === 1) return { kind: "contacts", tab: "people" };
   // A tab's own address first: no contact has one of these words as its id.
   const tab = parts[0] === "contacts" && parts.length === 2 ? contactsTab(parts[1]) : null;
@@ -116,6 +120,8 @@ function hashOf(route: Route): string {
       return "#/settings/business";
     case "sending":
       return "#/settings/sending";
+    case "appearance":
+      return "#/settings/appearance";
     // A plugin's pages are marked under Plugins.
     case "plugin":
       return "#/plugins";
@@ -152,6 +158,7 @@ function labelOf(route: Route, nav: NavData): string {
     case "tokens":
     case "business":
     case "sending":
+    case "appearance":
       return "Settings";
     case "contacts":
     case "contact":
@@ -196,6 +203,11 @@ export type ShellOptions = {
   // through pollActivity).
   timer?: Timer;
   visible?: () => boolean;
+  // Issue #259: the menu areas the person closed in this browser, and what
+  // to do after the Owner chooses another theme (the browser asks for the
+  // stylesheet again).
+  areas?: AreaStore;
+  themeChanged?: () => void;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -208,6 +220,12 @@ export class Shell {
   readonly #navigate: (hash: string) => void;
   readonly #replace?: (node: VNode) => void;
   readonly #after?: After;
+  readonly #areas?: AreaStore;
+  readonly #themeChanged: () => void;
+  // The active theme as last read ("" for none), so a theme an Owner approved
+  // elsewhere (an install) reloads the stylesheet when the menu is read again.
+  #themeKey: string | undefined;
+  #appearance!: AppearanceView;
   readonly #account: AccountViews;
   #business!: BusinessView;
   #contacts!: ContactsView;
@@ -236,6 +254,8 @@ export class Shell {
     const replace = opts.replace;
     this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
     this.#after = opts.after;
+    this.#areas = opts.areas;
+    this.#themeChanged = opts.themeChanged ?? (() => {});
     this.#polls = !!opts.timer;
     this.#poller = new ActivityPoller({
       client,
@@ -274,6 +294,14 @@ export class Shell {
     this.#activity = new ActivityView(this.#client);
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
+    this.#appearance = new AppearanceView({ client: this.#client, onChange: () => {
+      // The menu and Home follow the new layout at once.
+      this.#nav = null;
+      // Asked for here, so the next read of the menu does not ask again.
+      this.#themeKey = undefined;
+      this.#themeChanged();
+      this.#rerender();
+    } });
   }
 
   // The Contacts screen, with the part that draws its Suppression list tab.
@@ -349,7 +377,13 @@ export class Shell {
     // The menu's kinds and Home's cards are read again on Home and Plugins,
     // and otherwise at most every 15 seconds, so a form's re-render does not
     // ask every plugin for its pages again.
-    if (!this.#nav || route.kind === "home" || route.kind === "plugins" || route.kind === "business" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
+    if (!this.#nav || route.kind === "home" || route.kind === "plugins" || route.kind === "business" || route.kind === "appearance" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
+    const appearance = this.#nav?.data.appearance;
+    if (appearance) {
+      const key = appearance.theme ? (appearance.theme.key ?? appearance.theme.plugin) : "";
+      if (this.#themeKey !== undefined && key !== this.#themeKey) this.#themeChanged();
+      this.#themeKey = key;
+    }
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
     const [page, waiting, summary] = await Promise.all([this.#page(route, me), this.#waiting(), this.#summary()]);
     if (summary) {
@@ -361,7 +395,7 @@ export class Shell {
     // under Plugins.
     const placed = route.kind === "plugin" && route.page ? nav.pages.find((e) => e.href === pageHref(route.plugin, route.page!)) : undefined;
     const current = placed ? placed.href : hashOf(route);
-    const frame: MenuFrame = { business: nav.business, waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me) };
+    const frame: MenuFrame = { business: nav.business, waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };
     // The settings pages share one menu entry, so they get tabs to each other.
     const tabs = settingsTabs(me);
     const settings = tabs.some((t) => t.href === current)
@@ -455,6 +489,8 @@ export class Shell {
         return this.#business.business(me);
       case "sending":
         return this.#sending.render(me);
+      case "appearance":
+        return this.#appearance.render(me);
       case "store":
         return route.id ? this.#store.edit(me, route.thingKind, route.id) : this.#store.list(me, route.thingKind);
       case "home":

@@ -17,6 +17,10 @@ import { Hono, type Context } from "hono";
 import type { ContactInput } from "../../contract/v0/types.ts";
 import { credentialPlaceholder, credentialWire, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
+import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
+import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
+import { themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
+import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { plugins, type KernelEnv } from "./env.ts";
@@ -124,7 +128,8 @@ api.use("*", async (c, next) => {
     return refused;
   }
   await next();
-  c.res.headers.set("cache-control", "no-store");
+  // Only the theme's stylesheet may be kept a minute (the same for everyone).
+  if (!c.res.headers.get("cache-control")?.startsWith("public")) c.res.headers.set("cache-control", "no-store");
   c.res.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
 });
 
@@ -304,10 +309,68 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
   const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly);
   const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
   const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
-  return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`);
+  // Issue #259: the active theme's --os-* variables (the app's own values
+  // when none is active), so a View that uses them follows the theme.
+  const theme = (await readAppearance(c.env)).theme?.theme ?? null;
+  return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`);
 }
 
 route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name")!, c.req.param("id")!, {}));
+
+// ---------------------------------------------------------------------------
+// Appearance (issue #259, docs/kernel.md section 26): the active theme and
+// layout, the Owner's choice of them, the app's stylesheet and a theme's
+// sample for the install card.
+// ---------------------------------------------------------------------------
+
+// Public: the sign-in page follows the theme too. Only design values.
+route("GET", "/theme.css", "public", async (c) => {
+  const css = appStylesheet((await readAppearance(c.env)).theme?.theme ?? null);
+  return new Response(css, { headers: { "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "public, max-age=60" } });
+});
+
+route("GET", "/appearance", ANY_ROLE, async (c) => {
+  const a = await readAppearance(c.env);
+  return c.json({
+    theme: a.theme ? { plugin: a.theme.plugin, displayName: a.theme.displayName, key: `${a.theme.plugin}@${a.theme.version}`, ...(a.theme.theme.logo ? { logo: a.theme.theme.logo } : {}) } : null,
+    layout: a.layout ? { plugin: a.layout.plugin, displayName: a.layout.displayName, ...a.layout.layout } : null,
+    themes: a.themes,
+    layouts: a.layouts,
+  });
+});
+
+route("POST", "/appearance", OWNER, async (c) => {
+  const body = c.get("body");
+  const slot = body.slot;
+  const plugin = body.plugin;
+  if ((slot !== "theme" && slot !== "layout") || (plugin !== null && (typeof plugin !== "string" || !PLUGIN_NAME.test(plugin)))) return apiError(400, "input.invalid", 'Send { slot: "theme" | "layout", plugin: <an installed plugin> | null }.');
+  try {
+    await chooseAppearance(c.env, slot, plugin as string | null, c.get("user").id);
+  } catch (err) {
+    if (err instanceof AppearanceError) return apiError(404, "plugin.unknown", err.message);
+    throw err;
+  }
+  return c.json({ ok: true });
+});
+
+// A theme's sample for a sealed frame: its palette and a piece of the app
+// in light and dark, written by the kernel from values the validator
+// passed. `t` is the theme as base64url JSON (the install card sends the
+// one in the bundle it shows).
+route("GET", "/theme/sample", ANY_ROLE, (c) => {
+  let theme: ThemeDecl | null = null;
+  try {
+    const bin = atob((c.req.query("t") ?? "").replace(/-/g, "+").replace(/_/g, "/"));
+    const raw = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)))) as unknown;
+    const root = manifestSchema as unknown as JsonSchema & { properties: { theme: JsonSchema } };
+    const errors = validateSchema(root.properties.theme, raw, root);
+    if (errors.length === 0 && themeProblems(raw as ThemeDecl).length === 0) theme = raw as ThemeDecl;
+  } catch {
+    theme = null;
+  }
+  if (!theme) return sealedFrame("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><p>This theme cannot be shown.</p></body></html>");
+  return sealedFrame(themeSample(theme));
+});
 
 // What the kernel did about a plugin, in plain English (for example an
 // event chain it cut).
@@ -681,7 +744,11 @@ function thingError(err: unknown): Response {
   throw err;
 }
 
-route("GET", "/kinds", ANY_ROLE, async (c) => c.json({ kinds: (await allKinds(c.env)).map(kindView) }));
+route("GET", "/kinds", ANY_ROLE, async (c) => {
+  // Issue #259: the active layout may show a kind's list as a board or cards.
+  const [kinds, a] = await Promise.all([allKinds(c.env), readAppearance(c.env)]);
+  return c.json({ kinds: kinds.map((k) => kindWithLayout(kindView(k), a.layout?.layout ?? null)) });
+});
 
 route("GET", "/store/:kind", ANY_ROLE, async (c) => {
   const limit = Number(c.req.query("limit") ?? 50);
