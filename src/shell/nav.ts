@@ -89,11 +89,12 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
 const one = (s: string) => reveal(s, { newlines: false });
 
 // What the frame adds around the menu: the business name for the header, how
-// many approvals wait (null when that could not be read), and the signed-in
-// block for the foot.
+// many approvals wait and how much work runs (null when that could not be
+// read), and the signed-in block for the foot.
 export type MenuFrame = {
   readonly business: string | null;
   readonly waiting: number | null;
+  readonly running?: number | null;
   readonly session: VNode;
 };
 
@@ -107,10 +108,17 @@ function count(n: number | null): VNode | null {
   return n ? h("span", { class: "count", title: "Waiting for a decision" }, String(n)) : null;
 }
 
+// The Activity badge: how much work runs (issue #261). Always there, hidden
+// at none, so a poll can put the new number in its place by its id. The
+// menu and the phone's top bar each have one.
+export function runningCount(n: number | null | undefined, id: "activity-count" | "activity-count-bar"): VNode {
+  return h("span", { class: "count", id, title: "Running", hidden: !n }, n ? String(n) : "");
+}
+
 const here = (href: string, current: string) => (href === current ? { "aria-current": "page" } : {});
 
-function item(href: string, label: string, current: string, iconName: string, n: number | null = null, id?: string): VNode {
-  return h("li", {}, h("a", { class: "ni", href, id: id ?? null, ...here(href, current) }, icon(iconName), h("span", { class: "lab" }, label), count(n)));
+function item(href: string, label: string, current: string, iconName: string, n: number | null = null, id?: string, badge?: VNode): VNode {
+  return h("li", {}, h("a", { class: "ni", href, id: id ?? null, ...here(href, current) }, icon(iconName), h("span", { class: "lab" }, label), badge ?? count(n)));
 }
 
 // A kind a plugin keeps: its title and the plugin's name, both as text, the
@@ -184,7 +192,14 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame
     "nav",
     { class: "side", id: "sidebar", "aria-label": "Main" },
     h("a", { class: "side-brand", href: "#/" }, frame.business ? [h("strong", {}, one(frame.business)), h("span", {}, "opensignoff")] : h("strong", {}, "opensignoff")),
-    h("ul", { class: "nav" }, item("#/", "Home", current, "home"), item("#/contacts", "Contacts", current, "case"), item("#/approvals", "Approvals", current, "check", frame.waiting)),
+    h(
+      "ul",
+      { class: "nav" },
+      item("#/", "Home", current, "home"),
+      item("#/contacts", "Contacts", current, "case"),
+      item("#/approvals", "Approvals", current, "check", frame.waiting),
+      item("#/activity", "Activity", current, "flow", null, "nav-activity", runningCount(frame.running, "activity-count")),
+    ),
     menuSections(data).map((s, i) => h("div", { class: "nav", id: `nav-section-${i}` }, h("p", { class: "navlabel" }, one(s.label)), h("ul", { class: "nav" }, s.entries.map((e) => placedItem(e, current))))),
     unplaced.length ? h("div", { class: "nav" }, h("p", { class: "navlabel" }, "From your plugins"), h("ul", { class: "nav", id: "nav-kinds" }, unplaced.map((k) => kindItem(k, current)))) : null,
     h(
@@ -206,5 +221,6 @@ export function topBar(label: string, frame: MenuFrame): VNode {
     h("button", { type: "button", class: "icon-button", id: "menu-button", "aria-label": "Open the menu", "aria-expanded": "false", "aria-controls": "sidebar" }, icon("menu")),
     h("div", { class: "mbar-title" }, h("strong", {}, label), h("span", {}, frame.business ? one(frame.business) : "opensignoff")),
     h("a", { class: "button small", href: "#/approvals" }, "Approvals", count(frame.waiting)),
+    h("a", { class: "button small", href: "#/activity", "aria-label": "Activity" }, icon("flow"), runningCount(frame.running, "activity-count-bar")),
   );
 }

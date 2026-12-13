@@ -270,7 +270,7 @@ export class ApprovalInbox {
         ? hOn(
             "form",
             { class: "decision", id: `withdraw-${a.approvalId}` },
-            { submit: () => this.withdraw(a.approvalId) },
+            { submit: () => this.withdraw(a.approvalId), busy: "Withdrawing…" },
             err ? h("div", { class: "notice error", role: "alert" }, err.message) : null,
             h("button", { type: "submit", class: "danger" }, "Withdraw approval"),
             h("p", { class: "muted" }, "Nothing more is sent under it, queued emails included. Sending again needs a new approval."),
@@ -313,7 +313,7 @@ export class ApprovalInbox {
     return hOn(
       "form",
       { class: "decision", id: `decide-${a.approvalId}` },
-      { submit: (v) => this.decide(a.approvalId, v) },
+      { submit: (v) => this.decide(a.approvalId, v), busy: "Saving…" },
       h("label", { for: `comment-${a.approvalId}` }, "Comment (required for Request changes)"),
       h("textarea", { id: `comment-${a.approvalId}`, name: "comment", rows: 2 }, err?.comment ?? ""),
       err ? h("div", { class: "notice error", role: "alert" }, err.message) : null,

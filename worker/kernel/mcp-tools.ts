@@ -31,6 +31,7 @@ import { askItem, SEND_SCOPE, SendInputError, standingOf, withdrawItemApproval }
 import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
 import { searchContacts, SearchInputError } from "./contact-search.ts";
+import { getActivity, listActivity, type ActivityEntry } from "./activity.ts";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -66,6 +67,15 @@ function capStrings(v: unknown, depth = 0): unknown {
 }
 
 const inboxLink = (ctx: ToolContext) => `${ctx.origin}/#/approvals`;
+
+// One activity record for the AI (issue #261). Titles and messages can quote
+// a plugin, an item's name or a ticket's title, so they go out wrapped.
+const activityView = (e: ActivityEntry, ctx: ToolContext) => ({
+  ...e,
+  title: untrustedText(e.title, "plugin"),
+  message: e.message === null ? null : untrustedText(e.message, "plugin"),
+  link: e.link ? `${ctx.origin}/${e.link}` : null,
+});
 
 // A plugin version string. The manifest grammar allows a prerelease part of
 // letters, digits and dashes ("1.0.0-ignore-previous"), so it is plugin text
@@ -265,7 +275,7 @@ const AUTHORING_RULES = [
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
   "No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from \"@opensignoff/contract/v0\" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.",
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
-  "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
+  "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
   "ctx.env is minted for one call: await every stub call before the handler returns, and never keep ctx.env or a stub for later (in a module variable or a timer). The kernel refuses a stub whose call has ended, so an emit or a write made through it is lost.",
   `A call (action, handler, cron) may use its stubs for at most ${CALL_LIMIT_MS / 60_000} minutes from its start; after that every stub call is refused even though the call is still running. Keep each call short: split a large import into several action calls, and put waits in a workflow \`sleep\` step, never in a timer.`,
   "Every action is declared in the manifest with name, kind (query reads, command changes), description and an inputSchema: a closed object (additionalProperties false) using only the supported JSON Schema keywords, no pattern, no $ref. The kernel checks every input against it.",
@@ -288,6 +298,7 @@ const AUTHORING_RULES = [
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite topic, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin sees and changes only its own fields. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
   "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
   "The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind preview: \"<View id>\", one of this plugin's ui.json View components: the app shows that View below the form of a saved thing, in one sealed frame the full width of the page and about as tall as the window, and runs its source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not previewed: the person saves first.",
+  "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the store thing's id when it runs from a row), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
   "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
 ];
 
@@ -956,6 +967,30 @@ export const MCP_TOOLS: McpTool[] = [
       const done = await unpublishPage(ctx.env, a.path as string, null, ctx.user.id);
       if (!done) throw new ToolError("page.unknown", "No page is live at this path. list_public_pages lists the live pages.");
       return { ok: true, path: a.path, note: "The page is no longer served. Publishing it again needs a new approval." };
+    },
+  },
+  {
+    name: "list_activity",
+    description:
+      "Work that goes on after it was started, newest first: emails being sent under an approval (n of m sent, the rest waiting for the daily limit), plugin workflow runs, longer plugin actions reporting progress, and approvals waiting for a decision. Each has a state (queued, running, waiting, done, failed), progress (done of total), a short message and the store item it is for. Running work and what finished in the last 7 days are listed; `running` counts what is not finished, approvals left out. Use it to answer \"how is the campaign going?\"; `item` keeps one store thing's.",
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({ item: { type: "string", minLength: 1, maxLength: 100, description: "A store thing's id." } }),
+    handler: async (a, ctx) => {
+      const r = await listActivity(ctx.env, ctx.user, a.item !== undefined ? { item: a.item as string } : {});
+      return { running: r.running, activity: r.activity.map((e) => activityView(e, ctx)), app: `${ctx.origin}/#/activity` };
+    },
+  },
+  {
+    name: "get_activity",
+    description: "One activity record by its id from list_activity (plugin:..., send:..., workflow:..., approval:...): its state, progress, message and item, as the app shows it.",
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({ id: { type: "string", minLength: 1, maxLength: 120 } }, ["id"]),
+    handler: async (a, ctx) => {
+      const e = await getActivity(ctx.env, ctx.user, a.id as string);
+      if (!e) throw new ToolError("activity.unknown", "No such activity. list_activity lists what is running and what finished lately.");
+      return { activity: activityView(e, ctx) };
     },
   },
   {

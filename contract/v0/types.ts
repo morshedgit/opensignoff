@@ -437,6 +437,46 @@ export interface HttpWrite {
   send(request: HttpSendRequest): Promise<ApprovalTicket>;
 }
 
+// core.activity (activity.report, contract 0.7 addition): one status record
+// per piece of longer work, shown on the item it is for and on the Activity
+// screen, and readable over MCP. An action whose work takes longer than
+// about a second calls `start`, returns `{ started: <handle> }` at once, and
+// reports from the calls that do the work (a workflow step, an event
+// handler, a cron) with the same handle. Handles belong to the plugin that
+// started them. The kernel tells the person who started the work when it
+// finishes or fails; a plugin never builds its own status screen.
+export interface ActivityStart {
+  // Plain text, 1 to 120 characters, such as "Import of 240 contacts".
+  readonly title: string;
+  // How many units the work has, when known (0 to 1,000,000,000).
+  readonly total?: number;
+  // The id of the store thing the work is for: its row shows the status.
+  readonly item?: string;
+}
+export interface ActivityProgress {
+  // Units done so far, and the total when it changed (0 to 1,000,000,000).
+  readonly done?: number;
+  readonly total?: number;
+  // A short line, at most 200 characters, such as "Waiting for the partner".
+  readonly message?: string;
+}
+export interface ActivityFinish {
+  readonly ok: boolean;
+  // What happened, at most 200 characters; on a failure, why, in plain words.
+  readonly message?: string;
+}
+// What an action returns when it started longer work.
+export interface ActivityStarted {
+  readonly started: string;
+}
+export interface ActivityReport {
+  // A new record in state "running"; returns its handle.
+  start(work: ActivityStart): Promise<string>;
+  progress(handle: string, progress: ActivityProgress): Promise<void>;
+  // Ends the record as done (ok) or failed. A finished record does not change again.
+  finish(handle: string, result: ActivityFinish): Promise<void>;
+}
+
 // The store (docs/store.md). A thing of a kind a plugin declares under
 // manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.
 export interface StoredThing {
@@ -483,6 +523,7 @@ export interface ScopeBindings {
   "store.write": { STORE: StoreRead & StoreWrite };
   "gate.send": { GATE: GateSend };
   "gate.publish": { GATE: GatePublish };
+  "activity.report": { ACTIVITY: ActivityReport };
 }
 
 export type ScopeName = keyof ScopeBindings;

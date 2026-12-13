@@ -66,6 +66,16 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
     if (running) again = true;
     else replaceById(app, node, document);
   },
+  // Issue #261: activity is asked for again while something moves, never
+  // while the page is hidden.
+  timer: (ms, run) => {
+    const id = setTimeout(run, ms);
+    return () => clearTimeout(id);
+  },
+  visible: () => document.visibilityState === "visible",
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") shell.pageShown();
 });
 installMenu(document, window);
 window.addEventListener("hashchange", () => void render());

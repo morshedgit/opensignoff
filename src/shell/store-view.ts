@@ -4,7 +4,8 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import type { KernelClient, KindFieldInfo, KindInfo, ThingRead, WorkspaceUser } from "./client.ts";
+import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, ThingRead, WorkspaceUser } from "./client.ts";
+import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
@@ -14,6 +15,12 @@ export type StoreOptions = {
   client: KernelClient;
   onChange: () => void;
   navigate: (hash: string) => void;
+  // Puts a node in the place of the element with its id, leaving the rest
+  // of the page as it is (issue #261): a row's answer shows in its row.
+  // Without it the page is drawn again.
+  replace?: (node: VNode) => void;
+  // Something may have started: ask the kernel for activity soon.
+  started?: () => void;
 };
 type Status = { kind: "ok" | "error"; messages: string[] };
 
@@ -35,11 +42,14 @@ export function cellText(f: KindFieldInfo, v: unknown): string {
   if (f.type === "boolean") return x === true ? "Yes" : "No";
   return typeof x === "string" ? x : typeof x === "number" ? String(x) : JSON.stringify(x);
 }
-// What a row action returned, as text: a string as it is, anything else as
-// JSON, cut to 300 characters.
+// What a row action returned, as text: started work and a sign-off asked for
+// in plain words (issue #261), a string as it is, anything else as JSON, cut
+// to 300 characters.
 export function resultText(result: unknown): string {
   const x = plain(result);
   if (x === undefined || x === null) return "Done.";
+  if (typeof x === "object" && typeof (x as { started?: unknown }).started === "string") return "Started. Its progress shows on this row and in Activity.";
+  if (typeof x === "object" && (x as { status?: unknown }).status === "pending_approval" && typeof (x as { approvalId?: unknown }).approvalId === "string") return "Asked for approval. It waits in Approvals.";
   const s = typeof x === "string" ? x : JSON.stringify(x, (_k, v) => plain(v));
   return one(s.length > 300 ? `${s.slice(0, 300)}...` : s);
 }
@@ -77,12 +87,16 @@ export class StoreView {
   // ("<kind>/<id>").
   readonly #filter = new Map<string, string>();
   readonly #rowResults = new Map<string, { kind: "ok" | "error"; text: string }>();
+  // The list on the page: its kind, the actions this person may run, and
+  // the things shown, so a row's answer and a poll change only their rows.
+  #shown: { kind: KindInfo; actions: readonly KindListAction[]; ids: readonly string[] } | null = null;
 
   constructor(o: StoreOptions) {
     this.#o = o;
   }
 
   leave(route: string): void {
+    this.#shown = null;
     if (route !== "store") {
       this.#status = undefined;
       this.#forgetEdits();
@@ -117,6 +131,12 @@ export class StoreView {
       return h("section", { class: "store" }, h("h1", {}, one(kindName)), errorBox("Could not load the list.", errorMessages(err)));
     }
     const k = kind;
+    // The work going on for these things (issue #261); a list without it
+    // still shows.
+    const activity = await this.#o.client
+      .listActivity()
+      .then((r) => r.activity)
+      .catch(() => null);
     // The kind's list declaration: its columns (the status among them), the
     // status tabs, and the actions this person's role may run.
     const byName = new Map(k.fields.map((f) => [f.name, f]));
@@ -139,25 +159,18 @@ export class StoreView {
     const tabs = status && values.length
       ? h("div", { class: "segs status-tabs", id: "store-status", role: "group", "aria-label": `Show by ${one(status.title)}` }, tab("status-all", "All", null), values.map((v, i) => tab(`status-${i}`, v === "" ? "(none)" : one(v), v)))
       : null;
-    const rows = list.map((t) => {
-      const result = this.#rowResults.get(`${k.name}/${t.id}`);
-      return h(
+    this.#shown = { kind: k, actions, ids: list.map((t) => t.id) };
+    const rows = list.map((t) =>
+      h(
         "tr",
         { id: `row-${t.id}` },
-        h("td", {}, h("a", { href: storeHref(kindName, t.id) }, shown(t.name))),
+        h("td", {}, h("a", { href: storeHref(kindName, t.id) }, shown(t.name)), rowActivity(t.id, activity)),
         columns.map((f) => h("td", {}, one(cellText(f, t.data[f.name])))),
         h("td", {}, t.owner === "core" ? "You" : one(t.owner)),
         h("td", {}, t.updatedAt.slice(0, 10)),
-        actions.length
-          ? h(
-              "td",
-              { class: "row-actions" },
-              actions.map((a) => hOn("button", { type: "button", class: "small", id: `act-${a.name}-${t.id}` }, { click: () => this.runRowAction(k, a.name, t.id) }, one(a.title))),
-              result ? h("div", { class: result.kind === "ok" ? "notice ok" : "notice error", id: `result-${t.id}`, role: result.kind === "ok" ? "status" : "alert" }, result.text) : null,
-            )
-          : null,
-      );
-    });
+        actions.length ? this.#actionsCell(k, actions, t.id) : null,
+      ),
+    );
     return h(
       "section",
       { class: "store" },
@@ -177,6 +190,28 @@ export class StoreView {
     );
   }
 
+  // A row's buttons and what the last one returned. Each button says it is
+  // working while its action runs, and takes no second press (issue #261).
+  #actionsCell(k: KindInfo, actions: readonly KindListAction[], id: string): VNode {
+    const result = this.#rowResults.get(`${k.name}/${id}`);
+    return h(
+      "td",
+      { class: "row-actions", id: `actions-${id}` },
+      actions.map((a) => hOn("button", { type: "button", class: "small", id: `act-${a.name}-${id}` }, { click: () => this.runRowAction(k, a.name, id), busy: "Working…" }, one(a.title))),
+      result ? h("div", { class: result.kind === "ok" ? "notice ok" : "notice error", id: `result-${id}`, role: result.kind === "ok" ? "status" : "alert" }, result.text) : null,
+    );
+  }
+
+  // A poll's news for the list on the page: each row's status line, put in
+  // its place by id. Nothing else on the page changes.
+  activityNodes(entries: readonly ActivityInfo[]): VNode[] {
+    return this.#shown ? this.#shown.ids.map((id) => rowActivity(id, entries)) : [];
+  }
+
+  get showsList(): boolean {
+    return this.#shown !== null;
+  }
+
   #setFilter(kind: string, value: string | null): void {
     if (value === null) this.#filter.delete(kind);
     else this.#filter.set(kind, value);
@@ -185,7 +220,9 @@ export class StoreView {
 
   // A row's button: the plugin's action with { id }, run as the signed-in
   // person through the plugin action route. The row shows what it returned,
-  // or why it failed. A send or a publish returns its sign-off ticket.
+  // or why it failed, in place: only its actions cell changes (issue #261).
+  // A send or a publish returns its sign-off ticket; longer work returns
+  // { started }, and its progress then shows on the row.
   // Public so tests can drive it the same way the DOM applier does.
   async runRowAction(kind: KindInfo, action: string, id: string): Promise<void> {
     const key = `${kind.name}/${id}`;
@@ -196,7 +233,11 @@ export class StoreView {
     } catch (err) {
       this.#rowResults.set(key, { kind: "error", text: errorMessages(err).join(" ") });
     }
-    this.#o.onChange();
+    // Anything the action started or asked for shows on the row soon.
+    this.#o.started?.();
+    const shown = this.#shown;
+    if (this.#o.replace && shown && shown.kind.name === kind.name && shown.ids.includes(id)) this.#o.replace(this.#actionsCell(shown.kind, shown.actions, id));
+    else this.#o.onChange();
   }
 
   async edit(me: WorkspaceUser, kindName: string, id: string): Promise<VNode> {

@@ -296,6 +296,16 @@ pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; fon
 .row-actions { min-width: 12rem; }
 .row-actions button { min-height: 34px; padding: 0 10px; font-size: 0.9rem; margin: 0 6px 6px 0; }
 .row-actions .notice { margin: 4px 0 0; font-size: 0.87rem; overflow-wrap: anywhere; }
+/* Activity (issue #261): a row's status line, the Activity list's states,
+   and a busy button. */
+.row-activity { font-size: 0.85rem; color: var(--muted); overflow-wrap: anywhere; }
+.row-activity:empty { display: none; }
+.row-activity.failed, .bad { color: var(--bad); }
+.state { font-weight: 600; }
+.state.failed { color: var(--bad); }
+.state.done { color: var(--ok); }
+button[aria-busy="true"] { cursor: progress; }
+#activity-notices .notice p { margin: 0.25rem 0 0; }
 .who { margin-top: auto; padding: 12px 10px 0; border-top: 1px solid var(--line); font-size: 0.87rem; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .who > span { color: var(--muted); font-size: 0.81rem; overflow-wrap: anywhere; }
 .who strong { display: block; color: var(--fg); font-size: 0.87rem; font-weight: 600; }

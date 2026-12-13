@@ -48,6 +48,15 @@ keeper.CRM.setContactFields("c1", { interests: ["spring promo"] });
 // @ts-expect-error crm.contacts.read does not grant contact fields
 readOnly.CRM.setContactFields("c1", { interests: "spring promo" });
 
+declare const reporter: PluginEnv<"activity.report">;
+export const handle: Promise<string> = reporter.ACTIVITY.start({ title: "Import", total: 240, item: "thing-1" });
+reporter.ACTIVITY.progress("h1", { done: 120, message: "Half way" });
+reporter.ACTIVITY.finish("h1", { ok: false, message: "The partner refused the file" });
+// @ts-expect-error finish says whether the work went well
+reporter.ACTIVITY.finish("h1", { message: "Done" });
+// @ts-expect-error activity.report grants no other stub
+reporter.CRM;
+
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs
 none.CRM;

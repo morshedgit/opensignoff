@@ -7,8 +7,8 @@
 // sends the next recipients of approved sends (sends.ts deliverSends), and
 // deletes expired sessions and old login attempts (identity.ts purgeExpired),
 // old plugin log lines (events.ts prunePluginLog), ended form counter windows
-// (forms.ts purgeFormCounters) and the sending counters of days that have
-// ended.
+// (forms.ts purgeFormCounters), the sending counters of days that have
+// ended, and plugin activity that stopped reporting (activity.ts).
 import type { KernelEnv } from "./env.ts";
 import { prunePluginLog } from "./events.ts";
 import { purgeFormCounters } from "./forms.ts";
@@ -16,6 +16,7 @@ import { purgeExpired } from "./identity.ts";
 import { purgeSendCounters } from "./send-limits.ts";
 import { deliverSends } from "./sends.ts";
 import { runCrons } from "./workflows.ts";
+import { tidyActivity } from "./activity.ts";
 
 export function runKernelCron(controller: ScheduledController, env: KernelEnv, ctx: ExecutionContext): void {
   ctx.waitUntil(runCrons(env, new Date(controller.scheduledTime)).then((runs) => {
@@ -30,4 +31,6 @@ export function runKernelCron(controller: ScheduledController, env: KernelEnv, c
   // send one twice; a run sends for about 50 seconds at most.
   ctx.waitUntil(deliverSends(env).catch((err) => console.error(`sends failed: ${err}`)));
   ctx.waitUntil(purgeSendCounters(env).catch((err) => console.error(`send counter purge failed: ${err}`)));
+  // Plugin work that reported nothing for a day ends as failed (issue #261).
+  ctx.waitUntil(tidyActivity(env).catch((err) => console.error(`activity tidy failed: ${err}`)));
 }

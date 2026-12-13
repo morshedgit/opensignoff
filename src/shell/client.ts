@@ -366,11 +366,41 @@ export interface KernelClient {
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
   // An Owner or a Marketer withdraws an active send approval.
   withdraw(approvalId: string): Promise<ShellApproval>;
+  // Activity (issue #261, docs/kernel.md section 23): work running and what
+  // finished lately, newest first, with the running count; `item` keeps one
+  // store thing's. The summary is for the menu on every render: the running
+  // count, how many move (the app polls only while one does) and the user's
+  // unread notices about work that ended.
+  listActivity(item?: string): Promise<{ activity: readonly ActivityInfo[]; running: number }>;
+  activitySummary(): Promise<ActivitySummary>;
+  // Marks one of the user's own notices read.
+  dismissNotice(id: string): Promise<void>;
   // The contract digest the kernel sent with its last answer
   // (x-opensignoff-contract), or null when it sent none. docs/deploy.md
   // section 1.
   kernelContract(): string | null;
 }
+
+export type ActivityState = "queued" | "running" | "waiting" | "done" | "failed";
+// `title` and `message` may quote a plugin or a person: shown as text.
+export type ActivityInfo = {
+  readonly id: string;
+  readonly kind: "plugin" | "send" | "workflow" | "approval";
+  readonly plugin: string | null;
+  readonly title: string;
+  readonly state: ActivityState;
+  readonly done: number | null;
+  readonly total: number | null;
+  readonly message: string | null;
+  readonly item: string | null;
+  readonly startedBy: string | null;
+  readonly startedAt: string;
+  readonly updatedAt: string;
+  readonly finishedAt: string | null;
+  readonly link: string | null;
+};
+export type ActivityNotice = { readonly id: string; readonly title: string; readonly body: string; readonly createdAt: string };
+export type ActivitySummary = { readonly running: number; readonly moving: number; readonly notices: readonly ActivityNotice[] };
 
 export type Issue = { readonly path: string; readonly message: string };
 
@@ -588,6 +618,15 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async withdraw(approvalId) {
       return (await call<{ approval: ShellApproval }>("POST", `/approvals/${seg(approvalId)}/withdraw`, {})).approval;
+    },
+    async listActivity(item) {
+      return call<{ activity: ActivityInfo[]; running: number }>("GET", `/activity${item ? `?item=${seg(item)}` : ""}`);
+    },
+    async activitySummary() {
+      return call<ActivitySummary>("GET", "/activity/summary");
+    },
+    async dismissNotice(id) {
+      await call("POST", `/notifications/${seg(id)}/read`, {});
     },
   };
 }

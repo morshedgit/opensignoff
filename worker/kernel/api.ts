@@ -46,6 +46,7 @@ import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusin
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./team.ts";
+import { activitySummary, getActivity, listActivity } from "./activity.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
 import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
@@ -901,6 +902,25 @@ route("DELETE", "/settings/provider-events/:name/secret", OWNER, async (c) => {
   const p = c.req.param("name")!;
   if (!isProvider(p)) return apiError(404, "provider.unknown", UNKNOWN_PROVIDER);
   return c.json({ ok: await deleteProviderSecret(c.env, p) });
+});
+
+// ---------------------------------------------------------------------------
+// Activity (issue #261, docs/kernel.md section 23): work that runs on after a
+// tap. Any role reads it; a waiting approval only for who may read the ticket.
+// ---------------------------------------------------------------------------
+
+// For the menu on every render: the running count and this user's unread
+// notices about work that ended. D1 only.
+route("GET", "/activity/summary", ANY_ROLE, async (c) => c.json(await activitySummary(c.env, c.get("user").id)));
+
+route("GET", "/activity", ANY_ROLE, async (c) => {
+  const item = c.req.query("item");
+  return c.json(await listActivity(c.env, c.get("user"), item ? { item } : {}));
+});
+
+route("GET", "/activity/:id", ANY_ROLE, async (c) => {
+  const entry = await getActivity(c.env, c.get("user"), c.req.param("id")!);
+  return entry ? c.json({ activity: entry }) : apiError(404, "activity.unknown", "No such activity.");
 });
 
 // ---------------------------------------------------------------------------

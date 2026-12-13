@@ -47,6 +47,7 @@ export const PREVIEW_STUB_CLASSES: Record<string, string> = {
   GATE: "PreviewGateStub",
   HTTP: "PreviewHttpStub",
   STORE: "PreviewStoreStub",
+  ACTIVITY: "PreviewActivityStub",
 };
 
 // Recorded with every APPROVALS.request in a preview.
@@ -229,6 +230,12 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
       }
       case "STORE.delete":
         return null;
+      // ACTIVITY: the report is recorded; nothing is shown anywhere.
+      case "ACTIVITY.start":
+        return `preview-${crypto.randomUUID()}`;
+      case "ACTIVITY.progress":
+      case "ACTIVITY.finish":
+        return null;
       default:
         throw new Error(`${key} is not available in a preview`);
     }
@@ -384,5 +391,18 @@ export class PreviewStoreStub extends PreviewStub {
   }
   delete(kind: unknown, id: unknown) {
     return this.op("STORE", "delete", [kind, id]);
+  }
+}
+
+// ACTIVITY in a preview records the report; start answers a preview handle.
+export class PreviewActivityStub extends PreviewStub {
+  start(work: unknown) {
+    return this.op("ACTIVITY", "start", [work ?? null]);
+  }
+  progress(handle: unknown, progress: unknown) {
+    return this.op("ACTIVITY", "progress", [handle, progress ?? null]);
+  }
+  finish(handle: unknown, result: unknown) {
+    return this.op("ACTIVITY", "finish", [handle, result ?? null]);
   }
 }

@@ -234,6 +234,20 @@
       "requiresApproval": true,
       "title": "Publish pages on your site (with your approval)",
       "consent": "Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts."
+    },
+    {
+      "name": "activity.report",
+      "binding": "ACTIVITY",
+      "methods": [
+        "start",
+        "progress",
+        "finish"
+      ],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Show the progress of its work",
+      "consent": "Show how its longer work is going (how far along, a short message, and whether it finished or failed) on the item the work is for and on the Activity screen, and let the person who started the work know when it ends. It cannot read or change anything else."
     }
   ]
 }

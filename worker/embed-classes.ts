@@ -18,6 +18,7 @@
 import { embeddedKernelEnv } from "./kernel/env.ts";
 import { ApprovalQueue as BaseApprovalQueue } from "./kernel/approvals.ts";
 import {
+  PreviewActivityStub as BasePreviewActivityStub,
   PreviewApprovalsStub as BasePreviewApprovalsStub,
   PreviewCrmStub as BasePreviewCrmStub,
   PreviewEventsStub as BasePreviewEventsStub,
@@ -27,6 +28,7 @@ import {
   PreviewWorkflowsStub as BasePreviewWorkflowsStub,
 } from "./kernel/preview.ts";
 import {
+  ActivityStub as BaseActivityStub,
   ApprovalsStub as BaseApprovalsStub,
   CrmStub as BaseCrmStub,
   EventsStub as BaseEventsStub,
@@ -106,6 +108,11 @@ export class StoreStub extends BaseStoreStub {
     super(ctx, embeddedKernelEnv(env));
   }
 }
+export class ActivityStub extends BaseActivityStub {
+  constructor(ctx: StubCtx, env: object) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+}
 
 // The stubs a plugin preview holds
 type PreviewCtx = ConstructorParameters<typeof BasePreviewCrmStub>[0];
@@ -140,6 +147,11 @@ export class PreviewHttpStub extends BasePreviewHttpStub {
   }
 }
 export class PreviewStoreStub extends BasePreviewStoreStub {
+  constructor(ctx: PreviewCtx, env: object) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+}
+export class PreviewActivityStub extends BasePreviewActivityStub {
   constructor(ctx: PreviewCtx, env: object) {
     super(ctx, embeddedKernelEnv(env));
   }
