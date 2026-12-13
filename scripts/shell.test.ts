@@ -258,7 +258,7 @@ describe("approval inbox", () => {
     assert.match(textContent(byTag(card, "h2")[0]), /^Promo reminder "Promo reminder for [^"]+": marketing email to 1 contact, which the plugin may send once approved, requested by plugin event-checkin$/);
     assert.match(textContent(card), /Our spring promo ends soon/);
     assert.match(textContent(card), /Ana Example, ana@example\.com/);
-    assert.match(textContent(card), /may email each of the 1 contact below once, each email made for that person/);
+    assert.match(textContent(card), /may email each of the 1 contact in Recipients below once, each email made for that person/);
     assert.equal(frames(card).length, 0, "the kind names no samples View");
     assertOnlyInPluginRegion(card, "Our spring promo ends soon. Reply to book your place.");
     assert.match(textContent(card), /Marketing\. It goes only to contacts who agreed/);
@@ -3566,6 +3566,9 @@ describe("summary first (issue #260)", () => {
       textContent(byTag(summary, "h2")[0]),
       'Promo reminder "Our spring promo ends soon": marketing email to 1,204 contacts, from Sara <sara@example.com>, which the plugin may send once approved, requested by plugin event-checkin',
     );
+    // The plugin's words in it, its kind title and the item name, are marked.
+    assert.deepEqual(findAll(byTag(summary, "h2")[0], (e) => cls(e, "plugin-text")).map(textContent), ["Promo reminder", "Our spring promo ends soon"]);
+    assertOnlyInPluginRegion(card, "Our spring promo ends soon");
     // The lead, the warnings and the buttons are outside every panel.
     const lead = (pick: (e: VElement) => boolean, what: string) => {
       const found = placed(card, pick);
@@ -3618,6 +3621,18 @@ describe("summary first (issue #260)", () => {
     assert.equal(textContent(found[0].e), "Action run by sam@example.com (marketer), this user is now disabled.");
   });
 
+  test("a sign-off a workspace user asked for says who in the lead; an added sender's headline names the requester", async () => {
+    const { kernel, shell } = await setup();
+    const id = kernel.queueGate({ kind: "sender_add", channel: "email", address: "sara@example.com", name: "Sara", replyTo: null, users: null, domain: "example.com", checked: "declared", checkedText: "Declared by the Owner." });
+    Object.assign(kernel.approvals.find((x) => x.approvalId === id)!, { plugin: { name: "core", displayName: "core", version: "" }, scope: null, requestedBy: { userId: "u1", email: "owner@example.com", name: null, role: "owner", you: true } });
+    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(textContent(byTag(card, "h2")[0]), "Add the email sender sara@example.com, for everyone, requested by owner@example.com (you)");
+    const lead = placed(card, (e) => e.attrs.id === `requested-by-${id}`);
+    assert.equal(lead.length, 1);
+    assert.equal(lead[0].inPanel, false);
+    assert.equal(textContent(lead[0].e), "Requested byowner@example.com (owner), that is you");
+  });
+
   test("a plugin page using Summary and Section renders, and the Section folds", async () => {
     const { client } = await setup();
     let renders = 0;
@@ -3641,6 +3656,10 @@ describe("summary first (issue #260)", () => {
     assert.equal(section.tag, "details");
     assert.equal(section.attrs.open, undefined, "closed until opened");
     assert.equal(textContent(section.children[0]), "History Every past visit");
+    // Its title and summary are text with hidden characters as markers.
+    const rlo = structuredClone(ui);
+    rlo.pages[0].components[1].title = "Hist‮ory";
+    assert.match(textContent(byId(await new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: rlo }, onChange() {} }).render(), "section-history").children[0]), /Hist<U\+202E>ory/);
     assert.deepEqual(tableRows(byId(section, "table-visits")), [["Nothing here yet."]]);
     // A Section in a Section is an error box; the table beside it still shows.
     assert.match(textContent(section), /cannot hold another Section|cannot be shown/);

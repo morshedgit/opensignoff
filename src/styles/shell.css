@@ -220,6 +220,8 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .panel > summary { padding: 10px 4px; font-weight: 600; }
 .panel-body { padding: 2px 4px 12px; }
 .panel-body > .plugin-text:first-child { margin-top: 4px; }
+/* Plugin text inside a kernel line, such as a send's kind and item name in its headline. */
+.plugin-text.inline { display: inline; padding: 0 4px; margin: 0; border-width: 1px; border-radius: 4px; }
 .email-frame.large { height: min(75vh, 760px); min-height: 480px; }
 /* Summary, Section and field groups (plugin pages, a kind's screen). */
 .components > .summary, .components > .section { grid-column: 1 / -1; }

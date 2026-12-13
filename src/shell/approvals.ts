@@ -240,7 +240,6 @@ export class ApprovalInbox {
       h(
         "dl",
         { class: "meta" },
-        direct ? [h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))] : null,
         direct ? [h("dt", {}, "Permission used"), h("dd", {}, scopeText)] : null,
         h("dt", {}, "Approval"),
         h("dd", {}, h("code", {}, one(id))),
@@ -258,13 +257,14 @@ export class ApprovalInbox {
         "details",
         { class: "approval-line", id: `line-${id}`, open },
         { toggle: (o) => void (o ? this.#lines.add(id) : this.#lines.delete(id)) },
-        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headlineNode(a))),
         h(
           "div",
           { class: "approval-body" },
           failure ? failureBox(failure) : null,
           a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
           a.comment ? h("dl", { class: "meta" }, h("dt", {}, "Approver's comment"), h("dd", {}, h("pre", { class: "quote" }, reveal(a.comment)))) : null,
+          direct ? h("dl", { class: "meta", id: `requested-by-${id}` }, h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))) : null,
           gate ? this.#gateView(a, summary) : email ? email.lead : payloadView(a.payload, direct ? "requester" : "plugin"),
           hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
           email?.warnings,
@@ -468,21 +468,39 @@ function pre(s: string, cls = "message"): VNode {
 const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
 const count = (n: unknown, word: string) => `${Number(n).toLocaleString("en-US")} ${word}${Number(n) === 1 ? "" : "s"}`;
 
-// The card heading, written by the shell from kernel facts only: the kind of
-// request, the plugin id and, for HTTP, the method and host it goes to.
+// The card heading, written by the shell from kernel facts (the kind of
+// request, the plugin id, for HTTP the method and host, for a send the
+// counts, purpose and sender), with the plugin's own words in it marked: a
+// send's kind title and item name are { plugin } parts (issue #260), shown
+// in a region labelled as the plugin's by headlineNode.
+type HeadPart = string | { plugin: string };
 export function headline(a: ShellApproval): string {
+  return headlineParts(a).map((x) => (typeof x === "string" ? x : x.plugin)).join("");
+}
+
+// The heading as nodes: plugin text inside a plugin-text region.
+export function headlineNode(a: ShellApproval): Child[] {
+  return headlineParts(a).map((x) => (typeof x === "string" ? x : h("span", { class: "plugin-text inline", title: "Written by the plugin" }, x.plugin)));
+}
+
+function headlineParts(a: ShellApproval): HeadPart[] {
+  const out = headlineOf(a);
+  return typeof out === "string" ? [out] : out;
+}
+
+function headlineOf(a: ShellApproval): HeadPart[] | string {
   const p = a.payload;
   const who = `plugin ${one(a.plugin?.name)}`;
   switch (p?.kind) {
     case "email_item": {
       // Issue #260: what, to whom, how many, from whom, the purpose and when,
       // in one line.
-      const what = `${one(p.item?.kindTitle)} "${one(p.item?.name)}"`;
+      const what: HeadPart[] = [{ plugin: one(p.item?.kindTitle) }, ' "', { plugin: one(p.item?.name) }, '"'];
       const email = p.purpose === "marketing" || p.purpose === "transactional" ? `${p.purpose} email` : "email";
       const from = isObj(p.sender) ? `, from ${senderLine(p.sender)}` : "";
-      return p.on
-        ? `${what}: a ${email} to the contact of each ${one(p.on)}${from}, which the plugin may send each time one comes in, requested by ${who}`
-        : `${what}: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once approved, requested by ${who}`;
+      return [...what, p.on
+        ? `: a ${email} to the contact of each ${one(p.on)}${from}, which the plugin may send each time one comes in, requested by ${who}`
+        : `: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once approved, requested by ${who}`];
     }
     case "page_publish":
       return `Publish the public page ${one(p.path)}, requested by ${who}`;
@@ -499,7 +517,7 @@ export function headline(a: ShellApproval): string {
     case "plugin_uninstall":
       return `Uninstall ${who} version ${one(p.fromVersion)}${p.deleteData === true ? " and delete its data" : ""}`;
     case "sender_add":
-      return `Add the ${one(p.channel)} sender ${one(p.address)}${Array.isArray(p.users) ? ", for named users only" : ", for everyone"}`;
+      return [`Add the ${one(p.channel)} sender ${one(p.address)}${Array.isArray(p.users) ? ", for named users only" : ", for everyone"}${isObj(a.requestedBy) ? `, requested by ${a.requestedBy.email ? one(a.requestedBy.email) : one(a.requestedBy.userId)}${a.requestedBy.you ? " (you)" : ""}` : ""}`];
     case "plugin_upgrade":
       if (isObj(p.rollback)) {
         return `Roll back ${who}: restore the code of version ${one(p.rollback.restoredVersion)} as version ${one(manifestOf(p.next)?.version ?? "?")} (installed now: ${one(manifestOf(p.installed)?.version ?? "?")})`;
@@ -778,7 +796,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           h("code", {}, one(p.on)),
           " happens on this plugin's pages, the plugin may email the contact it names, once per post, with no further sign-off.",
         )
-      : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} below once, each email made for that person, and nobody else, with no further sign-off.`),
+      : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} in Recipients below once, each email made for that person, and nobody else, with no further sign-off.`),
     h(
       "dl",
       { class: "meta" },

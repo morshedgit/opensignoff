@@ -5,7 +5,7 @@
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
 import type { KernelClient, PluginUi, ShellApproval } from "./client.ts";
-import { failureView, headline } from "./approvals.ts";
+import { failureView, headlineNode } from "./approvals.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
@@ -150,7 +150,7 @@ export class PluginView {
   // A titled panel that folds, closed unless the plugin or the person
   // opened it. Its closed line shows the title and the plugin's summary.
   #section(def: SectionDef, children: VNode[]): VNode {
-    return this.#fold(`section-${def.id}`, def.open === true, "component card section", [h("strong", {}, def.title), def.summary ? h("small", { class: "muted" }, " ", def.summary) : null], [h("div", { class: "components" }, children)]);
+    return this.#fold(`section-${def.id}`, def.open === true, "component card section", [h("strong", {}, reveal(def.title, { newlines: false })), def.summary ? h("small", { class: "muted" }, " ", reveal(def.summary, { newlines: false })) : null], [h("div", { class: "components" }, children)]);
   }
 
   #fold(id: string, initial: boolean, cls: string, line: (VNode | string | null)[], body: VNode[]): VNode {
@@ -175,8 +175,8 @@ export class PluginView {
         const inner = g.fields.flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
         const id = `group-${def.id}-${i}`;
         const shown = inner.map((f) => field(def.id, f, values[f.name]));
-        if (inner.some((f) => f.required === true)) return h("details", { class: "group", id, open: true }, h("summary", {}, g.title), shown);
-        return this.#fold(id, g.open === true, "group", [g.title], shown);
+        if (inner.some((f) => f.required === true)) return h("details", { class: "group", id, open: true }, h("summary", {}, reveal(g.title, { newlines: false })), shown);
+        return this.#fold(id, g.open === true, "group", [reveal(g.title, { newlines: false })], shown);
       }),
     ];
     const status = state
@@ -314,7 +314,7 @@ export class PluginView {
           { class: "approval-list" },
           approvals.map((a) => {
             const failed = failureView(a);
-            return h("li", {}, h("span", { class: `badge state-${failed ? "rejected" : a.state}` }, failed ? "Approved, but it failed" : stateLabel(a.state)), " ", headline(a), failed ? h("small", { class: "muted" }, " ", reveal(failed.reason)) : null, " ", h("a", { href: "#/approvals/all" }, failed ? "Details" : "Review"));
+            return h("li", {}, h("span", { class: `badge state-${failed ? "rejected" : a.state}` }, failed ? "Approved, but it failed" : stateLabel(a.state)), " ", headlineNode(a), failed ? h("small", { class: "muted" }, " ", reveal(failed.reason)) : null, " ", h("a", { href: "#/approvals/all" }, failed ? "Details" : "Review"));
           }),
         )
       : h("p", { class: "muted" }, "Nothing here.");

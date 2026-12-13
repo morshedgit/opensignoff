@@ -846,6 +846,8 @@ describe("summary first (issue #260)", () => {
     assert.deepEqual(validateBundle(groups([{ title: "Contact", fields: ["phone", "email"], open: false }])).errors, []);
     expectOnly(groups([{ title: "Contact", fields: ["fax"] }]), "ui.form-group", { path: "/pages/0/components/1/groups/0/fields/0" });
     expectOnly(groups([{ title: "A", fields: ["phone"] }, { title: "B", fields: ["phone"] }]), "ui.form-group", { path: "/pages/0/components/1/groups/1/fields/0" });
+    // A field the action requires is marked required, so its group opens.
+    expectOnly(mutate((p) => { p.ui.pages[0].components[1].fields[1].required = false; p.ui.pages[0].components[1].groups = [{ title: "Contact", fields: ["phone"] }]; }), "ui.form-group", { path: "/pages/0/components/1/groups/0/fields/0" });
   });
 
   test("a kind's detail layout names its own fields, each once", () => {
@@ -853,6 +855,14 @@ describe("summary first (issue #260)", () => {
     const names = JSON.parse(example()["manifest.json"]).store.kinds[0].fields.map((x: { name: string }) => x.name);
     assert.deepEqual(validateBundle(detail({ summary: [names[0]], groups: [{ title: "Rest", fields: names.slice(1), open: false }] })).errors, []);
     expectOnly(detail({ summary: ["nope"] }), "manifest.store", { path: "/store/kinds/0/detail/summary/0" });
+    // Layout only: a detail added in an update needs no consent again.
+    const files = example();
+    const next = detail({ summary: [names[0]] });
+    const m = JSON.parse(next["manifest.json"]);
+    m.version = "9.0.0";
+    const r = validateUpgrade(files, { ...next, "manifest.json": JSON.stringify(m) });
+    assert.equal(r.changedStore, false);
+    assert.equal(r.needsConsent, false);
     expectOnly(detail({ summary: [names[0]], groups: [{ title: "Again", fields: [names[0]] }] }), "manifest.store", { path: "/store/kinds/0/detail/groups/0/fields/0" });
   });
 

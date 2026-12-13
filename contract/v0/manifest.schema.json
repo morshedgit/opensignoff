@@ -534,7 +534,7 @@
                 }
               },
               "detail": {
-                "description": "How the app lays out one thing's screen (added in 0.7 without a new version). summary: up to 5 of this kind's field names, shown first. groups: titled groups of its other fields, each a panel that folds (closed unless open is true). Fields named nowhere come last, under \"More\". A field is named at most once.",
+                "description": "How the app lays out one thing's screen (added in 0.7 without a new version). summary: up to 5 of this kind's field names, shown first. groups: titled groups of its other fields, each a panel that folds (closed unless open is true; a group holding a required field is shown open). Fields named nowhere come last, under \"More\". A field is named at most once. Layout only: a change to it alone needs no consent again.",
                 "type": "object",
                 "additionalProperties": false,
                 "minProperties": 1,

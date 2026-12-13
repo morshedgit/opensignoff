@@ -690,6 +690,15 @@ function checkFormFields(form: Record<string, unknown>, action: Action | undefin
     }),
   );
   if (!action || action.kind !== "command") return;
+  // A field the action requires is marked required, or a closed group could
+  // hide it; the app shows a group holding a required field open.
+  const needed = new Set((action.inputSchema.required ?? []) as string[]);
+  ((form.groups ?? []) as { fields: string[] }[]).forEach((g, j) =>
+    g.fields.forEach((name, n) => {
+      const f = fields.find((x) => x.name === name) as { required?: boolean } | undefined;
+      if (f && needed.has(name) && f.required !== true) add("ui.form-group", F, `${at}/groups/${j}/fields/${n}`, `${action.name} requires "${name}": mark the field required: true, so its group is shown open`);
+    }),
+  );
   const props = (action.inputSchema.properties ?? {}) as Record<string, unknown>;
   const required = (action.inputSchema.required ?? []) as string[];
   const names = new Set(fields.map((f) => f.name));
@@ -932,7 +941,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const removedFields = [...oldFields.keys()].filter((n) => !(after?.contactFields ?? []).some((f) => f.name === n));
   // A first install (no `before`) is not an upgrade: the install card shows
   // the whole description.
-  const changedStore = !!before && canonicalJson(before.store ?? null) !== canonicalJson(after?.store ?? null);
+  // A kind's detail is layout only (issue #260): a change to it alone needs
+  // no consent.
+  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, ...k }) => k) } : null);
+  const changedStore = !!before && canonicalJson(noLayout(before.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
     ok: errors.length === 0,
