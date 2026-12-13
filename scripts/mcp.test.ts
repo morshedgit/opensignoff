@@ -285,6 +285,8 @@ describe("builder: contract, validate, preview, request install", () => {
     const dir = new URL("../contract/v0/example/", import.meta.url);
     for (const f of ["manifest.json", "ui.json", "worker.ts"]) assert.equal(r.example.files[f], readFileSync(new URL(f, dir), "utf8").replace(/\r\n/g, "\n"), f);
     assert.match(r.beforeYouBuild.title, /ask the owner/);
+    // Issue #260: lead with what matters, group the rest, fold technical details.
+    assert.match(r.beforeYouBuild.layout.join(" "), /Lead with what matters[\s\S]*Group the rest[\s\S]*Fold technical details[\s\S]*more than about 6 fields without grouping/);
   });
 
   test("the embedded contract text is up to date (run node scripts/gen-contract-text.ts)", () => {
@@ -303,7 +305,18 @@ describe("builder: contract, validate, preview, request install", () => {
     const codes = bad.errors.map((e: { code: string }) => e.code);
     for (const code of ["bundle.package-json", "worker.value-import", "migrations.statement"]) assert.ok(codes.includes(code), `${code} in ${codes}`);
     const good = await ok(c, "validate_plugin", { bundle: exampleBundle() });
-    assert.deepEqual(good, { ok: true, mode: "install", errors: [], warnings: [] });
+    assert.deepEqual(good, { ok: true, mode: "install", errors: [] });
+    // Issue #260: a long flat form is valid, with a warning.
+    const long = { ...exampleBundle() };
+    const m = JSON.parse(long["manifest.json"]);
+    const ui = JSON.parse(long["ui.json"]);
+    const extra = ["a", "b", "c"];
+    for (const n of extra) m.actions.find((x: { name: string }) => x.name === "checkIn").inputSchema.properties[n] = { type: "string", maxLength: 9 };
+    ui.pages[0].components[1].fields.push(...extra.map((n) => ({ name: n, label: n, input: "text" })));
+    const warned = await ok(c, "validate_plugin", { bundle: { ...long, "manifest.json": JSON.stringify(m), "ui.json": JSON.stringify(ui) } });
+    assert.equal(warned.ok, true);
+    assert.deepEqual(warned.errors, []);
+    assert.match(JSON.stringify(warned.warnings), /The form \\"check-in\\" on the page \\"front-desk\\" shows 8 fields with no grouping/);
   });
 
   test("preview_plugin installs event-checkin into an isolated preview: no real data, no sends, no tickets, not installed", async () => {

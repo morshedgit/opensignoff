@@ -15,7 +15,7 @@
 // kernel does not require one.
 import { Hono, type Context } from "hono";
 import type { ContactInput } from "../../contract/v0/types.ts";
-import { credentialPlaceholder, credentialWire, type Bundle } from "../../contract/v0/validate.ts";
+import { credentialPlaceholder, credentialWire, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
@@ -300,8 +300,9 @@ const VIEW_MAX_BYTES = 200 * 1024;
 async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>, readOnly = false): Promise<Response> {
   const inst = await installedBundle(c, pluginName);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: { type: string; id: string; source?: string }[] }[] };
-  const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === viewId);
+  const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: Record<string, unknown>[] }[] };
+  // A View may sit in a Section (issue #260).
+  const view = ui.pages.flatMap(pageComponents).find((x) => x.type === "View" && x.id === viewId) as { source?: string } | undefined;
   if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
   const user = c.get("user");
   const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly);

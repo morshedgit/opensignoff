@@ -7,7 +7,7 @@
 //
 // Each card loads on its own: one that fails shows its error and the others
 // still show.
-import { failureView, byPlugin, headline } from "./approvals.ts";
+import { failureView, byPlugin, headlineNode } from "./approvals.ts";
 import type { KernelClient, ShellApproval, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
@@ -44,7 +44,7 @@ export class HomeView {
       // full card; nothing is decided from here.
       const rows = pending.slice(0, WAITING_SHOWN).flatMap((a) => {
         try {
-          return [h("li", {}, h("a", { class: "qrow", href: "#/approvals" }, h("strong", {}, headline(a)), typeof a.createdAt === "string" ? h("small", { class: "muted" }, "Requested ", h("time", { datetime: a.createdAt }, fmt(a.createdAt))) : null))];
+          return [h("li", {}, h("a", { class: "qrow", href: "#/approvals" }, h("strong", {}, headlineNode(a)), typeof a.createdAt === "string" ? h("small", { class: "muted" }, "Requested ", h("time", { datetime: a.createdAt }, fmt(a.createdAt))) : null))];
         } catch {
           return [];
         }
@@ -98,7 +98,7 @@ export class HomeView {
           ? h(
               "ul",
               { class: "approval-list" },
-              failed.slice(0, FAILURES_SHOWN).map((a) => h("li", {}, headline(a), " ", h("small", { class: "muted" }, reveal(failureView(a)!.reason, { newlines: false })))),
+              failed.slice(0, FAILURES_SHOWN).map((a) => h("li", {}, headlineNode(a), " ", h("small", { class: "muted" }, reveal(failureView(a)!.reason, { newlines: false })))),
             )
           : h("p", { class: "muted" }, "No approved send has failed."),
         h("a", { href: "#/approvals/all" }, "All approvals"),

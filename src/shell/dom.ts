@@ -19,8 +19,9 @@ export function toDom(node: VNode, doc: DocLike): Node {
     el.setAttribute(name, value);
   }
   for (const child of node.children) el.appendChild(toDom(child, doc));
-  const { submit, click, input, busy } = node.on;
+  const { submit, click, input, busy, toggle } = node.on;
   if (input) el.addEventListener("input", () => input((el as HTMLInputElement).value));
+  if (toggle) el.addEventListener("toggle", () => toggle((el as HTMLDetailsElement).open));
   if (submit) {
     el.addEventListener("submit", (event) => {
       event.preventDefault();

@@ -62,6 +62,12 @@
                 },
                 {
                   "$ref": "#/$defs/View"
+                },
+                {
+                  "$ref": "#/$defs/Summary"
+                },
+                {
+                  "$ref": "#/$defs/Section"
                 }
               ]
             }
@@ -188,6 +194,37 @@
                     }
                   }
                 }
+              }
+            }
+          }
+        },
+        "groups": {
+          "description": "Field groups (added in 0.7 without a new version): each names some of the form's fields, shown together under its title after the fields no group names. Each group is a panel that folds, closed unless open is true; the app shows a group holding a required field open. A field is in at most one group.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "fields"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "$ref": "#/$defs/label"
+              },
+              "fields": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 40,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/fieldRef"
+                }
+              },
+              "open": {
+                "type": "boolean"
               }
             }
           }
@@ -413,6 +450,114 @@
           "type": "integer",
           "minimum": 120,
           "maximum": 1200
+        }
+      }
+    },
+    "Summary": {
+      "description": "Three to five key facts at the top of a page (added in 0.7 without a new version): each item is one field of the object source returns, with its label and format. Lead a page with what matters.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "source",
+        "items"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "Summary"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "source": {
+          "description": "Query action that returns one object.",
+          "$ref": "#/$defs/actionRef"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": [
+              "field",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "$ref": "#/$defs/fieldRef"
+              },
+              "label": {
+                "$ref": "#/$defs/label"
+              },
+              "format": {
+                "$ref": "#/$defs/format"
+              }
+            }
+          }
+        }
+      }
+    },
+    "Section": {
+      "description": "A titled panel that folds (added in 0.7 without a new version), closed unless open is true. summary is the plain text shown on its closed line, such as \"3 people, 2 dates\". components: the components inside it, any type but Section.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "title",
+        "components"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "Section"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "summary": {
+          "$ref": "#/$defs/label"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Form"
+              },
+              {
+                "$ref": "#/$defs/DataTable"
+              },
+              {
+                "$ref": "#/$defs/Kanban"
+              },
+              {
+                "$ref": "#/$defs/StatCard"
+              },
+              {
+                "$ref": "#/$defs/ApprovalCard"
+              },
+              {
+                "$ref": "#/$defs/View"
+              },
+              {
+                "$ref": "#/$defs/Summary"
+              }
+            ]
+          }
         }
       }
     },

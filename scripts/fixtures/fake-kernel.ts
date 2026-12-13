@@ -76,6 +76,7 @@ export type FakeKernel = {
     preview?: string;
     menu?: { section: string; order?: number };
     list?: { columns: string[]; status?: string; actions: { name: string; title: string; roles?: string[] }[]; view?: "table" | "board" | "cards" };
+    detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
     fields: { name: string; title: string; type: string; required?: boolean; options?: string[] }[];
   }[];
   // Installs a bundle validated like any other, with handlers the test
@@ -303,7 +304,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
             actions: (k.list.actions ?? []).flatMap((n) => manifest.actions.filter((a) => a.name === n).map((a) => ({ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }))),
           }
         : undefined;
-      kinds.push({ name: `${manifest.name}.${k.name}`, title: k.title, plural: k.plural, owner: manifest.name, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(list ? { list } : {}), fields: k.fields });
+      kinds.push({ name: `${manifest.name}.${k.name}`, title: k.title, plural: k.plural, owner: manifest.name, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(list ? { list } : {}), ...(k.detail ? { detail: k.detail } : {}), fields: k.fields });
     }
     // Issue #259: a first install of a theme or layout makes it the active one.
     if (manifest.theme) state.appearance.theme = manifest.name;

@@ -49,24 +49,36 @@ Tables scroll sideways in their own frame, so a wide table never makes the page 
 - **Validated before render.** `ui.ts` checks `ui.json` with the contract's own interpreter and `contract/v0/ui.schema.json`. A component that breaks its schema shows an error box naming the problem, and the rest of the page still renders.
 - **Content-Security-Policy** (`public/_headers`): `default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'`. The build has no inline scripts or styles.
 - **One part of the page.** After a form or a button the app renders the page again, or, for a search box, a store row's button and an activity poll, only the part with that id (`replaceById`), so the person keeps their caret, their keyboard and what they typed elsewhere.
+- **Panels keep their state** (issue #260). A `<details>` the app draws (an approval's line and its panels, a plugin's `Section` and form groups, a kind's detail groups) reports when the person opens or closes it (the `toggle` handler in `vdom.ts`), and the next render draws it the same way. Opening one draws nothing again.
 - **Every tap answers at once** (issue #261). A button or form given a `busy` label shows it ("Working…", "Sending…") and is disabled until the request returns; a second press does nothing. A store row's answer shows in its own cell.
 
 Components:
 
 | Component | Calls | Shows |
 |-----------|-------|-------|
-| `Form` | The command `action` with the field values | One input per field. Required fields and options are checked before sending; the kernel checks the `inputSchema` again. On failure the kernel's message is shown and the typed values are kept. |
+| `Form` | The command `action` with the field values | One input per field. Required fields and options are checked before sending; the kernel checks the `inputSchema` again. On failure the kernel's message is shown and the typed values are kept. With `groups`, the fields no group names come first, then each group under its title as a panel, closed unless `open` or it holds a required field. |
 | `DataTable` | The query `source` with `{}` | `rows` as a table, `pageSize` rows a page |
 | `Kanban` | The query `source`; `move` with `{ id, to }` | One lane per `lanes` entry; each card has a "Move to" control |
 | `StatCard` | The query `source` | `field` of the result, with `format` |
 | `View` | `GET /api/plugins/<name>/views/<id>` | The plugin's HTML as it wrote it, in a sandboxed frame, under a line naming the plugin (docs/store.md section 7) |
+| `Summary` | The query `source` | One to five of its fields as labelled facts in a row, at full width (issue #260) |
+| `Section` | Nothing itself | A titled panel at full width that folds, closed unless `open`, with the plugin's `summary` on its closed line; inside it, its components as on a page. A Section in a Section is an error box. |
 | `ApprovalCard` | `GET /api/approvals?plugin=<name>&state=<status>` | The tickets the plugin caused, with their state and a link to the inbox |
 
 Values that arrive as contract wrappers are shown by their text. Hidden characters (controls, bidi controls, zero-width characters) in plugin text are shown as markers such as `<U+202E>` (`visible.ts`).
 
 ## 3. Approval inbox
 
-Each card shows what will actually happen if it is approved, never a summary written by the AI or the plugin. The heading and metadata are written by the app from facts the kernel holds (the kind of request, the plugin id, the scope). Every string a plugin wrote sits in a dashed box tagged "Written by the plugin".
+Each card shows what will actually happen if it is approved, never a summary written by the AI or the plugin. The heading and metadata are written by the app from facts the kernel holds (the kind of request, the plugin id, the scope). Text a plugin wrote sits in a dashed box tagged "Written by the plugin", one per panel; in a send's headline, the kind title and the item name are each marked the same way, inline.
+
+**Summary first** (issue #260). The list shows each card as one line (its state and headline) until the person opens it; the whole card is in the page either way. An open card shows first, always:
+
+- the headline: what, to whom, how many, from whom (the frozen sender), the purpose and when, in one line (for a send: `Campaign "Spring": marketing email to 1,204 contacts, from Sara <sara@example.com>, which the plugin may send once approved, requested by plugin p`);
+- the samples or the document, large;
+- every warning that bears on the decision: hidden characters, the trust sentence, contacts left out or skipped, why Approve is not offered, a rollback or kept data;
+- the decision buttons.
+
+Then panels, closed, each with a closed line written from kernel facts: Recipients (N), Content (the card fields and the footer), Plugin and permissions (the plugin, who ran the action, the scope, the name the plugin shows for itself), Technical details (the approval and item ids, when it was asked for and decided). Approving never needs a panel opened: "shown in full" means the app received and could read every part (`approvalProblems`), not that the person opened it. A request a workspace user made shows who in the lead (`#requested-by-<id>`); an added sender's headline names who asked. Install and update cards keep every consent line and the file diff in the lead (an added or changed file open, an unchanged one closed, as before); only the plugin and technical panels fold. A requester or runner who is now disabled is a warning in the lead.
 
 | Payload | The card shows |
 |---------|----------------|
@@ -102,6 +114,7 @@ The app uses the kernel's identity and token routes (docs/kernel.md section 2, d
 - **The store screens** (`store-view.ts`): for every kind a plugin declares, a list (most recently changed first) and an editor made from the kind's fields: a text box, text area, number, checkbox, list of choices, date, or the id of a linked thing. Everyone reads; an Owner or a Marketer saves and deletes. Nothing here sends or publishes: that goes through a plugin's action and a sign-off.
 - **A kind's `list`** (docs/store.md section 1). The table shows the name (a link to the editor), then the declared `columns` and the `status` field, then who made it and when it changed. With a `status`, buttons over the table (`#store-status`) filter the rows: All, then each value present. With `actions`, an Actions column holds one button per action (`#act-<action>-<id>`, labelled with the action's title, only for roles the action allows); pressing one runs the action with `{ id }` through `POST /api/plugins/<plugin>/actions/<action>` as the signed-in person, and the row shows what it returned, or the error (`#result-<id>`). A send or publish it asks for waits in the approval inbox as any other. The chosen tab and the row results last until the person leaves the store screens.
 - **Board and cards** (issue #259). When the kind's list view (its own `list.view`, or the active layout's, as `GET /api/kinds` gives it) is `board`, the list is lanes (`#store-board`, `#lane-<n>`), one per value of the status field (a choice field's options in their order, empty lanes too, then other values present), each with its count, in place of the tabs; `cards` is a grid of cards (`#store-cards`) under the tabs. A card (`#row-<id>`) shows what a row shows: the name, the columns, who made it and when, its status line and its buttons.
+- **A kind's `detail`** (docs/store.md section 1, issue #260). The editor shows the summary fields first (`#detail-summary`), then each group as a panel with its title and field count (`#detail-<n>`, closed unless the kind opens it), then the fields named nowhere under More (`#detail-more`, closed). A panel holding a required field is shown open. A closed panel keeps its inputs, so Save keeps what is in it. A kind without `detail` lists every field.
 - **A thing's preview** (docs/store.md section 8). A kind that names a `preview` View shows it below the form of a saved thing (`#thing-preview`), in one sealed frame (`preview-frame`) that fills the content width (the window minus the menu column; this screen lifts the page's usual maximum width) and is as tall as the window under the header, at least 420 px. The core adds no toggles, modes or sizes: the plugin's View decides its own layout. A new thing shows "Save it to see the preview." A kind without a `preview` shows none, and an `html` field is a monospace text area.
 - **Plugin pages** (`plugin-view.ts`): each page of a plugin's `ui.json`, its components rendered as in section 2.
 
@@ -155,4 +168,4 @@ The shell's API is part of the kernel's `/api` (docs/kernel.md section 3 lists e
 
 ## 6. Tests
 
-`scripts/shell.test.ts` renders every view against the fixture with a small DOM stand-in and checks: routes and the menu by role; that plugin text is always a text node and hidden characters show as markers; that only sandboxed frames of the allowed paths can be made; the components and their error boxes; every approval card and when Approve is offered; the digest sent with a decision; the store screens and a kind's preview frame; a row button's busy state and its answer in place, row status and the Activity screen, polling only while something moves and never while hidden, and the notice of ended work; contacts and their tabs; and the built files (no inline scripts or styles, the CSP in `_headers`).
+`scripts/shell.test.ts` renders every view against the fixture with a small DOM stand-in and checks: routes and the menu by role; that plugin text is always a text node and hidden characters show as markers; that only sandboxed frames of the allowed paths can be made; the components and their error boxes; every approval card and when Approve is offered; the summary-first card (headline, samples, warnings and buttons outside closed panels, approved with none opened), `Summary`, `Section` and form groups, a kind's detail layout, and the install card's warning for a long flat list; the digest sent with a decision; the store screens and a kind's preview frame; a row button's busy state and its answer in place, row status and the Activity screen, polling only while something moves and never while hidden, and the notice of ended work; contacts and their tabs; and the built files (no inline scripts or styles, the CSP in `_headers`).

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { readPluginBundle } from "./plugin-bundle.ts";
+import { EXAMPLE_DIR, readPluginBundle } from "./plugin-bundle.ts";
 import { unsupportedKeywords, validateSchema } from "../contract/v0/jsonschema.ts";
 import {
   bindingsFor,
@@ -15,6 +15,8 @@ import {
   credentialWire,
   cronProblem,
   effectiveScopes,
+  layoutWarnings,
+  MAX_UNGROUPED_FIELDS,
   missingEventScopes,
   pagePathProblem,
   SCOPES,
@@ -820,5 +822,69 @@ describe("store and View", () => {
     const withView = (source: string) => mutate((p) => p.ui.pages[0].components.push({ type: "View", id: "editor", title: "Editor", source }));
     assert.deepEqual(validateBundle(withView("listVisits")).errors, []);
     expectOnly(withView("checkIn"), "ui.action-kind", { path: "/pages/0/components/3/source" });
+  });
+});
+
+// Issue #260: Summary, Section, Form field groups and a kind's detail layout,
+// added to 0.7 without a new version, and the warning for long flat lists.
+describe("summary first (issue #260)", () => {
+  const section = (components: unknown[]) => ({ type: "Section", id: "more", title: "More", summary: "Past visits", components });
+  test("Summary and Section are valid, and a Section's components are checked as the page's own", () => {
+    const ok = mutate((p) => p.ui.pages[1].components.push({ type: "Summary", id: "facts", source: "visitStats", items: [{ field: "today", label: "Today" }] }, section([{ type: "DataTable", id: "old", source: "listVisits", columns: [{ field: "name", label: "Name" }] }])));
+    assert.deepEqual(validateBundle(ok).errors, []);
+    expectOnly(mutate((p) => p.ui.pages[1].components.push(section([{ type: "DataTable", id: "old", source: "nope", columns: [{ field: "name", label: "Name" }] }]))), "ui.action-unknown", { path: "/pages/1/components/2/components/0/source" });
+    expectOnly(mutate((p) => p.ui.pages[1].components.push(section([{ type: "DataTable", id: "visits", source: "listVisits", columns: [{ field: "name", label: "Name" }] }]))), "ui.duplicate-id", { path: "/pages/1/components/2/components/0/id" });
+    expectOnly(mutate((p) => p.ui.pages[1].components.push({ type: "Summary", id: "facts", source: "checkIn", items: [{ field: "x", label: "X" }] })), "ui.action-kind", { path: "/pages/1/components/2/source" });
+    // No Section in a Section, and at most 5 facts.
+    assert.ok(validateBundle(mutate((p) => p.ui.pages[1].components.push(section([section([{ type: "View", id: "v", title: "V", source: "listVisits" }])])))).errors.some((e) => e.code.startsWith("schema.")));
+    const six = Array.from({ length: 6 }, (_, i) => ({ field: `f${i}`, label: "F" }));
+    assert.ok(validateBundle(mutate((p) => p.ui.pages[1].components.push({ type: "Summary", id: "facts", source: "visitStats", items: six }))).errors.some((e) => e.code === "schema.maxItems"));
+  });
+
+  test("a Form's groups name its own fields, each once", () => {
+    const groups = (g: unknown) => mutate((p) => (p.ui.pages[0].components[1].groups = g));
+    assert.deepEqual(validateBundle(groups([{ title: "Contact", fields: ["phone", "email"], open: false }])).errors, []);
+    expectOnly(groups([{ title: "Contact", fields: ["fax"] }]), "ui.form-group", { path: "/pages/0/components/1/groups/0/fields/0" });
+    expectOnly(groups([{ title: "A", fields: ["phone"] }, { title: "B", fields: ["phone"] }]), "ui.form-group", { path: "/pages/0/components/1/groups/1/fields/0" });
+    // A field the action requires is marked required, so its group opens.
+    expectOnly(mutate((p) => { p.ui.pages[0].components[1].fields[1].required = false; p.ui.pages[0].components[1].groups = [{ title: "Contact", fields: ["phone"] }]; }), "ui.form-group", { path: "/pages/0/components/1/groups/0/fields/0" });
+  });
+
+  test("a kind's detail layout names its own fields, each once", () => {
+    const detail = (d: unknown) => mutate((p) => (p.manifest.store.kinds[0].detail = d));
+    const names = JSON.parse(example()["manifest.json"]).store.kinds[0].fields.map((x: { name: string }) => x.name);
+    assert.deepEqual(validateBundle(detail({ summary: [names[0]], groups: [{ title: "Rest", fields: names.slice(1), open: false }] })).errors, []);
+    expectOnly(detail({ summary: ["nope"] }), "manifest.store", { path: "/store/kinds/0/detail/summary/0" });
+    // Layout only: a detail added in an update needs no consent again.
+    const files = example();
+    const next = detail({ summary: [names[0]] });
+    const m = JSON.parse(next["manifest.json"]);
+    m.version = "9.0.0";
+    const r = validateUpgrade(files, { ...next, "manifest.json": JSON.stringify(m) });
+    assert.equal(r.changedStore, false);
+    assert.equal(r.needsConsent, false);
+    expectOnly(detail({ summary: [names[0]], groups: [{ title: "Again", fields: [names[0]] }] }), "manifest.store", { path: "/store/kinds/0/detail/groups/0/fields/0" });
+  });
+
+  test("long flat lists of fields are warned about, never refused", () => {
+    assert.deepEqual(layoutWarnings(example()), [], "the fixtures lead with few fields");
+    // It runs on bundles not yet validated: odd shapes give no warning, never an error.
+    for (const ui of ['{"pages":[{"components":[null, 3, {"type":"Section","components":[null]}]}]}', '{"pages":[null]}', "not json"]) assert.deepEqual(layoutWarnings({ "ui.json": ui, "manifest.json": '{"store":{"kinds":[null,{"fields":[null]}]}}' }), []);
+    assert.deepEqual(layoutWarnings(readPluginBundle(EXAMPLE_DIR)), []);
+    const extra = Array.from({ length: MAX_UNGROUPED_FIELDS - 4 }, (_, i) => `note${i}`);
+    const long = (groups?: unknown) =>
+      mutate((p) => {
+        const a = p.manifest.actions.find((x: { name: string }) => x.name === "checkIn");
+        for (const n of extra) a.inputSchema.properties[n] = { type: "string", maxLength: 40 };
+        p.ui.pages[0].components[1].fields.push(...extra.map((n) => ({ name: n, label: n, input: "text" })));
+        if (groups) p.ui.pages[0].components[1].groups = groups;
+      });
+    assert.deepEqual(validateBundle(long()).errors, [], "valid");
+    assert.deepEqual(layoutWarnings(long()), [`The form "check-in" on the page "front-desk" shows ${MAX_UNGROUPED_FIELDS + 1} fields with no grouping. Lead with what matters and put the rest in groups (Form groups).`]);
+    assert.deepEqual(layoutWarnings(long([{ title: "Notes", fields: extra, open: false }])), []);
+    const fields = Array.from({ length: MAX_UNGROUPED_FIELDS + 1 }, (_, i) => ({ name: `f${i}`, title: "F", type: "text" }));
+    const kind = (detail?: unknown) => mutate((p) => (p.manifest.store.kinds[0] = { name: "wide", title: "Wide", plural: "Wides", fields, ...(detail ? { detail } : {}) }));
+    assert.match(layoutWarnings(kind()).join(" "), /The kind "wide" shows 7 fields on one screen with no grouping/);
+    assert.deepEqual(layoutWarnings(kind({ summary: ["f0"], groups: [{ title: "Rest", fields: fields.slice(1).map((x) => x.name) }] })), []);
   });
 });

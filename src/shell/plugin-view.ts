@@ -5,10 +5,10 @@
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
 import type { KernelClient, PluginUi, ShellApproval } from "./client.ts";
-import { failureView, headline } from "./approvals.ts";
+import { failureView, headlineNode } from "./approvals.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
-import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type StatCardDef } from "./ui.ts";
+import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
 import { h, hOn, type FormFiles, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import type { FormatOptions } from "./format.ts";
@@ -28,6 +28,9 @@ export class PluginView {
   readonly #forms = new Map<string, FormState>();
   readonly #tablePage = new Map<string, number>();
   readonly #kanbanStatus = new Map<string, FormState>();
+  // Sections and form groups the person opened or closed (issue #260), by
+  // id, so drawing the page again leaves them as they were.
+  readonly #folds = new Map<string, boolean>();
 
   constructor(opts: PluginViewOptions) {
     this.#opts = opts;
@@ -105,6 +108,10 @@ export class PluginView {
           return this.#approvals(def, (await this.#opts.client.listApprovals({ plugin: this.#opts.plugin.name, state: def.status ?? "pending" })).filter((a) => a.scope !== null));
         case "View":
           return this.#view(def);
+        case "Summary":
+          return this.#summary(def, await query(def.source));
+        case "Section":
+          return this.#section(def, await Promise.all(def.components.map((x) => this.#renderComponent(x, query))));
       }
     } catch (err) {
       return h("div", { class: "component" }, errorBox(`Could not load "${def.id}".`, [errorMessage(err)]));
@@ -127,12 +134,51 @@ export class PluginView {
     );
   }
 
+  // ---------------------------------------------------------------- Summary and Section (issue #260)
+
+  // Three to five key facts from one query, as a row of labelled values.
+  #summary(def: SummaryDef, result: unknown): VNode {
+    const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
+    return h(
+      "div",
+      { class: "component card summary", id: `summary-${def.id}` },
+      def.title ? h("h3", {}, def.title) : null,
+      h("dl", { class: "facts" }, def.items.map((i) => h("div", {}, h("dt", {}, i.label), h("dd", {}, formatValue(obj[i.field], i.format, this.#opts.format))))),
+    );
+  }
+
+  // A titled panel that folds, closed unless the plugin or the person
+  // opened it. Its closed line shows the title and the plugin's summary.
+  #section(def: SectionDef, children: VNode[]): VNode {
+    return this.#fold(`section-${def.id}`, def.open === true, "component card section", [h("strong", {}, reveal(def.title, { newlines: false })), def.summary ? h("small", { class: "muted" }, " ", reveal(def.summary, { newlines: false })) : null], [h("div", { class: "components" }, children)]);
+  }
+
+  #fold(id: string, initial: boolean, cls: string, line: (VNode | string | null)[], body: VNode[]): VNode {
+    const open = this.#folds.get(id) ?? initial;
+    return hOn("details", { class: cls, id, open }, { toggle: (o) => void this.#folds.set(id, o) }, h("summary", {}, line), body);
+  }
+
   // ---------------------------------------------------------------- Form
 
   #form(def: FormDef): VNode {
     const state = this.#forms.get(def.id);
     const values = state?.kind === "error" ? (state.values ?? {}) : {};
-    const fields = def.fields.map((f) => field(def.id, f, values[f.name]));
+    // Fields no group names first, then each group (issue #260), closed
+    // unless it opens itself; one holding a required field is shown open, so
+    // nothing required is hidden.
+    const groups = def.groups ?? [];
+    const grouped = new Set(groups.flatMap((g) => g.fields));
+    const byName = new Map(def.fields.map((f) => [f.name, f]));
+    const fields = [
+      def.fields.filter((f) => !grouped.has(f.name)).map((f) => field(def.id, f, values[f.name])),
+      groups.map((g, i) => {
+        const inner = g.fields.flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
+        const id = `group-${def.id}-${i}`;
+        const shown = inner.map((f) => field(def.id, f, values[f.name]));
+        if (inner.some((f) => f.required === true)) return h("details", { class: "group", id, open: true }, h("summary", {}, reveal(g.title, { newlines: false })), shown);
+        return this.#fold(id, g.open === true, "group", [reveal(g.title, { newlines: false })], shown);
+      }),
+    ];
     const status = state
       ? h("div", { class: state.kind === "ok" ? "notice ok" : "notice error", role: state.kind === "ok" ? "status" : "alert" }, state.messages.length === 1 ? state.messages[0] : h("ul", {}, state.messages.map((m) => h("li", {}, m))))
       : null;
@@ -280,7 +326,7 @@ export class PluginView {
           { class: "approval-list" },
           approvals.map((a) => {
             const failed = failureView(a);
-            return h("li", {}, h("span", { class: `badge state-${failed ? "rejected" : a.state}` }, failed ? "Approved, but it failed" : stateLabel(a.state)), " ", headline(a), failed ? h("small", { class: "muted" }, " ", reveal(failed.reason)) : null, " ", h("a", { href: "#/approvals/all" }, failed ? "Details" : "Review"));
+            return h("li", {}, h("span", { class: `badge state-${failed ? "rejected" : a.state}` }, failed ? "Approved, but it failed" : stateLabel(a.state)), " ", headlineNode(a), failed ? h("small", { class: "muted" }, " ", reveal(failed.reason)) : null, " ", h("a", { href: "#/approvals/all" }, failed ? "Details" : "Review"));
           }),
         )
       : h("p", { class: "muted" }, "Nothing here.");
