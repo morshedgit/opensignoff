@@ -100,6 +100,9 @@ const SVG_ATTRIBUTES = new Set([
   "display", "vector-effect", "shape-rendering",
 ]);
 
+// The functions an attribute value may call.
+const SVG_FUNCTIONS = new Set(["url", "matrix", "translate", "scale", "rotate", "skewx", "skewy", "rgb", "rgba", "hsl", "hsla"]);
+
 // The namespace declarations an SVG may carry (xmlns, xmlns:xlink).
 const NAMESPACES = new Set(["http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/XML/1998/namespace"]);
 
@@ -217,6 +220,17 @@ export function svgProblems(text: string): { code: string; message: string }[] {
       }
       if (!SVG_ATTRIBUTES.has(attrLocal)) {
         add("icon.unsafe", attrLocal === "style" ? "icon.svg may not use the style attribute; use presentation attributes such as fill and stroke" : `icon.svg may not use the ${attrName} attribute`);
+        continue;
+      }
+      // A CSS escape could spell url( or another function; none is needed.
+      if (value.includes("\\")) {
+        add("icon.unsafe", `icon.svg: the ${attrName} attribute may not hold a backslash`);
+        continue;
+      }
+      // Only transform and colour functions, and url(#id) below.
+      const fns = [...value.matchAll(/([A-Za-z_-][\w-]*)\s*\(/g)].map((x) => x[1].toLowerCase());
+      if (fns.some((f) => !SVG_FUNCTIONS.has(f))) {
+        add("icon.unsafe", `icon.svg: the ${attrName} attribute uses a function an icon does not need (only url(#id), transforms and colours)`);
         continue;
       }
       // url(...) is allowed only for the SVG's own parts: url(#id).

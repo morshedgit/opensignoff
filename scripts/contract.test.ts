@@ -938,6 +938,9 @@ describe("plugin icon (issue #270)", () => {
     expectOnly(withSvg(`<?xml-stylesheet href="https://example.com/s.css"?><svg xmlns="http://www.w3.org/2000/svg"/>`), "icon.unsafe");
     expectOnly(withSvg(`<!DOCTYPE svg [<!ENTITY x SYSTEM "https://example.com/">]><svg xmlns="http://www.w3.org/2000/svg"/>`), "icon.unsafe");
     expectOnly(withSvg(`<svg xmlns="https://example.com/ns"/>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="\\75rl(https://example.com/a.svg#g)"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect mask="image-set('https://example.com/m.png' 1x)"/></svg>`), "icon.unsafe");
+    assert.deepEqual(validateBundle(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><g transform="translate(2 2) rotate(45)"><rect fill="rgb(10, 20, 30)"/></g></svg>`)).errors, [], "transforms and colours");
   });
 
   test("a file that is not an SVG, or too large, is refused", () => {

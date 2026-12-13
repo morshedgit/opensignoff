@@ -556,7 +556,7 @@ describe("plugins: the shell API (docs/shell.md section 4)", () => {
       const r = await A.get("/plugins", s);
       assert.equal(r.status, 200);
       const studio = r.body.plugins.find((p: { name: string }) => p.name === "event-checkin");
-      assert.deepEqual(studio, { name: "event-checkin", displayName: "Event check-in", version: "1.3.0" });
+      assert.deepEqual(studio, { name: "event-checkin", displayName: "Event check-in", version: "1.3.0", icon: null, updateWaiting: false, failing: false });
     }
   });
 

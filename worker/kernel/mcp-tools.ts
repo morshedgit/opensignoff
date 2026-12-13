@@ -275,7 +275,7 @@ function crmCall<T>(fn: () => Promise<T>): Promise<T> {
 // ---------------------------------------------------------------------------
 
 const AUTHORING_RULES = [
-  "A plugin is a bundle of files: manifest.json, ui.json, worker.ts and migrations/NNNN_name.sql (numbered from 0001, no gaps). No other files. At most 1 MiB in total.",
+  "A plugin is a bundle of files: manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql (numbered from 0001, no gaps) and an optional icon.svg or icon.png (designSystem.icon). No other files. At most 1 MiB in total.",
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
   "No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from \"@opensignoff/contract/v0\" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.",
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
