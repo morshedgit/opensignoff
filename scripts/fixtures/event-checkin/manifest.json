@@ -1,6 +1,6 @@
 {
   "$schema": "../../../contract/v0/manifest.schema.json",
-  "contractVersion": "0.6",
+  "contractVersion": "0.7",
   "name": "event-checkin",
   "displayName": "Event check-in",
   "version": "1.3.0",
@@ -14,8 +14,35 @@
     "crm.timeline.write",
     "events.emit",
     "workflows.run",
-    "gate.send"
+    "gate.send",
+    "store.write"
   ],
+  "store": {
+    "kinds": [
+      {
+        "name": "thanks",
+        "title": "Thank-you email",
+        "plural": "Thank-you emails",
+        "fields": [
+          { "name": "subject", "title": "Subject", "type": "text", "required": true },
+          { "name": "text", "title": "Text", "type": "longtext", "required": true },
+          { "name": "to", "title": "Visitor", "type": "json", "required": true }
+        ],
+        "approval": { "purpose": "transactional", "card": { "fields": ["subject", "text"] }, "audience": "to" }
+      },
+      {
+        "name": "reminder",
+        "title": "Promo reminder",
+        "plural": "Promo reminders",
+        "fields": [
+          { "name": "subject", "title": "Subject", "type": "text", "required": true },
+          { "name": "text", "title": "Text", "type": "longtext", "required": true },
+          { "name": "to", "title": "Visitor", "type": "json", "required": true }
+        ],
+        "approval": { "purpose": "marketing", "card": { "fields": ["subject", "text"] }, "audience": "to" }
+      }
+    ]
+  },
   "events": {
     "emits": [
       {

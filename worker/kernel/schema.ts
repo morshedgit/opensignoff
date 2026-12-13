@@ -992,6 +992,78 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0035_drop_thing_drafts",
     statements: [`DROP TABLE IF EXISTS thing_drafts`],
   },
+  {
+    // Issue #244 (docs/store.md section 9): a plugin's kind declares that its
+    // items need approval, and one approval of an item is enough for every
+    // email the plugin sends under it. Standing rules and the frozen
+    // one-message sends go; no data is kept.
+    // - item_approvals: one row per ask, keyed by its ticket id: the item's
+    //   digest, purpose and event (an automation), and its state.
+    // - item_audience: the contacts (and addresses) an approval covers.
+    // - sends: one row per email, to one contact. once_key (item and contact,
+    //   or item and form post) sends an item at most once to each.
+    name: "0036_approved_items",
+    statements: [
+      `DROP TABLE IF EXISTS send_rules`,
+      `DROP TABLE IF EXISTS send_recipients`,
+      `DROP TABLE IF EXISTS sends`,
+      `CREATE TABLE item_approvals (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        purpose TEXT NOT NULL CHECK (purpose IN ('marketing', 'transactional')),
+        on_event TEXT,
+        business TEXT NOT NULL,
+        recipients INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'rejected', 'expired', 'withdrawn', 'changed', 'replaced')),
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        approved_at TEXT,
+        ended_at TEXT,
+        ended_by TEXT
+      )`,
+      `CREATE INDEX item_approvals_item ON item_approvals (item_id, state)`,
+      `CREATE INDEX item_approvals_plugin ON item_approvals (plugin, state)`,
+      `CREATE TABLE item_audience (
+        approval_id TEXT NOT NULL,
+        contact_id TEXT NOT NULL,
+        address TEXT NOT NULL,
+        PRIMARY KEY (approval_id, contact_id)
+      )`,
+      `CREATE INDEX item_audience_contact ON item_audience (contact_id)`,
+      `CREATE TABLE sends (
+        id TEXT PRIMARY KEY,
+        approval_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        contact_id TEXT NOT NULL,
+        address TEXT NOT NULL,
+        event_id TEXT,
+        once_key TEXT NOT NULL,
+        purpose TEXT NOT NULL CHECK (purpose IN ('marketing', 'transactional')),
+        subject TEXT NOT NULL,
+        html TEXT NOT NULL,
+        text TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'sent', 'skipped', 'failed', 'unknown', 'cancelled')),
+        reason TEXT,
+        lease TEXT,
+        provider_ref TEXT,
+        waiting_until TEXT,
+        created_at TEXT NOT NULL,
+        at TEXT
+      )`,
+      // Once per contact (or per form post) counts only an email that went or
+      // may have gone, or is waiting to: a cancelled, skipped or failed one
+      // frees the key, so the plugin can send it again later.
+      `CREATE UNIQUE INDEX sends_once ON sends (once_key) WHERE status IN ('queued', 'sending', 'sent', 'unknown')`,
+      `CREATE INDEX sends_status ON sends (status, created_at)`,
+      `CREATE INDEX sends_approval ON sends (approval_id, status)`,
+      `CREATE INDEX sends_item ON sends (item_id, status)`,
+      `CREATE INDEX sends_contact ON sends (contact_id)`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

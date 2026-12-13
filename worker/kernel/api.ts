@@ -43,7 +43,7 @@ import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
-import { activeRules, SEND_SCOPE, stopRule } from "./sends.ts";
+import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
 import { ApprovalInputError, getAsset, putAsset } from "./assets.ts";
 import { listNotifications, markRead } from "./team.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
@@ -283,14 +283,14 @@ function sealedFrame(document: string): Response {
 // run as the signed-in user with `input`, its { html } shown as the plugin
 // wrote it in a sealed frame.
 const VIEW_MAX_BYTES = 200 * 1024;
-async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>): Promise<Response> {
+async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>, readOnly = false): Promise<Response> {
   const inst = await installedBundle(c, pluginName);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: { type: string; id: string; source?: string }[] }[] };
   const view = ui.pages.flatMap((p) => p.components).find((x) => x.type === "View" && x.id === viewId);
   if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
   const user = c.get("user");
-  const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly);
   const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
   const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
   return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`);
@@ -554,6 +554,29 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
   return c.json({ approval: (await toShell(c.env, r.approval, user)).approval });
 });
 
+// An Owner or a Marketer withdraws an active send approval: nothing more is
+// sent under it, queued emails included. Immediate, with no sign-off: it
+// stops something.
+route("POST", "/approvals/:id/withdraw", ["owner", "marketer"], async (c) => {
+  const user = c.get("user");
+  const a = await approvalQueue(c.env).get(c.req.param("id")!);
+  if (!a || a.scope !== SEND_SCOPE || !mayRead(user, a)) return apiError(404, "approval.unknown", "No such approval.");
+  if (!(await withdrawItemApproval(c.env, a.approvalId, user.id))) return apiError(409, "approval.not_active", "This approval is not active, so there is nothing to withdraw.");
+  return c.json({ approval: (await toShell(c.env, a, user)).approval });
+});
+
+// The samples View an approvable kind names, for the card's sealed frame:
+// the plugin's own rendering of the item, with { id }.
+route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
+  const a = await approvalQueue(c.env).get(c.req.param("id")!);
+  const req = a?.request as ItemTicket | undefined;
+  if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.samples) return apiError(404, "approval.unknown", "No such approval.");
+  // Read-only stubs: it cannot send, ask, emit, write to the store or the
+  // contacts, or reach the network. It can still write its own plugin
+  // database through ctx.sql.
+  return viewFrame(c, a.plugin, req.samples, { id: req.item.id }, true);
+});
+
 // Plugin-supplied files on the shell's origin: never sniffed, never run.
 route("GET", "/assets/:id", ANY_ROLE, async (c) => {
   const asset = await getAsset(c.env, c.req.param("id")!);
@@ -602,12 +625,6 @@ route("GET", "/pages", ANY_ROLE, async (c) => {
 });
 
 // Immediate, with no sign-off: it takes something down from the public.
-// Standing rules that are active; an Owner or a Marketer switches one off.
-route("GET", "/rules", ANY_ROLE, async (c) => c.json({ rules: await activeRules(c.env) }));
-route("POST", "/rules/:id/stop", OWNER_MARKETER, async (c) => {
-  if (!(await stopRule(c.env, c.req.param("id") ?? ""))) return apiError(404, "rule.unknown", "No active standing rule has this id.");
-  return c.json({ ok: true });
-});
 
 route("POST", "/pages/unpublish", OWNER_MARKETER, async (c) => {
   const path = c.get("body").path;
@@ -689,14 +706,14 @@ route("POST", "/store/:kind/:id/delete", OWNER_MARKETER, async (c) => {
   }
 });
 
-// What a gate ticket asks to send or publish, for the approval card's frame:
+// What a publish ticket asks to publish, for the approval card's frame:
 // the document exactly as approved (the digest covers it), under a CSP that
 // runs no script and gives it no same-origin. Images, styles and fonts load
 // from any address, as they will for the reader. `/bare`: the same document
 // with every style refused, as a mail app that drops styles shows it.
 async function contentFrame(c: C, bare: boolean): Promise<Response> {
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
-  if (!a || (a.scope !== SEND_SCOPE && a.scope !== PUBLISH_SCOPE) || !mayRead(c.get("user"), a)) return apiError(404, "approval.unknown", "No such approval.");
+  if (!a || a.scope !== PUBLISH_SCOPE || !mayRead(c.get("user"), a)) return apiError(404, "approval.unknown", "No such approval.");
   const payload = (await toShell(c.env, a, c.get("user"))).approval.payload as { document?: unknown };
   if (typeof payload.document !== "string") return apiError(404, "approval.unknown", "This approval has no document.");
   const styles = bare ? "style-src 'none'; font-src 'none'" : "style-src * data: 'unsafe-inline'; font-src * data:";

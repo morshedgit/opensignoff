@@ -1,5 +1,5 @@
 // Issue #4, part 2: the approval queue API (with shownDigest), approvers,
-// request validation, assets, gated email (GATE.send), events, plugin
+// request validation, assets, gated email (GATE.ask, GATE.send), events, plugin
 // workflows in a real
 // Cloudflare Workflow (local runtime), approval waits with approve, reject,
 // request-changes and no-reply paths, and cron.
@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, setBusiness, bundle, OPEN_INPUT, type Session } from "./kit.ts";
+import { api, askMail, setBusiness, bundle, OPEN_INPUT, sendMail, type Mail, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -541,14 +541,14 @@ describe("approval API: shownDigest, decisions and who may decide", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Email to contacts (GATE.send)
+// Email to contacts (GATE.ask, then GATE.send)
 // ---------------------------------------------------------------------------
 
 describe("gate.send: email to contacts after sign-off, consent and the address checked when it goes", () => {
   const p = uniqueName("gs");
   let contactId: string;
   before(async () => {
-    await install(bundle({ name: p, scopes: ["gate.send", "crm.contacts.write", "crm.timeline.read"] }));
+    await install(bundle({ name: p, scopes: ["gate.send", "crm.contacts.write", "crm.timeline.read"], mail: true }));
     contactId = (await stubOk(p, "CRM", "upsertContact", [{ email: "client-n@example.com", name: "Client N" }])).contact.id;
     // The client told the team they want email: a Marketer records it.
     const c = await A.post(`/contacts/${contactId}/consent`, { channel: "email", basis: "express" }, marketer);
@@ -556,20 +556,32 @@ describe("gate.send: email to contacts after sign-off, consent and the address c
   });
   const newContact = async (email: string, phone?: string) => (await stubOk(p, "CRM", "upsertContact", [{ email, ...(phone ? { phone } : {}) }])).contact.id as string;
   const emailConsent = async (id: string) => (await A.get(`/contacts/${id}/consent`, staff)).body.consent.marketing.email;
-  const ask = async (to: string, subject: string, purpose = "marketing") => (await stubOk(p, "GATE", "send", [{ to: [to], purpose, subject, html: `<p>${subject}</p>`, text: subject }])).approvalId as string;
-  // The one recipient's outcome once the send was approved.
-  const outcome = async (id: string) => (await k.get(`/test/sends/${id}`)).body.recipients[0] as { status: string; reason: string | null };
+  const call = (binding: string, method: string, args: unknown[]) => stubOk(p, binding, method, args);
+  // Each approval's item and email, so approving can send it.
+  const asked = new Map<string, { item: string; mail: Mail }>();
+  const ask = async (to: string, subject: string, purpose: Mail["purpose"] = "marketing") => {
+    const mail: Mail = { to: [to], purpose, subject, html: `<p>${subject}</p>`, text: subject };
+    const t = await askMail(call, p, mail);
+    asked.set(t.approvalId, { item: t.item, mail });
+    return t.approvalId;
+  };
+  // The one recipient's outcome once the item was approved and sent.
+  const outcome = async (id: string) => (await k.get(`/test/sends/${id}`)).body.sends[0] as { status: string; reason: string | null };
   const sentFor = async (id: string) => (await fakeLog(p)).filter((e) => e.binding === "OUTBOUND" && e.args[0].approvalId === id);
+  // Approves in the inbox, then the plugin sends to each contact.
   const approveFull = async (id: string, as: Session = owner) => {
     const card = (await A.get(`/approvals/${id}`, as)).body.approval;
-    return decide(id, "approve", { as, digest: await payloadDigest(card.payload) });
+    const r = await decide(id, "approve", { as, digest: await payloadDigest(card.payload) });
+    const a = asked.get(id)!;
+    if (r.status === 200) await sendMail(call, a.item, a.mail);
+    return r;
   };
 
   test("an email shows its recipients on the card, is sent only after approval, and is recorded on the timeline", async () => {
     const id = await ask(contactId, "Spring news");
     const a = (await A.get(`/approvals/${id}`, owner)).body.approval;
     assert.equal(a.scope, "gate.send");
-    assert.equal(a.payload.kind, "email_send");
+    assert.equal(a.payload.kind, "email_item");
     assert.equal(a.payload.recipients, 1);
     assert.deepEqual(a.payload.sample, [{ contactId, name: "Client N", email: "client-n@example.com" }]);
     assert.deepEqual(await sentFor(id), [], "nothing sent while pending");
@@ -580,7 +592,7 @@ describe("gate.send: email to contacts after sign-off, consent and the address c
     assert.equal(sent[0].args[0].to, "client-n@example.com");
     const entry = (await stubOk(p, "CRM", "getHistory", [contactId])).find((h: any) => h.kind === "message.sent");
     assert.equal(entry.source, "core");
-    assert.equal(entry.summary.text, `Email "Spring news" sent to client-n@example.com, approved in ${id}`);
+    assert.equal(entry.summary.text, `Email "Spring news" sent to client-n@example.com, under approval ${id}`);
   });
 
   test("negative: when the channel reports a failure, nothing is recorded as sent", async () => {
@@ -654,19 +666,26 @@ describe("gate.send: email to contacts after sign-off, consent and the address c
     assert.equal(same.contact.id, c.contact.id);
   });
 
-  test("negative: an unknown contact, no reachable address, an empty list and a bad purpose are refused before a ticket exists", async () => {
+  test("negative: an unknown contact, no reachable address and an empty audience are refused before a ticket exists; a send of an item never approved, or with another purpose, is refused", async () => {
     const phoneOnly = (await stubOk(p, "CRM", "upsertContact", [{ phone: "+15550100121" }])).contact.id;
-    const base = { purpose: "marketing", subject: "x", html: "<p>x</p>", text: "x" };
-    for (const [msg, re] of [
-      [{ ...base, to: ["nope"] }, /no contact has the id nope/],
-      [{ ...base, to: [phoneOnly] }, /none of these contacts has an email address/],
-      [{ ...base, to: [] }, /to must be a list/],
-      [{ ...base, to: [contactId], purpose: "offers" }, /purpose must be/],
+    for (const [to, re] of [
+      [["nope"], /no contact in the audience exists/],
+      [[phoneOnly], /none of the contacts in the audience has an email address/],
+      [[], /the audience must be a list of contact ids/],
     ] as const) {
-      const r = await stub(p, "GATE", "send", [msg]);
-      assert.equal(r.ok, false, JSON.stringify(msg));
+      const item = await stubOk(p, "STORE", "save", [`${p}.mail`, { name: "x", data: { subject: "x", html: "<p>x</p>", text: "x", to } }]);
+      const r = await stub(p, "GATE", "ask", [{ item: item.id }]);
+      assert.equal(r.ok, false, JSON.stringify(to));
       assert.match(r.error!, re);
     }
+    const item = await stubOk(p, "STORE", "save", [`${p}.mail`, { name: "x", data: { subject: "x", html: "<p>x</p>", text: "x", to: [contactId] } }]);
+    const send = { under: item.id, to: contactId, subject: "x", html: "<p>x</p>", text: "x" };
+    assert.match((await stub(p, "GATE", "send", [send])).error!, /this item is not approved/);
+    const t = await stubOk(p, "GATE", "ask", [{ item: item.id }]);
+    assert.match((await stub(p, "GATE", "send", [send])).error!, /waiting for approval/);
+    const card = (await A.get(`/approvals/${t.approvalId}`, owner)).body.approval;
+    assert.equal((await decide(t.approvalId, "approve", { as: owner, digest: await payloadDigest(card.payload) })).status, 200);
+    assert.match((await stub(p, "GATE", "send", [{ ...send, purpose: "transactional" }])).error!, /purpose must be marketing or left out/);
   });
 
   test("negative: http.send refuses a header with a line break or control character, or a bad name, before a ticket exists", async () => {

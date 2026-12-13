@@ -12,13 +12,13 @@ A plugin writes the page: its own HTML, CSS and scripts. The kernel freezes the 
 | `worker/kernel/assets.ts` | Public images (`/_os/a/<id>`) |
 | `worker/kernel/unsubscribe.ts`, `suppression.ts` | The unsubscribe link and provider events (docs/kernel.md section 19) |
 
-Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin publishes a styled page with a form, posts make contacts, the visit is kept, keep rules fill contact fields, a standing rule thanks each visitor), `scripts/site-snippet.test.ts`, `scripts/deploy.test.ts`.
+Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin publishes a styled page with a form, posts make contacts, the visit is kept, keep rules fill contact fields, an approved thank-you automation thanks each visitor), `scripts/site-snippet.test.ts`, `scripts/deploy.test.ts`.
 
 ## 1. In short
 
 - A plugin with `gate.publish` calls `GATE.publish({ path, title, html, css?, form? })`. The card shows the whole page in a sandboxed frame. After an Owner's yes the page is live at `path` on the business site.
 - A form on the page posts to `/_os/f<path>`. The kernel checks it, finds or makes the contact, records consent if the box was ticked, applies the page's keep rules, keeps the raw visit on the contact's timeline, and sends `form.sent` to the plugin that published the page.
-- The plugin reacts in its `form.sent` handler, or with a standing rule (`GATE.rule({ on: "form.sent", send })`) that emails each visitor an approved message.
+- The plugin reacts in its `form.sent` handler. To email the visitor, it sends an item of an automation kind (`approval: { on: "form.sent" }`, docs/store.md section 9), approved once, to the contact of that post.
 
 ## 2. The shape
 

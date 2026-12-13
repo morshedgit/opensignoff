@@ -547,13 +547,27 @@ type Gated = {
   performed(name: string, marker: string): Promise<number>;
 };
 
+// gate.send: the item and contact asked for, by marker.
+const gateItems = new Map<string, { item: string; to: string }>();
 const GATED: Record<string, Gated> = {
-  // "performed" means the test outbound channel (FakeCore log, binding
-  // OUTBOUND) was asked to send the email to a real contact.
+  // Issue #244: the ticket approves an item; the plugin then sends under it.
+  // "performed" means the plugin tried to send the item to its contact and
+  // the test outbound channel (FakeCore log, binding OUTBOUND) was asked to
+  // send it: refused while pending or rejected, and once only.
   "gate.send": {
-    bundle: (name) => bundle({ name, scopes: ["gate.send", "crm.contacts.write"] }),
-    call: async (name, marker) => callStub(name, "GATE", "send", [{ to: [await contactFor(name)], subject: marker, html: `<p>${marker}</p>`, text: marker, purpose: "transactional" }]),
-    performed: async (name, marker) => (await fakeLog(name)).filter((e) => e.binding === "OUTBOUND" && JSON.stringify(e.args).includes(marker)).length,
+    bundle: (name) => bundle({ name, scopes: ["gate.send", "crm.contacts.write"], mail: true }),
+    call: async (name, marker) => {
+      const to = await contactFor(name);
+      const item = await callStub(name, "STORE", "save", [`${name}.notice`, { name: marker, data: { subject: marker, html: `<p>${marker}</p>`, text: marker, to: [to] } }]);
+      assert.equal(item.ok, true, JSON.stringify(item));
+      gateItems.set(marker, { item: item.value.id, to });
+      return callStub(name, "GATE", "ask", [{ item: item.value.id }]);
+    },
+    performed: async (name, marker) => {
+      const g = gateItems.get(marker);
+      if (g) await callStub(name, "GATE", "send", [{ under: g.item, to: g.to, subject: marker, html: `<p>${marker}</p>`, text: marker }]);
+      return (await fakeLog(name)).filter((e) => e.binding === "OUTBOUND" && JSON.stringify(e.args).includes(marker)).length;
+    },
   },
   "http.write": {
     bundle: (name) =>
@@ -677,19 +691,22 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
   test("negative: a queued send does nothing once an upgrade removed its scope", async () => {
     const name = uniqueName("gate");
     const http = { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Key.", hosts: ["api.partner.test"] }] };
-    await install(bundle({ name, scopes: ["http.read", "http.write", "gate.send", "crm.contacts.write"], http }));
+    await install(bundle({ name, scopes: ["http.read", "http.write", "gate.send", "crm.contacts.write"], http, mail: true }));
     await k.post(`/test/plugins/${name}/credentials`, { name: "partner-key", secret: SECRET });
     const m = `d${++pathCounter}`;
     const send = await callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${m}`, method: "POST", purpose: "x", credential: "partner-key" }]);
     const msg = await GATED["gate.send"].call(name, m);
     const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, version: "1.0.1", scopes: ["http.read"], http }) });
     await approveOk(up.body.ticket.approvalId);
-    for (const [id, scope] of [[send.value.approvalId, "http.write"], [msg.value.approvalId, "gate.send"]]) {
-      const res = await approve(id);
-      assert.equal(res.status, 200, JSON.stringify(res.body));
-      assert.equal(res.body.approval.result.value.ok, false);
-      assert.match(res.body.approval.result.value.error, new RegExp(`no longer holds ${scope}`));
-    }
+    const res = await approve(send.value.approvalId);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.approval.result.value.ok, false);
+    assert.match(res.body.approval.result.value.error, /no longer holds http\.write/);
+    // A send approval ends with the upgrade itself (issue #244): nothing is left to approve.
+    const late = await approve(msg.value.approvalId);
+    assert.equal(late.status, 409, JSON.stringify(late.body));
+    assert.equal(late.body.approval.state, "withdrawn");
+    assert.match(late.body.approval.withdrawnReason, /no longer holds gate\.send/);
     assert.deepEqual(hitsFor(`/${m}`), []);
     assert.equal(await GATED["gate.send"].performed(name, m), 0);
   });
@@ -866,7 +883,7 @@ describe("FakeCore is off unless the test harness turns it on", () => {
   test("without FAKE_CORE_ON, the stubs use the real modules, and an approved email is not sent (no channel configured)", async () => {
     await businessSet(real);
     const name = uniqueName();
-    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "gate.send"] }) })).body.ticket;
+    const ticket = (await real.post("/test/plugins/install", { bundle: bundle({ name, scopes: ["crm.contacts.write", "gate.send"], mail: true }) })).body.ticket;
     const ok = await real.post(`/test/approvals/${ticket.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(ok.body.approval.result.value.ok, true, JSON.stringify(ok.body));
     const call = async (binding: string, method: string, args: unknown[]) => {
@@ -879,11 +896,15 @@ describe("FakeCore is off unless the test harness turns it on", () => {
     assert.equal(up.value.created, true);
     const got = await call("CRM", "getContact", [up.value.contact.id]);
     assert.equal(got.value.email, "real@example.com");
-    const msg = await call("GATE", "send", [{ to: [up.value.contact.id], subject: "hello", html: "<p>hello</p>", text: "hello", purpose: "transactional" }]);
+    const item = await call("STORE", "save", [`${name}.notice`, { name: "hello", data: { subject: "hello", html: "<p>hello</p>", text: "hello", to: [up.value.contact.id] } }]);
+    assert.equal(item.ok, true, JSON.stringify(item));
+    const msg = await call("GATE", "ask", [{ item: item.value.id }]);
     assert.equal(msg.ok, true, JSON.stringify(msg));
     const sent = await real.post(`/test/approvals/${msg.value.approvalId}/approve`, { userId: "owner-1" });
     assert.equal(sent.body.approval.state, "approved");
-    const status = await call("GATE", "sendStatus", [msg.value.approvalId]);
+    const one = await call("GATE", "send", [{ under: item.value.id, to: up.value.contact.id, subject: "hello", html: "<p>hello</p>", text: "hello" }]);
+    assert.notEqual(one.value?.status, "sent", JSON.stringify(one));
+    const status = await call("GATE", "status", [item.value.id]);
     assert.equal(status.value.sent, 0, JSON.stringify(status));
     const log = await real.get("/test/fake-core/log");
     assert.equal(log.status, 500, "FakeCore itself is unreachable");

@@ -7,9 +7,9 @@ The kernel has one store for things people and plugins make (a template, a list,
 | `worker/kernel/kinds.ts` | A kind and its fields, the field checks (pure: the kernel, the preview and the tests load it) |
 | `worker/kernel/things.ts` | The store as the app, MCP and plugins use it: kinds from installed plugins, create, change, list, read, delete |
 | `worker/kernel/store.ts` | The store's tables; only this module reads or writes them |
-| `worker/kernel/sends.ts`, `pages.ts`, `forms.ts` | The gate (section 4) |
+| `worker/kernel/sends.ts`, `pages.ts`, `forms.ts` | The gate (section 4); approvable items and sending under them (section 9) |
 
-Tests: `scripts/slim-core.test.ts` (plugins for templates, segments and campaigns, written as an AI client would, use the store and the gate), `scripts/thing-preview.test.ts` (section 8, and a kind's `menu` and `list`), `scripts/shell.test.ts` (the menu sections and the list screen), `scripts/kernel.test.ts`, `scripts/contract.test.ts`.
+Tests: `scripts/slim-core.test.ts` (plugins for templates, campaigns, a page and a thank-you automation, written as an AI client would, use the store and the gate), `scripts/approvable-kinds.test.ts` (section 9), `scripts/thing-preview.test.ts` (section 8, and a kind's `menu` and `list`), `scripts/shell.test.ts` (the menu sections and the list screen), `scripts/kernel.test.ts`, `scripts/contract.test.ts`.
 
 ## 1. Kinds
 
@@ -73,25 +73,24 @@ Uninstalling keeps them with the plugin's kept database for 30 days, unseen whil
 
 ## 3. Links
 
-A `link` field holds the id of another thing: one of the plugin's own kinds by its short name, or any kind by its full name. Links are live inside the store: a thing shows its target as it is now. A thing can be deleted while others link to it; reading them shows the link as gone. Once a plugin hands content to the gate, it is frozen there: changing a thing afterwards changes nothing that goes out.
+A `link` field holds the id of another thing: one of the plugin's own kinds by its short name, or any kind by its full name. Links are live inside the store: a thing shows its target as it is now. A thing can be deleted while others link to it; reading them shows the link as gone. An approved item (section 9) is frozen by its digest, which covers its own name and data, not the things it links to: keep what is sent on the item itself.
 
 ## 4. The gate
 
-Three verbs. Each freezes what it is given, puts it on an approval card with the real content, and does it only after a yes.
+What leaves the system goes through the gate with a person's sign-off.
 
-| Verb | Stub | Who approves | Docs |
+| What | Stub | Who approves | Docs |
 |------|------|--------------|------|
-| Send one email to a list of contacts | `GATE.send` | Owner or Marketer | docs/kernel.md section 21 |
-| A standing rule: on an event, email the contact it names | `GATE.rule` | Owner or Marketer, once | docs/kernel.md section 21 |
+| Email: an item of an approvable kind (a one-time email, a campaign, an automation), approved once, then sent by the plugin to each person it covers | `GATE.ask`, then `GATE.send` | Owner or Marketer, once per item | section 9, docs/kernel.md section 21 |
 | Publish a page | `GATE.publish` | Owner | docs/public.md section 6 |
 | Receive a form post on a published page | (the public router) | the page's approval | docs/public.md section 7 |
 
 Each has two checks:
 
-- **Ask**, before a ticket exists: the content's shape and size, the recipients or path, the business identity and sender for email, the keep rules for a page. A problem throws and nothing is queued.
-- **Release**, after the yes, each time something leaves: for email, per recipient, the address still the contact's, the suppression list, consent for marketing, the business unchanged, a channel connected, the daily limit; for a page, that the plugin still holds the scope and the path is still its own.
+- **Ask**, before a ticket exists: for email, the item's kind declares approval and is the plugin's, the audience resolves to at least one contact with an address, the business identity and sender are set; for a page, the content's shape and size, the path, the keep rules. A problem throws and nothing is queued.
+- **Release**, after the yes, each time something leaves: for email, the item still approved and unchanged, the contact one it was approved for and not yet sent it, then per person the address still the contact's, the suppression list, consent for marketing (none on the do-not-contact list), the business unchanged, a channel connected, the daily limit; for a page, that the plugin still holds the scope and the path is still its own.
 
-A plugin that builds a campaign therefore keeps its template and its list in the store (its own kinds), finds the recipients with `CRM.searchContacts`, and calls `GATE.send` with the rendered subject, HTML and text. The kernel never renders or interprets a template.
+A plugin that builds a campaign therefore declares a campaign kind with `approval` whose items hold the content and the audience (contact ids or a contact search), asks for one item's approval, and once it is approved renders each person's email and sends it with `GATE.send`. The kernel never renders or interprets a template.
 
 ## 5. Plugins declare the kinds
 
@@ -119,10 +118,10 @@ A manifest field `store` (docs/contract.md section 3):
 
 An email that goes through the gate has both parts, written by the plugin:
 
-- **`html`**: the whole email, styles, images and fonts from any address. It goes out exactly as approved; the kernel adds only its footer before the last `</body>`, and for marketing email the `os_s` marker on links to the business site (docs/kernel.md section 11).
+- **`html`**: the whole email, styles, images and fonts from any address, rendered by the plugin for one person. The kernel adds only its footer before the last `</body>`, and for marketing email the `os_s` marker (the send's id) on links to the business site (docs/kernel.md section 11).
 - **`text`**: the plain-text version, for mail apps that show no HTML. The kernel adds the same footer as text.
-- **Images** a person uploaded are linked at `<public origin>/_os/a/<id>`; approving the email makes them public there (docs/public.md section 11). Images from any other address are the plugin's choice.
-- **The card** shows the email twice, each in a sandboxed frame without scripts and without same-origin access (`GET /api/approvals/:id/content`): as it is sent, with its styles, and with every style refused (`/content/bare`), as some mail apps show it. Text a style hides in the first view shows in the second. The text version is shown under them. The digest covers the document and the text.
+- **Images** a person uploaded are linked at `<public origin>/_os/a/<id>`; approving an item makes the uploads its text fields link to public there (docs/public.md section 11), so put every image the emails use in the item. Images from any other address are the plugin's choice.
+- **The card** shows the item's card fields as text and, when the kind names one, the plugin's samples View in a sealed frame (section 9). The digest covers the card as shown.
 
 ## 7. A plugin's view
 
@@ -149,3 +148,55 @@ The core renders no HTML of its own: a preview is the plugin's job. A kind that 
 | `GET /api/store/:kind/:id/view` | any role | the kind's preview View for this thing, for a frame |
 
 A srcdoc frame would inherit the app's own CSP (`img-src 'self'; style-src 'self'`) and show the email without its images and styles, so every preview is a kernel document.
+
+## 9. Approvable kinds
+
+What goes out is a one-time email, a campaign or an automation, and whichever it is, approving it is enough. The kernel does not know which: a plugin registers a kind that needs approval, and the kernel knows only that a person approved one item of it. Each person's email is the plugin's work, so values such as "Hi Ann" are rendered by the plugin.
+
+**Register.** A kind declares `approval` (docs/contract.md section 3), with the `gate.send` scope:
+
+```json
+{ "name": "campaign", "title": "Campaign", "plural": "Campaigns",
+  "fields": [
+    { "name": "subject", "title": "Subject", "type": "text", "required": true },
+    { "name": "html", "title": "HTML", "type": "html", "required": true },
+    { "name": "text", "title": "Plain text", "type": "longtext", "required": true },
+    { "name": "audience", "title": "Audience", "type": "json", "required": true }
+  ],
+  "approval": { "purpose": "marketing", "card": { "fields": ["subject", "text"], "samples": "samples" }, "audience": "audience" } }
+```
+
+The audience field holds a list of contact ids or a contact search (`{ "tags": ["news"] }`, the `searchContacts` shape). An automation has `"on": "form.sent"` in place of `audience`.
+
+**Ask.** `GATE.ask({ item })` from the plugin, or `request_send_approval { id }` over MCP. The kernel:
+
+- freezes a digest of the item (its name and data);
+- resolves the audience to a fixed list of contacts now, with the plugin's own search rights (at most the recipient limit; a search that matches more is refused); contacts with no email address are left out, and ids whose contact no longer exists are skipped, both counted on the card;
+- makes one card: the kind's card fields, the samples View in a sealed frame (`GET /api/approvals/:id/samples` runs the View's source with `{ id }`, the item's id, read-only: only the read stubs and `GATE.status`, so it cannot send, ask, emit, write to the store or the contacts, or reach the network; it can still write its own plugin database through `ctx.sql`), the audience whatever `card.fields` lists (the recipient count with the first few names, and the search criteria if the audience is a search), the purpose, the business the footer names, and this sentence: "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."
+
+An approval has no expiry: it stays active until it is withdrawn, the item changes, or the plugin loses the kind, its `approval` or `gate.send`.
+
+Approve, Reject and Request changes work as for any ticket; Owners and Marketers decide. The pending cap counts it like any send request.
+
+**Send.** `GATE.send({ under, to, subject, html, text, purpose? })`, one call per person. The kernel refuses (the call throws) unless:
+
+- the item is approved, and its digest is unchanged: saving the item again ends the approval (state `changed`), pending or active;
+- `to` is in the frozen list, or for an automation is the contact of the `form.sent` being handled (section below);
+- the plugin still holds `gate.send`;
+- this item was not already sent to this contact, and is not waiting to go (for an automation, for this post). Only an email `sent`, `queued`, `sending` or `unknown` counts: one `skipped` (for example no consent yet), `failed` or `cancelled` frees the contact, so the plugin may send to them again, for example after they opt in or after a re-approval. Once per contact is per item, across approvals: approving an edited item again sends nothing twice to the people already sent it.
+- a channel is connected and the business name and address are the ones approved; otherwise the send is refused before anything is recorded.
+
+The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.
+
+Then every check for one person applies, as for any email: consent and stops for marketing, the suppression list, the do-not-contact list for marketing, the footer, the unsubscribe link and List-Unsubscribe headers on marketing, the daily limit (an email over it is `queued` for the next day), the pending cap at the ask. Links to the business site carry `os_s`, the send's id. Each email sent is a `message.sent` entry on the contact's timeline.
+
+`GATE.status(item)` gives the latest approval's state and `unsent`, the contacts approved for and not yet sent it, so a plugin's send action loops over `unsent`.
+
+**Automations.** A kind with `"on": "form.sent"` (a thank-you) has no audience. Once an item is approved, the plugin's `form.sent` handler (or a workflow it starts) may send it to the contact of that post: the kernel reads the post from the call's causation chain, so only a `form.sent` on the plugin's own page, posted after the approval, counts, and only its contact. Once per post. A transactional automation needs no consent. `on` takes only `form.sent`, the one event a person outside causes, so nothing the plugin or the kernel raises can set it off again and again.
+
+**Withdraw.** An Owner or a Marketer withdraws an active approval: Withdraw on the card in the approval list, `POST /api/approvals/:id/withdraw`, or MCP `withdraw_approval`. Sending stops at once, queued emails included (they end `cancelled`). Uninstalling the plugin withdraws its approvals and cancels its queued emails, and so does an upgrade that drops `gate.send`, the kind, or the kind's `approval`. The approval list is where approvals are seen and withdrawn: each send card shows where its approval stands (`active`, `changed`, `withdrawn`, `replaced`) and how many emails went out under it.
+
+| Route | Access | |
+|-------|--------|---|
+| `GET /api/approvals/:id/samples` | any role that may read the ticket | the kind's samples View for this item, for a frame |
+| `POST /api/approvals/:id/withdraw` | Owner, Marketer | withdraws an active send approval; `409 approval.not_active` otherwise |

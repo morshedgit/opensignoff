@@ -33,7 +33,7 @@ describe("event-checkin: the bundle", () => {
   });
 
   test("asks only for the scopes it uses; sending goes through the gate", () => {
-    assert.deepEqual([...manifest().scopes].sort(), ["crm.contacts.write", "crm.timeline.write", "events.emit", "gate.send", "workflows.run"]);
+    assert.deepEqual([...manifest().scopes].sort(), ["crm.contacts.write", "crm.timeline.write", "events.emit", "gate.send", "store.write", "workflows.run"]);
   });
 
   test("the follow-up asks for the thank-you at 24 hours and the reminder on day 18", () => {
@@ -63,14 +63,19 @@ describe("event-checkin: installed", () => {
     assert.ok(list.rows.some((row) => row.contactId === r.contactId));
   });
 
-  test("sendThanks asks for one sign-off for exactly that email; nothing is sent before it", async () => {
+  test("sendThanks asks for one sign-off for exactly that email; nothing is sent before it, and it goes once approved", async () => {
     const { contactId } = await t.act<{ contactId: string }>("checkIn", { name: "Ben Visitor", phone: "+1 555 010 0102", email: "ben@example.test", session: "tour", interest: "classes" });
     const { approvalId } = await t.act<{ approvalId: string }>("sendThanks", { contactId });
     const card = (await t.approvals()).find((a) => a.approvalId === approvalId);
     assert.equal(card?.state, "pending");
-    assert.equal(card?.payload.kind, "email_send");
-    assert.equal(card?.payload.subject, "Thanks for coming");
+    assert.equal(card?.payload.kind, "email_item");
+    assert.equal(card?.payload.fields.find((f: { name: string }) => f.name === "subject")?.value, "Thanks for coming");
     assert.equal(card?.payload.purpose, "transactional");
+    assert.equal(card?.payload.recipients, 1);
     assert.equal((await t.sent()).length, 0);
+    // Approved: the plugin's approvalDecided handler sends it.
+    await t.decide(approvalId, "approve");
+    await t.until("the thank-you is sent", async () => (await t.sent()).length === 1);
+    assert.equal((await t.sent())[0].to, "ben@example.test");
   });
 });

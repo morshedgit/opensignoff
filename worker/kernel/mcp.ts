@@ -42,7 +42,7 @@ export const MCP_SERVER_INFO = { name: "opensignoff", version: "0.1.0" };
 export const SERVER_INSTRUCTIONS = [
   "opensignoff is a small-business platform that extends itself with plugins. You write plugins and run work through these tools; a person signs off on everything that installs, sends, publishes or spends.",
   "Start with get_contract before writing a plugin. Then validate_plugin, preview_plugin (a throwaway sandbox with no real data and no sends), and request_install, which only puts the plugin in the approval inbox.",
-  "The core keeps contacts, approvals and a store whose kinds plugins declare. Everything else (templates, segments, campaigns, pages, forms) is a plugin you write: it asks the gate to send an email, publish a page or keep a standing rule, and a person signs off.",
+  "The core keeps contacts, approvals and a store whose kinds plugins declare. Everything else (templates, segments, campaigns, automations, pages, forms) is a plugin you write. What it sends is an item of a kind it declares with approval (a one-time email, a campaign, an automation): a person approves the item once, then the plugin sends it to each person it covers. A page goes out when a person approves it.",
   "Only the approve tool decides, and only when an Owner turned on approving for this token. It asks your user in your client, but the kernel cannot tell who answers: anything holding a token with approving on can approve what its user's role may decide. Without the switch, or when your client cannot ask, your user decides in the inbox at the link request tools return.",
   UNTRUSTED_NOTE,
 ].join("\n\n");

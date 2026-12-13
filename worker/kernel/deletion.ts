@@ -81,7 +81,7 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   }
 
   const counts = async (table: string) => (await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE contact_id = ?`).bind(contact.id).first<{ n: number }>())!.n;
-  const sendsEnded = (await db.prepare("SELECT COUNT(*) AS n FROM send_recipients WHERE contact_id = ? AND status = 'queued'").bind(contact.id).first<{ n: number }>())!.n;
+  const sendsEnded = (await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE contact_id = ? AND status = 'queued'").bind(contact.id).first<{ n: number }>())!.n;
   const timelineEntries = await counts("timeline");
   const consentRecords = await counts("contact_consents");
 
@@ -114,10 +114,11 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     ...sweep("plugin_log", ["message", "data"]),
     ...sweep("notifications", ["title", "body"]),
     ...sweep("workflow_runs", ["outcome"]),
-    // The contact leaves every send's frozen list (its address with it),
-    // whatever the send's state, so a send waiting for sign-off or still
-    // sending never reaches it.
-    db.prepare("DELETE FROM send_recipients WHERE contact_id = ?").bind(contact.id),
+    // The contact leaves every approval's frozen list (its address with it)
+    // and every email to it goes, sent or queued, so nothing waiting or
+    // approved later reaches it.
+    db.prepare("DELETE FROM item_audience WHERE contact_id = ?").bind(contact.id),
+    db.prepare("DELETE FROM sends WHERE contact_id = ?").bind(contact.id),
     db.prepare("INSERT INTO contact_deletions (id, deleted_by, deleted_at, event_id, counts) VALUES (?, ?, ?, NULL, ?)").bind(id, by.userId, now, JSON.stringify({ timelineEntries, consentRecords, approvalsWithdrawn: 0, sendsEnded, approvalsCleaned: 0 })),
     ...expected.map((e) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?)").bind(id, e.plugin, e.status, now)),
   ]);

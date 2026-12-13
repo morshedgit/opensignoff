@@ -6,6 +6,7 @@ import type { KernelEnv } from "./env.ts";
 import { linksOf, mergeData, nameProblem, type FieldDecl, type Kind } from "./kinds.ts";
 import { untrustedData, untrustedText } from "./mcp-shared.ts";
 import { installedPlugins } from "./registry.ts";
+import { itemSaved } from "./sends.ts";
 import { deleteThing, getThing, getThings, insertThing, linkedFrom, listThings, StoreChanged, StoreFull, updateThing, type ListOptions, type Thing } from "./store.ts";
 
 export class ThingError extends Error {
@@ -56,6 +57,7 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
         ...(k.preview ? { preview: k.preview } : {}),
         ...(k.menu ? { menu: { section: k.menu.section, ...(k.menu.order !== undefined ? { order: k.menu.order } : {}) } } : {}),
         ...(list ? { list } : {}),
+        ...(k.approval && effectiveScopes(p.manifest.scopes).includes("gate.send") ? { approval: { ...k.approval, purpose: k.approval.purpose ?? "marketing" } } : {}),
         fields: k.fields.map((f) => ({ ...f, ...(f.to ? { to: resolveTo(p.name, f.to) } : {}) }) as FieldDecl),
       });
     }
@@ -109,7 +111,12 @@ export async function saveThing(env: KernelEnv, kindName: string, input: SaveInp
   const by = actor.kind === "user" ? actor.userId : null;
   const links = linksOf(kind, merged.data);
   try {
-    if (before) return await updateThing(env, before.id, { name: name as string, data: merged.data, by, links, ...(typeof input.revision === "number" ? { revision: input.revision } : {}) });
+    if (before) {
+      const saved = await updateThing(env, before.id, { name: name as string, data: merged.data, by, links, ...(typeof input.revision === "number" ? { revision: input.revision } : {}) });
+      // A change to an approvable item ends its approval (sends.ts).
+      if (kind.approval) await itemSaved(env, saved);
+      return saved;
+    }
     const owner = actor.kind === "plugin" ? actor.manifest.name : "core";
     return await insertThing(env, { kind: kind.name, owner, name: name as string, data: merged.data, by, links });
   } catch (err) {
@@ -127,6 +134,7 @@ export async function removeThing(env: KernelEnv, kindName: string, id: string, 
   if (actor.kind === "plugin" && kind.owner !== actor.manifest.name) throw new ThingError(403, "store.forbidden", [`plugin ${actor.manifest.name} deletes only things of its own kinds`]);
   // What linked to it keeps the link; reading it shows the target as gone.
   await deleteThing(env, id);
+  if (kind.approval) await itemSaved(env, null, id);
 }
 
 // ---------------------------------------------------------------------------
@@ -174,5 +182,5 @@ export async function listThingViews(env: KernelEnv, kindName: string, o: ListOp
 }
 
 export function kindView(k: Kind) {
-  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), fields: k.fields };
+  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), ...(k.approval ? { approval: k.approval } : {}), fields: k.fields };
 }

@@ -1,36 +1,48 @@
-// The gate's send verb (contract gate.send, docs/kernel.md "The gate").
+// The gate's send verb (contract gate.send, docs/kernel.md "The gate",
+// docs/store.md section 9). The kernel does not know what a campaign, a
+// one-time email or an automation is. A plugin's store kind declares
+// `approval`; an item of that kind is what a person approves, and that one
+// approval is enough for everything the plugin sends under it.
 //
-// - GATE.send: a plugin asks to email one message to a list of contacts. The
-//   kernel freezes the message (subject, HTML, text, purpose), the business
-//   the footer names and the recipients (each contact's id and address), and
-//   asks an Owner or a Marketer. After a yes it sends, one recipient at a
-//   time, each checked again then: the address is still the contact's, it is
-//   not suppressed, and a marketing email needs the contact's consent. The
-//   daily sending limit applies; what is over it waits for the next UTC day.
-// - GATE.rule: a standing rule, approved once: when the event `on` is
-//   delivered to the plugin and names a contact (payload.contactId), the
-//   kernel sends the rule's exact email to that contact, with no further
-//   approval and through the same per-recipient checks. Once per rule and
-//   event, so an event delivered twice sends once. Asking again for the same
-//   `on` replaces the rule once the new one is approved.
+// - ask (askItem): freezes a digest of the item's name and fields, fixes
+//   who it may go to (its audience field resolved to contacts with their
+//   addresses, or for an automation the contact of each later form post),
+//   and puts one card in the inbox.
+// - approve (performItemApproval): the item's approval becomes active,
+//   replacing an earlier one of the same item.
+// - send (sendUnder): one email the plugin rendered, to one contact, under
+//   an active approval. The item must be unchanged since, the contact one it
+//   was approved for, the plugin still holding gate.send, and this item not
+//   already sent to this contact (an automation: for this form post). Then
+//   each message goes through the per-recipient checks below.
+// - withdraw (withdrawItemApproval): an Owner or a Marketer stops it; what
+//   is still queued under it is cancelled. A save that changes the item, its
+//   deletion, the plugin's uninstall, or losing gate.send stop it too.
 //
-// The card shows exactly what goes out (approvals.ts shellPayload): the
-// email as a whole document with the footer, the recipient count and a few
-// of them. Its digest covers all of it, so what is approved is what is sent.
-import { markHtml, markText } from "./forms.ts";
-import type { ApprovalTicket, EmailContent, RuleStatus, SendStatus } from "../../contract/v0/types.ts";
-import { effectiveScopes } from "../../contract/v0/validate.ts";
-import { approvalQueue, PENDING_LIMIT_ERROR, type Approval } from "./approvals.ts";
+// Delivery (deliverSends, also the cron) checks each message again when it
+// goes: the approval still active and the item unchanged, the address still
+// the contact's, no suppression, consent for marketing, the business in the
+// footer unchanged, and the daily limit (what is over it waits for the next
+// UTC day). Marketing email gets the unsubscribe footer and headers, and
+// links to the business site get the os_s marker naming the message.
+import { FORM_SENT_EVENT, markHtml, markText } from "./forms.ts";
+import type { ApprovalTicket, Contact, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
+import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
+import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
+import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
 import * as crm from "./crm.ts";
-import { emailFooter, emailHtml, FOOTER_LINK_STANDIN, getEmailSender } from "./email-channel.ts";
+import { getEmailSender } from "./email-channel.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
-import { pluginLog } from "./events.ts";
+import type { Cause } from "./events.ts";
+import type { Kind } from "./kinds.ts";
 import { resolveChannel } from "./outbound.ts";
 import { database } from "./schema.ts";
 import { noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
+import { getThing, type Thing } from "./store.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
 import { publishAssets } from "./assets.ts";
+import { kindNamed, ThingError } from "./things.ts";
 
 export const SEND_SCOPE = "gate.send";
 export const SUBJECT_MAX = 200;
@@ -43,7 +55,7 @@ const bad = (m: string): never => {
   throw new SendInputError(m);
 };
 
-type Business = { name: string; address: string };
+export type Business = { name: string; address: string };
 
 export async function businessNow(env: KernelEnv): Promise<Business | null> {
   const db = await database(env);
@@ -62,28 +74,6 @@ export async function emailProblem(env: KernelEnv): Promise<string | null> {
   return null;
 }
 
-// The message as the plugin gave it, checked.
-export function checkContent(input: unknown, where = ""): EmailContent {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) bad(`${where}the email must be an object`);
-  const o = input as Record<string, unknown>;
-  const { subject, html, text, purpose } = o;
-  if (typeof subject !== "string" || subject.trim() === "" || subject.length > SUBJECT_MAX || /[\r\n]/.test(subject)) bad(`${where}subject must be one line of 1 to ${SUBJECT_MAX} characters`);
-  if (typeof html !== "string" || html.trim() === "" || html.length > HTML_MAX) bad(`${where}html must be 1 to ${HTML_MAX} characters`);
-  if (typeof text !== "string" || text.trim() === "" || text.length > TEXT_MAX) bad(`${where}text must be 1 to ${TEXT_MAX} characters`);
-  if (purpose !== "marketing" && purpose !== "transactional") bad(`${where}purpose must be "marketing" or "transactional"`);
-  return { subject: subject as string, html: html as string, text: text as string, purpose: purpose as EmailContent["purpose"] };
-}
-
-// The email as one document with the footer, as the card shows it (the
-// personal unsubscribe link stands in) and the text with its footer.
-export function cardEmail(c: EmailContent, business: Business): { document: string; text: string } {
-  const marketing = c.purpose === "marketing";
-  return {
-    document: emailHtml(c.html, { business, marketing, unsubscribeUrl: marketing ? "standin" : null }),
-    text: `${c.text}\n\n${emailFooter(business, marketing, marketing ? FOOTER_LINK_STANDIN : null)}\n`,
-  };
-}
-
 // A gated ask goes into the queue only while the plugin has fewer send
 // requests waiting than the Owner's cap.
 export async function queueSend(env: KernelEnv, ticket: { plugin: string; scope: string; title: string; request: unknown; runBy: string | null }): Promise<ApprovalTicket> {
@@ -98,74 +88,161 @@ export async function queueSend(env: KernelEnv, ticket: { plugin: string; scope:
 }
 
 // ---------------------------------------------------------------------------
-// One send to a list
+// The item and its digest
 // ---------------------------------------------------------------------------
 
-// What a gate.send ticket stores. The recipients are in send_recipients.
-export type SendTicket = EmailContent & {
-  kind: "send";
-  sendId: string;
-  business: Business;
-  recipients: number;
-  // Contacts asked for that have no email address: left out.
-  leftOut: number;
-  sample: { contactId: string; name: string | null; email: string }[];
-};
+// JSON with every object's keys in order, so the same item always hashes
+// the same.
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v ?? null);
+}
 
-export async function askSend(env: KernelEnv, plugin: string, input: unknown, runBy: string | null): Promise<ApprovalTicket> {
-  const content = checkContent(input);
-  const to = (input as { to?: unknown }).to;
-  const max = (await sendingSettings(env)).sendRecipients;
-  if (!Array.isArray(to) || to.length < 1 || to.length > max || to.some((x) => typeof x !== "string")) bad(`to must be a list of 1 to ${max.toLocaleString("en-US")} contact ids`);
-  const ids = [...new Set(to as string[])];
-  const problem = await emailProblem(env);
-  if (problem) bad(`${problem} Nothing was queued.`);
-  const business = (await businessNow(env))!;
-  const contacts = await crm.getContacts(env, ids);
-  if (contacts.length !== ids.length) {
-    const known = new Set(contacts.map((c) => c.id));
-    bad(`no contact has the id ${ids.find((i) => !known.has(i))}`);
-  }
-  const reach = contacts.filter((c) => c.email);
-  if (reach.length === 0) bad("none of these contacts has an email address. Nothing was queued.");
-  const db = await database(env);
-  const sendId = crypto.randomUUID();
-  const now = new Date().toISOString();
-  await db.batch([
-    db
-      .prepare("INSERT INTO sends (id, plugin, purpose, subject, html, text, business, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-      .bind(sendId, plugin, content.purpose, content.subject, content.html, content.text, JSON.stringify(business), now),
-    ...chunks(reach, 200).map((part) =>
-      db
-        .prepare("INSERT INTO send_recipients (send_id, contact_id, address, status) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), 'queued' FROM json_each(?)")
-        .bind(sendId, JSON.stringify(part.map((c) => [c.id, c.email]))),
-    ),
-  ]);
-  const request: SendTicket = {
-    kind: "send",
-    sendId,
-    ...content,
-    business,
-    recipients: reach.length,
-    leftOut: contacts.length - reach.length,
-    sample: reach.slice(0, CARD_SAMPLES).map((c) => ({ contactId: c.id, name: c.name?.text ?? null, email: c.email! })),
-  };
+// The item's name and every field it holds.
+export async function itemDigest(t: Pick<Thing, "name" | "data">): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stable({ name: t.name, data: t.data })));
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// An item of one of this plugin's kinds that declares approval.
+async function approvableItem(env: KernelEnv, plugin: string | null, id: unknown): Promise<{ item: Thing; kind: Kind & { approval: NonNullable<Kind["approval"]> } }> {
+  const item = typeof id === "string" ? await getThing(env, id) : null;
+  if (!item) bad("no item has this id");
+  let kind: Kind;
   try {
-    const ticket = await queueSend(env, { plugin, scope: SEND_SCOPE, title: `Email "${content.subject}" to ${reach.length} contacts`, request, runBy });
-    await db.prepare("UPDATE sends SET approval_id = ? WHERE id = ?").bind(ticket.approvalId, sendId).run();
-    return ticket;
+    kind = await kindNamed(env, item!.kind);
   } catch (err) {
-    await db.batch([db.prepare("DELETE FROM send_recipients WHERE send_id = ?").bind(sendId), db.prepare("DELETE FROM sends WHERE id = ?").bind(sendId)]);
+    if (err instanceof ThingError) bad(`the kind ${item!.kind} is no longer declared`);
     throw err;
   }
+  if (plugin !== null && kind!.owner !== plugin) bad(`this item is a ${kind!.name}, not one of plugin ${plugin}'s kinds`);
+  if (!kind!.approval) bad(`${kind!.name} does not declare approval, so nothing can be sent under its items`);
+  return { item: item!, kind: kind! as Kind & { approval: NonNullable<Kind["approval"]> } };
+}
+
+// ---------------------------------------------------------------------------
+// Ask
+// ---------------------------------------------------------------------------
+
+type CardField = { name: string; title: string; type: string; value: unknown };
+
+// What a gate.send ticket stores: the card. The recipients are in
+// item_audience.
+export type ItemTicket = {
+  kind: "item";
+  item: { id: string; kind: string; kindTitle: string; name: string };
+  digest: string;
+  purpose: "marketing" | "transactional";
+  on: string | null;
+  fields: CardField[];
+  // The kind's samples View, shown on the card with { id }.
+  samples: string | null;
+  recipients: number;
+  // Contacts in the audience that have no email address: left out.
+  leftOut: number;
+  // Ids in the audience whose contact no longer exists: skipped.
+  missing: number;
+  // The contact search the audience is, as the plugin wrote it; null for a
+  // list of ids or an automation. The card shows it whatever card.fields says.
+  search: unknown;
+  sample: { contactId: string; name: string | null; email: string }[];
+  business: Business;
+};
+
+// The audience field: contact ids, or a contact search with the plugin's
+// own search rights. At most the workspace's recipient limit.
+async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, max: number): Promise<{ contacts: Contact[]; missing: number }> {
+  if (value === undefined) bad("the audience field is empty: give contact ids or a contact search");
+  let ids: string[];
+  if (Array.isArray(value)) {
+    if (value.length < 1 || value.some((x) => typeof x !== "string")) bad("the audience must be a list of contact ids, or a contact search");
+    ids = [...new Set(value as string[])];
+    if (ids.length > max) bad(`the audience names ${ids.length} contacts; the limit is ${max.toLocaleString("en-US")}`);
+  } else {
+    const m = await plugins(env, plugin).manifest();
+    const limit = Math.min(max, SEARCH_MAX_IDS);
+    try {
+      const r = await searchContacts(env, { ...(value as object), limit }, { plugin, timeline: !!m && effectiveScopes(m.scopes).includes("crm.timeline.read") });
+      if (r.more) bad(`the audience search matches more than ${limit.toLocaleString("en-US")} contacts, the limit`);
+      ids = [...r.ids];
+    } catch (err) {
+      if (err instanceof SearchInputError) bad(`the audience search: ${err.message}`);
+      throw err;
+    }
+  }
+  // An id whose contact was deleted since is skipped and counted on the card.
+  const contacts = await crm.getContacts(env, ids!);
+  return { contacts, missing: ids!.length - contacts.length };
 }
 
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
+// GATE.ask, and request_send_approval over MCP (plugin null: the item's own).
+export async function askItem(env: KernelEnv, plugin: string | null, input: unknown, runBy: string | null): Promise<ApprovalTicket> {
+  const id = typeof input === "string" ? input : (input as { item?: unknown } | null)?.item;
+  const { item, kind } = await approvableItem(env, plugin, id);
+  const owner = kind.owner;
+  const m = await plugins(env, owner).manifest();
+  if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) bad(`plugin ${owner} does not hold gate.send`);
+  const problem = await emailProblem(env);
+  if (problem) bad(`${problem} Nothing was queued.`);
+  const ap = kind.approval;
+  let reach: Contact[] = [];
+  let leftOut = 0;
+  let missing = 0;
+  let search: unknown = null;
+  if (ap.audience !== undefined) {
+    const value = item.data[ap.audience];
+    const r = await resolveAudience(env, owner, value, (await sendingSettings(env)).sendRecipients);
+    const all = r.contacts;
+    missing = r.missing;
+    if (!Array.isArray(value)) search = value;
+    reach = all.filter((c) => c.email);
+    leftOut = all.length - reach.length;
+    if (all.length === 0) bad("no contact in the audience exists. Nothing was queued.");
+    if (reach.length === 0) bad("none of the contacts in the audience has an email address. Nothing was queued.");
+  }
+  const business = (await businessNow(env))!;
+  const request: ItemTicket = {
+    kind: "item",
+    item: { id: item.id, kind: kind.name, kindTitle: kind.title, name: item.name },
+    digest: await itemDigest(item),
+    purpose: ap.purpose,
+    on: ap.on ?? null,
+    fields: ap.card.fields.map((n) => kind.fields.find((f) => f.name === n)).filter((f) => !!f).map((f) => ({ name: f!.name, title: f!.title, type: f!.type, value: item.data[f!.name] ?? null })),
+    samples: ap.card.samples ?? null,
+    recipients: reach.length,
+    leftOut,
+    missing,
+    search,
+    sample: reach.slice(0, CARD_SAMPLES).map((c) => ({ contactId: c.id, name: c.name?.text ?? null, email: c.email! })),
+    business,
+  };
+  const title = ap.on ? `${kind.title} "${item.name}": an email to the contact of each form post` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
+  const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
+  const db = await database(env);
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_event, business, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, request.on, JSON.stringify(business), reach.length, now),
+    ...chunks(reach, 200).map((part) =>
+      db
+        .prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)")
+        .bind(ticket.approvalId, JSON.stringify(part.map((c) => [c.id, c.email]))),
+    ),
+  ]);
+  return ticket;
+}
+
+// ---------------------------------------------------------------------------
+// Approve, end, withdraw
+// ---------------------------------------------------------------------------
+
 const failed = (reason: string) => ({ ok: false, error: reason, reason });
 
-// The plugin still holds gate.send. A rule or a send asked for before an
-// upgrade that removed it must not go out.
+// The plugin still holds gate.send.
 async function stillGranted(env: KernelEnv, plugin: string): Promise<boolean> {
   const m = await plugins(env, plugin).manifest();
   return !!m && effectiveScopes(m.scopes).includes(SEND_SCOPE);
@@ -173,58 +250,230 @@ async function stillGranted(env: KernelEnv, plugin: string): Promise<boolean> {
 
 // The business on the card is the business now: the footer names it.
 const sameBusiness = (a: Business | null, b: Business | null) => !!a && !!b && a.name === b.name && a.address === b.address;
-const BUSINESS_CHANGED = "The business name or address in Settings changed after this email was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask again.";
+const BUSINESS_CHANGED = "The business name or address in Settings changed after this was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask again.";
+// What uses up once per contact (the partial unique index sends_once, schema 0036).
+const ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
+const CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 
-// The performer of an approved gate.send ticket.
-export async function performGateSend(env: KernelEnv, a: Approval): Promise<unknown> {
-  const req = a.request as SendTicket | RuleTicket;
-  if (!(await stillGranted(env, a.plugin))) return failed(`Plugin ${a.plugin} no longer holds gate.send, so nothing was sent.`);
+type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_event: string | null; business: string; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
+
+async function approvalRow(env: KernelEnv, id: string): Promise<ApprovalRow | null> {
+  const db = await database(env);
+  return db.prepare("SELECT * FROM item_approvals WHERE id = ?").bind(id).first<ApprovalRow>();
+}
+
+// Ends approvals of one item (or of one approval), and cancels what is
+// still queued under them. Pending tickets are withdrawn from the inbox.
+async function endApprovals(env: KernelEnv, where: { item?: string; id?: string; plugin?: string }, state: "changed" | "withdrawn" | "replaced", reason: string, by: string | null = null): Promise<string[]> {
+  const db = await database(env);
+  const now = new Date().toISOString();
+  const [col, val] = where.id ? ["id", where.id] : where.item ? ["item_id", where.item] : ["plugin", where.plugin!];
+  const ended = (await db
+    .prepare(`UPDATE item_approvals SET state = ?, reason = ?, ended_at = ?, ended_by = ? WHERE ${col} = ? AND state IN ('pending', 'active') RETURNING id, state`)
+    .bind(state, reason, now, by, val)
+    .all<{ id: string }>()).results.map((r) => r.id);
+  if (ended.length === 0) return [];
+  await db.prepare("UPDATE sends SET status = 'cancelled', reason = ?, html = '', text = '', at = ? WHERE status = 'queued' AND approval_id IN (SELECT value FROM json_each(?))").bind(reason, now, JSON.stringify(ended)).run();
+  for (const id of ended) if (await approvalQueue(env).withdrawOne(id, reason)) await signalTicket(env, id);
+  return ended;
+}
+
+// A save of an approvable item (things.ts): an approval whose digest no
+// longer matches ends. `item` null: the item was deleted.
+export async function itemSaved(env: KernelEnv, item: Thing | null, deletedId?: string): Promise<void> {
+  const db = await database(env);
+  const id = item?.id ?? deletedId!;
+  const open = (await db.prepare("SELECT id, digest FROM item_approvals WHERE item_id = ? AND state IN ('pending', 'active')").bind(id).all<{ id: string; digest: string }>()).results;
+  if (open.length === 0) return;
+  const digest = item ? await itemDigest(item) : null;
+  for (const a of open) if (a.digest !== digest) await endApprovals(env, { id: a.id }, "changed", item ? CHANGED : "The item was deleted, so nothing more is sent under it.");
+}
+
+// The performer of an approved gate.send ticket: the item's approval
+// becomes active, if the item is still what the card showed.
+export async function performItemApproval(env: KernelEnv, a: Approval): Promise<unknown> {
+  const req = a.request as ItemTicket;
+  const row = await approvalRow(env, a.approvalId);
+  if (!row || row.state !== "pending") return failed("This approval is no longer waiting for sign-off, so it was not made active.");
+  if (!(await stillGranted(env, a.plugin))) {
+    await endApprovals(env, { id: a.approvalId }, "withdrawn", `Plugin ${a.plugin} no longer holds gate.send.`);
+    return failed(`Plugin ${a.plugin} no longer holds gate.send, so nothing will be sent.`);
+  }
+  const item = await getThing(env, req.item.id);
+  if (!item || (await itemDigest(item)) !== row.digest) {
+    await endApprovals(env, { id: a.approvalId }, "changed", CHANGED);
+    return failed(CHANGED);
+  }
   if (!sameBusiness(req.business, await businessNow(env))) {
-    if (req.kind === "send") await endSend(env, req.sendId, "failed", BUSINESS_CHANGED);
-    else await setRuleState(env, a.approvalId, "rejected");
+    await endApprovals(env, { id: a.approvalId }, "withdrawn", BUSINESS_CHANGED);
     return failed(BUSINESS_CHANGED);
   }
-  if (req.kind === "rule") return activateRule(env, a);
-  const ch = await resolveChannel(env);
-  if (!ch.ok) {
-    await endSend(env, req.sendId, "failed", ch.reason);
-    return failed(ch.reason);
-  }
   const db = await database(env);
   const at = new Date().toISOString();
-  const r = await db.prepare("UPDATE sends SET state = 'sending', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, req.sendId).run();
-  if ((r.meta.changes ?? 0) === 0) return failed("This send is no longer waiting for sign-off, so nothing was sent.");
-  await publishAssets(env, req.html);
-  await deliverSends(env, { only: req.sendId });
-  return { ok: true, sendId: req.sendId, recipients: req.recipients, note: "Sending started. The send's status shows each recipient's outcome." };
-}
-
-async function endSend(env: KernelEnv, sendId: string, state: string, reason: string | null): Promise<void> {
-  const db = await database(env);
-  const at = new Date().toISOString();
-  await db.batch([
-    db.prepare("UPDATE sends SET state = ?, reason = ?, finished_at = ? WHERE id = ? AND state IN ('pending', 'sending')").bind(state, reason, at, sendId),
-    db.prepare("UPDATE send_recipients SET status = 'cancelled', reason = ?, at = ? WHERE send_id = ? AND status = 'queued'").bind(reason ?? "Not sent.", at, sendId),
+  const [, r] = await db.batch([
+    db.prepare("UPDATE item_approvals SET state = 'replaced', reason = 'A newer approval of the same item took over.', ended_at = ? WHERE item_id = ? AND state = 'active' AND id <> ?").bind(at, row.item_id, row.id),
+    db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, row.id),
   ]);
+  if ((r.meta.changes ?? 0) === 0) return failed("This approval is no longer waiting for sign-off, so it was not made active.");
+  // Images the item uses from the workspace's uploads become public.
+  await publishAssets(env, ...Object.values(item.data).filter((v): v is string => typeof v === "string"));
+  return { ok: true, item: row.item_id, recipients: row.recipients, ...(row.on_event ? { on: row.on_event } : {}), note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
 
-// The ticket's Workflow, once its wait ends: a send or a rule whose ticket
-// was not approved ends with it.
-const ENDED: Partial<Record<string, string>> = { rejected: "rejected", changes_requested: "rejected", expired: "expired", withdrawn: "withdrawn" };
-export async function endGateTicket(env: KernelEnv, a: Pick<Approval, "approvalId" | "scope" | "state" | "request">): Promise<void> {
+// The ticket's Workflow, once its wait ends: an approval whose ticket was not
+// approved ends with it.
+const ENDED: Partial<Record<string, ItemApprovalStatus["state"]>> = { rejected: "rejected", changes_requested: "rejected", expired: "expired", withdrawn: "withdrawn" };
+export async function endGateTicket(env: KernelEnv, a: Pick<Approval, "approvalId" | "scope" | "state">): Promise<void> {
   const to = ENDED[a.state];
   if (a.scope !== SEND_SCOPE || !to) return;
-  const req = a.request as SendTicket | RuleTicket;
-  if (req.kind === "send") await endSend(env, req.sendId, to, null);
-  else await setRuleState(env, a.approvalId, to as RuleStatus["state"]);
+  const db = await database(env);
+  await db.prepare("UPDATE item_approvals SET state = ?, ended_at = ? WHERE id = ? AND state = 'pending'").bind(to, new Date().toISOString(), a.approvalId).run();
+}
+
+// An Owner or a Marketer withdraws an active approval (api.ts, MCP
+// withdraw_approval). Sends under it stop at once. True when it was active.
+export async function withdrawItemApproval(env: KernelEnv, approvalId: string, userId: string): Promise<boolean> {
+  const db = await database(env);
+  const row = await db.prepare("SELECT state FROM item_approvals WHERE id = ?").bind(approvalId).first<{ state: string }>();
+  if (row?.state !== "active") return false;
+  return (await endApprovals(env, { id: approvalId }, "withdrawn", "An Owner or a Marketer withdrew this approval. Nothing more is sent under it.", userId)).length > 0;
+}
+
+// An uninstalled plugin's approvals end with it, and so does everything
+// queued under them.
+export async function endApprovalsOf(env: KernelEnv, plugin: string): Promise<void> {
+  await endApprovals(env, { plugin }, "withdrawn", `Plugin ${plugin} was uninstalled. Nothing more is sent.`);
+}
+
+// After an upgrade or a rollback: an approval whose kind the plugin no longer
+// declares, or declares without approval, ends, and so does everything queued
+// under it. Losing gate.send ends them all, with that reason.
+// For an upgrade or rollback card: how many of the plugin's active send
+// approvals stay active under the new code, and how many it ends.
+export async function sendApprovalsAfter(env: KernelEnv, plugin: string, next: Manifest | null): Promise<{ stay: number; end: number }> {
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT kind FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).all<{ kind: string }>()).results;
+  const granted = !!next && effectiveScopes(next.scopes).includes(SEND_SCOPE);
+  const approvable = new Set(granted ? (next!.store?.kinds ?? []).filter((k) => k.approval).map((k) => `${plugin}.${k.name}`) : []);
+  const stay = rows.filter((r) => approvable.has(r.kind)).length;
+  return { stay, end: rows.length - stay };
+}
+
+export async function endUndeclaredApprovals(env: KernelEnv, plugin: string): Promise<void> {
+  const m = await plugins(env, plugin).manifest();
+  if (!m) return;
+  const granted = effectiveScopes(m.scopes).includes(SEND_SCOPE);
+  const approvable = new Set(granted ? (m.store?.kinds ?? []).filter((k) => k.approval).map((k) => `${plugin}.${k.name}`) : []);
+  const db = await database(env);
+  const open = (await db.prepare("SELECT id, kind FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).all<{ id: string; kind: string }>()).results;
+  for (const a of open) {
+    if (approvable.has(a.kind)) continue;
+    const why = granted ? `Plugin ${plugin} no longer declares ${a.kind} with approval, so nothing more is sent under it.` : `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
+    await endApprovals(env, { id: a.id }, "withdrawn", why);
+  }
+}
+
+// Where an item approval stands, for the card and the approval list.
+export async function standingOf(env: KernelEnv, approvalId: string): Promise<{ state: ItemApprovalStatus["state"]; reason: string | null; sent: number } | null> {
+  const row = await approvalRow(env, approvalId);
+  if (!row) return null;
+  const db = await database(env);
+  const n = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE approval_id = ? AND status = 'sent'").bind(approvalId).first<{ n: number }>();
+  return { state: row.state, reason: row.reason, sent: n?.n ?? 0 };
+}
+
+// GATE.status: the item's latest approval.
+export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown): Promise<ItemApprovalStatus | null> {
+  if (typeof itemId !== "string") return null;
+  const db = await database(env);
+  const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND plugin = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(itemId, plugin).first<ApprovalRow>();
+  if (!row) return null;
+  const unsent = row.on_event
+    ? []
+    : (await db
+        .prepare(`SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id AND s.status IN (${ONCE_STATUSES})) ORDER BY a.contact_id`)
+        .bind(row.id, itemId)
+        .all<{ id: string }>()).results.map((r) => r.id);
+  const sent = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE item_id = ? AND status = 'sent'").bind(itemId).first<{ n: number }>();
+  return { approvalId: row.id, state: row.state, purpose: row.purpose, on: row.on_event, recipients: row.recipients, unsent, sent: sent?.n ?? 0 };
 }
 
 // ---------------------------------------------------------------------------
-// Delivery (the performer, the event delivery, and the cron)
+// Send
 // ---------------------------------------------------------------------------
 
-type SendRow = { id: string; approval_id: string | null; plugin: string; rule_id: string | null; purpose: "marketing" | "transactional"; subject: string; html: string; text: string; business: string; state: string; waiting_until: string | null };
-type RecipientRow = { send_id: string; contact_id: string; address: string };
+// GATE.send: one email the plugin rendered, to one contact, under an
+// approved item. `cause`: the stub's causation chain, the only source of
+// the form post an automation answers.
+export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, cause: Cause | null): Promise<SendResult> {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) bad("the send must be an object: { under, to, subject, html, text }");
+  const { under, to, subject, html, text, purpose } = input as Record<string, unknown>;
+  if (typeof to !== "string" || to === "" || to.length > 100) bad("to must be one contact id");
+  if (typeof subject !== "string" || subject.trim() === "" || subject.length > SUBJECT_MAX || /[\r\n]/.test(subject)) bad(`subject must be one line of 1 to ${SUBJECT_MAX} characters`);
+  if (typeof html !== "string" || html.trim() === "" || html.length > HTML_MAX) bad(`html must be 1 to ${HTML_MAX} characters`);
+  if (typeof text !== "string" || text.trim() === "" || text.length > TEXT_MAX) bad(`text must be 1 to ${TEXT_MAX} characters`);
+  const { item } = await approvableItem(env, plugin, under);
+  const db = await database(env);
+  const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND state = 'active'").bind(item.id).first<ApprovalRow>();
+  if (!row) {
+    // Why not, from the item's latest approval.
+    const last = await db.prepare("SELECT state FROM item_approvals WHERE item_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(item.id).first<{ state: string }>();
+    const why: Record<string, string> = {
+      pending: "this item is waiting for approval; nothing is sent under it until an Owner or a Marketer approves it",
+      changed: "this item changed after it was approved, so its approval ended; ask for approval again",
+      withdrawn: "this item's approval was withdrawn; nothing more is sent under it until it is approved again",
+    };
+    bad(why[last?.state ?? ""] ?? "this item is not approved; ask for approval (GATE.ask) and wait for a yes");
+  }
+  if ((await itemDigest(item)) !== row!.digest) {
+    await endApprovals(env, { id: row!.id }, "changed", CHANGED);
+    bad("this item changed after it was approved, so its approval ended; ask for approval again");
+  }
+  if (!(await stillGranted(env, plugin))) bad(`plugin ${plugin} no longer holds gate.send`);
+  if (purpose !== undefined && purpose !== row!.purpose) bad(`this item was approved as ${row!.purpose} email; purpose must be ${row!.purpose} or left out`);
+  // What would cancel every email is refused before a row is made.
+  if (!sameBusiness(JSON.parse(row!.business) as Business, await businessNow(env))) bad("the business name or address in Settings changed after this item was approved, and every email carries them at the bottom; ask for approval again");
+  const ch = await resolveChannel(env);
+  if (!ch.ok) bad(ch.reason);
+  let address: string;
+  let onceKey: string;
+  let eventId: string | null = null;
+  if (row!.on_event) {
+    // An automation: the contact of a form post on this plugin's page,
+    // made after the approval, read from the call's own causation chain.
+    const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at FROM events WHERE id = ?").bind(cause.rootId).first<{ id: string; type: string; caused_by: string | null; payload: string; occurred_at: string }>() : null;
+    if (!ev || ev.type !== FORM_SENT_EVENT || ev.type !== row!.on_event || ev.caused_by !== plugin) bad(`this item is an automation: it sends only while handling a ${row!.on_event} event on this plugin's page (or in a workflow that handler started)`);
+    if (ev!.occurred_at < row!.approved_at!) bad("this form post came before the automation was approved");
+    if ((JSON.parse(ev!.payload) as { contactId?: unknown }).contactId !== to) bad(`to must be the contact of the ${row!.on_event} event being handled`);
+    const contact = await crm.getContact(env, to);
+    if (!contact?.email) bad("this contact has no email address");
+    address = contact!.email!;
+    eventId = ev!.id;
+    onceKey = `${item.id}|e|${ev!.id}`;
+  } else {
+    const a = await db.prepare("SELECT address FROM item_audience WHERE approval_id = ? AND contact_id = ?").bind(row!.id, to).first<{ address: string }>();
+    if (!a) bad("this contact is not one this item was approved for");
+    address = a!.address;
+    onceKey = `${item.id}|${to}`;
+  }
+  const sendId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const ins = await db
+    .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
+    .bind(sendId, row!.id, item.id, plugin, to, address!, eventId, onceKey!, row!.purpose, subject, html, text, now)
+    .run();
+  if ((ins.meta.changes ?? 0) === 0) bad(row!.on_event ? "this item was already sent for this form post, or is waiting to go" : "this item was already sent to this contact, or is waiting to go");
+  await deliverSends(env, { only: sendId });
+  const s = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first<{ status: SendResult["status"]; reason: string | null; waiting_until: string | null }>();
+  const reason = s?.reason ?? (s?.status === "queued" && s.waiting_until ? `The daily sending limit is reached; it goes from ${s.waiting_until}.` : null);
+  return { sendId, status: s?.status ?? "queued", ...(reason ? { reason } : {}) };
+}
+
+// ---------------------------------------------------------------------------
+// Delivery (right after a send, and the cron)
+// ---------------------------------------------------------------------------
+
+type SendRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; address: string; purpose: "marketing" | "transactional"; subject: string; html: string; text: string };
 
 export const PER_RUN = 50;
 export const RUN_MS = 50_000;
@@ -232,17 +481,45 @@ const STALE_MS = 15 * 60_000;
 export const STALE_REASON = "The run sending this email stopped before it finished, so it may have been sent. It is not sent again.";
 const THREW_REASON = "The send broke off before the kernel knew how it ended, so it may have been sent. It is not sent again.";
 
-// One claimed recipient.
-async function sendOne(env: KernelEnv, s: SendRow, r: RecipientRow): Promise<"next" | "day-full" | "stop"> {
+// Whether the approval a message goes under still holds; kernel text when
+// it does not. The item unchanged, the plugin holding gate.send, the
+// business in the footer unchanged.
+async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business }> {
+  const row = await approvalRow(env, approvalId);
+  if (!row || row.state !== "active") return { stop: row?.reason ?? "The approval this email went under no longer holds. Nothing was sent." };
+  if (!(await stillGranted(env, row.plugin))) return { stop: `Plugin ${row.plugin} no longer holds gate.send or is no longer installed, so nothing more is sent.` };
+  const declared = await kindNamed(env, row.kind).then((k) => !!k.approval, (err) => { if (err instanceof ThingError) return false; throw err; });
+  if (!declared) {
+    const why = `Plugin ${row.plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
+    await endApprovals(env, { id: row.id }, "withdrawn", why);
+    return { stop: why };
+  }
+  const item = await getThing(env, row.item_id);
+  if (!item || (await itemDigest(item)) !== row.digest) {
+    await endApprovals(env, { id: row.id }, "changed", CHANGED);
+    return { stop: CHANGED };
+  }
+  const business = JSON.parse(row.business) as Business;
+  if (!sameBusiness(business, await businessNow(env))) return { stop: BUSINESS_CHANGED };
+  return { business };
+}
+
+// One claimed message.
+async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full"> {
   const db = await database(env);
   const settle = (status: string, reason: string | null, ref: string | null = null) =>
-    db.prepare("UPDATE send_recipients SET status = ?, reason = ?, provider_ref = ?, lease = NULL, at = ? WHERE send_id = ? AND contact_id = ? AND status = 'sending'").bind(status, reason, ref, new Date().toISOString(), s.id, r.contact_id).run();
-  const contact = await crm.getContact(env, r.contact_id);
-  if (!contact || contact.email !== r.address) {
+    db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status, reason, ref, new Date().toISOString(), s.id).run();
+  const holds = await approvalHolds(env, s.approval_id);
+  if ("stop" in holds) {
+    await settle("cancelled", holds.stop);
+    return "next";
+  }
+  const contact = await crm.getContact(env, s.contact_id);
+  if (!contact || contact.email !== s.address) {
     await settle("skipped", "The contact was deleted, or its email address changed, after this was approved. Nothing was sent.");
     return "next";
   }
-  const suppressed = await activeSuppression(env, "email", r.address, s.purpose);
+  const suppressed = await activeSuppression(env, "email", s.address, s.purpose);
   if (suppressed) {
     await settle("skipped", `${suppressedText(suppressed, "email")} Nothing was sent.`);
     return "next";
@@ -254,29 +531,28 @@ async function sendOne(env: KernelEnv, s: SendRow, r: RecipientRow): Promise<"ne
       return "next";
     }
   }
-  if (!sameBusiness(JSON.parse(s.business) as Business, await businessNow(env))) {
-    await settle("cancelled", BUSINESS_CHANGED);
-    return "stop";
-  }
   const ch = await resolveChannel(env);
   if (!ch.ok) {
     await settle("cancelled", ch.reason);
-    return "stop";
+    return "next";
   }
   let slot;
   try {
     slot = await takeSendSlot(env, ch.channel);
   } catch (err) {
     if (!(err instanceof SendDeferred)) throw err;
-    await db.prepare("UPDATE send_recipients SET status = 'queued', lease = NULL WHERE send_id = ? AND contact_id = ? AND status = 'sending'").bind(s.id, r.contact_id).run();
-    await db.prepare("UPDATE sends SET waiting_until = ? WHERE id = ?").bind(err.until, s.id).run();
+    // The daily limit is the workspace's: everything queued waits.
+    await db.batch([
+      db.prepare("UPDATE sends SET status = 'queued', lease = NULL WHERE id = ? AND status = 'sending'").bind(s.id),
+      db.prepare("UPDATE sends SET waiting_until = ? WHERE status = 'queued'").bind(err.until),
+    ]);
     return "day-full";
   }
   let res;
   try {
     const marketing = s.purpose === "marketing";
     const origin = publicOrigin(env);
-    res = await ch.channel.send(r.address, { contactId: contact.id, subject: s.subject, body: marketing ? markText(s.text, origin, s.id) : s.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: marketing ? markHtml(s.html, origin, s.id) : s.html });
+    res = await ch.channel.send(s.address, { contactId: contact.id, subject: s.subject, body: marketing ? markText(s.text, origin, s.id) : s.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: marketing ? markHtml(s.html, origin, s.id) : s.html });
   } catch (err) {
     console.error(`send ${s.id}: the channel threw: ${errorMessage(err)}`);
     await settle("unknown", THREW_REASON);
@@ -290,195 +566,40 @@ async function sendOne(env: KernelEnv, s: SendRow, r: RecipientRow): Promise<"ne
   await settle("sent", null, res.providerRef);
   await crm.appendHistory(env, "core", contact.id, {
     kind: "message.sent",
-    summary: `Email "${s.subject}" sent to ${r.address}, approved in ${s.approval_id ?? "a standing rule"}`.slice(0, 1000),
-    data: { channel: ch.channel.name, plugin: s.plugin, approvalId: s.approval_id, sendId: s.id, providerRef: res.providerRef },
+    summary: `Email "${s.subject}" sent to ${s.address}, under approval ${s.approval_id}`.slice(0, 1000),
+    data: { channel: ch.channel.name, plugin: s.plugin, approvalId: s.approval_id, item: s.item_id, sendId: s.id, providerRef: res.providerRef },
   });
   return "next";
 }
 
-async function finish(env: KernelEnv, id: string): Promise<void> {
-  const db = await database(env);
-  await db
-    .prepare("UPDATE sends SET state = 'done', finished_at = ?, waiting_until = NULL WHERE id = ? AND state = 'sending' AND NOT EXISTS (SELECT 1 FROM send_recipients WHERE send_id = ? AND status IN ('queued', 'sending'))")
-    .bind(new Date().toISOString(), id, id)
-    .run();
-}
-
-// The sending sends, oldest first, one recipient at a time, each claimed
-// right before it is sent, at most `perRun` and for at most RUN_MS. A
-// recipient whose run stopped part-way is ended first and never sent again.
-// `only`: just this send (right after its approval or its event).
+// The queued messages, oldest first, each claimed right before it is sent,
+// at most `perRun` and for at most RUN_MS. A message whose run stopped part
+// way is ended first and never sent again. `only`: just this message (right
+// after GATE.send).
 export async function deliverSends(env: KernelEnv, o: { only?: string; perRun?: number } = {}): Promise<{ handled: number }> {
   const db = await database(env);
   const start = Date.now();
   const perRun = o.perRun ?? PER_RUN;
   if (!o.only) {
-    const stale = await db
-      .prepare("UPDATE send_recipients SET status = 'unknown', reason = ?, lease = NULL, at = ? WHERE status = 'sending' AND lease <= ? RETURNING send_id")
+    await db
+      .prepare("UPDATE sends SET status = 'unknown', reason = ?, lease = NULL, html = '', text = '', at = ? WHERE status = 'sending' AND lease <= ?")
       .bind(STALE_REASON, new Date(start).toISOString(), new Date(start - STALE_MS).toISOString())
-      .all<{ send_id: string }>();
-    for (const id of new Set(stale.results.map((r) => r.send_id))) await finish(env, id);
+      .run();
   }
   const now = new Date(start).toISOString();
-  const rows = o.only
-    ? (await db.prepare("SELECT * FROM sends WHERE id = ? AND state = 'sending' AND (waiting_until IS NULL OR waiting_until <= ?)").bind(o.only, now).all<SendRow>()).results
-    : (await db.prepare("SELECT * FROM sends WHERE state = 'sending' AND (waiting_until IS NULL OR waiting_until <= ?) ORDER BY approved_at, id").bind(now).all<SendRow>()).results;
+  const ids = (
+    o.only
+      ? await db.prepare("SELECT id FROM sends WHERE id = ? AND status = 'queued' AND (waiting_until IS NULL OR waiting_until <= ?)").bind(o.only, now).all<{ id: string }>()
+      : await db.prepare("SELECT id FROM sends WHERE status = 'queued' AND (waiting_until IS NULL OR waiting_until <= ?) ORDER BY created_at, id LIMIT ?").bind(now, perRun).all<{ id: string }>()
+  ).results.map((r) => r.id);
   let handled = 0;
-  for (const s of rows) {
-    if (!(await stillGranted(env, s.plugin))) {
-      await endSend(env, s.id, "stopped", `Plugin ${s.plugin} no longer holds gate.send or is no longer installed, so nothing more is sent.`);
-      continue;
-    }
-    if (s.waiting_until) await db.prepare("UPDATE sends SET waiting_until = NULL WHERE id = ?").bind(s.id).run();
-    for (;;) {
-      if (handled >= perRun || Date.now() - start >= RUN_MS) return { handled };
-      const r = await db
-        .prepare(
-          `UPDATE send_recipients SET status = 'sending', lease = ?
-           WHERE send_id = ? AND status = 'queued' AND contact_id = (SELECT contact_id FROM send_recipients WHERE send_id = ? AND status = 'queued' ORDER BY contact_id LIMIT 1)
-             AND EXISTS (SELECT 1 FROM sends WHERE id = ? AND state = 'sending')
-           RETURNING send_id, contact_id, address`,
-        )
-        .bind(new Date().toISOString(), s.id, s.id, s.id)
-        .first<RecipientRow>();
-      if (!r) {
-        await finish(env, s.id);
-        break;
-      }
-      const next = await sendOne(env, s, r);
-      handled++;
-      if (next === "day-full") return { handled };
-      if (next === "stop") {
-        await endSend(env, s.id, "stopped", "The send stopped: the business in Settings changed, or no email channel is connected.");
-        break;
-      }
-    }
+  for (const id of ids) {
+    if (handled >= perRun || Date.now() - start >= RUN_MS) break;
+    const s = await db.prepare("UPDATE sends SET status = 'sending', lease = ?, waiting_until = NULL WHERE id = ? AND status = 'queued' RETURNING *").bind(new Date().toISOString(), id).first<SendRow>();
+    if (!s) continue;
+    const next = await sendOne(env, s);
+    handled++;
+    if (next === "day-full") break;
   }
   return { handled };
-}
-
-export async function sendStatus(env: KernelEnv, plugin: string, approvalId: string): Promise<SendStatus | null> {
-  const db = await database(env);
-  const s = await db.prepare("SELECT id, state FROM sends WHERE approval_id = ? AND plugin = ? AND rule_id IS NULL").bind(approvalId, plugin).first<{ id: string; state: SendStatus["state"] }>();
-  if (!s) return null;
-  const n = await recipientCounts(env, s.id);
-  return { approvalId, state: s.state, recipients: n.total, sent: n.sent, skipped: n.skipped, failed: n.failed + n.unknown };
-}
-
-export async function recipientCounts(env: KernelEnv, sendId: string): Promise<Record<string, number> & { total: number }> {
-  const db = await database(env);
-  const out: Record<string, number> & { total: number } = { queued: 0, sending: 0, sent: 0, skipped: 0, failed: 0, unknown: 0, cancelled: 0, total: 0 };
-  for (const r of (await db.prepare("SELECT status, COUNT(*) AS n FROM send_recipients WHERE send_id = ? GROUP BY status").bind(sendId).all<{ status: string; n: number }>()).results) {
-    out[r.status] = r.n;
-    out.total += r.n;
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// Standing rules
-// ---------------------------------------------------------------------------
-
-export const RULE_EVENT = "form.sent";
-export type RuleTicket = EmailContent & { kind: "rule"; on: string; business: Business };
-
-export async function askRule(env: KernelEnv, plugin: string, input: unknown, runBy: string | null): Promise<ApprovalTicket> {
-  if (typeof input !== "object" || input === null) bad("the rule must be an object");
-  const { on, send } = input as { on?: unknown; send?: unknown };
-  // Only form.sent: the one event a person outside causes. A rule on an
-  // event the plugin or the kernel raises could set itself off again and
-  // again (a cron's events, the timeline entry a send writes).
-  if (on !== RULE_EVENT) bad(`on must be ${RULE_EVENT}: a standing rule answers a visitor's form post, and no other event`);
-  const m = await plugins(env, plugin).manifest();
-  if (!m?.events?.subscribes?.includes(on as string)) bad(`plugin ${plugin} does not subscribe to ${on}, so the rule could never run; list it in events.subscribes`);
-  const content = checkContent(send, "send: ");
-  const problem = await emailProblem(env);
-  if (problem) bad(`${problem} Nothing was queued.`);
-  const request: RuleTicket = { kind: "rule", on: on as string, ...content, business: (await businessNow(env))! };
-  const ticket = await queueSend(env, { plugin, scope: SEND_SCOPE, title: `Standing rule: on ${on}, email "${content.subject}" to the contact`, request, runBy });
-  const db = await database(env);
-  await db
-    .prepare("INSERT INTO send_rules (id, plugin, on_event, purpose, subject, html, text, business, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-    .bind(ticket.approvalId, plugin, on, content.purpose, content.subject, content.html, content.text, JSON.stringify(request.business), new Date().toISOString())
-    .run();
-  return ticket;
-}
-
-async function setRuleState(env: KernelEnv, id: string, state: RuleStatus["state"]): Promise<void> {
-  const db = await database(env);
-  await db.prepare("UPDATE send_rules SET state = ? WHERE id = ? AND state = 'pending'").bind(state, id).run();
-}
-
-async function activateRule(env: KernelEnv, a: Approval): Promise<unknown> {
-  const req = a.request as RuleTicket;
-  const db = await database(env);
-  const at = new Date().toISOString();
-  const [, r] = await db.batch([
-    db.prepare("UPDATE send_rules SET state = 'replaced' WHERE plugin = ? AND on_event = ? AND state = 'active'").bind(a.plugin, req.on),
-    db.prepare("UPDATE send_rules SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, a.approvalId),
-  ]);
-  if ((r.meta.changes ?? 0) === 0) return failed("This rule is no longer waiting for sign-off.");
-  await publishAssets(env, req.html);
-  return { ok: true, rule: a.approvalId, on: req.on };
-}
-
-// An uninstalled plugin's rules end with it, and so do its sends that have
-// not gone out yet.
-export async function endRulesOf(env: KernelEnv, plugin: string): Promise<void> {
-  const db = await database(env);
-  await db.prepare("UPDATE send_rules SET state = 'withdrawn' WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).run();
-  for (const r of (await db.prepare("SELECT id FROM sends WHERE plugin = ? AND state IN ('pending', 'sending')").bind(plugin).all<{ id: string }>()).results) await endSend(env, r.id, "withdrawn", `Plugin ${plugin} was uninstalled. Nothing more is sent.`);
-}
-
-// An Owner or a Marketer switches one active rule off (api.ts, MCP
-// stop_rule). True when it was active.
-export async function stopRule(env: KernelEnv, id: string): Promise<boolean> {
-  const db = await database(env);
-  const r = await db.prepare("UPDATE send_rules SET state = 'stopped' WHERE id = ? AND state = 'active'").bind(id).run();
-  return (r.meta.changes ?? 0) > 0;
-}
-
-export async function activeRules(env: KernelEnv): Promise<{ id: string; plugin: string; on: string; subject: string; purpose: string; approvedAt: string | null }[]> {
-  const db = await database(env);
-  return (await db.prepare("SELECT id, plugin, on_event, subject, purpose, approved_at FROM send_rules WHERE state = 'active' ORDER BY approved_at").all<{ id: string; plugin: string; on_event: string; subject: string; purpose: string; approved_at: string | null }>()).results.map((r) => ({ id: r.id, plugin: r.plugin, on: r.on_event, subject: r.subject, purpose: r.purpose, approvedAt: r.approved_at }));
-}
-
-export async function ruleStatus(env: KernelEnv, plugin: string, id: string): Promise<RuleStatus | null> {
-  const db = await database(env);
-  const r = await db.prepare("SELECT on_event, state FROM send_rules WHERE id = ? AND plugin = ?").bind(id, plugin).first<{ on_event: string; state: RuleStatus["state"] }>();
-  if (!r) return null;
-  const n = await db.prepare("SELECT COUNT(*) AS n FROM send_recipients x JOIN sends s ON s.id = x.send_id WHERE s.rule_id = ? AND x.status = 'sent'").bind(id).first<{ n: number }>();
-  return { approvalId: id, on: r.on_event, state: r.state, sent: n?.n ?? 0 };
-}
-
-// Called once the event was delivered to `plugin` (workflows.ts
-// EventWorkflow): each of its active rules on this event sends its email to
-// the contact the event names, once per rule and event.
-export async function fireRules(env: KernelEnv, plugin: string, event: { eventId: string; type: string; payload: unknown }): Promise<number> {
-  const contactId = (event.payload as { contactId?: unknown } | null)?.contactId;
-  if (typeof contactId !== "string") return 0;
-  const db = await database(env);
-  const rules = (await db.prepare("SELECT * FROM send_rules WHERE plugin = ? AND on_event = ? AND state = 'active'").bind(plugin, event.type).all<{ id: string; purpose: string; subject: string; html: string; text: string; business: string }>()).results;
-  if (rules.length === 0 || !(await stillGranted(env, plugin))) return 0;
-  const contact = await crm.getContact(env, contactId);
-  if (!contact?.email) return 0;
-  let n = 0;
-  for (const rule of rules) {
-    const id = crypto.randomUUID();
-    const at = new Date().toISOString();
-    const [ins] = await db.batch([
-      db
-        .prepare("INSERT OR IGNORE INTO sends (id, approval_id, plugin, rule_id, event_id, purpose, subject, html, text, business, state, created_at, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sending', ?, ?)")
-        .bind(id, rule.id, plugin, rule.id, event.eventId, rule.purpose, rule.subject, rule.html, rule.text, rule.business, at, at),
-      db.prepare("INSERT INTO send_recipients (send_id, contact_id, address, status) SELECT ?, ?, ?, 'queued' WHERE EXISTS (SELECT 1 FROM sends WHERE id = ?)").bind(id, contact.id, contact.email, id),
-    ]);
-    if ((ins.meta.changes ?? 0) === 0) continue;
-    try {
-      await deliverSends(env, { only: id });
-    } catch (err) {
-      await pluginLog(env, plugin, "approval.failed", `The standing rule ${rule.id} did not send on event ${event.eventId}: ${errorMessage(err)}`, { rule: rule.id, eventId: event.eventId });
-    }
-    n++;
-  }
-  return n;
 }

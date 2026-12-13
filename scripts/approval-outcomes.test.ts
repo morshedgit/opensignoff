@@ -4,7 +4,7 @@
 // 1. A failed approved action sends an in-app notice (core.notify) to the
 //    person who approved and to every Owner: kernel words only, at most one
 //    per plugin every 10 minutes.
-// 2. The person who ran a plugin action that queued a send (GATE.send, here
+// 2. The person who ran a plugin action that asked for a send (GATE.ask, here
 //    Staff) can
 //    follow that ticket and its outcome, read only: the inbox's "Requested by
 //    you" view and MCP list_approvals / get_approval. Staff cannot decide
@@ -24,7 +24,7 @@ import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, BUSINESS, bundle, setBusiness, type Session } from "./kit.ts";
+import { api, askMail, BUSINESS, bundle, setBusiness, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -41,7 +41,7 @@ const tag = process.pid % 1000;
 const MAIL = `outcome-mail-${tag}`;
 const SEND = `outcome-send-${tag}`;
 const ROLES = `outcome-roles-${tag}`;
-const CHANGED = "The business name or address in Settings changed after this email was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask again.";
+const CHANGED = "The business name or address in Settings changed after this was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask again.";
 const titleFor = (plugin: string) => `An approved action of plugin ${plugin} did not go through`;
 
 before(async () => {
@@ -58,7 +58,7 @@ before(async () => {
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
   marketer2 = await A.addUser(owner, "marketer", "marketer2@example.test");
   await install(bundle({ name: ROLES, roles: { version: ["owner"], context: ["owner", "marketer"] } }));
-  await install(bundle({ name: MAIL, scopes: ["crm.contacts.write", "gate.send"] }));
+  await install(bundle({ name: MAIL, scopes: ["crm.contacts.write", "gate.send"], mail: true }));
   await install(
     bundle({
       name: SEND,
@@ -96,7 +96,7 @@ async function queueSend(s: Session): Promise<string> {
   if (!contactId) {
     contactId = (await runAs(owner, MAIL, "CRM", "upsertContact", [{ email: "visitor@example.com", name: "Visitor" }])).contact.id;
   }
-  return (await runAs(s, MAIL, "GATE", "send", [{ to: [contactId], purpose: "transactional", subject: "Your booking", html: "<p>Your booking is confirmed.</p>", text: "Your booking is confirmed." }])).approvalId;
+  return (await askMail((b, m, a) => runAs(s, MAIL, b, m, a), MAIL, { to: [contactId], purpose: "transactional", subject: "Your booking", html: "<p>Your booking is confirmed.</p>", text: "Your booking is confirmed." })).approvalId;
 }
 
 // A change to the business in Settings, so a send asked for before it fails

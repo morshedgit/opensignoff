@@ -1,7 +1,7 @@
 // Compile-time checks for types.ts, run by `tsc` in `npm test`. Each line
 // below an expect-error directive must fail to compile; if the types ever
 // allow it, tsc reports an unused directive and the test run fails.
-import type { ApprovalTicket, ContactSearchResult, Plugin, PluginContext, PluginEnv, UntrustedText } from "./types.ts";
+import type { ApprovalTicket, ContactSearchResult, Plugin, PluginContext, PluginEnv, SendResult, UntrustedText } from "./types.ts";
 
 declare const readOnly: PluginEnv<"crm.contacts.read">;
 readOnly.CRM.getContact("c1");
@@ -14,19 +14,21 @@ readOnly.CRM.upsertContact({ email: "a@example.com" });
 readOnly.GATE;
 
 declare const sender: PluginEnv<"gate.send" | "http.write">;
-// What leaves returns a ticket, not a result.
-export const ticket: Promise<ApprovalTicket> = sender.GATE.send({ to: ["c1"], purpose: "marketing", subject: "s", html: "<p>Hi</p>", text: "Hi" });
+// Asking returns a ticket; a send goes under an approved item, to one contact.
+export const ticket: Promise<ApprovalTicket> = sender.GATE.ask({ item: "campaign-1" });
+export const one: Promise<SendResult> = sender.GATE.send({ under: "campaign-1", to: "c1", subject: "Hi Ann", html: "<p>Hi Ann</p>", text: "Hi Ann" });
 export const sent: Promise<ApprovalTicket> = sender.HTTP.send({ url: "https://api.example.com/x", method: "POST", purpose: "p" });
-sender.GATE.rule({ on: "shop.order", send: { purpose: "transactional", subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks" } });
-// @ts-expect-error a message names its purpose
-sender.GATE.send({ to: ["c1"], subject: "s", html: "<p>Hi</p>", text: "Hi" });
+// @ts-expect-error a send names the approved item it goes under
+sender.GATE.send({ to: "c1", subject: "s", html: "<p>Hi</p>", text: "Hi" });
+// @ts-expect-error one contact per send
+sender.GATE.send({ under: "campaign-1", to: ["c1"], subject: "s", html: "<p>Hi</p>", text: "Hi" });
 // @ts-expect-error gate.send does not grant publishing
 sender.GATE.publish({ path: "/x", title: "x", html: "<p>x</p>" });
 
 declare const publisher: PluginEnv<"gate.publish">;
 export const page: Promise<ApprovalTicket> = publisher.GATE.publish({ path: "/spring", title: "Spring", html: "<h1>Spring</h1><script>1</script>", css: "h1{color:red}", form: { consentText: "Email me", tags: ["spring"] } });
 // @ts-expect-error gate.publish does not grant sending
-publisher.GATE.send({ to: ["c1"], purpose: "marketing", subject: "s", html: "", text: "" });
+publisher.GATE.send({ under: "campaign-1", to: "c1", subject: "s", html: "", text: "" });
 
 declare const asker: PluginEnv<"approvals.request">;
 asker.APPROVALS.request({ title: "Designs", items: [], approver: { userId: "u1" } });

@@ -30,12 +30,10 @@ export type ShellApprovalItem =
 // What the approver is asked to sign off, as raw material. The shell builds
 // every view from this and never shows a summary in its place (risk 3).
 export type ApprovalPayload =
-  // gate.send: one email to the listed contacts, or a standing rule that
-  // sends it to the contact each event names. `document` is the HTML email
-  // exactly as it goes out, footer included, and `text` its text version;
-  // the inbox list leaves both out (the card loads the full ticket).
-  | EmailSendPayload
-  | EmailRulePayload
+  // gate.send: one item of a plugin's approvable kind (a one-time email, a
+  // campaign, an automation). Approving it lets the plugin email each
+  // person it covers, once, with no further sign-off.
+  | EmailItemPayload
   // gate.publish: the page exactly as it will be served. The list leaves
   // `document` out.
   | PagePublishPayload
@@ -66,27 +64,30 @@ export type ApprovalPayload =
   // `rollback` is set by the kernel when the update restores an earlier
   // version's code (MCP rollback_plugin). `newerMigrations` are the applied
   // migrations the restored code was not written for; they stay applied.
-  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel };
+  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel; readonly sendApprovals?: { readonly stay: number; readonly end: number } };
 
 // The business name and address the email's footer carries.
 export type EmailBusiness = { readonly name: string; readonly address: string };
-type EmailCommon = {
+export type EmailItemPayload = {
+  readonly kind: "email_item";
+  readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
   readonly purpose: "marketing" | "transactional";
-  readonly subject: string;
-  readonly document?: string;
-  readonly text?: string;
+  // "form.sent" for an automation: the contact of each later form post.
+  readonly on: string | null;
+  // The fields the kind lists on the card, with their values as asked.
+  readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown }[];
+  // Whether the plugin's samples View is shown (GET /api/approvals/:id/samples).
+  readonly samples: boolean;
+  readonly recipients: number;
+  // Contacts in the audience that have no email address: left out.
+  readonly leftOut: number;
+  // Ids in the audience whose contact no longer exists: skipped.
+  readonly missing: number;
+  // The contact search the audience is, as the plugin wrote it, or null.
+  readonly search: unknown;
+  readonly sample: readonly { readonly contactId: string; readonly name: string | null; readonly email: string }[];
   readonly business: EmailBusiness;
 };
-export type EmailSendPayload = EmailCommon & {
-  readonly kind: "email_send";
-  readonly recipients: number;
-  // Contacts asked for that have no email address: left out.
-  readonly leftOut: number;
-  readonly sample: readonly { readonly contactId: string; readonly name: string | null; readonly email: string }[];
-};
-// A standing rule: on each event named `on`, the email goes to the contact
-// the event names, with no further sign-off.
-export type EmailRulePayload = EmailCommon & { readonly kind: "email_rule"; readonly on: string };
 export type PagePublishPayload = {
   readonly kind: "page_publish";
   readonly path: string;
@@ -224,6 +225,9 @@ export type ShellApproval = {
   readonly failure?: { readonly reason: string; readonly detail?: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string } };
   // Kernel text: why the kernel withdrew the ticket (issue #166).
   readonly withdrawnReason?: string;
+  // gate.send: whether the item's approval still holds (active), or why it
+  // ended (kernel text), and how many emails went out under it.
+  readonly standing?: { readonly state: string; readonly reason: string | null; readonly sent: number };
 };
 
 // The contract's states plus the kernel's "withdrawn" (issue #166): the
@@ -358,6 +362,8 @@ export interface KernelClient {
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
+  // An Owner or a Marketer withdraws an active send approval.
+  withdraw(approvalId: string): Promise<ShellApproval>;
   // The contract digest the kernel sent with its last answer
   // (x-opensignoff-contract), or null when it sent none. docs/deploy.md
   // section 1.
@@ -577,6 +583,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       if (comment !== undefined && comment !== "") body.comment = comment;
       if (shownDigest !== undefined) body.shownDigest = shownDigest;
       return (await call<{ approval: ShellApproval }>("POST", `/approvals/${seg(approvalId)}/decision`, body)).approval;
+    },
+    async withdraw(approvalId) {
+      return (await call<{ approval: ShellApproval }>("POST", `/approvals/${seg(approvalId)}/withdraw`, {})).approval;
     },
   };
 }

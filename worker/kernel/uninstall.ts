@@ -19,7 +19,7 @@ import { deleteSecret, listSecrets } from "./vault.ts";
 import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
 import { unpublishAllOf } from "./pages.ts";
-import { endRulesOf } from "./sends.ts";
+import { endApprovalsOf } from "./sends.ts";
 
 export const UNINSTALL_SCOPE = "kernel.uninstall";
 
@@ -147,10 +147,10 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
   };
   const name = a.plugin;
   await step("remove from the plugin list", () => unregister(env, name), undefined);
-  // Its pages come down and its standing rules end, so a later install of
+  // Its pages come down and its send approvals end, so a later install of
   // the name starts with neither.
   await step("take its pages down", () => unpublishAllOf(env, name), 0);
-  await step("end its standing rules", () => endRulesOf(env, name), undefined);
+  await step("end its send approvals", () => endApprovalsOf(env, name), undefined);
   const reason = `The plugin ${name} was uninstalled (sign-off ${a.approvalId}), so this request was withdrawn and nothing was performed.`;
   const withdrawn = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), [] as string[]);
   for (const id of withdrawn) await signalTicket(env, id);

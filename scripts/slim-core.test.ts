@@ -1,22 +1,26 @@
-// The slim core (issue #239), end to end over MCP on a bare kernel. The core
-// holds contacts, approvals, a store whose kinds come only from plugins, and
-// one gate (send, publish, receive). Templates, segments, campaigns and a
-// page with a form are plugins written here, in the test, as an AI client
-// would write them.
+// The slim core (issues #239, #244), end to end over MCP on a bare kernel.
+// The core holds contacts, approvals, a store whose kinds come only from
+// plugins, and one gate. It does not know what a campaign or an automation
+// is: a plugin declares a kind with `approval`, an item of it is approved
+// once, and the plugin then sends under it, rendering each person's email
+// itself ("Hi Ann"). The plugins are written here, as an AI client would.
 //
 // The scenario:
-// 1. add a contact; list_kinds is empty;
-// 2. install template, segment and campaign plugins, each with approval;
-// 3. make an HTML template, a segment and a campaign; the campaign plugin
-//    asks to send; once approved the outbox holds the email with its styles
-//    and the unsubscribe footer;
-// 4. a page plugin publishes a styled page with an email form, after
-//    approval; a post makes the contact and the plugin receives form.sent;
-//    the visit (address with its UTM tags, referrer, the email it came from)
-//    is kept raw on the timeline entry, and the page's keep rules write
-//    utm_source (first) and utm_campaign (latest) onto the contact;
-// 5. a standing thank-you rule on form.sent is approved once; two more posts
-//    each send a thank-you with no new approval.
+// 1. add contacts; list_kinds is empty;
+// 2. install a template plugin and a campaign plugin (its campaign kind is
+//    approvable, its audience a contact search);
+// 3. a campaign is asked for over MCP, approved, edited (the approval ends
+//    and sending is refused), asked for and approved again; the plugin sends
+//    "Hi Ann" and "Hi Bob"; a contact without consent is skipped; a contact
+//    outside the audience and a second send to Ann are refused;
+// 4. an unsubscribe from that email stops the next campaign to Ann; the
+//    daily limit queues an email, and withdrawing the approval over MCP
+//    cancels it;
+// 5. a page plugin publishes a page with a form; a post makes the contact
+//    and the plugin receives form.sent with the visit kept raw;
+// 6. a thank-you automation (on form.sent) is approved once; two more posts
+//    each send a thank-you with no new approval; once withdrawn, a post
+//    sends nothing.
 //
 // Approvals here go through the approve tool, on a token with the approve
 // switch on: an MCP client that can show a form answers the elicitation as a
@@ -76,16 +80,21 @@ async function approve(approvalId: string) {
 }
 
 // A bundle written as an AI client writes one.
-function plugin(m: Record<string, unknown>, worker: string, migrations: string[] = []): Record<string, string> {
+function plugin(m: Record<string, unknown>, worker: string, o: { migrations?: string[]; ui?: unknown } = {}): Record<string, string> {
   const files: Record<string, string> = {
-    "manifest.json": JSON.stringify({ contractVersion: "0.6", version: "1.0.0", author: { name: "morshedgit" }, ...m }),
-    "ui.json": JSON.stringify({ contractVersion: "0.6", pages: [] }),
+    "manifest.json": JSON.stringify({ contractVersion: "0.7", version: "1.0.0", author: { name: "morshedgit" }, ...m }),
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [], ...(o.ui ?? {}) }),
     "worker.ts": worker,
   };
-  migrations.forEach((sql, i) => (files[`migrations/000${i + 1}_init.sql`] = sql));
+  (o.migrations ?? []).forEach((sql, i) => (files[`migrations/000${i + 1}_init.sql`] = sql));
   return files;
 }
 const input = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: "object", additionalProperties: false, properties, ...(required.length ? { required } : {}) });
+const EMAIL_FIELDS = [
+  { name: "subject", title: "Subject", type: "text", required: true },
+  { name: "html", title: "HTML", type: "html", required: true },
+  { name: "text", title: "Plain text", type: "longtext", required: true },
+];
 
 const TEMPLATES = plugin(
   {
@@ -93,63 +102,92 @@ const TEMPLATES = plugin(
     displayName: "Templates",
     description: "Email templates: subject, HTML and plain text.",
     scopes: ["store.write"],
-    store: { kinds: [{ name: "template", title: "Template", plural: "Templates", fields: [{ name: "subject", title: "Subject", type: "text", required: true }, { name: "html", title: "HTML", type: "html", required: true }, { name: "text", title: "Plain text", type: "longtext", required: true }] }] },
+    store: { kinds: [{ name: "template", title: "Template", plural: "Templates", fields: EMAIL_FIELDS }] },
     actions: [{ name: "count", kind: "query", description: "How many templates there are.", inputSchema: input() }],
   },
   `export default { actions: { async count(_i: unknown, ctx: any) { return { n: (await ctx.env.STORE.list("templates.template")).things.length }; } } };`,
 );
 
-const SEGMENTS = plugin(
-  {
-    name: "segments",
-    displayName: "Segments",
-    description: "Groups of contacts by tag.",
-    scopes: ["store.write", "crm.contacts.read"],
-    store: { kinds: [{ name: "segment", title: "Segment", plural: "Segments", fields: [{ name: "tag", title: "Tag", type: "text", required: true }] }] },
-    actions: [{ name: "size", kind: "query", description: "How many contacts are in a segment.", inputSchema: input({ segmentId: { type: "string" } }, ["segmentId"]) }],
-  },
-  `export default { actions: { async size(i: { segmentId: string }, ctx: any) {
-    const s = await ctx.env.STORE.get("segments.segment", i.segmentId);
-    return { count: (await ctx.env.CRM.searchContacts({ tags: [s.data.tag] })).count };
-  } } };`,
-);
-
+// A campaign is an approvable kind: its content and its audience (a
+// contact search) are on the item. The plugin renders each person's email:
+// {{first}} becomes their first name.
 const CAMPAIGNS = plugin(
   {
     name: "campaigns",
     displayName: "Campaigns",
-    description: "One template to one segment, with one sign-off.",
+    description: "One email to a group of contacts, with one sign-off.",
     scopes: ["store.write", "crm.contacts.read", "gate.send"],
-    store: { kinds: [{ name: "campaign", title: "Campaign", plural: "Campaigns", fields: [{ name: "template", title: "Template id", type: "text", required: true }, { name: "segment", title: "Segment id", type: "text", required: true }] }] },
-    actions: [{ name: "send", kind: "command", description: "Ask to send a campaign.", roles: ["owner", "marketer"], inputSchema: input({ campaignId: { type: "string" } }, ["campaignId"]) }],
+    store: {
+      kinds: [
+        {
+          name: "campaign",
+          title: "Campaign",
+          plural: "Campaigns",
+          fields: [...EMAIL_FIELDS, { name: "audience", title: "Audience", type: "json", required: true }],
+          approval: { purpose: "marketing", card: { fields: ["subject", "text", "audience"], samples: "samples" }, audience: "audience" },
+        },
+      ],
+    },
+    actions: [
+      { name: "ask", kind: "command", description: "Ask for a campaign's sign-off.", roles: ["owner", "marketer"], inputSchema: input({ id: { type: "string" } }, ["id"]) },
+      { name: "send", kind: "command", description: "Send an approved campaign to everyone not sent it yet.", roles: ["owner", "marketer"], inputSchema: input({ id: { type: "string" } }, ["id"]) },
+      { name: "sendTo", kind: "command", description: "Send an approved campaign to one contact.", roles: ["owner", "marketer"], inputSchema: input({ id: { type: "string" }, to: { type: "string" } }, ["id", "to"]) },
+      { name: "samples", kind: "query", description: "The campaign as its first people get it.", inputSchema: input({ id: { type: "string" } }) },
+    ],
   },
-  `export default { actions: { async send(i: { campaignId: string }, ctx: any) {
-    const c = await ctx.env.STORE.get("campaigns.campaign", i.campaignId);
-    const t = await ctx.env.STORE.get("templates.template", c.data.template);
-    const s = await ctx.env.STORE.get("segments.segment", c.data.segment);
-    const found = await ctx.env.CRM.searchContacts({ tags: [s.data.tag] });
-    const ticket = await ctx.env.GATE.send({ to: found.ids, purpose: "marketing", subject: t.data.subject, html: t.data.html, text: t.data.text });
-    return { approvalId: ticket.approvalId, recipients: found.ids.length };
-  } } };`,
+  `const first = (c: any) => String(c?.name?.text ?? "there").split(" ")[0];
+  const render = (d: any, c: any) => ({ subject: d.subject, html: d.html.replaceAll("{{first}}", first(c)), text: d.text.replaceAll("{{first}}", first(c)) });
+  async function one(ctx: any, id: string, to: string) {
+    const c = await ctx.env.STORE.get("campaigns.campaign", id);
+    const r = await ctx.env.GATE.send({ under: id, to, ...render(c.data, await ctx.env.CRM.getContact(to)) });
+    return { to, status: r.status, reason: r.reason ?? null };
+  }
+  export default { actions: {
+    ask(i: { id: string }, ctx: any) { return ctx.env.GATE.ask({ item: i.id }); },
+    async send(i: { id: string }, ctx: any) {
+      const s = await ctx.env.GATE.status(i.id);
+      if (s?.state !== "active") return { error: "not approved: " + (s?.state ?? "never asked") };
+      const out = [];
+      for (const to of s.unsent) {
+        try { out.push(await one(ctx, i.id, to)); } catch (err: any) { out.push({ to, error: String(err?.message ?? err) }); }
+      }
+      return { results: out };
+    },
+    async sendTo(i: { id: string; to: string }, ctx: any) {
+      try { return await one(ctx, i.id, i.to); } catch (err: any) { return { error: String(err?.message ?? err) }; }
+    },
+    async samples(i: { id?: string }, ctx: any) {
+      if (!i.id) return { html: "" };
+      const c = await ctx.env.STORE.get("campaigns.campaign", i.id);
+      const s = await ctx.env.GATE.status(i.id);
+      let html = "";
+      for (const to of (s?.unsent ?? []).slice(0, 2)) html += "<section>" + render(c.data, await ctx.env.CRM.getContact(to)).html + "</section>";
+      return { html };
+    },
+  } };`,
+  { ui: { pages: [{ id: "campaign-samples", title: "Samples", components: [{ type: "View", id: "samples", title: "Samples", source: "samples" }] }] } },
 );
 
 const PAGE_HTML = `<main class="hero"><h1>Join the list</h1><form method="post" action="/_os/f/join"><input name="email" type="email"><input name="name"><label><input type="checkbox" name="consent" value="yes"> Email me news</label><button>Join</button></form></main>`;
-const THANKS_HTML = `<!DOCTYPE html><html><head><style>p { color: #0a7; font-family: Georgia, serif; }</style></head><body><p>Thanks for joining.</p></body></html>`;
+const THANKS_HTML = `<!DOCTYPE html><html><head><style>p { color: #0a7; font-family: Georgia, serif; }</style></head><body><p>Thanks for joining, {{name}}.</p></body></html>`;
 
+// The thank-you automation is an approvable kind with on: "form.sent". The
+// form.sent handler sends it to the post's contact once it is approved.
 const SITE = plugin(
   {
     name: "site",
     displayName: "Site",
     description: "A sign-up page and a thank-you email.",
-    scopes: ["gate.publish", "gate.send", "events.subscribe", "crm.fields.write"],
+    scopes: ["gate.publish", "gate.send", "events.subscribe", "crm.fields.write", "store.write"],
     contactFields: [
       { name: "source", title: "First source", type: "text" },
       { name: "campaign", title: "Latest campaign", type: "text" },
     ],
     events: { subscribes: ["form.sent"] },
+    store: { kinds: [{ name: "thanks", title: "Thank-you", plural: "Thank-yous", fields: EMAIL_FIELDS, approval: { purpose: "transactional", card: { fields: ["subject", "text"] }, on: "form.sent" } }] },
     actions: [
       { name: "publish", kind: "command", description: "Ask to publish the sign-up page.", roles: ["owner"], inputSchema: input() },
-      { name: "thanks", kind: "command", description: "Ask for the standing thank-you rule.", roles: ["owner"], inputSchema: input() },
+      { name: "thanks", kind: "command", description: "Make the thank-you automation and ask for its sign-off.", roles: ["owner"], inputSchema: input() },
       { name: "posts", kind: "query", description: "Posts received.", inputSchema: input() },
     ],
   },
@@ -158,21 +196,32 @@ const SITE = plugin(
       publish(_i: unknown, ctx: any) {
         return ctx.env.GATE.publish({ path: "/join", title: "Join", html: ${JSON.stringify(PAGE_HTML)}, css: ".hero { background: #fde; font-family: 'Inter', sans-serif; }", form: { consentText: "Email me news", tags: ["joined"], keep: [{ param: "utm_source", field: "source", keep: "first" }, { param: "utm_campaign", field: "campaign", keep: "latest" }] } });
       },
-      thanks(_i: unknown, ctx: any) {
-        return ctx.env.GATE.rule({ on: "form.sent", send: { purpose: "transactional", subject: "Thanks for joining", html: ${JSON.stringify(THANKS_HTML)}, text: "Thanks for joining." } });
+      async thanks(_i: unknown, ctx: any) {
+        const t = await ctx.env.STORE.save("site.thanks", { name: "Thanks for joining", data: { subject: "Thanks for joining", html: ${JSON.stringify(THANKS_HTML)}, text: "Thanks for joining, {{name}}." } });
+        return { item: t.id, ...(await ctx.env.GATE.ask({ item: t.id })) };
       },
       posts(_i: unknown, ctx: any) {
-        return { rows: ctx.sql.exec("SELECT contact_id, email, url FROM posts ORDER BY id").toArray() };
+        return { rows: ctx.sql.exec("SELECT contact_id, email, url, sent FROM posts ORDER BY id").toArray() };
       },
     },
     events: {
-      "form.sent"(event: any, ctx: any) {
+      async "form.sent"(event: any, ctx: any) {
         const p = event.payload.value;
-        ctx.sql.exec("INSERT INTO posts (contact_id, email, url) VALUES (?, ?, ?)", p.contactId, String(p.answers.email ?? ""), String(p.context?.url ?? ""));
+        const name = String(p.answers.name ?? "friend");
+        let sent = "none";
+        for (const t of (await ctx.env.STORE.list("site.thanks")).things) {
+          const s = await ctx.env.GATE.status(t.id);
+          if (s?.state !== "active") continue;
+          const r = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: t.data.subject, html: t.data.html.replaceAll("{{name}}", name), text: t.data.text.replaceAll("{{name}}", name) });
+          // Once per post: a second send for the same post is refused.
+          const again = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: "Again", html: "<p>Again</p>", text: "Again" }).then(() => "sent again", (e: Error) => e.message);
+          sent = r.status + "|" + again;
+        }
+        ctx.sql.exec("INSERT INTO posts (contact_id, email, url, sent) VALUES (?, ?, ?, ?)", p.contactId, String(p.answers.email ?? ""), String(p.context?.url ?? ""), sent);
       },
     },
   };`,
-  ["CREATE TABLE posts (id INTEGER PRIMARY KEY, contact_id TEXT NOT NULL, email TEXT NOT NULL, url TEXT NOT NULL);"],
+  { migrations: ["CREATE TABLE posts (id INTEGER PRIMARY KEY, contact_id TEXT NOT NULL, email TEXT NOT NULL, url TEXT NOT NULL, sent TEXT NOT NULL);"] },
 );
 
 async function install(files: Record<string, string>) {
@@ -181,7 +230,7 @@ async function install(files: Record<string, string>) {
 }
 
 // The action's answer comes back wrapped as untrusted data.
-const act = async (pluginName: string, action: string, i: Record<string, unknown> = {}) => ({ result: (await ok(ai, "call_plugin_action", { plugin: pluginName, action, input: i })).result.value });
+const act = async (pluginName: string, action: string, i: Record<string, unknown> = {}) => (await ok(ai, "call_plugin_action", { plugin: pluginName, action, input: i })).result.value;
 
 const outbound = async (pluginName: string) =>
   ((await k.get(`/test/fake-core/log?plugin=${pluginName}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => e.args[0]);
@@ -218,53 +267,134 @@ after(async () => {
 });
 
 describe("the slim core over MCP", () => {
-  let contactId: string;
+  const ids: Record<string, string> = {};
   // The link to the sign-up page in the campaign email, as it went out.
   let emailLink = "";
+  let annEmail: { html: string } | undefined;
+  const STYLED = `<!DOCTYPE html><html><head><style>h1 { color: #c03; font-family: 'Playfair Display', serif; }</style><link rel="stylesheet" href="https://fonts.example.com/css?family=Playfair"></head><body><h1>Spring news</h1><p>Hi {{first}},</p><img src="https://cdn.example.com/hero.png" alt=""><a href="https://example.com/join?utm_source=news&amp;utm_campaign=spring">Join</a></body></html>`;
+  const campaign = (name: string, audience: unknown, subject = "Spring news") =>
+    ok(ai, "save_thing", { kind: "campaigns.campaign", name, data: { subject, html: STYLED, text: "Hi {{first}}, spring news.", audience } });
 
-  test("a contact is added; the store has no kinds until a plugin declares one", async () => {
-    const r = await ok(ai, "save_contact", { name: "Kim Reader", email: "kim@example.com", tags: ["news"], consent: { email: "agreed" } });
-    contactId = r.contact.id;
+  test("contacts are added; the store has no kinds until a plugin declares one", async () => {
+    const add = async (key: string, name: string, email: string, tags: string[], agreed: boolean) =>
+      (ids[key] = (await ok(ai, "save_contact", { name, email, tags, ...(agreed ? { consent: { email: "agreed" } } : {}) })).contact.id);
+    await add("ann", "Ann Lee", "ann@example.com", ["news"], true);
+    await add("bob", "Bob Ray", "bob@example.com", ["news"], true);
+    await add("dee", "Dee Fox", "dee@example.com", ["news"], false);
+    await add("cy", "Cy Park", "cy@example.com", ["other"], true);
     assert.deepEqual((await ok(ai, "list_kinds")).kinds, []);
   });
 
-  test("template, segment and campaign plugins install with approval", async () => {
-    for (const p of [TEMPLATES, SEGMENTS, CAMPAIGNS]) await install(p);
-    const kinds = (await ok(ai, "list_kinds")).kinds.map((x: { name: string }) => x.name).sort();
-    assert.deepEqual(kinds, ["campaigns.campaign", "segments.segment", "templates.template"]);
+  test("template and campaign plugins install with approval; the campaign kind shows its approval", async () => {
+    for (const p of [TEMPLATES, CAMPAIGNS]) await install(p);
+    const kinds = (await ok(ai, "list_kinds")).kinds;
+    assert.deepEqual(kinds.map((x: { name: string }) => x.name).sort(), ["campaigns.campaign", "templates.template"]);
+    assert.equal(kinds.find((x: { name: string }) => x.name === "campaigns.campaign").approval.purpose, "marketing");
   });
 
-  test("a campaign of an HTML template to a segment is sent after one sign-off, styled and with the footer", async () => {
-    const html = `<!DOCTYPE html><html><head><style>h1 { color: #c03; font-family: 'Playfair Display', serif; }</style><link rel="stylesheet" href="https://fonts.example.com/css?family=Playfair"></head><body><h1>Spring news</h1><img src="https://cdn.example.com/hero.png" alt=""><a href="https://example.com/join?utm_source=news&amp;utm_campaign=spring">Join</a></body></html>`;
-    const tpl = await ok(ai, "save_thing", { kind: "templates.template", name: "Spring", data: { subject: "Spring news", html, text: "Spring news." } });
-    const seg = await ok(ai, "save_thing", { kind: "segments.segment", name: "News readers", data: { tag: "news" } });
-    assert.equal((await act("segments", "size", { segmentId: seg.thing.id })).result.count, 1);
-    const camp = await ok(ai, "save_thing", { kind: "campaigns.campaign", name: "Spring to readers", data: { template: tpl.thing.id, segment: seg.thing.id } });
-    const asked1 = await act("campaigns", "send", { campaignId: camp.thing.id });
-    const approvalId = asked1.result.approvalId as string;
-    assert.equal((await outbound("campaigns")).length, 0, "nothing is sent before sign-off");
-    await approve(approvalId);
-    const sent = await until("the campaign email", async () => (await outbound("campaigns")).find((m) => m.approvalId === approvalId));
-    assert.equal(sent.to, "kim@example.com");
-    assert.equal(sent.purpose, "marketing");
-    assert.match(sent.html, /<style>h1 \{ color: #c03; font-family: 'Playfair Display', serif; \}<\/style>/, "the styles go out as written");
-    assert.match(sent.html, /https:\/\/cdn\.example\.com\/hero\.png/);
-    assert.match(sent.html, /Example Studio/, "the footer names the business");
-    assert.match(sent.html, /unsubscribe/i, "marketing email has the unsubscribe link");
+  test("a campaign approved once sends Hi Ann and Hi Bob; an edit after approval blocks sending until it is approved again", async () => {
+    const c = (await campaign("Spring to readers", { tags: ["news"] })).thing;
+    ids.campaign = c.id;
+    const t1 = await ok(ai, "request_send_approval", { id: c.id });
+    const card = (await ok(ai, "get_approval", { approvalId: t1.approvalId })).approval;
+    assert.equal(card.request.value.kind, "item");
+    assert.equal(card.request.value.recipients, 3, "Ann, Bob and Dee are in the audience; Cy is not");
+    assert.match(card.samples, /\/api\/approvals\/[^/]+\/samples$/);
+    assert.equal(card.request.value.purpose, "marketing");
+    // The plugin's samples, in a sealed frame: each person's own email.
+    const samples = await A.get(`/approvals/${t1.approvalId}/samples`, owner);
+    assert.equal(samples.status, 200);
+    const greetings = String(samples.body).match(/<p>Hi (Ann|Bob|Dee),<\/p>/g) ?? [];
+    assert.equal(new Set(greetings).size, 2, "two people's own emails");
+    assert.match(samples.headers.get("content-security-policy") ?? "", /sandbox/);
+
+    // Before a yes, nothing goes.
+    assert.match((await act("campaigns", "send", { id: c.id })).error, /not approved: pending/);
+    await approve(t1.approvalId);
+
+    // An edit ends the approval; sending is refused until it is approved again.
+    const edited = await ok(ai, "save_thing", { kind: "campaigns.campaign", id: c.id, name: "Spring to readers", data: { subject: "Spring news, updated" } });
+    assert.equal(edited.thing.id, c.id);
+    assert.match((await act("campaigns", "sendTo", { id: c.id, to: ids.ann })).error, /changed after it was approved/);
+    assert.equal((await ok(ai, "get_approval", { approvalId: t1.approvalId })).approval.standing.state, "changed");
+    assert.equal((await outbound("campaigns")).length, 0, "nothing was sent");
+
+    const t2 = await ok(ai, "request_send_approval", { id: c.id });
+    await approve(t2.approvalId);
+    const sent = await act("campaigns", "send", { id: c.id });
+    const by = Object.fromEntries(sent.results.map((r: { to: string }) => [r.to, r]));
+    assert.equal(by[ids.ann].status, "sent", JSON.stringify(sent));
+    assert.equal(by[ids.bob].status, "sent");
+    // Consent still applies to each person: Dee never agreed.
+    assert.equal(by[ids.dee].status, "skipped");
+    assert.match(by[ids.dee].reason, /has not consented to marketing email/);
+
+    const out = await outbound("campaigns");
+    const ann = out.find((m) => m.to === "ann@example.com");
+    const bob = out.find((m) => m.to === "bob@example.com");
+    assert.match(ann.html, /<p>Hi Ann,<\/p>/);
+    assert.match(bob.html, /<p>Hi Bob,<\/p>/);
+    assert.match(ann.message.body, /^Hi Ann, spring news\./);
+    assert.equal(ann.purpose, "marketing");
+    assert.match(ann.html, /<style>h1 \{ color: #c03; font-family: 'Playfair Display', serif; \}<\/style>/, "the styles go out as written");
+    assert.match(ann.html, /Example Studio/, "the footer names the business");
+    assert.match(ann.html, /unsubscribe/i, "marketing email has the unsubscribe link");
+    assert.ok(!out.some((m) => m.to === "dee@example.com" || m.to === "cy@example.com"));
     // A link to the business site carries one marker naming the send.
-    emailLink = /href="(https:\/\/example\.com\/join[^"]*)"/.exec(sent.html)![1].replace(/&amp;/g, "&");
+    emailLink = /href="(https:\/\/example\.com\/join[^"]*)"/.exec(ann.html)![1].replace(/&amp;/g, "&");
     assert.match(emailLink, /^https:\/\/example\.com\/join\?utm_source=news&utm_campaign=spring&os_s=[0-9a-f-]{36}$/);
-    assert.match(sent.html, /https:\/\/cdn\.example\.com\/hero\.png"/, "a link elsewhere is left as written");
-    // The styled and bare frames of the approved card show the same document.
-    const frame = await A.get(`/approvals/${approvalId}/content`, owner);
-    assert.equal(frame.status, 200);
+    assert.match(ann.html, /https:\/\/cdn\.example\.com\/hero\.png"/, "a link elsewhere is left as written");
+    annEmail = ann;
   });
 
-  test("a page plugin publishes a styled page with a form after approval; a post makes the contact and reaches the plugin", async () => {
+  test("a contact outside the audience, and a second send to the same contact, are refused", async () => {
+    assert.match((await act("campaigns", "sendTo", { id: ids.campaign, to: ids.cy })).error, /not one this item was approved for/);
+    assert.match((await act("campaigns", "sendTo", { id: ids.campaign, to: ids.ann })).error, /already sent to this contact/);
+    // Dee was skipped (no consent), which does not use up her once: a second
+    // run tries her again and skips her again; Ann and Bob are not sent twice.
+    const again = (await act("campaigns", "send", { id: ids.campaign })).results as { to: string; status: string }[];
+    assert.deepEqual(again.map((r) => [r.to, r.status]), [[ids.dee, "skipped"]]);
+    assert.equal((await outbound("campaigns")).filter((m) => m.to === "ann@example.com").length, 1);
+  });
+
+  test("an unsubscribe from the email stops the next campaign to that person", async () => {
+    const link = /href="https:\/\/example\.com(\/_os\/u\/[^"]+)"/.exec(annEmail!.html)![1].replace(/&amp;/g, "&");
+    assert.equal((await publicReq(link, { method: "POST", headers: { origin: "https://example.com" } })).status, 200);
+    const c = (await campaign("Ann again", [ids.ann])).thing;
+    const t = await ok(ai, "request_send_approval", { id: c.id });
+    await approve(t.approvalId);
+    const r = await act("campaigns", "sendTo", { id: c.id, to: ids.ann });
+    assert.equal(r.status, "skipped");
+    assert.match(r.reason, /withdrew consent to marketing email/);
+  });
+
+  test("the daily limit queues an email; withdrawing the approval over MCP cancels it, and nothing more is sent", async () => {
+    const c = (await campaign("Bob later", [ids.bob])).thing;
+    const t = await ok(ai, "request_send_approval", { id: c.id });
+    await approve(t.approvalId);
+    const sentToday = (await A.get("/settings/sending", owner)).body.sentToday as number;
+    assert.equal((await A.post("/settings/sending", { dailyMessages: Math.max(1, sentToday) }, owner)).status, 200);
+    const r = await act("campaigns", "sendTo", { id: c.id, to: ids.bob });
+    assert.equal(r.status, "queued", JSON.stringify(r));
+
+    const w = await ok(ai, "withdraw_approval", { approvalId: t.approvalId });
+    assert.equal(w.ok, true);
+    assert.equal((await ok(ai, "get_approval", { approvalId: t.approvalId })).approval.standing.state, "withdrawn");
+    assert.equal((await call(ai, "withdraw_approval", { approvalId: t.approvalId })).isError, true, "only an active approval can be withdrawn");
+    assert.equal((await A.post("/settings/sending", { dailyMessages: 1000 }, owner)).status, 200);
+    await k.post(`/test/sends/${t.approvalId}/due`, {});
+    await k.post("/test/sends/run", {});
+    const rows = (await k.get(`/test/sends/${t.approvalId}`)).body.sends as { status: string }[];
+    assert.deepEqual(rows.map((s) => s.status), ["cancelled"]);
+    assert.equal((await outbound("campaigns")).filter((m) => m.approvalId === t.approvalId).length, 0);
+    assert.match((await act("campaigns", "sendTo", { id: c.id, to: ids.bob })).error, /approval was withdrawn/);
+  });
+
+  test("a page plugin publishes a page with a form; posts make contacts; a thank-you automation approved once sends on each later post, until withdrawn", async () => {
     await install(SITE);
     const ticket = await act("site", "publish");
     assert.equal((await publicReq("/join")).status, 404, "not live before sign-off");
-    await approve(ticket.result.approvalId);
+    await approve(ticket.approvalId);
     // The visitor follows the link in the email, from their mail app.
     const visit1 = await publicReq(emailLink.slice("https://example.com".length), { headers: { referer: "https://mail.example.net/" } });
     assert.equal(visit1.status, 200);
@@ -273,22 +403,24 @@ describe("the slim core over MCP", () => {
     await sleep(3100);
     // A browser sends the form's hidden inputs with what the visitor typed.
     const hidden = (body: string) => Object.fromEntries([...body.matchAll(/<input type="hidden" name="(_os_[a-z])" value="([^"]*)">/g)].map((m) => [m[1], m[2].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")]));
-    const post = (email: string, page = visit1.body) =>
-      publicReq("/_os/f/join", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": "203.0.113.7" }, body: new URLSearchParams({ ...hidden(page), email, name: "New Reader", consent: "yes" }).toString() });
+    const post = (email: string, name = "New Reader", page = visit1.body) =>
+      publicReq("/_os/f/join", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": "203.0.113.7" }, body: new URLSearchParams({ ...hidden(page), email, name, consent: "yes" }).toString() });
+    const posts = async (n: number) =>
+      until(`${n} posts at the plugin`, async () => {
+        const r = (await act("site", "posts")).rows as { email: string; url: string; sent: string }[];
+        return r.length >= n ? r : null;
+      });
     assert.equal((await post("new1@example.com")).status, 200);
     const found = await until("the new contact", async () => (await ok(ai, "find_contacts", { email: "new1@example.com" })).contacts[0]);
     assert.ok(found.tags.value.includes("joined"));
-    const rows = await until("form.sent at the plugin", async () => {
-      const r = (await act("site", "posts")).result.rows as { email: string; url: string }[];
-      return r.length ? r : null;
-    });
-    assert.deepEqual(rows.map((r) => r.email), ["new1@example.com"]);
+    const rows = await posts(1);
+    assert.deepEqual(rows.map((r) => [r.email, r.sent]), [["new1@example.com", "none"]], "no thank-you before the automation is approved");
     assert.equal(rows[0].url, emailLink, "form.sent carries the visit context");
 
     // The second visit, from an ad: the first source stays, the latest campaign changes.
     const visit2 = await publicReq("/join?utm_source=ads&utm_campaign=summer&gclid=abc123");
     await sleep(3100);
-    assert.equal((await post("new1@example.com", visit2.body)).status, 200);
+    assert.equal((await post("new1@example.com", "New Reader", visit2.body)).status, 200);
     const fields = async () => Object.fromEntries((await ok(ai, "get_contact", { contactId: found.id })).contact.fields.map((f: any) => [f.name, f.value.value]));
     await until("the latest campaign", async () => (await fields()).campaign === "summer");
     assert.deepEqual(await fields(), { source: "news", campaign: "summer" });
@@ -301,42 +433,44 @@ describe("the slim core over MCP", () => {
     assert.equal(first.emailSend, new URL(emailLink).searchParams.get("os_s"));
     assert.equal(latest.url, "https://example.com/join?utm_source=ads&utm_campaign=summer&gclid=abc123", "every parameter as it came");
     assert.equal(latest.emailSend, null);
-    assert.ok(!Number.isNaN(Date.parse(latest.at)));
+    await posts(2);
 
-    // Contact search: a field value, a timeline kind within a window, the cap.
-    const search = (a: Record<string, unknown>) => ok(ai, "search_contacts", a);
-    assert.deepEqual((await search({ fields: [{ field: "site.source", is: "news" }] })).ids, [found.id]);
-    assert.deepEqual((await search({ fields: [{ field: "site.source", is: "ads" }] })).ids, [], "first touch was kept");
-    assert.deepEqual((await search({ fields: [{ field: "site.campaign", in: ["summer", "winter"] }], event: { kind: "form.sent", withinDays: 1 } })).ids, [found.id]);
-    const joined = await search({ tags: ["joined"], limit: 1 });
-    assert.equal(joined.ids.length, 1);
-    assert.equal(joined.more, false);
-    assert.equal((await search({ event: { kind: "form.sent", withinDays: 1, absent: true }, tags: ["joined"] })).count, 0);
-    const failed = await call(ai, "search_contacts", { fields: [{ field: "site.nothing", is: "x" }] });
-    assert.equal(failed.isError, true);
-
-    // A standing thank-you, approved once.
-    const rule = await act("site", "thanks");
-    await approve(rule.result.approvalId);
+    // The thank-you automation, approved once.
+    const auto = await act("site", "thanks");
+    const card = (await ok(ai, "get_approval", { approvalId: auto.approvalId })).approval;
+    assert.equal(card.request.value.on, "form.sent");
+    assert.equal(card.request.value.purpose, "transactional");
+    await approve(auto.approvalId);
     const before = (await ok(ai, "list_approvals", { state: "all" })).approvals.length;
-    assert.equal((await post("new2@example.com")).status, 200);
-    assert.equal((await post("new3@example.com")).status, 200);
+    assert.equal((await post("new2@example.com", "Ann Two")).status, 200);
+    assert.equal((await post("new3@example.com", "Bob Three")).status, 200);
     const thanks = await until("two thank-you emails", async () => {
       const s = (await outbound("site")).filter((m) => m.message.subject === "Thanks for joining");
       return s.length >= 2 ? s : null;
     });
     assert.deepEqual(thanks.map((m) => m.to).sort(), ["new2@example.com", "new3@example.com"]);
+    assert.match(thanks.find((m) => m.to === "new2@example.com").html, /Thanks for joining, Ann Two\./);
     assert.match(thanks[0].html, /p \{ color: #0a7;/);
+    assert.equal(thanks[0].purpose, "transactional");
     assert.equal((await ok(ai, "list_approvals", { state: "all" })).approvals.length, before, "no new approval");
+    const sentRows = await posts(4);
+    assert.match(sentRows.find((r) => r.email === "new2@example.com")!.sent, /^sent\|.*already sent for this form post/);
+    assert.equal((await outbound("site")).filter((m) => m.message.subject === "Again").length, 0);
+
+    // Withdrawn: the next post sends nothing.
+    await ok(ai, "withdraw_approval", { approvalId: auto.approvalId });
+    assert.equal((await post("new4@example.com")).status, 200);
+    const last = await posts(5);
+    assert.equal(last.find((r) => r.email === "new4@example.com")?.sent, "none");
+    assert.equal((await outbound("site")).filter((m) => m.to === "new4@example.com").length, 0);
   });
 });
 
 describe("approve through elicitation", () => {
   async function pendingSend() {
-    const tpl = await ok(ai, "save_thing", { kind: "templates.template", name: `T ${Math.random()}`, data: { subject: "Hello", html: "<p>Hello</p>", text: "Hello" } });
-    const seg = await ok(ai, "save_thing", { kind: "segments.segment", name: `S ${Math.random()}`, data: { tag: "news" } });
-    const camp = await ok(ai, "save_thing", { kind: "campaigns.campaign", name: `C ${Math.random()}`, data: { template: tpl.thing.id, segment: seg.thing.id } });
-    return (await act("campaigns", "send", { campaignId: camp.thing.id })).result.approvalId as string;
+    const contact = (await ok(ai, "find_contacts", { email: "bob@example.com" })).contacts[0].id;
+    const c = await ok(ai, "save_thing", { kind: "campaigns.campaign", name: `C ${Math.random()}`, data: { subject: "Hello", html: "<p>Hello</p>", text: "Hello", audience: [contact] } });
+    return (await ok(ai, "request_send_approval", { id: c.thing.id })).approvalId as string;
   }
 
   test("the person sees the card summary; yes approves", async () => {
@@ -344,8 +478,8 @@ describe("approve through elicitation", () => {
     asked.length = 0;
     await approve(id);
     assert.equal(asked.length, 1);
-    assert.match(asked[0], /Subject: Hello/);
-    assert.match(asked[0], /An email to 1 contact/);
+    assert.match(asked[0], /Subject:\nHello/);
+    assert.match(asked[0], /An email to 1 contact\(s\), each once, with no further sign-off: Bob Ray <bob@example\.com>/);
   });
 
   test("no rejects", async () => {

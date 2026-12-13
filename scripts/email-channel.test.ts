@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, type Session } from "./kit.ts";
+import { api, askMail, bundle, sendMail, type Mail, type Session } from "./kit.ts";
 import { parseJsonc } from "../package/lib/jsonc.js";
 
 let k: Started;
@@ -44,7 +44,7 @@ before(async () => {
   A = api(k);
   owner = await A.setup();
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
-  const res = await k.post("/test/plugins/install", { bundle: bundle({ name: PLUGIN, scopes: ["crm.contacts.write", "gate.send"] }) });
+  const res = await k.post("/test/plugins/install", { bundle: bundle({ name: PLUGIN, scopes: ["crm.contacts.write", "gate.send"], mail: true }) });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
   assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
@@ -64,14 +64,16 @@ async function run(binding: string, method: string, args: unknown[]) {
   return r.body.result.value;
 }
 
-const EMAIL = () => ({ to: [contactId], purpose: "marketing", subject: "Your refill", html: "<p>Your refill is due.</p>", text: "Your refill is due." });
+const EMAIL = (): Mail => ({ to: [contactId], purpose: "marketing", subject: "Your refill", html: "<p>Your refill is due.</p>", text: "Your refill is due." });
 
+// Asks for the email, approves it in the inbox, then sends it to each
+// contact it was approved for.
 async function sendAndApprove() {
-  const id = (await run("GATE", "send", [EMAIL()])).approvalId;
-  const card = (await A.get(`/approvals/${id}`, owner)).body.approval;
-  const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
+  const asked = await askMail(run, PLUGIN, EMAIL());
+  const card = (await A.get(`/approvals/${asked.approvalId}`, owner)).body.approval;
+  const r = await A.post(`/approvals/${asked.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  return r.body.approval;
+  return { approval: r.body.approval, sent: await sendMail(run, asked.item, EMAIL()) };
 }
 
 const sentEntries = async () => ((await A.get(`/contacts/${contactId}`, owner)).body.history as any[]).filter((h) => h.kind === "message.sent");
@@ -88,7 +90,11 @@ describe("the email channel on the local runtime", () => {
   });
 
   // The gate refuses at the ask what the channel could not carry (docs/store.md section 4).
-  const ask = () => A.post(`/plugins/${PLUGIN}/actions/call`, { input: { o: { binding: "GATE", method: "send", args: [EMAIL()] } } }, owner);
+  const ask = async () => {
+    const m = EMAIL();
+    const item = await run("STORE", "save", [`${PLUGIN}.mail`, { name: m.subject, data: { subject: m.subject, html: m.html, text: m.text, to: m.to } }]);
+    return A.post(`/plugins/${PLUGIN}/actions/call`, { input: { o: { binding: "GATE", method: "ask", args: [{ item: item.id }] } } }, owner);
+  };
 
   test("without the business name and address the email is refused when it is asked for, because the footer carries them", async () => {
     const r = await ask();
@@ -106,13 +112,14 @@ describe("the email channel on the local runtime", () => {
   });
 
   test("with both set, the approved email is sent and message.sent names the channel", async () => {
-    const a = await sendAndApprove();
+    const { approval: a, sent } = await sendAndApprove();
     assert.equal(a.failure, undefined, JSON.stringify(a));
     assert.equal(a.state, "approved");
+    assert.equal(sent[contactId]?.status, "sent", JSON.stringify(sent));
     const entries = await sentEntries();
     assert.equal(entries.length, 1);
     assert.equal(entries[0].source, "core", JSON.stringify(entries[0]));
-    assert.match(entries[0].summary.text, /^Email "Your refill" sent to jane@example\.com, approved in /);
+    assert.match(entries[0].summary.text, /^Email "Your refill" sent to jane@example\.com, under approval /);
     assert.equal(entries[0].data.value.channel, "cloudflare-email", JSON.stringify(entries[0]));
   });
 });

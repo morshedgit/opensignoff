@@ -13,16 +13,17 @@
 //   contract's JSON Schema interpreter and answers 400 when it fails, so the
 //   shell cannot pass a test by sending input the kernel would reject;
 // - gives the plugin only the stub methods its scopes grant (bindingsFor);
-// - turns GATE.send into a pending approval holding the exact email, in the
-//   kernel's shape (worker/kernel/approvals.ts shellPayload).
+// - turns GATE.ask on an item of an approvable kind into a pending approval
+//   in the kernel's shape (worker/kernel/approvals.ts shellPayload).
 //
 // What it fakes: contacts live in a Map, workflows are recorded but never
 // run, events are recorded, approving a message only records it as sent.
-// Emails and pages (gate.send, gate.publish): a test queues one with a
-// payload it writes itself (exampleEmailPayload, examplePagePayload); like
-// the kernel, the list leaves out `document` and `text`, GET
+// Send approvals and pages (gate.send, gate.publish): a test queues one
+// with a payload it writes itself (exampleEmailPayload, examplePagePayload);
+// like the kernel, the list leaves a page's `document` out, GET
 // /api/approvals/:id has the whole payload, and /content and /content/bare
-// serve the document. The store has GET /api/kinds and /api/store/:kind.
+// serve the document. An approved send approval stays active until
+// POST /api/approvals/:id/withdraw. The store has GET /api/kinds and /api/store/:kind.
 import { DatabaseSync } from "node:sqlite";
 import { validateSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
@@ -45,6 +46,7 @@ type ApprovalRecord = {
   decidedBy?: { userId: string };
   comment?: string;
   payload: Record<string, unknown>;
+  standing?: { state: string; reason: string | null; sent: number };
 };
 type Installed = { manifest: Manifest & { displayName: string }; ui: unknown; actions: Record<string, (input: any, ctx: any) => unknown>; db: DatabaseSync };
 
@@ -194,18 +196,50 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         },
         async cancel() {},
       },
+      // The plugin's own items, kept in `things` like the kernel's store.
+      STORE: {
+        async save(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown> }) {
+          const t = { id: input.id ?? id("thing"), kind, owner: manifest.name, name: input.name ?? "", data: input.data ?? {}, revision: 1, updatedAt: iso(), updatedBy: null };
+          const at = things.findIndex((x) => x.id === t.id);
+          if (at >= 0) things.splice(at, 1, { ...t, revision: things[at].revision + 1 });
+          else things.push(t);
+          return t;
+        },
+        async list(kind: string) {
+          return { things: things.filter((t) => t.kind === kind), next: null };
+        },
+        async get(kind: string, tid: string) {
+          return things.find((t) => t.kind === kind && t.id === tid) ?? null;
+        },
+      },
       GATE: {
-        // As the kernel: the email exactly as it goes out, and who gets it.
-        async send(req: { to: string[]; purpose: "marketing" | "transactional"; subject: string; html: string; text: string }) {
-          const people = req.to.map((cid) => contacts.get(cid));
-          const withEmail = people.filter((c) => c?.email);
+        // As the kernel (worker/kernel/sends.ts askItem): the item's card
+        // fields, and the contacts its audience names.
+        async ask(req: { item: string }) {
+          const t = things.find((x) => x.id === req.item);
+          const decl = (manifest as { store?: { kinds: { name: string; title: string; fields: { name: string; title: string; type: string }[]; approval?: { purpose?: "marketing" | "transactional"; card: { fields: string[] }; audience?: string; on?: string } }[] } }).store?.kinds.find((k) => t && `${manifest.name}.${k.name}` === t.kind);
+          if (!t || !decl?.approval) throw new Error("this item cannot be approved");
+          const a = decl.approval;
+          const ids = a.audience ? ((t.data[a.audience] as string[]) ?? []) : [];
+          const withEmail = ids.map((cid) => contacts.get(cid)).filter((c) => c?.email);
           const approvalId = queueApproval(manifest, "gate.send", {
-            ...exampleEmailPayload({ purpose: req.purpose, subject: req.subject, html: req.html, text: req.text }),
+            ...exampleEmailPayload({ purpose: a.purpose ?? "marketing", ...(a.on ? { on: a.on } : {}) }),
+            item: { id: t.id, kind: t.kind, kindTitle: decl.title, name: t.name },
+            fields: a.card.fields.map((f) => {
+              const field = decl.fields.find((x) => x.name === f)!;
+              return { name: f, title: field.title, type: field.type, value: t.data[f] ?? null };
+            }),
             recipients: withEmail.length,
-            leftOut: req.to.length - withEmail.length,
+            leftOut: ids.length - withEmail.length,
             sample: withEmail.slice(0, 5).map((c) => ({ contactId: c!.id, name: c!.name, email: c!.email })),
           });
           return { status: "pending_approval", approvalId };
+        },
+        async send() {
+          throw new Error("the fake kernel sends nothing");
+        },
+        async status() {
+          return null;
         },
       },
     };
@@ -758,7 +792,16 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       a.decidedAt = iso();
       a.decidedBy = { userId: "owner" };
       if (comment) a.comment = comment;
-      if (a.state === "approved" && (a.payload.kind === "email_send" || a.payload.kind === "http_send")) sent.push({ approvalId: a.approvalId, payload: a.payload });
+      if (a.state === "approved" && (a.payload.kind === "email_item" || a.payload.kind === "http_send")) sent.push({ approvalId: a.approvalId, payload: a.payload });
+      // A send approval holds until withdrawn (worker/kernel/sends.ts).
+      if (a.payload.kind === "email_item") a.standing = { state: a.state === "approved" ? "active" : a.state, reason: null, sent: 0 };
+      return json(200, { approval: a as never });
+    }
+    if (request.method === "POST" && (match = m(/^\/api\/approvals\/([^/]+)\/withdraw$/))) {
+      const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]));
+      if (!a || a.payload.kind !== "email_item") return error(404, "approval.unknown", "No such approval.");
+      if (a.standing?.state !== "active") return error(409, "approval.not_active", "This approval is not active.");
+      a.standing = { state: "withdrawn", reason: "Withdrawn by Owner.", sent: a.standing.sent };
       return json(200, { approval: a as never });
     }
     if (request.method === "GET" && (match = m(/^\/api\/assets\/([^/]+)$/))) {
@@ -922,23 +965,29 @@ function error(status: number, code: string, message: string, issues?: { path: s
   return json(status, { error: issues ? { code, message, issues } : { code, message } });
 }
 
-// An email in the kernel's shape (worker/kernel/approvals.ts shellPayload),
-// made up for tests: the document with the footer, the text version, and one
-// recipient. `on` makes it a standing rule (email_rule).
-export function exampleEmailPayload(o: { purpose?: "marketing" | "transactional"; subject?: string; html?: string; text?: string; on?: string } = {}): Record<string, unknown> {
-  const business = { name: "Example Studio", address: "1 Example Street" };
-  const html = o.html ?? '<p style="color:#b3261e">Our spring promo ends soon.</p>';
-  const text = o.text ?? "Our spring promo ends soon.";
-  const common = {
+// A send approval in the kernel's shape (worker/kernel/approvals.ts
+// shellPayload, kind email_item), made up for tests: an item of an
+// approvable kind with its card fields and one recipient. `on` makes it an
+// automation (no recipients; the contact of each later form post).
+export function exampleEmailPayload(o: { purpose?: "marketing" | "transactional"; subject?: string; text?: string; on?: string; samples?: boolean } = {}): Record<string, unknown> {
+  const subject = o.subject ?? "Our spring promo ends soon";
+  return {
+    kind: "email_item",
+    item: { id: "thing-email-1", kind: "event-checkin.reminder", kindTitle: "Promo reminder", name: subject },
     purpose: o.purpose ?? "marketing",
-    subject: o.subject ?? "Our spring promo ends soon",
-    document: `<!doctype html><html><head><style>p { font-family: sans-serif; }</style></head><body>${html}<hr><p>${business.name}, ${business.address}</p></body></html>`,
-    text: `${text}\n\n${business.name}, ${business.address}`,
-    business,
+    on: o.on ?? null,
+    fields: [
+      { name: "subject", title: "Subject", type: "text", value: subject },
+      { name: "text", title: "Text", type: "longtext", value: o.text ?? "Our spring promo ends soon." },
+    ],
+    samples: o.samples ?? false,
+    recipients: o.on ? 0 : 1,
+    leftOut: 0,
+    missing: 0,
+    search: null,
+    sample: o.on ? [] : [{ contactId: "contact-1", name: "Sample Client", email: "sample.client@example.com" }],
+    business: { name: "Example Studio", address: "1 Example Street" },
   };
-  return o.on !== undefined
-    ? { kind: "email_rule", on: o.on, ...common }
-    : { kind: "email_send", ...common, recipients: 1, leftOut: 0, sample: [{ contactId: "contact-1", name: "Sample Client", email: "sample.client@example.com" }] };
 }
 
 // A page in the kernel's shape, made up for tests: a landing page with a
@@ -964,7 +1013,7 @@ export function examplePagePayload(o: { title?: string; document?: string; repla
 // Each Send answers what a gate send answers: a ticket waiting for sign-off.
 export function marketingBundles(): { files: Bundle; actions: Record<string, (input: any, ctx: any) => unknown> }[] {
   const manifest = (name: string, displayName: string, kinds: unknown[], actions: unknown[]) =>
-    JSON.stringify({ contractVersion: "0.6", name, displayName, version: "1.0.0", description: `${displayName} for the business.`, author: { name: "morshedgit" }, scopes: ["store.write"], store: { kinds }, actions });
+    JSON.stringify({ contractVersion: "0.7", name, displayName, version: "1.0.0", description: `${displayName} for the business.`, author: { name: "morshedgit" }, scopes: ["store.write"], store: { kinds }, actions });
   const byId = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } };
   const none = { type: "object", additionalProperties: false, properties: {} };
   return [
@@ -990,7 +1039,7 @@ export function marketingBundles(): { files: Bundle; actions: Record<string, (in
           ],
           [{ name: "sendCampaign", kind: "command", title: "Send", description: "Asks for sign-off to send the campaign to its audience.", roles: ["owner", "marketer"], inputSchema: byId }],
         ),
-        "ui.json": JSON.stringify({ contractVersion: "0.6", pages: [] }),
+        "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }),
         "worker.ts": "export default { actions: { async sendCampaign() { return null; } } };",
       },
       actions: { sendCampaign: (input: { id: string }) => ({ status: "pending_approval", approvalId: `ap-${input.id}` }) },
@@ -1007,7 +1056,7 @@ export function marketingBundles(): { files: Bundle; actions: Record<string, (in
           [{ name: "countSegments", kind: "query", title: "Count", description: "How many segments there are.", inputSchema: none }],
         ),
         "ui.json": JSON.stringify({
-          contractVersion: "0.6",
+          contractVersion: "0.7",
           pages: [
             { id: "overview", title: "Overview", components: [{ type: "StatCard", id: "segments", label: "Segments", source: "countSegments", field: "count" }] },
             { id: "report", title: "Campaign report", menu: { section: "Marketing", order: 4 }, components: [{ type: "StatCard", id: "report-count", label: "Segments in use", source: "countSegments", field: "count" }] },

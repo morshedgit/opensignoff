@@ -1,5 +1,5 @@
 {
-  "contractVersion": "0.6",
+  "contractVersion": "0.7",
   "name": "limits-probe",
   "displayName": "Limits probe",
   "version": "1.0.0",
