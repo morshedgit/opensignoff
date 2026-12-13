@@ -49,6 +49,8 @@ import { formatValue } from "./format.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
+import { bundleIcon } from "../../contract/v0/icon.ts";
+import { pluginIcon } from "./icon.ts";
 
 // "pending" and "all" list what the user may decide; "requested" lists what
 // they asked for, read only.
@@ -267,7 +269,7 @@ export class ApprovalInbox {
           a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
           a.comment ? h("dl", { class: "meta" }, h("dt", {}, "Approver's comment"), h("dd", {}, h("pre", { class: "quote" }, reveal(a.comment)))) : null,
           direct ? h("dl", { class: "meta", id: `requested-by-${id}` }, h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))) : null,
-          gate ? this.#gateView(a, summary) : email ? email.lead : payloadView(a.payload, direct ? "requester" : "plugin"),
+          gate ? this.#gateView(a, summary) : email ? email.lead : payloadView(a.payload, direct ? "requester" : "plugin", id),
           hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
           email?.warnings,
           // A person who asked for it, or ran the action, and is now disabled
@@ -722,7 +724,9 @@ function plainStrings(v: unknown): string[] {
 
 // ------------------------------------------------------------------ payloads
 
-export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" = "plugin"): VNode {
+// `approvalId`: the ticket, so an install or upgrade card can show the
+// bundle's icon from the kernel (issue #270).
+export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" = "plugin", approvalId?: string): VNode {
   switch (p?.kind) {
     case "http_send":
       return httpSendView(p.request);
@@ -733,14 +737,14 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
         byAuthor(author, "the title, labels and contents below", h("h3", { class: "plugin-title" }, reveal(String(p.title))), (Array.isArray(p.items) ? p.items : []).map(itemView)),
       );
     case "plugin_install":
-      return isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next)) : bundleView(null, p.next);
+      return isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
     case "plugin_uninstall":
       return uninstallView(p);
     case "sender_add":
       return senderAddView(p);
     case "plugin_upgrade": {
       const s = isObj(p.sendApprovals) && isCount(p.sendApprovals.stay) && isCount(p.sendApprovals.end) ? p.sendApprovals : null;
-      const view = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined);
+      const view = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, approvalId);
       if (!s || s.stay + s.end === 0) return view;
       return h(
         "div",
@@ -1191,7 +1195,26 @@ export function consentLines(scopes: readonly string[]): string[] {
   return scopes.filter((s) => !implied.has(s));
 }
 
-export function bundleView(installed: BundleFiles | null, next: BundleFiles, rollback?: RollbackLabel): VNode {
+// The bundle's icon with the plugin's name always under it (issue #270): the
+// icon from the kernel (/api/approvals/<id>/icon, the ticket's own bundle),
+// or the tile of initials the app draws for a plugin without one. Says
+// whether this update adds, changes or removes the icon.
+function bundleIconFigure(installed: BundleFiles | null, next: BundleFiles, m: Manifest, approvalId?: string): VNode {
+  const icon = bundleIcon(next);
+  const before = installed ? bundleIcon(installed) : null;
+  const name = String((m as { displayName?: unknown }).displayName ?? m.name);
+  const change = !installed ? null : !before && icon ? "A new icon" : before && !icon ? "The icon is removed; the app shows its initials" : before && icon && (before.file !== icon.file || before.text !== icon.text) ? "A changed icon" : null;
+  return h(
+    "figure",
+    { class: "icon-figure", id: "bundle-icon" },
+    pluginIcon({ name: m.name, displayName: name, icon: icon && approvalId ? `/api/approvals/${encodeURIComponent(approvalId)}/icon` : null }, "card"),
+    h("figcaption", {}, reveal(name, { newlines: false })),
+    icon ? null : h("small", { class: "muted" }, "No icon: the app shows its initials."),
+    change ? h("small", { class: "badge", id: "bundle-icon-change" }, change) : null,
+  );
+}
+
+export function bundleView(installed: BundleFiles | null, next: BundleFiles, rollback?: RollbackLabel, approvalId?: string): VNode {
   const c = bundleChanges(installed, next);
   const m = c.manifest;
   const sections: VNode[] = [];
@@ -1227,7 +1250,8 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
         h("dd", {}, h("code", {}, reveal(String(m.name))), ` ${reveal(c.before ? `${c.before.version} to ${m.version}` : String(m.version))}`),
       ),
       byPlugin(
-        "name, description and author from manifest.json",
+        "icon, name, description and author from the bundle",
+        bundleIconFigure(installed, next, m, approvalId),
         h(
           "dl",
           { class: "meta" },
@@ -1389,7 +1413,9 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
         const a = installed?.[path];
         const b = next[path];
         const status = a === undefined ? "added" : b === undefined ? "removed" : a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n") ? "unchanged" : "changed";
-        return h("details", { open: status !== "unchanged" }, h("summary", {}, h("code", {}, path), ` (${status})`), status === "unchanged" ? h("p", { class: "muted" }, "No change.") : diffView(a ?? "", b ?? ""));
+        // A PNG icon is base64 text: the card shows it as the image above.
+        const body = status === "unchanged" ? h("p", { class: "muted" }, "No change.") : path === "icon.png" ? h("p", { class: "muted" }, b === undefined ? "The PNG icon is removed." : "A PNG image, base64 encoded; it is shown above with the plugin's name.") : diffView(a ?? "", b ?? "");
+        return h("details", { open: status !== "unchanged" }, h("summary", {}, h("code", {}, path), ` (${status})`), body);
       }),
     ),
   );
@@ -1545,7 +1571,7 @@ export function rollbackNotice(r: RollbackLabel): VNode {
   );
 }
 
-function scopeItem(name: string, m: Manifest | undefined): VNode {
+export function scopeItem(name: string, m: Manifest | undefined): VNode {
   const scope = SCOPE_BY_NAME.get(name);
   if (!scope) return h("li", {}, h("code", {}, name), " Unknown permission. The validator rejects this bundle.");
   const http = name.startsWith("http.") && m?.http ? ` Websites: ${m.http.allowedHosts.join(", ")}.` : "";

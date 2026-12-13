@@ -10,6 +10,7 @@ Every plugin uses this contract, whether a person or an AI client wrote it. The 
 | `contract/v0/types.ts` | TypeScript declarations for the core stubs and the `worker.ts` shape. Plugins import it as `@opensignoff/contract/v0`, type-only. |
 | `contract/v0/jsonschema.ts` | A small JSON Schema interpreter for the keyword subset the contract uses |
 | `contract/v0/validate.ts` | `validateBundle(files)` and `validateUpgrade(installed, next)` |
+| `contract/v0/icon.ts` | The icon checks (`icon.svg`, `icon.png`) the validator, the kernel and the app share (section 2) |
 | `contract/v0/types-check.ts` | Compile-time checks: `tsc` fails if the types ever let a plugin call a stub its scopes do not grant |
 | `contract/v0/example/` | The example plugin `notes`, which `get_contract` returns (section 11) |
 
@@ -31,9 +32,14 @@ manifest.json            required
 ui.json                  required
 worker.ts                required
 migrations/NNNN_name.sql zero or more, numbered from 0001 with no gaps
+icon.svg or icon.png     optional, the plugin's icon (added since 0.7)
 ```
 
 - No other file. At most 1 MiB in all (`bundle.too-large`).
+- The icon (issue #270, `contract/v0/icon.ts`) is one of `icon.svg` or `icon.png`, never both (`icon.both`). The app shows it on the Plugins grid, the plugin's own page and the install and upgrade card, only ever as an image (`<img>` from a kernel URL), never inline in the page; a plugin without one gets a tile of its initials (docs/shell.md section 3f). A new or changed icon needs no new consent; the card shows it.
+  - `icon.svg`: SVG text up to 64 KiB (`icon.too-large`), with `<svg>` as its first element (`icon.invalid`). Only drawing elements (`svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `pattern`, `symbol`, `use`, `title`, `desc`) and presentation and geometry attributes. Refused as `icon.unsafe`: scripts, event attributes (`on*`), `foreignObject`, `style` and any other element or attribute, a DOCTYPE, entity, CDATA or processing instruction, an unknown namespace, and any reference outside the file: an `href` must be `#id` and a `url()` must be `url(#id)`; an attribute value is at most 8 KiB (`icon.too-large`), may hold no backslash and call no function but `url`, the transforms and `rgb`/`hsl`. Character references are decoded before the check.
+  - `icon.png`: a PNG as base64 text, at least 256 x 256 (`icon.too-small`), at most 2048 x 2048 and 256 KiB decoded (`icon.too-large`). The repository's bundle reader turns an `icon.png` file on disk into that text.
+  - Guidance (`get_contract`, `designSystem.icon`): a simple shape on a square, readable at 48 px, no text.
 - Migrations are SQL for the plugin's own SQLite database. They are append only: an upgrade may add a migration, never change or remove an applied one. No `ATTACH`, `PRAGMA`, `VACUUM` or transaction statements, and no table names starting with `_os_`, `_cf_` or `sqlite_`.
 - `worker.ts` uses no npm packages. It may only `import type` from `@opensignoff/contract/v0`; no other import, no `import()`, no `require()`. The import check is a lint on the text; the sandbox, not the lint, is the security boundary.
 - A plugin that needs no database has no migrations. The example plugin has none.
@@ -273,6 +279,7 @@ Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle tha
 - The scope `activity.report` and its stub `ACTIVITY` (`start`, `progress`, `finish`; section 5), and the `{ started: <handle> }` result convention for an action that starts longer work.
 - Issue #259, also optional: the manifest fields `theme` and `layout` (section 3), a kind's `list.view`, the `--os-*` variables in every View frame (section 6), and the validator's `warnings` (section 10). A kernel without this addition refuses a bundle with `theme` or `layout` (an unknown manifest field).
 - Issue #262: the scopes `media.read` and `media.import` and their stub `MEDIA` (`list`, `get`, `import`; section 5); `media.import` needs `http.allowedHosts`, like `http.read`. The Form field input `file` (section 6). A kernel of v0.7.0 or earlier refuses a bundle that uses them.
+- Issue #270, optional, so every valid bundle stays valid: the bundle's icon, `icon.svg` or `icon.png` (section 2). A kernel of v0.8.0 or earlier refuses a bundle that has one (`bundle.unknown-file`).
 - Issue #260, optional, so every valid bundle stays valid: the `ui.json` components `Summary` and `Section`, a `Form`'s `groups` (section 6), and a store kind's `detail` (section 3). A kernel or app without this addition refuses a bundle that uses them. `get_contract`'s guidance (`beforeYouBuild.layout`): lead with what matters, group the rest, fold technical details, and never show more than about 6 fields without grouping.
 
 ### What 0.7 adds

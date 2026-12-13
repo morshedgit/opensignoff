@@ -33,6 +33,7 @@ import { payloadDigest } from "../../src/shell/digest.ts";
 import { PLUGINS_DIR, readPluginBundle } from "../plugin-bundle.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import { kindWithLayout } from "../../contract/v0/theme.ts";
+import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 
 // The bundle reader skips the plugin's tests/ folder (docs/contract.md
 // section 13).
@@ -51,7 +52,8 @@ type ApprovalRecord = {
   payload: Record<string, unknown>;
   standing?: { state: string; reason: string | null; sent: number };
 };
-type Installed = { manifest: Manifest & { displayName: string }; ui: unknown; actions: Record<string, (input: any, ctx: any) => unknown>; db: DatabaseSync };
+// `files`: the bundle, for its icon (issue #270).
+type Installed = { manifest: Manifest & { displayName: string }; ui: unknown; actions: Record<string, (input: any, ctx: any) => unknown>; db: DatabaseSync; files?: Bundle };
 
 export type FakeKernel = {
   // Web-standard handler for /api/*. Pass it as the client's fetch.
@@ -284,7 +286,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     for (const f of Object.keys(files).filter((f) => f.startsWith("migrations/")).sort()) db.exec(files[f]);
     // The plugin's real handlers. Node strips the type-only import.
     const mod = await import(new URL(`${manifest.name}/worker.ts`, PLUGINS_DIR).href);
-    plugins.set(manifest.name, { manifest, ui: JSON.parse(files["ui.json"]), actions: mod.default.actions, db });
+    plugins.set(manifest.name, { manifest, ui: JSON.parse(files["ui.json"]), actions: mod.default.actions, db, files });
   }
 
   function installInline(files: Bundle, actions: Installed["actions"]): void {
@@ -293,7 +295,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     const manifest = JSON.parse(files["manifest.json"]) as Installed["manifest"] & { actions: { name: string; title?: string; roles?: string[] }[] };
     const db = new DatabaseSync(":memory:");
     for (const f of Object.keys(files).filter((f) => f.startsWith("migrations/")).sort()) db.exec(files[f]);
-    plugins.set(manifest.name, { manifest, ui: JSON.parse(files["ui.json"]), actions, db });
+    plugins.set(manifest.name, { manifest, ui: JSON.parse(files["ui.json"]), actions, db, files });
     // As the kernel's allKinds (worker/kernel/things.ts).
     for (const k of manifest.store?.kinds ?? []) {
       const list = k.list
@@ -817,8 +819,22 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await appRoutes(request, path);
       if (r) return r;
     }
+    // Issue #270: each plugin's icon as the kernel serves it; for an Owner,
+    // the badges (the fixture never has an upgrade waiting or a failure).
+    const iconOf = (p: Installed) => (p.files && bundleIcon(p.files) ? `/api/plugins/${p.manifest.name}/icon?v=${encodeURIComponent(p.manifest.version)}` : null);
+    const ownerOnly = (v: Record<string, unknown>) => (users[0].role === "owner" ? v : {});
     if (request.method === "GET" && path === "/api/plugins") {
-      return json(200, { plugins: [...plugins.values()].map(({ manifest: x }) => ({ name: x.name, displayName: x.displayName, version: x.version })) });
+      return json(200, { plugins: [...plugins.values()].map((p) => ({ name: p.manifest.name, displayName: p.manifest.displayName, version: p.manifest.version, icon: iconOf(p), ...ownerOnly({ updateWaiting: false, failing: false }) })) });
+    }
+    if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/icon$/))) {
+      const p = plugins.get(decodeURIComponent(match[1]));
+      const icon = p?.files ? bundleIcon(p.files) : null;
+      if (!icon) return error(404, "icon.none", "This plugin has no icon.");
+      return new Response(iconBytes(icon), { headers: { "content-type": icon.contentType, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" } });
+    }
+    if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/log$/))) {
+      if (!plugins.has(decodeURIComponent(match[1]))) return error(404, "plugin.unknown", "No such plugin.");
+      return json(200, { log: [{ id: "l1", at: "2026-12-01T09:00:00.000Z", kind: "plugin.installed", message: "Installed after an Owner's sign-off.", data: null }], next: null });
     }
     // Issue #166: the fake keeps no data of uninstalled plugins and does not
     // uninstall; the real kernel's routes are tested in scripts/uninstall.test.ts.
@@ -826,7 +842,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/ui$/))) {
       const p = plugins.get(decodeURIComponent(match[1]));
       if (!p) return error(404, "plugin.unknown", "No such plugin.");
-      return json(200, { name: p.manifest.name, displayName: p.manifest.displayName, version: p.manifest.version, ui: p.ui as Json });
+      return json(200, { name: p.manifest.name, displayName: p.manifest.displayName, version: p.manifest.version, ...ownerOnly({ scopes: p.manifest.scopes }), icon: iconOf(p), ui: p.ui as Json });
     }
     if (request.method === "POST" && (match = m(/^\/api\/plugins\/([^/]+)\/actions\/([^/]+)$/))) {
       if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");

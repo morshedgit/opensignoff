@@ -20,7 +20,8 @@ export function readPluginBundle(name: string | URL): Bundle {
       const path = rel + entry;
       if (path === "tests") continue;
       if (statSync(new URL(path, root)).isDirectory()) walk(`${path}/`);
-      else files[path] = readFileSync(new URL(path, root), "utf8");
+      // A bundle holds text: a PNG icon travels as base64 (issue #270).
+      else files[path] = path === "icon.png" ? readFileSync(new URL(path, root)).toString("base64") : readFileSync(new URL(path, root), "utf8");
     }
   };
   walk("");
