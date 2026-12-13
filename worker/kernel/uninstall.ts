@@ -18,8 +18,8 @@ import { DAY_MS } from "./time.ts";
 import { deleteSecret, listSecrets } from "./vault.ts";
 import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
-import { unpublishAllOf } from "./pages.ts";
-import { endApprovalsOf } from "./sends.ts";
+import { livePages, unpublishAllOf } from "./pages.ts";
+import { activeApprovalsOf, endApprovalsOf } from "./sends.ts";
 
 export const UNINSTALL_SCOPE = "kernel.uninstall";
 
@@ -57,8 +57,12 @@ async function uninstallFacts(env: KernelEnv, plugin: string, self: string) {
   const runs = await db.prepare("SELECT COUNT(*) AS n FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).first<{ n: number }>();
   const pending = (await approvalQueue(env).list({ plugin, state: "pending", limit: 500 })).filter((a) => a.approvalId !== self);
   return {
+    // Its public pages, which the uninstall takes down (issue #255).
+    livePages: (await livePages(env)).filter((p) => p.plugin === plugin).map((p) => p.path),
     pendingTickets: pending.length,
     runningWorkflows: runs?.n ?? 0,
+    // Its approved items that may still send; the uninstall ends them.
+    activeSendApprovals: await activeApprovalsOf(env, plugin),
     credentials: (await listSecrets(env, plugin)).map((s) => s.name),
   };
 }

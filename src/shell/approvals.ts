@@ -795,6 +795,7 @@ function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>
       h("li", {}, "Its actions, event handlers, scheduled jobs and workflows stop, and it disappears from the plugin list."),
       h("li", {}, `Its waiting sign-offs are withdrawn: ${n(p.pendingTickets, "sign-off", "sign-offs")}. Nothing they ask for is performed.`),
       h("li", {}, `Its running workflows are stopped: ${n(p.runningWorkflows, "run", "runs")}.`),
+      typeof p.activeSendApprovals === "number" ? h("li", {}, `Its approved sends end: ${n(p.activeSendApprovals, "approval", "approvals")}. Nothing more is sent under them.`) : null,
       h("li", {}, pages.length ? ["Its public pages are taken down: ", pages.map((path, i) => [i ? ", " : "", h("code", {}, one(path))])] : "It has no public pages live."),
       h("li", {}, keys.length ? ["Its connected keys are removed: ", keys.map((k, i) => [i ? ", " : "", h("code", {}, one(k))]), ". A reinstall asks for them again."] : "It has no connected keys."),
       h("li", {}, "Its log stays."),
