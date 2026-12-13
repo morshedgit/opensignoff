@@ -698,12 +698,15 @@ describe("every scope with requiresApproval returns a ticket and does nothing un
     const msg = await GATED["gate.send"].call(name, m);
     const up = await k.post(`/test/plugins/${name}/upgrade`, { bundle: bundle({ name, version: "1.0.1", scopes: ["http.read"], http }) });
     await approveOk(up.body.ticket.approvalId);
-    for (const [id, scope] of [[send.value.approvalId, "http.write"], [msg.value.approvalId, "gate.send"]]) {
-      const res = await approve(id);
-      assert.equal(res.status, 200, JSON.stringify(res.body));
-      assert.equal(res.body.approval.result.value.ok, false);
-      assert.match(res.body.approval.result.value.error, new RegExp(`no longer holds ${scope}`));
-    }
+    const res = await approve(send.value.approvalId);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.approval.result.value.ok, false);
+    assert.match(res.body.approval.result.value.error, /no longer holds http\.write/);
+    // A send approval ends with the upgrade itself (issue #244): nothing is left to approve.
+    const late = await approve(msg.value.approvalId);
+    assert.equal(late.status, 409, JSON.stringify(late.body));
+    assert.equal(late.body.approval.state, "withdrawn");
+    assert.match(late.body.approval.withdrawnReason, /no longer holds gate\.send/);
     assert.deepEqual(hitsFor(`/${m}`), []);
     assert.equal(await GATED["gate.send"].performed(name, m), 0);
   });

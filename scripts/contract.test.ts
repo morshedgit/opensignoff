@@ -136,7 +136,7 @@ describe("manifest.json schema", () => {
   });
   test("bad version", () => expectOnly(mutate((p) => (p.manifest.version = "1.1")), "schema.pattern", { path: "/version" }));
   test("a contract version other than the kernel's", () => {
-    for (const v of ["1.0", "0.5", "0.7"]) expectOnly(mutate((p) => (p.manifest.contractVersion = v)), "schema.const", { path: "/contractVersion" });
+    for (const v of ["1.0", "0.6", "0.8"]) expectOnly(mutate((p) => (p.manifest.contractVersion = v)), "schema.const", { path: "/contractVersion" });
   });
   test("allowed host with a scheme", () =>
     expectOnly(
