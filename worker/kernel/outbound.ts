@@ -16,7 +16,9 @@ export type OutMessage = { contactId: string; subject: string; body: string };
 // rule, the rule's). `purpose` decides the footer's unsubscribe line and
 // which suppressions apply (a transactional email is stopped only by a hard
 // bounce). `html`: the HTML part as approved; the channel adds the footer.
-export type OutboundRef = { approvalId: string | null; plugin: string; purpose: "marketing" | "transactional"; html?: string };
+// `sender` (issue #258): the identity the approval froze; without it, the
+// Owner's default sender.
+export type OutboundRef = { approvalId: string | null; plugin: string; purpose: "marketing" | "transactional"; html?: string; sender?: { address: string; name: string | null; replyTo: string | null } };
 
 // A failure may carry `reason`, the kernel's own words; provider text is
 // never a reason.
@@ -38,7 +40,7 @@ const testChannel = (env: KernelEnv): OutboundChannel => ({
     const body = await emailBody(env, message, ref);
     if (!body.ok) return body;
     const { html, text } = body.email;
-    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel: "email", approvalId: ref.approvalId, purpose: ref.purpose, message, text, ...(html !== null ? { html } : {}) }]);
+    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel: "email", approvalId: ref.approvalId, purpose: ref.purpose, message, text, ...(html !== null ? { html } : {}), ...(ref.sender ? { from: ref.sender } : {}) }]);
     return { ok: true, providerRef: `test-${seq}` };
   },
 });

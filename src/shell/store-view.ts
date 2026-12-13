@@ -4,7 +4,7 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, ThingRead, WorkspaceUser } from "./client.ts";
+import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, SenderIdentity, ThingRead, WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
@@ -256,6 +256,12 @@ export class StoreView {
     const k = kind;
     const t = read?.thing;
     const writable = mayWrite(me);
+    // Issue #258: the field holding an approvable item's sender offers the
+    // sender identities this user may use (an Owner is answered all of them,
+    // so the limited ones are filtered here). A list that does not load
+    // leaves the field as plain text.
+    let senders: readonly SenderIdentity[] | null = null;
+    if (k.approval?.sender !== undefined) senders = (await this.#o.client.listSenders().catch(() => null))?.filter((s) => s.users === null || s.users.includes(me.id)) ?? null;
     if (this.#editing !== `${k.name}/${id}`) {
       this.#forgetEdits();
       this.#editing = `${k.name}/${id}`;
@@ -269,7 +275,7 @@ export class StoreView {
       { class: "form store-form", id: "store-form" },
       { submit: (v) => this.save(k, t ? { id: t.id, revision: t.revision } : null, v) },
       h("label", {}, "Name", h("input", { name: "name", value: nameValue, required: true, disabled: !writable })),
-      k.fields.map((f) => this.#field(f, valueOf(f), writable)),
+      k.fields.map((f) => (senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : this.#field(f, valueOf(f), writable))),
       h(
         "div",
         { class: "actions" },
@@ -299,6 +305,27 @@ export class StoreView {
       { class: "thing-preview", id: "thing-preview" },
       h("figcaption", {}, `Shown by the plugin ${one(k.owner)}${thingId ? ", for this thing as saved" : ""}`),
       thingId ? frameOr(`/api/store/${k.name}/${thingId}/view`, `Preview by the plugin ${k.owner}`, "preview-frame") : h("p", { class: "muted" }, "Save it to see the preview."),
+    );
+  }
+
+  // The sender field: the channel's default (empty) or one of the identities
+  // this user may use. A saved value not among them stays shown.
+  #senderField(f: KindFieldInfo, value: unknown, writable: boolean, senders: readonly SenderIdentity[]): VNode {
+    const text = typeof value === "string" ? value : "";
+    const d = senders.find((s) => s.default);
+    const others = senders.filter((s) => !s.default);
+    const known = text === "" || others.some((s) => s.address.toLowerCase() === text.toLowerCase());
+    return h(
+      "label",
+      {},
+      [one(f.title), f.required ? " *" : null],
+      h(
+        "select",
+        { name: `f:${f.name}`, id: "store-sender", disabled: !writable },
+        h("option", { value: "", selected: text === "" }, d ? `The default sender, ${one(d.address)}` : "The default sender (not set yet)"),
+        others.map((s) => h("option", { value: s.address, selected: s.address.toLowerCase() === text.toLowerCase() }, s.name === null ? one(s.address) : `${one(s.name)} <${one(s.address)}>`)),
+        known ? null : h("option", { value: text, selected: true }, `${one(text)} (not a sender you may use)`),
+      ),
     );
   }
 

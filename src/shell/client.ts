@@ -34,6 +34,8 @@ export type ApprovalPayload =
   // campaign, an automation). Approving it lets the plugin email each
   // person it covers, once, with no further sign-off.
   | EmailItemPayload
+  // Issue #258: a sender identity to add (kernel.sender, Owner only).
+  | SenderAddPayload
   // gate.publish: the page exactly as it will be served. The list leaves
   // `document` out.
   | PagePublishPayload
@@ -89,7 +91,28 @@ export type EmailItemPayload = {
   readonly search: unknown;
   readonly sample: readonly { readonly contactId: string; readonly name: string | null; readonly email: string }[];
   readonly business: EmailBusiness;
+  // Issue #258: who it is sent from, frozen at the ask: the identity the
+  // item names, or the channel's default. Null (or absent on an older
+  // ticket) when no sender was set and the channel needs none.
+  readonly sender?: FrozenSender | null;
 };
+export type FrozenSender = { readonly id: string; readonly channel: string; readonly address: string; readonly name: string | null; readonly replyTo: string | null; readonly default: boolean; readonly checked: string };
+export type SenderAddPayload = {
+  readonly kind: "sender_add";
+  readonly channel: string;
+  readonly address: string;
+  readonly name: string | null;
+  readonly replyTo: string | null;
+  // The users it is limited to, by their email; null: everyone.
+  readonly users: readonly { readonly id: string; readonly email: string | null }[] | null;
+  readonly domain: string;
+  readonly checked: string;
+  // How the domain was checked, in the kernel's words.
+  readonly checkedText: string;
+};
+// GET /api/senders (issue #258): the sender identities this user may use
+// (an Owner: all of them, with whom each is limited to).
+export type SenderIdentity = { readonly id: string; readonly channel: string; readonly address: string; readonly name: string | null; readonly replyTo: string | null; readonly users: readonly string[] | null; readonly default: boolean; readonly checked: string };
 export type PagePublishPayload = {
   readonly kind: "page_publish";
   readonly path: string;
@@ -280,7 +303,9 @@ export type KindFieldInfo = { name: string; title: string; type: "text" | "longt
 export type MenuPlace = { section: string; order?: number };
 export type KindListAction = { name: string; title: string; roles?: readonly string[] };
 export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[] };
-export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; fields: readonly KindFieldInfo[] };
+// `approval.sender` (issue #258): the field that holds an approvable item's
+// sender address; the edit form offers the identities the user may use.
+export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; approval?: { sender?: string }; fields: readonly KindFieldInfo[] };
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[] };
 
@@ -310,6 +335,10 @@ export interface KernelClient {
   // Issue #166, Owner only. Asks for an uninstall: resolves with the ticket
   // id; nothing changes until an Owner approves it in the inbox.
   requestUninstall(plugin: string, deleteData: boolean): Promise<{ approvalId: string }>;
+  // Sender identities (issue #258): the ones this user may use, and asking
+  // an Owner to add one.
+  listSenders(): Promise<readonly SenderIdentity[]>;
+  requestSender(input: { address: string; name: string; replyTo: string; users: string[] | null }): Promise<{ approvalId: string }>;
   listKeptData(): Promise<readonly KeptDataInfo[]>;
   deleteKeptData(plugin: string): Promise<void>;
   // Query and command actions alike. Resolves with the action's result.
@@ -615,6 +644,12 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       if (comment !== undefined && comment !== "") body.comment = comment;
       if (shownDigest !== undefined) body.shownDigest = shownDigest;
       return (await call<{ approval: ShellApproval }>("POST", `/approvals/${seg(approvalId)}/decision`, body)).approval;
+    },
+    async listSenders() {
+      return (await call<{ senders: SenderIdentity[] }>("GET", "/senders")).senders;
+    },
+    async requestSender(input) {
+      return (await call<{ ticket: { approvalId: string } }>("POST", "/senders", { address: input.address, name: input.name, replyTo: input.replyTo, users: input.users })).ticket;
     },
     async withdraw(approvalId) {
       return (await call<{ approval: ShellApproval }>("POST", `/approvals/${seg(approvalId)}/withdraw`, {})).approval;

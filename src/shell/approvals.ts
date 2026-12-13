@@ -213,7 +213,7 @@ export class ApprovalInbox {
         : [h("dt", {}, "Plugin"), h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`)],
       requester && !direct ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(requester))] : runner ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(runner))] : null,
       h("dt", {}, "Permission used"),
-      h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing, updating or uninstalling a plugin)"),
+      h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing, updating or uninstalling a plugin, or adding a sender)"),
       h("dt", {}, "Requested"),
       h("dd", {}, h("time", { datetime: a.createdAt }, fmt(a.createdAt))),
       a.decidedAt ? [h("dt", {}, "Decided"), h("dd", {}, h("time", { datetime: a.decidedAt }, fmt(a.decidedAt)), a.decidedBy ? ` by ${a.decidedBy.userId}` : "")] : null,
@@ -438,6 +438,8 @@ export function headline(a: ShellApproval): string {
       return `Install ${who} version ${one(manifestOf(p.next)?.version ?? "?")}${isObj(p.keptData) ? (p.keptData.choice === "restore" ? ", restoring its kept data" : p.keptData.choice === "clean" ? ", deleting its kept data" : "") : ""}`;
     case "plugin_uninstall":
       return `Uninstall ${who} version ${one(p.fromVersion)}${p.deleteData === true ? " and delete its data" : ""}`;
+    case "sender_add":
+      return `Add the ${one(p.channel)} sender ${one(p.address)}${Array.isArray(p.users) ? ", for named users only" : ", for everyone"}`;
     case "plugin_upgrade":
       if (isObj(p.rollback)) {
         return `Roll back ${who}: restore the code of version ${one(p.rollback.restoredVersion)} as version ${one(manifestOf(p.next)?.version ?? "?")} (installed now: ${one(manifestOf(p.installed)?.version ?? "?")})`;
@@ -490,6 +492,8 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
       if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address the footer carries are missing.");
       if (p.on !== null && !isStr(p.on)) out.push("The event the automation answers is not known.");
+      const sn = p.sender as unknown;
+      if (sn !== undefined && sn !== null && (!isObj(sn) || !isStr(sn.address) || !strOrNull(sn.name) || !strOrNull(sn.replyTo))) out.push("Who the email is sent from is not known.");
       if (p.on === null && !isCount(p.missing)) out.push("How many in the audience were skipped is not known.");
       if (p.on === null && (!isCount(p.recipients) || (p.recipients as number) < 1 || !isCount(p.leftOut) || !Array.isArray(p.sample) || !p.sample.every((s) => isObj(s) && isStr(s.contactId) && strOrNull(s.name) && isStr(s.email)))) {
         out.push("Who gets the email is not known.");
@@ -544,6 +548,13 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       }
       if (p.sameVersion !== true) return [`The installed version changed after this uninstall was asked for (installed now: ${one(p.installedVersion ?? "none")}). Reject it and ask again.`];
       return [];
+    }
+    case "sender_add": {
+      const out: string[] = [];
+      if (!isStr(p.channel) || !isStr(p.address) || !isStr(p.domain) || !strOrNull(p.name) || !strOrNull(p.replyTo)) out.push("The sender to add is not known.");
+      if (p.users !== null && (!Array.isArray(p.users) || !p.users.every((u) => isObj(u) && isStr(u.id) && strOrNull(u.email)))) out.push("Whom the sender is limited to is not known.");
+      if (!isStr(p.checkedText)) out.push("How the sender's domain was checked is not known.");
+      return out;
     }
     default:
       return [`Unknown kind of request: ${one((p as { kind?: unknown }).kind)}.`];
@@ -641,6 +652,8 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       return isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next)) : bundleView(null, p.next);
     case "plugin_uninstall":
       return uninstallView(p);
+    case "sender_add":
+      return senderAddView(p);
     case "plugin_upgrade": {
       const s = isObj(p.sendApprovals) && isCount(p.sendApprovals.stay) && isCount(p.sendApprovals.end) ? p.sendApprovals : null;
       const view = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined);
@@ -722,6 +735,21 @@ function itemSendView(approvalId: string, p: EmailItemPayload): VNode {
               sample.length && sample.length < Number(p.recipients) ? h("small", { class: "muted" }, `The first ${sample.length} shown.`) : null,
             ),
           ],
+      [
+        h("dt", {}, "From"),
+        h(
+          "dd",
+          { id: `sender-${approvalId}` },
+          isObj(p.sender)
+            ? [
+                p.sender.name === null ? one(p.sender.address) : `${one(p.sender.name)} <${one(p.sender.address)}>`,
+                p.sender.default ? " (the default sender in Settings)" : "",
+                ". Every email under this approval goes from this address. Its domain is declared by the Owner; opensignoff cannot check it with the email channel.",
+              ]
+            : "No sender address is set; the channel in use sends without one.",
+        ),
+        isObj(p.sender) && p.sender.replyTo !== null ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
+      ],
       isObj(p.business) ? [h("dt", {}, "Footer"), h("dd", {}, `Your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, added by opensignoff. If they change, nothing more is sent.`)] : null,
       fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, byPlugin(`the ${one(f.title)}`, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2))))]),
     ),
@@ -781,6 +809,33 @@ function pageView(approvalId: string, p: PagePublishPayload, open: boolean): VNo
 
 // Issue #166: what approving an uninstall does, from kernel facts. The
 // counts are read when the card is shown; once decided, only the request.
+// Issue #258: a sender identity to add. Who the business appears to be, so
+// an Owner decides; the card says plainly how the domain was checked.
+function senderAddView(p: Extract<ApprovalPayload, { kind: "sender_add" }>): VNode {
+  const users = Array.isArray(p.users) ? p.users.filter(isObj) : null;
+  return h(
+    "div",
+    { class: "payload" },
+    h("p", {}, "If you approve, emails can be sent from this address: a plugin's send approval may name it, and the card of each send shows it."),
+    h(
+      "dl",
+      { class: "meta", id: "sender-add" },
+      h("dt", {}, "Channel"),
+      h("dd", {}, one(p.channel)),
+      h("dt", {}, "From address"),
+      h("dd", {}, one(p.address)),
+      h("dt", {}, "From name"),
+      h("dd", {}, p.name === null ? "(none)" : one(p.name)),
+      h("dt", {}, "Replies go to"),
+      h("dd", {}, p.replyTo === null ? "(the from address)" : one(p.replyTo)),
+      h("dt", {}, "Who may use it"),
+      h("dd", {}, users ? ["Only items these people create: ", users.map((u, i) => [i ? ", " : "", u.email === null ? one(u.id) : one(u.email)])] : "Everyone in the workspace"),
+      h("dt", {}, "Domain"),
+      h("dd", { id: "sender-domain" }, one(p.domain), ". ", one(p.checkedText)),
+    ),
+  );
+}
+
 function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>): VNode {
   const n = (c: unknown, word: string, many: string) => (typeof c === "number" ? `${c} ${c === 1 ? word : many}` : `the ${many}`);
   const pages = Array.isArray(p.livePages) ? p.livePages : [];

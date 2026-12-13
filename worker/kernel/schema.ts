@@ -1065,6 +1065,33 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #258 (senders.ts, docs/kernel.md section 23): sender identities
+    // per channel. The email default stays the Owner's setting
+    // (email_sender); this table holds the identities an Owner approved
+    // besides it. A row is never edited: a different address, name, reply-to
+    // or user list is another identity. `users`: a JSON list of user ids, or
+    // null for everyone. `checked`: how the domain was verified ('declared':
+    // the Owner declared it, because the channel cannot be asked).
+    // item_approvals.sender: the identity an approval froze at ask time.
+    name: "0037_sender_identities",
+    statements: [
+      `CREATE TABLE sender_identities (
+        id TEXT PRIMARY KEY,
+        channel TEXT NOT NULL CHECK (channel IN ('email')),
+        address TEXT NOT NULL,
+        name TEXT,
+        reply_to TEXT,
+        users TEXT,
+        checked TEXT NOT NULL CHECK (checked IN ('declared')),
+        created_at TEXT NOT NULL,
+        requested_by TEXT,
+        approval_id TEXT NOT NULL,
+        UNIQUE (channel, address)
+      )`,
+      `ALTER TABLE item_approvals ADD COLUMN sender TEXT`,
+    ],
+  },
+  {
     // Issue #261 (docs/kernel.md section 24): the work plugins report
     // through ACTIVITY (activity.report). Sends, workflow runs and waiting
     // approvals are read where they live; only plugin reports are kept here.
