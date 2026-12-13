@@ -17,10 +17,13 @@ import { validateBundle } from "../contract/v0/validate.ts";
 import { approvalProblems } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
+import { base64Length } from "../worker/kernel/media.ts";
 import { api, askMail, bundle, setBusiness, type Session } from "./kit.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d494844520000000100000001", "hex");
 const PDF = Buffer.from("%PDF-1.4\n%test\n");
+// 2 MiB that streams to R2: a PNG header, then filler.
+const BIG_PNG = Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024 - PNG.length, 7)]);
 const SVG = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`);
 
 let k: Started;
@@ -41,6 +44,16 @@ const NONE = "media-none";
 before(async () => {
   host = createServer((req, res) => {
     hits.push(req.url ?? "");
+    if (req.url === "/big.png") return res.writeHead(200, { "content-type": "image/png" }).end(BIG_PNG);
+    // No content-length: the body is chunked.
+    if (req.url === "/chunked.pdf") {
+      res.writeHead(200, { "content-type": "application/pdf" });
+      res.write(PDF.subarray(0, 4));
+      res.write(PDF.subarray(4));
+      res.write(Buffer.alloc(1500, 32));
+      return res.end();
+    }
+    if ((req.url ?? "").startsWith("/bad%E0%A4%A.pdf")) return res.writeHead(200, { "content-type": "application/pdf" }).end(PDF);
     if (req.url === "/menu.pdf") return res.writeHead(200, { "content-type": "application/pdf" }).end(PDF);
     if (req.url === "/logo") return res.writeHead(200, { "content-type": "image/png" }).end(PNG);
     if (req.url === "/page.html") return res.writeHead(200, { "content-type": "text/html" }).end("<html><body>hi</body></html>");
@@ -207,6 +220,24 @@ describe("MEDIA.import copies a file from an allowed host", () => {
     assert.ok((await stubOk(LIB, "MEDIA", "list", [{}])).files.some((x: any) => x.id === f.id));
   });
 
+  test("a large file with a stated length streams to R2; a chunked one is read with no length; a bad %-escape and a query do not break the name or stay in sourceUrl", async () => {
+    const big = await stubOk(SRC, "MEDIA", "import", [{ url: "https://files.example.com/big.png" }]);
+    assert.deepEqual([big.contentType, big.size], ["image/png", BIG_PNG.length]);
+    const back = await fetch(`${k.url.origin}${big.previewUrl}`, { headers: { cookie: owner.cookie } });
+    assert.ok(Buffer.from(await back.arrayBuffer()).equals(BIG_PNG), "the streamed bytes, whole");
+    const chunked = await stubOk(SRC, "MEDIA", "import", [{ url: "https://files.example.com/chunked.pdf" }]);
+    assert.deepEqual([chunked.contentType, chunked.size], ["application/pdf", PDF.length + 1500]);
+    const bad = await stubOk(SRC, "MEDIA", "import", [{ url: "https://files.example.com/bad%E0%A4%A.pdf?token=secret#part" }]);
+    assert.match(bad.name, /^[A-Za-z0-9][A-Za-z0-9._-]*\.pdf$/);
+    assert.equal(bad.sourceUrl, "https://files.example.com/bad%E0%A4%A.pdf", "no query or fragment kept");
+    // From the app: a streamed body with no length, and a large one with a length.
+    const stream = await fetch(`${k.url.origin}/api/files?name=s.pdf`, { method: "POST", headers: { "content-type": "application/octet-stream", origin: k.url.origin, cookie: owner.cookie }, body: new Blob([PDF]).stream(), duplex: "half" } as RequestInit);
+    assert.equal(stream.status, 201, await stream.clone().text());
+    const up = await A.upload(owner, BIG_PNG, "big.png");
+    assert.equal(up.status, 201, JSON.stringify(up.body));
+    assert.equal(up.body.file.size, BIG_PNG.length);
+  });
+
   test("negative: any other host, plain http, a redirect, an unknown type or a missing file is refused and nothing is stored", async () => {
     const before = (await stubOk(LIB, "MEDIA", "list", [{ limit: 100 }])).files.length;
     hits.length = 0;
@@ -292,6 +323,27 @@ describe("a plugin form's file field", () => {
 });
 
 describe("limits are settings", () => {
+  test("25 MiB is the most an Owner can set; over the limit, a chunked import and a long base64 upload are refused before they are read or decoded", async () => {
+    const now = (await A.get("/settings/files", owner)).body.settings;
+    assert.equal((await A.post("/settings/files", { maxFileBytes: 25 * 1024 * 1024 + 1 }, owner)).status, 400);
+    assert.equal((await A.post("/settings/files", { maxFileBytes: 1024 }, owner)).status, 200);
+    try {
+      const r = await stub(SRC, "MEDIA", "import", [{ url: "https://files.example.com/chunked.pdf" }]);
+      assert.match(r.error!, /at most 1 KiB/);
+      // Not base64 at all, but too long: the length is refused first.
+      const long = await tool(mcp, "upload_file", { name: "x.png", data: "!".repeat(base64Length(1024) + 4) });
+      assert.equal(long.isError, true);
+      assert.equal(long.value.error.code, "file.too_large", JSON.stringify(long.value));
+      const fits = await tool(mcp, "upload_file", { name: "x.pdf", data: PDF.toString("base64") });
+      assert.equal(fits.isError, false, JSON.stringify(fits.value));
+      assert.equal((await tool(mcp, "upload_file", { name: "x.pdf", data: "!!!!" })).value.error.code, "input.invalid");
+    } finally {
+      await A.post("/settings/files", { maxFileBytes: now.maxFileBytes }, owner);
+    }
+    const t = (await mcp.listTools()).tools.find((x) => x.name === "upload_file")!;
+    assert.equal((t.inputSchema.properties as any).data.maxLength, base64Length(25 * 1024 * 1024));
+  });
+
   test("an Owner sets the size per file and the quota; a larger file is refused", async () => {
     const now = await A.get("/settings/files", marketer);
     assert.equal(now.status, 200);

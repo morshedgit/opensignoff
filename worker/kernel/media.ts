@@ -55,9 +55,12 @@ const EXTENSIONS: Record<string, string[]> = {
 
 const MIB = 1024 * 1024;
 export const DEFAULT_MEDIA_SETTINGS = { maxFileBytes: 25 * MIB, quotaBytes: 5 * 1024 * MIB };
-// A Worker request body is at most 100 MB on Cloudflare's plans; a file
-// limit above that could never be reached by an upload.
-export const MAX_FILE_BYTES_CEILING = 100 * MIB;
+// A Worker has 128 MB of memory. A file whose length is known and whose
+// type shows in its first bytes (PNG, JPEG, GIF, WebP, AVIF, PDF) streams to
+// R2 without being held; any other file is read into one buffer of its size
+// (or of the limit when the length is not given). 25 MiB is both the default
+// and the most an Owner can set, so one buffer always fits.
+export const MAX_FILE_BYTES_CEILING = 25 * MIB;
 export const MAX_QUOTA_BYTES = 1024 * 1024 * MIB;
 
 export const PUBLIC_FILE_PATH = "/_os/m/";
@@ -161,13 +164,20 @@ function utf8(bytes: Uint8Array): string | null {
 // text are text, told apart by what the uploader said (the name's extension
 // or the declared type) and, for SVG, an <svg element. Null: not a type the
 // store keeps.
-export function detectType(bytes: Uint8Array, name: unknown, declared?: unknown): string | null {
+// The types known from their first bytes alone (at most 12 are needed).
+export function magicType(bytes: Uint8Array): string | null {
   if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
   if (startsWith(bytes, [0xff, 0xd8, 0xff])) return "image/jpeg";
   if (startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a"))) return "image/gif";
   if (startsWith(bytes, ascii("RIFF")) && startsWith(bytes, ascii("WEBP"), 8)) return "image/webp";
   if (startsWith(bytes, ascii("ftypavif"), 4) || startsWith(bytes, ascii("ftypavis"), 4)) return "image/avif";
   if (startsWith(bytes, ascii("%PDF-"))) return "application/pdf";
+  return null;
+}
+
+export function detectType(bytes: Uint8Array, name: unknown, declared?: unknown): string | null {
+  const magic = magicType(bytes);
+  if (magic) return magic;
   const text = utf8(bytes);
   if (text === null) return null;
   const ext = typeof name === "string" ? /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() : undefined;
@@ -218,7 +228,7 @@ export async function mediaUsage(env: Pick<KernelEnv, "DB">): Promise<{ files: n
   return { files: r?.n ?? 0, bytes: r?.bytes ?? 0 };
 }
 
-const mib = (n: number) => `${Math.round((n / MIB) * 10) / 10} MiB`;
+const mib = (n: number) => (n < MIB ? `${Math.round((n / 1024) * 10) / 10} KiB` : `${Math.round((n / MIB) * 10) / 10} MiB`);
 
 // The size checks, before any byte is stored. Two uploads at the same moment
 // can both pass the quota check (it is a sum, not a reservation); the quota
@@ -237,44 +247,128 @@ async function checkSize(env: Pick<KernelEnv, "DB">, size: number, settings?: Me
 
 export type NewFile = { bytes: Uint8Array; name?: unknown; declaredType?: unknown; source: FileSource; plugin?: string | null; sourceUrl?: string | null; addedBy: string | null };
 
-export async function storeFile(env: Pick<KernelEnv, "DB" | "FILES">, f: NewFile): Promise<FileInfo> {
+export async function storeFile(env: Pick<KernelEnv, "DB" | "FILES">, f: NewFile, settings?: MediaSettings): Promise<FileInfo> {
   const store = bucket(env);
-  await checkSize(env, f.bytes.length);
+  await checkSize(env, f.bytes.length, settings);
   const contentType = detectType(f.bytes, f.name, f.declaredType);
   if (!contentType) bad("this is not a file type the store keeps: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF or plain text (.txt)", 415, "file.type");
   const id = crypto.randomUUID();
   const name = safeName(f.name, contentType!);
   await store.put(objectKey(id), f.bytes, { httpMetadata: { contentType: contentType! } });
+  return insertFile(env, { ...f, id, name, contentType: contentType!, size: f.bytes.length });
+}
+
+// The row, after the object is in R2; without the row the object is deleted.
+async function insertFile(env: Pick<KernelEnv, "DB" | "FILES">, f: { id: string; name: string; contentType: string; size: number; source: FileSource; plugin?: string | null; sourceUrl?: string | null; addedBy: string | null }): Promise<FileInfo> {
   const at = new Date().toISOString();
   try {
     const db = await database(env);
     await db
       .prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, name, contentType, f.bytes.length, f.source, f.plugin ?? null, f.sourceUrl ?? null, f.addedBy, at)
+      .bind(f.id, f.name, f.contentType, f.size, f.source, f.plugin ?? null, f.sourceUrl ?? null, f.addedBy, at)
       .run();
   } catch (err) {
-    await store.delete(objectKey(id)).catch(() => {});
+    await bucket(env).delete(objectKey(f.id)).catch(() => {});
     throw err;
   }
-  return { id, name, contentType: contentType!, size: f.bytes.length, source: f.source, plugin: f.plugin ?? null, sourceUrl: f.sourceUrl ?? null, addedBy: f.addedBy, addedAt: at, previewUrl: previewUrl(id), publicPath: publicPath(id, name), public: false };
+  return { id: f.id, name: f.name, contentType: f.contentType, size: f.size, source: f.source, plugin: f.plugin ?? null, sourceUrl: f.sourceUrl ?? null, addedBy: f.addedBy, addedAt: at, previewUrl: previewUrl(f.id), publicPath: publicPath(f.id, f.name), public: false };
 }
 
-// Reads a body up to `max` bytes; more is refused before it is all read.
-export async function readCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<Uint8Array> {
-  if (!body) return new Uint8Array();
+// A body's stated length: a whole number, or null when none is given.
+export function statedLength(headers: Headers): number | null {
+  const raw = headers.get("content-length");
+  if (raw === null || !/^\d{1,15}$/.test(raw.trim())) return null;
+  return Number(raw.trim());
+}
+
+const tooLarge = (max: number, size?: number): never => bad(`a file can be at most ${mib(max)}${size === undefined ? "" : ` (this one is ${mib(size)})`}`, 413, "file.too_large");
+const SNIFF_BYTES = 16;
+
+type BodyMeta = Omit<NewFile, "bytes">;
+
+// Stores a body as a file, holding as little of it as it can (see
+// MAX_FILE_BYTES_CEILING): with a stated length and a type shown in the first
+// bytes it streams to R2 through a FixedLengthStream; otherwise it reads into
+// one buffer of the stated length, or of the limit, and nothing more.
+export async function storeBody(env: Pick<KernelEnv, "DB" | "FILES">, body: ReadableStream<Uint8Array> | null, length: number | null, meta: BodyMeta): Promise<FileInfo> {
+  const store = bucket(env);
+  const settings = await mediaSettings(env);
+  const max = settings.maxFileBytes;
+  if (length !== null && length > max) {
+    await body?.cancel().catch(() => {});
+    tooLarge(max, length);
+  }
+  if (!body || length === 0) {
+    await body?.cancel().catch(() => {});
+    return bad("the file is empty");
+  }
+  const cap = length ?? max;
   const reader = body.getReader();
-  const parts: Uint8Array[] = [];
+  const fail = async (err: unknown): Promise<never> => {
+    await reader.cancel().catch(() => {});
+    throw err;
+  };
+  // The first bytes, for the type.
+  const head: Uint8Array[] = [];
   let n = 0;
-  for (;;) {
+  while (n < SNIFF_BYTES) {
     const { done, value } = await reader.read();
     if (done) break;
     n += value.length;
-    if (n > max) {
-      await reader.cancel().catch(() => {});
-      return bad(`a file can be at most ${mib(max)}`, 413, "file.too_large");
-    }
-    parts.push(value);
+    if (n > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    head.push(value);
   }
+  const first = head.length === 1 ? head[0] : join(head, n);
+  const magic = length !== null && n < length ? magicType(first) : null;
+  if (magic && length !== null) {
+    try {
+      await checkSize(env, length, settings);
+    } catch (err) {
+      return fail(err);
+    }
+    const id = crypto.randomUUID();
+    const name = safeName(meta.name, magic);
+    const fixed = new FixedLengthStream(length);
+    const writer = fixed.writable.getWriter();
+    const put = store.put(objectKey(id), fixed.readable, { httpMetadata: { contentType: magic } });
+    try {
+      await writer.write(first);
+      let total = n;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > length) throw new MediaInputError("the file is longer than its stated length", 400, "input.invalid");
+        await writer.write(value);
+      }
+      if (total !== length) throw new MediaInputError("the file ended before its stated length", 400, "input.invalid");
+      await writer.close();
+      await put;
+    } catch (err) {
+      await writer.abort(err).catch(() => {});
+      await reader.cancel().catch(() => {});
+      await put.catch(() => {});
+      await store.delete(objectKey(id)).catch(() => {});
+      throw err instanceof MediaInputError ? err : new MediaInputError("the file could not be stored", 503, "files.unavailable");
+    }
+    return insertFile(env, { ...meta, id, name, contentType: magic, size: length });
+  }
+  // One buffer, filled in place.
+  const buf = new Uint8Array(cap);
+  let at = 0;
+  for (const part of head) buf.set(part, at), (at += part.length);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (at + value.length > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    buf.set(value, at);
+    at += value.length;
+  }
+  if (length !== null && at !== length) bad("the file ended before its stated length");
+  return storeFile(env, { ...meta, bytes: buf.subarray(0, at) }, settings);
+}
+
+function join(parts: Uint8Array[], n: number): Uint8Array {
   const out = new Uint8Array(n);
   let at = 0;
   for (const p of parts) out.set(p, at), (at += p.length);
@@ -284,25 +378,37 @@ export async function readCapped(body: ReadableStream<Uint8Array> | null, max: n
 // POST /api/files: the request body is the file itself.
 export async function uploadRequest(env: Pick<KernelEnv, "DB" | "FILES">, req: Request, userId: string): Promise<FileInfo> {
   bucket(env);
-  const settings = await mediaSettings(env);
-  const length = Number(req.headers.get("content-length") ?? "");
-  if (Number.isFinite(length) && length > settings.maxFileBytes) bad(`a file can be at most ${mib(settings.maxFileBytes)} (this one is ${mib(length)})`, 413, "file.too_large");
   const url = new URL(req.url);
-  const bytes = await readCapped(req.body, settings.maxFileBytes);
-  return storeFile(env, { bytes, name: url.searchParams.get("name") ?? undefined, declaredType: req.headers.get("x-file-type") ?? undefined, source: "upload", addedBy: userId });
+  return storeBody(env, req.body, statedLength(req.headers), { name: url.searchParams.get("name") ?? undefined, declaredType: req.headers.get("x-file-type") ?? undefined, source: "upload", addedBy: userId });
 }
 
-// upload_file over MCP: the bytes as base64.
+// The longest base64 text a file of `maxBytes` can be.
+export const base64Length = (maxBytes: number): number => Math.ceil(maxBytes / 3) * 4;
+
+// upload_file over MCP: the bytes as base64. Too long is refused before any
+// decoding, and the decode writes into one buffer.
 export async function uploadBase64(env: Pick<KernelEnv, "DB" | "FILES">, input: { name?: unknown; data?: unknown; contentType?: unknown }, userId: string): Promise<FileInfo> {
   if (typeof input.data !== "string" || input.data === "") bad("data must be the file as base64");
+  bucket(env);
+  const settings = await mediaSettings(env);
+  const data = input.data as string;
+  if (data.length > base64Length(settings.maxFileBytes)) tooLarge(settings.maxFileBytes, Math.floor((data.length * 3) / 4));
   let bytes: Uint8Array;
   try {
-    const bin = atob((input.data as string).replace(/\s+/g, ""));
-    bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    bytes = fromBase64(data);
   } catch {
     return bad("data is not valid base64");
   }
-  return storeFile(env, { bytes, name: input.name, declaredType: input.contentType, source: "upload", addedBy: userId });
+  return storeFile(env, { bytes, name: input.name, declaredType: input.contentType, source: "upload", addedBy: userId }, settings);
+}
+
+export function fromBase64(data: string): Uint8Array {
+  const native = (Uint8Array as unknown as { fromBase64?: (s: string) => Uint8Array }).fromBase64;
+  if (native) return native(data);
+  const bin = atob(data);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 // MEDIA.import (media.import): a copy of a file on one of the plugin's
@@ -315,7 +421,6 @@ export async function importFile(env: KernelEnv, plugin: string, http: HttpConfi
   if (typeof o.url !== "string") bad("url must be a string");
   if (o.name !== undefined && (typeof o.name !== "string" || o.name.length > 200)) bad("name must be text of at most 200 characters");
   bucket(env);
-  const settings = await mediaSettings(env);
   let res: Response;
   let url: string;
   try {
@@ -328,14 +433,20 @@ export async function importFile(env: KernelEnv, plugin: string, http: HttpConfi
     await res.body?.cancel().catch(() => {});
     bad(res.status >= 300 && res.status < 400 ? `the host answered with a redirect (${res.status}); give the file's own address` : `the host answered ${res.status}, not the file`);
   }
-  const length = Number(res.headers.get("content-length") ?? "");
-  if (Number.isFinite(length) && length > settings.maxFileBytes) {
-    await res.body?.cancel().catch(() => {});
-    bad(`a file can be at most ${mib(settings.maxFileBytes)} (this one is ${mib(length)})`, 413, "file.too_large");
+  // The address kept with the file, without its query or fragment (a
+  // token there is not the workspace's to keep).
+  const at = new URL(url);
+  at.search = "";
+  at.hash = "";
+  const segment = at.pathname.split("/").pop() ?? "";
+  let fromPath = segment;
+  try {
+    fromPath = decodeURIComponent(segment);
+  } catch {
+    // A bad %-escape: the raw segment; safeName keeps only safe characters.
   }
-  const bytes = await readCapped(res.body, settings.maxFileBytes);
-  const name = (o.name as string | undefined) ?? decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "").slice(0, 200);
-  return storeFile(env, { bytes, name, declaredType: res.headers.get("content-type") ?? undefined, source: "import", plugin, sourceUrl: url, addedBy: null });
+  const name = (o.name as string | undefined) ?? fromPath.slice(0, 200);
+  return storeBody(env, res.body, statedLength(res.headers), { name, declaredType: res.headers.get("content-type") ?? undefined, source: "import", plugin, sourceUrl: at.toString(), addedBy: null });
 }
 
 // ---------------------------------------------------------------------------

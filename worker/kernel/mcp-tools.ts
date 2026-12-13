@@ -33,7 +33,7 @@ import { requestUninstall } from "./uninstall.ts";
 import { DECLARED_TEXT, sendersFor } from "./senders.ts";
 import { searchContacts, SearchInputError } from "./contact-search.ts";
 import { getActivity, listActivity, type ActivityEntry } from "./activity.ts";
-import { MediaInputError, uploadBase64 } from "./media.ts";
+import { base64Length, MAX_FILE_BYTES_CEILING, MediaInputError, uploadBase64 } from "./media.ts";
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -1049,13 +1049,13 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "upload_file",
     description:
-      "Add a file to the workspace's files (issue #262): an image (PNG, JPEG, GIF, WebP, AVIF, SVG), a PDF or a plain text file (.txt), as base64. The kernel finds the type in the bytes and checks the size against the workspace's limits (by default 25 MiB a file). Returns the file: its id, a safe name, and publicPath (/_os/m/<id>/<name>). To use it in a page or an email, link <public origin><publicPath>; it becomes public only when that page or item is approved, and the card shows it. Plugins with media.read can list it.",
+      "Add a file to the workspace's files (issue #262): an image (PNG, JPEG, GIF, WebP, AVIF, SVG), a PDF or a plain text file (.txt), as base64. The kernel finds the type in the bytes and checks the size against the workspace's limits (25 MiB a file by default, and at most). Returns the file: its id, a safe name, and publicPath (/_os/m/<id>/<name>). To use it in a page or an email, link <public origin><publicPath>; it becomes public only when that page or item is approved, and the card shows it. Plugins with media.read can list it.",
     access: OWNER_MARKETER,
     effect: "write",
     inputSchema: obj(
       {
         name: { type: "string", minLength: 1, maxLength: 200, description: "The file's name, such as menu.pdf." },
-        data: { type: "string", minLength: 1, description: "The file's bytes as base64." },
+        data: { type: "string", minLength: 1, maxLength: base64Length(MAX_FILE_BYTES_CEILING), description: "The file's bytes as base64, with no line breaks." },
         contentType: { type: "string", maxLength: 100, description: "Optional: what you believe the type is. The bytes decide." },
       },
       ["name", "data"],

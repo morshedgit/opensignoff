@@ -175,7 +175,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS workflow_runs_plugin ON workflow_runs (plugin, started_at)`,
       // Files a person uploads so a plugin can ask for sign-off on them
       // (approval items of kind "asset"). Served same-origin from
-      // /api/assets/:id.
+      // /api/assets/:id. (Replaced by 0039_media: files in R2.)
       `CREATE TABLE IF NOT EXISTS assets (
         id TEXT PRIMARY KEY,
         content_type TEXT NOT NULL,
@@ -802,7 +802,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // Issue #234 (docs/store.md section 6): the images of approved email
     // campaigns, public at /_os/a/<id> from approval on (public-site.ts),
     // with the SHA-256 of the bytes the approver saw. Never removed: an
-    // email is read long after it is sent.
+    // email is read long after it is sent. (Replaced by 0039_media.)
     name: "0031_email_assets",
     statements: [
       `CREATE TABLE IF NOT EXISTS email_assets (
@@ -840,7 +840,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // - published_pages: the live page at each path (gate.publish), the
     //   document exactly as approved.
     // - public_assets: uploaded images an approved page or email links at
-    //   /_os/a/<id>; they stay public.
+    //   /_os/a/<id>; they stay public. (Replaced by 0039_media: public_files.)
     name: "0033_slim_core",
     statements: [
       `DROP TABLE IF EXISTS campaign_recipients`,
