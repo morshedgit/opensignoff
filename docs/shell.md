@@ -134,7 +134,7 @@ The shell's API is part of the kernel's `/api` (docs/kernel.md section 3 lists e
 - **The digest** (`src/shell/digest.ts`, used by both sides): SHA-256 over canonical JSON of the payload (keys sorted, no whitespace).
 - **`GET /api/activity?item=`**: `{ activity, running }`; **`GET /api/activity/summary`**: `{ running, moving, notices }`; **`POST /api/notifications/:id/read`** dismisses a notice (docs/kernel.md section 24).
 - **`GET /api/store/:kind/:id/view`**: a kind's preview View for one thing, for a frame, under a View's CSP (docs/store.md section 8).
-- **`GET /api/assets/:id`**: an uploaded file, with `x-content-type-options: nosniff` and `content-security-policy: default-src 'none'; sandbox`.
+- **`GET /api/files/:id`**: a file of the workspace's store, with `x-content-type-options: nosniff` and `content-security-policy: default-src 'none'; sandbox`; non-images are downloads. **`POST /api/files?name=`**: a plugin form's `file` field uploads the chosen file here (the body is the file) before it runs the action with the new id. A sign-off card lists the files its page or email uses (`files`), each as a thumbnail or a name with its type and size (`src/shell/files-view.ts`).
 - **Every response** carries `x-opensignoff-contract`, the contract digest the kernel was built with. The app sends its own; a state-changing request that names another digest is refused with `409 contract.mismatch`.
 
 ## 5. The fixture kernel

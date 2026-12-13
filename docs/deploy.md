@@ -70,6 +70,7 @@ At deploy time, also a Worker secret named like a test-only switch, and a missin
 |---|---|---|
 | Worker | `opensignoff` | `example-signoff` |
 | D1 database | `opensignoff` | `example-signoff-db` |
+| R2 bucket (the workspace's files, issue #262) | `opensignoff-files` | `example-signoff-files` |
 | Workflows | `approval-workflow`, `approval-ticket`, `plugin-workflow`, `event-delivery` | `example-signoff-approval-workflow`, and so on |
 | Rate-limit namespace ids | `7801`, `7802` | a block of ten picked by a hash of the name, in 100000 to 999999 |
 
@@ -110,6 +111,8 @@ No password, setup token or MCP token is ever typed into a command line, so none
    `--update-config=false` stops Wrangler from offering to write the new database id into `wrangler.jsonc` (its default answer is yes), which would put the id in a tracked file. The deploy finds the database by name.
 
    Optional: `--location weur` (or `eeur`, `apac`, `oc`, `wnam`, `enam`) to place it near you. Skipping this step also works: the first deploy creates it.
+
+   **Files (issue #262).** The workspace's files live in an R2 bucket, binding `FILES`, named `opensignoff-files` (`<instance>-files` for another instance). R2 must be enabled on the account once: in the dashboard, R2 Object Storage, then accept the terms (R2 has a free tier, but enabling it asks for a payment method). The bucket itself needs no command: like the database, Wrangler 4.170.0 connects to the bucket with that name and creates it when it is missing (its provisioning code, `R2Handler`). To create it ahead: `npx wrangler r2 bucket create opensignoff-files`. Without R2 enabled the deploy fails at provisioning. The bucket stays private: files reach the public only through the Worker (docs/kernel.md section 25).
 
 3. Set the two secrets. Each value is generated locally and piped straight into Wrangler; neither touches the repo or a file.
 
@@ -252,6 +255,7 @@ Not verified, because nothing was deployed and no Cloudflare login was used:
 
 - `npm run deploy` without `--dry-run`, including the `wrangler secret list` step and its output format.
 - D1 resolution by name on a real account, and whether an interactive deploy writes an id into `wrangler.deploy.json`.
+- The R2 bucket created by the first deploy (issue #262), and uploads, imports and public files served from R2 on Cloudflare; locally Wrangler simulates the bucket.
 - `wrangler secret put` creating the placeholder Worker.
 - The instance clash lookups (`wrangler d1 list --json`, `wrangler workflows list --json`) against a real account, and their output format; tests cover the decision from injected data only. A second instance actually deployed next to the first.
 - Every step from 5 on, the claude.ai connector, and the post-deploy checks in section 6.

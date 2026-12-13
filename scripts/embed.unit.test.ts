@@ -575,6 +575,7 @@ describe("the OS_ env mapping", () => {
     const names = [
       ...c.worker_loaders.map((b: { binding: string }) => b.binding),
       ...c.d1_databases.map((b: { binding: string }) => b.binding),
+      ...(c.r2_buckets ?? []).map((b: { binding: string }) => b.binding),
       ...c.durable_objects.bindings.map((b: { name: string }) => b.name),
       ...c.workflows.map((b: { binding: string }) => b.binding),
       ...c.ratelimits.map((b: { name: string }) => b.name),

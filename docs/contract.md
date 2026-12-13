@@ -110,6 +110,8 @@ The consent text below is what the install and update screens show, word for wor
 - `store.write` (`STORE`: `save`, `delete`; implies `store.read`). **Keep its own things in your store.** Make, change and delete things of its own kinds in your store. It cannot change what other plugins made. Saving sends and publishes nothing.
 - `gate.send` (`GATE`: `ask`, `send`, `status`; needs approval). **Email your contacts (with your approval).** Ask for approval of its emails, campaigns and automations, and once one is approved, email each of the people it was approved for. Nothing is sent until an Owner or a Marketer approves it, and editing it or withdrawing the approval stops it. Every marketing email is checked against consent and unsubscribes for each person and carries an unsubscribe link.
 - `activity.report` (`ACTIVITY`: `start`, `progress`, `finish`). **Show the progress of its work.** Show how its longer work is going (how far along, a short message, and whether it finished or failed) on the item the work is for and on the Activity screen, and let the person who started the work know when it ends. It cannot read or change anything else.
+- `media.read` (`MEDIA`: `list`, `get`). **See your files.** See the list of files in your workspace (images, PDFs and text files that people uploaded or plugins copied in): their names, types, sizes and where they came from. It cannot change, delete or publish them.
+- `media.import` (`MEDIA`: `import`; needs `http.allowedHosts`). **Copy files into your workspace from listed websites.** Copy images, PDFs and text files from the websites listed below into your workspace's files, within your file limits. A copied file is public only once a page or email that uses it is approved.
 - `gate.publish` (`GATE`: `publish`, `unpublish`; needs approval). **Publish pages on your site (with your approval).** Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts.
 
 ### Core events
@@ -168,6 +170,8 @@ A keep rule is `{ input | param, field, keep: "first" | "latest" }`: a form inpu
 
 **`ACTIVITY`** (`activity.report`): one status record per piece of longer work (docs/kernel.md section 24). Anything slower than about a second is started, not waited for: the action calls `start({ title, total?, item? })` (title 1 to 120 characters; `item` the id of a thing of one of the plugin's own kinds, the one the work is for, so its row shows the status), starts the work (a workflow, an event, the next calls) and returns `{ started: <handle> }` at once. The calls that do the work report with that handle: `progress(handle, { done?, total?, message? })` and, once, `finish(handle, { ok, message? })` (messages up to 200 characters; a failure's says why in plain words). A handle belongs to the plugin that started it and outlives the call that started it. The kernel records who started the work (the person whose action or workflow run it is), shows the status on the item's row and on the Activity screen, tells that person in the app when it ends (a failure nobody started goes to the Owners), and fails a record that reported nothing for a day. A plugin builds no status screen of its own. At most 50 records of one plugin run at once, and one plugin starts at most 1,000 a day (UTC): report bigger pieces of work, not one per contact.
 
+**`MEDIA`** (issue #262, docs/kernel.md section 25): the workspace's files, one store for every plugin. With `media.read`, `list({ text?, type?, after?, limit? })` (newest first; `text` matches the name, `type` is `image`, `pdf`, `text` or one content type, `after` the last id of the previous page, `limit` 1 to 100, default 50; returns `{ files, next }`) and `get(id)` (or `null`) give each file's details: `id`, `name`, `contentType`, `size`, `source` (`upload` or `import`), `plugin`, `sourceUrl`, `addedBy`, `addedAt`, `previewUrl` (signed-in users only), `publicPath` and `public`. No bytes. With `media.import`, `import({ url, name? })` copies a file from an https URL on one of the plugin's `http.allowedHosts` (no redirect, no credential), checks its type and size against the workspace's limits (by default 25 MiB) and returns the new file. A page or an email refers to a file by its `publicPath` (`/_os/m/<id>/<name>`, after the public origin); the card shows the files it uses, and the approval makes exactly those public. A library plugin is built over `media.read`; a source plugin over `http.read` and `media.import`.
+
 **`STORE`**: `list(kind, { text?, after?, limit? })` and `get(kind, id)` (`store.read`); `save(kind, { id?, name?, data?, revision? })` and `delete(kind, id)` (`store.write`), only for the plugin's own kinds. `revision` refuses a change if the thing changed since.
 
 ## 6. ui.json
@@ -176,7 +180,7 @@ A keep rule is `{ input | param, field, keep: "first" | "latest" }`: a form inpu
 
 | Component | What it shows |
 |-----------|---------------|
-| `Form` | Fields (`text`, `textarea`, `email`, `phone`, `number`, `date`, `select`, `checkbox`) that run a command action. Each field must be a property of the action's `inputSchema`, and every required property needs a field. |
+| `Form` | Fields (`text`, `textarea`, `email`, `phone`, `number`, `date`, `select`, `checkbox`, `file`) that run a command action. A `file` field (added in 0.7, issue #262) uploads the chosen file to the workspace's files first (Owner or Marketer only) and gives the action its id as a string. Each field must be a property of the action's `inputSchema`, and every required property needs a field. |
 | `DataTable` | Rows from a query action's `rows`, with columns and a page size |
 | `Kanban` | Rows grouped by a field into lanes; `move` names the command action that moves a card |
 | `StatCard` | One value from a query action. `home: true` also shows it on the app's Home page (at most 4 per plugin). |
@@ -237,6 +241,7 @@ Text a person or an outside system wrote (form input, contact names, notes, appr
 Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle that was valid stays valid, and the new scope needs consent like any scope. A kernel of v0.6.x does not know the scope, so it refuses a bundle that uses `activity.report`; such a bundle needs a kernel with this addition.
 
 - The scope `activity.report` and its stub `ACTIVITY` (`start`, `progress`, `finish`; section 5), and the `{ started: <handle> }` result convention for an action that starts longer work.
+- Issue #262: the scopes `media.read` and `media.import` and their stub `MEDIA` (`list`, `get`, `import`; section 5); `media.import` needs `http.allowedHosts`, like `http.read`. The Form field input `file` (section 6). A kernel of v0.7.0 or earlier refuses a bundle that uses them.
 
 ### What 0.7 adds
 
