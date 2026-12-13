@@ -24,6 +24,8 @@
 // /api/approvals/:id has the whole payload, and /content and /content/bare
 // serve the document. An approved send approval stays active until
 // POST /api/approvals/:id/withdraw. The store has GET /api/kinds and /api/store/:kind.
+// GET and POST /api/appearance answer for the themes and layouts installed
+// (issue #259); a first install of one makes it active.
 import { DatabaseSync } from "node:sqlite";
 import { validateSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, validateBundle, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
@@ -805,7 +807,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const r = await identity(request, path);
       if (r) return r;
     }
-    if (/^\/api\/(settings|contacts|contact-deletions|do-not-contact|suppressions|kinds|store)(\/|$)/.test(path)) {
+    if (/^\/api\/(settings|contacts|contact-deletions|do-not-contact|suppressions|kinds|store|appearance)(\/|$)/.test(path)) {
       // Like the kernel, every request that changes something carries JSON,
       // and these routes answer only someone who is signed in.
       if (request.method !== "GET" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return error(415, "content_type", "Send application/json.");

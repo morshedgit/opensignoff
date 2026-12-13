@@ -477,8 +477,8 @@ describe("roles: every route declares who may call it", () => {
     }
   });
 
-  test("only setup, login and accepting an invite are public", () => {
-    assert.deepEqual(routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(), ["POST /invites/accept", "POST /login", "POST /setup"]);
+  test("only setup, login, accepting an invite and the theme's stylesheet (issue #259) are public", () => {
+    assert.deepEqual(routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(), ["GET /theme.css", "POST /invites/accept", "POST /login", "POST /setup"]);
   });
 
   test("negative: every other route answers 401 without a session", async () => {
@@ -504,6 +504,7 @@ describe("roles: every route declares who may call it", () => {
       "GET /settings/provider-events",
       "GET /suppressions",
       "GET /users",
+      "POST /appearance",
       "POST /contacts/:id/delete",
       "POST /do-not-contact/check",
       "POST /do-not-contact/remove",

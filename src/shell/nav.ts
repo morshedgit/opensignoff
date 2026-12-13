@@ -2,7 +2,8 @@
 //
 // The menu has the kernel's sections, Home, Contacts and Approvals; then the
 // sections plugins name (a store kind's or a ui.json page's `menu`), one per
-// label across every plugin, in the order of their labels, each entry sorted
+// label across every plugin: since issue #259 each an area with an icon that
+// folds, in the active layout's order and then by label, each entry sorted
 // by `order` and then by name; then, under "From your plugins", every kind
 // that names no section (GET /api/kinds, each opening the store's list of
 // it); then Plugins and Settings, and the signed-in person at the foot.
@@ -63,7 +64,8 @@ async function quietly<T>(p: Promise<T>, fallback: T): Promise<T> {
 export async function loadNavData(client: KernelClient): Promise<NavData> {
   const name = quietly(client.getBusinessIdentity().then((b) => b?.name || null), null);
   const kinds = quietly(client.listKinds(), [] as readonly KindInfo[]);
-  const appearance = quietly(client.getAppearance(), null);
+  // Read like the rest: a failure (or a client without it) leaves the app's own.
+  const appearance = quietly(Promise.resolve().then(() => client.getAppearance()), null);
   let plugins: PluginSummary[];
   try {
     plugins = await client.listPlugins();

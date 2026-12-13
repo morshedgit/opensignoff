@@ -3,9 +3,9 @@
    The "Studio" design (issues #207 and #210): lilac grey and plum, larger
    type, roomier spacing, soft cards, one accent colour. A menu column with
    sections that fold beside the page; on a phone a top bar and a menu that
-   slides in. Light and dark follow the system setting. System fonts only,
-   and the icons are the shell's own files: nothing loads from another
-   origin.
+   slides in. Light and dark follow the system setting. System fonts (a theme may load
+   Google Fonts), and the icons are the shell's own files: nothing else loads
+   from another origin.
 
    A state is never shown by colour alone: badges and notices carry a drawn
    mark as well as their words.

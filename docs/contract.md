@@ -54,6 +54,30 @@ Required: `contractVersion`, `name`, `displayName`, `version`, `description`, `a
 | `workflows` | Follow-up sequences: a `name` and `steps`, each `{ "sleep": "24 hours" }` or `{ "call": "<command action>" }`. At most 16, each up to 32 steps. A workflow never waits for an approval; a call that sends gets its own ticket. |
 | `contactFields` | Details the plugin keeps on contacts (below). Needs `crm.fields.write`. |
 | `store` | The kinds of thing the plugin keeps in the store (below). Needs `store.write`. |
+| `theme` | Design values for the app (below; added since 0.7). No scope. |
+| `layout` | Where the app puts what plugins add (below; added since 0.7). No scope. |
+
+### `theme` and `layout`
+
+Added since 0.7 (issue #259; `contract/v0/theme.ts` holds the table the validator, the kernel and the app share). Installing or upgrading a plugin that declares either waits for an Owner's sign-off like any install; a first install makes it the active one, and only one theme and one layout are active at a time. The Owner switches in Settings, Appearance (docs/kernel.md section 25).
+
+`theme` is design values only. No selectors, no free CSS, no `url()`:
+
+| Key | Values |
+|-----|--------|
+| `colors.light`, `colors.dark` (required) | `background`, `surface`, `text`, `muted`, `accent`, `danger`, `success`, `border`, each an opaque hex colour (`#rgb` or `#rrggbb`) |
+| `fonts` | `body`, `heading`, `mono`: font stacks (family names separated by commas, quoted when they hold spaces, up to 12); `google`: up to 3 Google Fonts family names the app loads |
+| `type` | `xs`, `sm`, `base`, `lg`, `xl`, `xxl`: px or rem, 10 to 64 px |
+| `space` | `xs`, `sm`, `md`, `lg`, `xl`: px or rem, 0 to 96 px |
+| `radius` | px or rem, 0 to 32 px |
+| `shadows` | `sm`, `md`, `lg`: up to 3 layers of `x y blur [spread] #colour`, px, the colour with an optional alpha |
+| `logo` | The id of an image a person uploaded |
+
+Contrast: `text`, `muted`, `accent`, `danger` and `success` must each reach WCAG AA (4.5:1) on `background` and on `surface`, in both modes, or the bundle is refused (`manifest.theme-contrast`, naming the colour and the ratio). A value of the wrong type is a schema error or `manifest.theme`.
+
+The app applies the active theme everywhere, approvals included, as CSS custom properties: `--os-bg`, `--os-surface`, `--os-text`, `--os-muted`, `--os-accent`, `--os-danger`, `--os-success`, `--os-border`, and derived `--os-on-accent` (black or white, whichever reads better on the accent), `--os-accent-soft`, `--os-fill`, `--os-danger-soft`, `--os-success-soft`; `--os-font`, `--os-font-heading`, `--os-font-mono`; `--os-size-xs` to `--os-size-xxl`; `--os-space-xs` to `--os-space-xl`; `--os-radius`; `--os-shadow-sm`, `-md`, `-lg`. The same names, with the active theme's values or the app's own, are in every View frame (section 6).
+
+`layout` is data the app draws: `sections: [{ name, icon? }]`, the menu's plugin areas in this order (an `icon` is one of the app's own: `mega`, `tag`, `target`, `bars`, `search`, `pen`, `gear`, `layers`, `flow`, `case`, `check`, `sliders`, `home`, `puzzle`); `home: ["<plugin>.<StatCard id>"]`, the plugin cards on Home in this order (only those); `lists: [{ kind, view }]`, how a kind's list is shown (`table`, `board` or `cards`; docs/store.md section 1). The app's own sections (Home, Contacts, Approvals, Plugins, Settings) keep their places and nothing goes inside them. A section label follows the menu label rules (`manifest.layout`).
 
 ### `contactFields`
 
@@ -69,7 +93,7 @@ A detail the business may want to pick contacts by or put in a message: a member
 
 `store.kinds` lists up to 10 kinds of thing the plugin keeps in the kernel's store (docs/store.md). Each kind has `name`, `title`, `plural`, an optional `description`, an optional `preview`, an optional `menu`, an optional `list`, and up to 30 `fields`.
 
-`menu: { section, order? }` lists the kind under a top-level menu section with that label; the same label from several plugins, in any case, is one section, entries sorted by `order` (0 to 1000), then by name. Without it the kind stays under its plugin. The label is plain text, 1 to 40 characters, with no hidden characters (`contract/v0/hidden.ts`, the set the app shows as markers) and no spaces at either end; otherwise `manifest.menu`. `list: { columns?, status?, actions? }` is what the kind's list shows: up to 8 of the kind's field names as columns, one field name whose values become filter tabs, and up to 4 of the plugin's action names, each a button on every row that runs the action with `{ "id": "<the thing's id>" }` as the person who pressed it (so its `inputSchema` needs an `id` property). A name that is not a field of the kind or an action of the manifest is `manifest.store`. Both: docs/store.md section 1.
+`menu: { section, order? }` lists the kind under a top-level menu section with that label; the same label from several plugins, in any case, is one section, entries sorted by `order` (0 to 1000), then by name. Pick one of the suggested areas first (Marketing, Sales, Ads, Analytics, SEO, Content, Operations, each with its icon); a new label becomes an area of its own. Without it the kind stays under its plugin. The label is plain text, 1 to 40 characters, with no hidden characters (`contract/v0/hidden.ts`, the set the app shows as markers) and no spaces at either end; otherwise `manifest.menu`. `list: { columns?, status?, actions?, view? }` is what the kind's list shows: up to 8 of the kind's field names as columns, one field name whose values become filter tabs, and up to 4 of the plugin's action names, each a button on every row that runs the action with `{ "id": "<the thing's id>" }` as the person who pressed it (so its `inputSchema` needs an `id` property), and `view`: `table`, `board` (lanes by the status field, which it needs) or `cards` (added since 0.7). A name that is not a field of the kind or an action of the manifest, or a board without a status, is `manifest.store`. Both: docs/store.md section 1.
 
 `preview` is the id of one of the plugin's `View` components in `ui.json` (the validator refuses any other id). The app shows that View below a saved thing's form, in one sealed frame the full width of the content, and the View's source action then gets `{ "id": "<the thing's id>" }` as its input; on the plugin's own page it gets `{}`. An `inputSchema` for such an action should allow an optional `id`. The View controls its own layout and modes; no script runs in the frame, so modes are CSS (`:target` links to anchors, `details`, media queries). The app renders no `html` field by itself: give any kind with HTML a `preview` if the owner should see it rendered (docs/store.md section 8).
 
@@ -181,7 +205,7 @@ A keep rule is `{ input | param, field, keep: "first" | "latest" }`: a form inpu
 | `Kanban` | Rows grouped by a field into lanes; `move` names the command action that moves a card |
 | `StatCard` | One value from a query action. `home: true` also shows it on the app's Home page (at most 4 per plugin). |
 | `ApprovalCard` | The approval tickets this plugin created and their state. Needs a scope that creates tickets. |
-| `View` | The plugin's own HTML, from a query action that returns `{ html }` (at most 200 KiB), in a sandboxed frame with no scripts and no access to the app. Styles, images and fonts load from any address. |
+| `View` | The plugin's own HTML, from a query action that returns `{ html }` (at most 200 KiB), in a sandboxed frame with no scripts and no access to the app. Styles, images and fonts load from any address. The frame carries the `--os-*` variables of the active theme (section 3; the app's own values when none is active): use them, never fixed colours or fonts, so the screen follows the theme in light and dark. |
 
 ## 7. worker.ts
 
@@ -220,6 +244,8 @@ Text a person or an outside system wrote (form input, contact names, notes, appr
 
 `validateUpgrade(installed, next)` also checks a higher version, the same name, and applied migrations unchanged, and reports what needs consent again: added scopes, hosts, credentials or event subscriptions, a credential sent to a new host or in another header or scheme, new or changed contact fields and store kinds. Every upgrade waits for sign-off.
 
+It also returns `warnings`, which never change `ok` (added since 0.7, issue #259): `view.fixed-styles` counts fixed colours (hex, `rgb()`, `hsl()`) and fonts (`font-family` or `font` not using `var()`) in `worker.ts` when `ui.json` has a View, and the install card says "N fixed colours; this screen may not follow your theme". Email HTML in the same file is counted too. MCP `validate_plugin` returns them.
+
 ## 11. The example plugin
 
 `contract/v0/example/` is `notes`, the bundle `get_contract` returns:
@@ -237,6 +263,7 @@ Text a person or an outside system wrote (form input, contact names, notes, appr
 Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle that was valid stays valid, and the new scope needs consent like any scope. A kernel of v0.6.x does not know the scope, so it refuses a bundle that uses `activity.report`; such a bundle needs a kernel with this addition.
 
 - The scope `activity.report` and its stub `ACTIVITY` (`start`, `progress`, `finish`; section 5), and the `{ started: <handle> }` result convention for an action that starts longer work.
+- Issue #259, also optional: the manifest fields `theme` and `layout` (section 3), a kind's `list.view`, the `--os-*` variables in every View frame (section 6), and the validator's `warnings` (section 10). A kernel without this addition refuses a bundle with `theme` or `layout` (an unknown manifest field).
 
 ### What 0.7 adds
 

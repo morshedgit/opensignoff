@@ -300,7 +300,7 @@ describe("builder: contract, validate, preview, request install", () => {
     const codes = bad.errors.map((e: { code: string }) => e.code);
     for (const code of ["bundle.package-json", "worker.value-import", "migrations.statement"]) assert.ok(codes.includes(code), `${code} in ${codes}`);
     const good = await ok(c, "validate_plugin", { bundle: exampleBundle() });
-    assert.deepEqual(good, { ok: true, mode: "install", errors: [] });
+    assert.deepEqual(good, { ok: true, mode: "install", errors: [], warnings: [] });
   });
 
   test("preview_plugin installs event-checkin into an isolated preview: no real data, no sends, no tickets, not installed", async () => {

@@ -256,6 +256,6 @@ type KindListView = { name: string; list?: { columns: readonly string[]; status?
 export function kindWithLayout<K extends KindListView>(k: K, layout: LayoutDecl | null): K {
   const chosen = layout?.lists?.find((l) => l.kind === k.name)?.view ?? k.list?.view ?? "table";
   const view: ListView = chosen === "board" && !k.list?.status ? "table" : chosen;
-  if (view === "table" && !k.list) return k;
+  if (view === (k.list?.view ?? "table")) return k;
   return { ...k, list: { ...(k.list ?? { columns: [], actions: [] }), view } };
 }
