@@ -20,7 +20,7 @@ import { copier, selectText } from "../src/shell/clipboard.ts";
 import { hiddenChars, reveal } from "../src/shell/visible.ts";
 import { diffLines, hunks } from "../src/shell/diff.ts";
 import { replaceById, showOpenTabs, toDom } from "../src/shell/dom.ts";
-import { formInput, PluginView } from "../src/shell/plugin-view.ts";
+import { formInput, PluginView, QUERY_BATCH } from "../src/shell/plugin-view.ts";
 import { frameTables, parseHash, Shell, type ShellOptions } from "../src/shell/routes.ts";
 import { SEARCH_PAUSE_MS, type After } from "../src/shell/contacts-view.ts";
 import { HomeView } from "../src/shell/home-view.ts";
@@ -221,6 +221,58 @@ describe("event-checkin round trip", () => {
     assert.match(textContent(await run({ ok: false, problems: [] })), /refused this/);
     assert.match(textContent(await run({ ok: true })), /Saved\./);
     assert.match(textContent(await run(undefined)), /Saved\./);
+  });
+
+  test("with fill, a plugin page shows its frame at once and fills each component as its data arrives (issue #266)", async () => {
+    let answer!: (r: Record<string, unknown>) => void;
+    const asked: string[][] = [];
+    const client = {
+      runAction: async () => assert.fail("the page's queries go in one request"),
+      runQueries: (_p: string, sources: string[]) => {
+        asked.push(sources);
+        return new Promise((ok) => (answer = ok));
+      },
+    } as any;
+    const filled: VNode[] = [];
+    const view = new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: studioUi() }, onChange() {}, format: FORMAT, fill: (n) => filled.push(n) });
+    const page = await view.render("front-desk");
+    assert.deepEqual(asked, [["visitStats", "listVisits"]]);
+    const stat = byId(page, "stat-today");
+    assert.equal(stat.attrs["aria-busy"], "true");
+    assert.match(textContent(stat), /Visitors todayLoading/);
+    assert.ok(byId(page, "form-check-in"), "the form is there before any data");
+    answer({ visitStats: { ok: true, result: { today: 3 } }, listVisits: { ok: false, error: new Error("the plugin broke") } });
+    await new Promise((r) => setTimeout(r, 0));
+    const byIdOf = new Map(filled.map((n) => [(n as any).attrs.id, n]));
+    assert.equal(textContent(byIdOf.get("stat-today")!), "Visitors today3");
+    assert.equal(byIdOf.get("stat-today")!.kind === "el" && byIdOf.get("stat-today")!.attrs["aria-busy"], undefined);
+    assert.match(textContent(byIdOf.get("slot-sessions")!), /Could not load "sessions"\.the plugin broke/);
+    // Drawn again: the last data shows at once while fresh data is asked
+    // for; a render that was left fills nothing.
+    filled.length = 0;
+    const again = await view.render("front-desk");
+    assert.equal(textContent(byId(again, "stat-today")), "Visitors today3");
+    view.leave();
+    answer({ visitStats: { ok: true, result: { today: 4 } }, listVisits: { ok: true, result: { rows: [] } } });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(filled, []);
+  });
+
+  test("a page with more queries than one request takes goes in several, side by side (issue #266)", async () => {
+    const n = QUERY_BATCH + 5;
+    const ui = { contractVersion: "0.7", pages: [{ id: "many", title: "Many", components: Array.from({ length: n }, (_, i) => ({ type: "StatCard", id: `s${i}`, label: `S${i}`, source: `q${i}`, field: "n" })) }] };
+    const batches: string[][] = [];
+    const client = {
+      runAction: async () => assert.fail("the queries go in batches"),
+      runQueries: async (_p: string, sources: string[]) => {
+        batches.push(sources);
+        return Object.fromEntries(sources.map((s) => [s, { ok: true, result: { n: Number(s.slice(1)) } }]));
+      },
+    } as any;
+    const view = new PluginView({ client, plugin: { name: "many", displayName: "Many", version: "1", ui }, onChange() {}, format: FORMAT });
+    const page = await view.render("many");
+    assert.deepEqual(batches.map((b) => b.length), [QUERY_BATCH, 5]);
+    assert.equal(textContent(byId(page, `stat-s${n - 1}`)), `S${n - 1}${n - 1}`);
   });
 
   test("missing required fields are caught before the kernel is called", () => {

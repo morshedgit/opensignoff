@@ -379,6 +379,10 @@ export interface KernelClient {
   uploadFile(file: Blob, name: string): Promise<UploadedFile>;
   // Query and command actions alike. Resolves with the action's result.
   runAction(plugin: string, action: string, input: Record<string, unknown>): Promise<unknown>;
+  // Issue #266: a page's query actions in one request, each run with `{}`.
+  // Resolves with each source's result, or the KernelApiError it failed
+  // with. Optional: a view without it runs each query on its own.
+  runQueries?(plugin: string, sources: readonly string[]): Promise<Record<string, QueryOutcome>>;
   listApprovals(filter?: ApprovalFilter): Promise<ShellApproval[]>;
   // One ticket in full (issue #93): the inbox opens an email or a page
   // sign-off with it.
@@ -472,6 +476,8 @@ export type ActivityNotice = { readonly id: string; readonly title: string; read
 export type ActivitySummary = { readonly running: number; readonly moving: number; readonly notices: readonly ActivityNotice[] };
 
 export type Issue = { readonly path: string; readonly message: string };
+
+export type QueryOutcome = { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly error: KernelApiError };
 
 export class KernelApiError extends Error {
   readonly status: number;
@@ -598,6 +604,21 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async runAction(plugin, action, input) {
       return (await call<{ result: unknown }>("POST", `/plugins/${seg(plugin)}/actions/${seg(action)}`, { input })).result;
+    },
+    async runQueries(plugin, sources) {
+      type Answer = { result?: unknown; error?: { code?: unknown; message?: unknown; issues?: unknown } };
+      const { results } = await call<{ results: Record<string, Answer> }>("POST", `/plugins/${seg(plugin)}/queries`, { sources });
+      const out: Record<string, QueryOutcome> = {};
+      for (const source of sources) {
+        const a = results?.[source];
+        if (a && "result" in a) out[source] = { ok: true, result: a.result };
+        else {
+          const e = a?.error;
+          const issues = Array.isArray(e?.issues) ? (e!.issues as unknown[]).filter(isIssue) : [];
+          out[source] = { ok: false, error: new KernelApiError(422, typeof e?.code === "string" ? e.code : "bad_response", typeof e?.message === "string" ? e.message : "The kernel gave no answer for this query.", issues) };
+        }
+      }
+      return out;
     },
     async listApprovals(filter = {}) {
       const q = new URLSearchParams();

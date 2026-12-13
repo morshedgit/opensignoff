@@ -12,14 +12,14 @@ The kernel side of contract v0 (`docs/contract.md`): it takes a bundle, validate
 | `worker/kernel/fake-core.ts` | **Fake, tests only.** Records CRM, events and workflow calls. |
 | `worker/kernel/install.ts` | `requestInstall` and `requestUpgrade`: validate, then create the ticket. |
 | `worker/kernel/test-routes.ts` | Test-only HTTP routes under `/test`, thin callers of the functions above. |
-| `worker/kernel/compile.ts` | `createWorker` from `@cloudflare/worker-bundler`, shared with the spike routes. |
+| `worker/kernel/compile.ts` | `createWorker` from `@cloudflare/worker-bundler`, shared with the spike routes. Run at a request, at an install and nowhere else (issue #266). |
 
 ## Install path
 
 1. **Validate.** `requestInstall` (called by `POST /test/plugins/install`) runs `validateBundle` from `contract/v0/validate.ts` inside the kernel Worker. Wrangler's bundler handles the validator's `.ts` imports and its JSON imports with `with { type: "json" }`; a bundle with `schema.sql` comes back `422` with `bundle.schema-sql` (test: "the contract validator runs inside the kernel Worker").
 2. **Ticket.** First the code is compiled (issue #195): `requestInstall` and `requestUpgrade` run `compilePlugin` on `worker.ts`, the same compile a preview and an approval use (no Dynamic Worker is loaded, so nothing is billed). Code that does not compile is refused with 422 and no ticket: the kernel sentence "worker.ts does not compile, so no sign-off was requested" and a `worker.compile-failed` error whose message is the compiler's own text, which MCP shows as untrusted text. Step 4 compiles again at approval, as the second check. Then a valid bundle becomes a `kernel.install` ticket. `request.bundle` holds every file in full, and `request.items` holds what contract section 4 says the consent screen shows: the consent text of every effective scope, the allowed hosts, each credential with its description and hosts, and every subscribed event type with its emitter's description (the core event list, or the installed emitting plugin's manifest). The approver UI (issue #4) shows the files from `request.bundle`; they are not copied into the items, so a ticket holds one copy of the bundle (the Durable Object row limit is 2 MB; a bundle is at most 1 MiB). Nothing is compiled, loaded or migrated yet, and the supervisor is not written to.
 3. **Approve.** `decideApproval` moves the ticket from `pending` to `approved` once and calls `PluginSupervisor.install(bundle, { mode: "install", consent: true })`. Rejecting it does nothing else.
-4. **Compile and load.** The supervisor compiles `worker.ts` with `createWorker` and loads it through `LOADER.get("plugin:<name>:<bundle hash>", ...)` with:
+4. **Compile and load.** The supervisor compiles `worker.ts` with `createWorker`, once, and keeps the modules in its `_os_code` table with the version (issue #266): every code swap (install, upgrade, preview, rollback, a reinstall over kept data) goes through `#install`, which compiles. A module the loader could not take back from JSON (anything but a string, `{ js }`, `{ cjs }`, `{ text }` or `{ json }`) refuses the install. It loads the code through `LOADER.get("plugin:<name>:<bundle hash>", ...)`, whose callback only returns the stored modules, so no call ever runs the compiler; a version installed before compiled code was stored with it is compiled once, at its first start, and stored, so every later start loads the stored code (that call shows `compile` in its server timing). The loader config is:
    - `modules`: the compiled module plus `_os_host.js` (the wrapper), with `mainModule: "_os_host.js"`;
    - `env`: empty. Since issue #23 the stubs are not in the Worker's own env: every call (action, event handler, cron, `approvalDecided`) gets its own set, only the stubs from `bindingsFor(manifest.scopes)`, each minted with `this.ctx.exports.<StubClass>({ props })` inside the supervisor Durable Object and passed with the call as `ctx.env`. A stub is refused once its call has ended, or once the call has run past the 5-minute call time limit (docs/kernel.md section 12, "Per-call stubs" and "Call time limit");
    - `globalOutbound: null`.
@@ -60,6 +60,30 @@ The withdrawn state is kernel-internal: contract `ApprovalState` is unchanged, a
 3. Approving it calls `install(bundle, { mode: "upgrade", consent: true, fromHash })`. The supervisor re-runs `validateUpgrade` against what is installed now, refuses if another version was installed since (`fromHash`), and **refuses to swap code when `needsConsent` is true and `consent` is false**. Then it compiles, checks handlers, aborts the facet, runs only the new migrations, and records the new version.
 
 The loader id is a hash of the whole bundle, so a manifest-only change (for example a dropped scope with the same `worker.ts`) still loads a new Worker, and each call mints its stubs from the installed manifest (test: "dropping a scope removes its stub even when worker.ts is unchanged").
+
+## Speed of a call (issue #266)
+
+**What a call costs.** A call from the app reaches the kernel Worker, then the plugin's supervisor Durable Object. The supervisor reads the head of its install row (the hash only, which is what makes an uninstall or an upgrade take effect at once) and keeps the parsed manifest, the stub props that come from it and the bindings for full and read-only calls in memory per hash, so a warm call parses nothing. It mints the call's stubs (every binding the scopes grant: the contract declares no bindings per action, so minting fewer would be a contract change), then calls the facet. The first call after the facet stopped starts it: `LOADER.get` returns an isolate it still has for that id, or starts one from the stored code. The [Worker Loader docs](https://developers.cloudflare.com/dynamic-workers/api-reference/) say the loader caches isolates by id, that a later call with the same id may start a new isolate, and that the code callback may run more than once.
+
+**Server timing.** Every action call, whatever started it (the app, MCP, a workflow step, a View), logs one JSON line from the supervisor: `{"event":"plugin.call", plugin, action, origin, supervisor, read, stubs, facet, handler, cold}`, in milliseconds, with no input, result or user. `POST /api/plugins/:name/actions/:action` also answers with a `Server-Timing` header that adds the kernel's own parts:
+
+| Part | What it measures |
+|------|------------------|
+| `kernel` | The route, from its start to the answer (sign-in check and body parsing come before it) |
+| `rpc` | `kernel` minus `supervisor`: reaching the supervisor Durable Object and back |
+| `supervisor` | The whole call inside the supervisor |
+| `read` | Reading the install row's head and, on a new version, parsing its manifest |
+| `stubs` | Minting the call's stubs |
+| `facet` | The facet call: starting the sandbox when cold, then the handler |
+| `handler` | The handler's own time, read inside the sandbox by the wrapper (plugin code shares that isolate, so it is a measurement, not a guard) |
+| `compile` | Present only when this call compiled: the first start of a version installed before its code was stored |
+| `cold` | Present when this call started the facet |
+
+On deployed Workers `Date.now()` advances only across I/O, so the parts with no I/O (`read`, `stubs`, and a `handler` that calls no stub) read 0 there; `facet` minus `handler` is the start of the sandbox. `POST /api/plugins/:name/queries` (a page's queries in one request, docs/shell.md section 4) answers `kernel`, `rpc`, `supervisor` and the longest `facet`; each query logs its own line. Event handlers, crons and `approvalDecided` are not timed. The same per-version cache holds the parsed `ui.json` and the facts the app shows with it (`page()`), so `GET /api/plugins/:name/ui` and a View frame no longer send and parse the whole bundle. The loader id also carries the wrapper's version (`WRAPPER_VERSION` in `wrapper.ts`), so a changed wrapper never meets an isolate holding the old one for the same bundle.
+
+**Measured locally** (wrangler's workerd, `event-checkin`'s `visitStats`, kernel time): before, a cold call took 64 to 79 ms, of which 51 to 67 ms was the compile; after compiling at install, 10 to 16 ms; a warm call 2 to 4 ms either way. On Cloudflare a cold isolate also pays for starting esbuild-wasm, which local runs hide.
+
+**Keeping plugins warm.** There is no warm-up cron. To decide whether one is needed, read the `plugin.call` lines on the deployed Worker (`wrangler tail`, or Workers Logs) over a normal day: if calls after a quiet spell show `cold` and their `facet` minus `handler` is a large share of what a person waits for (say over 200 ms), a cron that calls a cheap query of each installed plugin every few minutes would keep their isolates loaded. It would cost one supervisor and one facet call per plugin per run (Durable Object requests and Dynamic Worker requests and CPU, docs/deploy.md), and the loader still gives no guarantee: a warm id may start a new isolate anyway. If the cold calls are rare or cheap, leave it out.
 
 ## Enforcement
 
@@ -162,3 +186,5 @@ Issue #4 extended this queue: Workflow waits, expiry, `changes_requested`, appro
 - That the limits below are enforced. They are set, but local workerd does not enforce them (see Resource limits).
 - Two upgrades of one plugin approved at the same moment. `blockConcurrencyWhile` serializes them and `fromHash` makes the second one fail (tested one after the other, not concurrently).
 - Large bundles near the 1 MiB limit stored in a ticket row.
+- Server timing on deployed Cloudflare (issue #266): the split, how often a call is `cold` after a quiet spell, and what starting a sandbox from stored code costs there. Locally the loader keeps an isolate per id for the whole run, so a cold call was made with a test-only salt on the loader id (`POST /test/plugins/<name>/cool`).
+- Stored compiled code near the limits: a bundle of about 1 MiB in `_os_install` plus its compiled output in `_os_code` (separate rows, each under the 2 MB row limit).

@@ -82,6 +82,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `GET /api/plugins`, `GET /api/plugins/:name/ui` | any role | each plugin's icon address; for an Owner only, the Plugins grid's badges: `updateWaiting` (a pending `kernel.upgrade` ticket) and `failing` (a `workflow.failed` or `approval.failed` log line in the last 24 hours), and the manifest's scopes with the `ui.json` (issue #270) |
 | `GET /api/plugins/:name/icon` | any role | the installed bundle's `icon.svg` or `icon.png` as an image (`nosniff`, `content-security-policy: default-src 'none'; sandbox`), 404 without one (issue #270) |
 | `POST /api/plugins/:name/actions/:action` | any role | the action's manifest `roles` may refuse it (`403 action.forbidden`) |
+| `POST /api/plugins/:name/queries` | any role | a page's query actions in one request, each checked as on the action route; a command is refused for its item (issue #266, docs/shell.md section 4) |
 | `GET /api/plugins/:name/views/:id` | any role | a View component's HTML, in a sandboxed frame (docs/store.md section 7) |
 | `GET /api/plugins/:name/log` | owner | the plugin log (section 10) |
 | `GET`, `POST`, `DELETE /api/plugins/:name/credentials[/:credential]` | owner | only names the manifest declares; never returns a secret |

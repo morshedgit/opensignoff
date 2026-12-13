@@ -850,6 +850,23 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (!body || typeof body !== "object" || typeof body.input !== "object" || body.input === null) return error(400, "body.invalid", "Body must be { input: { ... } }.");
       return runAction(decodeURIComponent(match[1]), decodeURIComponent(match[2]), body.input);
     }
+    // Issue #266: a page's queries in one request, each answered as the
+    // action route would answer it.
+    if (request.method === "POST" && (match = m(/^\/api\/plugins\/([^/]+)\/queries$/))) {
+      const body = (await request.json().catch(() => null)) as { sources?: unknown } | null;
+      const sources = body?.sources;
+      if (!Array.isArray(sources) || !sources.length || !sources.every((x) => typeof x === "string")) return error(400, "input.invalid", "Send sources: a list of query action names.");
+      const name = decodeURIComponent(match[1]);
+      if (!plugins.has(name)) return error(404, "plugin.unknown", `No plugin named ${name} is installed.`);
+      const results: Record<string, Json> = {};
+      for (const source of sources as string[]) {
+        const kind = plugins.get(name)!.manifest.actions.find((a) => a.name === source)?.kind;
+        const res = kind && kind !== "query" ? error(422, "action.refused", `${source} is not a query.`) : await runAction(name, source, {});
+        const answer = (await res.json()) as { result?: Json; error?: Json };
+        results[source] = "result" in answer ? { result: answer.result ?? null } : { error: answer.error ?? null };
+      }
+      return json(200, { results });
+    }
     if (request.method === "GET" && path === "/api/approvals") {
       const state = url.searchParams.get("state") ?? "pending";
       const plugin = url.searchParams.get("plugin");

@@ -23,7 +23,8 @@ import { themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
-import { plugins, type KernelEnv } from "./env.ts";
+import { plugins, type KernelEnv, type Refusal } from "./env.ts";
+import type { CallTiming, PluginPage } from "./supervisor.ts";
 import {
   acceptInvite,
   checkLogin,
@@ -258,19 +259,22 @@ route("GET", "/plugins", ANY_ROLE, async (c) => {
   });
 });
 
+// The supervisor's cached page facts (issue #266): no bundle is sent.
+async function pluginPage(name: string, env: KernelEnv): Promise<PluginPage | null> {
+  return PLUGIN_NAME.test(name) ? plugins(env, name).page() : null;
+}
+
 route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
-  const inst = await installedBundle(c, c.req.param("name")!);
-  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const manifest = JSON.parse(inst.bundle["manifest.json"]) as { displayName?: string; scopes?: string[] };
-  const icon = bundleIcon(inst.bundle);
+  const page = await pluginPage(c.req.param("name")!, c.env);
+  if (!page) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   return c.json({
-    name: inst.name,
-    displayName: manifest.displayName ?? inst.name,
-    version: inst.version,
+    name: page.name,
+    displayName: page.displayName,
+    version: page.version,
     // The manifest's scopes are an Owner's to see, as over MCP.
-    ...(c.get("user").role === "owner" ? { scopes: manifest.scopes ?? [] } : {}),
-    icon: iconUrl({ name: inst.name, version: inst.version, icon: icon?.contentType ?? null }),
-    ui: JSON.parse(inst.bundle["ui.json"]),
+    ...(c.get("user").role === "owner" ? { scopes: page.scopes } : {}),
+    icon: iconUrl({ name: page.name, version: page.version, icon: page.icon }),
+    ui: page.ui,
   });
 });
 
@@ -299,7 +303,29 @@ route("GET", "/approvals/:id/icon", ANY_ROLE, async (c) => {
   return iconResponse(bundle, "private, max-age=86400");
 });
 
+// Server timing (issue #266): where one plugin call's time went, as a
+// Server-Timing header (the supervisor logs each call's line). `kernel` is
+// the whole call as the kernel route saw it, `rpc` the part outside the
+// supervisor (reaching its Durable Object and back).
+function callTimings(start: number, t: CallTiming): { name: string; ms: number }[] {
+  const kernel = Date.now() - start;
+  return [
+    { name: "kernel", ms: kernel },
+    { name: "rpc", ms: Math.max(0, kernel - t.supervisor) },
+    { name: "supervisor", ms: t.supervisor },
+    { name: "read", ms: t.read },
+    { name: "stubs", ms: t.stubs },
+    { name: "facet", ms: t.facet },
+    { name: "handler", ms: t.handler },
+    ...(t.compile !== undefined ? [{ name: "compile", ms: t.compile }] : []),
+  ];
+}
+function serverTiming(parts: { name: string; ms: number }[], cold: boolean): string {
+  return [...parts.map((p) => `${p.name};dur=${p.ms}`), ...(cold ? ["cold"] : [])].join(", ");
+}
+
 route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
+  const start = Date.now();
   const name = c.req.param("name")!;
   if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const body = c.get("body");
@@ -312,15 +338,71 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   } catch (err) {
     return apiError(500, "action.failed", `The action failed: ${err instanceof Error ? err.message : String(err)}`);
   }
-  if (r.ok) return c.json({ result: r.result ?? null });
-  if (r.status === 409) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  if (r.status === 404) return apiError(404, "action.unknown", r.error);
-  if (r.status === 403) return apiError(403, "action.forbidden", "Your role may not run this action. Ask an Owner.");
-  if (r.status === 400) {
-    const issues = ((r.errors ?? []) as { path: string; message: string }[]).map((e) => ({ path: e.path, message: e.message }));
-    return apiError(400, "input.invalid", r.error, issues);
+  if (r.ok) {
+    const parts = callTimings(start, r.timing);
+    return c.json({ result: r.result ?? null }, 200, { "server-timing": serverTiming(parts, r.timing.cold) });
   }
-  return apiError(r.status, "action.refused", r.error);
+  const e = actionRefusal(r);
+  return apiError(e.status, e.code, e.message, e.issues);
+});
+
+// How the app is told an action was refused.
+function actionRefusal(r: Refusal | { ok: false; status: 500; error: string }): { status: number; code: string; message: string; issues?: Issue[] } {
+  if (r.status === 409) return { status: 404, code: "plugin.unknown", message: "This plugin is not installed." };
+  if (r.status === 404) return { status: 404, code: "action.unknown", message: r.error };
+  if (r.status === 403) return { status: 403, code: "action.forbidden", message: "Your role may not run this action. Ask an Owner." };
+  if (r.status === 500) return { status: 500, code: "action.failed", message: `The action failed: ${r.error}` };
+  if (r.status === 400) {
+    const issues = (((r as Refusal).errors ?? []) as { path: string; message: string }[]).map((e) => ({ path: e.path, message: e.message }));
+    return { status: 400, code: "input.invalid", message: r.error, issues };
+  }
+  return { status: r.status, code: "action.refused", message: r.error };
+}
+
+// A page's queries in one request (issue #266): `{ sources }`, the names of
+// query actions, answered `{ results: { <source>: { result } | { error } } }`.
+// The supervisor runs them side by side, each with `{}` as input and the
+// same checks as POST .../actions/:action; a command is refused for its item.
+const MAX_QUERIES = 20;
+route("POST", "/plugins/:name/queries", ANY_ROLE, async (c) => {
+  const start = Date.now();
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const sources = c.get("body").sources;
+  if (!Array.isArray(sources) || sources.length === 0 || sources.length > MAX_QUERIES || !sources.every((s) => typeof s === "string" && s.length <= 100)) {
+    return apiError(400, "input.invalid", `Send sources: a list of 1 to ${MAX_QUERIES} query action names.`);
+  }
+  const unique = [...new Set(sources as string[])];
+  const user = c.get("user");
+  let r;
+  try {
+    r = await plugins(c.env, name).callQueries(unique, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  } catch (err) {
+    return apiError(500, "action.failed", `The queries failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!r.ok) {
+    const e = actionRefusal(r);
+    return apiError(e.status, e.code, e.message, e.issues);
+  }
+  const results: Record<string, unknown> = {};
+  const cold = r.results.some((x) => x.ok && x.timing.cold);
+  unique.forEach((source, i) => {
+    const x = r.results[i];
+    if (x.ok) {
+      results[source] = { result: x.result ?? null };
+    } else {
+      const e = actionRefusal(x);
+      results[source] = { error: { code: e.code, message: e.message, ...(e.issues ? { issues: e.issues } : {}) } };
+    }
+  });
+  const kernel = Date.now() - start;
+  const parts = [
+    { name: "kernel", ms: kernel },
+    { name: "rpc", ms: Math.max(0, kernel - r.supervisor) },
+    { name: "supervisor", ms: r.supervisor },
+    { name: "facet", ms: Math.max(0, ...r.results.map((x) => (x.ok ? x.timing.facet : 0))) },
+  ];
+  return c.json({ results }, 200, { "server-timing": serverTiming(parts, cold) });
 });
 
 // A document for one of the app's sandboxed frames: a plugin's View, on its
@@ -344,9 +426,9 @@ function sealedFrame(document: string): Response {
 // wrote it in a sealed frame.
 const VIEW_MAX_BYTES = 200 * 1024;
 async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>, readOnly = false): Promise<Response> {
-  const inst = await installedBundle(c, pluginName);
+  const inst = await pluginPage(pluginName, c.env);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const ui = JSON.parse(inst.bundle["ui.json"]) as { pages: { components: Record<string, unknown>[] }[] };
+  const ui = inst.ui as { pages: { components: Record<string, unknown>[] }[] };
   // A View may sit in a Section (issue #260).
   const view = ui.pages.flatMap(pageComponents).find((x) => x.type === "View" && x.id === viewId) as { source?: string } | undefined;
   if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");

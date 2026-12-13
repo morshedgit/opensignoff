@@ -5,7 +5,7 @@
 // runtime over HTTP. They are not the kernel API.
 import { DurableObject, WorkerEntrypoint, WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep, WorkflowTimeoutDuration } from "cloudflare:workers";
-import { compilePlugin } from "./kernel/compile.ts";
+import { compilePlugin, type Compiled } from "./kernel/compile.ts";
 import { Hono } from "hono";
 import type { KernelEnv } from "./kernel/env.ts";
 import testRoutes from "./kernel/test-routes.ts";
@@ -97,14 +97,17 @@ export class PluginHost extends DurableObject<Env> {
     super(ctx, env);
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS supervisor_secrets (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS plugin_code (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, source TEXT NOT NULL, hash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS plugin_code (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, source TEXT NOT NULL, hash TEXT NOT NULL, code TEXT NOT NULL);
     `);
   }
 
   async install(name: string, source: string): Promise<{ hash: string }> {
     const hash = await sha256(source);
+    // Compiled once here and stored, as the kernel's supervisor does
+    // (issue #266), so starting the facet never compiles.
+    const code = await compilePlugin(source);
     this.ctx.storage.sql.exec("INSERT OR REPLACE INTO supervisor_secrets (k, v) VALUES ('vault-key', 'do-not-leak')");
-    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO plugin_code (id, name, source, hash) VALUES (1, ?, ?, ?)", name, source, hash);
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO plugin_code (id, name, source, hash, code) VALUES (1, ?, ?, ?, ?)", name, source, hash, JSON.stringify(code));
     // New code: stop any running facet so the next get() loads the new class.
     this.ctx.facets.abort(FACET, new Error("plugin code replaced"));
     return { hash };
@@ -119,12 +122,12 @@ export class PluginHost extends DurableObject<Env> {
 
   #facet() {
     return this.ctx.facets.get(FACET, async () => {
-      const row = this.ctx.storage.sql.exec<{ name: string; source: string; hash: string }>("SELECT name, source, hash FROM plugin_code WHERE id = 1").toArray()[0];
+      const row = this.ctx.storage.sql.exec<{ name: string; hash: string; code: string }>("SELECT name, hash, code FROM plugin_code WHERE id = 1").toArray()[0];
       if (!row) throw new Error("no plugin installed");
       const exportsObj = loopbacks(this.ctx.exports);
       const worker = this.env.LOADER.get(`facet:${row.hash}`, async () => ({
         compatibilityDate: COMPAT_DATE,
-        ...(await compilePlugin(row.source)),
+        ...(JSON.parse(row.code) as Compiled),
         env: { CORE: exportsObj.CoreApi({ props: { plugin: row.name } }) },
         globalOutbound: null,
       }));
