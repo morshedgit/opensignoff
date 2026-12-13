@@ -4,8 +4,8 @@
 // kernel's own check at delivery time, which does not rely on it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMIT_LIMIT_PER_MINUTE, emitEvent, mayReceiveNow, noticeWithheld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
-import { register } from "../worker/kernel/registry.ts";
+import { EMIT_LIMIT_PER_MINUTE, emitEvent, FAILING_KINDS, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
+import { installedPlugins, register } from "../worker/kernel/registry.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
 
@@ -107,4 +107,26 @@ test("noticeWithheld: one Owner notice and one log line per affected plugin, onc
   assert.equal(second.length, 2, "a plugin not yet named gets its own notice");
   const lateNote = second.find((n) => /late/.test(n.body))!;
   assert.doesNotMatch(lateNote.body, /old/);
+});
+
+// Issue #270: the Plugins grid's "Failing" badge, and the icon's content
+// type in the plugin list.
+test("failingPlugins: a failed run or approved action in the last day; registry keeps the icon type", async () => {
+  const env = { DB: fakeD1() } as any;
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const db = await database(env);
+  const line = (plugin: string, kind: string, at: number) => db.prepare("INSERT INTO plugin_log (id, plugin, at, kind, message) VALUES (?, ?, ?, ?, 'x')").bind(crypto.randomUUID(), plugin, new Date(at).toISOString(), kind).run();
+  await line("wf", "workflow.failed", now - 60_000);
+  await line("ap", "approval.failed", now - FAILING_WINDOW_MS + 60_000);
+  await line("old", "workflow.failed", now - FAILING_WINDOW_MS - 60_000);
+  await line("cut", "event.cut", now - 60_000);
+  assert.deepEqual([...(await failingPlugins(env, now))].sort(), ["ap", "wf"]);
+  assert.deepEqual([...FAILING_KINDS], ["workflow.failed", "approval.failed"]);
+
+  await register(env, manifest("with-icon", [], []), new Date(now).toISOString(), "image/svg+xml");
+  await register(env, manifest("plain", [], []), new Date(now).toISOString());
+  assert.deepEqual((await installedPlugins(env)).map((p) => [p.name, p.icon]), [["plain", null], ["with-icon", "image/svg+xml"]]);
+  // An upgrade without the icon clears it.
+  await register(env, manifest("with-icon", [], []), new Date(now).toISOString(), null);
+  assert.equal((await installedPlugins(env)).find((p) => p.name === "with-icon")!.icon, null);
 });

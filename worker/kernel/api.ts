@@ -56,7 +56,8 @@ import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
-import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
+import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
+import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
@@ -242,16 +243,60 @@ async function installedBundle(c: C, name: string) {
   return plugins(c.env, name).installed();
 }
 
+// Issue #270: where the app loads a plugin's icon, or null when it has none.
+// The version keeps a browser from showing an old icon after an upgrade.
+const iconUrl = (p: { name: string; version: string; icon: string | null }) => (p.icon ? `/api/plugins/${p.name}/icon?v=${encodeURIComponent(p.version)}` : null);
+
+// The plugins, with each one's icon (issue #270). For an Owner only, the
+// Plugins grid's badges: an upgrade waiting for sign-off, and a recent
+// failure in its log (the log and upgrades are an Owner's).
 route("GET", "/plugins", ANY_ROLE, async (c) => {
-  const list = await installedPlugins(c.env);
-  return c.json({ plugins: list.map((p) => ({ name: p.name, displayName: p.displayName, version: p.version })) });
+  const owner = c.get("user").role === "owner";
+  const [list, upgrades, failing] = await Promise.all([installedPlugins(c.env), owner ? approvalQueue(c.env).pendingPlugins("kernel.upgrade") : ([] as string[]), owner ? failingPlugins(c.env) : new Set<string>()]);
+  return c.json({
+    plugins: list.map((p) => ({ name: p.name, displayName: p.displayName, version: p.version, icon: iconUrl(p), ...(owner ? { updateWaiting: upgrades.includes(p.name), failing: failing.has(p.name) } : {}) })),
+  });
 });
 
 route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
   const inst = await installedBundle(c, c.req.param("name")!);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const manifest = JSON.parse(inst.bundle["manifest.json"]) as { displayName?: string };
-  return c.json({ name: inst.name, displayName: manifest.displayName ?? inst.name, version: inst.version, ui: JSON.parse(inst.bundle["ui.json"]) });
+  const manifest = JSON.parse(inst.bundle["manifest.json"]) as { displayName?: string; scopes?: string[] };
+  const icon = bundleIcon(inst.bundle);
+  return c.json({
+    name: inst.name,
+    displayName: manifest.displayName ?? inst.name,
+    version: inst.version,
+    // The manifest's scopes are an Owner's to see, as over MCP.
+    ...(c.get("user").role === "owner" ? { scopes: manifest.scopes ?? [] } : {}),
+    icon: iconUrl({ name: inst.name, version: inst.version, icon: icon?.contentType ?? null }),
+    ui: JSON.parse(inst.bundle["ui.json"]),
+  });
+});
+
+// An icon is served as an image of its own type, never sniffed, and if
+// opened on its own it runs nothing and loads nothing (issue #270).
+function iconResponse(bundle: Record<string, string>, cache: string): Response {
+  const icon = bundleIcon(bundle);
+  if (!icon) return apiError(404, "icon.none", "This plugin has no icon.");
+  return new Response(iconBytes(icon), {
+    headers: { "content-type": icon.contentType, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "cache-control": cache },
+  });
+}
+
+route("GET", "/plugins/:name/icon", ANY_ROLE, async (c) => {
+  const inst = await installedBundle(c, c.req.param("name")!);
+  if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  return iconResponse(inst.bundle, "private, max-age=86400");
+});
+
+// The icon of the bundle an install or upgrade sign-off would install: the
+// card shows it (issue #270). The ticket's bundle never changes.
+route("GET", "/approvals/:id/icon", ANY_ROLE, async (c) => {
+  const a = await approvalQueue(c.env).get(c.req.param("id")!);
+  const bundle = (a?.request as { bundle?: Record<string, string> } | undefined)?.bundle;
+  if (!a || (a.scope !== "kernel.install" && a.scope !== "kernel.upgrade") || !mayRead(c.get("user"), a) || !bundle) return apiError(404, "approval.unknown", "No such approval.");
+  return iconResponse(bundle, "private, max-age=86400");
 });
 
 route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {

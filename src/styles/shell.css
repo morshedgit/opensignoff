@@ -298,13 +298,36 @@ pre.diff .skip { color: var(--muted); }
 .asset.thumb { display: block; max-width: 10rem; max-height: 7.5rem; }
 .decision { border-top: 1px solid var(--line); margin-top: var(--pad); padding-top: 16px; display: grid; gap: 10px; }
 .buttons { display: flex; gap: 10px; flex-wrap: wrap; }
-.plugin-list { list-style: none; padding: 0; margin: 0 0 var(--gap); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
-.plugin-list > li.card { background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; margin: 0; padding: 14px var(--pad); }
-.plugin-list > li.card:first-child { border-top: 0; }
-.plugin-list > li.card > a:first-child { font-weight: 600; font-size: 1.03rem; color: var(--fg); text-decoration: none; margin-right: 6px; }
-.plugin-list > li.card > a:first-child:hover { text-decoration: underline; }
-.plugin-list > li.card > div, .plugin-list > li.card > form { margin-top: 10px; }
-.plugin-list button { min-height: 34px; padding: 0 10px; font-size: 0.9rem; }
+/* The Plugins page as app tiles (issue #270): the icon, the name under it,
+   the version and a badge. At least 128 px icons; three across on a phone
+   (below), where the icon takes its column's width. */
+.plugin-grid { list-style: none; padding: 0; margin: 0 0 var(--gap); display: grid; gap: var(--os-space-md); grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.plugin-grid > li { min-width: 0; }
+.plugin-tile { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; height: 100%; text-align: center; color: var(--fg); text-decoration: none; border-radius: var(--radius); }
+.plugin-tile:hover { background: var(--fill); }
+.plugin-tile .tile-name { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.plugin-tile small { color: var(--muted); }
+.plugin-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; aspect-ratio: 1; object-fit: contain; border-radius: calc(var(--os-radius) * 1.4); font-family: var(--os-font-heading); font-weight: 700; line-height: 1; }
+.plugin-icon.tile { width: 128px; height: 128px; font-size: 2.75rem; }
+.plugin-icon.card { width: 96px; height: 96px; font-size: 2rem; }
+.plugin-icon.head { width: 48px; height: 48px; font-size: 1.1rem; border-radius: var(--radius-s); }
+/* A plugin without an icon: its initials on one of four pairs of the
+   theme's values, picked from its name (src/shell/icon.ts). */
+.plugin-icon.tone-0 { background: var(--os-accent); color: var(--os-on-accent); }
+.plugin-icon.tone-1 { background: var(--accent-soft); color: var(--accent); }
+.plugin-icon.tone-2 { background: var(--ok-bg); color: var(--ok); }
+.plugin-icon.tone-3 { background: var(--fill); color: var(--fg); }
+.icon-figure { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; margin: 0 0 var(--pad); text-align: center; }
+.icon-figure figcaption { font-weight: 600; overflow-wrap: anywhere; max-width: 12rem; }
+@media (max-width: 600px) {
+  .plugin-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--os-space-sm); }
+  .plugin-tile { padding: 8px 2px; }
+  .plugin-icon.tile { width: 100%; height: auto; font-size: 1.75rem; }
+}
+.plugin-about { margin: 0 0 var(--gap); }
+.plugin-about ul { padding-left: 18px; }
+.plugin-about form, .plugin-about > div { margin-top: 10px; }
+.plugin-about button { min-height: 34px; padding: 0 10px; font-size: 0.9rem; }
 .tone-ok { color: var(--ok); background: var(--ok-bg); }
 .tone-bad { color: var(--bad); background: var(--bad-bg); }
 .table-card tbody th { text-align: left; }

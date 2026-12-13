@@ -12,7 +12,8 @@
 //   #/approvals/requested       what you asked for, read only (issue #52)
 //   #/activity                  work running and finished lately (issue #261)
 //   #/store/<kind>[/<id>|/new]  a kind a plugin keeps in the store: its list and editor (docs/store.md)
-//   #/plugins                   installed plugins (Owner: uninstall, kept data)
+//   #/plugins                   installed plugins as tiles (Owner: kept data)
+//   #/plugins/<name>            the plugin's own page (permissions; Owner: log, uninstall)
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/settings/business         business name and address, email sender (Owner sets them)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
@@ -498,7 +499,7 @@ export class Shell {
       case "plugins":
         return this.#plugins.render(me);
       case "plugin":
-        return this.#plugin(route.plugin, route.page);
+        return this.#plugin(route.plugin, route.page, me);
       case "approvals":
         this.#inbox ??= new ApprovalInbox({ client: this.#client, onChange: this.#rerender, format: this.#format });
         return this.#inbox.render(route.filter);
@@ -518,9 +519,9 @@ export class Shell {
     return this.#view.view;
   }
 
-  async #plugin(plugin: string, page?: string): Promise<VNode> {
+  async #plugin(plugin: string, page: string | undefined, me: WorkspaceUser): Promise<VNode> {
     try {
-      return await (await this.pluginView(plugin)).render(page);
+      return await (await this.pluginView(plugin)).render(page, me);
     } catch (err) {
       return h("section", {}, h("h1", {}, plugin), errorBox("Could not load this plugin.", [errorMessage(err)]));
     }

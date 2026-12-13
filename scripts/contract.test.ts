@@ -25,6 +25,17 @@ import {
   type Bundle,
   type BundleError,
 } from "../contract/v0/validate.ts";
+import { MAX_ICON_ATTRIBUTE_CHARS, MAX_ICON_PNG_BYTES, MAX_ICON_PNG_SIDE, MAX_ICON_SVG_BYTES, MIN_ICON_PNG_SIDE, svgProblems } from "../contract/v0/icon.ts";
+
+// The start of a PNG (signature and IHDR) of the given size, as base64:
+// all the validator reads. `extra` pads it with zero bytes.
+function pngBase64(width: number, height: number, extra = 0): string {
+  const b = new Uint8Array(33 + extra);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(b.buffer).setUint32(16, width);
+  new DataView(b.buffer).setUint32(20, height);
+  return Buffer.from(b).toString("base64");
+}
 
 // LF-normalised so the regexes below hold in a CRLF checkout (issue #90).
 const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -886,5 +897,99 @@ describe("summary first (issue #260)", () => {
     const kind = (detail?: unknown) => mutate((p) => (p.manifest.store.kinds[0] = { name: "wide", title: "Wide", plural: "Wides", fields, ...(detail ? { detail } : {}) }));
     assert.match(layoutWarnings(kind()).join(" "), /The kind "wide" shows 7 fields on one screen with no grouping/);
     assert.deepEqual(layoutWarnings(kind({ summary: ["f0"], groups: [{ title: "Rest", fields: fields.slice(1).map((x) => x.name) }] })), []);
+  });
+});
+
+// Issue #270: an optional icon.svg or icon.png (base64) in the bundle.
+describe("plugin icon (issue #270)", () => {
+  const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs><linearGradient id="g"><stop offset="0" stop-color="#2a6"/></linearGradient></defs><rect width="48" height="48" rx="8" fill="url(#g)"/><circle cx="24" cy="24" r="10" fill="#fff"/></svg>`;
+  const withSvg = (svg: string) => mutate((p) => (p.files["icon.svg"] = svg));
+
+  test("a drawing of shapes is accepted, and so is a PNG of at least 256 x 256", () => {
+    assert.deepEqual(validateBundle(withSvg(SVG)).errors, []);
+    assert.deepEqual(validateBundle(withSvg(`<?xml version="1.0" encoding="UTF-8"?>\n<!-- an icon -->\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><title>Notes</title><path id="p" d="M0 0h48v48z"/><use xlink:href="#p"/></svg>`)).errors, []);
+    assert.deepEqual(validateBundle(mutate((p) => (p.files["icon.png"] = pngBase64(256, 256)))).errors, []);
+  });
+
+  test("an SVG with a script is refused, in any case or namespace", () => {
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`), "icon.unsafe", { file: "icon.svg" });
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><SCRIPT>alert(1)</SCRIPT></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg:svg>`), "icon.unsafe");
+  });
+
+  test("event attributes, foreignObject, style and other elements are refused", () => {
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect ONCLICK="x()"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div/></foreignObject></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:red}</style></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:red"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><a href="#x"><rect/></a></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><text>Hi</text></svg>`), "icon.unsafe");
+  });
+
+  test("an SVG with an external reference is refused", () => {
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.com/a.png"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="https://example.com/a.svg#x"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><use href="a.svg#x"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><use href="&#x68;ttps://example.com/"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><use href="&#35;ok&bad;"/></svg>`), "icon.invalid");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://example.com/x.svg#g)"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="URL( 'https://example.com/x' )"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<?xml-stylesheet href="https://example.com/s.css"?><svg xmlns="http://www.w3.org/2000/svg"/>`), "icon.unsafe");
+    expectOnly(withSvg(`<!DOCTYPE svg [<!ENTITY x SYSTEM "https://example.com/">]><svg xmlns="http://www.w3.org/2000/svg"/>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="https://example.com/ns"/>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="\\75rl(https://example.com/a.svg#g)"/></svg>`), "icon.unsafe");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect mask="image-set('https://example.com/m.png' 1x)"/></svg>`), "icon.unsafe");
+    assert.deepEqual(validateBundle(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><g transform="translate(2 2) rotate(45)"><rect fill="rgb(10, 20, 30)"/></g></svg>`)).errors, [], "transforms and colours");
+  });
+
+  test("a file that is not an SVG, or too large, is refused", () => {
+    expectOnly(withSvg("<html><body/></html>"), "icon.invalid");
+    expectOnly(withSvg("just text"), "icon.invalid");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><rect fill=red/></svg>`), "icon.invalid");
+    expectOnly(withSvg(`<svg xmlns="http://www.w3.org/2000/svg"><!--${"x".repeat(MAX_ICON_SVG_BYTES)}--></svg>`), "icon.too-large");
+  });
+
+  test("a long attribute value is checked in linear time, and over 8 KiB is refused", () => {
+    const dashes = (n: number) => "-".repeat(n);
+    const big = `<svg xmlns="http://www.w3.org/2000/svg"><rect fill="${dashes(MAX_ICON_SVG_BYTES - 100)}"/></svg>`;
+    // Under the cap, many values at the limit: the function scan runs on each.
+    const many = `<svg xmlns="http://www.w3.org/2000/svg">${Array.from({ length: 7 }, () => `<rect fill="${dashes(MAX_ICON_ATTRIBUTE_CHARS)}"/>`).join("")}</svg>`;
+    for (const svg of [big, many]) {
+      const t = performance.now();
+      svgProblems(svg);
+      assert.ok(performance.now() - t < 100, `took ${performance.now() - t} ms`);
+    }
+    expectOnly(withSvg(big), "icon.too-large");
+    assert.equal(svgProblems(many).length, 0, "a value at the limit is accepted");
+  });
+
+  test("a PNG under 256 x 256, over the cap, not a PNG, or next to an SVG is refused", () => {
+    expectOnly(mutate((p) => (p.files["icon.png"] = pngBase64(128, 128))), "icon.too-small", { file: "icon.png" });
+    expectOnly(mutate((p) => (p.files["icon.png"] = pngBase64(512, 200))), "icon.too-small");
+    expectOnly(mutate((p) => (p.files["icon.png"] = pngBase64(MAX_ICON_PNG_SIDE + 1, 512))), "icon.too-large");
+    assert.deepEqual(validateBundle(mutate((p) => (p.files["icon.png"] = pngBase64(MAX_ICON_PNG_SIDE, MAX_ICON_PNG_SIDE)))).errors, []);
+    expectOnly(mutate((p) => (p.files["icon.png"] = pngBase64(512, 512, MAX_ICON_PNG_BYTES))), "icon.too-large");
+    expectOnly(mutate((p) => (p.files["icon.png"] = Buffer.from("GIF89a, not a PNG at all, with some padding").toString("base64"))), "icon.invalid");
+    expectOnly(mutate((p) => (p.files["icon.png"] = "not base64!")), "icon.invalid");
+    expectOnly(mutate((p) => ((p.files["icon.png"] = pngBase64(256, 256)), (p.files["icon.svg"] = SVG))), "icon.both");
+  });
+
+  test("other image files stay unknown", () => {
+    expectOnly(mutate((p) => (p.files["icon.jpg"] = "x")), "bundle.unknown-file");
+    expectOnly(mutate((p) => (p.files["img/icon.svg"] = SVG)), "bundle.unknown-file");
+  });
+
+  test("a new or changed icon needs no new consent", () => {
+    const r = validateUpgrade(example(), mutate((p) => ((p.manifest.version = "9.0.0"), (p.files["icon.svg"] = SVG))));
+    assert.equal(r.ok, true, show(r.errors));
+    assert.equal(r.needsConsent, false);
+  });
+
+  test("docs/contract.md names the icon files and the caps", () => {
+    const doc = read("docs/contract.md");
+    assert.match(doc, /icon\.svg[\s\S]*icon\.png/);
+    assert.ok(doc.includes(`${MIN_ICON_PNG_SIDE} x ${MIN_ICON_PNG_SIDE}`), "the PNG minimum");
+    assert.ok(doc.includes(`${MAX_ICON_SVG_BYTES / 1024} KiB`) && doc.includes(`${MAX_ICON_PNG_BYTES / 1024} KiB`), "the caps");
   });
 });

@@ -9,6 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, effectiveScopes, migrationFiles, SCOPES, roleMayRun, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { bundleIcon } from "../../contract/v0/icon.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
@@ -521,7 +522,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // supervisor is the source of truth); the next install or upgrade
     // rewrites the entry.
     try {
-      await register(this.env, manifest, now);
+      await register(this.env, manifest, now, bundleIcon(bundle)?.contentType ?? null);
       // Issue #259: a first install of a theme or a layout makes it the
       // active one (an Owner approved it).
       if (!current) await activateOnInstall(this.env, manifest);
