@@ -34,6 +34,8 @@ export type PluginViewOptions = {
 type Got = { state: "ready"; value: unknown } | { state: "error"; error: unknown } | { state: "busy" };
 const BUSY: Got = { state: "busy" };
 const APPROVALS = "approvals:";
+// The most sources POST /api/plugins/:name/queries takes in one request.
+export const QUERY_BATCH = 20;
 type DataDef = DataTableDef | KanbanDef | StatCardDef | SummaryDef | ApprovalCardDef;
 
 function dataKeyOf(def: DataDef): string {
@@ -240,26 +242,30 @@ export class PluginView {
     this.#gen++;
   }
 
-  // One request for the page's queries when the client can batch them (one
-  // supervisor call on the kernel), else one per query; ApprovalCards ask
-  // for their approvals.
+  // The page's queries in requests of at most QUERY_BATCH sources (the
+  // kernel's limit), sent side by side, when the client can batch them (one
+  // supervisor call each on the kernel), else one per query; ApprovalCards
+  // ask for their approvals.
   #load(keys: string[]): Map<string, Promise<Got>> {
     const { client, plugin } = this.#opts;
     const out = new Map<string, Promise<Got>>();
     const sources = keys.filter((k) => !k.startsWith(APPROVALS));
     if (sources.length && client.runQueries) {
-      const batch = client.runQueries(plugin.name, sources);
-      for (const s of sources) {
-        out.set(
-          s,
-          batch.then(
-            (r): Got => {
-              const o = r[s];
-              return o?.ok ? { state: "ready", value: o.result } : { state: "error", error: o ? o.error : new Error("The kernel gave no answer for this query.") };
-            },
-            (error): Got => ({ state: "error", error }),
-          ),
-        );
+      for (let i = 0; i < sources.length; i += QUERY_BATCH) {
+        const part = sources.slice(i, i + QUERY_BATCH);
+        const batch = client.runQueries(plugin.name, part);
+        for (const s of part) {
+          out.set(
+            s,
+            batch.then(
+              (r): Got => {
+                const o = r[s];
+                return o?.ok ? { state: "ready", value: o.result } : { state: "error", error: o ? o.error : new Error("The kernel gave no answer for this query.") };
+              },
+              (error): Got => ({ state: "error", error }),
+            ),
+          );
+        }
       }
     } else {
       for (const s of sources) out.set(s, client.runAction(plugin.name, s, {}).then((value): Got => ({ state: "ready", value }), (error): Got => ({ state: "error", error })));

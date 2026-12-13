@@ -114,4 +114,22 @@ describe("a page's queries in one request", () => {
     const anon = await A.post(`/plugins/${P}/queries`, { sources: ["visitStats"] }, null);
     assert.equal(anon.status, 401);
   });
+
+  test("an action's roles hold for each item: Staff gets action.forbidden for an Owner-only query, and the others answer", async () => {
+    const b = exampleBundle();
+    const m = JSON.parse(b["manifest.json"]);
+    m.version = "9.9.10";
+    m.actions.find((a: { name: string }) => a.name === "visitStats").roles = ["owner"];
+    const res = await k.post(`/test/plugins/${P}/upgrade`, { bundle: { ...b, "manifest.json": JSON.stringify(m) } });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
+    assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+    const staff = await A.addUser(owner, "staff", "staff@example.test");
+    const r = await A.post(`/plugins/${P}/queries`, { sources: ["visitStats", "listVisits"] }, staff);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.results.visitStats.error.code, "action.forbidden");
+    assert.ok("result" in r.body.results.listVisits, JSON.stringify(r.body.results.listVisits));
+    const asOwner = await A.post(`/plugins/${P}/queries`, { sources: ["visitStats"] }, owner);
+    assert.ok("result" in asOwner.body.results.visitStats, JSON.stringify(asOwner.body));
+  });
 });

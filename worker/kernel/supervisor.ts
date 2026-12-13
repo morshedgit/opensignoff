@@ -198,8 +198,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!head) return null;
     if (this.#loaded?.hash === head.hash) return this.#loaded;
     const row = this.#row()!;
-    const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
     const bundle = JSON.parse(row.bundle) as Bundle;
+    const manifest = JSON.parse(bundle["manifest.json"]) as Manifest;
     this.#loaded = {
       hash: row.hash,
       manifest,
@@ -729,7 +729,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           const start = Date.now();
           code = await this.#compile(bundle["worker.ts"]);
           this.#compileMs += Date.now() - start;
-          this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _os_code (id, hash, code) VALUES (1, ?, ?)", row.hash, JSON.stringify(code));
+          // Stored only if that version is still the installed one: an
+          // install during the compile writes its own code.
+          this.ctx.storage.sql.exec("INSERT OR REPLACE INTO _os_code (id, hash, code) SELECT 1, ?, ? WHERE EXISTS (SELECT 1 FROM _os_install WHERE id = 1 AND hash = ?)", row.hash, JSON.stringify(code), row.hash);
         }
         worker = this.#worker(JSON.parse(bundle["manifest.json"]) as Manifest, row.hash, code);
       }
