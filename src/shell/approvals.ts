@@ -1205,7 +1205,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
     sections.push(errorBox(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters. They can hide code or reorder what is displayed.`, hidden));
   }
   // Issue #259: the bundle's theme and layout, and the validator's warnings.
-  sections.push(...bundleAppearance(m, c.report.warnings ?? []));
+  sections.push(...bundleAppearance(m, c.report.warnings ?? [], installed === null));
   // Issue #260: a warning, never a reason to withhold Approve.
   const layout = layoutWarnings(next);
   if (layout.length) {

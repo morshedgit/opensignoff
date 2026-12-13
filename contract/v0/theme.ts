@@ -79,8 +79,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const fontStackProblem = (stack: string): string | null => {
   const parts = stack.split(",").map((p) => p.trim());
   if (stack.length > 200 || parts.length > 12 || parts.some((p) => !FONT_FAMILY.test(p))) return "a font stack is up to 12 family names separated by commas (letters, digits, spaces and hyphens; quote names with spaces)";
+  const unreadable = parts.find((p) => UNREADABLE_FONT.test(p.replace(/^["']|["']$/g, "")));
+  if (unreadable) return `${unreadable} shows symbols or blanks instead of letters`;
   return null;
 };
+
+// Fonts that draw symbols, bars or blocks in place of letters: text set in
+// them cannot be read, so a theme may not name them (issue #259 review).
+export const UNREADABLE_FONT = /^(?:wingdings|webdings|symbol\b|flow\b|redacted|libre barcode)/i;
 
 // WCAG 2 contrast.
 const rgb = (hex: string): [number, number, number] => {
@@ -117,7 +123,10 @@ export function themeProblems(t: ThemeDecl): ThemeProblem[] {
   }
   for (const [k, v] of Object.entries(t.fonts ?? {})) {
     if (k === "google") {
-      for (const [i, f] of (v as string[]).entries()) if (!GOOGLE_FAMILY.test(f)) bad(`/fonts/google/${i}`, "a Google Fonts family name, such as Inter or Playfair Display");
+      for (const [i, f] of (v as string[]).entries()) {
+        if (!GOOGLE_FAMILY.test(f)) bad(`/fonts/google/${i}`, "a Google Fonts family name, such as Inter or Playfair Display");
+        else if (UNREADABLE_FONT.test(f)) bad(`/fonts/google/${i}`, `${f} shows symbols or blanks instead of letters`);
+      }
     } else {
       const p = fontStackProblem(v as string);
       if (p) bad(`/fonts/${k}`, p);
@@ -157,6 +166,15 @@ export function mix(a: string, b: string, w: number): string {
   const [x, y] = [rgb(a), rgb(b)];
   return `#${x.map((v, i) => Math.round(v * w + y[i] * (1 - w)).toString(16).padStart(2, "0")).join("")}`;
 }
+// `color` mixed into `base` at `w` or less: the strongest mix on which every
+// colour of `texts` reaches AA (the base itself when none does).
+export function softTint(color: string, base: string, w: number, texts: readonly string[]): string {
+  for (let x = w; x > 0; x -= 0.02) {
+    const tint = mix(color, base, x);
+    if (texts.every((t) => contrast(t, tint) >= AA)) return tint;
+  }
+  return full(base);
+}
 const full = (hex: string) => `#${rgb(hex).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 
 // The custom properties of one mode, the derived ones included: text on the
@@ -167,10 +185,13 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
   const vars: Record<string, string> = {};
   for (const c of THEME_COLORS) vars[COLOR_VAR[c]] = full(p[c]);
   vars["--os-on-accent"] = contrast(p.accent, "#ffffff") >= contrast(p.accent, "#000000") ? "#ffffff" : "#000000";
-  vars["--os-accent-soft"] = mix(p.accent, p.surface, mode === "light" ? 0.14 : 0.22);
-  vars["--os-fill"] = mix(p.border, p.background, 0.5);
-  vars["--os-danger-soft"] = mix(p.danger, p.surface, 0.12);
-  vars["--os-success-soft"] = mix(p.success, p.surface, 0.14);
+  // Each tint is the colour mixed into the surface, then made fainter until
+  // the text set on it (the body text and the colour itself) reaches AA. At
+  // no mix it is the surface, where the theme's check already holds.
+  vars["--os-accent-soft"] = softTint(p.accent, p.surface, mode === "light" ? 0.14 : 0.22, [p.text, p.accent]);
+  vars["--os-fill"] = softTint(p.border, p.background, 0.5, [p.text, p.muted]);
+  vars["--os-danger-soft"] = softTint(p.danger, p.surface, 0.12, [p.text, p.danger]);
+  vars["--os-success-soft"] = softTint(p.success, p.surface, 0.14, [p.text, p.success]);
   const fonts = { ...d.fonts, ...(t?.fonts ?? {}) };
   vars["--os-font"] = fonts.body;
   vars["--os-font-heading"] = t?.fonts?.heading ?? t?.fonts?.body ?? d.fonts.heading;
@@ -186,7 +207,7 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
 export function googleFontsHref(t: ThemeDecl | null): string | null {
   const families = t?.fonts?.google ?? [];
   if (!families.length) return null;
-  return `https://fonts.googleapis.com/css2?${families.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;600`).join("&")}&display=swap`;
+  return `https://fonts.googleapis.com/css2?${families.map((f) => `family=${f.replace(/ /g, "+")}:wght@400`).join("&")}&display=swap`;
 }
 
 // The stylesheet of a theme: both modes, for `selector`. Every value was
@@ -202,7 +223,7 @@ export function themeCss(t: ThemeDecl | null, selector = ":root"): string {
 // ---------------------------------------------------------------- layout and areas
 
 // The icons a menu section may use: the app's own files, by name.
-export const AREA_ICONS = ["mega", "tag", "target", "bars", "search", "pen", "gear", "layers", "flow", "case", "check", "sliders", "home", "puzzle"] as const;
+export const AREA_ICONS = ["mega", "tag", "target", "bars", "search", "pen", "gear", "layers", "flow", "case"] as const;
 export type AreaIcon = (typeof AREA_ICONS)[number];
 
 // The top-level areas the app suggests, each with its icon. A plugin picks

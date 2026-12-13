@@ -128,7 +128,8 @@ api.use("*", async (c, next) => {
     return refused;
   }
   await next();
-  c.res.headers.set("cache-control", "no-store");
+  // Only the theme's stylesheet may be kept a minute (the same for everyone).
+  if (!c.res.headers.get("cache-control")?.startsWith("public")) c.res.headers.set("cache-control", "no-store");
   c.res.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
 });
 
@@ -325,7 +326,7 @@ route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.par
 // Public: the sign-in page follows the theme too. Only design values.
 route("GET", "/theme.css", "public", async (c) => {
   const css = appStylesheet((await readAppearance(c.env)).theme?.theme ?? null);
-  return new Response(css, { headers: { "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff" } });
+  return new Response(css, { headers: { "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "public, max-age=60" } });
 });
 
 route("GET", "/appearance", ANY_ROLE, async (c) => {

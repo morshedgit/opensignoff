@@ -214,9 +214,11 @@ describe("menu sections and lists (issue #245)", () => {
     // A variation selector the shell shows as a marker (U+E0100) is refused too.
     assert.deepEqual(label(`Marketing${String.fromCodePoint(0xe0100)}`), ["manifest.menu /store/kinds/0/menu/section"]);
     assert.deepEqual(label(`Market${String.fromCodePoint(0xfe0f)}ing`), ["manifest.menu /store/kinds/0/menu/section"]);
-    // A kernel section's name is a plain label (issue #248): plugin sections
-    // sit in their own place in the menu, whatever they are called.
-    assert.deepEqual(label("settings"), []);
+    // The app's own section names are refused in any case (issue #259
+    // review): a plugin area called "Approvals" could pass for the kernel's.
+    for (const n of ["settings", "Home", "CONTACTS", "Approvals", "activity", "Plugins"]) assert.deepEqual(label(n), ["manifest.menu /store/kinds/0/menu/section"], n);
+    assert.deepEqual(codes(mailing({ page: { menu: { section: "Approvals" } } })), ["ui.menu /pages/0/menu/section"]);
+    assert.deepEqual(label("Settings and tools"), []);
     assert.deepEqual(label("x".repeat(41)), ["schema.maxLength /store/kinds/0/menu/section"]);
     assert.deepEqual(label(""), ["schema.minLength /store/kinds/0/menu/section"]);
     assert.deepEqual(label("x".repeat(40)), []);

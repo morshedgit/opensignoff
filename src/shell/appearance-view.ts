@@ -16,6 +16,7 @@ import type { BundleWarning, Manifest } from "../../contract/v0/validate.ts";
 
 export type AppearanceOptions = { client: KernelClient; onChange: () => void };
 const one = (s: unknown) => reveal(String(s), { newlines: false });
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export class AppearanceView {
   readonly #o: AppearanceOptions;
@@ -75,7 +76,9 @@ function sampleSrc(theme: ThemeDecl): string {
 }
 
 // The install and upgrade card's part for a bundle's look (issue #259).
-export function bundleAppearance(m: Manifest | undefined, warnings: readonly BundleWarning[]): VNode[] {
+// `first`: a first install, which makes the theme and layout active; an
+// upgrade or a rollback changes the values of whichever is active, nothing more.
+export function bundleAppearance(m: Manifest | undefined, warnings: readonly BundleWarning[], first = true): VNode[] {
   const out: VNode[] = [];
   for (const w of warnings) out.push(h("div", { class: "notice warn", role: "note", id: `warning-${w.code}` }, h("strong", {}, "Warning: "), one(w.message)));
   const t = m?.theme;
@@ -93,7 +96,8 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
         "section",
         { class: "consent", id: "bundle-theme" },
         h("h3", {}, "Theme: how the app looks"),
-        h("p", { class: "muted" }, "Approving makes it the active theme for everyone; an Owner can switch back in Settings, Appearance. It changes colours, fonts, sizes and the logo, never what a screen shows."),
+        h("p", { class: "muted" }, first ? "Approving makes it the active theme for everyone; an Owner can switch back in Settings, Appearance. It changes colours, fonts, sizes and the logo, never what a screen shows." : "This does not change which theme is active. If this plugin's theme is the active one, its new values apply once approved."),
+        t.logo && UUID_RE.test(t.logo) ? h("p", {}, "Logo: ", h("img", { class: "theme-logo", id: "theme-logo", src: `/api/files/${t.logo}`, alt: "The theme's logo" })) : null,
         h(
           "table",
           { id: "theme-palette" },
@@ -113,7 +117,7 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
         "section",
         { class: "consent", id: "bundle-layout" },
         h("h3", {}, "Layout: where things sit"),
-        h("p", { class: "muted" }, "Approving makes it the active layout. The app's own sections (Home, Contacts, Approvals, Plugins, Settings) keep their places."),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Approvals, Activity, Plugins, Settings) keep their places and names.`),
         l.sections ? h("p", {}, "Menu areas in this order: ", l.sections.map((s) => `${one(s.name)}${s.icon ? ` (${s.icon})` : ""}`).join(", ")) : null,
         l.home ? h("p", {}, "Home cards: ", l.home.map(one).join(", ")) : null,
         l.lists ? h("ul", {}, l.lists.map((x) => h("li", {}, h("code", {}, one(x.kind)), ` as a ${x.view}`))) : null,

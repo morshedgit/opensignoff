@@ -158,6 +158,18 @@ describe("a kind's list as a board or cards", () => {
 describe("the install card and Settings, Appearance", () => {
   const themeBundle = (theme: unknown): Bundle => ({ "manifest.json": manifest("ocean", { theme }), "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }), "worker.ts": "export default { actions: {} };" });
 
+  test("only a first install says the theme becomes active; the card shows the logo", () => {
+    const logo = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
+    const first = byId(bundleView(null, themeBundle({ ...OCEAN, logo })), "bundle-theme");
+    assert.match(textContent(first), /Approving makes it the active theme/);
+    assert.equal(byId(first, "theme-logo").attrs.src, `/api/files/${logo}`);
+    const next = themeBundle({ ...OCEAN, radius: "6px" });
+    next["manifest.json"] = next["manifest.json"].replace('"1.0.0"', '"1.1.0"');
+    const upgrade = byId(bundleView(themeBundle(OCEAN), next), "bundle-theme");
+    assert.doesNotMatch(textContent(upgrade), /active theme for everyone/);
+    assert.match(textContent(upgrade), /does not change which theme is active/);
+  });
+
   test("a theme's card shows each colour in both modes and the kernel's sample in a sealed frame", () => {
     const card = bundleView(null, themeBundle(OCEAN));
     const palette = byId(card, "theme-palette");

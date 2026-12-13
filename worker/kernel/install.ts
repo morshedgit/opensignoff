@@ -10,6 +10,7 @@ import { compilePlugin } from "./compile.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
 import { isKeptChoice, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
+import { logoErrors } from "./appearance.ts";
 
 export type ConsentReport = Omit<UpgradeReport, "ok" | "errors" | "manifest">;
 
@@ -127,7 +128,7 @@ export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { ke
   } else if (opts.keptData === "restore") {
     return { ok: false, status: 409, error: `no database of an uninstalled ${manifest.name} is kept, so there is nothing to restore` };
   }
-  const scopeErrors = await eventScopeErrors(env, manifest);
+  const scopeErrors = [...(await eventScopeErrors(env, manifest)), ...(await logoErrors(env, manifest))];
   if (scopeErrors.length > 0) return { ok: false, status: 422, error: "bundle is not valid", errors: scopeErrors };
   const compile = await compileErrors(bundle);
   if (compile.length > 0) return { ok: false, status: 422, error: "worker.ts does not compile, so no sign-off was requested", errors: compile };
@@ -161,7 +162,7 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
   if (!full.ok || !full.manifest) return { ok: false, status: 422, error: "upgrade is not valid", errors: full.errors };
   const { ok: _ok, errors: _errors, manifest, ...report } = full;
   if (!rollback) {
-    const scopeErrors = await eventScopeErrors(env, manifest);
+    const scopeErrors = [...(await eventScopeErrors(env, manifest)), ...(await logoErrors(env, manifest))];
     if (scopeErrors.length > 0) return { ok: false, status: 422, error: "upgrade is not valid", errors: scopeErrors };
   }
   const compile = await compileErrors(bundle);

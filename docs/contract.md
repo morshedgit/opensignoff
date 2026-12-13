@@ -66,18 +66,18 @@ Added since 0.7 (issue #259; `contract/v0/theme.ts` holds the table the validato
 | Key | Values |
 |-----|--------|
 | `colors.light`, `colors.dark` (required) | `background`, `surface`, `text`, `muted`, `accent`, `danger`, `success`, `border`, each an opaque hex colour (`#rgb` or `#rrggbb`) |
-| `fonts` | `body`, `heading`, `mono`: font stacks (family names separated by commas, quoted when they hold spaces, up to 12); `google`: up to 3 Google Fonts family names the app loads |
+| `fonts` | `body`, `heading`, `mono`: font stacks (family names separated by commas, quoted when they hold spaces, up to 12); `google`: up to 3 Google Fonts family names the app loads (weight 400; every visitor's browser then contacts Google, docs/kernel.md section 26). Symbol and redaction fonts (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused. The sign-off card, its decision and Settings, Appearance keep the app's own fonts |
 | `type` | `xs`, `sm`, `base`, `lg`, `xl`, `xxl`: px or rem, 10 to 64 px |
 | `space` | `xs`, `sm`, `md`, `lg`, `xl`: px or rem, 0 to 48 px |
 | `radius` | px or rem, 0 to 32 px |
 | `shadows` | `sm`, `md`, `lg`: up to 3 layers of `x y blur [spread] #colour`, px, the colour with an optional alpha |
-| `logo` | The id of an image in the workspace's files (docs/kernel.md section 25), shown at the top of the menu |
+| `logo` | The id of an image in the workspace's files (docs/kernel.md section 25), shown at the top of the menu; it must be an existing PNG, JPEG, GIF, WebP or AVIF file when the install is asked for |
 
 Contrast: `text`, `muted`, `accent`, `danger` and `success` must each reach WCAG AA (4.5:1) on `background` and on `surface`, in both modes, and light mode must be a light background with darker text (dark mode the reverse), or the bundle is refused (`manifest.theme-contrast`, naming the colour and the ratio). A value of the wrong type is a schema error or `manifest.theme`.
 
 The app applies the active theme everywhere, approvals included, as CSS custom properties: `--os-bg`, `--os-surface`, `--os-text`, `--os-muted`, `--os-accent`, `--os-danger`, `--os-success`, `--os-border`, and derived `--os-on-accent` (black or white, whichever reads better on the accent), `--os-accent-soft`, `--os-fill`, `--os-danger-soft`, `--os-success-soft`; `--os-font`, `--os-font-heading`, `--os-font-mono`; `--os-size-xs` to `--os-size-xxl`; `--os-space-xs` to `--os-space-xl`; `--os-radius`; `--os-shadow-sm`, `-md`, `-lg`. The same names, with the active theme's values or the app's own, are in every View frame (section 6).
 
-`layout` is data the app draws: `sections: [{ name, icon? }]`, the menu's plugin areas in this order (an `icon` is one of the app's own: `mega`, `tag`, `target`, `bars`, `search`, `pen`, `gear`, `layers`, `flow`, `case`, `check`, `sliders`, `home`, `puzzle`); `home: ["<plugin>.<StatCard id>"]`, the plugin cards on Home in this order (only those); `lists: [{ kind, view }]`, how a kind's list is shown (`table`, `board` or `cards`; docs/store.md section 1). The app's own sections (Home, Contacts, Approvals, Plugins, Settings) keep their places and nothing goes inside them. A section label follows the menu label rules (`manifest.layout`).
+`layout` is data the app draws: `sections: [{ name, icon? }]`, the menu's plugin areas in this order (an `icon` is one of the app's own: `mega`, `tag`, `target`, `bars`, `search`, `pen`, `gear`, `layers`, `flow`, `case`; the kernel's own icons are not offered); `home: ["<plugin>.<StatCard id>"]`, the plugin cards on Home in this order (only those); `lists: [{ kind, view }]`, how a kind's list is shown (`table`, `board` or `cards`; docs/store.md section 1). The app's own sections (Home, Contacts, Approvals, Plugins, Settings) keep their places and nothing goes inside them. A section label follows the menu label rules (`manifest.layout`), and no area or section may be named Home, Contacts, Approvals, Activity, Plugins or Settings, in any case (`manifest.menu`, `manifest.layout`, `ui.menu`).
 
 ### `contactFields`
 

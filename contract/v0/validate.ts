@@ -145,9 +145,13 @@ export type DetailDecl = { summary?: string[]; groups?: { title: string; fields:
 // Why a menu section label cannot be used, or null. A label may hold no
 // character a reader cannot see (contract/v0/hidden.ts, the same set the
 // app shows as markers): one holding such a character could pass for another.
+export const KERNEL_SECTIONS: readonly string[] = ["home", "contacts", "approvals", "activity", "plugins", "settings"];
 export function menuLabelProblem(label: string): string | null {
   if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
+  // The app's own sections keep their names (issue #259 review): a plugin
+  // area called "Approvals" could pass for the kernel's.
+  if (KERNEL_SECTIONS.includes(label.toLowerCase())) return `"${label}" is the name of one of the app's own sections`;
   return null;
 }
 

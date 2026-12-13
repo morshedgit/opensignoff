@@ -12,11 +12,12 @@
 // once it is approved, and a plugin that is uninstalled or no longer
 // declares one leaves its slot empty.
 export { kindWithLayout } from "../../contract/v0/theme.ts";
-import { COLOR_VAR, googleFontsHref, mix, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
-import type { Manifest } from "../../contract/v0/validate.ts";
+import { COLOR_VAR, googleFontsHref, softTint, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
+import type { BundleError, Manifest } from "../../contract/v0/validate.ts";
 import type { KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
+import { getFile, RASTER_TYPES } from "./media.ts";
 
 export type Slot = "theme" | "layout";
 export type Appearance = {
@@ -70,6 +71,17 @@ export async function activateOnInstall(env: KernelEnv, manifest: Manifest): Pro
   for (const slot of ["theme", "layout"] as const) if (declares(manifest, slot)) await chooseAppearance(env, slot, manifest.name, "install");
 }
 
+// A theme's logo must be a picture the workspace has: an existing file of a
+// raster type (docs/kernel.md section 25). Checked when an install or
+// upgrade is asked for; the file store keeps files, so it stays true.
+export async function logoErrors(env: KernelEnv, manifest: Manifest): Promise<BundleError[]> {
+  const id = manifest.theme?.logo;
+  if (!id) return [];
+  const file = await getFile(env, id);
+  if (file && RASTER_TYPES.includes(file.contentType)) return [];
+  return [{ code: "manifest.theme", file: "manifest.json", path: "/theme/logo", message: file ? `the logo is a ${file.contentType} file; it must be an image (PNG, JPEG, GIF, WebP or AVIF)` : "the logo is not a file of this workspace; upload the image first and use its id" }];
+}
+
 // Uninstall empties the plugin's slots.
 export async function forgetAppearance(env: KernelEnv, plugin: string): Promise<void> {
   const db = await database(env);
@@ -86,7 +98,7 @@ export function appStylesheet(theme: ThemeDecl | null): string {
     // The app's warning and diff colours follow too, so no fixed light tint sits
     // under a theme's text: warnings are text on a soft amber of the surface.
     const p = theme.colors[mode];
-    return `--accent-soft: ${v["--os-accent-soft"]}; --fill: ${v["--os-fill"]}; --ok-bg: ${v["--os-success-soft"]}; --bad-bg: ${v["--os-danger-soft"]}; --edge: ${v["--os-muted"]}; --warn: ${v["--os-text"]}; --warn-bg: ${mix("#d99a00", p.surface, 0.18)}; --add: ${v["--os-success-soft"]}; --del: ${v["--os-danger-soft"]};`;
+    return `--accent-soft: ${v["--os-accent-soft"]}; --fill: ${v["--os-fill"]}; --ok-bg: ${v["--os-success-soft"]}; --bad-bg: ${v["--os-danger-soft"]}; --edge: ${v["--os-muted"]}; --warn: ${v["--os-text"]}; --warn-bg: ${softTint("#d99a00", p.surface, 0.18, [p.text])}; --add: ${v["--os-success-soft"]}; --del: ${v["--os-danger-soft"]};`;
   };
   return `${themeCss(theme, ":root:root")}:root:root { ${legacy("light")} }\n@media (prefers-color-scheme: dark) { :root:root { ${legacy("dark")} } }\n`;
 }
