@@ -59,6 +59,8 @@ export type ApprovalPayload =
       readonly livePages?: readonly string[];
       readonly pendingTickets?: number;
       readonly runningWorkflows?: number;
+      // Issue #255: its active send approvals, which the uninstall ends.
+      readonly activeSendApprovals?: number;
       readonly credentials?: readonly string[];
     }
   // `rollback` is set by the kernel when the update restores an earlier

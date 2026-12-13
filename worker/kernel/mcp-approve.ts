@@ -180,6 +180,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       lines.push(
         `Uninstall version ${String(p.fromVersion)}. ${p.deleteData ? "Its data is deleted." : `Its data is kept for ${String(p.keepDays)} days.`}`,
         `It stops ${String(p.runningWorkflows)} running workflow(s) and withdraws ${String(p.pendingTickets)} other pending approval(s).`,
+        ...(typeof p.activeSendApprovals === "number" ? [`It ends ${String(p.activeSendApprovals)} active send approval(s); nothing more is sent under them.`] : []),
         `Keys removed: ${list(creds)}`,
         ...(pages.length ? [`Pages taken down: ${list(pages)}`] : []),
       );

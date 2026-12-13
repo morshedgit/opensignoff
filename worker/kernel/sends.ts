@@ -339,6 +339,13 @@ export async function withdrawItemApproval(env: KernelEnv, approvalId: string, u
   return (await endApprovals(env, { id: approvalId }, "withdrawn", "An Owner or a Marketer withdrew this approval. Nothing more is sent under it.", userId)).length > 0;
 }
 
+// For an uninstall card (issue #255): how many of the plugin's send
+// approvals are active now. The uninstall ends them.
+export async function activeApprovalsOf(env: KernelEnv, plugin: string): Promise<number> {
+  const db = await database(env);
+  return (await db.prepare("SELECT COUNT(*) AS n FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).first<{ n: number }>())?.n ?? 0;
+}
+
 // An uninstalled plugin's approvals end with it, and so does everything
 // queued under them.
 export async function endApprovalsOf(env: KernelEnv, plugin: string): Promise<void> {
