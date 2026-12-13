@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Bundle } from "../contract/v0/validate.ts";
+import { validateBundle } from "../contract/v0/validate.ts";
 import { approvalProblems } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
@@ -273,6 +274,20 @@ describe("public only once an approved page or email uses it", () => {
     await stubOk(MAIL, "GATE", "publish", [{ path: "/media-pending", title: "Pending", html: `<img src="${pending.publicPath}" alt="x">` }]);
     assert.equal((await pub(live.publicPath)).status, 200);
     assert.equal((await pub(pending.publicPath)).status, 404);
+  });
+});
+
+describe("a plugin form's file field", () => {
+  test("validates in a real bundle: the field is a string property of the action, which gets the file's id", () => {
+    const b = bundle({ name: "menu-forms", scopes: ["media.read"], actions: ["saveMenu"] });
+    const m = JSON.parse(b["manifest.json"]);
+    m.actions[0].inputSchema = { type: "object", properties: { menu: { type: "string" } }, required: ["menu"], additionalProperties: false };
+    b["manifest.json"] = JSON.stringify(m);
+    b["ui.json"] = JSON.stringify({ contractVersion: "0.7", pages: [{ id: "menus", title: "Menus", components: [{ type: "Form", id: "menu", action: "saveMenu", fields: [{ name: "menu", label: "Menu", input: "file", required: true }] }] }] });
+    const r = validateBundle(b);
+    assert.deepEqual(r.errors, []);
+    b["ui.json"] = b["ui.json"].replace('"input":"file"', '"input":"upload"');
+    assert.equal(validateBundle(b).ok, false, "an unknown input is refused");
   });
 });
 
