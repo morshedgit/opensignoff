@@ -3,6 +3,7 @@
 // entry re-exports them unchanged: export * from "opensignoff/worker/classes";
 import { DurableObject, WorkerEntrypoint, WorkflowEntrypoint } from "cloudflare:workers";
 
+export declare class ActivityStub extends WorkerEntrypoint {}
 export declare class ApprovalQueue extends DurableObject {}
 export declare class ApprovalsStub extends WorkerEntrypoint {}
 export declare class CrmStub extends WorkerEntrypoint {}
@@ -12,6 +13,7 @@ export declare class GateStub extends WorkerEntrypoint {}
 export declare class HttpStub extends WorkerEntrypoint {}
 export declare class PluginSupervisor extends DurableObject {}
 export declare class PluginWorkflow extends WorkflowEntrypoint {}
+export declare class PreviewActivityStub extends WorkerEntrypoint {}
 export declare class PreviewApprovalsStub extends WorkerEntrypoint {}
 export declare class PreviewCrmStub extends WorkerEntrypoint {}
 export declare class PreviewEventsStub extends WorkerEntrypoint {}

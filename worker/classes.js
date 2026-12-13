@@ -1,4 +1,5 @@
 import {
+  ActivityStub,
   ApprovalQueue,
   ApprovalsStub,
   CrmStub,
@@ -10,6 +11,7 @@ import {
   PREVIEW_STUB_CLASSES,
   PREVIEW_TTL_MS,
   PluginWorkflow,
+  PreviewActivityStub,
   PreviewApprovalsStub,
   PreviewCrmStub,
   PreviewEventsStub,
@@ -49,7 +51,7 @@ import {
   validateBundle,
   validateSchema,
   validateUpgrade
-} from "./shared-TDBDIY57.js";
+} from "./shared-HPJ3KLR5.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -723,6 +725,11 @@ var StoreStub2 = class extends StoreStub {
     super(ctx, embeddedKernelEnv(env));
   }
 };
+var ActivityStub2 = class extends ActivityStub {
+  constructor(ctx, env) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+};
 var PreviewCrmStub2 = class extends PreviewCrmStub {
   constructor(ctx, env) {
     super(ctx, embeddedKernelEnv(env));
@@ -758,7 +765,13 @@ var PreviewStoreStub2 = class extends PreviewStoreStub {
     super(ctx, embeddedKernelEnv(env));
   }
 };
+var PreviewActivityStub2 = class extends PreviewActivityStub {
+  constructor(ctx, env) {
+    super(ctx, embeddedKernelEnv(env));
+  }
+};
 export {
+  ActivityStub2 as ActivityStub,
   ApprovalQueue2 as ApprovalQueue,
   ApprovalsStub2 as ApprovalsStub,
   CrmStub2 as CrmStub,
@@ -768,6 +781,7 @@ export {
   HttpStub2 as HttpStub,
   PluginSupervisor2 as PluginSupervisor,
   PluginWorkflow2 as PluginWorkflow,
+  PreviewActivityStub2 as PreviewActivityStub,
   PreviewApprovalsStub2 as PreviewApprovalsStub,
   PreviewCrmStub2 as PreviewCrmStub,
   PreviewEventsStub2 as PreviewEventsStub,
