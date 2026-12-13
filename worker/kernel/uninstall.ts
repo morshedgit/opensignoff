@@ -1,5 +1,5 @@
 // Uninstalling a plugin (issue #166, docs/loader.md "Uninstall path"). An
-// Owner asks (the shell's Plugins screen or MCP request_uninstall); the ask
+// Owner asks (the shell, on the plugin's own page, or MCP request_uninstall); the ask
 // becomes a kernel.uninstall ticket that only an Owner can approve, like an
 // install or an upgrade. Approving it stops the plugin, withdraws its pending
 // tickets, ends its workflow runs and removes

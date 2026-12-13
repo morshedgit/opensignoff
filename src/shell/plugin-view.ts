@@ -4,8 +4,12 @@
 //
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
-import type { KernelClient, PluginUi, ShellApproval } from "./client.ts";
-import { failureView, headlineNode } from "./approvals.ts";
+import type { KernelClient, PluginUi, ShellApproval, WorkspaceUser } from "./client.ts";
+import { consentLines, failureView, headlineNode, scopeItem } from "./approvals.ts";
+import { pluginIcon } from "./icon.ts";
+
+// How many of the newest log lines the plugin's About panel shows.
+export const ABOUT_LOG_LINES = 20;
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
@@ -31,6 +35,10 @@ export class PluginView {
   // Sections and form groups the person opened or closed (issue #260), by
   // id, so drawing the page again leaves them as they were.
   readonly #folds = new Map<string, boolean>();
+  // The About panel (issue #270): open or closed, and the uninstall form.
+  #aboutOpen = false;
+  #uninstalling = false;
+  #uninstallStatus: FormState | undefined;
 
   constructor(opts: PluginViewOptions) {
     this.#opts = opts;
@@ -42,12 +50,15 @@ export class PluginView {
     return checked.ok ? checked.pages.map((p) => ({ id: p.id, title: p.title })) : [];
   }
 
-  async render(pageId?: string): Promise<VNode> {
+  // `me`: who is signed in; an Owner also sees the log and Uninstall in the
+  // plugin's About panel (issue #270).
+  async render(pageId?: string, me?: Pick<WorkspaceUser, "role">): Promise<VNode> {
     const { plugin } = this.#opts;
     const checked = checkUi(plugin.ui);
-    const header = h("header", { class: "plugin-head" }, h("h1", {}, plugin.displayName), h("small", { class: "muted" }, `${plugin.name} ${plugin.version}`));
+    const header = h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, plugin.displayName), h("small", { class: "muted" }, `${plugin.name} ${plugin.version}`));
+    const about = await this.#about(me);
     if (!checked.ok) {
-      return h("section", { class: "plugin" }, header, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
+      return h("section", { class: "plugin" }, header, about, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
     }
     // The plugin's own entry keeps the pages that name no menu section; a
     // page placed in a section is opened from the menu, under its label.
@@ -59,6 +70,7 @@ export class PluginView {
         "section",
         { class: "plugin" },
         header,
+        about,
         placed.length
           ? h("p", { class: "muted" }, "This plugin's pages are in the menu: ", placed.map((p, i) => [i ? ", " : "", h("a", { href: pageHref(plugin.name, p.id) }, p.title), ` (under ${reveal(p.menu!.section, { newlines: false })})`]))
           : h("p", { class: "muted" }, "This plugin has no pages."),
@@ -72,7 +84,77 @@ export class PluginView {
       { class: "tabs", "aria-label": "Plugin pages" },
       own.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
     );
-    return h("section", { class: "plugin" }, header, tabs, h("h2", {}, page.title), await this.#renderComponents(page));
+    return h("section", { class: "plugin" }, header, about, tabs, h("h2", {}, page.title), await this.#renderComponents(page));
+  }
+
+  // The plugin's own page carries what it may do, its log and the uninstall
+  // request (issue #270), folded under one line so its pages come first.
+  async #about(me?: Pick<WorkspaceUser, "role">): Promise<VNode> {
+    const { plugin, client } = this.#opts;
+    const owner = me?.role === "owner";
+    const scopes = consentLines(plugin.scopes ?? []);
+    let log: VNode | null = null;
+    if (owner && this.#aboutOpen) {
+      try {
+        const lines = (await client.getPluginLog(plugin.name)).slice(0, ABOUT_LOG_LINES);
+        log = lines.length
+          ? h("ul", { id: "plugin-log" }, lines.map((l) => h("li", {}, h("time", { datetime: l.at }, formatValue(l.at, "datetime", this.#opts.format)), " ", h("code", {}, reveal(l.kind, { newlines: false })), " ", reveal(l.message, { newlines: false }))))
+          : h("p", { class: "muted", id: "plugin-log" }, "Nothing is in its log yet.");
+      } catch (err) {
+        log = errorBox("Could not load the log.", errorMessages(err));
+      }
+    }
+    return hOn(
+      "details",
+      { class: "plugin-about", id: "plugin-about", open: this.#aboutOpen },
+      {
+        toggle: (o) => {
+          const load = o && !this.#aboutOpen && owner;
+          this.#aboutOpen = o;
+          if (load) this.#opts.onChange();
+        },
+      },
+      h("summary", {}, `About this plugin: ${scopes.length === 1 ? "1 permission" : `${scopes.length} permissions`}${owner ? ", its log and uninstall" : ""}`),
+      h("h3", {}, "What it may do"),
+      scopes.length ? h("ul", { id: "plugin-permissions" }, scopes.map((s) => scopeItem(s, undefined))) : h("p", { class: "muted", id: "plugin-permissions" }, "It holds no permissions."),
+      owner ? [h("h3", {}, "Log"), h("p", { class: "muted" }, `The newest ${ABOUT_LOG_LINES} lines of what the kernel did for it. AI clients read the whole log with get_plugin_log.`), log] : null,
+      owner ? [h("h3", {}, "Uninstall"), this.#uninstallStatus ? (this.#uninstallStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#uninstallStatus.messages.join(" ")) : errorBox("That did not work.", this.#uninstallStatus.messages)) : null, this.#uninstallControl()] : null,
+    );
+  }
+
+  #uninstallControl(): VNode {
+    const name = this.#opts.plugin.name;
+    if (!this.#uninstalling) {
+      return h("div", {}, hOn("button", { type: "button", class: "danger", id: `uninstall-${name}` }, { click: () => ((this.#uninstalling = true), (this.#uninstallStatus = undefined), this.#opts.onChange()) }, "Uninstall..."));
+    }
+    return hOn(
+      "form",
+      { class: "form confirm", id: `form-uninstall-${name}` },
+      { submit: (v) => this.requestUninstall(v) },
+      h("p", {}, "Asks for an uninstall sign-off. Once an Owner approves it in the inbox, the plugin stops, its waiting sign-offs are withdrawn, its public pages are taken down and its keys are removed. Its log stays."),
+      h(
+        "div",
+        { class: "field" },
+        h("label", { for: `f-uninstall-delete-${name}` }, h("input", { type: "checkbox", id: `f-uninstall-delete-${name}`, name: "deleteData", value: "1" }), " Delete its data when the uninstall is approved"),
+        h("small", { class: "muted" }, "Otherwise its database is kept for 30 days, and reinstalling the plugin can restore it."),
+      ),
+      h("button", { type: "submit", class: "danger", id: `uninstall-ask-${name}` }, "Ask to uninstall"),
+      hOn("button", { type: "button", id: `uninstall-cancel-${name}` }, { click: () => ((this.#uninstalling = false), this.#opts.onChange()) }, "Cancel"),
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  async requestUninstall(values: FormValues): Promise<void> {
+    const name = this.#opts.plugin.name;
+    const deleteData = values.deleteData === true || values.deleteData === "1";
+    try {
+      await this.#opts.client.requestUninstall(name, deleteData);
+      this.#uninstalling = false;
+      this.#uninstallStatus = { kind: "ok", messages: [`An uninstall sign-off for ${reveal(name, { newlines: false })} is waiting in the approval inbox. Nothing changes until an Owner approves it.`] };
+    } catch (err) {
+      this.#uninstallStatus = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#opts.onChange();
   }
 
   async #renderComponents(page: CheckedPage): Promise<VNode> {

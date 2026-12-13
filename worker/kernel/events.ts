@@ -86,6 +86,22 @@ export async function pluginLog(env: KernelEnv, plugin: string, kind: string, me
 // A plugin that did not confirm a contact deletion (issue #163) is one too:
 // data it keeps about the deleted contact may remain.
 export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed"] as const;
+
+// Issue #270: a plugin is "failing" on the Plugins grid while its log has a
+// failed workflow run or a failed approved action from the last day.
+// Working assumption: a day is long enough for an Owner to see the badge
+// and short enough that it clears once the plugin works again.
+export const FAILING_KINDS = ["workflow.failed", "approval.failed"] as const;
+export const FAILING_WINDOW_MS = 24 * 60 * 60 * 1000;
+export async function failingPlugins(env: KernelEnv, now = Date.now()): Promise<Set<string>> {
+  const db = await database(env);
+  const rows = await db
+    .prepare(`SELECT DISTINCT plugin FROM plugin_log WHERE kind IN (${FAILING_KINDS.map(() => "?").join(", ")}) AND at > ?`)
+    .bind(...FAILING_KINDS, new Date(now - FAILING_WINDOW_MS).toISOString())
+    .all<{ plugin: string }>();
+  return new Set(rows.results.map((r) => r.plugin));
+}
+
 // Working assumptions (issue #25): a visit writes about 6 routine lines, so
 // 30 days of them is enough to answer "what happened to this run"; the
 // attention lines are rare and each explains a problem, so they stay a year.

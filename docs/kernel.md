@@ -79,7 +79,8 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `POST /api/logout`, `GET /api/me` | any role | |
 | `GET`, `POST /api/users`; `POST /api/users/:id/invite`, `/disable`, `/enable` | owner | |
 | `GET /api/mcp/tokens`, `POST /api/mcp/tokens`, `POST /api/mcp/tokens/:id/revoke`, `POST /api/mcp/tokens/:id/approve-switch` | owner | docs/mcp.md section 2 |
-| `GET /api/plugins`, `GET /api/plugins/:name/ui` | any role | |
+| `GET /api/plugins`, `GET /api/plugins/:name/ui` | any role | each plugin's icon address and the Plugins grid's badges: `updateWaiting` (a pending `kernel.upgrade` ticket) and `failing` (a `workflow.failed` or `approval.failed` log line in the last 24 hours); the `ui.json` with the manifest's scopes (issue #270) |
+| `GET /api/plugins/:name/icon` | any role | the installed bundle's `icon.svg` or `icon.png` as an image (`nosniff`, `content-security-policy: default-src 'none'; sandbox`), 404 without one (issue #270) |
 | `POST /api/plugins/:name/actions/:action` | any role | the action's manifest `roles` may refuse it (`403 action.forbidden`) |
 | `GET /api/plugins/:name/views/:id` | any role | a View component's HTML, in a sandboxed frame (docs/store.md section 7) |
 | `GET /api/plugins/:name/log` | owner | the plugin log (section 10) |
@@ -95,6 +96,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `GET /api/approvals`; `GET /api/approvals/:id`; `POST /api/approvals/:id/decision` | any role | section 9 |
 | `GET /api/approvals/:id/content`, `/content/bare` | any role, who may read the ticket | the page a publish ticket would serve, in a sandboxed frame (docs/shell.md section 3) |
 | `GET /api/approvals/:id/samples` | any role, who may read the ticket | a send approval's samples View for its item, in a sandboxed frame (section 21) |
+| `GET /api/approvals/:id/icon` | any role, who may read the ticket | the icon of the bundle an install or upgrade ticket would install, served as `GET /api/plugins/:name/icon` (issue #270) |
 | `POST /api/approvals/:id/withdraw` | owner, marketer | withdraws an active send approval; `409 approval.not_active` otherwise (section 21) |
 | `GET /api/files/:id`, `/api/files/:id/info`; `POST /api/files` | any role; owner, marketer | the workspace's files (section 25) |
 | `GET /api/settings/files`; `POST /api/settings/files` | any role; owner | file limits and use (section 25) |
@@ -194,7 +196,7 @@ Tickets live in the `ApprovalQueue` Durable Object, one per workspace. Deciding 
 
 ## 13. Uninstall
 
-An Owner asks (Plugins screen or MCP `request_uninstall`); the ask becomes a `kernel.uninstall` ticket only an Owner can approve. Approving it stops the plugin's actions, handlers, crons and workflow runs, fails its running activity, withdraws its pending tickets, takes its public pages down, withdraws its send approvals and cancels its emails not yet sent, removes its keys and removes it from the registry. Its log stays. Its database, its contact field values and its store things are kept for 30 days (or deleted at once if the ticket says so); a later install of the same name chooses to restore them or start clean. docs/loader.md has the details.
+An Owner asks (the plugin's own page in the app or MCP `request_uninstall`); the ask becomes a `kernel.uninstall` ticket only an Owner can approve. Approving it stops the plugin's actions, handlers, crons and workflow runs, fails its running activity, withdraws its pending tickets, takes its public pages down, withdraws its send approvals and cancels its emails not yet sent, removes its keys and removes it from the registry. Its log stays. Its database, its contact field values and its store things are kept for 30 days (or deleted at once if the ticket says so); a later install of the same name chooses to restore them or start clean. docs/loader.md has the details.
 
 ## 14. Published pages
 

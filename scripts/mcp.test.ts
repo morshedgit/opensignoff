@@ -281,6 +281,9 @@ describe("builder: contract, validate, preview, request install", () => {
     // Issue #259: the design system and the suggested menu areas.
     assert.ok(r.designSystem.rules.some((x: string) => /--os-\*/.test(x)));
     assert.deepEqual(r.designSystem.menuAreas.map((a: { name: string }) => a.name), ["Marketing", "Sales", "Ads", "Analytics", "SEO", "Content", "Operations"]);
+    // Issue #270: the icon guidance.
+    assert.match(r.designSystem.icon.files, /icon\.svg[\s\S]*icon\.png[\s\S]*256 x 256/);
+    assert.match(r.designSystem.icon.rules.join(" "), /simple shape on a square[\s\S]*Readable at 48 px[\s\S]*No text/);
     assert.match(r.typesTs, /export interface UntrustedText/);
     const dir = new URL("../contract/v0/example/", import.meta.url);
     for (const f of ["manifest.json", "ui.json", "worker.ts"]) assert.equal(r.example.files[f], readFileSync(new URL(f, dir), "utf8").replace(/\r\n/g, "\n"), f);

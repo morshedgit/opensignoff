@@ -30,6 +30,9 @@ import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
 import { createFakeKernel, exampleEmailPayload, examplePagePayload, exampleUpgrade, FAKE_OWNER, marketingBundles, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
 import { menuSections } from "../src/shell/nav.ts";
+import { ICON_TONES, initials, pluginIcon, toneOf } from "../src/shell/icon.ts";
+import { pluginTile } from "../src/shell/plugins-home.ts";
+import { EXAMPLE_DIR, readPluginBundle } from "./plugin-bundle.ts";
 import { startKernel } from "./harness.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -46,6 +49,15 @@ const byId = (n: VNode, id: string): VElement => {
   assert.ok(found, `no element with id ${id}`);
   return found;
 };
+// Issue #270: a plugin icon, and the contract's example under another name.
+const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="10" fill="#2a6"/><circle cx="24" cy="24" r="12" fill="#fff"/></svg>`;
+function withIconBundle(name: string, displayName: string): Record<string, string> {
+  const files = { ...readPluginBundle(EXAMPLE_DIR) };
+  const m = JSON.parse(files["manifest.json"]);
+  Object.assign(m, { name, displayName, version: "1.0.0" });
+  files["manifest.json"] = JSON.stringify(m, null, 2);
+  return files;
+}
 const tableRows = (table: VElement) => byTag(byTag(table, "tbody")[0], "tr").map((tr) => byTag(tr, "td").map(textContent));
 
 async function setup(): Promise<{ kernel: FakeKernel; client: KernelClient; shell: Shell; renders: { n: number } }> {
@@ -2417,8 +2429,9 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.doesNotMatch(textContent(payloadView({ kind: "plugin_install", next, keptData: { choice: "restore", exists: true, ...base, missedDeletions: { count: 0, dates: [] } } })), /deleted on request/);
   });
 
-  test("the Plugins screen: an Owner asks to uninstall and sees kept data; others see neither", async () => {
+  test("the Plugins screen lists kept data for an Owner; a plugin's own page carries its permissions, log and uninstall (issue #270)", async () => {
     const asked: [string, boolean][] = [];
+    const logs: string[] = [];
     const me = { id: "u1", email: "owner@example.test", name: "Owner", role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false };
     const client = {
       me: async () => me,
@@ -2426,7 +2439,8 @@ describe("uninstall and kept data (issue #166)", () => {
       listKeptData: async () => [{ name: "old-plugin", displayName: "Old", version: "2.0.0", uninstalledAt: "2026-12-01T00:00:00Z", deleteAfter: "2026-12-31T00:00:00Z", uninstalledBy: "u1" }],
       requestUninstall: async (plugin: string, deleteData: boolean) => (asked.push([plugin, deleteData]), { approvalId: "t1" }),
       deleteKeptData: async () => {},
-      getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui: { pages: [] } }),
+      getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", scopes: ["store.write", "gate.send"], ui: { pages: [] } }),
+      getPluginLog: async (name: string) => (logs.push(name), [{ id: "l1", at: "2026-12-01T09:00:00.000Z", kind: "workflow.failed", message: "Step 1: action <b>x</b> failed.", data: null }]),
       getBusinessIdentity: async () => null,
       listKinds: async () => [],
       kernelContract: () => null,
@@ -2435,19 +2449,115 @@ describe("uninstall and kept data (issue #166)", () => {
     const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
     let view = await shell.render(parseHash("#/plugins"));
     assert.ok(byId(view, "kept-old-plugin"), "the kept data is listed");
-    const open = byId(view, "uninstall-event-checkin");
-    await open.on.click!();
-    view = await shell.render(parseHash("#/plugins"));
-    const form = byId(view, "form-uninstall-event-checkin");
-    await form.on.submit!({ deleteData: true });
-    assert.deepEqual(asked, [["event-checkin", true]]);
-    view = await shell.render(parseHash("#/plugins"));
-    assert.match(textContent(view), /waiting in the approval inbox/);
+    assert.equal(byId(view, "uninstall-event-checkin"), undefined, "uninstall is on the plugin's own page");
+    // The tile opens the plugin's own page.
+    assert.equal(byTag(byId(view, "plugin-event-checkin"), "a")[0].attrs.href, "#/plugins/event-checkin/");
 
-    const staffClient = { ...client, me: async () => ({ ...me, role: "staff" }), listKeptData: async () => assert.fail("staff must not ask for kept data") } as unknown as KernelClient;
-    const sv = await new Shell(staffClient, () => {}).render(parseHash("#/plugins"));
-    assert.equal(byId(sv, "uninstall-event-checkin"), undefined);
-    assert.equal(byId(sv, "kept-old-plugin"), undefined);
+    view = await shell.render(parseHash("#/plugins/event-checkin"));
+    const about = byId(view, "plugin-about");
+    assert.equal(about.tag, "details");
+    assert.equal(about.attrs.open, undefined, "folded until opened");
+    // The permissions with their consent text, one line for a write scope and its read.
+    assert.match(textContent(byId(view, "plugin-permissions")), new RegExp(`Keep its own things in your store[\\s\\S]*Email your contacts`));
+    assert.equal(byTag(byId(view, "plugin-permissions"), "li").length, 2);
+    assert.deepEqual(logs, [], "the log loads only once the panel is open");
+    about.on.toggle!(true);
+    view = await shell.render(parseHash("#/plugins/event-checkin"));
+    assert.deepEqual(logs, ["event-checkin"]);
+    assert.match(textContent(byId(view, "plugin-log")), /workflow\.failed Step 1: action <b>x<\/b> failed\./);
+    await byId(view, "uninstall-event-checkin").on.click!();
+    view = await shell.render(parseHash("#/plugins/event-checkin"));
+    await byId(view, "form-uninstall-event-checkin").on.submit!({ deleteData: true });
+    assert.deepEqual(asked, [["event-checkin", true]]);
+    view = await shell.render(parseHash("#/plugins/event-checkin"));
+    assert.match(textContent(byId(view, "plugin-about")), /waiting in the approval inbox/);
+
+    const staffClient = { ...client, me: async () => ({ ...me, role: "staff" }), listKeptData: async () => assert.fail("staff must not ask for kept data"), getPluginLog: async () => assert.fail("staff must not ask for the log") } as unknown as KernelClient;
+    const staff = new Shell(staffClient, () => {});
+    assert.equal(byId(await staff.render(parseHash("#/plugins")), "kept-old-plugin"), undefined);
+    const sv = await staff.render(parseHash("#/plugins/event-checkin"));
+    byId(sv, "plugin-about").on.toggle!(true);
+    const sv2 = await staff.render(parseHash("#/plugins/event-checkin"));
+    assert.equal(byId(sv2, "uninstall-event-checkin"), undefined);
+    assert.equal(byId(sv2, "plugin-log"), undefined);
+    assert.ok(byId(sv2, "plugin-permissions"), "everyone sees what it may do");
+  });
+
+  // Issue #270: an app-store grid of plugin tiles.
+  test("the Plugins grid: a plugin's icon, a tile of initials without one, name, version and badges", async () => {
+    const kernel = await createFakeKernel();
+    kernel.installInline({ ...withIconBundle("iconic", "Iconic tool"), "icon.svg": ICON_SVG }, {});
+    const client = httpClient("http://kernel.test/api", kernel.fetch);
+    const view = await new Shell(client, () => {}).render(parseHash("#/plugins"));
+    const grid = byId(view, "plugin-grid");
+    assert.equal(grid.tag, "ul");
+    // With icon.svg: an <img> from the kernel's icon address, never inline SVG.
+    const iconic = byId(view, "plugin-iconic");
+    const [img] = byTag(iconic, "img");
+    assert.equal(img.attrs.src, "/api/plugins/iconic/icon?v=1.0.0");
+    assert.equal(img.attrs.class, "plugin-icon tile");
+    assert.equal(findAll(view, (e) => e.tag === "svg").length, 0);
+    assert.match(textContent(iconic), /^Iconic tool1\.0\.0$/);
+    const res = await kernel.fetch(new Request(`http://kernel.test${img.attrs.src}`));
+    assert.equal(res.headers.get("content-type"), "image/svg+xml");
+    assert.equal(await res.text(), ICON_SVG);
+    // Without: initials on a tone picked from its id.
+    const plain = byId(view, "plugin-event-checkin");
+    assert.equal(byTag(plain, "img").length, 0);
+    const tile = findAll(plain, (e) => /\bplugin-icon\b/.test(e.attrs.class ?? ""))[0];
+    assert.equal(tile.attrs.class, `plugin-icon tile initials tone-${toneOf("event-checkin")}`);
+    assert.equal(textContent(tile), initials(JSON.parse(readExampleBundle("event-checkin")["manifest.json"]).displayName, "event-checkin"));
+    // Badges.
+    const tiles = pluginTile({ name: "x-plug", displayName: "X", version: "2.0.0", updateWaiting: true, failing: true });
+    assert.match(textContent(tiles), /Update waiting[\s\S]*Failing/);
+    assert.equal(byId(tiles, "update-waiting-x-plug").attrs.class, "badge state-pending");
+    assert.equal(byId(tiles, "failing-x-plug").attrs.class, "badge state-rejected");
+    assert.equal(findAll(pluginTile({ name: "ok", displayName: "Ok", version: "1.0.0" }), (e) => e.tag === "span" && /badge/.test(e.attrs.class ?? "")).length, 0);
+    // Only the kernel's own icon addresses become an image.
+    for (const icon of ["data:image/svg+xml;base64,PHN2Zy8+", "https://example.com/i.svg", "/api/files/1"]) assert.equal(byTag(pluginIcon({ name: "p", displayName: "P", icon }, "tile"), "img").length, 0, icon);
+  });
+
+  test("initials: the first letters of two words, or two of one, never hidden characters", () => {
+    assert.equal(initials("Event check-in", "event-checkin"), "EC");
+    assert.equal(initials("Notes", "notes"), "NO");
+    assert.equal(initials("‮​", "my-plugin"), "MP");
+    assert.equal(initials("élan vital", "x"), "ÉV");
+    assert.ok(toneOf("a") >= 0 && toneOf("a") < ICON_TONES && toneOf("a") === toneOf("a"));
+  });
+
+  test("the grid is three across at phone width and tiles are at least 128 px wider", () => {
+    const css = readFileSync(join(root, "src/styles/shell.css"), "utf8");
+    assert.match(css, /\.plugin-icon\.tile \{ width: 128px; height: 128px;/);
+    assert.match(css, /\.plugin-grid \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(160px, 1fr\)\)/);
+    const phone = /@media \(max-width: 600px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    assert.match(phone, /\.plugin-grid \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+    // Each tone is drawn from the theme's values.
+    for (let i = 0; i < ICON_TONES; i++) assert.match(css, new RegExp(`\\.plugin-icon\\.tone-${i} \\{ background: var\\(--[a-z-]+\\); color: var\\(--[a-z-]+\\); \\}`));
+  });
+
+  test("the install and upgrade cards show the icon with the name under it", () => {
+    const next = { ...withIconBundle("iconic", "Iconic tool"), "icon.svg": ICON_SVG };
+    const card = payloadView({ kind: "plugin_install", next } as never, "plugin", "appr-1");
+    const fig = byId(card, "bundle-icon");
+    assert.equal(fig.tag, "figure");
+    const [img] = byTag(fig, "img");
+    assert.equal(img.attrs.src, "/api/approvals/appr-1/icon");
+    // The name is the figure's caption, under the icon.
+    const kids = fig.children.filter((c): c is VElement => c.kind === "el");
+    assert.deepEqual(kids.slice(0, 2).map((k) => k.tag), ["img", "figcaption"]);
+    assert.equal(textContent(kids[1]), "Iconic tool");
+    // Without an icon: the initials tile, and the name still under it.
+    const plainFig = byId(payloadView({ kind: "plugin_install", next: withIconBundle("iconic", "Iconic tool") } as never, "plugin", "appr-1"), "bundle-icon");
+    assert.equal(byTag(plainFig, "img").length, 0);
+    assert.match(textContent(plainFig), /^ITIconic toolNo icon/);
+    // An upgrade that changes it says so, and a PNG is not shown as base64.
+    const installed = withIconBundle("iconic", "Iconic tool");
+    const up = (files: Record<string, string>) => payloadView({ kind: "plugin_upgrade", installed, next: { ...files, "manifest.json": files["manifest.json"].replace('"1.0.0"', '"1.1.0"') } } as never, "plugin", "appr-2");
+    const changed = up({ ...installed, "icon.svg": ICON_SVG });
+    assert.equal(byTag(byId(changed, "bundle-icon"), "img")[0].attrs.src, "/api/approvals/appr-2/icon");
+    assert.equal(textContent(byId(changed, "bundle-icon-change")), "A new icon");
+    const png = `iVBORw0KGgo${"A".repeat(40)}`;
+    assert.doesNotMatch(textContent(up({ ...installed, "icon.png": png })), new RegExp(png));
   });
 });
 

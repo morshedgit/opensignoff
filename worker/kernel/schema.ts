@@ -1169,6 +1169,12 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #270: the content type of the installed bundle's icon, or NULL
+    // when it has none. The icon itself stays in the supervisor's bundle.
+    name: "0041_plugin_icons",
+    statements: [`ALTER TABLE plugins ADD COLUMN icon TEXT`],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

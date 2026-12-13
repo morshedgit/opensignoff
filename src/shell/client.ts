@@ -9,15 +9,24 @@ export type ConsentRecorder = { readonly userId: string; readonly name: string |
 export type MessageConsent =
   | { readonly valid: true; readonly basis: "express"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly recordedBy?: ConsentRecorder };
 
+// Issue #270: `icon` is the kernel address of the plugin's icon, or null;
+// `updateWaiting` an upgrade waiting for sign-off; `failing` a failed
+// workflow run or approved action in its log in the last day.
 export type PluginSummary = {
   readonly name: string;
   readonly displayName: string;
   readonly version: string;
+  readonly icon?: string | null;
+  readonly updateWaiting?: boolean;
+  readonly failing?: boolean;
 };
 
 // GET /api/plugins/:name/ui. `ui` is the plugin's ui.json as stored; the
-// shell validates it again before rendering.
-export type PluginUi = PluginSummary & { readonly ui: unknown };
+// shell validates it again before rendering. `scopes` are the manifest's.
+export type PluginUi = PluginSummary & { readonly ui: unknown; readonly scopes?: readonly string[] };
+
+// GET /api/plugins/:name/log (Owner): the plugin's run log, newest first.
+export type PluginLogLine = { readonly id: string; readonly at: string; readonly kind: string; readonly message: string; readonly data: unknown };
 
 // A bundle as validate.ts takes it: relative path to file text.
 export type BundleFiles = Record<string, string>;
@@ -353,6 +362,9 @@ export interface KernelClient {
   setMcpTokenMayApprove(id: string, mayApprove: boolean): Promise<McpTokenInfo>;
   listPlugins(): Promise<PluginSummary[]>;
   getPluginUi(plugin: string): Promise<PluginUi>;
+  // Owner only: the newest page of the plugin's log (issue #270 shows it on
+  // the plugin's own page).
+  getPluginLog(plugin: string): Promise<readonly PluginLogLine[]>;
   // Issue #166, Owner only. Asks for an uninstall: resolves with the ticket
   // id; nothing changes until an Owner approves it in the inbox.
   requestUninstall(plugin: string, deleteData: boolean): Promise<{ approvalId: string }>;
@@ -568,6 +580,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async getPluginUi(plugin) {
       return call<PluginUi>("GET", `/plugins/${seg(plugin)}/ui`);
+    },
+    async getPluginLog(plugin) {
+      return (await call<{ log: PluginLogLine[] }>("GET", `/plugins/${seg(plugin)}/log`)).log;
     },
     async requestUninstall(plugin, deleteData) {
       return (await call<{ ticket: { approvalId: string } }>("POST", `/plugins/${seg(plugin)}/uninstall`, { deleteData })).ticket;

@@ -11,6 +11,7 @@ import manifestSchema from "../../contract/v0/manifest.schema.json" with { type:
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput } from "../../contract/v0/types.ts";
 import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
+import { MAX_ICON_PNG_BYTES, MAX_ICON_SVG_BYTES, MIN_ICON_PNG_SIDE } from "../../contract/v0/icon.ts";
 import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, pageComponents, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
@@ -329,6 +330,16 @@ const DESIGN_SYSTEM = {
     shape: ["--os-radius", ...SHADOW_LEVELS.map((s) => `--os-shadow-${s}`)],
   },
   menuAreas: MENU_AREAS,
+  // Issue #270: the plugin's icon (docs/contract.md section 2).
+  icon: {
+    files: `An optional icon.svg (SVG text, up to ${MAX_ICON_SVG_BYTES / 1024} KiB), or icon.png (a PNG as base64 text, at least ${MIN_ICON_PNG_SIDE} x ${MIN_ICON_PNG_SIDE}, up to ${MAX_ICON_PNG_BYTES / 1024} KiB decoded). Not both. Without one, the app draws a tile of the plugin's initials.`,
+    rules: [
+      "A simple shape on a square: one bold symbol for what the plugin does, filling most of a square viewBox such as 0 0 48 48.",
+      "Readable at 48 px: few shapes, thick strokes, strong contrast; it is shown from 48 px up to 128 px and larger.",
+      "No text, no letters and no logos of other companies.",
+      "Draw with shapes only: svg, g, path, rect, circle, ellipse, line, polyline, polygon, gradients, masks and clip paths, with presentation attributes (fill, stroke). No script, event attributes, style, foreignObject, image or text; href only as #id and url() only as url(#id). The validator refuses anything else.",
+    ],
+  },
 };
 
 // Guidance for the AI client, not rules the kernel checks.
