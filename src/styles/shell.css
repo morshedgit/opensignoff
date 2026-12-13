@@ -206,6 +206,31 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .approval header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
 .approval h2 { margin: 0; font-size: 1.15rem; min-width: 0; overflow-wrap: anywhere; }
 .approval h3 { margin-top: 1.2em; }
+/* Issue #260: an approval is one line until it is opened. Inside it the lead
+   (what, to whom, from whom, the samples, the warnings, the buttons), then
+   panels that fold, each with a closed line. */
+.approval:has(> .approval-line) { padding: 0; }
+.approval-line > summary { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 14px var(--pad); border-radius: var(--radius); list-style: none; }
+.approval-line > summary::-webkit-details-marker { display: none; }
+.approval-line > summary::before { content: "\25B8"; color: var(--muted); width: 1em; }
+.approval-line[open] > summary::before { content: "\25BE"; }
+.approval-body { padding: 0 var(--pad) var(--pad); }
+.panels { margin-top: var(--pad); border-top: 1px solid var(--line); }
+.panel { border-bottom: 1px solid var(--line); }
+.panel > summary { padding: 10px 4px; font-weight: 600; }
+.panel-body { padding: 2px 4px 12px; }
+.panel-body > .plugin-text:first-child { margin-top: 4px; }
+.email-frame.large { height: min(75vh, 760px); min-height: 480px; }
+/* Summary, Section and field groups (plugin pages, a kind's screen). */
+.components > .summary, .components > .section { grid-column: 1 / -1; }
+.summary .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px 18px; margin: 0; }
+.summary .facts dt { color: var(--muted); font-size: 0.87rem; }
+.summary .facts dd { margin: 2px 0 0; font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
+.section > summary { font-size: 1.03rem; }
+.section[open] > summary { margin-bottom: 12px; }
+details.group { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 2px 12px; margin: 10px 0; }
+details.group[open] { padding-bottom: 12px; }
+details.group > summary { font-weight: 600; }
 .meta { display: grid; grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); gap: 6px 18px; margin: 12px 0; font-size: 0.95rem; }
 .meta dt { color: var(--muted); }
 .meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

@@ -10,7 +10,7 @@ import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, 
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput } from "../../contract/v0/types.ts";
-import { CONTRACT_VERSION, CORE_EVENTS, migrationFiles, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
+import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, pageComponents, RESERVED_NAMES, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
 import { ConsentRefused, MCP_AGREED_ROLES, recordThroughMcp, type Channel, type McpStatement } from "./consent.ts";
@@ -301,6 +301,7 @@ const AUTHORING_RULES = [
   "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
   "The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind preview: \"<View id>\", one of this plugin's ui.json View components: the app shows that View below the form of a saved thing, in one sealed frame the full width of the page and about as tall as the window, and runs its source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not previewed: the person saves first.",
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
+  "Added to 0.7 (issue #260): ui.json has two more components, Summary ({ type, id, title?, source: a query returning one object, items: [{ field, label, format? }], 1 to 5 items }) and Section ({ type, id, title, summary?: the text on its closed line, open?: boolean, components: [any component but Section] }), a panel that folds and starts closed. A Form may group its fields: groups: [{ title, fields: [field names], folded?: boolean }]; fields in no group come first, and a group holding a required field is shown open. A store kind may declare detail: { summary?: [up to 5 field names], groups?: [{ title, fields, open? }] }: its screen shows the summary fields first, each group as a panel that folds (closed unless open), and the fields named nowhere last, under More.",
   "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
 ];
 
@@ -320,6 +321,13 @@ const BUILDER_GUIDANCE = {
     "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way.",
   ],
   inTheMenu: "Put marketing kinds under one section, e.g. Marketing, and give lists columns, a status and row actions.",
+  // Issue #260.
+  layout: [
+    "Lead with what matters: open a page with a Summary of three to five key facts, and give a kind a detail layout whose summary names the fields a person looks at first.",
+    "Group the rest: put related fields in Form groups or a kind's detail groups, and related components in a Section with a short closed-line summary (\"3 people, 2 dates\").",
+    "Fold technical details (ids, versions, raw JSON, dates of change) into a folded group or a closed Section.",
+    `Never show more than about ${MAX_UNGROUPED_FIELDS} fields without grouping. validate_plugin returns warnings, and the install card warns the Owner, when a form or a kind shows more.`,
+  ],
   sending: {
     principle: "The kernel approves items, not messages. Make each thing that sends an approvable store kind; one approval of an item covers every email the plugin sends under it, and the plugin renders each person's email itself.",
     oneTimeEmail: "A kind (for example email) with subject, html, text and an audience json field of contact ids; approval: { card: { fields: [\"subject\", \"text\"], samples: \"<View id>\" }, audience: \"audience\" }. Actions: ask ({ id }: GATE.ask) and send ({ id }: for each id in GATE.status(id).unsent, GATE.send with that person's name filled in). Put both in the kind's list actions.",
@@ -356,7 +364,8 @@ async function uiSummary(ctx: ToolContext, previewId: string, bundle: Bundle) {
   const pages = [];
   for (const page of ui.pages) {
     const components = [];
-    for (const c of page.components) {
+    // A Section is listed, then each component in it (issue #260).
+    for (const c of pageComponents(page) as UiComponent[]) {
       const out: Record<string, unknown> = { type: c.type, id: c.id };
       for (const k of ["title", "label", "submitLabel"]) if (typeof c[k] === "string") out[k] = untrustedText(c[k] as string, "plugin");
       if (typeof c.action === "string") out.action = c.action;
@@ -520,13 +529,16 @@ export const MCP_TOOLS: McpTool[] = [
       const first = validateBundle(bundle);
       const name = first.manifest?.name;
       const installed = name && PLUGIN_NAME.test(name) ? await plugins(ctx.env, name).installed() : null;
-      if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors) };
+      // Issue #260: long flat lists of fields are warned about, never refused.
+      const warned = layoutWarnings(bundle);
+      const warnings = warned.length ? { warnings: untrustedData(warned, "plugin") } : {};
+      if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors), ...warnings };
       const r = validateUpgrade(installed.bundle, bundle);
       const { ok, errors, manifest: _m, ...full } = r;
       // Credential names, hosts and removed scopes are an Owner's business
       // (issues #31, #61); needsConsent still says whether anything needs it.
       const report = reportFor(full, ctx.user.role);
-      return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin") };
+      return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin"), ...warnings };
     },
   },
   {

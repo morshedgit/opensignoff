@@ -36,7 +36,7 @@
 // signed-in user asked for and the sends their plugin actions queued, with
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
-import { CORE_EVENTS, SCOPES, credentialPlaceholder, credentialWire, effectiveScopes, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, SCOPES, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
@@ -91,6 +91,11 @@ export class ApprovalInbox {
   // The full ticket of each open card, as loaded.
   readonly #full = new Map<string, ShellApproval>();
   #loadFailed = new Map<string, string>();
+  // Issue #260: the list shows each card as one line until it is opened;
+  // the cards and the panels in them the person opened or closed, so a
+  // render after a decision or an error leaves them as they were.
+  readonly #lines = new Set<string>();
+  readonly #panels = new Map<string, boolean>();
 
   constructor(opts: InboxOptions) {
     this.#opts = opts;
@@ -157,7 +162,7 @@ export class ApprovalInbox {
       { class: "inbox" },
       h("h1", {}, "Approvals"),
       this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null,
-      h("p", { class: "muted" }, "Each item shows exactly what will happen if you approve it. Text in dashed boxes marked \"Written by the plugin\" comes from the plugin, not from opensignoff."),
+      h("p", { class: "muted" }, "Open an item to see what will happen if you approve it: what, to whom and from whom first, then the rest in panels you may open. You can decide without opening them. Text marked \"Written by the plugin\" comes from the plugin, not from opensignoff."),
       [...this.#failed].map(([id, f]) =>
         hOn(
           "form",
@@ -205,35 +210,79 @@ export class ApprovalInbox {
     // Asked for directly by a workspace user (plugin "core", a reserved name),
     // not by a plugin action that a person ran.
     const direct = requester !== null && isCore(a);
-    const meta = h(
-      "dl",
-      { class: "meta" },
-      direct
-        ? [h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))]
-        : [h("dt", {}, "Plugin"), h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`)],
-      requester && !direct ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(requester))] : runner ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(runner))] : null,
-      h("dt", {}, "Permission used"),
-      h("dd", {}, a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing, updating or uninstalling a plugin, or adding a sender)"),
-      h("dt", {}, "Requested"),
-      h("dd", {}, h("time", { datetime: a.createdAt }, fmt(a.createdAt))),
-      a.decidedAt ? [h("dt", {}, "Decided"), h("dd", {}, h("time", { datetime: a.decidedAt }, fmt(a.decidedAt)), a.decidedBy ? ` by ${a.decidedBy.userId}` : "")] : null,
-      a.comment ? [h("dt", {}, "Approver's comment"), h("dd", {}, h("pre", { class: "quote" }, reveal(a.comment)))] : null,
+    const id = a.approvalId;
+    const fold: Fold = (key, line, ...content) => this.#panel(`${key}-${id}`, line, ...content);
+    // Issue #260: the lead (what, to whom, from whom, the samples or the
+    // document, every warning, the buttons) is always shown; the rest is in
+    // panels that start closed. Approving never needs a panel opened.
+    const email = a.payload?.kind === "email_item" ? itemSendParts(id, a.payload, fold) : null;
+    const runBy = requester && !direct ? requester : runner;
+    const scopeText = a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing, updating or uninstalling a plugin, or adding a sender)";
+    const pluginPanel = direct
+      ? null
+      : fold(
+          "plugin",
+          ["Plugin and permissions: ", h("code", {}, reveal(String(a.plugin.name))), a.scope ? ` (${a.scope})` : ""],
+          h(
+            "dl",
+            { class: "meta" },
+            h("dt", {}, "Plugin"),
+            h("dd", {}, h("code", {}, reveal(String(a.plugin.name))), ` version ${reveal(String(a.plugin.version))}`),
+            runBy ? [h("dt", {}, "Action run by"), h("dd", {}, requesterText(runBy))] : null,
+            h("dt", {}, "Permission used"),
+            h("dd", {}, scopeText),
+          ),
+          byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
+        );
+    const technical = fold(
+      "technical",
+      ["Technical details: requested ", h("time", { datetime: a.createdAt }, fmt(a.createdAt))],
+      h(
+        "dl",
+        { class: "meta" },
+        direct ? [h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))] : null,
+        direct ? [h("dt", {}, "Permission used"), h("dd", {}, scopeText)] : null,
+        h("dt", {}, "Approval"),
+        h("dd", {}, h("code", {}, one(id))),
+        h("dt", {}, "Requested"),
+        h("dd", {}, h("time", { datetime: a.createdAt }, fmt(a.createdAt))),
+        a.decidedAt ? [h("dt", {}, "Decided"), h("dd", {}, h("time", { datetime: a.decidedAt }, fmt(a.decidedAt)), a.decidedBy ? ` by ${a.decidedBy.userId}` : "")] : null,
+        email?.technical,
+      ),
     );
+    const open = this.#lines.has(id) || this.#errors.has(id) || this.#open.has(id);
     return h(
       "article",
-      { class: "card approval", id: `approval-${a.approvalId}` },
-      h("header", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
-      failure ? failureBox(failure) : null,
-      a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
-      meta,
-      direct ? null : byPlugin("the name it shows for itself", h("p", {}, reveal(String(a.plugin.displayName)))),
-      hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
-      gate ? this.#gateView(a, summary) : a.payload?.kind === "email_item" ? itemSendView(a.approvalId, a.payload) : payloadView(a.payload, direct ? "requester" : "plugin"),
-      a.payload?.kind === "email_item" && isObj(a.standing) ? this.#standingView(a, readOnly) : null,
-      readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
-      a.state === "pending" && !readOnly && !summary && problems.length ? errorBox("Approve is not offered because:", problems) : null,
-      a.state === "pending" && !readOnly && !summary ? this.#decisionForm(a, problems.length === 0) : null,
+      { class: "card approval", id: `approval-${id}` },
+      hOn(
+        "details",
+        { class: "approval-line", id: `line-${id}`, open },
+        { toggle: (o) => void (o ? this.#lines.add(id) : this.#lines.delete(id)) },
+        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headline(a))),
+        h(
+          "div",
+          { class: "approval-body" },
+          failure ? failureBox(failure) : null,
+          a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
+          a.comment ? h("dl", { class: "meta" }, h("dt", {}, "Approver's comment"), h("dd", {}, h("pre", { class: "quote" }, reveal(a.comment)))) : null,
+          gate ? this.#gateView(a, summary) : email ? email.lead : payloadView(a.payload, direct ? "requester" : "plugin"),
+          hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
+          email?.warnings,
+          email && isObj(a.standing) ? this.#standingView(a, readOnly) : null,
+          readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
+          a.state === "pending" && !readOnly && !summary && problems.length ? errorBox("Approve is not offered because:", problems) : null,
+          a.state === "pending" && !readOnly && !summary ? this.#decisionForm(a, problems.length === 0) : null,
+          h("div", { class: "panels" }, email?.panels, pluginPanel, technical),
+        ),
+      ),
     );
+  }
+
+  // A panel that folds (issue #260), closed until the person opens it, with
+  // a closed line written from kernel facts. Its state lasts while the page
+  // is open.
+  #panel(id: string, line: Child, ...content: Child[]): VNode {
+    return hOn("details", { class: "panel", id, open: this.#panels.get(id) === true }, { toggle: (o) => void this.#panels.set(id, o) }, h("summary", {}, line), h("div", { class: "panel-body" }, content));
   }
 
   // A page: what the ticket says, the document in frames, and a button that
@@ -421,8 +470,14 @@ export function headline(a: ShellApproval): string {
   const who = `plugin ${one(a.plugin?.name)}`;
   switch (p?.kind) {
     case "email_item": {
+      // Issue #260: what, to whom, how many, from whom, the purpose and when,
+      // in one line.
       const what = `${one(p.item?.kindTitle)} "${one(p.item?.name)}"`;
-      return p.on ? `${what}: an email to the contact of each ${one(p.on)}, requested by ${who}` : `${what}: email to ${count(p.recipients, "contact")}, requested by ${who}`;
+      const email = p.purpose === "marketing" || p.purpose === "transactional" ? `${p.purpose} email` : "email";
+      const from = isObj(p.sender) ? `, from ${senderLine(p.sender)}` : "";
+      return p.on
+        ? `${what}: a ${email} to the contact of each ${one(p.on)}${from}, which the plugin may send each time one comes in, requested by ${who}`
+        : `${what}: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once you approve, requested by ${who}`;
     }
     case "page_publish":
       return `Publish the public page ${one(p.path)}, requested by ${who}`;
@@ -682,16 +737,32 @@ function contentFrame(approvalId: string, bare: boolean, title: string, cls: str
   return previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/content${bare ? "/bare" : ""}`, title, cls);
 }
 
-// gate.send: one item of a plugin's approvable kind. What approving it lets
-// the plugin do, who it reaches, the fields the kind lists, and the plugin's
-// samples in a sealed frame. The plugin renders each person's email; the
-// kernel adds the footer and checks each person when it goes.
-function itemSendView(approvalId: string, p: EmailItemPayload): VNode {
+// A panel maker: an id, the closed line, the contents (issue #260). The
+// inbox keeps each panel's state; payloadView, shown on its own, folds
+// without keeping any.
+export type Fold = (id: string, line: Child, ...content: Child[]) => VNode;
+const statelessFold: Fold = (id, line, ...content) => h("details", { class: "panel", id }, h("summary", {}, line), h("div", { class: "panel-body" }, content));
+
+// Who an email goes from, as one line: "Name <address>" or the address.
+function senderLine(s: Record<string, unknown>): string {
+  return s.name === null || s.name === undefined ? one(s.address) : `${one(s.name)} <${one(s.address)}>`;
+}
+
+// gate.send: one item of a plugin's approvable kind (issue #260, summary
+// first). The lead, always shown: what approving lets the plugin do, the
+// purpose and the sender, and the plugin's samples in a sealed frame, large.
+// The warnings, always shown: the trust sentence, who is left out or
+// skipped, that a change ends it. The panels, closed: Recipients (the first
+// few and the audience search), Content (the fields the kind lists and the
+// footer), and the item's ids for Technical details. The plugin renders each
+// person's email; the kernel adds the footer and checks each person when it
+// goes.
+export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
   const sample = Array.isArray(p.sample) ? p.sample.filter(isObj) : [];
   const leftOut = isCount(p.leftOut) ? p.leftOut : 0;
   const missing = isCount(p.missing) ? p.missing : 0;
   const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
-  return h(
+  const lead = h(
     "div",
     { class: "payload email" },
     p.on
@@ -703,13 +774,9 @@ function itemSendView(approvalId: string, p: EmailItemPayload): VNode {
           " happens on this plugin's pages, the plugin may email the contact it names, once per post, with no further sign-off.",
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} below once, each email made for that person, and nobody else, with no further sign-off.`),
-    h("p", { class: "notice", id: `trust-${approvalId}` }, "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."),
-    h("p", { class: "muted" }, "Any change to the item ends this approval. It stays active until you withdraw it; it does not expire."),
     h(
       "dl",
       { class: "meta" },
-      h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"),
-      h("dd", {}, byPlugin("the name", isObj(p.item) ? one(p.item.name) : "")),
       h("dt", {}, "Purpose"),
       h(
         "dd",
@@ -720,43 +787,63 @@ function itemSendView(approvalId: string, p: EmailItemPayload): VNode {
             ? "Transactional, as the plugin labels it: sent without checking marketing consent."
             : "(unknown)",
       ),
-      p.on
-        ? null
-        : [
-            h("dt", {}, "Recipients"),
-            h(
-              "dd",
-              { id: `recipients-${approvalId}` },
-              count(p.recipients, "contact"),
-              leftOut ? `. ${count(leftOut, "contact")} in the audience have no email address and are left out.` : "",
-              missing ? `. ${count(missing, "contact")} named in the audience no longer exist and are skipped.` : "",
-              p.search !== null && p.search !== undefined ? h("div", { id: `audience-search-${approvalId}` }, "Chosen now by this contact search, and fixed: ", byPlugin("the search", pre(JSON.stringify(p.search, null, 2)))) : null,
-              sample.length ? h("ul", {}, sample.map((s) => h("li", {}, s.name === null ? "(no name)" : one(s.name), ", ", one(s.email)))) : null,
-              sample.length && sample.length < Number(p.recipients) ? h("small", { class: "muted" }, `The first ${sample.length} shown.`) : null,
-            ),
-          ],
-      [
-        h("dt", {}, "From"),
-        h(
-          "dd",
-          { id: `sender-${approvalId}` },
-          isObj(p.sender)
-            ? [
-                p.sender.name === null ? one(p.sender.address) : `${one(p.sender.name)} <${one(p.sender.address)}>`,
-                p.sender.default ? " (the default sender in Settings)" : "",
-                ". Every email under this approval goes from this address. Its domain is declared by the Owner; opensignoff cannot check it with the email channel.",
-              ]
-            : "No sender address is set; the channel in use sends without one.",
-        ),
-        isObj(p.sender) && p.sender.replyTo !== null ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
-      ],
-      isObj(p.business) ? [h("dt", {}, "Footer"), h("dd", {}, `Your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, added by opensignoff. If they change, nothing more is sent.`)] : null,
-      fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, byPlugin(`the ${one(f.title)}`, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2))))]),
+      h("dt", {}, "From"),
+      h(
+        "dd",
+        { id: `sender-${approvalId}` },
+        isObj(p.sender)
+          ? [
+              senderLine(p.sender),
+              p.sender.default ? " (the default sender in Settings)" : "",
+              ". Every email under this approval goes from this address. Its domain is declared by the Owner; opensignoff cannot check it with the email channel.",
+            ]
+          : "No sender address is set; the channel in use sends without one.",
+      ),
+      isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
     ),
     p.samples
-      ? h("figure", { class: "frame-box" }, h("figcaption", {}, "Samples, made by the plugin"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame"))
+      ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Samples, made by the plugin"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
       : null,
   );
+  const warnings = h(
+    "div",
+    { class: "warnings" },
+    h("p", { class: "notice", id: `trust-${approvalId}` }, "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."),
+    !p.on && (leftOut || missing)
+      ? h(
+          "p",
+          { class: "notice", id: `left-out-${approvalId}` },
+          [leftOut ? `${count(leftOut, "contact")} in the audience have no email address and are left out.` : "", missing ? `${leftOut ? " " : ""}${count(missing, "contact")} named in the audience no longer exist and are skipped.` : ""].join(""),
+        )
+      : null,
+    h("p", { class: "muted" }, "Any change to the item ends this approval. It stays active until you withdraw it; it does not expire."),
+  );
+  const panels: VNode[] = [];
+  if (!p.on) {
+    panels.push(
+      fold(
+        "recipients",
+        `Recipients (${Number(p.recipients).toLocaleString("en-US")})`,
+        h(
+          "div",
+          { id: `recipients-${approvalId}` },
+          h("p", {}, count(p.recipients, "contact"), sample.length && sample.length < Number(p.recipients) ? `, the first ${sample.length} shown.` : "."),
+          sample.length ? h("ul", {}, sample.map((s) => h("li", {}, s.name === null ? "(no name)" : one(s.name), ", ", one(s.email)))) : null,
+          p.search !== null && p.search !== undefined ? h("div", { id: `audience-search-${approvalId}` }, "Chosen now by this contact search, and fixed: ", byPlugin("the search", pre(JSON.stringify(p.search, null, 2)))) : null,
+        ),
+      ),
+    );
+  }
+  panels.push(
+    fold(
+      "content",
+      `Content (${count(fields.length, "field")})`,
+      isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, added by opensignoff. If they change, nothing more is sent.`) : null,
+      fields.length ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))]))) : null,
+    ),
+  );
+  const technical = isObj(p.item) ? [h("dt", {}, "Item"), h("dd", {}, h("code", {}, one(p.item.kind)), " ", h("code", {}, one(p.item.id)))] : null;
+  return { lead, warnings, panels, technical };
 }
 
 // gate.publish: the page exactly as it will be served, and what a form on it
@@ -1085,6 +1172,18 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   const hidden = hiddenLines(next);
   if (hidden.length) {
     sections.push(errorBox(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters. They can hide code or reorder what is displayed.`, hidden));
+  }
+  // Issue #260: a warning, never a reason to withhold Approve.
+  const layout = layoutWarnings(next);
+  if (layout.length) {
+    sections.push(
+      h(
+        "div",
+        { class: "notice", id: "layout-warnings" },
+        h("p", {}, "A warning, not a problem with permissions: some of this plugin's screens show long lists of fields with no grouping, so what matters may be hard to find. You can still approve it, or request changes to have them grouped."),
+        h("ul", {}, layout.map((w) => h("li", {}, reveal(w, { newlines: false })))),
+      ),
+    );
   }
   if (m) {
     sections.push(

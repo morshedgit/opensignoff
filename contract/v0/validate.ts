@@ -121,7 +121,7 @@ export type Manifest = {
 // The kinds a plugin declares (docs/store.md).
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
@@ -132,6 +132,9 @@ export type StoreDecl = { kinds: StoreKindDecl[] };
 export type MenuDecl = { section: string; order?: number };
 // What a kind's list shows besides the name (docs/store.md section 1).
 export type ListDecl = { columns?: string[]; status?: string; actions?: string[] };
+// How the app lays out one thing's screen (issue #260, docs/store.md section 1):
+// summary fields first, then groups that fold, then the rest under "More".
+export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
 
 // Why a menu section label cannot be used, or null. A label may hold no
 // character a reader cannot see (contract/v0/hidden.ts, the same set the
@@ -182,6 +185,51 @@ type Ui = {
 
 // The most Home cards one plugin may declare.
 export const MAX_HOME_CARDS_PER_PLUGIN = 4;
+
+// The components of a page, those inside a Section included (issue #260). A
+// Section holds no Section, so one level is all there is. The validator, the
+// kernel (serving a View) and the app all walk a page with this.
+export function pageComponents(page: { components: readonly Record<string, unknown>[] }): Record<string, unknown>[] {
+  return page.components.flatMap((c) => (c.type === "Section" && Array.isArray(c.components) ? [c, ...(c.components as Record<string, unknown>[])] : [c]));
+}
+
+// Issue #260: more fields than this in one place, with no grouping, bury
+// what matters. The install card warns (it does not refuse), and
+// get_contract's guidance names the same number.
+export const MAX_UNGROUPED_FIELDS = 6;
+
+// Where a page or a kind shows a long flat list of fields: a Form with more
+// than MAX_UNGROUPED_FIELDS fields that no group names, or a kind whose
+// screen shows that many without a detail layout's summary or groups.
+// Warnings only: a bundle with them is valid and can be approved.
+export function layoutWarnings(files: Bundle): string[] {
+  const out: string[] = [];
+  const parse = (text: string | undefined): unknown => {
+    try {
+      return JSON.parse(text ?? "");
+    } catch {
+      return undefined;
+    }
+  };
+  const ui = parse(files["ui.json"]) as { pages?: unknown } | undefined;
+  for (const page of Array.isArray(ui?.pages) ? ui.pages : []) {
+    if (!page || typeof page !== "object" || !Array.isArray((page as { components?: unknown }).components)) continue;
+    for (const c of pageComponents(page as { components: Record<string, unknown>[] })) {
+      if (c.type !== "Form" || !Array.isArray(c.fields)) continue;
+      const grouped = new Set((Array.isArray(c.groups) ? c.groups : []).flatMap((g: { fields?: unknown }) => (Array.isArray(g?.fields) ? g.fields : [])));
+      const flat = c.fields.filter((f: { name?: unknown }) => !grouped.has(f?.name)).length;
+      if (flat > MAX_UNGROUPED_FIELDS) out.push(`The form "${String(c.id)}" on the page "${String((page as { id?: unknown }).id)}" shows ${flat} fields with no grouping. Lead with what matters and put the rest in groups (Form groups).`);
+    }
+  }
+  const m = parse(files["manifest.json"]) as { store?: { kinds?: unknown } } | undefined;
+  for (const k of Array.isArray(m?.store?.kinds) ? (m.store.kinds as Record<string, unknown>[]) : []) {
+    // With a detail layout the screen shows at most 5 summary fields and
+    // folds the rest; without one, every field is in one flat list.
+    if (!k || typeof k !== "object" || !Array.isArray(k.fields) || k.detail !== undefined) continue;
+    if (k.fields.length > MAX_UNGROUPED_FIELDS) out.push(`The kind "${String(k.name)}" shows ${k.fields.length} fields on one screen with no grouping. Give it a detail layout: summary fields, and groups of the rest.`);
+  }
+  return out;
+}
 
 export type BundleReport = { ok: boolean; errors: BundleError[]; manifest?: Manifest };
 
@@ -446,6 +494,18 @@ function checkStore(m: Manifest, add: Add): void {
       // plugin or the kernel raises can set an automation off again and again.
       if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on)) bad(`${at}/on`, `the plugin must subscribe to ${ap.on} (events.subscribes), or the automation could never send`);
     }
+    // A detail layout names the kind's own fields, each at most once.
+    const d = k.detail;
+    if (d) {
+      const named = new Set<string>();
+      const name = (f: string, path: string) => {
+        if (!names.has(f)) bad(path, `${k.name} has no field "${f}"`);
+        else if (named.has(f)) bad(path, `field "${f}" is named twice in the detail layout`);
+        named.add(f);
+      };
+      (d.summary ?? []).forEach((f, j) => name(f, `/kinds/${i}/detail/summary/${j}`));
+      (d.groups ?? []).forEach((g, j) => g.fields.forEach((f, n) => name(f, `/kinds/${i}/detail/groups/${j}/fields/${n}`)));
+    }
   });
 }
 
@@ -563,8 +623,12 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
       const problem = menuLabelProblem(page.menu.section);
       if (problem) add("ui.menu", F, `/pages/${p}/menu/section`, problem);
     }
-    page.components.forEach((c, i) => {
+    // A Section's components are checked as the page's own (issue #260).
+    const located = page.components.flatMap((c, i) => {
       const at = `/pages/${p}/components/${i}`;
+      return [{ c, at }, ...(c.type === "Section" ? (c.components as Record<string, unknown>[]).map((x, j) => ({ c: x, at: `${at}/components/${j}` })) : [])];
+    });
+    located.forEach(({ c, at }) => {
       claim(c.id as string, `${at}/id`);
       if (c.type === "StatCard" && c.home !== undefined) {
         if (c.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
@@ -577,6 +641,7 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
         }
         case "DataTable":
         case "StatCard":
+        case "Summary":
           ref(c.source, "query", `${at}/source`);
           break;
         case "Kanban":
@@ -595,7 +660,7 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
     });
   });
   // A kind's preview names one of this plugin's Views (docs/store.md).
-  const views = new Set(ui.pages.flatMap((p) => p.components).filter((c) => c.type === "View").map((c) => c.id as string));
+  const views = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "View").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
     if (k.preview !== undefined && !views.has(k.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i}/preview`, `no View with id "${k.preview}" in ui.json`);
     const samples = k.approval?.card.samples;
@@ -610,6 +675,17 @@ function checkFormFields(form: Record<string, unknown>, action: Action | undefin
     if (f.input === "select" && !f.options) add("ui.form-options", F, `${at}/fields/${i}`, "a select field needs options");
     if (f.input !== "select" && f.options) add("ui.form-options", F, `${at}/fields/${i}/options`, "options are only for select fields");
   });
+  // Groups (issue #260) name the form's own fields, each at most once.
+  const fieldNames = new Set(fields.map((f) => f.name));
+  const grouped = new Set<string>();
+  ((form.groups ?? []) as { fields: string[] }[]).forEach((g, j) =>
+    g.fields.forEach((name, n) => {
+      const path = `${at}/groups/${j}/fields/${n}`;
+      if (!fieldNames.has(name)) add("ui.form-group", F, path, `the form has no field "${name}"`);
+      else if (grouped.has(name)) add("ui.form-group", F, path, `field "${name}" is in two groups`);
+      grouped.add(name);
+    }),
+  );
   if (!action || action.kind !== "command") return;
   const props = (action.inputSchema.properties ?? {}) as Record<string, unknown>;
   const required = (action.inputSchema.required ?? []) as string[];

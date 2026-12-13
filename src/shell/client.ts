@@ -305,7 +305,9 @@ export type KindListAction = { name: string; title: string; roles?: readonly str
 export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[] };
 // `approval.sender` (issue #258): the field that holds an approvable item's
 // sender address; the edit form offers the identities the user may use.
-export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; approval?: { sender?: string }; fields: readonly KindFieldInfo[] };
+export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; approval?: { sender?: string }; detail?: KindDetail; fields: readonly KindFieldInfo[] };
+// Issue #260 (docs/store.md section 1): how a thing's screen is laid out.
+export type KindDetail = { readonly summary?: readonly string[]; readonly groups?: readonly { readonly title: string; readonly fields: readonly string[]; readonly open?: boolean }[] };
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[] };
 

@@ -57,6 +57,7 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
         ...(k.preview ? { preview: k.preview } : {}),
         ...(k.menu ? { menu: { section: k.menu.section, ...(k.menu.order !== undefined ? { order: k.menu.order } : {}) } } : {}),
         ...(list ? { list } : {}),
+        ...(k.detail ? { detail: k.detail } : {}),
         ...(k.approval && effectiveScopes(p.manifest.scopes).includes("gate.send") ? { approval: { ...k.approval, purpose: k.approval.purpose ?? "marketing" } } : {}),
         fields: k.fields.map((f) => ({ ...f, ...(f.to ? { to: resolveTo(p.name, f.to) } : {}) }) as FieldDecl),
       });
@@ -182,5 +183,5 @@ export async function listThingViews(env: KernelEnv, kindName: string, o: ListOp
 }
 
 export function kindView(k: Kind) {
-  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), ...(k.approval ? { approval: k.approval } : {}), fields: k.fields };
+  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), ...(k.approval ? { approval: k.approval } : {}), ...(k.detail ? { detail: k.detail } : {}), fields: k.fields };
 }

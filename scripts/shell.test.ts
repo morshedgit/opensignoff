@@ -255,7 +255,7 @@ describe("approval inbox", () => {
   test("a send approval: the card shows the item, its fields, who gets it and the purpose, with Approve offered; once approved it stays active until withdrawn", async () => {
     const { kernel, shell, approvalId } = await emailSetup();
     const card = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
-    assert.match(textContent(byTag(card, "h2")[0]), /^Promo reminder "Promo reminder for [^"]+": email to 1 contact, requested by plugin event-checkin$/);
+    assert.match(textContent(byTag(card, "h2")[0]), /^Promo reminder "Promo reminder for [^"]+": marketing email to 1 contact, which the plugin may send once you approve, requested by plugin event-checkin$/);
     assert.match(textContent(card), /Our spring promo ends soon/);
     assert.match(textContent(card), /Ana Example, ana@example\.com/);
     assert.match(textContent(card), /may email each of the 1 contact below once, each email made for that person/);
@@ -303,7 +303,7 @@ describe("approval inbox", () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(exampleEmailPayload({ on: "form.sent", purpose: "transactional", subject: "Welcome" }));
     const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
-    assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": an email to the contact of each form.sent, requested by plugin event-checkin');
+    assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": a transactional email to the contact of each form.sent, which the plugin may send each time one comes in, requested by plugin event-checkin');
     assert.match(textContent(byId(card, `automation-${id}`)), /each time the event form\.sent happens on this plugin's pages, the plugin may email the contact it names, once per post, with no further sign-off/);
     assert.match(textContent(card), /Transactional, as the plugin labels it/);
     assert.equal(approveButtons(card).length, 1);
@@ -322,7 +322,7 @@ describe("approval inbox", () => {
     const id = kernel.queueGate({ ...exampleEmailPayload(), missing: 2, search: { tags: ["news"] } });
     const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
     assert.equal(textContent(byId(card, `trust-${id}`)), "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
-    assert.match(textContent(byId(card, `recipients-${id}`)), /2 contacts named in the audience no longer exist and are skipped/);
+    assert.equal(textContent(byId(card, `left-out-${id}`)), "2 contacts named in the audience no longer exist and are skipped.");
     assert.match(textContent(byId(card, `audience-search-${id}`)), /Chosen now by this contact search, and fixed:[\s\S]*"news"/);
     assert.match(textContent(card), /It stays active until you withdraw it; it does not expire\./);
     assert.equal(approveButtons(card).length, 1);
@@ -2809,7 +2809,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision2Open the approval inbox");
     const rows = findAll(byId(home, "home-waiting-list"), (e) => e.tag === "a");
     assert.ok(rows.length >= 1 && rows.every((a) => a.attrs.href === "#/approvals"), "rows only lead to the inbox");
-    assert.match(textContent(rows[0]), /^Promo reminder "Our spring promo ends soon": email to 1 contact, requested by plugin event-checkinRequested /);
+    assert.match(textContent(rows[0]), /^Promo reminder "Our spring promo ends soon": marketing email to 1 contact, which the plugin may send once you approve, requested by plugin event-checkinRequested /);
     assert.equal(findAll(byId(home, "home-waiting-list"), (e) => e.tag === "button" || e.tag === "form").length, 0, "nothing is decided on Home");
     const table = h("table", { class: "table", id: "t" }, h("tbody", {}, h("tr", {}, h("td", {}, "x"))));
     const framed = frameTables(h("section", {}, h("h1", {}, "T"), table));
@@ -3533,3 +3533,154 @@ class FakeDocument {
     return new FakeText(data);
   }
 }
+
+// ---------------------------------------------------------------- summary first (issue #260)
+
+describe("summary first (issue #260)", () => {
+  const cls = (e: VElement, c: string) => (e.attrs.class ?? "").split(" ").includes(c);
+  // Every element matching `pick`, with whether it sits inside a folding panel.
+  const placed = (root: VNode, pick: (e: VElement) => boolean) => {
+    const out: { e: VElement; inPanel: boolean }[] = [];
+    const walk = (n: VNode, inPanel: boolean) => {
+      if (n.kind === "text") return;
+      if (pick(n)) out.push({ e: n, inPanel });
+      n.children.forEach((c) => walk(c, inPanel || (n.tag === "details" && cls(n, "panel"))));
+    };
+    walk(root, false);
+    return out;
+  };
+
+  test("a campaign card shows the headline, samples, warnings and buttons above closed panels, and is approved without opening any", async () => {
+    const { kernel, shell } = await setup();
+    const sender = { id: "s1", channel: "email", address: "sara@example.com", name: "Sara", replyTo: null, default: false, checked: "declared" };
+    const id = kernel.queueGate({ ...exampleEmailPayload({ samples: true }), recipients: 1204, leftOut: 3, sender });
+    const page = await shell.render(parseHash("#/approvals"));
+    const card = byId(page, `approval-${id}`);
+    // In the list it is one line until opened: the whole card is in the tree.
+    const line = byId(card, `line-${id}`);
+    assert.equal(line.tag, "details");
+    assert.equal(line.attrs.open, undefined);
+    const summary = line.children[0] as VElement;
+    assert.equal(summary.tag, "summary");
+    assert.equal(
+      textContent(byTag(summary, "h2")[0]),
+      'Promo reminder "Our spring promo ends soon": marketing email to 1,204 contacts, from Sara <sara@example.com>, which the plugin may send once you approve, requested by plugin event-checkin',
+    );
+    // The lead, the warnings and the buttons are outside every panel.
+    const lead = (pick: (e: VElement) => boolean, what: string) => {
+      const found = placed(card, pick);
+      assert.ok(found.length > 0, `${what} is shown`);
+      assert.ok(found.every((f) => !f.inPanel), `${what} is not in a panel`);
+    };
+    lead((e) => e.tag === "iframe" && e.attrs.src === `/api/approvals/${id}/samples`, "the samples frame");
+    assert.match(byTag(card, "iframe")[0].attrs.class, /large/);
+    lead((e) => e.attrs.id === `trust-${id}`, "the trust sentence");
+    lead((e) => e.attrs.id === `left-out-${id}`, "the contacts left out");
+    lead((e) => e.attrs.id === `sender-${id}`, "the sender");
+    lead((e) => e.attrs.id === `decide-${id}`, "the decision form");
+    assert.equal(textContent(byId(card, `left-out-${id}`)), "3 contacts in the audience have no email address and are left out.");
+    // Then the panels, every one closed, each with a closed line of kernel facts.
+    const panels = findAll(card, (e) => e.tag === "details" && cls(e, "panel"));
+    assert.deepEqual(
+      panels.map((p) => textContent(p.children[0])),
+      ["Recipients (1,204)", "Content (2 fields)", "Plugin and permissions: event-checkin (gate.send)", `Technical details: requested ${textContent(byTag(panels[3].children[0], "time")[0])}`],
+    );
+    assert.ok(panels.every((p) => p.attrs.open === undefined), "every panel starts closed");
+    // One "written by the plugin" marker for the whole Content panel.
+    assert.equal(findAll(panels[1], (e) => cls(e, "plugin-text")).length, 1);
+    assertOnlyInPluginRegion(panels[1], "Our spring promo ends soon.");
+    // Opened panels stay open when the page is drawn again.
+    line.on.toggle!(true);
+    panels[0].on.toggle!(true);
+    const again = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(byId(again, `line-${id}`).attrs.open, "");
+    assert.equal(byId(again, `recipients-${id}`) !== undefined, true);
+    assert.deepEqual(findAll(again, (e) => e.tag === "details" && cls(e, "panel")).map((p) => p.attrs.open), ["", undefined, undefined, undefined]);
+    // Approve, with no panel opened: the card as shown is approved.
+    await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.equal(kernel.approvals.find((a) => a.approvalId === id)?.state, "approved");
+  });
+
+  test("a plugin page using Summary and Section renders, and the Section folds", async () => {
+    const { client } = await setup();
+    let renders = 0;
+    const ui = {
+      contractVersion: "0.7",
+      pages: [
+        {
+          id: "desk",
+          title: "Desk",
+          components: [
+            { type: "Summary", id: "facts", title: "Today", source: "visitStats", items: [{ field: "today", label: "Visitors today", format: "number" }] },
+            { type: "Section", id: "history", title: "History", summary: "Every past visit", components: [{ type: "DataTable", id: "visits", source: "listVisits", columns: [{ field: "name", label: "Client" }] }, { type: "Section", id: "deeper", title: "No", components: [] }] },
+          ],
+        },
+      ],
+    };
+    const view = new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui }, onChange: () => void renders++ });
+    const page = await view.render();
+    assert.equal(textContent(byId(page, "summary-facts")), "TodayVisitors today0");
+    const section = byId(page, "section-history");
+    assert.equal(section.tag, "details");
+    assert.equal(section.attrs.open, undefined, "closed until opened");
+    assert.equal(textContent(section.children[0]), "History Every past visit");
+    assert.deepEqual(tableRows(byId(section, "table-visits")), [["Nothing here yet."]]);
+    // A Section in a Section is an error box; the table beside it still shows.
+    assert.match(textContent(section), /cannot hold another Section|cannot be shown/);
+    section.on.toggle!(true);
+    assert.equal(renders, 0, "opening a panel draws nothing again");
+    assert.equal(byId(await view.render(), "section-history").attrs.open, "");
+    // Form groups: the fields no group names first, then each group; a
+    // folded group starts closed unless it holds a required field.
+    const formUi = structuredClone(studioUi());
+    formUi.pages[0].components[1].groups = [{ title: "How to reach them", fields: ["email"], folded: true }, { title: "Visit", fields: ["session", "interest"], folded: true }];
+    const formPage = await new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: formUi }, onChange() {} }).render("front-desk");
+    const form = byId(formPage, "form-check-in");
+    assert.equal(byId(form, "group-check-in-0").attrs.open, undefined);
+    assert.equal(byId(form, "group-check-in-1").attrs.open, "", "it holds required fields");
+    assert.equal(findAll(byId(form, "group-check-in-0"), (e) => e.attrs.name === "email").length, 1);
+  });
+
+  test("a kind with a declared detail layout shows it: the summary fields first, then groups that fold, then the rest under More", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    const f = (name: string, type = "text") => ({ name, title: name.toUpperCase(), type });
+    kernel.kinds.push({
+      name: "event-checkin.campaign",
+      title: "Campaign",
+      plural: "Campaigns",
+      owner: "event-checkin",
+      detail: { summary: ["subject", "status"], groups: [{ title: "Audience", fields: ["audience", "from"] }, { title: "Body", fields: ["text"], open: true }] },
+      fields: [f("subject"), f("status"), f("audience", "json"), f("from"), f("text", "longtext"), f("utm"), f("notes", "longtext")],
+    });
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    const view = await shell.render(parseHash("#/store/event-checkin.campaign/new"));
+    const names = (n: VNode) => findAll(n, (e) => /^f:/.test(e.attrs.name ?? "")).map((e) => e.attrs.name);
+    assert.deepEqual(names(byId(view, "detail-summary")), ["f:subject", "f:status"]);
+    const audience = byId(view, "detail-0");
+    assert.equal(audience.tag, "details");
+    assert.equal(audience.attrs.open, undefined);
+    assert.equal(textContent(audience.children[0]), "Audience 2 fields");
+    assert.deepEqual(names(audience), ["f:audience", "f:from"]);
+    assert.equal(byId(view, "detail-1").attrs.open, "", "the kind opens it");
+    assert.deepEqual(names(byId(view, "detail-more")), ["f:utm", "f:notes"]);
+    assert.equal(byId(view, "detail-more").attrs.open, undefined);
+    // Every field is still in the form, in that order.
+    assert.deepEqual(names(byId(view, "store-form")), ["f:subject", "f:status", "f:audience", "f:from", "f:text", "f:utm", "f:notes"]);
+  });
+
+  test("the install card warns on a long flat form, and still offers Approve", () => {
+    const files = { ...readExampleBundle("event-checkin") };
+    const m = JSON.parse(files["manifest.json"]);
+    const ui = JSON.parse(files["ui.json"]);
+    for (const n of ["a", "b", "c"]) {
+      m.actions.find((x: { name: string }) => x.name === "checkIn").inputSchema.properties[n] = { type: "string", maxLength: 9 };
+      ui.pages[0].components[1].fields.push({ name: n, label: n, input: "text" });
+    }
+    const next = { ...files, "manifest.json": JSON.stringify(m), "ui.json": JSON.stringify(ui) };
+    const warning = byId(bundleView(null, next), "layout-warnings");
+    assert.match(textContent(warning), /A warning, not a problem[\s\S]*The form "check-in" on the page "front-desk" shows 8 fields with no grouping/);
+    assert.equal(warning.attrs.role, undefined, "not an alert");
+    assert.deepEqual(payloadProblems({ kind: "plugin_install", next } as never), [], "Approve is still offered");
+    assert.equal(findAll(bundleView(null, files), (e) => e.attrs.id === "layout-warnings").length, 0, "no warning for the fixture as it is");
+  });
+});
