@@ -70,3 +70,31 @@ describe("compiled at install", () => {
     assert.equal(await compiles(), before + 1);
   });
 });
+
+describe("a page's queries in one request", () => {
+  test("each query answers in its own entry, and one refused item leaves the others", async () => {
+    const r = await A.post(`/plugins/${P}/queries`, { sources: ["visitStats", "listVisits", "checkIn", "nope", "visitStats"] }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const one = await A.post(`/plugins/${P}/actions/visitStats`, { input: {} }, owner);
+    assert.deepEqual(r.body.results.visitStats, { result: one.body.result });
+    assert.ok("result" in r.body.results.listVisits, JSON.stringify(r.body.results.listVisits));
+    assert.equal(r.body.results.checkIn.error.code, "action.refused");
+    assert.match(r.body.results.checkIn.error.message, /not a query/);
+    assert.equal(r.body.results.nope.error.code, "action.unknown");
+    assert.deepEqual(Object.keys(r.body.results).sort(), ["checkIn", "listVisits", "nope", "visitStats"]);
+    const t = timing(r.headers.get("server-timing"));
+    for (const part of ["kernel", "rpc", "supervisor", "facet"]) assert.match(t.get(part) ?? "", /^dur=\d+$/, part);
+  });
+
+  test("a request without a list of names is refused, and so is an unknown plugin", async () => {
+    for (const sources of [undefined, [], "visitStats", [1], Array.from({ length: 21 }, (_, i) => `q${i}`)]) {
+      const r = await A.post(`/plugins/${P}/queries`, { sources }, owner);
+      assert.equal(r.status, 400, JSON.stringify(sources));
+    }
+    const none = await A.post(`/plugins/not-installed/queries`, { sources: ["x"] }, owner);
+    assert.equal(none.status, 404);
+    assert.equal(none.body.error.code, "plugin.unknown");
+    const anon = await A.post(`/plugins/${P}/queries`, { sources: ["visitStats"] }, null);
+    assert.equal(anon.status, 401);
+  });
+});

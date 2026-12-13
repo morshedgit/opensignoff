@@ -23,7 +23,7 @@ import { themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
-import { plugins, type KernelEnv } from "./env.ts";
+import { plugins, type KernelEnv, type Refusal } from "./env.ts";
 import type { CallTiming } from "./supervisor.ts";
 import {
   acceptInvite,
@@ -297,14 +297,68 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
     logCall(name, c.req.param("action")!, parts, r.timing.cold);
     return c.json({ result: r.result ?? null }, 200, { "server-timing": serverTiming(parts, r.timing.cold) });
   }
-  if (r.status === 409) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  if (r.status === 404) return apiError(404, "action.unknown", r.error);
-  if (r.status === 403) return apiError(403, "action.forbidden", "Your role may not run this action. Ask an Owner.");
+  const e = actionRefusal(r);
+  return apiError(e.status, e.code, e.message, e.issues);
+});
+
+// How the app is told an action was refused.
+function actionRefusal(r: Refusal | { ok: false; status: 500; error: string }): { status: number; code: string; message: string; issues?: Issue[] } {
+  if (r.status === 409) return { status: 404, code: "plugin.unknown", message: "This plugin is not installed." };
+  if (r.status === 404) return { status: 404, code: "action.unknown", message: r.error };
+  if (r.status === 403) return { status: 403, code: "action.forbidden", message: "Your role may not run this action. Ask an Owner." };
+  if (r.status === 500) return { status: 500, code: "action.failed", message: `The action failed: ${r.error}` };
   if (r.status === 400) {
-    const issues = ((r.errors ?? []) as { path: string; message: string }[]).map((e) => ({ path: e.path, message: e.message }));
-    return apiError(400, "input.invalid", r.error, issues);
+    const issues = (((r as Refusal).errors ?? []) as { path: string; message: string }[]).map((e) => ({ path: e.path, message: e.message }));
+    return { status: 400, code: "input.invalid", message: r.error, issues };
   }
-  return apiError(r.status, "action.refused", r.error);
+  return { status: r.status, code: "action.refused", message: r.error };
+}
+
+// A page's queries in one request (issue #266): `{ sources }`, the names of
+// query actions, answered `{ results: { <source>: { result } | { error } } }`.
+// The supervisor runs them side by side, each with `{}` as input and the
+// same checks as POST .../actions/:action; a command is refused for its item.
+const MAX_QUERIES = 20;
+route("POST", "/plugins/:name/queries", ANY_ROLE, async (c) => {
+  const start = Date.now();
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const sources = c.get("body").sources;
+  if (!Array.isArray(sources) || sources.length === 0 || sources.length > MAX_QUERIES || !sources.every((s) => typeof s === "string" && s.length <= 100)) {
+    return apiError(400, "input.invalid", `Send sources: a list of 1 to ${MAX_QUERIES} query action names.`);
+  }
+  const unique = [...new Set(sources as string[])];
+  const user = c.get("user");
+  let r;
+  try {
+    r = await plugins(c.env, name).callQueries(unique, { origin: "ui", actor: { userId: user.id, role: user.role } });
+  } catch (err) {
+    return apiError(500, "action.failed", `The queries failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!r.ok) {
+    const e = actionRefusal(r);
+    return apiError(e.status, e.code, e.message, e.issues);
+  }
+  const results: Record<string, unknown> = {};
+  const cold = r.results.some((x) => x.ok && x.timing.cold);
+  unique.forEach((source, i) => {
+    const x = r.results[i];
+    if (x.ok) {
+      results[source] = { result: x.result ?? null };
+      logCall(name, source, callTimings(start, x.timing), x.timing.cold);
+    } else {
+      const e = actionRefusal(x);
+      results[source] = { error: { code: e.code, message: e.message, ...(e.issues ? { issues: e.issues } : {}) } };
+    }
+  });
+  const kernel = Date.now() - start;
+  const parts = [
+    { name: "kernel", ms: kernel },
+    { name: "rpc", ms: Math.max(0, kernel - r.supervisor) },
+    { name: "supervisor", ms: r.supervisor },
+    { name: "facet", ms: Math.max(0, ...r.results.map((x) => (x.ok ? x.timing.facet : 0))) },
+  ];
+  return c.json({ results }, 200, { "server-timing": serverTiming(parts, cold) });
 });
 
 // A document for one of the app's sandboxed frames: a plugin's View, on its

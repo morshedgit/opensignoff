@@ -58,6 +58,9 @@ export type KeptData = { name: string; version: string; hash: string; uninstalle
 // compiles: the code was compiled when it was installed.
 export type CallTiming = { supervisor: number; read: number; stubs: number; facet: number; handler: number; cold: boolean };
 
+// A query that threw is status 500, with the error's message.
+export type QueryResult = { ok: true; result: unknown; timing: CallTiming } | Refusal | { ok: false; status: 500; error: string; errors?: undefined };
+
 export type InstallResult = { ok: true; name: string; version: string; hash: string; appliedMigrations: string[] } | Refusal;
 
 // Order-independent hash of the whole bundle. The Worker Loader id uses it,
@@ -173,6 +176,22 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!cols.has("code_migrations")) this.ctx.storage.sql.exec("ALTER TABLE _os_versions ADD COLUMN code_migrations TEXT");
   }
 
+  // The installed version's parsed manifest and the parts of every stub's
+  // props that come from it, kept in memory per version (issue #266), so a
+  // call reads only the small head of the install row (which is what makes
+  // an uninstall or an upgrade take effect) and parses nothing.
+  #loaded: Loaded | null = null;
+
+  #current(): Loaded | null {
+    const head = this.ctx.storage.sql.exec<{ hash: string }>("SELECT hash FROM _os_install WHERE id = 1").toArray()[0];
+    if (!head) return null;
+    if (this.#loaded?.hash === head.hash) return this.#loaded;
+    const row = this.#row()!;
+    const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
+    this.#loaded = { hash: row.hash, manifest, base: stubBase(manifest), bindings: new Map() };
+    return this.#loaded;
+  }
+
   #row(): InstalledRow | null {
     return this.ctx.storage.sql.exec<InstalledRow>("SELECT * FROM _os_install WHERE id = 1").toArray()[0] ?? null;
   }
@@ -239,11 +258,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // call time limit, refused.
   previewCall(binding: string, method: string, args: unknown[], call: string): unknown {
     const p = this.#preview();
-    const row = this.#row();
-    if (!p || !row) throw new Error("not a preview");
+    const m = this.#current()?.manifest;
+    if (!p || !m) throw new Error("not a preview");
     const state = this.callState(call);
-    if (state !== "running") throw refusedCallError(state, { plugin: row.name }, binding, method);
-    return previewOp(this.ctx.storage.sql, row.name, binding, method, args, declaredFields(this.manifest()), this.manifest()?.scopes ?? []);
+    if (state !== "running") throw refusedCallError(state, { plugin: m.name }, binding, method);
+    return previewOp(this.ctx.storage.sql, m.name, binding, method, args, declaredFields(m), m.scopes);
   }
 
   previewEffects(afterSeq = 0): PreviewEffect[] {
@@ -405,8 +424,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 
   manifest(): Manifest | null {
-    const row = this.#row();
-    return row ? (JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest) : null;
+    return this.#current()?.manifest ?? null;
   }
 
   async state(): Promise<{ installed: InstalledInfo | null; migrations: { name: string; sha256: string; appliedAt: string }[]; facetTables: string[] | null }> {
@@ -576,9 +594,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // writes, no emits, no network), for a View the kernel shows on a card.
   async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false): Promise<{ ok: true; result: unknown; timing: CallTiming } | Refusal> {
     const t0 = Date.now();
-    const row = this.#row();
-    if (!row) return { ok: false, status: 409, error: "plugin is not installed" };
-    const manifest = JSON.parse((JSON.parse(row.bundle) as Bundle)["manifest.json"]) as Manifest;
+    const manifest = this.#current()?.manifest;
+    if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
     const t1 = Date.now();
     const def = manifest.actions.find((a) => a.name === action);
     if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
@@ -612,6 +629,29 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       cold: this.#starts !== starts,
     };
     return { ok: true, result, timing };
+  }
+
+  // A page's queries in one supervisor call (issue #266): each named query
+  // action runs with `{}` as its input, side by side, each as its own call
+  // with its own stubs and the same checks as callAction. Only actions of
+  // kind "query" are run; a command is refused for that item alone, and one
+  // item failing leaves the others. `supervisor` is the whole batch's time.
+  async callQueries(names: string[], meta: Omit<ActionMeta, "plugin">): Promise<{ ok: true; results: QueryResult[]; supervisor: number } | Refusal> {
+    const t0 = Date.now();
+    const manifest = this.#current()?.manifest;
+    if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
+    const results = await Promise.all(
+      names.map(async (name): Promise<QueryResult> => {
+        const def = manifest.actions.find((a) => a.name === name);
+        if (def && def.kind !== "query") return { ok: false, status: 422, error: `action ${name} of plugin ${manifest.name} is not a query` };
+        try {
+          return await this.callAction(name, {}, meta);
+        } catch (err) {
+          return { ok: false, status: 500, error: errorMessage(err) };
+        }
+      }),
+    );
+    return { ok: true, results, supervisor: Date.now() - t0 };
   }
 
   // Delivers one event to the plugin's `events` handler, if the installed
@@ -711,21 +751,26 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // A preview gets the preview stubs, which only touch its own store.
     const p = this.#preview();
     const classes = p ? PREVIEW_STUB_CLASSES : STUB_CLASSES;
-    const scopes = readOnly ? effectiveScopes(manifest.scopes).filter((s) => READ_SCOPES.has(s)) : manifest.scopes;
-    const bindings = bindingsFor(scopes);
-    // GATE.status only reads where an item's approval stands.
-    if (readOnly && effectiveScopes(manifest.scopes).includes("gate.send")) bindings.GATE = ["status"];
+    // The bindings and the props from the manifest are worked out once per
+    // version (#current); only the call's own parts are added here.
+    const loaded = this.#current();
+    const fromCache = loaded?.manifest === manifest;
+    const base = fromCache ? loaded.base : stubBase(manifest);
+    let bindings = fromCache ? loaded.bindings.get(readOnly) : undefined;
+    if (!bindings) {
+      const scopes = readOnly ? effectiveScopes(manifest.scopes).filter((s) => READ_SCOPES.has(s)) : manifest.scopes;
+      bindings = bindingsFor(scopes);
+      // GATE.status only reads where an item's approval stands.
+      if (readOnly && effectiveScopes(manifest.scopes).includes("gate.send")) bindings.GATE = ["status"];
+      if (fromCache) loaded.bindings.set(readOnly, bindings);
+    }
     for (const [binding, methods] of Object.entries(bindings)) {
       const cls = classes[binding];
       if (!cls) throw new Error(`no kernel stub for binding ${binding}`);
       env[binding] = loopback[cls]({
         props: {
-          plugin: manifest.name,
+          ...base,
           methods,
-          http: manifest.http ?? null,
-          emits: (manifest.events?.emits ?? []).map((e) => e.type),
-          workflows: (manifest.workflows ?? []) as StubProps["workflows"],
-          emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
           cause,
           actor,
           ...(startedBy ? { startedBy } : {}),
@@ -736,6 +781,20 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     }
     return env;
   }
+}
+
+type Loaded = { hash: string; manifest: Manifest; base: StubBase; bindings: Map<boolean, Record<string, string[]>> };
+
+// The parts of a stub's props that come from the manifest alone.
+type StubBase = Pick<StubProps, "plugin" | "http" | "emits" | "workflows" | "emitSchemas">;
+function stubBase(manifest: Manifest): StubBase {
+  return {
+    plugin: manifest.name,
+    http: manifest.http ?? null,
+    emits: (manifest.events?.emits ?? []).map((e) => e.type),
+    workflows: (manifest.workflows ?? []) as StubProps["workflows"],
+    emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
+  };
 }
 
 // The scopes a read-only call keeps: reads inside the workspace (contacts,
