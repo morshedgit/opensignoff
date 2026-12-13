@@ -16,7 +16,7 @@ import type { ApprovalTicket, KeepRule, PublishRequest } from "../../contract/v0
 import { effectiveScopes, pagePathProblem } from "../../contract/v0/validate.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { approvalQueue, type Approval } from "./approvals.ts";
-import { publishAssets } from "./assets.ts";
+import { filesUsed, publishFiles, type FileCard } from "./media.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { database } from "./schema.ts";
@@ -70,7 +70,7 @@ export type PageForm = { consentText: string | null; tags: string[]; thanksPath:
 
 // What a gate.publish ticket stores: the document exactly as it will be
 // served.
-export type PublishTicket = { path: string; title: string; document: string; form: PageForm };
+export type PublishTicket = { path: string; title: string; document: string; form: PageForm; files?: FileCard[] };
 
 const escText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -145,7 +145,10 @@ export async function askPublish(env: KernelEnv, plugin: string, input: unknown,
   for (const r of page.form.keep) if (!fields.some((d) => d.name === r.field)) bad(`form.keep: ${r.field} is not one of the contact fields this plugin declares (${fields.map((d) => d.name).join(", ") || "none"})`);
   const live = await livePage(env, page.path);
   if (live && live.plugin !== plugin) bad(`the path ${page.path} holds a page of plugin ${live.plugin}; it must be taken down first`);
-  return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request: page, runBy, maxPending: MAX_PENDING_PUBLISH });
+  // Issue #262: the files the page uses, for the card; exactly these become
+  // public at the yes.
+  const request: PublishTicket = { ...page, files: await filesUsed(env, [page.document]) };
+  return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request, runBy, maxPending: MAX_PENDING_PUBLISH });
 }
 
 const failed = (reason: string) => ({ ok: false, error: reason, reason });
@@ -165,7 +168,7 @@ export async function performPublish(env: KernelEnv, a: Approval): Promise<unkno
     .bind(page.path, a.plugin, page.title, page.document, JSON.stringify(page.form), a.approvalId, at)
     .run();
   if ((r.meta.changes ?? 0) === 0) return failed(`The path ${page.path} now holds another plugin's page, so nothing was published.`);
-  await publishAssets(env, page.document);
+  await publishFiles(env, page.files);
   await pluginLog(env, a.plugin, "page.published", `The page ${page.path} was published, approved in ${a.approvalId}.`, { path: page.path, approvalId: a.approvalId });
   return { ok: true, path: page.path };
 }

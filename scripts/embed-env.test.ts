@@ -121,7 +121,7 @@ describe("the kernel with only OS_ names (embedded entry)", () => {
   });
 
   test("the public host is the real public router; the site's test switches do not turn on test mode", async () => {
-    const img = await send(`${PUBLIC}/_os/a/${UUID}`);
+    const img = await send(`${PUBLIC}/_os/m/${UUID}/pic.png`);
     assert.equal(img.status, 404);
     assert.equal(img.text, NOT_FOUND_TEXT);
     // SPIKE_ROUTES and FAKE_CORE_ON are set in the site's env (startKernel
@@ -154,7 +154,7 @@ describe("schema guard: a recorded migration this kernel does not know", () => {
       [`${APP}/api/setup`, { body: { token: TEST_SECRETS.SETUP_TOKEN, email: "owner@example.test", name: "Owner", password: "owner-password-1" } }],
       [`${APP}/api/login`, { body: { email: "owner@example.test", password: "owner-password-1" } }],
       [`${APP}/mcp`, { body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }), headers: { authorization: "Bearer x", "content-type": "application/json", accept: "application/json, text/event-stream" } }],
-      [`${PUBLIC}/_os/a/${UUID}`, {}],
+      [`${PUBLIC}/_os/m/${UUID}/pic.png`, {}],
       [`${PUBLIC}/_os/f/event-checkin/checkin`, { body: "name=x", headers: { "content-type": "application/x-www-form-urlencoded" } }],
     ];
     for (const [url, o] of refused) {

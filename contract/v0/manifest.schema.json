@@ -86,12 +86,14 @@
           "store.write",
           "gate.send",
           "gate.publish",
-          "activity.report"
+          "activity.report",
+          "media.read",
+          "media.import"
         ]
       }
     },
     "http": {
-      "description": "Required when the plugin holds http.read or http.write. Calls go through the kernel gateway, which checks the host and injects credentials.",
+      "description": "Required when the plugin holds http.read, http.write or media.import. Calls go through the kernel gateway, which checks the host and injects credentials.",
       "type": "object",
       "required": [
         "allowedHosts"

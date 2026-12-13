@@ -1,77 +1,19 @@
-// Approval assets and the check of APPROVALS.request input.
+// The check of APPROVALS.request input.
 //
 // Contract v0 lets a plugin put an item `{ kind: "asset", assetId }` in an
-// approval request, but gives plugins no way to upload a file. In this
-// version a workspace user uploads the file (POST /api/assets, Owner or
-// Marketer) and the plugin refers to its id. The kernel serves it only from
-// its own origin, /api/assets/:id, so the shell can show it (docs/shell.md
-// section 4).
+// approval request: the id of a file in the workspace's store (media.ts,
+// issue #262). The ticket keeps its same-origin address, /api/files/<id>,
+// so the shell can show it (docs/shell.md section 4).
 import type { ApprovalItem, ApprovalRequest } from "../../contract/v0/types.ts";
 import type { KernelEnv } from "./env.ts";
-import { getUser, unb64 } from "./identity.ts";
-import { database } from "./schema.ts";
+import { getUser } from "./identity.ts";
+import { getFile } from "./media.ts";
 import { parseDuration, MAX_WAIT_MS } from "./time.ts";
 
 export class ApprovalInputError extends Error {}
 const bad = (m: string): never => {
   throw new ApprovalInputError(m);
 };
-
-export const ASSET_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
-export const ASSET_MAX_BYTES = 1024 * 1024;
-
-export async function putAsset(env: KernelEnv, input: { contentType?: unknown; data?: unknown }, by: { userId: string }): Promise<{ assetId: string; url: string; contentType: string; size: number }> {
-  if (typeof input.contentType !== "string" || !ASSET_TYPES.includes(input.contentType)) bad(`contentType must be one of ${ASSET_TYPES.join(", ")}`);
-  if (typeof input.data !== "string" || input.data === "") bad("data must be the file as base64");
-  let bytes: Uint8Array;
-  try {
-    bytes = unb64(input.data as string);
-  } catch {
-    return bad("data is not valid base64");
-  }
-  if (bytes.length > ASSET_MAX_BYTES) bad(`a file can be at most ${ASSET_MAX_BYTES} bytes`);
-  const db = await database(env);
-  const id = crypto.randomUUID();
-  await db
-    .prepare("INSERT INTO assets (id, content_type, bytes, size, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(id, input.contentType, bytes, bytes.length, by.userId, new Date().toISOString())
-    .run();
-  return { assetId: id, url: assetUrl(id), contentType: input.contentType as string, size: bytes.length };
-}
-
-// Uploaded images go public at /_os/a/<id> on the business site once an
-// approved page or email links them there (publishAssets, at approval), and
-// stay public: an email is read long after it is sent. Only raster images
-// are served there (public-site.ts).
-export const PUBLIC_ASSET_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
-export const PUBLIC_ASSET_PATH = "/_os/a/";
-const LINKED = /\/_os\/a\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
-
-export async function publishAssets(env: KernelEnv, ...texts: string[]): Promise<number> {
-  const ids = [...new Set(texts.flatMap((t) => [...t.matchAll(LINKED)].map((m) => m[1])))];
-  if (ids.length === 0) return 0;
-  const db = await database(env);
-  const at = new Date().toISOString();
-  const res = await db.batch(ids.map((id) => db.prepare("INSERT OR IGNORE INTO public_assets (asset_id, published_at) SELECT id, ? FROM assets WHERE id = ?").bind(at, id)));
-  return res.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
-}
-
-export async function publicAsset(env: KernelEnv, id: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
-  const db = await database(env);
-  const r = await db.prepare("SELECT a.content_type AS content_type, a.bytes AS bytes FROM public_assets p JOIN assets a ON a.id = p.asset_id WHERE p.asset_id = ?").bind(id).first<{ content_type: string; bytes: ArrayBuffer | number[] }>();
-  if (!r || !PUBLIC_ASSET_TYPES.includes(r.content_type)) return null;
-  return { contentType: r.content_type, bytes: r.bytes instanceof ArrayBuffer ? r.bytes : new Uint8Array(r.bytes).buffer };
-}
-
-export const assetUrl = (id: string) => `/api/assets/${id}`;
-
-export async function getAsset(env: KernelEnv, id: string): Promise<{ contentType: string; bytes: ArrayBuffer } | null> {
-  const db = await database(env);
-  const row = await db.prepare("SELECT content_type, bytes FROM assets WHERE id = ?").bind(id).first<{ content_type: string; bytes: ArrayBuffer | number[] }>();
-  if (!row) return null;
-  const bytes = row.bytes instanceof ArrayBuffer ? row.bytes : new Uint8Array(row.bytes).buffer;
-  return { contentType: row.content_type, bytes };
-}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -166,10 +108,9 @@ export async function checkApprovalRequest(env: KernelEnv, request: ApprovalRequ
       items.push(it);
       continue;
     }
-    const db = await database(env);
-    const row = await db.prepare("SELECT content_type FROM assets WHERE id = ?").bind(it.assetId).first<{ content_type: string }>();
-    if (!row) return bad(`items[${i}].assetId: no such asset`);
-    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: assetUrl(it.assetId), contentType: row.content_type });
+    const file = await getFile(env, it.assetId);
+    if (!file) return bad(`items[${i}].assetId: no such asset (a file id from the workspace's store)`);
+    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: file.previewUrl, contentType: file.contentType });
   }
   if (shaped.approver !== null) {
     const user = await getUser(env, shaped.approver);

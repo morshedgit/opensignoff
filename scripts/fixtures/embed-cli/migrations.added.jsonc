@@ -20,6 +20,7 @@
   "main": "./src/worker.ts",
   "assets": { "binding": "ASSETS", "run_worker_first": true },
   "worker_loaders": [{ "binding": "OS_LOADER" }],
+  "r2_buckets": [{ "binding": "OS_FILES", "bucket_name": "app-example-com-files" }],
   "workflows": [
     { "name": "app-example-com-approval-ticket", "binding": "OS_TICKETS", "class_name": "TicketWorkflow" },
     { "name": "app-example-com-plugin-workflow", "binding": "OS_PLUGIN_WORKFLOWS", "class_name": "PluginWorkflow" },

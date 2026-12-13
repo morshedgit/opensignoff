@@ -41,6 +41,7 @@ import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelCl
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
+import { filesProblem, filesView } from "./files-view.ts";
 import { contractMismatch } from "./contract-check.ts";
 import { payloadDigest } from "./digest.ts";
 import { formatValue } from "./format.ts";
@@ -576,6 +577,8 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (p.on === null && (!isCount(p.recipients) || (p.recipients as number) < 1 || !isCount(p.leftOut) || !Array.isArray(p.sample) || !p.sample.every((s) => isObj(s) && isStr(s.contactId) && strOrNull(s.name) && isStr(s.email)))) {
         out.push("Who gets the email is not known.");
       }
+      const fp = filesProblem(p.files);
+      if (fp) out.push(fp);
       return out;
     }
     case "page_publish": {
@@ -586,6 +589,8 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!isStr(p.path) || !isStr(p.title)) out.push("The page's address or title is missing.");
       if (!isObj(f) || !strOrNull(f.consentText) || !Array.isArray(f.tags) || !f.tags.every(isStr) || !strOrNull(f.thanksPath) || (f.keep !== undefined && (!Array.isArray(f.keep) || !f.keep.every((k) => isObj(k) && isStr(k.field) && (isStr(k.input) || isStr(k.param)))))) out.push("The page's form settings are not in a known shape.");
       if (r !== null && (!isObj(r) || !isStr(r.approvalId) || !isStr(r.plugin))) out.push("Whether this replaces a live page is not known.");
+      const fp = filesProblem(p.files);
+      if (fp) out.push(fp);
       return out;
     }
     case "http_send": {
@@ -824,6 +829,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
       ),
       isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
     ),
+    filesView(approvalId, p.files),
     p.samples
       ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Samples, made by the plugin"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
       : null,
@@ -913,6 +919,7 @@ function pageView(approvalId: string, p: PagePublishPayload, open: boolean): VNo
           : null,
       ),
     ),
+    filesView(approvalId, p.files),
     open ? h("figure", { class: "frame-box" }, h("figcaption", {}, "The page as it will be served. Scripts do not run here; a page with scripts can load other content when it runs on your site."), contentFrame(approvalId, false, "The page as it will be served", "page-frame")) : null,
   );
 }

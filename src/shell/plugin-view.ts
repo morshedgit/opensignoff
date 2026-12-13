@@ -10,7 +10,7 @@ import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./c
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
-import { h, hOn, type FormValues, type VNode, previewFrame } from "./vdom.ts";
+import { h, hOn, type FormFiles, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import type { FormatOptions } from "./format.ts";
 
 type FormState = { kind: "ok" | "error"; messages: string[]; values?: FormValues };
@@ -186,17 +186,29 @@ export class PluginView {
       "div",
       { class: "component card" },
       def.title ? h("h3", {}, def.title) : null,
-      hOn("form", { class: "form", id: `form-${def.id}` }, { submit: (v) => this.submitForm(def, v), busy: "Sending…" }, fields, status, h("button", { type: "submit", class: "primary" }, def.submitLabel ?? "Submit")),
+      hOn("form", { class: "form", id: `form-${def.id}` }, { submit: (v, f) => this.submitForm(def, v, f), busy: "Sending…" }, fields, status, h("button", { type: "submit", class: "primary" }, def.submitLabel ?? "Submit")),
     );
   }
 
   // Public so tests can drive it the same way the DOM applier does.
-  async submitForm(def: FormDef, values: FormValues): Promise<void> {
-    const { input, problems } = formInput(def, values);
+  async submitForm(def: FormDef, values: FormValues, chosen: FormFiles = {}): Promise<void> {
+    const { input, problems, files } = formInput(def, values, chosen);
     if (problems.length) {
       this.#forms.set(def.id, { kind: "error", messages: problems, values });
       this.#opts.onChange();
       return;
+    }
+    // Issue #262: a chosen file is uploaded first; the action gets its id.
+    for (const [name, file] of Object.entries(files)) {
+      try {
+        input[name] = (await this.#opts.client.uploadFile(file, fileName(file))).id;
+      } catch (err) {
+        const label = def.fields.find((f) => f.name === name)?.label ?? name;
+        const messages = (err as { status?: unknown }).status === 403 ? [`${label}: only an Owner or a Marketer can upload files.`] : errorMessages(err).map((m) => `${label}: ${m}`);
+        this.#forms.set(def.id, { kind: "error", messages, values });
+        this.#opts.onChange();
+        return;
+      }
     }
     try {
       const result = await this.#opts.client.runAction(this.#opts.plugin.name, def.action, input);
@@ -348,6 +360,11 @@ function field(formId: string, f: FormField, value: string | boolean | undefined
       break;
     case "checkbox":
       return h("div", { class: "field check" }, h("input", { id, name: f.name, type: "checkbox", checked: value === true }), label);
+    // Issue #262: the kernel keeps images, PDFs and text files; it finds the
+    // type in the bytes, so `accept` only helps the picker.
+    case "file":
+      control = h("input", { id, name: f.name, type: "file", required: f.required === true, accept: "image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml,application/pdf,text/plain" });
+      break;
     default: {
       const type = { text: "text", email: "email", phone: "tel", number: "number", date: "date" }[f.input];
       control = h("input", { ...common, type, value: strValue });
@@ -359,13 +376,22 @@ function field(formId: string, f: FormField, value: string | boolean | undefined
 // Turns raw form values into the action input: numbers become numbers,
 // checkboxes booleans, empty optional fields are left out. The kernel checks
 // the result against the action's inputSchema again.
-export function formInput(def: FormDef, values: FormValues): { input: Record<string, unknown>; problems: string[] } {
+// A file field's chosen file is returned in `files`, to upload before the
+// action runs; its id then goes in the input as a string.
+export function formInput(def: FormDef, values: FormValues, chosen: FormFiles = {}): { input: Record<string, unknown>; problems: string[]; files: FormFiles } {
   const input: Record<string, unknown> = {};
   const problems: string[] = [];
+  const files: FormFiles = {};
   for (const f of def.fields) {
     const raw = values[f.name];
     if (f.input === "checkbox") {
       input[f.name] = raw === true;
+      continue;
+    }
+    if (f.input === "file") {
+      const file = chosen[f.name];
+      if (file && file.size > 0) files[f.name] = file;
+      else if (f.required) problems.push(`${f.label}: choose a file.`);
       continue;
     }
     const s = typeof raw === "string" ? raw : "";
@@ -385,8 +411,12 @@ export function formInput(def: FormDef, values: FormValues): { input: Record<str
     }
     input[f.name] = s;
   }
-  return { input, problems };
+  return { input, problems, files };
 }
+
+// A File has its own name; a plain Blob gets "file" (the kernel adds the
+// extension of the type it finds).
+const fileName = (b: Blob): string => (typeof (b as { name?: unknown }).name === "string" && (b as File).name ? (b as File).name : "file");
 
 function rowsOf(result: unknown): Record<string, unknown>[] {
   const rows = result && typeof result === "object" ? (result as { rows?: unknown }).rows : undefined;

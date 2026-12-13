@@ -40,7 +40,7 @@ import { database } from "./schema.ts";
 import { noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
 import { getThing, type Thing } from "./store.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
-import { publishAssets } from "./assets.ts";
+import { filesUsed, publishFiles, type FileCard } from "./media.ts";
 import { kindNamed, ThingError } from "./things.ts";
 import { senderForAsk, SenderInputError, senderProblem, type FrozenSender } from "./senders.ts";
 
@@ -152,6 +152,9 @@ export type ItemTicket = {
   // sender field names, or the channel's default. Null only when no default
   // is set and the channel needs none (the test channel).
   sender: FrozenSender | null;
+  // Issue #262: the files the item uses (at /_os/m/<id> in its text
+  // fields), shown on the card; exactly these become public at the yes.
+  files: FileCard[];
 };
 
 // The audience field: contact ids, or a contact search with the plugin's
@@ -230,6 +233,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     sample: reach.slice(0, CARD_SAMPLES).map((c) => ({ contactId: c.id, name: c.name?.text ?? null, email: c.email! })),
     business,
     sender,
+    files: await filesUsed(env, Object.values(item.data)),
   };
   const title = ap.on ? `${kind.title} "${item.name}": an email to the contact of each form post` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
@@ -334,8 +338,8 @@ export async function performItemApproval(env: KernelEnv, a: Approval): Promise<
     db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, row.id),
   ]);
   if ((r.meta.changes ?? 0) === 0) return failed("This approval is no longer waiting for sign-off, so it was not made active.");
-  // Images the item uses from the workspace's uploads become public.
-  await publishAssets(env, ...Object.values(item.data).filter((v): v is string => typeof v === "string"));
+  // The files the card showed become public (the item is unchanged since).
+  await publishFiles(env, req.files);
   return { ok: true, item: row.item_id, recipients: row.recipients, ...(row.on_event ? { on: row.on_event } : {}), note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
 

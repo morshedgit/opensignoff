@@ -9,7 +9,7 @@ A plugin writes the page: its own HTML, CSS and scripts. The kernel freezes the 
 | `worker/kernel/pages.ts` | `GATE.publish` and `GATE.unpublish`, the live pages, the business identity |
 | `worker/kernel/forms.ts` | The form endpoint, the render token, the rate limits, keep rules |
 | `worker/kernel/public-site.ts` | The public router and its headers |
-| `worker/kernel/assets.ts` | Public images (`/_os/a/<id>`) |
+| `worker/kernel/media.ts` | Public files (`/_os/m/<id>/<name>`, docs/kernel.md section 25) |
 | `worker/kernel/unsubscribe.ts`, `suppression.ts` | The unsubscribe link and provider events (docs/kernel.md section 19) |
 
 Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin publishes a styled page with a form, posts make contacts, the visit is kept, keep rules fill contact fields, an approved thank-you automation thanks each visitor), `scripts/site-snippet.test.ts`, `scripts/deploy.test.ts`.
@@ -28,7 +28,7 @@ visitor ──> example.com (business site Worker)
               └── /_os/* and published page paths ──> env.SIGNOFF.fetch(request)
                                                        └── opensignoff Worker, entrypoint PublicSite
                                                              ├── GET  <page path>           a published page
-                                                             ├── GET  /_os/a/<assetId>       a public image
+                                                             ├── GET  /_os/m/<id>/<name>      a public file
                                                              ├── POST /_os/f<page path>      a form post on that page
                                                              ├── GET, POST /_os/u/<token>    the unsubscribe link
                                                              └── POST /_os/p/<provider>      signed provider events
@@ -79,7 +79,7 @@ The router serves the stored document exactly as approved, with one change: righ
 - **Path rules** (`pagePathProblem` in the contract's validator): starts with `/`, is not `/` itself, at most 100 characters, only lowercase letters, digits, `-` and `/`, no `//`, no trailing `/`. So nothing can be published under `/_os/`.
 - **Checked when asked:** the path, a one-line title of 1 to 200 characters, the HTML, the CSS, the form settings (below), and that every keep rule names one of the plugin's contact fields. The whole document is at most 1,000,000 characters. A path that holds another plugin's page is refused until that page is taken down. A plugin may have at most 10 publish tickets waiting.
 - **The document:** an `html` that starts with `<!doctype html` or `<html` is a whole document, and `css` goes in a `<style>` before `</head>`. Anything else is the body of a document the kernel writes around it with the title and the CSS.
-- **After an Owner's yes:** the page is stored in `published_pages` as the live page at that path, replacing the plugin's earlier page there; images it links at `/_os/a/<id>` become public; a `page.published` line goes to the plugin log. If the plugin no longer holds `gate.publish`, or another plugin's page took the path meanwhile, nothing is published and the ticket shows why.
+- **After an Owner's yes:** the page is stored in `published_pages` as the live page at that path, replacing the plugin's earlier page there; the files it uses at `/_os/m/<id>/<name>` become public (section 11); a `page.published` line goes to the plugin log. If the plugin no longer holds `gate.publish`, or another plugin's page took the path meanwhile, nothing is published and the ticket shows why.
 - **Unpublish:** `GATE.unpublish(path)` takes down the plugin's own page at once. An Owner or a Marketer takes any page down from the app (`POST /api/pages/unpublish`) or MCP (`unpublish_page`), with no sign-off: it removes something from the public and publishes nothing. Visitors get `404` from the next request. Publishing again needs a new approval. Uninstalling a plugin takes its pages down.
 - `GET /api/pages` and MCP `list_public_pages` list the live pages with their full URL, the plugin, when and the sign-off.
 
@@ -125,7 +125,7 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 
 | Method and path | Serves |
 |-----------------|--------|
-| `GET /_os/a/:assetId` | an uploaded image an approved page or email links (section 11) |
+| `GET /_os/m/:fileId/:name` | a file an approved page or email uses (section 11) |
 | `POST /_os/f/*` | a visitor's post on the published page at the rest of the path |
 | `GET /_os/u/:token` | the unsubscribe page (changes nothing) |
 | `POST /_os/u/:token` | an unsubscribe, also the one-click `List-Unsubscribe-Post` target |
@@ -167,7 +167,7 @@ docs/deploy.md has the steps.
 
 ## 11. Public images
 
-A person uploads an image (`POST /api/assets`). Once an approved page or email links it at `/_os/a/<id>` (the kernel finds the links when the ticket is approved), the image is public on the business site and stays public: an email is read long after it is sent. Only raster images (PNG, JPEG, GIF, WebP, AVIF) are served there, with `content-security-policy: default-src 'none'; sandbox` and a five-minute cache. An image no approved page or email links is `404`.
+A file of the workspace's store (docs/kernel.md section 25: uploaded by a person or imported by a plugin) is linked at `/_os/m/<id>/<name>`. When a page or an email is sent for sign-off, the kernel finds the files it uses and the card shows them; the yes makes exactly those public on the business site, and they stay public: an email is read long after it is sent. The router serves a public file from R2 only under its own stored name, with `x-content-type-options: nosniff`, `content-security-policy: default-src 'none'; sandbox` and a one-day cache. Raster images (PNG, JPEG, GIF, WebP, AVIF) are shown inline; SVG, PDF and text files are downloads (`content-disposition: attachment`). A file no approved page or email uses, another name, or another spelling is `404`.
 
 ## 12. Verified and not verified
 

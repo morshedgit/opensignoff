@@ -522,7 +522,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r = req as unknown as ItemTicket;
-      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null };
+      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [] };
     }
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:
@@ -564,7 +564,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     case PUBLISH_SCOPE: {
       const p = req as unknown as PublishTicket;
       const live = a.state === "pending" ? await livePage(env, p.path) : null;
-      return { kind: "page_publish", path: p.path, title: p.title, document: p.document, form: p.form, replaces: live ? { approvalId: live.approvalId, plugin: live.plugin } : null };
+      return { kind: "page_publish", path: p.path, title: p.title, document: p.document, form: p.form, replaces: live ? { approvalId: live.approvalId, plugin: live.plugin } : null, files: p.files ?? [] };
     }
     default:
       return { kind: `unknown:${a.scope}` };

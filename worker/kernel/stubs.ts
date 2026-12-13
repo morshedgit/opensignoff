@@ -42,6 +42,7 @@ import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } fr
 import { askItem, itemStatus, queueSend, sendUnder } from "./sends.ts";
 import { askPublish, unpublishPage } from "./pages.ts";
 import { ActivityInputError, finishActivity, progressActivity, startActivity } from "./activity.ts";
+import { getFile, importFile, listFiles, MediaInputError } from "./media.ts";
 
 export type StubProps = {
   plugin: string;
@@ -83,6 +84,7 @@ export const STUB_CLASSES: Record<string, string> = {
   HTTP: "HttpStub",
   STORE: "StoreStub",
   ACTIVITY: "ActivityStub",
+  MEDIA: "MediaStub",
 };
 
 export function allow(props: StubProps, binding: string, method: string): void {
@@ -405,5 +407,34 @@ export class ActivityStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "ACTIVITY", "finish");
     await spy(this.env, this.ctx.props, "ACTIVITY", "finish", [handle, result ?? null]);
     await activityCall(() => finishActivity(this.env, this.ctx.props.plugin, handle, result));
+  }
+}
+
+// MEDIA (media.read, media.import; issue #262, media.ts): the workspace's
+// files. Details only, never bytes. An import goes through the gateway's
+// checks for this plugin's http.allowedHosts.
+async function mediaCall<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof MediaInputError) throw new Error(`MEDIA: ${err.message}`);
+    throw err;
+  }
+}
+export class MediaStub extends WorkerEntrypoint<KernelEnv, StubProps> {
+  async list(options?: { text?: string; type?: string; after?: string; limit?: number }) {
+    await admit(this.env, this.ctx.props, "MEDIA", "list");
+    await spy(this.env, this.ctx.props, "MEDIA", "list", [options ?? null]);
+    return mediaCall(() => listFiles(this.env, options ?? {}));
+  }
+  async get(id: string) {
+    await admit(this.env, this.ctx.props, "MEDIA", "get");
+    await spy(this.env, this.ctx.props, "MEDIA", "get", [id]);
+    return getFile(this.env, String(id));
+  }
+  async import(request: { url: string; name?: string }) {
+    await admit(this.env, this.ctx.props, "MEDIA", "import");
+    await spy(this.env, this.ctx.props, "MEDIA", "import", [request ?? null]);
+    return mediaCall(() => importFile(this.env, this.ctx.props.plugin, this.ctx.props.http, request));
   }
 }

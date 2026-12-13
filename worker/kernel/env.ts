@@ -16,6 +16,9 @@ export interface KernelEnv {
   EVENT_DELIVERY: Workflow<EventParams>;
   // D1: identity, vault, business graph, plugin registry (schema.ts).
   DB: D1Database;
+  // R2: the workspace's files, one object per file (media.ts, issue #262).
+  // Absent: nothing can be uploaded, imported or served (fails closed).
+  FILES?: R2Bucket;
   // Worker secrets (wrangler.jsonc secrets.required; no value is committed).
   // VAULT_KEY: base64 of 32 random bytes, the AES-256-GCM key of the vault.
   // SETUP_TOKEN: one-time token that lets the first Owner sign up.
@@ -84,6 +87,7 @@ export const KERNEL_ENV_NAMES = [
   "PLUGIN_WORKFLOWS",
   "EVENT_DELIVERY",
   "DB",
+  "FILES",
   "VAULT_KEY",
   "SETUP_TOKEN",
   "PUBLIC_ORIGIN",

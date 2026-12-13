@@ -169,11 +169,12 @@ before(async () => {
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const okr = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
   assert.equal(okr.body.approval.result?.value?.ok, true, JSON.stringify(okr.body));
-  const up = await A.post("/assets", { contentType: "image/png", data: Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64") }, owner);
-  assert.equal(up.status, 201, JSON.stringify(up.body));
-  imageId = up.body.assetId;
+  const up = await fetch(`${k.url.origin}/api/files?name=pic.png`, { method: "POST", headers: { "content-type": "application/octet-stream", origin: k.url.origin, cookie: owner.cookie }, body: Buffer.from("89504e470d0a1a0a0000000d49484452", "hex") });
+  const upBody = (await up.json()) as any;
+  assert.equal(up.status, 201, JSON.stringify(upBody));
+  imageId = upBody.file.id;
   pagePath = `/snip${process.pid % 1000}-holidays`;
-  await publish(name, pagePath, "Holidays", `<img src="/_os/a/${imageId}" alt="pic">`);
+  await publish(name, pagePath, "Holidays", `<img src="/_os/m/${imageId}/pic.png" alt="pic">`);
   await publish(name, shadowPath, "Shadow");
   await publish(name, "/p/deals", "Deals");
 });
@@ -228,10 +229,10 @@ describe("two Workers: the site wearing the snippet, and opensignoff", () => {
   });
 
   test("/_os/* always reaches opensignoff", async () => {
-    const asset = await hit(urlA, `/_os/a/${imageId}`);
+    const asset = await hit(urlA, `/_os/m/${imageId}/pic.png`);
     assert.equal(asset.status, 200);
     assert.equal(asset.headers.get("content-type"), "image/png");
-    const none = await hit(urlA, "/_os/a/0f8fad5b-d9cb-469f-a165-70867728950e");
+    const none = await hit(urlA, "/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/pic.png");
     assert.equal(none.status, 404);
     assert.equal(await none.text(), NOT_FOUND_TEXT, "opensignoff's own 404, not the site's");
   });
@@ -241,13 +242,13 @@ describe("two Workers: the site wearing the snippet, and opensignoff", () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.getSetCookie().length, 0);
     assert.equal(res.headers.get("set-cookie"), null);
-    const asset = await hit(urlA, `/_os/a/${imageId}`, { headers: { cookie: "sid=secret" } });
+    const asset = await hit(urlA, `/_os/m/${imageId}/pic.png`, { headers: { cookie: "sid=secret" } });
     assert.equal(asset.status, 200);
     assert.equal(asset.headers.getSetCookie().length, 0);
   });
 
   test("a path with // gets 404 and is never served as the page", async () => {
-    for (const p of [`/${pagePath}`, pagePath.replace("-holidays", "//holidays"), `/_os//a/${imageId}`]) {
+    for (const p of [`/${pagePath}`, pagePath.replace("-holidays", "//holidays"), `/_os//m/${imageId}/pic.png`]) {
       const res = await hit(urlA, p);
       assert.equal(res.status, 404, p);
       assert.doesNotMatch(await res.text(), /Holidays/);
@@ -262,6 +263,6 @@ describe("two Workers: the site wearing the snippet, and opensignoff", () => {
     // Outside the prefix an unknown path is not forwarded, so a published page there stays hidden.
     assert.equal(await (await hit(urlP, pagePath)).text(), "site 404");
     assert.equal((await hit(urlP, "/p//deals")).status, 404);
-    assert.equal((await hit(urlP, `/_os/a/${imageId}`)).status, 200);
+    assert.equal((await hit(urlP, `/_os/m/${imageId}/pic.png`)).status, 200);
   });
 });

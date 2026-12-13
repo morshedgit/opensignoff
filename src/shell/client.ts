@@ -95,7 +95,11 @@ export type EmailItemPayload = {
   // item names, or the channel's default. Null (or absent on an older
   // ticket) when no sender was set and the channel needs none.
   readonly sender?: FrozenSender | null;
+  // Issue #262: the files the item uses; the yes makes exactly these public.
+  readonly files?: readonly CardFile[];
 };
+// A file a page or an item uses, as the ticket froze it.
+export type CardFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };
 export type FrozenSender = { readonly id: string; readonly channel: string; readonly address: string; readonly name: string | null; readonly replyTo: string | null; readonly default: boolean; readonly checked: string };
 export type SenderAddPayload = {
   readonly kind: "sender_add";
@@ -124,6 +128,8 @@ export type PagePublishPayload = {
   readonly form: { readonly consentText: string | null; readonly tags: readonly string[]; readonly thanksPath: string | null; readonly keep?: readonly KeepRule[] };
   // The page live at this path now, which this one replaces; null when none.
   readonly replaces: { readonly approvalId: string; readonly plugin: string } | null;
+  // Issue #262: the files the page uses; the yes makes exactly these public.
+  readonly files?: readonly CardFile[];
 };
 
 // The business name and address every email's footer carries. Null until an
@@ -311,6 +317,9 @@ export type KindDetail = { readonly summary?: readonly string[]; readonly groups
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[] };
 
+// A file the kernel stored (POST /api/files, worker/kernel/media.ts).
+export type UploadedFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };
+
 export interface KernelClient {
   // The signed-in user. Rejects with status 401 when nobody is signed in.
   me(): Promise<WorkspaceUser>;
@@ -343,6 +352,9 @@ export interface KernelClient {
   requestSender(input: { address: string; name: string; replyTo: string; users: string[] | null }): Promise<{ approvalId: string }>;
   listKeptData(): Promise<readonly KeptDataInfo[]>;
   deleteKeptData(plugin: string): Promise<void>;
+  // Issue #262, Owner or Marketer: adds a file to the workspace's files and
+  // resolves with it (a plugin Form's file field passes its id on).
+  uploadFile(file: Blob, name: string): Promise<UploadedFile>;
   // Query and command actions alike. Resolves with the action's result.
   runAction(plugin: string, action: string, input: Record<string, unknown>): Promise<unknown>;
   listApprovals(filter?: ApprovalFilter): Promise<ShellApproval[]>;
@@ -456,15 +468,21 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
   const seg = encodeURIComponent;
   let kernelContract: string | null = null;
 
-  async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+  // `file`: an upload (issue #262), the bytes themselves as the body.
+  async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, file?: Blob): Promise<T> {
     let res: Response;
     try {
       res = await fetchImpl(root + path, {
         method,
         // The shell's own contract digest: the kernel refuses a
         // state-changing request built for another contract.
-        headers: body === undefined ? { accept: "application/json", [CONTRACT_HEADER]: CONTRACT_DIGEST } : { accept: "application/json", "content-type": "application/json", [CONTRACT_HEADER]: CONTRACT_DIGEST },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers:
+          file !== undefined
+            ? { accept: "application/json", "content-type": "application/octet-stream", "x-file-type": file.type, [CONTRACT_HEADER]: CONTRACT_DIGEST }
+            : body === undefined
+              ? { accept: "application/json", [CONTRACT_HEADER]: CONTRACT_DIGEST }
+              : { accept: "application/json", "content-type": "application/json", [CONTRACT_HEADER]: CONTRACT_DIGEST },
+        body: file !== undefined ? file : body === undefined ? undefined : JSON.stringify(body),
         credentials: "same-origin",
       });
     } catch (err) {
@@ -545,6 +563,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async deleteKeptData(plugin) {
       await call("POST", `/kept-data/${seg(plugin)}/delete`, {});
+    },
+    async uploadFile(file, name) {
+      return (await call<{ file: UploadedFile }>("POST", `/files?name=${seg(name)}`, undefined, file)).file;
     },
     async runAction(plugin, action, input) {
       return (await call<{ result: unknown }>("POST", `/plugins/${seg(plugin)}/actions/${seg(action)}`, { input })).result;

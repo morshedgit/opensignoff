@@ -1,7 +1,7 @@
 // Turns a shell node tree (vdom.ts) into DOM nodes. It uses createElement,
 // createTextNode, setAttribute, appendChild and addEventListener only and
 // never parses HTML, so text stays text.
-import { isPreviewPath, safeUrl, type FormValues, type VNode } from "./vdom.ts";
+import { isPreviewPath, safeUrl, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
 
 // The attributes a preview frame keeps (vdom.ts previewFrame).
 const FRAME_ATTRS = new Set(["title", "class", "referrerpolicy", "loading"]);
@@ -30,11 +30,12 @@ export function toDom(node: VNode, doc: DocLike): Node {
       // A second submit while the first runs does nothing.
       if (form.getAttribute("aria-busy") === "true") return;
       const values = readForm(form, submitter);
+      const files = readFiles(form);
       setBusy(form, true);
       const label = busy ? relabel(submitter ?? firstSubmit(form), busy) : null;
       // A handler that throws at once still ends busy.
       Promise.resolve()
-        .then(() => submit(values))
+        .then(() => submit(values, files))
         .finally(() => {
           setBusy(form, false);
           label?.();
@@ -138,10 +139,21 @@ export function readForm(form: HTMLFormElement, submitter: HTMLButtonElement | n
   const values: FormValues = {};
   for (const control of Array.from(form.elements) as HTMLInputElement[]) {
     if (!control.name || control.tagName === "BUTTON") continue;
+    if (control.type === "file") continue;
     values[control.name] = control.type === "checkbox" ? control.checked : control.value;
   }
   if (submitter && submitter.name) values[submitter.name] = submitter.value;
   return values;
+}
+
+// Issue #262: the file chosen in each file input that has one.
+export function readFiles(form: HTMLFormElement): FormFiles {
+  const files: FormFiles = {};
+  for (const control of Array.from(form.elements) as HTMLInputElement[]) {
+    const f = control.type === "file" && control.name ? control.files?.[0] : undefined;
+    if (f) files[control.name] = f;
+  }
+  return files;
 }
 
 // A handler that throws (a bug: handlers show their own errors) is logged
