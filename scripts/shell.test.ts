@@ -2310,13 +2310,14 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 });
 
 describe("uninstall and kept data (issue #166)", () => {
-  const uninstall = { kind: "plugin_uninstall", fromVersion: "1.0.0", deleteData: false, keepDays: 30, installedVersion: "1.0.0", sameVersion: true, livePages: ["/offers"], pendingTickets: 2, runningWorkflows: 1, credentials: ["API_KEY"] } as const;
+  const uninstall = { kind: "plugin_uninstall", fromVersion: "1.0.0", deleteData: false, keepDays: 30, installedVersion: "1.0.0", sameVersion: true, livePages: ["/offers"], pendingTickets: 2, runningWorkflows: 1, activeSendApprovals: 3, credentials: ["API_KEY"] } as const;
 
   test("the uninstall card lists what stops and offers Approve; a changed version or missing facts withdraw it", () => {
     assert.deepEqual(payloadProblems(uninstall), []);
     const text = textContent(payloadView(uninstall));
     assert.match(text, /2 sign-offs/);
     assert.match(text, /1 run\b/);
+    assert.match(text, /Its approved sends end: 3 approvals/);
     assert.match(text, /\/offers/);
     assert.match(text, /API_KEY/);
     assert.match(text, /kept for 30 days/);
