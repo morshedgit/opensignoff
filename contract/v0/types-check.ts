@@ -68,6 +68,14 @@ export const copied: Promise<MediaFile> = importer.MEDIA.import({ url: "https://
 // @ts-expect-error media.import does not grant reading the list
 importer.MEDIA.list();
 
+declare const tagger: PluginEnv<"media.fields">;
+export const fileValues: Promise<Readonly<Record<string, string | number | boolean | readonly string[]>> | null> = tagger.MEDIA.getFileFields("f1");
+tagger.MEDIA.setFileFields("f1", { alt: "A red door", tags: ["door", "red"], width: 800, note: null });
+// @ts-expect-error media.fields does not grant reading the list
+tagger.MEDIA.list();
+// @ts-expect-error a value is text, a number, true or false, or a list of tags
+tagger.MEDIA.setFileFields("f1", { alt: { text: "A red door" } });
+
 declare const none: PluginEnv<never>;
 // @ts-expect-error a plugin with no scopes has no stubs
 none.CRM;

@@ -21,7 +21,7 @@
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -43,6 +43,7 @@ import { askItem, itemStatus, queueSend, sendUnder } from "./sends.ts";
 import { askPublish, unpublishPage } from "./pages.ts";
 import { ActivityInputError, finishActivity, progressActivity, startActivity } from "./activity.ts";
 import { getFile, importFile, listFiles, MediaInputError } from "./media.ts";
+import { getOwnFileFields, setFileFields } from "./file-fields.ts";
 
 export type StubProps = {
   plugin: string;
@@ -437,5 +438,17 @@ export class MediaStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "MEDIA", "import");
     await spy(this.env, this.ctx.props, "MEDIA", "import", [request ?? null]);
     return mediaCall(() => importFile(this.env, this.ctx.props.plugin, this.ctx.props.http, request));
+  }
+  // media.fields (issue #295): only the file fields the installed manifest
+  // declares, under this plugin's name (file-fields.ts).
+  async getFileFields(fileId: string) {
+    await admit(this.env, this.ctx.props, "MEDIA", "getFileFields");
+    await spy(this.env, this.ctx.props, "MEDIA", "getFileFields", [fileId]);
+    return mediaCall(async () => getOwnFileFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), fileId));
+  }
+  async setFileFields(fileId: string, values: Record<string, FileFieldValue | null>) {
+    await admit(this.env, this.ctx.props, "MEDIA", "setFileFields");
+    await spy(this.env, this.ctx.props, "MEDIA", "setFileFields", [fileId, values]);
+    return mediaCall(async () => setFileFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), fileId, values, null));
   }
 }

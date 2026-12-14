@@ -89,7 +89,8 @@
           "gate.publish",
           "activity.report",
           "media.read",
-          "media.import"
+          "media.import",
+          "media.fields"
         ]
       }
     },
@@ -416,6 +417,50 @@
               "minLength": 1,
               "maxLength": 80
             }
+          }
+        }
+      }
+    },
+    "media": {
+      "description": "Added since 0.7 (issue #295): what this plugin adds to the app's Media screen. fields: details it keeps on the workspace's files (alt text, tags, a folder), shown and edited on a file's details in Media under this plugin's name, searched and filtered there; the plugin reads and writes only its own (MEDIA.getFileFields, MEDIA.setFileFields), with the scope media.fields. actions: up to 4 of its actions, buttons on a file's details and in each file's menu, called with { fileId, ...input }.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/fileField"
+          }
+        },
+        "actions": {
+          "description": "Names of this plugin's own actions. Each inputSchema has a fileId property; an action's input fields are asked for in a dialog.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
+        }
+      }
+    },
+    "contacts": {
+      "description": "Added since 0.7 (issue #295): what this plugin adds to the app's Contacts screens. actions: up to 4 of its actions, buttons on a contact's page and in each contact's menu in the list, called with { contactId, ...input }.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "actions": {
+          "description": "Names of this plugin's own actions. Each inputSchema has a contactId property; an action's input fields are asked for in a dialog.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
           }
         }
       }
@@ -1085,6 +1130,60 @@
     }
   },
   "$defs": {
+    "fileField": {
+      "description": "A detail a plugin keeps on files (issue #295), typed like a store field: text (one line, at most max characters, 200 by default), longtext (at most max, 2000 by default), number (min, max), boolean, date (YYYY-MM-DD), choice (one of options) or tags (a list of 1 to 20 tags, each one line of 1 to 40 characters). The app filters Media by choice and tags fields.",
+      "type": "object",
+      "required": [
+        "name",
+        "title",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/identifier"
+        },
+        "title": {
+          "description": "The label on the file's details and the consent screen, for example \"Alt text\".",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "type": {
+          "enum": [
+            "text",
+            "longtext",
+            "number",
+            "boolean",
+            "date",
+            "choice",
+            "tags"
+          ]
+        },
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      }
+    },
     "actionInput": {
       "description": "An input of an action (issue #289), checked as a store field of the same type: text, longtext, html, json, number, boolean, date (YYYY-MM-DD), choice (one of options), link (the id of a thing of kind to) or image (the id of a raster image in the workspace's files; added since 0.7, issue #288).",
       "type": "object",
