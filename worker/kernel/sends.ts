@@ -31,6 +31,7 @@ import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendRe
 import { CORE_EVENTS, effectiveScopes, pagePathProblem, TRIGGER_PATHS_MAX, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
+import { recordContactEvent } from "./contact-events.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
@@ -596,7 +597,7 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
 // Delivery (right after a send, and the cron)
 // ---------------------------------------------------------------------------
 
-type SendRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; address: string; purpose: "marketing" | "transactional"; subject: string; html: string; text: string };
+type SendRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; address: string; purpose: "marketing" | "transactional"; subject: string; html: string; text: string; step: string | null };
 
 export const PER_RUN = 50;
 export const RUN_MS = 50_000;
@@ -695,6 +696,8 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     summary: `Email "${s.subject}" sent to ${s.address}, under approval ${s.approval_id}`.slice(0, 1000),
     data: { channel: ch.channel.name, plugin: s.plugin, approvalId: s.approval_id, item: s.item_id, sendId: s.id, providerRef: res.providerRef },
   });
+  // The per-contact event record (issue #307): a flow's conditions read it.
+  await recordContactEvent(env, { contactId: contact.id, type: "email.sent", itemId: s.item_id, step: s.step });
   return "next";
 }
 

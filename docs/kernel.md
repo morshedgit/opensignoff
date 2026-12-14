@@ -388,3 +388,15 @@ Issue #297 (docs/contract.md section 6b, docs/shell.md section 3h). An editor is
 - **Theme logos.** An installed theme's logo, or one in an install or upgrade waiting for sign-off, cannot get a new version (`409 file.in_use`): the app shows a logo at its current version, and the logo changes only with a new sign-off of the theme.
 - **File addresses the kernel would not see.** A page ask, an item ask and a send under an approval are refused when a file address is written with HTML character references or as a relative path (`hiddenFileRefProblem` in `media.ts`), since such an address would load unpinned and off the card.
 - **Not verified:** a real browser drawing the bytes from `readFile` on a canvas in the frame and saving them (the tests send the bytes to the route and the channel directly).
+
+## 30. Flows and the per-contact event record
+
+Issue #307. `contact-events.ts` and `flows.ts`.
+
+### The per-contact event record
+
+`contact_events` holds what happened to a contact, one row per thing: `contact_id`, `type` (a dotted event name, the same name the trigger catalogue uses: `form.sent`, `email.sent`, `email.clicked`, `contact.tagged`, ...), optionally `item_id` (the approvable item it is about: an email sent under it, a link in it clicked), `step` (the flow step that email was sent at, with its pass: `again#2`) and `event_id` (the stored event, when one was emitted), and `at`. A flow's conditions and exits read it; nothing else does, and none of it is shown as text.
+
+- **Writing.** Any part of the kernel that learns something about a contact calls `recordContactEvent(env, { contactId, type, itemId?, step?, eventId?, at? })`. A failure to record never fails the write that caused it. Writers now: a form post (`form.sent`, with its event id) and a delivered email (`email.sent`, with its item and step). Other events about a contact (contact writes, email engagement) are recorded by the code that raises them, with the same call.
+- **Reading.** `contactEventSince(env, contactId, type, since, itemId?)`: whether such an event was recorded at or after `since`, optionally only one about that item.
+- **With the contact.** Deleting a contact on request deletes its rows (section 20); a merge moves them to the kept contact (section 29).

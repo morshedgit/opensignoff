@@ -672,6 +672,52 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX approval_files_version ON approval_files (file_id, version)`,
     ],
   },
+  {
+    // Issue #307 (flows.ts, contact-events.ts, docs/kernel.md section 30):
+    // - contact_events: what happened to a contact, one row per thing, read
+    //   by a flow's conditions and exits ("event E happened for this person
+    //   since step S"). Any part of the kernel that records an event about
+    //   a contact writes here (recordContactEvent).
+    // - flow_runs: one row per person a flow runs for, unique on the item,
+    //   the triggering event and the contact, so a second delivery of the
+    //   same event starts no second run.
+    // - item_approvals.flow: the flow the ask froze, as JSON; NULL for an
+    //   item without one.
+    // - sends.step: the flow step an email was sent at, with its pass
+    //   ("again#2"); NULL outside a flow.
+    name: "0046_flows",
+    statements: [
+      `CREATE TABLE contact_events (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        item_id TEXT,
+        step TEXT,
+        event_id TEXT,
+        at TEXT NOT NULL
+      )`,
+      `CREATE INDEX contact_events_contact ON contact_events (contact_id, type, at)`,
+      `CREATE TABLE flow_runs (
+        id TEXT PRIMARY KEY,
+        approval_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        contact_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('running', 'waiting', 'done', 'exited')),
+        step TEXT,
+        reason TEXT,
+        sent INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (item_id, event_id, contact_id)
+      )`,
+      `CREATE INDEX flow_runs_contact ON flow_runs (contact_id)`,
+      `CREATE INDEX flow_runs_approval ON flow_runs (approval_id, state)`,
+      `ALTER TABLE item_approvals ADD COLUMN flow TEXT`,
+      `ALTER TABLE sends ADD COLUMN step TEXT`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names
