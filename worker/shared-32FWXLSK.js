@@ -6365,6 +6365,7 @@ var manifest_schema_default = {
           "crm.fields.write",
           "events.emit",
           "events.subscribe",
+          "forms.read",
           "workflows.run",
           "approvals.request",
           "http.read",
@@ -6745,7 +6746,7 @@ var manifest_schema_default = {
                 $ref: "#/$defs/menu"
               },
               approval: {
-                description: `Items of this kind need a sign-off before the plugin sends anything under them (needs gate.send). Asking (GATE.ask, or request_send_approval over MCP) freezes a digest of the item, fixes the recipients and puts one card in the inbox. Once an Owner or a Marketer approves it, the plugin sends each person's own email with GATE.send({ under: <item id>, to, subject, html, text }), with no further sign-off, at most once per contact (or per form post). Any save that changes the item ends its approval. purpose: marketing (the default: consent and the unsubscribe footer) or transactional. card.fields: this kind's fields the card lists. card.samples: one of this plugin's View ids, shown on the card in a sealed frame with { id } (the item's id), for example the email rendered for a few recipients. Exactly one of audience (one of this kind's json fields, holding a list of contact ids or a contact search { tags?, fields?, event? }) or on ("form.sent": an automation, which may send to the contact of each later form post on this plugin's pages, once per post). sender (optional): one of this kind's text fields, holding the address of one of the workspace's sender identities (list_senders over MCP); the ask freezes it and shows it on the card, every send under the item goes from it, and an empty field means the channel's default sender.`,
+                description: `Items of this kind need a sign-off before the plugin sends anything under them (needs gate.send). Asking (GATE.ask, or request_send_approval over MCP) freezes a digest of the item, fixes the recipients and puts one card in the inbox. Once an Owner or a Marketer approves it, the plugin sends each person's own email with GATE.send({ under: <item id>, to, subject, html, text }), with no further sign-off, at most once per contact (or per form post). Any save that changes the item ends its approval. purpose: marketing (the default: consent and the unsubscribe footer) or transactional. card.fields: this kind's fields the card lists. card.samples: one of this plugin's View ids, shown on the card in a sealed frame with { id } (the item's id), for example the email rendered for a few recipients. Exactly one of audience (one of this kind's json fields, holding a list of contact ids or a contact search { tags?, fields?, event? }) or on ({ event: "form.sent", filter: <a json field> }: an automation, which may send to the contact of each later form post matching the trigger frozen at the ask, once per post). sender (optional): one of this kind's text fields, holding the address of one of the workspace's sender identities (list_senders over MCP); the ask freezes it and shows it on the card, every send under the item goes from it, and an empty field means the channel's default sender.`,
                 type: "object",
                 additionalProperties: false,
                 required: [
@@ -6784,9 +6785,23 @@ var manifest_schema_default = {
                     $ref: "#/$defs/identifier"
                   },
                   on: {
-                    enum: [
-                      "form.sent"
-                    ]
+                    description: `An automation's trigger (issue #276): the core event it answers and the name of one of this kind's json fields holding the filter. For form.sent the filter is a page path, a list of up to 20 paths, or "*" for any form; asking freezes it with the plugin that published each page, and the card shows it.`,
+                    type: "object",
+                    additionalProperties: false,
+                    required: [
+                      "event",
+                      "filter"
+                    ],
+                    properties: {
+                      event: {
+                        enum: [
+                          "form.sent"
+                        ]
+                      },
+                      filter: {
+                        $ref: "#/$defs/identifier"
+                      }
+                    }
                   },
                   sender: {
                     $ref: "#/$defs/identifier"
@@ -6888,13 +6903,22 @@ var manifest_schema_default = {
       }
     },
     theme: {
-      description: "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
+      description: "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo; and (added since 0.7, issue #277) the default mode, warning, canvas and strong-border colours, ink primary buttons, density, letter-spacing, figures and a small radius. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
       type: "object",
       additionalProperties: false,
       required: [
         "colors"
       ],
       properties: {
+        mode: {
+          description: "The appearance a person sees until they choose one in Settings, Appearance (remembered per browser): system (the device's setting, the default), light or dark.",
+          type: "string",
+          enum: [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         colors: {
           type: "object",
           additionalProperties: false,
@@ -6940,6 +6964,18 @@ var manifest_schema_default = {
                 },
                 border: {
                   $ref: "#/$defs/themeColor"
+                },
+                warning: {
+                  description: "Optional: the waiting and pending colour; text, so it must meet WCAG AA on the background and the surface (and the canvas).",
+                  $ref: "#/$defs/themeColor"
+                },
+                canvas: {
+                  description: "Optional: the content panel's colour, when it differs from the background; the text colours must meet WCAG AA on it.",
+                  $ref: "#/$defs/themeColor"
+                },
+                borderStrong: {
+                  description: "Optional: the border of inputs and buttons, and hover borders.",
+                  $ref: "#/$defs/themeColor"
                 }
               }
             },
@@ -6979,6 +7015,18 @@ var manifest_schema_default = {
                   $ref: "#/$defs/themeColor"
                 },
                 border: {
+                  $ref: "#/$defs/themeColor"
+                },
+                warning: {
+                  description: "Optional: the waiting and pending colour; text, so it must meet WCAG AA on the background and the surface (and the canvas).",
+                  $ref: "#/$defs/themeColor"
+                },
+                canvas: {
+                  description: "Optional: the content panel's colour, when it differs from the background; the text colours must meet WCAG AA on it.",
+                  $ref: "#/$defs/themeColor"
+                },
+                borderStrong: {
+                  description: "Optional: the border of inputs and buttons, and hover borders.",
                   $ref: "#/$defs/themeColor"
                 }
               }
@@ -7063,6 +7111,11 @@ var manifest_schema_default = {
           type: "string",
           pattern: "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
         },
+        radiusSmall: {
+          description: "Corner radius of badges and inputs, px or rem, 0 to 32px.",
+          type: "string",
+          pattern: "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
+        },
         shadows: {
           description: 'Up to 3 layers of "x y blur [spread] #colour" each, in px; the colour may have an alpha.',
           type: "object",
@@ -7081,6 +7134,49 @@ var manifest_schema_default = {
               maxLength: 120
             }
           }
+        },
+        buttons: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            primary: {
+              description: "accent (the default): primary buttons in the accent colour. ink: filled with the text colour, labelled in the background colour; that pair must meet WCAG AA.",
+              type: "string",
+              enum: [
+                "accent",
+                "ink"
+              ]
+            }
+          }
+        },
+        density: {
+          description: "comfortable (the default) or compact: 32px menu rows, 34px buttons, 38px inputs and tighter table rows.",
+          type: "string",
+          enum: [
+            "comfortable",
+            "compact"
+          ]
+        },
+        tracking: {
+          description: "Letter-spacing of headings and body text, in em, from -0.05em to 0.05em.",
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            heading: {
+              $ref: "#/$defs/themeTracking"
+            },
+            body: {
+              $ref: "#/$defs/themeTracking"
+            }
+          }
+        },
+        numbers: {
+          description: "Digits across the app: proportional or tabular (each the same width, for columns of figures).",
+          type: "string",
+          enum: [
+            "proportional",
+            "tabular"
+          ]
         },
         logo: {
           description: "The id of an image a person uploaded.",
@@ -7281,6 +7377,11 @@ var manifest_schema_default = {
       description: "A length in px or rem.",
       type: "string",
       pattern: "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
+    },
+    themeTracking: {
+      description: "Letter-spacing in em, from -0.05em to 0.05em.",
+      type: "string",
+      pattern: "^-?0(\\.[0-9]{1,3})?em$"
     },
     fontStack: {
       description: "Family names separated by commas; quote names with spaces.",
@@ -7897,28 +7998,40 @@ var scopes_default = {
   coreEvents: [
     {
       type: "crm.contact.created",
-      requires: "crm.contacts.read",
+      requires: [
+        "crm.contacts.read"
+      ],
       description: "A contact was added."
     },
     {
       type: "crm.contact.updated",
-      requires: "crm.contacts.read",
+      requires: [
+        "crm.contacts.read"
+      ],
       description: "A contact's details changed."
     },
     {
       type: "crm.contact.deleted",
-      requires: "crm.contacts.read",
+      requires: [
+        "crm.contacts.read"
+      ],
       description: "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion."
     },
     {
       type: "crm.timeline.appended",
-      requires: "crm.timeline.read",
+      requires: [
+        "crm.timeline.read"
+      ],
       description: "An entry was added to a contact's history."
     },
     {
       type: "form.sent",
-      requires: "gate.publish",
-      description: "A visitor sent a form on a page this plugin published. Only the plugin that published the page gets it. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend)."
+      requires: [
+        "forms.read",
+        "crm.contacts.read"
+      ],
+      own: "gate.publish",
+      description: "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend)."
     }
   ],
   scopes: [
@@ -8008,6 +8121,16 @@ var scopes_default = {
       requiresApproval: false,
       title: "React to events",
       consent: "Be told when the events listed in its manifest happen, and receive the details that come with each event. An event that its plugin marks as carrying contact or timeline details reaches it only if it may also read those. Other events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
+    },
+    {
+      name: "forms.read",
+      binding: null,
+      methods: [],
+      implies: [],
+      effect: "read",
+      requiresApproval: false,
+      title: "Read what visitors type into your forms",
+      consent: "Reads what visitors type into your forms, on any page of your site, whichever plugin published it: each post's answers, the visit it came from and the contact it made. With it, the plugin can react to a form, for example with an automated email you approve."
     },
     {
       name: "workflows.run",
@@ -8391,6 +8514,12 @@ var THEME_COLORS = ["background", "surface", "text", "muted", "accent", "danger"
 var TYPE_STEPS = ["xs", "sm", "base", "lg", "xl", "xxl"];
 var SPACE_STEPS = ["xs", "sm", "md", "lg", "xl"];
 var SHADOW_LEVELS = ["sm", "md", "lg"];
+var OPTIONAL_COLORS = ["warning", "canvas", "borderStrong"];
+var THEME_MODES = ["system", "light", "dark"];
+var PRIMARY_BUTTONS = ["accent", "ink"];
+var DENSITIES = ["comfortable", "compact"];
+var NUMBER_STYLES = ["proportional", "tabular"];
+var TRACKING_BOUND = 0.05;
 var COLOR_VAR = {
   background: "--os-bg",
   surface: "--os-surface",
@@ -8399,12 +8528,19 @@ var COLOR_VAR = {
   accent: "--os-accent",
   danger: "--os-danger",
   success: "--os-success",
-  border: "--os-border"
+  border: "--os-border",
+  warning: "--os-warning",
+  canvas: "--os-canvas",
+  borderStrong: "--os-border-strong"
+};
+var DENSITY_VARS = {
+  comfortable: { "--os-row-menu": "44px", "--os-row-button": "44px", "--os-row-input": "40px", "--os-cell-pad": "10px" },
+  compact: { "--os-row-menu": "32px", "--os-row-button": "34px", "--os-row-input": "38px", "--os-cell-pad": "6px" }
 };
 var DEFAULT_THEME = {
   colors: {
-    light: { background: "#f4f2f7", surface: "#fefdfe", text: "#221a26", muted: "#62586a", accent: "#7a2e6e", danger: "#a3261c", success: "#7a2e6e", border: "#ddd7e3" },
-    dark: { background: "#151118", surface: "#1e1922", text: "#eee8f1", muted: "#b0a6b8", accent: "#e29ad6", danger: "#ff9a8f", success: "#e29ad6", border: "#352d3b" }
+    light: { background: "#f4f2f7", surface: "#fefdfe", text: "#221a26", muted: "#62586a", accent: "#7a2e6e", danger: "#a3261c", success: "#7a2e6e", border: "#ddd7e3", warning: "#7a4a00", borderStrong: "#8a7f93" },
+    dark: { background: "#151118", surface: "#1e1922", text: "#eee8f1", muted: "#b0a6b8", accent: "#e29ad6", danger: "#ff9a8f", success: "#e29ad6", border: "#352d3b", warning: "#edbb5a", borderStrong: "#7f7489" }
   },
   fonts: {
     body: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
@@ -8458,7 +8594,19 @@ function themeProblems(t4) {
   const bad12 = (path, message2) => out.push({ code: "manifest.theme", path: `/theme${path}`, message: message2 });
   for (const mode of ["light", "dark"]) {
     for (const c2 of THEME_COLORS) if (!COLOR.test(t4.colors[mode][c2] ?? "")) bad12(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+    for (const c2 of OPTIONAL_COLORS) {
+      const v = t4.colors[mode][c2];
+      if (v !== void 0 && !COLOR.test(v)) bad12(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+    }
   }
+  const oneOf = (path, v, values) => {
+    if (v !== void 0 && !values.includes(v)) bad12(path, `one of ${values.map((x2) => `"${x2}"`).join(", ")}`);
+  };
+  oneOf("/mode", t4.mode, THEME_MODES);
+  oneOf("/buttons/primary", t4.buttons?.primary, PRIMARY_BUTTONS);
+  oneOf("/density", t4.density, DENSITIES);
+  oneOf("/numbers", t4.numbers, NUMBER_STYLES);
+  for (const [k2, v] of Object.entries(t4.tracking ?? {})) if (trackingEm(v) === null) bad12(`/tracking/${k2}`, `letter-spacing in em, from -${TRACKING_BOUND}em to ${TRACKING_BOUND}em`);
   for (const [k2, v] of Object.entries(t4.fonts ?? {})) {
     if (k2 === "google") {
       for (const [i4, f3] of v.entries()) {
@@ -8477,6 +8625,7 @@ function themeProblems(t4) {
   for (const [k2, v] of Object.entries(t4.type ?? {})) length(`/type/${k2}`, v, BOUNDS.type);
   for (const [k2, v] of Object.entries(t4.space ?? {})) length(`/space/${k2}`, v, BOUNDS.space);
   if (t4.radius !== void 0) length("/radius", t4.radius, BOUNDS.radius);
+  if (t4.radiusSmall !== void 0) length("/radiusSmall", t4.radiusSmall, BOUNDS.radius);
   for (const [k2, v] of Object.entries(t4.shadows ?? {})) {
     const layers = v.split(",").map((l2) => l2.trim());
     if (layers.length > 3 || layers.some((l2) => !SHADOW_LAYER.test(l2))) bad12(`/shadows/${k2}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
@@ -8487,14 +8636,31 @@ function themeProblems(t4) {
     const p = t4.colors[mode];
     const lighter = luminance(p.background) > luminance(p.text);
     if (lighter !== (mode === "light")) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/background`, message: mode === "light" ? "in light mode the background must be lighter than the text" : "in dark mode the background must be darker than the text" });
-    for (const on of ["background", "surface"]) {
-      for (const c2 of TEXT_COLORS) {
+    const grounds = ["background", "surface", ...p.canvas !== void 0 ? ["canvas"] : []];
+    const colors = [...TEXT_COLORS, ...p.warning !== void 0 ? ["warning"] : []];
+    for (const on of grounds) {
+      for (const c2 of colors) {
         const ratio = contrast(p[c2], p[on]);
         if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/${c2}`, message: `${c2} on ${on} in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
       }
     }
+    if (t4.buttons?.primary === "ink") {
+      const ratio = contrast(p.background, inkHover(p.text, p.background));
+      if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: "/theme/buttons/primary", message: `an ink button's label (background on the hovered text colour) in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
+    }
   }
   return out;
+}
+var TRACKING = /^(-?)(\d(?:\.\d{1,3})?)em$/;
+function trackingEm(v) {
+  const m = typeof v === "string" ? TRACKING.exec(v) : null;
+  if (!m) return null;
+  const n3 = Number(m[2]) * (m[1] ? -1 : 1);
+  return Math.abs(n3) <= TRACKING_BOUND ? n3 : null;
+}
+var INK_HOVER = 0.14;
+function inkHover(text2, background) {
+  return mix(text2, background, 1 - INK_HOVER);
 }
 function mix(a2, b3, w) {
   const [x2, y] = [rgb(a2), rgb(b3)];
@@ -8518,6 +8684,21 @@ function themeVars(t4, mode) {
   vars["--os-fill"] = softTint(p.border, p.background, 0.5, [p.text, p.muted]);
   vars["--os-danger-soft"] = softTint(p.danger, p.surface, 0.12, [p.text, p.danger]);
   vars["--os-success-soft"] = softTint(p.success, p.surface, 0.14, [p.text, p.success]);
+  const warning = p.warning ?? p.text;
+  vars["--os-warning"] = full(warning);
+  vars["--os-warning-soft"] = softTint(p.warning ?? "#d99a00", p.surface, 0.18, [p.text, warning]);
+  vars["--os-canvas"] = full(p.canvas ?? p.surface);
+  vars["--os-border-strong"] = full(p.borderStrong ?? p.muted);
+  const ink = t4?.buttons?.primary === "ink";
+  vars["--os-primary"] = ink ? vars["--os-text"] : vars["--os-accent"];
+  vars["--os-on-primary"] = ink ? vars["--os-bg"] : vars["--os-on-accent"];
+  Object.assign(vars, DENSITY_VARS[t4?.density ?? "comfortable"]);
+  for (const k2 of ["heading", "body"]) {
+    const em = trackingEm(t4?.tracking?.[k2]);
+    if (em !== null) vars[`--os-tracking-${k2}`] = `${em}em`;
+  }
+  if (t4?.numbers) vars["--os-numbers"] = t4.numbers === "tabular" ? "tabular-nums" : "normal";
+  if (t4?.radiusSmall) vars["--os-radius-small"] = t4.radiusSmall;
   const fonts = { ...d.fonts, ...t4?.fonts ?? {} };
   vars["--os-font"] = fonts.body;
   vars["--os-font-heading"] = t4?.fonts?.heading ?? t4?.fonts?.body ?? d.fonts.heading;
@@ -8533,10 +8714,17 @@ function googleFontsHref(t4) {
   if (!families.length) return null;
   return `https://fonts.googleapis.com/css2?${families.map((f3) => `family=${f3.replace(/ /g, "+")}:wght@400`).join("&")}&display=swap`;
 }
-function themeCss(t4, selector = ":root") {
-  const block = (vars) => Object.entries(vars).map(([k2, v]) => `${k2}: ${v};`).join(" ");
+var MODE_ATTR = "data-mode";
+function themeCss(t4, selector = ":root", extra) {
+  const block = (mode2) => Object.entries({ ...themeVars(t4, mode2), ...extra?.(mode2) ?? {} }).map(([k2, v]) => `${k2}: ${v};`).join(" ");
   const href = googleFontsHref(t4);
-  const lines = [`${selector} { ${block(themeVars(t4, "light"))} }`, `@media (prefers-color-scheme: dark) { ${selector} { ${block(themeVars(t4, "dark"))} } }`];
+  const s3 = selector;
+  const dark = block("dark");
+  const unset = `${s3}:not([${MODE_ATTR}])`;
+  const mode = t4?.mode ?? "system";
+  const always = [`${s3}[${MODE_ATTR}="dark"]`, ...mode === "dark" ? [unset] : []];
+  const device = [`${s3}[${MODE_ATTR}="system"]`, ...mode === "system" ? [unset] : []];
+  const lines = [`${s3} { ${block("light")} }`, `${always.join(", ")} { ${dark} }`, `@media (prefers-color-scheme: dark) { ${device.join(", ")} { ${dark} } }`];
   if (href) lines.unshift(`@import url("${href}");`);
   return `${lines.join("\n")}
 `;
@@ -9078,7 +9266,7 @@ function checkManifest(m, add) {
     if (!RESERVED_NAMES.includes(area)) return;
     const core = CORE_EVENTS.find((e3) => e3.type === type);
     if (!core) add("manifest.event-unknown", F, `/events/subscribes/${i4}`, `"${type}" is not a core event; core events are ${CORE_EVENTS.map((e3) => e3.type).join(", ")}`);
-    else needScope(core.requires, `/events/subscribes/${i4}`, `subscribing to ${type}`);
+    else if (!(core.own && scopes.has(core.own))) for (const r3 of core.requires) needScope(r3, `/events/subscribes/${i4}`, `subscribing to ${type}${core.own ? ` (or, for its own pages only, "${core.own}")` : ""}`);
   });
   if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
   if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
@@ -9176,10 +9364,11 @@ function checkStore(m, add) {
       ap.card.fields.forEach((f3, j) => {
         if (!names.has(f3)) bad12(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
       });
-      if (ap.audience === void 0 === (ap.on === void 0)) bad12(at, "give exactly one of audience (who it goes to) or on (the event an automation answers)");
+      if (ap.audience === void 0 === (ap.on === void 0)) bad12(at, "give exactly one of audience (who it goes to) or on (the trigger an automation answers)");
       if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad12(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
       if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad12(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
-      if (ap.on !== void 0 && !(m.events?.subscribes ?? []).includes(ap.on)) bad12(`${at}/on`, `the plugin must subscribe to ${ap.on} (events.subscribes), or the automation could never send`);
+      if (ap.on !== void 0 && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad12(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the automation could never send`);
+      if (ap.on !== void 0 && k2.fields.find((f3) => f3.name === ap.on.filter)?.type !== "json") bad12(`${at}/on/filter`, `filter must name one of ${k2.name}'s json fields (the trigger's filter: a page path, a list of paths, or "*" for any form)`);
     }
     const d = k2.detail;
     if (d) {
@@ -9196,14 +9385,26 @@ function checkStore(m, add) {
 }
 function eventReadScopes(type, emitters) {
   const core = CORE_EVENTS.find((e3) => e3.type === type);
-  if (core) return [core.requires];
+  if (core) return core.requires;
   const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
   if (!emitter) return [];
   return emitter.events?.emits?.find((e3) => e3.type === type)?.readScopes ?? [];
 }
+var TRIGGER_PATHS_MAX = 20;
+function triggerText(t4) {
+  const f3 = t4 && typeof t4 === "object" ? t4.filter : void 0;
+  const own = t4 && typeof t4 === "object" ? t4.plugin : void 0;
+  if (f3 === "*") return typeof own === "string" ? `any form on a page plugin ${own} publishes` : "any form on your site";
+  if (!Array.isArray(f3) || f3.length === 0 || !f3.every((p) => p && typeof p === "object" && typeof p.path === "string" && typeof p.plugin === "string")) return "a form the approval does not name (an unknown trigger)";
+  return `the form ${f3.map((p) => `on ${p.path}, published by plugin ${p.plugin}`).join(", or ")}`;
+}
+function holdsOwnScope(held, type) {
+  const own = CORE_EVENTS.find((e3) => e3.type === type)?.own;
+  return !!own && held.includes(own);
+}
 function missingEventScopes(subscriber, emitters) {
   const held = effectiveScopes(subscriber.scopes);
-  return (subscriber.events?.subscribes ?? []).map((type) => ({ type, missing: eventReadScopes(type, emitters).filter((s3) => !held.includes(s3)) })).filter((x2) => x2.missing.length > 0);
+  return (subscriber.events?.subscribes ?? []).filter((type) => !holdsOwnScope(held, type)).map((type) => ({ type, missing: eventReadScopes(type, emitters).filter((s3) => !held.includes(s3)) })).filter((x2) => x2.missing.length > 0);
 }
 var roleMayRun = (action, role) => action.roles === void 0 || action.roles.includes(role);
 var MAX_PAGE_PATH = 100;
@@ -9402,7 +9603,7 @@ function checkWorker(source, add) {
   for (const m of code.matchAll(/(?:^|[^\w$.])import\s*(["'])([^"'\n]*)\1/g)) {
     add("worker.import", F, lineOf(m.index), importMessage(m[2]));
   }
-  for (const m of code.matchAll(/\bimport\s*\(/g)) add("worker.dynamic-import", F, lineOf(m.index), "dynamic import() is not allowed");
+  for (const m of code.matchAll(/(?<![\w$])(?<!(?<!\.\.)\.)import\s*\(/g)) add("worker.dynamic-import", F, lineOf(m.index), "dynamic import() is not allowed");
   for (const m of code.matchAll(/\brequire\s*\(/g)) add("worker.require", F, lineOf(m.index), "require() is not allowed");
   if (!/(?:^|[\s;{}])export\s+default\b/.test(code)) add("worker.default-export", F, "", "worker.ts must `export default { actions: { ... } } satisfies Plugin<Scopes>`");
 }
@@ -10723,6 +10924,18 @@ var KERNEL_MIGRATIONS = [
     // when it has none. The icon itself stays in the supervisor's bundle.
     name: "0041_plugin_icons",
     statements: [`ALTER TABLE plugins ADD COLUMN icon TEXT`]
+  },
+  {
+    // Issue #276 (docs/store.md section 9): an automation names its trigger,
+    // frozen at the ask as JSON ({ event, filter }) in item_approvals.on_trigger
+    // in place of the bare event name. Nothing had shipped: automation
+    // approvals still open end, and the old column goes.
+    name: "0042_automation_triggers",
+    statements: [
+      `UPDATE item_approvals SET state = 'withdrawn', reason = 'Automations now name their trigger. Ask again.', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE on_event IS NOT NULL AND state IN ('pending', 'active')`,
+      `ALTER TABLE item_approvals DROP COLUMN on_event`,
+      `ALTER TABLE item_approvals ADD COLUMN on_trigger TEXT`
+    ]
   }
 ];
 var SchemaAheadError = class extends Error {
@@ -11246,18 +11459,19 @@ async function loadEvent(env, eventId) {
   };
 }
 var causeForHandler = (ev, plugin) => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin] });
-async function subscribersOf(env, type, chain = []) {
+async function subscribersOf(env, type, chain = [], causedBy = null) {
   const installed = await installedPlugins(env);
   const needs = eventReadScopes(type, installed.map((p) => p.manifest));
-  return installed.filter((p) => !chain.includes(p.name) && mayReceive(p.manifest, type, needs)).map((p) => p.name);
+  return installed.filter((p) => !chain.includes(p.name) && mayReceive(p.manifest, type, needs, causedBy)).map((p) => p.name);
 }
-var mayReceive = (m, type, needs) => {
+var mayReceive = (m, type, needs, causedBy) => {
   const scopes = effectiveScopes(m.scopes);
-  return scopes.includes("events.subscribe") && (m.events?.subscribes ?? []).includes(type) && needs.every((s3) => scopes.includes(s3));
+  if (!scopes.includes("events.subscribe") || !(m.events?.subscribes ?? []).includes(type)) return false;
+  return needs.every((s3) => scopes.includes(s3)) || causedBy === m.name && holdsOwnScope(scopes, type);
 };
-async function mayReceiveNow(env, m, type) {
+async function mayReceiveNow(env, m, type, causedBy) {
   const installed = await installedPlugins(env);
-  return mayReceive(m, type, eventReadScopes(type, installed.map((p) => p.manifest)));
+  return mayReceive(m, type, eventReadScopes(type, installed.map((p) => p.manifest)), causedBy);
 }
 async function noticeWithheld(env, type) {
   try {
@@ -11270,7 +11484,7 @@ async function noticeWithheld(env, type) {
       const scopes = effectiveScopes(p.manifest.scopes);
       if (!scopes.includes("events.subscribe") || !(p.manifest.events?.subscribes ?? []).includes(type)) continue;
       const missing = needs.filter((s3) => !scopes.includes(s3));
-      if (missing.length === 0) continue;
+      if (missing.length === 0 || holdsOwnScope(scopes, type)) continue;
       const told = await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = 'event.withheld' AND instr(message, ?) > 0 LIMIT 1").bind(p.name, `event ${type} `).first();
       if (told) continue;
       fresh.push({ name: p.name, missing });
@@ -11555,393 +11769,6 @@ function reveal(s3, opts = {}) {
   return s3.replace(/\r\n/g, "\n").replace(HIDDEN, (ch, i4, t4) => counts(ch, keepNewlines, t4, i4) ? marker(ch) : ch);
 }
 
-// worker/kernel/media.ts
-var MediaInputError = class extends Error {
-  status;
-  code;
-  constructor(message2, status = 400, code = "input.invalid") {
-    super(message2);
-    this.status = status;
-    this.code = code;
-  }
-};
-var bad = (m, status = 400, code = "input.invalid") => {
-  throw new MediaInputError(m, status, code);
-};
-var FILE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
-var RASTER_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
-var EXTENSIONS = {
-  "image/png": ["png"],
-  "image/jpeg": ["jpg", "jpeg"],
-  "image/gif": ["gif"],
-  "image/webp": ["webp"],
-  "image/avif": ["avif"],
-  "image/svg+xml": ["svg"],
-  "application/pdf": ["pdf"],
-  "text/plain": ["txt"]
-};
-var MIB = 1024 * 1024;
-var DEFAULT_MEDIA_SETTINGS = { maxFileBytes: 25 * MIB, quotaBytes: 5 * 1024 * MIB };
-var MAX_FILE_BYTES_CEILING = 25 * MIB;
-var MAX_QUOTA_BYTES = 1024 * 1024 * MIB;
-var PUBLIC_FILE_PATH = "/_os/m/";
-var previewUrl = (id) => `/api/files/${id}`;
-var publicPath = (id, name) => `${PUBLIC_FILE_PATH}${id}/${name}`;
-var objectKey = (id) => `files/${id}`;
-var FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-var FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
-var COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, p.published_at";
-var FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id";
-var info = (r3) => ({
-  id: r3.id,
-  name: r3.name,
-  contentType: r3.content_type,
-  size: r3.size,
-  source: r3.source,
-  plugin: r3.plugin,
-  sourceUrl: r3.source_url,
-  addedBy: r3.added_by,
-  addedAt: r3.created_at,
-  previewUrl: previewUrl(r3.id),
-  publicPath: publicPath(r3.id, r3.name),
-  public: r3.published_at != null
-});
-var fileCard = (f3) => ({ id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, previewUrl: f3.previewUrl, publicPath: f3.publicPath });
-function bucket(env) {
-  if (!env.FILES) return bad("The file store is not connected (no FILES binding), so files cannot be stored or read.", 503, "files.unavailable");
-  return env.FILES;
-}
-function safeName(raw, contentType) {
-  const base = typeof raw === "string" ? raw.split(/[\\/]/).pop() ?? "" : "";
-  let s3 = base.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[-._]+|[-._]+$/g, "");
-  const exts = EXTENSIONS[contentType] ?? [];
-  const ext = /\.([A-Za-z0-9]+)$/.exec(s3)?.[1]?.toLowerCase();
-  if (!s3) s3 = "file";
-  if (!ext || !exts.includes(ext)) s3 = `${s3}.${exts[0] ?? "bin"}`;
-  if (s3.length > 100) {
-    const tail = s3.slice(s3.lastIndexOf("."));
-    s3 = s3.slice(0, 100 - tail.length).replace(/[-._]+$/, "") + tail;
-  }
-  return s3;
-}
-var startsWith = (b3, sig, at = 0) => b3.length >= at + sig.length && sig.every((x2, i4) => b3[at + i4] === x2);
-var ascii = (s3) => [...s3].map((c2) => c2.charCodeAt(0));
-function utf8(bytes) {
-  try {
-    const s3 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
-    return s3.includes("\0") ? null : s3;
-  } catch {
-    return null;
-  }
-}
-function magicType(bytes) {
-  if (startsWith(bytes, [137, 80, 78, 71, 13, 10, 26, 10])) return "image/png";
-  if (startsWith(bytes, [255, 216, 255])) return "image/jpeg";
-  if (startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a"))) return "image/gif";
-  if (startsWith(bytes, ascii("RIFF")) && startsWith(bytes, ascii("WEBP"), 8)) return "image/webp";
-  if (startsWith(bytes, ascii("ftypavif"), 4) || startsWith(bytes, ascii("ftypavis"), 4)) return "image/avif";
-  if (startsWith(bytes, ascii("%PDF-"))) return "application/pdf";
-  return null;
-}
-function detectType(bytes, name, declared) {
-  const magic = magicType(bytes);
-  if (magic) return magic;
-  const text2 = utf8(bytes);
-  if (text2 === null) return null;
-  const ext = typeof name === "string" ? /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() : void 0;
-  const said = typeof declared === "string" ? declared.split(";")[0].trim().toLowerCase() : "";
-  if ((ext === "svg" || said === "image/svg+xml") && /<svg[\s>]/i.test(text2)) return "image/svg+xml";
-  if (ext === "txt" || said === "text/plain") return "text/plain";
-  return null;
-}
-async function mediaSettings(env) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT max_file_bytes, quota_bytes, updated_at, updated_by FROM media_settings WHERE id = 1").first();
-  if (!r3) return { ...DEFAULT_MEDIA_SETTINGS, updatedAt: null, updatedBy: null };
-  return { maxFileBytes: r3.max_file_bytes, quotaBytes: r3.quota_bytes, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
-}
-async function setMediaSettings(env, input2, userId) {
-  for (const k2 of Object.keys(input2)) if (k2 !== "maxFileBytes" && k2 !== "quotaBytes") bad(`unknown field ${k2}`);
-  const now = await mediaSettings(env);
-  const int = (v, field, min, max2) => {
-    if (v === void 0) return field === "maxFileBytes" ? now.maxFileBytes : now.quotaBytes;
-    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max2) bad(`${field} must be a whole number of bytes from ${min} to ${max2}`);
-    return v;
-  };
-  const maxFileBytes = int(input2.maxFileBytes, "maxFileBytes", 1024, MAX_FILE_BYTES_CEILING);
-  const quotaBytes = int(input2.quotaBytes, "quotaBytes", 1024, MAX_QUOTA_BYTES);
-  if (quotaBytes < maxFileBytes) bad("quotaBytes must be at least maxFileBytes");
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const db = await database(env);
-  await db.prepare("INSERT INTO media_settings (id, max_file_bytes, quota_bytes, updated_by, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET max_file_bytes = excluded.max_file_bytes, quota_bytes = excluded.quota_bytes, updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(maxFileBytes, quotaBytes, userId, at).run();
-  return { maxFileBytes, quotaBytes, updatedAt: at, updatedBy: userId };
-}
-async function mediaUsage(env) {
-  const db = await database(env);
-  const r3 = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files").first();
-  return { files: r3?.n ?? 0, bytes: r3?.bytes ?? 0 };
-}
-var mib = (n3) => n3 < MIB ? `${Math.round(n3 / 1024 * 10) / 10} KiB` : `${Math.round(n3 / MIB * 10) / 10} MiB`;
-async function checkSize(env, size, settings) {
-  const s3 = settings ?? await mediaSettings(env);
-  if (size === 0) bad("the file is empty");
-  if (size > s3.maxFileBytes) bad(`a file can be at most ${mib(s3.maxFileBytes)} (this one is ${mib(size)})`, 413, "file.too_large");
-  const used = (await mediaUsage(env)).bytes;
-  if (used + size > s3.quotaBytes) bad(`the workspace's files would pass its limit of ${mib(s3.quotaBytes)} (${mib(used)} is used). An Owner can raise it in Settings.`, 413, "files.quota");
-}
-async function storeFile(env, f3, settings) {
-  const store = bucket(env);
-  await checkSize(env, f3.bytes.length, settings);
-  const contentType = detectType(f3.bytes, f3.name, f3.declaredType);
-  if (!contentType) bad("this is not a file type the store keeps: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF or plain text (.txt)", 415, "file.type");
-  const id = crypto.randomUUID();
-  const name = safeName(f3.name, contentType);
-  await store.put(objectKey(id), f3.bytes, { httpMetadata: { contentType } });
-  return insertFile(env, { ...f3, id, name, contentType, size: f3.bytes.length });
-}
-async function insertFile(env, f3) {
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  try {
-    const db = await database(env);
-    await db.prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(f3.id, f3.name, f3.contentType, f3.size, f3.source, f3.plugin ?? null, f3.sourceUrl ?? null, f3.addedBy, at).run();
-  } catch (err2) {
-    await bucket(env).delete(objectKey(f3.id)).catch(() => {
-    });
-    throw err2;
-  }
-  return { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, source: f3.source, plugin: f3.plugin ?? null, sourceUrl: f3.sourceUrl ?? null, addedBy: f3.addedBy, addedAt: at, previewUrl: previewUrl(f3.id), publicPath: publicPath(f3.id, f3.name), public: false };
-}
-function statedLength(headers) {
-  const raw = headers.get("content-length");
-  if (raw === null || !/^\d{1,15}$/.test(raw.trim())) return null;
-  return Number(raw.trim());
-}
-var tooLarge = (max2, size) => bad(`a file can be at most ${mib(max2)}${size === void 0 ? "" : ` (this one is ${mib(size)})`}`, 413, "file.too_large");
-var SNIFF_BYTES = 16;
-async function storeBody(env, body, length, meta) {
-  const store = bucket(env);
-  const settings = await mediaSettings(env);
-  const max2 = settings.maxFileBytes;
-  if (length !== null && length > max2) {
-    await body?.cancel().catch(() => {
-    });
-    tooLarge(max2, length);
-  }
-  if (!body || length === 0) {
-    await body?.cancel().catch(() => {
-    });
-    return bad("the file is empty");
-  }
-  const cap = length ?? max2;
-  const reader = body.getReader();
-  const fail = async (err2) => {
-    await reader.cancel().catch(() => {
-    });
-    throw err2;
-  };
-  const head = [];
-  let n3 = 0;
-  while (n3 < SNIFF_BYTES) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n3 += value.length;
-    if (n3 > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
-    head.push(value);
-  }
-  const first = head.length === 1 ? head[0] : join(head, n3);
-  const magic = length !== null && n3 < length ? magicType(first) : null;
-  if (magic && length !== null) {
-    try {
-      await checkSize(env, length, settings);
-    } catch (err2) {
-      return fail(err2);
-    }
-    const id = crypto.randomUUID();
-    const name = safeName(meta.name, magic);
-    const fixed = new FixedLengthStream(length);
-    const writer = fixed.writable.getWriter();
-    const put2 = store.put(objectKey(id), fixed.readable, { httpMetadata: { contentType: magic } });
-    try {
-      await writer.write(first);
-      let total = n3;
-      for (; ; ) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.length;
-        if (total > length) throw new MediaInputError("the file is longer than its stated length", 400, "input.invalid");
-        await writer.write(value);
-      }
-      if (total !== length) throw new MediaInputError("the file ended before its stated length", 400, "input.invalid");
-      await writer.close();
-      await put2;
-    } catch (err2) {
-      await writer.abort(err2).catch(() => {
-      });
-      await reader.cancel().catch(() => {
-      });
-      await put2.catch(() => {
-      });
-      await store.delete(objectKey(id)).catch(() => {
-      });
-      throw err2 instanceof MediaInputError ? err2 : new MediaInputError("the file could not be stored", 503, "files.unavailable");
-    }
-    return insertFile(env, { ...meta, id, name, contentType: magic, size: length });
-  }
-  const buf = new Uint8Array(cap);
-  let at = 0;
-  for (const part of head) buf.set(part, at), at += part.length;
-  for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (at + value.length > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
-    buf.set(value, at);
-    at += value.length;
-  }
-  if (length !== null && at !== length) bad("the file ended before its stated length");
-  return storeFile(env, { ...meta, bytes: buf.subarray(0, at) }, settings);
-}
-function join(parts, n3) {
-  const out = new Uint8Array(n3);
-  let at = 0;
-  for (const p of parts) out.set(p, at), at += p.length;
-  return out;
-}
-async function uploadRequest(env, req, userId) {
-  bucket(env);
-  const url = new URL(req.url);
-  return storeBody(env, req.body, statedLength(req.headers), { name: url.searchParams.get("name") ?? void 0, declaredType: req.headers.get("x-file-type") ?? void 0, source: "upload", addedBy: userId });
-}
-var base64Length = (maxBytes) => Math.ceil(maxBytes / 3) * 4;
-async function uploadBase64(env, input2, userId) {
-  if (typeof input2.data !== "string" || input2.data === "") bad("data must be the file as base64");
-  bucket(env);
-  const settings = await mediaSettings(env);
-  const data = input2.data;
-  if (data.length > base64Length(settings.maxFileBytes)) tooLarge(settings.maxFileBytes, Math.floor(data.length * 3 / 4));
-  let bytes;
-  try {
-    bytes = fromBase64(data);
-  } catch {
-    return bad("data is not valid base64");
-  }
-  return storeFile(env, { bytes, name: input2.name, declaredType: input2.contentType, source: "upload", addedBy: userId }, settings);
-}
-function fromBase64(data) {
-  const native = Uint8Array.fromBase64;
-  if (native) return native(data);
-  const bin = atob(data);
-  const out = new Uint8Array(bin.length);
-  for (let i4 = 0; i4 < bin.length; i4++) out[i4] = bin.charCodeAt(i4);
-  return out;
-}
-async function importFile(env, plugin, http, input2) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad("MEDIA.import takes { url, name? }");
-  const o3 = input2;
-  for (const k2 of Object.keys(o3)) if (k2 !== "url" && k2 !== "name") bad(`unknown field ${k2}`);
-  if (typeof o3.url !== "string") bad("url must be a string");
-  if (o3.name !== void 0 && (typeof o3.name !== "string" || o3.name.length > 200)) bad("name must be text of at most 200 characters");
-  bucket(env);
-  let res;
-  let url;
-  try {
-    ({ res, url } = await gatewayResponse(env, plugin, http, { url: o3.url, method: "GET" }));
-  } catch (err2) {
-    if (err2 instanceof Error && !(err2 instanceof MediaInputError)) bad(err2.name === "TimeoutError" ? "the file took too long to fetch" : err2.message);
-    throw err2;
-  }
-  if (res.status !== 200) {
-    await res.body?.cancel().catch(() => {
-    });
-    bad(res.status >= 300 && res.status < 400 ? `the host answered with a redirect (${res.status}); give the file's own address` : `the host answered ${res.status}, not the file`);
-  }
-  const at = new URL(url);
-  at.search = "";
-  at.hash = "";
-  const segment = at.pathname.split("/").pop() ?? "";
-  let fromPath = segment;
-  try {
-    fromPath = decodeURIComponent(segment);
-  } catch {
-  }
-  const name = o3.name ?? fromPath.slice(0, 200);
-  return storeBody(env, res.body, statedLength(res.headers), { name, declaredType: res.headers.get("content-type") ?? void 0, source: "import", plugin, sourceUrl: at.toString(), addedBy: null });
-}
-async function getFile(env, id) {
-  if (typeof id !== "string" || !FILE_ID.test(id)) return null;
-  const db = await database(env);
-  const r3 = await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id = ?`).bind(id).first();
-  return r3 ? info(r3) : null;
-}
-var TYPE_GROUPS = { image: FILE_TYPES.filter((t4) => t4.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
-async function listFiles(env, options) {
-  const o3 = options ?? {};
-  if (typeof o3 !== "object" || Array.isArray(o3)) bad("MEDIA.list takes { text?, type?, after?, limit? }");
-  for (const k2 of Object.keys(o3)) if (!["text", "type", "after", "limit"].includes(k2)) bad(`unknown field ${k2}`);
-  const where = [];
-  const args = [];
-  if (o3.text !== void 0) {
-    if (typeof o3.text !== "string" || o3.text.length > 100) bad("text must be at most 100 characters");
-    where.push("instr(lower(f.name), lower(?)) > 0");
-    args.push(o3.text);
-  }
-  if (o3.type !== void 0) {
-    const types = typeof o3.type === "string" ? TYPE_GROUPS[o3.type] ?? (FILE_TYPES.includes(o3.type) ? [o3.type] : null) : null;
-    if (!types) return bad(`type must be image, pdf, text or one of ${FILE_TYPES.join(", ")}`);
-    where.push(`f.content_type IN (${types.map(() => "?").join(", ")})`);
-    args.push(...types);
-  }
-  const db = await database(env);
-  if (o3.after !== void 0) {
-    const at = typeof o3.after === "string" && FILE_ID.test(o3.after) ? await db.prepare("SELECT created_at FROM files WHERE id = ?").bind(o3.after).first() : null;
-    if (!at) bad("after must be the id of a file from the page before");
-    where.push("(f.created_at < ? OR (f.created_at = ? AND f.id < ?))");
-    args.push(at.created_at, at.created_at, o3.after);
-  }
-  const limit = o3.limit === void 0 ? 50 : o3.limit;
-  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) bad("limit must be 1 to 100");
-  const rows = (await db.prepare(`SELECT ${COLUMNS} ${FROM}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY f.created_at DESC, f.id DESC LIMIT ?`).bind(...args, limit + 1).all()).results;
-  const page = rows.slice(0, limit).map(info);
-  return { files: page, next: rows.length > limit ? page[page.length - 1].id : null };
-}
-function fileHeaders(f3) {
-  return {
-    "content-type": f3.contentType,
-    "content-length": String(f3.size),
-    "content-disposition": `${RASTER_TYPES.includes(f3.contentType) ? "inline" : "attachment"}; filename="${f3.name}"`,
-    "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'none'; sandbox"
-  };
-}
-async function openFile(env, id) {
-  const file = await getFile(env, id);
-  if (!file) return null;
-  const obj2 = await bucket(env).get(objectKey(id));
-  return obj2 ? { file, body: obj2.body } : null;
-}
-async function openPublicFile(env, id, name) {
-  const file = await getFile(env, id);
-  if (!file || !file.public || file.name !== name || !env.FILES) return null;
-  const obj2 = await env.FILES.get(objectKey(id));
-  return obj2 ? { file, body: obj2.body } : null;
-}
-async function filesUsed(env, texts) {
-  const ids = [...new Set(texts.filter((t4) => typeof t4 === "string").flatMap((t4) => [...t4.matchAll(FILE_REF)].map((m) => m[1])))].slice(0, 100);
-  if (ids.length === 0) return [];
-  const db = await database(env);
-  const rows = (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all()).results;
-  const byId = new Map(rows.map((r3) => [r3.id, r3]));
-  return ids.flatMap((id) => byId.has(id) ? [fileCard(info(byId.get(id)))] : []);
-}
-async function publishFiles(env, files) {
-  const ids = [...new Set((files ?? []).map((f3) => f3.id).filter((id) => FILE_ID.test(id)))];
-  if (ids.length === 0) return 0;
-  const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const r3 = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, published_at) SELECT id, ? FROM files WHERE id IN (SELECT value FROM json_each(?))").bind(at, JSON.stringify(ids)).run();
-  return r3.meta.changes ?? 0;
-}
-
 // worker/kernel/phone.ts
 var strip = (s3) => s3.trim().replace(/[\s().-]/g, "");
 var INTERNATIONAL = /^[1-9][0-9]{6,14}$/;
@@ -11971,7 +11798,7 @@ function phoneForms(phone) {
 // worker/kernel/crm.ts
 var CrmInputError = class extends Error {
 };
-var bad2 = (message2) => {
+var bad = (message2) => {
   throw new CrmInputError(message2);
 };
 var MAX_FUTURE_MS = 24 * 36e5;
@@ -11984,24 +11811,24 @@ async function contactByPhone(db, phone) {
 }
 function optText(v, field, max2) {
   if (v === void 0) return void 0;
-  if (typeof v !== "string") return bad2(`${field} must be a string`);
-  if (v.length > max2) return bad2(`${field} must be at most ${max2} characters`);
+  if (typeof v !== "string") return bad(`${field} must be a string`);
+  if (v.length > max2) return bad(`${field} must be at most ${max2} characters`);
   return v;
 }
 function checkTags(v) {
   if (v === void 0) return void 0;
-  if (!Array.isArray(v) || v.length > LIMITS.tags) return bad2(`tags must be an array of at most ${LIMITS.tags} strings`);
-  for (const t4 of v) if (typeof t4 !== "string" || t4 === "" || t4.length > LIMITS.tag) bad2(`each tag must be 1 to ${LIMITS.tag} characters`);
+  if (!Array.isArray(v) || v.length > LIMITS.tags) return bad(`tags must be an array of at most ${LIMITS.tags} strings`);
+  for (const t4 of v) if (typeof t4 !== "string" || t4 === "" || t4.length > LIMITS.tag) bad(`each tag must be 1 to ${LIMITS.tag} characters`);
   return [...new Set(v)];
 }
 function checkTimestamp(v, field) {
   if (v === void 0) return void 0;
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) || Number.isNaN(Date.parse(v))) return bad2(`${field} must be an ISO 8601 UTC timestamp`);
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) || Number.isNaN(Date.parse(v))) return bad(`${field} must be an ISO 8601 UTC timestamp`);
   return new Date(v).toISOString();
 }
 function checkLimit(v, dflt = 50) {
   if (v === void 0) return dflt;
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 100) return bad2("limit must be an integer from 1 to 100");
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 100) return bad("limit must be an integer from 1 to 100");
   return v;
 }
 function tagStatements(db, contactId, tags) {
@@ -12020,7 +11847,7 @@ var toContact = (r3) => ({
   updatedAt: r3.updated_at
 });
 async function getContact(env, id) {
-  if (typeof id !== "string") return bad2("id must be a string");
+  if (typeof id !== "string") return bad("id must be a string");
   const db = await database(env);
   const row = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first();
   return row ? toContact(row) : null;
@@ -12035,7 +11862,7 @@ async function getContacts(env, ids) {
 var likeEscape = (s3) => s3.replace(/[\\%_]/g, (c2) => `\\${c2}`);
 async function findContacts(env, query) {
   const q = query ?? {};
-  if (!isPlainObject(q)) return bad2("query must be an object");
+  if (!isPlainObject(q)) return bad("query must be an object");
   const where = [];
   const args = [];
   if (q.email !== void 0) {
@@ -12092,11 +11919,11 @@ async function updateContact(env, source, id, input2, cause = null, guard) {
 var CONTACT_FIELDS = ["email", "name", "notes", "phone", "tags"];
 async function upsertContactOnce(env, source, input2, cause, how = {}) {
   const { guard, id } = how;
-  if (!isPlainObject(input2)) return bad2("input must be an object");
-  for (const k2 of Object.keys(input2)) if (!["email", "phone", "name", "notes", "tags"].includes(k2)) bad2(`unknown field ${k2}`);
-  const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad2("email is not a valid address");
-  const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone) ?? bad2(PHONE_BAD);
-  if (id === void 0 && email === void 0 && phone === void 0) bad2("a contact needs an email or a phone");
+  if (!isPlainObject(input2)) return bad("input must be an object");
+  for (const k2 of Object.keys(input2)) if (!["email", "phone", "name", "notes", "tags"].includes(k2)) bad(`unknown field ${k2}`);
+  const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad("email is not a valid address");
+  const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone) ?? bad(PHONE_BAD);
+  if (id === void 0 && email === void 0 && phone === void 0) bad("a contact needs an email or a phone");
   const name = optText(input2.name, "name", LIMITS.name);
   const notes = optText(input2.notes, "notes", LIMITS.notes);
   const tags = checkTags(input2.tags);
@@ -12105,12 +11932,12 @@ async function upsertContactOnce(env, source, input2, cause, how = {}) {
   const byPhone = phone ? await contactByPhone(db, input2.phone) : null;
   let existing = byEmail ?? byPhone;
   if (id === void 0) {
-    if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad2("the email and the phone belong to two different contacts");
+    if (existing && byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
   } else {
     existing = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first();
     if (!existing) throw new ContactUnknown();
-    if (byEmail && byEmail.id !== id) bad2("another contact has this email");
-    if (byPhone && byPhone.id !== id) bad2("another contact has this phone");
+    if (byEmail && byEmail.id !== id) bad("another contact has this email");
+    if (byPhone && byPhone.id !== id) bad("another contact has this phone");
   }
   const matched = id === void 0 && existing ? [...byEmail ? ["email"] : [], ...byPhone ? ["phone"] : []] : [];
   if (how.addOnly && existing) return { contact: toContact(existing), created: false, changed: false, fields: [], before: toContact(existing), matched };
@@ -12148,9 +11975,9 @@ async function publicFormContact(env, plugin, input2) {
   }
 }
 async function publicFormContactOnce(env, plugin, input2) {
-  const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad2("email is not a valid address");
-  const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone) ?? bad2(PHONE_BAD);
-  if (email === void 0 && phone === void 0) bad2("a contact needs an email or a phone");
+  const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad("email is not a valid address");
+  const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone) ?? bad(PHONE_BAD);
+  if (email === void 0 && phone === void 0) bad("a contact needs an email or a phone");
   const name = input2.name === void 0 || input2.name.trim() === "" ? void 0 : optText(input2.name, "name", LIMITS.name);
   const tags = checkTags([...input2.tags]) ?? [];
   const db = await database(env);
@@ -12202,18 +12029,18 @@ var toHistory = (r3) => {
   };
 };
 async function appendHistory(env, source, contactId, entry, cause = null, origin = null) {
-  if (typeof contactId !== "string") return bad2("contactId must be a string");
-  if (!isPlainObject(entry)) return bad2("entry must be an object");
-  for (const k2 of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k2)) bad2(`unknown field ${k2}`);
-  if (typeof entry.kind !== "string" || !/^[a-z][a-z0-9_-]{0,39}(\.[a-z][a-z0-9_-]{0,39}){0,3}$/.test(entry.kind)) bad2("kind must be a short machine label such as studio.visit");
-  if (typeof entry.summary !== "string" || entry.summary === "" || entry.summary.length > LIMITS.summary) bad2(`summary must be 1 to ${LIMITS.summary} characters`);
-  if (entry.data !== void 0 && !isPlainObject(entry.data)) bad2("data must be an object");
+  if (typeof contactId !== "string") return bad("contactId must be a string");
+  if (!isPlainObject(entry)) return bad("entry must be an object");
+  for (const k2 of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k2)) bad(`unknown field ${k2}`);
+  if (typeof entry.kind !== "string" || !/^[a-z][a-z0-9_-]{0,39}(\.[a-z][a-z0-9_-]{0,39}){0,3}$/.test(entry.kind)) bad("kind must be a short machine label such as studio.visit");
+  if (typeof entry.summary !== "string" || entry.summary === "" || entry.summary.length > LIMITS.summary) bad(`summary must be 1 to ${LIMITS.summary} characters`);
+  if (entry.data !== void 0 && !isPlainObject(entry.data)) bad("data must be an object");
   const data = entry.data === void 0 ? null : JSON.stringify(entry.data);
-  if (data !== null && data.length > LIMITS.data) bad2(`data must be at most ${LIMITS.data} characters as JSON`);
+  if (data !== null && data.length > LIMITS.data) bad(`data must be at most ${LIMITS.data} characters as JSON`);
   const at = checkTimestamp(entry.at, "at") ?? (/* @__PURE__ */ new Date()).toISOString();
-  if (Date.parse(at) > Date.now() + MAX_FUTURE_MS) bad2("at must not be more than one day in the future");
+  if (Date.parse(at) > Date.now() + MAX_FUTURE_MS) bad("at must not be more than one day in the future");
   const db = await database(env);
-  if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) bad2(`contact ${contactId} does not exist`);
+  if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) bad(`contact ${contactId} does not exist`);
   const id = crypto.randomUUID();
   await db.prepare("INSERT INTO timeline (id, contact_id, source, kind, summary, data, at, seq, origin) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline), ?)").bind(id, contactId, source, entry.kind, entry.summary, data, at, origin).run();
   const row = await db.prepare("SELECT * FROM timeline WHERE id = ?").bind(id).first();
@@ -12221,9 +12048,9 @@ async function appendHistory(env, source, contactId, entry, cause = null, origin
   return toHistory(row);
 }
 async function getHistory(env, contactId, options) {
-  if (typeof contactId !== "string") return bad2("contactId must be a string");
+  if (typeof contactId !== "string") return bad("contactId must be a string");
   const o3 = options ?? {};
-  if (!isPlainObject(o3)) return bad2("options must be an object");
+  if (!isPlainObject(o3)) return bad("options must be an object");
   const limit = checkLimit(o3.limit);
   const before2 = checkTimestamp(o3.before, "before");
   const db = await database(env);
@@ -12459,13 +12286,13 @@ async function listRemovals(env) {
 // worker/kernel/consent.ts
 var ConsentInputError = class extends Error {
 };
-var bad3 = (m) => {
+var bad2 = (m) => {
   throw new ConsentInputError(m);
 };
-var channelOf = (v) => v === "email" ? v : bad3("channel must be email");
+var channelOf = (v) => v === "email" ? v : bad2("channel must be email");
 async function contactExists(db, contactId) {
-  if (typeof contactId !== "string" || contactId === "") bad3("contactId must be a string");
-  if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) bad3(`contact ${contactId} does not exist`);
+  if (typeof contactId !== "string" || contactId === "") bad2("contactId must be a string");
+  if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) bad2(`contact ${contactId} does not exist`);
   return contactId;
 }
 var noAddress = () => "This contact has no email address, so consent to marketing email has nothing to be recorded for.";
@@ -12476,11 +12303,11 @@ function noAddressFor(channel, address) {
 var ConsentRefused = class extends Error {
 };
 async function recordByUser(env, contactId, input2, user) {
-  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad3("input must be an object");
+  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad2("input must be an object");
   const i4 = input2;
-  for (const k2 of Object.keys(i4)) if (!["channel", "basis"].includes(k2)) bad3(`unknown field ${k2}`);
+  for (const k2 of Object.keys(i4)) if (!["channel", "basis"].includes(k2)) bad2(`unknown field ${k2}`);
   const channel = channelOf(i4.channel);
-  if (i4.basis !== "express" && i4.basis !== "withdrawn") bad3("basis must be express or withdrawn");
+  if (i4.basis !== "express" && i4.basis !== "withdrawn") bad2("basis must be express or withdrawn");
   const db = await database(env);
   const id = await contactExists(db, contactId);
   if (i4.basis === "express") {
@@ -12557,7 +12384,7 @@ async function standingStop(env, contactId, channel) {
 async function recordThroughMcp(env, contactId, channel, statement, user) {
   const db = await database(env);
   const contact2 = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(contactId).first();
-  if (!contact2) return bad3(`contact ${contactId} does not exist`);
+  if (!contact2) return bad2(`contact ${contactId} does not exist`);
   const now = await ownRecords(db, contactId, channel);
   const stopped = !now.valid && now.status === "withdrawn";
   const ch = channelWords(channel);
@@ -12620,7 +12447,7 @@ function noConsentText(c2, channel) {
 }
 
 // worker/kernel/contact-fields.ts
-var bad4 = (message2) => {
+var bad3 = (message2) => {
   throw new CrmInputError(message2);
 };
 var declaredFields = (m) => m?.contactFields ?? [];
@@ -12639,7 +12466,7 @@ async function contactExists2(env, contactId) {
   return await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first() !== null;
 }
 async function getOwnFields(env, manifest, contactId) {
-  if (typeof contactId !== "string") return bad4("contactId must be a string");
+  if (typeof contactId !== "string") return bad3("contactId must be a string");
   if (!await contactExists2(env, contactId)) return null;
   return ownValues(env, manifest, contactId);
 }
@@ -12655,20 +12482,20 @@ async function ownValues(env, manifest, contactId) {
   return out;
 }
 async function setOwnFields(env, manifest, contactId, values, cause = null) {
-  if (typeof contactId !== "string") return bad4("contactId must be a string");
-  if (!isPlainObject(values)) return bad4("values must be an object of field names to values");
+  if (typeof contactId !== "string") return bad3("contactId must be a string");
+  if (!isPlainObject(values)) return bad3("values must be an object of field names to values");
   const decls = new Map(declaredFields(manifest).map((d) => [d.name, d]));
   const entries = Object.entries(values);
-  if (entries.length === 0) return bad4("values names no field");
+  if (entries.length === 0) return bad3("values names no field");
   for (const [name, v] of entries) {
     const decl = decls.get(name);
-    if (!decl) bad4(`${name} is not one of the contact fields this plugin declares (${[...decls.keys()].join(", ") || "none"})`);
+    if (!decl) bad3(`${name} is not one of the contact fields this plugin declares (${[...decls.keys()].join(", ") || "none"})`);
     if (v !== null) {
       const problem = contactFieldProblem(decl, v);
-      if (problem) bad4(problem);
+      if (problem) bad3(problem);
     }
   }
-  if (!await contactExists2(env, contactId)) return bad4(`contact ${contactId} does not exist`);
+  if (!await contactExists2(env, contactId)) return bad3(`contact ${contactId} does not exist`);
   const db = await database(env);
   const before2 = await ownValues(env, manifest, contactId);
   const changed = entries.filter(([name, v]) => v === null ? name in before2 : before2[name] !== v).map(([name]) => name);
@@ -13089,6 +12916,421 @@ function markText(text2, origin, sendId) {
     const tail = /[.,;:!?)\]]+$/.exec(link)?.[0] ?? "";
     return markUrl(link.slice(0, link.length - tail.length), origin, sendId) + tail;
   });
+}
+
+// worker/kernel/media.ts
+var MediaInputError = class extends Error {
+  status;
+  code;
+  constructor(message2, status = 400, code = "input.invalid") {
+    super(message2);
+    this.status = status;
+    this.code = code;
+  }
+};
+var bad4 = (m, status = 400, code = "input.invalid") => {
+  throw new MediaInputError(m, status, code);
+};
+var FILE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
+var RASTER_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+var EXTENSIONS = {
+  "image/png": ["png"],
+  "image/jpeg": ["jpg", "jpeg"],
+  "image/gif": ["gif"],
+  "image/webp": ["webp"],
+  "image/avif": ["avif"],
+  "image/svg+xml": ["svg"],
+  "application/pdf": ["pdf"],
+  "text/plain": ["txt"]
+};
+var MIB = 1024 * 1024;
+var DEFAULT_MEDIA_SETTINGS = { maxFileBytes: 25 * MIB, quotaBytes: 5 * 1024 * MIB };
+var MAX_FILE_BYTES_CEILING = 25 * MIB;
+var MAX_QUOTA_BYTES = 1024 * 1024 * MIB;
+var PUBLIC_FILE_PATH = "/_os/m/";
+var previewUrl = (id) => `/api/files/${id}`;
+var publicPath = (id, name) => `${PUBLIC_FILE_PATH}${id}/${name}`;
+var objectKey = (id) => `files/${id}`;
+var FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+var FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
+var COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, p.published_at";
+var FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id";
+var info = (r3) => ({
+  id: r3.id,
+  name: r3.name,
+  contentType: r3.content_type,
+  size: r3.size,
+  source: r3.source,
+  plugin: r3.plugin,
+  sourceUrl: r3.source_url,
+  addedBy: r3.added_by,
+  addedAt: r3.created_at,
+  previewUrl: previewUrl(r3.id),
+  publicPath: publicPath(r3.id, r3.name),
+  public: r3.published_at != null
+});
+var fileCard = (f3) => ({ id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, previewUrl: f3.previewUrl, publicPath: f3.publicPath });
+function bucket(env) {
+  if (!env.FILES) return bad4("The file store is not connected (no FILES binding), so files cannot be stored or read.", 503, "files.unavailable");
+  return env.FILES;
+}
+function safeName(raw, contentType) {
+  const base = typeof raw === "string" ? raw.split(/[\\/]/).pop() ?? "" : "";
+  let s3 = base.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[-._]+|[-._]+$/g, "");
+  const exts = EXTENSIONS[contentType] ?? [];
+  const ext = /\.([A-Za-z0-9]+)$/.exec(s3)?.[1]?.toLowerCase();
+  if (!s3) s3 = "file";
+  if (!ext || !exts.includes(ext)) s3 = `${s3}.${exts[0] ?? "bin"}`;
+  if (s3.length > 100) {
+    const tail = s3.slice(s3.lastIndexOf("."));
+    s3 = s3.slice(0, 100 - tail.length).replace(/[-._]+$/, "") + tail;
+  }
+  return s3;
+}
+var startsWith = (b3, sig, at = 0) => b3.length >= at + sig.length && sig.every((x2, i4) => b3[at + i4] === x2);
+var ascii = (s3) => [...s3].map((c2) => c2.charCodeAt(0));
+function utf8(bytes) {
+  try {
+    const s3 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+    return s3.includes("\0") ? null : s3;
+  } catch {
+    return null;
+  }
+}
+function magicType(bytes) {
+  if (startsWith(bytes, [137, 80, 78, 71, 13, 10, 26, 10])) return "image/png";
+  if (startsWith(bytes, [255, 216, 255])) return "image/jpeg";
+  if (startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a"))) return "image/gif";
+  if (startsWith(bytes, ascii("RIFF")) && startsWith(bytes, ascii("WEBP"), 8)) return "image/webp";
+  if (startsWith(bytes, ascii("ftypavif"), 4) || startsWith(bytes, ascii("ftypavis"), 4)) return "image/avif";
+  if (startsWith(bytes, ascii("%PDF-"))) return "application/pdf";
+  return null;
+}
+function detectType(bytes, name, declared) {
+  const magic = magicType(bytes);
+  if (magic) return magic;
+  const text2 = utf8(bytes);
+  if (text2 === null) return null;
+  const ext = typeof name === "string" ? /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() : void 0;
+  const said = typeof declared === "string" ? declared.split(";")[0].trim().toLowerCase() : "";
+  if ((ext === "svg" || said === "image/svg+xml") && /<svg[\s>]/i.test(text2)) return "image/svg+xml";
+  if (ext === "txt" || said === "text/plain") return "text/plain";
+  return null;
+}
+async function mediaSettings(env) {
+  const db = await database(env);
+  const r3 = await db.prepare("SELECT max_file_bytes, quota_bytes, updated_at, updated_by FROM media_settings WHERE id = 1").first();
+  if (!r3) return { ...DEFAULT_MEDIA_SETTINGS, updatedAt: null, updatedBy: null };
+  return { maxFileBytes: r3.max_file_bytes, quotaBytes: r3.quota_bytes, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
+}
+async function setMediaSettings(env, input2, userId) {
+  for (const k2 of Object.keys(input2)) if (k2 !== "maxFileBytes" && k2 !== "quotaBytes") bad4(`unknown field ${k2}`);
+  const now = await mediaSettings(env);
+  const int = (v, field, min, max2) => {
+    if (v === void 0) return field === "maxFileBytes" ? now.maxFileBytes : now.quotaBytes;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max2) bad4(`${field} must be a whole number of bytes from ${min} to ${max2}`);
+    return v;
+  };
+  const maxFileBytes = int(input2.maxFileBytes, "maxFileBytes", 1024, MAX_FILE_BYTES_CEILING);
+  const quotaBytes = int(input2.quotaBytes, "quotaBytes", 1024, MAX_QUOTA_BYTES);
+  if (quotaBytes < maxFileBytes) bad4("quotaBytes must be at least maxFileBytes");
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const db = await database(env);
+  await db.prepare("INSERT INTO media_settings (id, max_file_bytes, quota_bytes, updated_by, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET max_file_bytes = excluded.max_file_bytes, quota_bytes = excluded.quota_bytes, updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(maxFileBytes, quotaBytes, userId, at).run();
+  return { maxFileBytes, quotaBytes, updatedAt: at, updatedBy: userId };
+}
+async function mediaUsage(env) {
+  const db = await database(env);
+  const r3 = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files").first();
+  return { files: r3?.n ?? 0, bytes: r3?.bytes ?? 0 };
+}
+var mib = (n3) => n3 < MIB ? `${Math.round(n3 / 1024 * 10) / 10} KiB` : `${Math.round(n3 / MIB * 10) / 10} MiB`;
+async function checkSize(env, size, settings) {
+  const s3 = settings ?? await mediaSettings(env);
+  if (size === 0) bad4("the file is empty");
+  if (size > s3.maxFileBytes) bad4(`a file can be at most ${mib(s3.maxFileBytes)} (this one is ${mib(size)})`, 413, "file.too_large");
+  const used = (await mediaUsage(env)).bytes;
+  if (used + size > s3.quotaBytes) bad4(`the workspace's files would pass its limit of ${mib(s3.quotaBytes)} (${mib(used)} is used). An Owner can raise it in Settings.`, 413, "files.quota");
+}
+async function storeFile(env, f3, settings) {
+  const store = bucket(env);
+  await checkSize(env, f3.bytes.length, settings);
+  const contentType = detectType(f3.bytes, f3.name, f3.declaredType);
+  if (!contentType) bad4("this is not a file type the store keeps: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF or plain text (.txt)", 415, "file.type");
+  const id = crypto.randomUUID();
+  const name = safeName(f3.name, contentType);
+  await store.put(objectKey(id), f3.bytes, { httpMetadata: { contentType } });
+  return insertFile(env, { ...f3, id, name, contentType, size: f3.bytes.length });
+}
+async function insertFile(env, f3) {
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    const db = await database(env);
+    await db.prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(f3.id, f3.name, f3.contentType, f3.size, f3.source, f3.plugin ?? null, f3.sourceUrl ?? null, f3.addedBy, at).run();
+  } catch (err2) {
+    await bucket(env).delete(objectKey(f3.id)).catch(() => {
+    });
+    throw err2;
+  }
+  return { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, source: f3.source, plugin: f3.plugin ?? null, sourceUrl: f3.sourceUrl ?? null, addedBy: f3.addedBy, addedAt: at, previewUrl: previewUrl(f3.id), publicPath: publicPath(f3.id, f3.name), public: false };
+}
+function statedLength(headers) {
+  const raw = headers.get("content-length");
+  if (raw === null || !/^\d{1,15}$/.test(raw.trim())) return null;
+  return Number(raw.trim());
+}
+var tooLarge = (max2, size) => bad4(`a file can be at most ${mib(max2)}${size === void 0 ? "" : ` (this one is ${mib(size)})`}`, 413, "file.too_large");
+var SNIFF_BYTES = 16;
+async function storeBody(env, body, length, meta) {
+  const store = bucket(env);
+  const settings = await mediaSettings(env);
+  const max2 = settings.maxFileBytes;
+  if (length !== null && length > max2) {
+    await body?.cancel().catch(() => {
+    });
+    tooLarge(max2, length);
+  }
+  if (!body || length === 0) {
+    await body?.cancel().catch(() => {
+    });
+    return bad4("the file is empty");
+  }
+  const cap = length ?? max2;
+  const reader = body.getReader();
+  const fail = async (err2) => {
+    await reader.cancel().catch(() => {
+    });
+    throw err2;
+  };
+  const head = [];
+  let n3 = 0;
+  while (n3 < SNIFF_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n3 += value.length;
+    if (n3 > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    head.push(value);
+  }
+  const first = head.length === 1 ? head[0] : join(head, n3);
+  const magic = length !== null && n3 < length ? magicType(first) : null;
+  if (magic && length !== null) {
+    try {
+      await checkSize(env, length, settings);
+    } catch (err2) {
+      return fail(err2);
+    }
+    const id = crypto.randomUUID();
+    const name = safeName(meta.name, magic);
+    const fixed = new FixedLengthStream(length);
+    const writer = fixed.writable.getWriter();
+    const put2 = store.put(objectKey(id), fixed.readable, { httpMetadata: { contentType: magic } });
+    try {
+      await writer.write(first);
+      let total = n3;
+      for (; ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > length) throw new MediaInputError("the file is longer than its stated length", 400, "input.invalid");
+        await writer.write(value);
+      }
+      if (total !== length) throw new MediaInputError("the file ended before its stated length", 400, "input.invalid");
+      await writer.close();
+      await put2;
+    } catch (err2) {
+      await writer.abort(err2).catch(() => {
+      });
+      await reader.cancel().catch(() => {
+      });
+      await put2.catch(() => {
+      });
+      await store.delete(objectKey(id)).catch(() => {
+      });
+      throw err2 instanceof MediaInputError ? err2 : new MediaInputError("the file could not be stored", 503, "files.unavailable");
+    }
+    return insertFile(env, { ...meta, id, name, contentType: magic, size: length });
+  }
+  const buf = new Uint8Array(cap);
+  let at = 0;
+  for (const part of head) buf.set(part, at), at += part.length;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (at + value.length > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    buf.set(value, at);
+    at += value.length;
+  }
+  if (length !== null && at !== length) bad4("the file ended before its stated length");
+  return storeFile(env, { ...meta, bytes: buf.subarray(0, at) }, settings);
+}
+function join(parts, n3) {
+  const out = new Uint8Array(n3);
+  let at = 0;
+  for (const p of parts) out.set(p, at), at += p.length;
+  return out;
+}
+async function uploadRequest(env, req, userId) {
+  bucket(env);
+  const url = new URL(req.url);
+  return storeBody(env, req.body, statedLength(req.headers), { name: url.searchParams.get("name") ?? void 0, declaredType: req.headers.get("x-file-type") ?? void 0, source: "upload", addedBy: userId });
+}
+var base64Length = (maxBytes) => Math.ceil(maxBytes / 3) * 4;
+async function uploadBase64(env, input2, userId) {
+  if (typeof input2.data !== "string" || input2.data === "") bad4("data must be the file as base64");
+  bucket(env);
+  const settings = await mediaSettings(env);
+  const data = input2.data;
+  if (data.length > base64Length(settings.maxFileBytes)) tooLarge(settings.maxFileBytes, Math.floor(data.length * 3 / 4));
+  let bytes;
+  try {
+    bytes = fromBase64(data);
+  } catch {
+    return bad4("data is not valid base64");
+  }
+  return storeFile(env, { bytes, name: input2.name, declaredType: input2.contentType, source: "upload", addedBy: userId }, settings);
+}
+function fromBase64(data) {
+  const native = Uint8Array.fromBase64;
+  if (native) return native(data);
+  const bin = atob(data);
+  const out = new Uint8Array(bin.length);
+  for (let i4 = 0; i4 < bin.length; i4++) out[i4] = bin.charCodeAt(i4);
+  return out;
+}
+async function importFile(env, plugin, http, input2) {
+  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad4("MEDIA.import takes { url, name? }");
+  const o3 = input2;
+  for (const k2 of Object.keys(o3)) if (k2 !== "url" && k2 !== "name") bad4(`unknown field ${k2}`);
+  if (typeof o3.url !== "string") bad4("url must be a string");
+  if (o3.name !== void 0 && (typeof o3.name !== "string" || o3.name.length > 200)) bad4("name must be text of at most 200 characters");
+  bucket(env);
+  let res;
+  let url;
+  try {
+    ({ res, url } = await gatewayResponse(env, plugin, http, { url: o3.url, method: "GET" }));
+  } catch (err2) {
+    if (err2 instanceof Error && !(err2 instanceof MediaInputError)) bad4(err2.name === "TimeoutError" ? "the file took too long to fetch" : err2.message);
+    throw err2;
+  }
+  if (res.status !== 200) {
+    await res.body?.cancel().catch(() => {
+    });
+    bad4(res.status >= 300 && res.status < 400 ? `the host answered with a redirect (${res.status}); give the file's own address` : `the host answered ${res.status}, not the file`);
+  }
+  const at = new URL(url);
+  at.search = "";
+  at.hash = "";
+  const segment = at.pathname.split("/").pop() ?? "";
+  let fromPath = segment;
+  try {
+    fromPath = decodeURIComponent(segment);
+  } catch {
+  }
+  const name = o3.name ?? fromPath.slice(0, 200);
+  return storeBody(env, res.body, statedLength(res.headers), { name, declaredType: res.headers.get("content-type") ?? void 0, source: "import", plugin, sourceUrl: at.toString(), addedBy: null });
+}
+async function getFile(env, id) {
+  if (typeof id !== "string" || !FILE_ID.test(id)) return null;
+  const db = await database(env);
+  const r3 = await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id = ?`).bind(id).first();
+  return r3 ? info(r3) : null;
+}
+var TYPE_GROUPS = { image: FILE_TYPES.filter((t4) => t4.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
+async function listFiles(env, options) {
+  const o3 = options ?? {};
+  if (typeof o3 !== "object" || Array.isArray(o3)) bad4("MEDIA.list takes { text?, type?, after?, limit? }");
+  for (const k2 of Object.keys(o3)) if (!["text", "type", "after", "limit"].includes(k2)) bad4(`unknown field ${k2}`);
+  const where = [];
+  const args = [];
+  if (o3.text !== void 0) {
+    if (typeof o3.text !== "string" || o3.text.length > 100) bad4("text must be at most 100 characters");
+    where.push("instr(lower(f.name), lower(?)) > 0");
+    args.push(o3.text);
+  }
+  if (o3.type !== void 0) {
+    const types = typeof o3.type === "string" ? TYPE_GROUPS[o3.type] ?? (FILE_TYPES.includes(o3.type) ? [o3.type] : null) : null;
+    if (!types) return bad4(`type must be image, pdf, text or one of ${FILE_TYPES.join(", ")}`);
+    where.push(`f.content_type IN (${types.map(() => "?").join(", ")})`);
+    args.push(...types);
+  }
+  const db = await database(env);
+  if (o3.after !== void 0) {
+    const at = typeof o3.after === "string" && FILE_ID.test(o3.after) ? await db.prepare("SELECT created_at FROM files WHERE id = ?").bind(o3.after).first() : null;
+    if (!at) bad4("after must be the id of a file from the page before");
+    where.push("(f.created_at < ? OR (f.created_at = ? AND f.id < ?))");
+    args.push(at.created_at, at.created_at, o3.after);
+  }
+  const limit = o3.limit === void 0 ? 50 : o3.limit;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) bad4("limit must be 1 to 100");
+  const rows = (await db.prepare(`SELECT ${COLUMNS} ${FROM}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY f.created_at DESC, f.id DESC LIMIT ?`).bind(...args, limit + 1).all()).results;
+  const page = rows.slice(0, limit).map(info);
+  return { files: page, next: rows.length > limit ? page[page.length - 1].id : null };
+}
+function fileHeaders(f3) {
+  return {
+    "content-type": f3.contentType,
+    "content-length": String(f3.size),
+    "content-disposition": `${RASTER_TYPES.includes(f3.contentType) ? "inline" : "attachment"}; filename="${f3.name}"`,
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox"
+  };
+}
+async function openFile(env, id) {
+  const file = await getFile(env, id);
+  if (!file) return null;
+  const obj2 = await bucket(env).get(objectKey(id));
+  return obj2 ? { file, body: obj2.body } : null;
+}
+var FILE_URL_LABEL = "opensignoff-file-url-v1";
+var SIGNED_URL_SECONDS = 10 * 60;
+var fileUrlMessage = (id, exp) => new TextEncoder().encode(`v1
+${id}
+${exp}`);
+async function signFileUrl(env, id, exp) {
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, FILE_URL_LABEL), fileUrlMessage(id, exp)));
+  return `${previewUrl(id)}?exp=${exp}&sig=${b64url2(sig)}`;
+}
+async function fileUrlSignatureValid(env, id, exp, sig, nowSeconds = Math.floor(Date.now() / 1e3)) {
+  if (!FILE_ID.test(id) || !/^\d{1,12}$/.test(exp) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return false;
+  const at = Number(exp);
+  if (at <= nowSeconds || at > nowSeconds + SIGNED_URL_SECONDS + 60) return false;
+  const bytes = unb64url(sig);
+  if (!bytes) return false;
+  return crypto.subtle.verify("HMAC", await derivedKey(env, FILE_URL_LABEL), bytes, fileUrlMessage(id, at));
+}
+var PREVIEW_REF = /\/api\/files\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w?/-])/g;
+async function signViewImages(env, html, nowSeconds = Math.floor(Date.now() / 1e3)) {
+  const ids = [...new Set([...html.matchAll(PREVIEW_REF)].map((m) => m[1]))].slice(0, 200);
+  if (ids.length === 0) return html;
+  const db = await database(env);
+  const rows = await db.prepare(`SELECT id FROM files WHERE id IN (${ids.map(() => "?").join(", ")}) AND content_type IN (${RASTER_TYPES.map(() => "?").join(", ")})`).bind(...ids, ...RASTER_TYPES).all();
+  const exp = nowSeconds + SIGNED_URL_SECONDS;
+  const signed = /* @__PURE__ */ new Map();
+  for (const r3 of rows.results) signed.set(r3.id, await signFileUrl(env, r3.id, exp));
+  return html.replace(PREVIEW_REF, (whole2, id) => signed.get(id) ?? whole2);
+}
+async function openPublicFile(env, id, name) {
+  const file = await getFile(env, id);
+  if (!file || !file.public || file.name !== name || !env.FILES) return null;
+  const obj2 = await env.FILES.get(objectKey(id));
+  return obj2 ? { file, body: obj2.body } : null;
+}
+async function filesUsed(env, texts) {
+  const ids = [...new Set(texts.filter((t4) => typeof t4 === "string").flatMap((t4) => [...t4.matchAll(FILE_REF)].map((m) => m[1])))].slice(0, 100);
+  if (ids.length === 0) return [];
+  const db = await database(env);
+  const rows = (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all()).results;
+  const byId = new Map(rows.map((r3) => [r3.id, r3]));
+  return ids.flatMap((id) => byId.has(id) ? [fileCard(info(byId.get(id)))] : []);
+}
+async function publishFiles(env, files) {
+  const ids = [...new Set((files ?? []).map((f3) => f3.id).filter((id) => FILE_ID.test(id)))];
+  if (ids.length === 0) return 0;
+  const db = await database(env);
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const r3 = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, published_at) SELECT id, ? FROM files WHERE id IN (SELECT value FROM json_each(?))").bind(at, JSON.stringify(ids)).run();
+  return r3.meta.changes ?? 0;
 }
 
 // worker/kernel/pages.ts
@@ -14221,6 +14463,30 @@ async function resolveAudience(env, plugin, value, max2) {
   return { contacts, missing: ids.length - contacts.length };
 }
 var chunks = (xs, n3) => Array.from({ length: Math.ceil(xs.length / n3) }, (_, i4) => xs.slice(i4 * n3, i4 * n3 + n3));
+async function freezeTrigger(env, owner, m, on, value) {
+  const held = effectiveScopes(m.scopes);
+  const readsForms = (CORE_EVENTS.find((e3) => e3.type === on.event)?.requires ?? []).every((s3) => held.includes(s3));
+  if (value === "*") return readsForms ? { event: on.event, filter: "*" } : { event: on.event, filter: "*", plugin: owner };
+  const shape = `the trigger field ${on.filter} must hold a page path (such as "/spring-sale"), a list of paths, or "*" for any form on the site`;
+  const list = typeof value === "string" ? [value] : Array.isArray(value) && value.length > 0 && value.every((x2) => typeof x2 === "string") ? [...new Set(value)] : bad9(shape);
+  if (list.length > TRIGGER_PATHS_MAX) bad9(`the trigger names ${list.length} pages; the limit is ${TRIGGER_PATHS_MAX}`);
+  const pages = [];
+  for (const path of list) {
+    const problem = pagePathProblem(path);
+    if (problem) bad9(`the trigger path ${JSON.stringify(path.slice(0, 100))}: ${problem}`);
+    const live = await livePage(env, path);
+    if (!live) bad9(`no page is live at ${path}, so no form there could set the automation off. Publish the page first. Nothing was queued.`);
+    if (!readsForms && live.plugin !== owner) bad9(`the page at ${path} is published by plugin ${live.plugin}, and plugin ${owner} does not hold forms.read and crm.contacts.read, so it never receives posts on another plugin's pages. Add those scopes, or name only its own pages. Nothing was queued.`);
+    pages.push({ path, plugin: live.plugin });
+  }
+  return { event: on.event, filter: pages };
+}
+async function triggerMatches(env, t4, path, publisher) {
+  if (typeof path !== "string" || !publisher) return false;
+  if (t4.plugin !== void 0 && t4.plugin !== publisher) return false;
+  if (t4.filter !== "*" && !t4.filter.some((p) => p.path === path && p.plugin === publisher)) return false;
+  return (await livePage(env, path))?.plugin === publisher;
+}
 async function askItem(env, plugin, input2, runBy) {
   const id = typeof input2 === "string" ? input2 : input2?.item;
   const { item, kind } = await approvableItem(env, plugin, id);
@@ -14241,6 +14507,7 @@ async function askItem(env, plugin, input2, runBy) {
   let leftOut = 0;
   let missing = 0;
   let search = null;
+  const on = ap.on ? await freezeTrigger(env, owner, m, ap.on, item.data[ap.on.filter]) : null;
   if (ap.audience !== void 0) {
     const value = item.data[ap.audience];
     const r3 = await resolveAudience(env, owner, value, (await sendingSettings(env)).sendRecipients);
@@ -14258,7 +14525,7 @@ async function askItem(env, plugin, input2, runBy) {
     item: { id: item.id, kind: kind.name, kindTitle: kind.title, name: item.name },
     digest: await itemDigest(item),
     purpose: ap.purpose,
-    on: ap.on ?? null,
+    on,
     fields: ap.card.fields.map((n3) => kind.fields.find((f3) => f3.name === n3)).filter((f3) => !!f3).map((f3) => ({ name: f3.name, title: f3.title, type: f3.type, value: item.data[f3.name] ?? null })),
     samples: ap.card.samples ?? null,
     recipients: reach.length,
@@ -14270,12 +14537,12 @@ async function askItem(env, plugin, input2, runBy) {
     sender,
     files: await filesUsed(env, Object.values(item.data))
   };
-  const title = ap.on ? `${kind.title} "${item.name}": an email to the contact of each form post` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
+  const title = on ? `${kind.title} "${item.name}": an email to each person who sends ${triggerText(on)}` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
   const db = await database(env);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.batch([
-    db.prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_event, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, request.on, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
+    db.prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
     ...chunks(reach, 200).map(
       (part) => db.prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)").bind(ticket.approvalId, JSON.stringify(part.map((c2) => [c2.id, c2.email])))
     )
@@ -14292,6 +14559,7 @@ var BUSINESS_CHANGED = "The business name or address in Settings changed after t
 var ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
 var CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 var frozenSender = (row) => row.sender ? JSON.parse(row.sender) : null;
+var frozenTrigger = (row) => row.on_trigger ? JSON.parse(row.on_trigger) : null;
 async function approvalRow(env, id) {
   const db = await database(env);
   return db.prepare("SELECT * FROM item_approvals WHERE id = ?").bind(id).first();
@@ -14344,7 +14612,7 @@ async function performItemApproval(env, a2) {
   ]);
   if ((r3.meta.changes ?? 0) === 0) return failed2("This approval is no longer waiting for sign-off, so it was not made active.");
   await publishFiles(env, req.files);
-  return { ok: true, item: row.item_id, recipients: row.recipients, ...row.on_event ? { on: row.on_event } : {}, note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
+  return { ok: true, item: row.item_id, recipients: row.recipients, ...row.on_trigger ? { on: frozenTrigger(row) } : {}, note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
 var ENDED = { rejected: "rejected", changes_requested: "rejected", expired: "expired", withdrawn: "withdrawn" };
 async function endGateTicket(env, a2) {
@@ -14399,9 +14667,9 @@ async function itemStatus(env, plugin, itemId) {
   const db = await database(env);
   const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND plugin = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(itemId, plugin).first();
   if (!row) return null;
-  const unsent = row.on_event ? [] : (await db.prepare(`SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id AND s.status IN (${ONCE_STATUSES})) ORDER BY a.contact_id`).bind(row.id, itemId).all()).results.map((r3) => r3.id);
+  const unsent = row.on_trigger ? [] : (await db.prepare(`SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id AND s.status IN (${ONCE_STATUSES})) ORDER BY a.contact_id`).bind(row.id, itemId).all()).results.map((r3) => r3.id);
   const sent = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE item_id = ? AND status = 'sent'").bind(itemId).first();
-  return { approvalId: row.id, state: row.state, purpose: row.purpose, on: row.on_event, recipients: row.recipients, unsent, sent: sent?.n ?? 0, from: frozenSender(row)?.address ?? null };
+  return { approvalId: row.id, state: row.state, purpose: row.purpose, on: frozenTrigger(row), recipients: row.recipients, unsent, sent: sent?.n ?? 0, from: frozenSender(row)?.address ?? null };
 }
 async function sendUnder(env, plugin, input2, cause) {
   if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad9("the send must be an object: { under, to, subject, html, text }");
@@ -14440,11 +14708,16 @@ async function sendUnder(env, plugin, input2, cause) {
   let address;
   let onceKey;
   let eventId = null;
-  if (row.on_event) {
+  const trigger = frozenTrigger(row);
+  if (trigger) {
     const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at FROM events WHERE id = ?").bind(cause.rootId).first() : null;
-    if (!ev || ev.type !== FORM_SENT_EVENT || ev.type !== row.on_event || ev.caused_by !== plugin) bad9(`this item is an automation: it sends only while handling a ${row.on_event} event on this plugin's page (or in a workflow that handler started)`);
+    if (!ev || ev.type !== trigger.event) bad9(`this item is an automation: it sends only while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
+    const payload = JSON.parse(ev.payload);
+    const m = await plugins(env, plugin).manifest();
+    if (!m || !await mayReceiveNow(env, m, ev.type, ev.caused_by)) bad9(`plugin ${plugin} does not receive this ${ev.type} event`);
+    if (!await triggerMatches(env, trigger, payload.path, ev.caused_by)) bad9(`this ${ev.type} event does not match the automation's trigger (when someone sends ${triggerText(trigger)}), or its page is no longer live`);
     if (ev.occurred_at < row.approved_at) bad9("this form post came before the automation was approved");
-    if (JSON.parse(ev.payload).contactId !== to) bad9(`to must be the contact of the ${row.on_event} event being handled`);
+    if (payload.contactId !== to) bad9(`to must be the contact of the ${ev.type} event being handled`);
     const contact2 = await getContact(env, to);
     if (!contact2?.email) bad9("this contact has no email address");
     address = contact2.email;
@@ -14459,7 +14732,7 @@ async function sendUnder(env, plugin, input2, cause) {
   const sendId = crypto.randomUUID();
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const ins = await db.prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)").bind(sendId, row.id, item.id, plugin, to, address, eventId, onceKey, row.purpose, subject, html, text2, now).run();
-  if ((ins.meta.changes ?? 0) === 0) bad9(row.on_event ? "this item was already sent for this form post, or is waiting to go" : "this item was already sent to this contact, or is waiting to go");
+  if ((ins.meta.changes ?? 0) === 0) bad9(trigger ? "this item was already sent for this form post, or is waiting to go" : "this item was already sent to this contact, or is waiting to go");
   await deliverSends(env, { only: sendId });
   const s3 = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first();
   const reason = s3?.reason ?? (s3?.status === "queued" && s3.waiting_until ? `The daily sending limit is reached; it goes from ${s3.waiting_until}.` : null);
@@ -14821,12 +15094,13 @@ function appStylesheet(theme) {
   if (!theme) return "/* The app's own look: no theme is active. */\n";
   const legacy = (mode) => {
     const v = themeVars(theme, mode);
-    const p = theme.colors[mode];
-    return `--accent-soft: ${v["--os-accent-soft"]}; --fill: ${v["--os-fill"]}; --ok-bg: ${v["--os-success-soft"]}; --bad-bg: ${v["--os-danger-soft"]}; --edge: ${v["--os-muted"]}; --warn: ${v["--os-text"]}; --warn-bg: ${softTint("#d99a00", p.surface, 0.18, [p.text])}; --add: ${v["--os-success-soft"]}; --del: ${v["--os-danger-soft"]};`;
+    const own = {};
+    if (theme.colors[mode].borderStrong) own["--field-line"] = v["--os-border-strong"];
+    if (theme.colors[mode].canvas) own["--canvas-bg"] = v["--os-canvas"];
+    if (theme.buttons?.primary === "ink") own["--primary-mix"] = v["--os-bg"];
+    return { "--accent-soft": v["--os-accent-soft"], "--fill": v["--os-fill"], "--ok-bg": v["--os-success-soft"], "--bad-bg": v["--os-danger-soft"], "--add": v["--os-success-soft"], "--del": v["--os-danger-soft"], ...own, "color-scheme": mode };
   };
-  return `${themeCss(theme, ":root:root")}:root:root { ${legacy("light")} }
-@media (prefers-color-scheme: dark) { :root:root { ${legacy("dark")} } }
-`;
+  return themeCss(theme, ":root:root:root", legacy);
 }
 function frameStyle(theme) {
   return `<style>${themeCss(theme)}</style>`;
@@ -14835,7 +15109,7 @@ var esc2 = (s3) => s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g,
 function themeSample(theme) {
   const panel = (mode) => {
     const v = themeVars(theme, mode);
-    const swatches = THEME_COLORS.map((c2) => `<li><span class="sw" style="background:${esc2(v[COLOR_VAR[c2]])}"></span>${esc2(c2)} <code>${esc2(v[COLOR_VAR[c2]])}</code></li>`).join("");
+    const swatches = [...THEME_COLORS, ...OPTIONAL_COLORS].map((c2) => `<li><span class="sw" style="background:${esc2(v[COLOR_VAR[c2]])}"></span>${esc2(c2)} <code>${esc2(v[COLOR_VAR[c2]])}</code></li>`).join("");
     const vars = Object.entries(v).map(([k2, x2]) => `${k2}: ${esc2(x2)};`).join(" ");
     return `<section class="mode" style="${vars}">
 <h2>${mode === "light" ? "Light" : "Dark"}</h2>
@@ -14843,7 +15117,7 @@ function themeSample(theme) {
 <div class="card">
 <h3>Approvals waiting</h3>
 <p>Text on a card. <span class="muted">Muted text.</span> <a href="#x">A link</a></p>
-<p><span class="danger">Something failed.</span> <span class="success">Approved.</span></p>
+<p><span class="danger">Something failed.</span> <span class="success">Approved.</span> <span class="badge">Waiting</span></p>
 <p><span class="button">Approve</span> <span class="button ghost">Request changes</span></p>
 </div>
 </section>`;
@@ -14860,8 +15134,9 @@ code { font-family: var(--os-font-mono); }
 .card { background: var(--os-surface); border: 1px solid var(--os-border); border-radius: var(--os-radius); padding: var(--os-space-md); box-shadow: var(--os-shadow-md); }
 .card p { margin: var(--os-space-xs) 0; }
 .muted { color: var(--os-muted); } a { color: var(--os-accent); } .danger { color: var(--os-danger); } .success { color: var(--os-success); }
-.button { display: inline-block; padding: 6px 14px; border-radius: calc(var(--os-radius) * 0.7); background: var(--os-accent); color: var(--os-on-accent); font-weight: 600; }
-.button.ghost { background: transparent; color: var(--os-text); border: 1px solid var(--os-border); }
+.button { display: inline-block; padding: 6px 14px; border-radius: calc(var(--os-radius) * 0.7); background: var(--os-primary); color: var(--os-on-primary); font-weight: 600; }
+.button.ghost { background: transparent; color: var(--os-text); border: 1px solid var(--os-border-strong); }
+.badge { display: inline-block; padding: 1px 8px; border-radius: var(--os-radius-small, 4px); background: var(--os-warning-soft); color: var(--os-warning); font-size: var(--os-size-xs); font-weight: 600; }
 </style></head><body>${panel("light")}${panel("dark")}</body></html>`;
 }
 
@@ -15059,7 +15334,7 @@ var EventWorkflow = class extends WorkflowEntrypoint {
     const ev = JSON.parse(text2);
     if (!ev) return { delivered: [], failed: [] };
     const subs = await step.do("find subscribers", async () => {
-      const all = (await subscribersOf(this.env, ev.event.type)).filter((n3) => ev.event.type !== "form.sent" || n3 === ev.causedBy);
+      const all = await subscribersOf(this.env, ev.event.type, [], ev.causedBy);
       await noticeWithheld(this.env, ev.event.type);
       const echo = all.filter((n3) => ev.chain.includes(n3));
       for (const n3 of echo) await recordEcho(this.env, n3, { type: ev.event.type, eventId: ev.event.eventId, rootId: ev.rootId, chain: ev.chain });
@@ -15282,7 +15557,7 @@ async function sendRows(env, o3) {
             AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.approval_id = a.id AND s.contact_id = au.contact_id AND s.status IN ${SETTLED})) AS unsent,
           (SELECT MAX(COALESCE(s.at, s.created_at)) FROM sends s WHERE s.approval_id = a.id) AS last_at
         FROM item_approvals a LEFT JOIN things t ON t.id = a.item_id
-        WHERE a.on_event IS NULL AND a.approved_at IS NOT NULL AND ${where}
+        WHERE a.on_trigger IS NULL AND a.approved_at IS NOT NULL AND ${where}
         ORDER BY a.approved_at DESC LIMIT ${LIST_LIMIT}`
   ).bind(...binds).all()).results;
 }
@@ -42217,6 +42492,7 @@ export {
   SPACE_STEPS,
   SHADOW_LEVELS,
   themeProblems,
+  MODE_ATTR,
   MENU_AREAS,
   kindWithLayout,
   MAX_ICON_SVG_BYTES,
@@ -42236,6 +42512,7 @@ export {
   effectiveScopes,
   bindingsFor,
   validateBundle,
+  triggerText,
   missingEventScopes,
   roleMayRun,
   pagePathProblem,
@@ -42277,29 +42554,6 @@ export {
   putSecret,
   deleteSecret,
   listSecrets,
-  MediaInputError,
-  MAX_FILE_BYTES_CEILING,
-  PUBLIC_FILE_PATH,
-  FILE_ID,
-  FILE_NAME,
-  mediaSettings,
-  setMediaSettings,
-  mediaUsage,
-  uploadRequest,
-  base64Length,
-  uploadBase64,
-  getFile,
-  fileHeaders,
-  openFile,
-  openPublicFile,
-  readAppearance,
-  AppearanceError,
-  chooseAppearance,
-  activateOnInstall,
-  logoErrors,
-  appStylesheet,
-  frameStyle,
-  themeSample,
   listNotifications,
   markRead,
   pluginLog,
@@ -42320,14 +42574,6 @@ export {
   updateContact,
   appendHistory,
   getHistory,
-  declaredFields,
-  contactFieldsViews,
-  contactFieldsView,
-  wrapFieldView,
-  clearLeftoverFields,
-  deleteFieldValuesOf,
-  shellLookups,
-  hiddenChars,
   suppressedText,
   suppressionsFor,
   listSuppressions,
@@ -42351,11 +42597,45 @@ export {
   standingStop,
   recordThroughMcp,
   consentFor,
+  declaredFields,
+  contactFieldsViews,
+  contactFieldsView,
+  wrapFieldView,
+  clearLeftoverFields,
+  deleteFieldValuesOf,
   FORM_PATH,
   withTokens,
   purgeFormCounters,
   handleFormPost,
   livePage,
+  MediaInputError,
+  RASTER_TYPES,
+  MAX_FILE_BYTES_CEILING,
+  PUBLIC_FILE_PATH,
+  FILE_ID,
+  FILE_NAME,
+  mediaSettings,
+  setMediaSettings,
+  mediaUsage,
+  uploadRequest,
+  base64Length,
+  uploadBase64,
+  getFile,
+  fileHeaders,
+  openFile,
+  fileUrlSignatureValid,
+  signViewImages,
+  openPublicFile,
+  readAppearance,
+  AppearanceError,
+  chooseAppearance,
+  activateOnInstall,
+  logoErrors,
+  appStylesheet,
+  frameStyle,
+  themeSample,
+  shellLookups,
+  hiddenChars,
   PUBLISH_SCOPE,
   PageInputError,
   getBusinessIdentity,

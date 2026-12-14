@@ -17,20 +17,42 @@ export const TYPE_STEPS = ["xs", "sm", "base", "lg", "xl", "xxl"] as const;
 export const SPACE_STEPS = ["xs", "sm", "md", "lg", "xl"] as const;
 export const SHADOW_LEVELS = ["sm", "md", "lg"] as const;
 
-export type ThemePalette = Record<ThemeColor, string>;
+// Issue #277, optional in each mode: the waiting colour (checked for AA like
+// the text colours), the content panel's colour and the stronger border of
+// inputs and buttons.
+export const OPTIONAL_COLORS = ["warning", "canvas", "borderStrong"] as const;
+export type OptionalColor = (typeof OPTIONAL_COLORS)[number];
+export const THEME_MODES = ["system", "light", "dark"] as const;
+export type ThemeMode = (typeof THEME_MODES)[number];
+export const PRIMARY_BUTTONS = ["accent", "ink"] as const;
+export const DENSITIES = ["comfortable", "compact"] as const;
+export const NUMBER_STYLES = ["proportional", "tabular"] as const;
+// Letter-spacing, in em.
+export const TRACKING_BOUND = 0.05;
+
+export type ThemePalette = Record<ThemeColor, string> & Partial<Record<OptionalColor, string>>;
 export type ThemeDecl = {
+  // The appearance a person sees until they choose one in Settings, Appearance.
+  mode?: ThemeMode;
   colors: { light: ThemePalette; dark: ThemePalette };
   fonts?: { body?: string; heading?: string; mono?: string; google?: string[] };
   type?: Partial<Record<(typeof TYPE_STEPS)[number], string>>;
   space?: Partial<Record<(typeof SPACE_STEPS)[number], string>>;
   radius?: string;
+  // Badges and inputs.
+  radiusSmall?: string;
   shadows?: Partial<Record<(typeof SHADOW_LEVELS)[number], string>>;
+  // `ink`: primary buttons filled with the text colour, labelled in the background colour.
+  buttons?: { primary?: (typeof PRIMARY_BUTTONS)[number] };
+  density?: (typeof DENSITIES)[number];
+  tracking?: { heading?: string; body?: string };
+  numbers?: (typeof NUMBER_STYLES)[number];
   // The id of a file a person uploaded (GET /api/files/:id, docs/kernel.md section 25): an image.
   logo?: string;
 };
 
 // The CSS custom property of each colour. Plugin Views use these names.
-export const COLOR_VAR: Record<ThemeColor, string> = {
+export const COLOR_VAR: Record<ThemeColor | OptionalColor, string> = {
   background: "--os-bg",
   surface: "--os-surface",
   text: "--os-text",
@@ -39,14 +61,24 @@ export const COLOR_VAR: Record<ThemeColor, string> = {
   danger: "--os-danger",
   success: "--os-success",
   border: "--os-border",
+  warning: "--os-warning",
+  canvas: "--os-canvas",
+  borderStrong: "--os-border-strong",
 };
+
+// Heights and table padding of each density (issue #277): menu rows,
+// buttons, inputs and a table cell's padding top and bottom.
+export const DENSITY_VARS = {
+  comfortable: { "--os-row-menu": "44px", "--os-row-button": "44px", "--os-row-input": "40px", "--os-cell-pad": "10px" },
+  compact: { "--os-row-menu": "32px", "--os-row-button": "34px", "--os-row-input": "38px", "--os-cell-pad": "6px" },
+} as const;
 
 // The app's own look (src/styles/shell.css holds the same values; a test
 // keeps the two equal).
 export const DEFAULT_THEME = {
   colors: {
-    light: { background: "#f4f2f7", surface: "#fefdfe", text: "#221a26", muted: "#62586a", accent: "#7a2e6e", danger: "#a3261c", success: "#7a2e6e", border: "#ddd7e3" },
-    dark: { background: "#151118", surface: "#1e1922", text: "#eee8f1", muted: "#b0a6b8", accent: "#e29ad6", danger: "#ff9a8f", success: "#e29ad6", border: "#352d3b" },
+    light: { background: "#f4f2f7", surface: "#fefdfe", text: "#221a26", muted: "#62586a", accent: "#7a2e6e", danger: "#a3261c", success: "#7a2e6e", border: "#ddd7e3", warning: "#7a4a00", borderStrong: "#8a7f93" },
+    dark: { background: "#151118", surface: "#1e1922", text: "#eee8f1", muted: "#b0a6b8", accent: "#e29ad6", danger: "#ff9a8f", success: "#e29ad6", border: "#352d3b", warning: "#edbb5a", borderStrong: "#7f7489" },
   },
   fonts: {
     body: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
@@ -120,7 +152,19 @@ export function themeProblems(t: ThemeDecl): ThemeProblem[] {
   const bad = (path: string, message: string) => out.push({ code: "manifest.theme", path: `/theme${path}`, message });
   for (const mode of ["light", "dark"] as const) {
     for (const c of THEME_COLORS) if (!COLOR.test(t.colors[mode][c] ?? "")) bad(`/colors/${mode}/${c}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+    for (const c of OPTIONAL_COLORS) {
+      const v = t.colors[mode][c];
+      if (v !== undefined && !COLOR.test(v)) bad(`/colors/${mode}/${c}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+    }
   }
+  const oneOf = (path: string, v: unknown, values: readonly string[]) => {
+    if (v !== undefined && !values.includes(v as string)) bad(path, `one of ${values.map((x) => `"${x}"`).join(", ")}`);
+  };
+  oneOf("/mode", t.mode, THEME_MODES);
+  oneOf("/buttons/primary", t.buttons?.primary, PRIMARY_BUTTONS);
+  oneOf("/density", t.density, DENSITIES);
+  oneOf("/numbers", t.numbers, NUMBER_STYLES);
+  for (const [k, v] of Object.entries(t.tracking ?? {})) if (trackingEm(v) === null) bad(`/tracking/${k}`, `letter-spacing in em, from -${TRACKING_BOUND}em to ${TRACKING_BOUND}em`);
   for (const [k, v] of Object.entries(t.fonts ?? {})) {
     if (k === "google") {
       for (const [i, f] of (v as string[]).entries()) {
@@ -139,6 +183,7 @@ export function themeProblems(t: ThemeDecl): ThemeProblem[] {
   for (const [k, v] of Object.entries(t.type ?? {})) length(`/type/${k}`, v, BOUNDS.type);
   for (const [k, v] of Object.entries(t.space ?? {})) length(`/space/${k}`, v, BOUNDS.space);
   if (t.radius !== undefined) length("/radius", t.radius, BOUNDS.radius);
+  if (t.radiusSmall !== undefined) length("/radiusSmall", t.radiusSmall, BOUNDS.radius);
   for (const [k, v] of Object.entries(t.shadows ?? {})) {
     const layers = v.split(",").map((l) => l.trim());
     if (layers.length > 3 || layers.some((l) => !SHADOW_LAYER.test(l))) bad(`/shadows/${k}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
@@ -151,14 +196,43 @@ export function themeProblems(t: ThemeDecl): ThemeProblem[] {
     // own controls and scrollbars follow the mode, not the theme.
     const lighter = luminance(p.background) > luminance(p.text);
     if (lighter !== (mode === "light")) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/background`, message: mode === "light" ? "in light mode the background must be lighter than the text" : "in dark mode the background must be darker than the text" });
-    for (const on of ["background", "surface"] as const) {
-      for (const c of TEXT_COLORS) {
-        const ratio = contrast(p[c], p[on]);
+    // Page text sits on the canvas too, when a theme sets one (issue #277),
+    // and the waiting colour is text on each of them.
+    const grounds = ["background", "surface", ...(p.canvas !== undefined ? (["canvas"] as const) : [])] as const;
+    const colors = [...TEXT_COLORS, ...(p.warning !== undefined ? (["warning"] as const) : [])];
+    for (const on of grounds) {
+      for (const c of colors) {
+        const ratio = contrast(p[c]!, p[on]!);
         if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/${c}`, message: `${c} on ${on} in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
       }
     }
+    // An ink button is the text colour with the background colour on it.
+    // The text on background is checked above; on hover the fill moves
+    // INK_HOVER of the way toward the background (shell.css), which is the
+    // pair with the least contrast, so that is the one checked here.
+    if (t.buttons?.primary === "ink") {
+      const ratio = contrast(p.background, inkHover(p.text, p.background));
+      if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: "/theme/buttons/primary", message: `an ink button's label (background on the hovered text colour) in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
+    }
   }
   return out;
+}
+
+// A tracking value ("-0.02em") as a number of em within the bound, or null.
+const TRACKING = /^(-?)(\d(?:\.\d{1,3})?)em$/;
+export function trackingEm(v: unknown): number | null {
+  const m = typeof v === "string" ? TRACKING.exec(v) : null;
+  if (!m) return null;
+  const n = Number(m[2]) * (m[1] ? -1 : 1);
+  return Math.abs(n) <= TRACKING_BOUND ? n : null;
+}
+
+// How far a primary button's fill moves toward --primary-mix on hover
+// (shell.css `button.primary:hover`, color-mix 86%): for an ink button,
+// toward the background.
+export const INK_HOVER = 0.14;
+export function inkHover(text: string, background: string): string {
+  return mix(text, background, 1 - INK_HOVER);
 }
 
 // Mixes two colours, `w` of the first: for the tints the app derives.
@@ -181,7 +255,7 @@ const full = (hex: string) => `#${rgb(hex).map((v) => v.toString(16).padStart(2,
 // accent (black or white, whichever reads better) and the soft tints.
 export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<string, string> {
   const d = DEFAULT_THEME;
-  const p = (t ?? d).colors[mode];
+  const p: ThemePalette = (t ?? d).colors[mode];
   const vars: Record<string, string> = {};
   for (const c of THEME_COLORS) vars[COLOR_VAR[c]] = full(p[c]);
   vars["--os-on-accent"] = contrast(p.accent, "#ffffff") >= contrast(p.accent, "#000000") ? "#ffffff" : "#000000";
@@ -192,6 +266,26 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
   vars["--os-fill"] = softTint(p.border, p.background, 0.5, [p.text, p.muted]);
   vars["--os-danger-soft"] = softTint(p.danger, p.surface, 0.12, [p.text, p.danger]);
   vars["--os-success-soft"] = softTint(p.success, p.surface, 0.14, [p.text, p.success]);
+  // Issue #277. A theme without a waiting colour keeps what the app showed
+  // before it had one: text on a soft amber; without a strong border, the
+  // muted colour; without a canvas, the surface.
+  const warning = p.warning ?? p.text;
+  vars["--os-warning"] = full(warning);
+  vars["--os-warning-soft"] = softTint(p.warning ?? "#d99a00", p.surface, 0.18, [p.text, warning]);
+  vars["--os-canvas"] = full(p.canvas ?? p.surface);
+  vars["--os-border-strong"] = full(p.borderStrong ?? p.muted);
+  const ink = t?.buttons?.primary === "ink";
+  vars["--os-primary"] = ink ? vars["--os-text"] : vars["--os-accent"];
+  vars["--os-on-primary"] = ink ? vars["--os-bg"] : vars["--os-on-accent"];
+  Object.assign(vars, DENSITY_VARS[t?.density ?? "comfortable"]);
+  // Only when the theme sets them: the app's own rules keep their own
+  // values otherwise (a plugin View writes var(--os-tracking-body, normal)).
+  for (const k of ["heading", "body"] as const) {
+    const em = trackingEm(t?.tracking?.[k]);
+    if (em !== null) vars[`--os-tracking-${k}`] = `${em}em`;
+  }
+  if (t?.numbers) vars["--os-numbers"] = t.numbers === "tabular" ? "tabular-nums" : "normal";
+  if (t?.radiusSmall) vars["--os-radius-small"] = t.radiusSmall;
   const fonts = { ...d.fonts, ...(t?.fonts ?? {}) };
   vars["--os-font"] = fonts.body;
   vars["--os-font-heading"] = t?.fonts?.heading ?? t?.fonts?.body ?? d.fonts.heading;
@@ -210,12 +304,29 @@ export function googleFontsHref(t: ThemeDecl | null): string | null {
   return `https://fonts.googleapis.com/css2?${families.map((f) => `family=${f.replace(/ /g, "+")}:wght@400`).join("&")}&display=swap`;
 }
 
-// The stylesheet of a theme: both modes, for `selector`. Every value was
-// checked above and is written again from its type, never copied as CSS.
-export function themeCss(t: ThemeDecl | null, selector = ":root"): string {
-  const block = (vars: Record<string, string>) => Object.entries(vars).map(([k, v]) => `${k}: ${v};`).join(" ");
+// The person's own choice in Settings, Appearance (issue #277), remembered
+// per browser and put on the page's root element as `data-mode`: "light",
+// "dark" or "system" (follow the device). Without it the theme's `mode`
+// holds, and without that the device's setting.
+export const MODE_ATTR = "data-mode";
+
+// The stylesheet of a theme: both modes, for `selector`, with dark where the
+// person's choice, the theme's mode or the device asks for it. Every value
+// was checked above and is written again from its type, never copied as
+// CSS. `extra` adds names of the app's own for each mode.
+export function themeCss(t: ThemeDecl | null, selector = ":root", extra?: (mode: "light" | "dark") => Record<string, string>): string {
+  const block = (mode: "light" | "dark") => Object.entries({ ...themeVars(t, mode), ...(extra?.(mode) ?? {}) }).map(([k, v]) => `${k}: ${v};`).join(" ");
   const href = googleFontsHref(t);
-  const lines = [`${selector} { ${block(themeVars(t, "light"))} }`, `@media (prefers-color-scheme: dark) { ${selector} { ${block(themeVars(t, "dark"))} } }`];
+  const s = selector;
+  const dark = block("dark");
+  const unset = `${s}:not([${MODE_ATTR}])`;
+  const mode = t?.mode ?? "system";
+  // Always dark: the person chose dark, or the theme is dark by default and
+  // the person chose nothing.
+  const always = [`${s}[${MODE_ATTR}="dark"]`, ...(mode === "dark" ? [unset] : [])];
+  // Dark when the device is: the person chose to follow it, or the theme does.
+  const device = [`${s}[${MODE_ATTR}="system"]`, ...(mode === "system" ? [unset] : [])];
+  const lines = [`${s} { ${block("light")} }`, `${always.join(", ")} { ${dark} }`, `@media (prefers-color-scheme: dark) { ${device.join(", ")} { ${dark} } }`];
   if (href) lines.unshift(`@import url("${href}");`);
   return `${lines.join("\n")}\n`;
 }

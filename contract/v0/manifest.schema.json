@@ -78,6 +78,7 @@
           "crm.fields.write",
           "events.emit",
           "events.subscribe",
+          "forms.read",
           "workflows.run",
           "approvals.request",
           "http.read",
@@ -458,7 +459,7 @@
                 "$ref": "#/$defs/menu"
               },
               "approval": {
-                "description": "Items of this kind need a sign-off before the plugin sends anything under them (needs gate.send). Asking (GATE.ask, or request_send_approval over MCP) freezes a digest of the item, fixes the recipients and puts one card in the inbox. Once an Owner or a Marketer approves it, the plugin sends each person's own email with GATE.send({ under: <item id>, to, subject, html, text }), with no further sign-off, at most once per contact (or per form post). Any save that changes the item ends its approval. purpose: marketing (the default: consent and the unsubscribe footer) or transactional. card.fields: this kind's fields the card lists. card.samples: one of this plugin's View ids, shown on the card in a sealed frame with { id } (the item's id), for example the email rendered for a few recipients. Exactly one of audience (one of this kind's json fields, holding a list of contact ids or a contact search { tags?, fields?, event? }) or on (\"form.sent\": an automation, which may send to the contact of each later form post on this plugin's pages, once per post). sender (optional): one of this kind's text fields, holding the address of one of the workspace's sender identities (list_senders over MCP); the ask freezes it and shows it on the card, every send under the item goes from it, and an empty field means the channel's default sender.",
+                "description": "Items of this kind need a sign-off before the plugin sends anything under them (needs gate.send). Asking (GATE.ask, or request_send_approval over MCP) freezes a digest of the item, fixes the recipients and puts one card in the inbox. Once an Owner or a Marketer approves it, the plugin sends each person's own email with GATE.send({ under: <item id>, to, subject, html, text }), with no further sign-off, at most once per contact (or per form post). Any save that changes the item ends its approval. purpose: marketing (the default: consent and the unsubscribe footer) or transactional. card.fields: this kind's fields the card lists. card.samples: one of this plugin's View ids, shown on the card in a sealed frame with { id } (the item's id), for example the email rendered for a few recipients. Exactly one of audience (one of this kind's json fields, holding a list of contact ids or a contact search { tags?, fields?, event? }) or on ({ event: \"form.sent\", filter: <a json field> }: an automation, which may send to the contact of each later form post matching the trigger frozen at the ask, once per post). sender (optional): one of this kind's text fields, holding the address of one of the workspace's sender identities (list_senders over MCP); the ask freezes it and shows it on the card, every send under the item goes from it, and an empty field means the channel's default sender.",
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
@@ -497,9 +498,23 @@
                     "$ref": "#/$defs/identifier"
                   },
                   "on": {
-                    "enum": [
-                      "form.sent"
-                    ]
+                    "description": "An automation's trigger (issue #276): the core event it answers and the name of one of this kind's json fields holding the filter. For form.sent the filter is a page path, a list of up to 20 paths, or \"*\" for any form; asking freezes it with the plugin that published each page, and the card shows it.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "event",
+                      "filter"
+                    ],
+                    "properties": {
+                      "event": {
+                        "enum": [
+                          "form.sent"
+                        ]
+                      },
+                      "filter": {
+                        "$ref": "#/$defs/identifier"
+                      }
+                    }
                   },
                   "sender": {
                     "$ref": "#/$defs/identifier"
@@ -601,13 +616,22 @@
       }
     },
     "theme": {
-      "description": "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
+      "description": "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo; and (added since 0.7, issue #277) the default mode, warning, canvas and strong-border colours, ink primary buttons, density, letter-spacing, figures and a small radius. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "colors"
       ],
       "properties": {
+        "mode": {
+          "description": "The appearance a person sees until they choose one in Settings, Appearance (remembered per browser): system (the device's setting, the default), light or dark.",
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "colors": {
           "type": "object",
           "additionalProperties": false,
@@ -653,6 +677,18 @@
                 },
                 "border": {
                   "$ref": "#/$defs/themeColor"
+                },
+                "warning": {
+                  "description": "Optional: the waiting and pending colour; text, so it must meet WCAG AA on the background and the surface (and the canvas).",
+                  "$ref": "#/$defs/themeColor"
+                },
+                "canvas": {
+                  "description": "Optional: the content panel's colour, when it differs from the background; the text colours must meet WCAG AA on it.",
+                  "$ref": "#/$defs/themeColor"
+                },
+                "borderStrong": {
+                  "description": "Optional: the border of inputs and buttons, and hover borders.",
+                  "$ref": "#/$defs/themeColor"
                 }
               }
             },
@@ -692,6 +728,18 @@
                   "$ref": "#/$defs/themeColor"
                 },
                 "border": {
+                  "$ref": "#/$defs/themeColor"
+                },
+                "warning": {
+                  "description": "Optional: the waiting and pending colour; text, so it must meet WCAG AA on the background and the surface (and the canvas).",
+                  "$ref": "#/$defs/themeColor"
+                },
+                "canvas": {
+                  "description": "Optional: the content panel's colour, when it differs from the background; the text colours must meet WCAG AA on it.",
+                  "$ref": "#/$defs/themeColor"
+                },
+                "borderStrong": {
+                  "description": "Optional: the border of inputs and buttons, and hover borders.",
                   "$ref": "#/$defs/themeColor"
                 }
               }
@@ -776,6 +824,11 @@
           "type": "string",
           "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
         },
+        "radiusSmall": {
+          "description": "Corner radius of badges and inputs, px or rem, 0 to 32px.",
+          "type": "string",
+          "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
+        },
         "shadows": {
           "description": "Up to 3 layers of \"x y blur [spread] #colour\" each, in px; the colour may have an alpha.",
           "type": "object",
@@ -794,6 +847,49 @@
               "maxLength": 120
             }
           }
+        },
+        "buttons": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "primary": {
+              "description": "accent (the default): primary buttons in the accent colour. ink: filled with the text colour, labelled in the background colour; that pair must meet WCAG AA.",
+              "type": "string",
+              "enum": [
+                "accent",
+                "ink"
+              ]
+            }
+          }
+        },
+        "density": {
+          "description": "comfortable (the default) or compact: 32px menu rows, 34px buttons, 38px inputs and tighter table rows.",
+          "type": "string",
+          "enum": [
+            "comfortable",
+            "compact"
+          ]
+        },
+        "tracking": {
+          "description": "Letter-spacing of headings and body text, in em, from -0.05em to 0.05em.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "heading": {
+              "$ref": "#/$defs/themeTracking"
+            },
+            "body": {
+              "$ref": "#/$defs/themeTracking"
+            }
+          }
+        },
+        "numbers": {
+          "description": "Digits across the app: proportional or tabular (each the same width, for columns of figures).",
+          "type": "string",
+          "enum": [
+            "proportional",
+            "tabular"
+          ]
         },
         "logo": {
           "description": "The id of an image a person uploaded.",
@@ -994,6 +1090,11 @@
       "description": "A length in px or rem.",
       "type": "string",
       "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
+    },
+    "themeTracking": {
+      "description": "Letter-spacing in em, from -0.05em to 0.05em.",
+      "type": "string",
+      "pattern": "^-?0(\\.[0-9]{1,3})?em$"
     },
     "fontStack": {
       "description": "Family names separated by commas; quote names with spaces.",

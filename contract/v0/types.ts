@@ -227,9 +227,10 @@ export interface EventsEmit {
 //   request. A plugin that keeps anything about contacts subscribes to it and
 //   deletes what it keeps for that contactId; returning without an error
 //   confirms the deletion.
-// - form.sent, with the payload { contactId, path, answers, context }, reaches only
-//   the plugin that published the page the form is on. `answers` is what
-//   the visitor typed, by field name.
+// - form.sent, with the payload { contactId, path, answers, context }, reaches
+//   every subscriber holding forms.read and crm.contacts.read, and the plugin
+//   that published the page (with gate.publish alone) for its own pages.
+//   `answers` is what the visitor typed, by field name.
 export interface PluginEvent {
   readonly eventId: string;
   readonly type: string;
@@ -332,6 +333,17 @@ export interface SendResult {
   readonly reason?: string;
 }
 
+// Issue #276: an automation's trigger, frozen when approval is asked. For
+// form.sent the filter is "*" (a post on any live page) or the paths it
+// names, each with the plugin that had the page live then; a post matches
+// only while that plugin still has that page live. `plugin` with "*": the
+// asking plugin lacks forms.read, so only its own pages count.
+export interface FrozenTrigger {
+  readonly event: "form.sent";
+  readonly filter: "*" | readonly { readonly path: string; readonly plugin: string }[];
+  readonly plugin?: string;
+}
+
 export interface ItemApprovalStatus {
   readonly approvalId: string;
   // active: approved and still sending. changed: the item was saved since,
@@ -340,8 +352,9 @@ export interface ItemApprovalStatus {
   // same item took over.
   readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";
   readonly purpose: MessagePurpose;
-  // "form.sent" for an automation.
-  readonly on: string | null;
+  // An automation's trigger as the ask froze it (issue #276); null for an
+  // item with an audience.
+  readonly on: FrozenTrigger | null;
   // How many contacts it was approved for (0 for an automation).
   readonly recipients: number;
   // Contacts it was approved for that have not been sent it yet.
@@ -568,6 +581,7 @@ export interface ScopeBindings {
   "crm.fields.write": { CRM: CrmFieldsWrite };
   "events.emit": { EVENTS: EventsEmit };
   "events.subscribe": {};
+  "forms.read": {};
   "workflows.run": { WORKFLOWS: WorkflowsRun };
   "approvals.request": { APPROVALS: ApprovalsRequest };
   "http.read": { HTTP: HttpRead };
