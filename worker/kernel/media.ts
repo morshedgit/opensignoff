@@ -781,13 +781,12 @@ export async function removeFile(env: Pick<KernelEnv, "DB" | "FILES">, id: strin
 // The bytes for the public router: only a public version, and only at its
 // exact name.
 export async function openPublicFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, version: number, name: string): Promise<{ file: Pick<FileInfo, "name" | "contentType" | "size">; body: ReadableStream } | null> {
-  if (!env.FILES) return null;
   const db = await database(env);
   const v = await db
     .prepare("SELECT v.name, v.content_type, v.size, v.object_key FROM file_versions v JOIN public_files p ON p.file_id = v.file_id AND p.version = v.version WHERE v.file_id = ? AND v.version = ?")
     .bind(id, version)
     .first<{ name: string; content_type: string; size: number; object_key: string }>();
-  if (!v || v.name !== name) return null;
+  if (!v || v.name !== name || !env.FILES) return null;
   const obj = await env.FILES.get(v.object_key);
   return obj ? { file: { name: v.name, contentType: v.content_type, size: v.size }, body: obj.body } : null;
 }

@@ -17,7 +17,7 @@ import type { ExperienceInfo } from "../src/shell/client.ts";
 import { ExperienceHost, mergeDialog, type FrameElement } from "../src/shell/experience.ts";
 import { findAll, textContent, type VElement } from "../src/shell/vdom.ts";
 import type { Contact } from "../contract/v0/types.ts";
-import { parseChannelCall } from "../worker/kernel/experience.ts";
+import { channelRefusal, fileSaveRefusal, parseChannelCall } from "../worker/kernel/experience.ts";
 import { stampFiles, versionTypeProblem } from "../worker/kernel/media.ts";
 import { publicTarget } from "../worker/kernel/public-site.ts";
 import { startKernel, type Started } from "./harness.ts";
@@ -133,6 +133,20 @@ describe("the contract", () => {
     assert.equal(typeof parseChannelCall({ write: "CRM.updateContact" }), "string");
     assert.deepEqual(parseChannelCall({ write: "CRM.updateContact", target: "c-1", input: { name: "A" } }), { kind: "write", op: "CRM.updateContact", target: "c-1", input: { name: "A" } });
   });
+  test("the server refuses an editor whose plugin does not hold the write scope, whatever the manifest's mount says", () => {
+    // The validator stops such a bundle installing; the kernel checks again.
+    const m = JSON.parse(editorBundle("no-scope", { scopes: ["media.read", "crm.contacts.read"] })["manifest.json"]);
+    assert.equal(fileSaveRefusal(m, "crop", "owner")?.code, "experience.scope");
+    assert.match(fileSaveRefusal(m, "crop", "owner")!.message, /does not hold media.write/);
+    const update = { kind: "write" as const, op: "CRM.updateContact", target: "c-1", input: { name: "A" } };
+    assert.equal(channelRefusal(m, "dedupe", update, "owner")?.code, "experience.scope");
+    const ok = JSON.parse(editorBundle("with-scope")["manifest.json"]);
+    assert.equal(fileSaveRefusal(ok, "crop", "marketer"), null);
+    assert.equal(fileSaveRefusal(ok, "crop", "staff")?.code, "experience.role");
+    assert.equal(fileSaveRefusal(ok, "dedupe", "owner")?.code, "experience.write");
+    assert.equal(channelRefusal(ok, "dedupe", update, "staff"), null, "any role edits a contact, as in the app");
+    assert.equal(channelRefusal(ok, "crop", update, "owner")?.code, "experience.write");
+  });
   test("a raster image stays a raster image; other files keep their type", () => {
     assert.equal(versionTypeProblem("image/png", "image/jpeg"), null);
     assert.match(versionTypeProblem("image/png", "application/pdf")!, /image/);
@@ -168,6 +182,20 @@ describe("saving from a file editor", () => {
     assert.equal(j.body.file.name, "logo.jpg");
     const lines = JSON.stringify(await log(EDIT));
     assert.match(lines, /saved version 2 of file/);
+  });
+
+  test("a save over the workspace's size limit is refused like an upload", async () => {
+    const f = await uploaded(PNG_A, "big.png");
+    const now = (await A.get("/settings/files", owner)).body.settings;
+    assert.equal((await A.post("/settings/files", { maxFileBytes: 1024 }, owner)).status, 200);
+    try {
+      const big = await save(owner, EDIT, "crop", f.id, Buffer.concat([PNG_B, Buffer.alloc(2048, 7)]));
+      assert.equal(big.status, 413, JSON.stringify(big.body));
+      assert.equal(big.body.error.code, "file.too_large");
+    } finally {
+      assert.equal((await A.post("/settings/files", { maxFileBytes: now.maxFileBytes }, owner)).status, 200);
+    }
+    assert.equal((await info(f.id)).file.version, 1);
   });
 
   test("only an Owner or a Marketer saves, only from a file editor of a plugin with media.write; each refusal is logged", async () => {
@@ -327,6 +355,10 @@ describe("contact editors", () => {
     assert.equal((await A.post(`/plugins/${EDIT}/experiences/crop/call`, { write: "CRM.updateContact", target: id, input: { name: "X" } }, owner)).status, 403);
     // A field the editor may not set.
     assert.equal((await A.post(`/plugins/${EDIT}/experiences/dedupe/call`, { write: "CRM.updateContact", target: id, input: { notes: "x" } }, owner)).status, 400);
+    // Each write and each refusal is in the plugin's log.
+    const lines = JSON.stringify(await log(EDIT));
+    assert.match(lines, /The experience dedupe called CRM.updateContact for a staff\./);
+    assert.match(lines, /The experience crop called CRM.updateContact for a owner, refused: The experience crop is not an editor/);
   });
 
   test("a contact merge goes through the core route the app's dialog calls, never through the channel", async () => {
@@ -375,9 +407,21 @@ describe("a preview", () => {
       assert.equal(listed.status, 200, JSON.stringify(listed.body));
       assert.ok(!JSON.stringify(listed.body).includes(real.id), "no real file in a preview");
       // The editor exists only in the preview: the app's routes do not know it.
-      const s = await save(owner, "pix-draft", "crop", real.id, PNG_B);
-      assert.equal(s.status, 404, JSON.stringify(s.body));
+      const contact = (await A.post("/contacts", { name: "Real Person", email: "real@example.com" }, owner)).body.contact.id;
+      const dup = (await A.post("/contacts", { name: "Real Dup", email: "real.dup@example.com" }, owner)).body.contact.id;
+      // Nor do they know it by its preview id, or by the supervisor's name.
+      for (const name of ["pix-draft", previewId, `preview:${previewId}`]) {
+        const s = await save(owner, encodeURIComponent(name), "crop", real.id, PNG_B);
+        assert.ok([403, 404, 415].includes(s.status), `${name}: ${s.status} ${JSON.stringify(s.body)}`);
+        const u = await A.post(`/plugins/${encodeURIComponent(name)}/experiences/dedupe/call`, { write: "CRM.updateContact", target: contact, input: { name: "Changed" } }, owner);
+        assert.ok(u.status === 404 || u.status === 403, `${name}: ${u.status} ${JSON.stringify(u.body)}`);
+        const m = await A.post(`/contacts/${contact}/merge`, { other: dup, plugin: name, experience: "dedupe" }, owner);
+        assert.ok(m.status === 404 || m.status === 403 || m.status === 400, `${name}: ${m.status} ${JSON.stringify(m.body)}`);
+      }
       assert.ok((await bytesOf(`/files/${real.id}`)).bytes.equals(PNG_A));
+      assert.equal((await info(real.id)).file.version, 1);
+      assert.equal((await A.get(`/contacts/${contact}`, owner)).body.contact.name.text, "Real Person");
+      assert.equal((await A.get(`/contacts/${dup}`, owner)).status, 200, "not merged");
     } finally {
       await mcp.close().catch(() => {});
     }
