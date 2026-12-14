@@ -38,7 +38,7 @@
 // that plugin receives it with gate.send alone (the `own` scope); any other
 // subscriber needs crm.contacts.read. The payload names ids, not text:
 // { contactId, item, step, sendId, approvalId } and for a click the link
-// { index, url }. `step` is null until flows have steps (issue #307).
+// { index, url }, the url without its query or fragment. `step` is null until flows have steps (issue #307).
 import { appendHistory } from "./crm.ts";
 import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
 import { emitCoreEvent } from "./events.ts";
@@ -274,13 +274,21 @@ export async function handleClick(env: KernelEnv, token: string, o: { record: bo
           data: { sendId: who.sendId, item: row.item_id, approvalId: row.approval_id, link: who.index },
         });
       }
-      await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: row.url } }, row.plugin, null);
+      // The link's address without its query or fragment: enough to say
+      // which link, without handing a token the sending plugin put in a
+      // person's link to every other subscriber.
+      await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: linkWithoutQuery(row.url) } }, row.plugin, null);
     }
   } catch (err) {
     // The reader still gets the link.
     console.error(`click on send ${who.sendId}: not recorded: ${errorMessage(err)}`);
   }
   return res;
+}
+
+export function linkWithoutQuery(url: string): string {
+  const u = new URL(url);
+  return `${u.origin}${u.pathname}`;
 }
 
 const base = (sendId: string, s: { contact_id: string; item_id: string; approval_id: string }) => ({ contactId: s.contact_id, item: s.item_id, step: null, sendId, approvalId: s.approval_id });

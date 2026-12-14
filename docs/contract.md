@@ -191,7 +191,7 @@ Source `core`. Subscribing to one needs `events.subscribe` and the read scopes s
 
 Added since 0.7, without a new version (issue #309; docs/kernel.md section 30). Each reaches the plugin that sent the email with `gate.send` alone, and any other subscriber holding `crm.contacts.read`. The payload is `{ contactId, item, step, sendId, approvalId }`; `step` is null until flows have steps.
 
-- `email.clicked`: a person clicked a tracked link in a marketing email the kernel sent, once per link of each email; the payload adds `link: { index, url }`, the link as it was sent. Link tracking is a workspace setting, on by default, and the send card says "links are tracked". Mail scanners may open links too.
+- `email.clicked`: a person clicked a tracked link in a marketing email the kernel sent, once per link of each email; the payload adds `link: { index, url }`: its place in the email and its address without the query or fragment. Link tracking is a workspace setting, on by default, and the send card says "links are tracked". Mail scanners may open links too.
 - `email.delivered`, `email.bounced` (the payload adds `bounce: "hard"` or `"soft"`) and `email.opened`: what a connected email provider reports in a signed provider event that names the email's message id, once per email. Cloudflare Email Service sends no such events, and the kernel has no open pixel of its own.
 - **"Opened" is unreliable.** Mail apps load images ahead of time (so an email nobody read is reported opened) or never (so one that was read is not). Branch on `email.clicked`.
 

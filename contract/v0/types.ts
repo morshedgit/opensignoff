@@ -233,7 +233,7 @@ export interface EventsEmit {
 //   `answers` is what the visitor typed, by field name.
 // - email.clicked, email.delivered, email.bounced and email.opened (added
 //   since 0.7 was released, issue #309), with the payload { contactId, item,
-//   step, sendId, approvalId } (a click adds link: { index, url }, a bounce
+//   step, sendId, approvalId } (a click adds link: { index, url }, url without its query, a bounce
 //   bounce: "hard" | "soft"), reach the plugin that sent the email (with
 //   gate.send alone) and every subscriber holding crm.contacts.read. A click
 //   is on a tracked link of a marketing email, once per link; the other

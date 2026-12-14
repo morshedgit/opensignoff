@@ -176,8 +176,8 @@ describe("tracked links", () => {
     assert.deepEqual(
       e.events.map((x) => [x.type, x.caused_by, x.payload]),
       [
-        ["email.clicked", P, { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId, link: { index: 0, url: "https://shop.example.org/sale?a=1&b=2" } }],
-        ["email.clicked", P, { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId, link: { index: 1, url: `https://example.com/offer?os_s=${s.sendId}` } }],
+        ["email.clicked", P, { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId, link: { index: 0, url: "https://shop.example.org/sale" } }],
+        ["email.clicked", P, { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId, link: { index: 1, url: "https://example.com/offer" } }],
       ],
     );
     // The sending plugin receives them with gate.send alone; another plugin

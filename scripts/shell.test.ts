@@ -1233,7 +1233,7 @@ describe("content frames, and the Business and Sending settings", () => {
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", trackClicks: false });
     assert.equal(kernel.sending.trackClicks, false);
     view = await shell.render(parseHash("#/settings/sending"));
-    assert.ok(!byId(view, "f-trackClicks").attrs.checked);
+    assert.ok(byId(view, "f-trackClicks").attrs.checked === undefined || byId(view, "f-trackClicks").attrs.checked === false, "off now");
     assert.match(textContent(byId(view, "sending-changes")), /Track link clicks turned off by Owner/);
 
     for (const role of ["marketer", "staff"] as const) {

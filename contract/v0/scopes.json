@@ -57,7 +57,7 @@
         "crm.contacts.read"
       ],
       "own": "gate.send",
-      "description": "A person clicked a tracked link in a marketing email the kernel sent (link tracking is a workspace setting, on by default). Sent once per link of each email; later clicks only count. Mail scanners may open links too. The plugin that sent the email gets it with gate.send alone; any other plugin needs crm.contacts.read. The payload is { contactId, item, step, sendId, approvalId, link: { index, url } }; step is null until flows have steps. The best signal of engagement: use it for branches."
+      "description": "A person clicked a tracked link in a marketing email the kernel sent (link tracking is a workspace setting, on by default). Sent once per link of each email; later clicks only count. Mail scanners may open links too. The plugin that sent the email gets it with gate.send alone; any other plugin needs crm.contacts.read. The payload is { contactId, item, step, sendId, approvalId, link: { index, url } } with url the address without its query; step is null until flows have steps. The best signal of engagement: use it for branches."
     },
     {
       "type": "email.delivered",
