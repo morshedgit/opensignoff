@@ -6,6 +6,7 @@ import { mount, replaceById, showOpenTabs } from "./dom.ts";
 import { modeStore } from "./appearance-view.ts";
 import { areaStore, installMenu } from "./menu.ts";
 import { installPalette } from "./palette.ts";
+import { installDialog } from "./dialog.ts";
 import { Shell, parseHash } from "./routes.ts";
 import type { VNode } from "./vdom.ts";
 
@@ -138,6 +139,8 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
     return () => clearTimeout(id);
   },
   visible: () => document.visibilityState === "visible",
+  // Issue #289: the dialog an action with input opens.
+  dialog: installDialog(document, window),
 });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") shell.pageShown();

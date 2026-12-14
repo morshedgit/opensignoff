@@ -36,19 +36,25 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
   const out: Kind[] = [];
   for (const p of plugins ?? (await installedPlugins(env))) {
     if (!effectiveScopes(p.manifest.scopes).includes("store.write")) continue;
-    const actions = new Map((p.manifest.actions as { name: string; title?: string; roles?: string[] }[]).map((a) => [a.name, a]));
+    const actions = new Map((p.manifest.actions as { name: string; title?: string; roles?: string[]; input?: FieldDecl[] }[]).map((a) => [a.name, a]));
+    // A row's or a detail screen's buttons: each action's title, roles and
+    // input fields (issue #289), a link input's kind by its full name.
+    const resolve = (names: readonly string[]) =>
+      names.flatMap((n) => {
+        const a = actions.get(n);
+        return a ? [{ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}), ...(a.input ? { input: a.input.map((f) => ({ ...f, ...(f.to ? { to: resolveTo(p.name, f.to) } : {}) })) } : {}) }] : [];
+      });
     for (const k of p.manifest.store?.kinds ?? []) {
       const list: Kind["list"] = k.list
         ? {
             columns: k.list.columns ?? [],
             ...(k.list.status ? { status: k.list.status } : {}),
             ...(k.list.view ? { view: k.list.view } : {}),
-            actions: (k.list.actions ?? []).flatMap((n) => {
-              const a = actions.get(n);
-              return a ? [{ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }] : [];
-            }),
+            actions: resolve(k.list.actions ?? []),
           }
         : undefined;
+      const { actions: detailActions, ...layout } = k.detail ?? {};
+      const detail: Kind["detail"] = k.detail ? { ...layout, ...(detailActions ? { actions: resolve(detailActions) } : {}) } : undefined;
       out.push({
         name: `${p.name}.${k.name}`,
         title: k.title,
@@ -58,7 +64,8 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
         ...(k.preview ? { preview: k.preview } : {}),
         ...(k.menu ? { menu: { section: k.menu.section, ...(k.menu.order !== undefined ? { order: k.menu.order } : {}) } } : {}),
         ...(list ? { list } : {}),
-        ...(k.detail ? { detail: k.detail } : {}),
+        ...(detail ? { detail } : {}),
+        ...(k.stats ? { stats: k.stats } : {}),
         ...(k.approval && effectiveScopes(p.manifest.scopes).includes("gate.send") ? { approval: { ...k.approval, purpose: k.approval.purpose ?? "marketing" } } : {}),
         fields: k.fields.map((f) => ({ ...f, ...(f.to ? { to: resolveTo(p.name, f.to) } : {}) }) as FieldDecl),
       });
@@ -184,5 +191,5 @@ export async function listThingViews(env: KernelEnv, kindName: string, o: ListOp
 }
 
 export function kindView(k: Kind) {
-  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), ...(k.approval ? { approval: k.approval } : {}), ...(k.detail ? { detail: k.detail } : {}), fields: k.fields };
+  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), ...(k.approval ? { approval: k.approval } : {}), ...(k.detail ? { detail: k.detail } : {}), ...(k.stats ? { stats: k.stats } : {}), fields: k.fields };
 }
