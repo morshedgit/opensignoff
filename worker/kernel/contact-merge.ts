@@ -14,12 +14,13 @@
 //   different email or phone of `other` is not kept on `keep` (each is
 //   unique to one contact); the timeline entry records it;
 // - a stop (a withdrawal of consent) moves, so the merge never makes
-//   marketing to anyone possible that was stopped. When `other` stood
+//   marketing to anyone possible that was stopped; the records keep their
+//   dates. When `keep` had no email and takes `other`'s, and `other` stood
 //   withdrawn, `keep` also gets a withdrawal dated at the merge: an
-//   agreement `keep` gave earlier never reopens the other address, and the
-//   merged contact gets marketing again only after consent is recorded
-//   after the merge. An agreement never moves: a merge never creates
-//   consent. Form consent records of `other` go with it.
+//   agreement `keep` gave without that address never opens it. An
+//   agreement `keep` gave for its own address stays as it is. An agreement
+//   never moves: a merge never creates consent. Form consent records of
+//   `other` go with it.
 // One D1 batch, so it happens whole or not at all. Then one timeline entry
 // on `keep`, and crm.contact.updated for it.
 import { CORE_REQUESTER } from "./approvals.ts";
@@ -54,12 +55,13 @@ export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unk
   const now = new Date().toISOString();
   const timeline = (await db.prepare("SELECT COUNT(*) AS n FROM timeline WHERE contact_id = ?").bind(other.id).first<{ n: number }>())!.n;
   const stops = (await db.prepare("SELECT COUNT(*) AS n FROM contact_consents WHERE contact_id = ? AND basis = 'withdrawn'").bind(other.id).first<{ n: number }>())!.n;
-  const stopped = (await standingStop(env, other.id, "email")) !== null;
+  // The kept contact takes the other's address only when it has none.
+  const takesStoppedAddress = !keep.email && !!other.email && (await standingStop(env, other.id, "email")) !== null;
   const MERGED = "The contact was merged into another after this was approved, so its email was not sent.";
   const r = await db.batch([
     db.prepare("UPDATE timeline SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
     db.prepare("UPDATE contact_consents SET contact_id = ? WHERE contact_id = ? AND basis = 'withdrawn'").bind(keep.id, other.id),
-    ...(stopped
+    ...(takesStoppedAddress
       ? [
           db
             .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'withdrawn', ?, 'core', ?, ?, ?)")

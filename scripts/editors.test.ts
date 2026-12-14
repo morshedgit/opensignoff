@@ -477,9 +477,38 @@ describe("contact editors", () => {
     await k.post("/test/sends/run", {});
     const out = ((await k.get(`/test/fake-core/log?plugin=${MAIL}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => e.args[0]);
     assert.ok(!out.some((o) => o.to === "cy.b@example.com"), "nothing to B@");
-    // The kept contact stands withdrawn until consent is recorded after the merge.
+    // The kept contact's own agreement stands: it still gets marketing at
+    // its own address.
+    assert.equal((await A.get(`/contacts/${keep}/consent`, owner)).body.consent.marketing.email.valid, true);
+    const again = await askMail(mailCall, MAIL, { to: [keep], purpose: "marketing", subject: "Sale 2", html: "<p>Sale</p>", text: "Sale" });
+    await approve(again.approvalId);
+    const r = await mailCall("GATE", "send", [{ under: again.item, to: keep, subject: "Sale 2", html: "<p>Sale</p>", text: "Sale" }]);
+    await k.post("/test/sends/run", {});
+    const after = ((await k.get(`/test/fake-core/log?plugin=${MAIL}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => e.args[0]);
+    assert.ok(after.some((o) => o.to === "cy@example.com" && o.approvalId === again.approvalId), JSON.stringify(r));
+    assert.ok(!after.some((o) => o.to === "cy.b@example.com"));
+  });
+
+  test("a kept contact without an address that takes a withdrawn one gets no marketing", async () => {
+    const keep = (await A.post("/contacts", { name: "Di", phone: "+15145550188" }, owner)).body.contact.id;
+    const other = (await A.post("/contacts", { name: "Di B", email: "di.b@example.com" }, owner)).body.contact.id;
+    assert.equal((await A.post(`/contacts/${other}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await A.post(`/contacts/${other}/consent`, { channel: "email", basis: "withdrawn" }, owner)).status, 200);
+    const merged = await A.post(`/contacts/${keep}/merge`, { other }, owner);
+    assert.equal(merged.status, 200, JSON.stringify(merged.body));
+    assert.equal(merged.body.contact.email, "di.b@example.com");
     const c = (await A.get(`/contacts/${keep}/consent`, owner)).body;
+    assert.equal(c.consent.marketing.email.valid, false);
     assert.notEqual(c.stops.email.withdrawal, null);
+    const m = await askMail(mailCall, MAIL, { to: [keep], purpose: "marketing", subject: "Di sale", html: "<p>Sale</p>", text: "Sale" }).catch((e: Error) => ({ refused: String(e) }));
+    if ("approvalId" in m) {
+      await approve(m.approvalId);
+      await mailCall("GATE", "send", [{ under: m.item, to: keep, subject: "Di sale", html: "<p>Sale</p>", text: "Sale" }]).catch(() => null);
+    }
+    await k.post("/test/sends/run", {});
+    const out = ((await k.get(`/test/fake-core/log?plugin=${MAIL}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => e.args[0]);
+    assert.ok(!out.some((o) => o.to === "di.b@example.com"), "nothing to the withdrawn address");
   });
 
   test("a contact merge goes through the core route the app's dialog calls, never through the channel", async () => {
