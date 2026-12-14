@@ -34,6 +34,7 @@ import { PLUGINS_DIR, readPluginBundle } from "../plugin-bundle.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import { kindWithLayout } from "../../contract/v0/theme.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
+import { sanitizeCard } from "../../worker/kernel/card-sanitizer.ts";
 
 // The bundle reader skips the plugin's tests/ folder (docs/contract.md
 // section 13).
@@ -75,10 +76,10 @@ export type FakeKernel = {
     plural: string;
     owner: string;
     description?: string;
-    preview?: string;
+    build?: string;
     menu?: { section: string; order?: number };
-    list?: { columns: string[]; status?: string; actions: { name: string; title: string; roles?: string[] }[]; view?: "table" | "board" | "cards" };
-    detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
+    list?: { columns: string[]; status?: string; actions: { name: string; title: string; roles?: string[] }[]; view?: "table" | "board" | "cards"; card?: string; empty?: string };
+    detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; view?: string; code?: string[] };
     fields: { name: string; title: string; type: string; required?: boolean; options?: string[] }[];
   }[];
   // Installs a bundle validated like any other, with handlers the test
@@ -86,6 +87,8 @@ export type FakeKernel = {
   // kernel lists them (menu, and list with each action's title and roles).
   installInline(files: Bundle, actions: Record<string, (input: any, ctx: any) => unknown>): void;
   readonly things: { id: string; kind: string; owner: string; name: string; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null }[];
+  // Issue #301: each card call the app made (POST /api/kinds/:kind/cards).
+  readonly cardCalls: { kind: string; ids: string[] }[];
   identity: { name: string; address: string; updatedAt: string; updatedBy: string } | null;
   // The email sender and what carries an email now (issue #214), as
   // GET /api/settings/email answers them. Nothing is set and no email
@@ -303,10 +306,12 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
             columns: k.list.columns ?? [],
             ...(k.list.status ? { status: k.list.status } : {}),
             ...(k.list.view ? { view: k.list.view } : {}),
+            ...(k.list.card ? { card: k.list.card } : {}),
+            ...(k.list.empty ? { empty: k.list.empty } : {}),
             actions: (k.list.actions ?? []).flatMap((n) => manifest.actions.filter((a) => a.name === n).map((a) => ({ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }))),
           }
         : undefined;
-      kinds.push({ name: `${manifest.name}.${k.name}`, title: k.title, plural: k.plural, owner: manifest.name, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(list ? { list } : {}), ...(k.detail ? { detail: k.detail } : {}), fields: k.fields });
+      kinds.push({ name: `${manifest.name}.${k.name}`, title: k.title, plural: k.plural, owner: manifest.name, build: `${manifest.version} fake`, ...(k.menu ? { menu: k.menu } : {}), ...(list ? { list } : {}), ...(k.detail ? { detail: k.detail } : {}), fields: k.fields });
     }
     // Issue #259: a first install of a theme or layout makes it the active one.
     if (manifest.theme) state.appearance.theme = manifest.name;
@@ -460,6 +465,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
 
   const kinds: FakeKernel["kinds"] = [];
   const things: FakeKernel["things"] = [];
+  const cardCalls: FakeKernel["cardCalls"] = [];
   const listedContacts: FakeKernel["contacts"] = [];
   const contactDeletions: FakeKernel["contactDeletions"] = [];
   const doNotContact: FakeKernel["doNotContact"] = new Set();
@@ -492,6 +498,34 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     if (request.method === "GET" && path === "/api/kinds") {
       const layout = state.appearance.layout ? (plugins.get(state.appearance.layout)?.manifest.layout ?? null) : null;
       return json(200, { kinds: kinds.map((k) => kindWithLayout(k, layout)) as never });
+    }
+    // Issue #301: a kind's cards, as the kernel answers them: the plugin's
+    // card action with { ids }, each card through the kernel's sanitizer.
+    const cm = /^\/api\/kinds\/([^/]+)\/cards$/.exec(path);
+    if (cm && request.method === "POST") {
+      const kind = kinds.find((k) => k.name === decodeURIComponent(cm[1]));
+      if (!kind?.list?.card) return error(404, "card.none", "This kind draws no cards.");
+      const body = (await request.json().catch(() => ({}))) as { ids?: unknown };
+      const ids = Array.isArray(body.ids) ? (body.ids as string[]) : [];
+      if (!ids.length || ids.length > 50) return error(400, "input.invalid", "Send ids: 1 to 50 thing ids.");
+      cardCalls.push({ kind: kind.name, ids });
+      const handler = plugins.get(kind.owner)?.actions[kind.list.card];
+      let result: unknown;
+      try {
+        result = await handler?.({ ids }, {});
+      } catch (err) {
+        return json(200, { build: kind.build ?? "", cards: {}, refused: {}, error: String(err) } as never);
+      }
+      const given = ((result as { cards?: Record<string, { html?: unknown }> } | undefined)?.cards ?? {}) as Record<string, { html?: unknown }>;
+      const cards: Record<string, unknown> = {};
+      const refused: Record<string, string> = {};
+      for (const id of ids) {
+        if (!Object.hasOwn(given, id)) continue;
+        const r = sanitizeCard(given[id]?.html);
+        if (r.ok) cards[id] = { nodes: r.nodes, css: r.css };
+        else refused[id] = r.problems[0].message;
+      }
+      return json(200, { build: kind.build ?? "", cards, refused } as never);
     }
     const m = /^\/api\/store\/([^/]+)(?:\/([^/]+))?(\/delete)?$/.exec(path);
     const kind = m ? kinds.find((k) => k.name === decodeURIComponent(m[1])) : undefined;
@@ -996,6 +1030,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     approvals,
     queueGate,
     kinds,
+    cardCalls,
     installInline,
     things,
     contacts: listedContacts,

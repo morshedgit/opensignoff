@@ -298,6 +298,7 @@ export class Shell {
   readonly #mode?: ModeStore;
   readonly #themeChanged: () => void;
   readonly #mac: boolean;
+  readonly #copy?: Copy;
   // Who is signed in, for the command palette; null when nobody is.
   #me: WorkspaceUser | null = null;
   // The active theme as last read ("" for none), so a theme an Owner approved
@@ -341,6 +342,7 @@ export class Shell {
     this.#mode = opts.mode;
     this.#themeChanged = opts.themeChanged ?? (() => {});
     this.#mac = opts.mac ?? false;
+    this.#copy = opts.copy;
     this.#polls = !!opts.timer;
     this.#poller = new ActivityPoller({
       client,
@@ -375,7 +377,7 @@ export class Shell {
     this.#contacts = this.#contactsView();
     this.#contact = new ContactView(o);
     this.#sending = new SendingView(o);
-    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind) });
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind), copy: this.#copy });
     this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace });
     this.#activity = new ActivityView(this.#client);
     this.#plugins = new PluginsHome(o);

@@ -31,8 +31,9 @@ export type Kind = {
   plural: string;
   owner: string;
   description: string;
-  // One of the plugin's View ids, shown beside a thing's edit screen.
-  preview?: string;
+  // The installed plugin's version and when it was installed (issue #301):
+  // the app keeps a kind's cards for this exact install.
+  build: string;
   // Where the app's menu lists it (docs/shell.md section 1).
   menu?: { section: string; order?: number };
   // What its list shows besides the name: the plugin's actions resolved to
@@ -40,7 +41,10 @@ export type Kind = {
   // Issue #288: `cover` (an image field shown at the top of each card),
   // `meta` (up to 3 fields shown as chips) and `people` (a json field of
   // contact ids shown as avatars, or a number shown as a count).
-  list?: { columns: string[]; status?: string; actions: KindAction[]; view?: "table" | "board" | "cards"; cover?: string; meta?: string[]; people?: string };
+  // Issue #301: `card`, the query action that draws each thing's card
+  // (sanitized by the kernel, card-sanitizer.ts); `empty`, the View shown
+  // when the list has no things.
+  list?: { columns: string[]; status?: string; actions: KindAction[]; view?: "table" | "board" | "cards"; cover?: string; meta?: string[]; people?: string; card?: string; empty?: string };
   // Its items need a sign-off before anything is sent under them
   // (docs/store.md section 9, sends.ts).
   approval?: KindApproval;
@@ -48,7 +52,9 @@ export type Kind = {
   // section 1): summary fields first, then groups that fold.
   // Issue #289: `related` tables and `actions` buttons on that screen (the
   // actions resolved as the list's are).
-  detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: KindAction[] };
+  // Issue #301: `view`, the View that is a saved thing's main content (the
+  // form behind Edit); `code`, fields edited only behind the Code button.
+  detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: KindAction[]; view?: string; code?: string[] };
   // Issue #289: StatCard ids of the plugin's ui.json, shown above the list.
   stats?: string[];
   fields: FieldDecl[];

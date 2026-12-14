@@ -1103,12 +1103,12 @@ describe("pages manage the plugin (issue #287)", () => {
     assert.deepEqual(validateBundle(b).warnings, []);
   });
 
-  test("the contract's example passes: its View is its kind's preview, and would warn otherwise", () => {
+  test("the contract's example passes: its View is its kind's samples View, and would warn otherwise", () => {
     const ex = readPluginBundle(EXAMPLE_DIR);
     assert.deepEqual(validateBundle(ex).warnings, []);
     const m = JSON.parse(ex["manifest.json"]);
     for (const k of m.store.kinds) {
-      delete k.preview;
+      if (k.detail) delete k.detail.view;
       if (k.approval?.card) delete k.approval.card.samples;
     }
     const bare = { ...ex, "manifest.json": JSON.stringify(m) };

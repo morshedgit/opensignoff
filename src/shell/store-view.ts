@@ -4,13 +4,14 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import { KernelApiError, type ActivityInfo, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingInfo, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
+import { KernelApiError, type ActivityInfo, type CardContent, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingInfo, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessage, errorMessages, timeNode } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
-import { h, hOn, isPreviewPath, previewFrame, type Child, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, isPreviewPath, pluginCard, previewFrame, type Child, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import type { Copy } from "./clipboard.ts";
 import { ImageFields, uploadName } from "./image-field.ts";
 import { coverNode, metaChips, peopleNode, placeholder, refsOr, thumb } from "./media-parts.ts";
 import { reveal } from "./visible.ts";
@@ -41,7 +42,17 @@ export type StoreOptions = {
   // (the tests) the dialog is only kept, for dialogNode().
   dialog?: DialogHost;
   format?: FormatOptions;
+  // Issue #301: copies a thing's id or a link's id from the Code panel,
+  // inside the click (clipboard.ts). Without it the ids are shown to copy
+  // by hand.
+  copy?: Copy;
 };
+// Issue #301: the plugin's cards, kept by kind, thing, revision and plugin
+// install, at most this many; the oldest used goes first. A card the kernel
+// refused is kept as null (the text card), so it is not asked for again.
+export const CARD_CACHE_MAX = 500;
+// The most ids one card call takes (the kernel's CARD_IDS_MAX).
+export const CARD_BATCH = 50;
 // An action's dialog (issue #289): which thing, from a row or the detail
 // screen, and what the form held with its problems when it is drawn again.
 type Dialog = { kind: KindInfo; action: KindListAction; id: string; where: "row" | "detail"; problems: string[]; values: FormValues | null; invalid: string[] };
@@ -142,6 +153,10 @@ export class StoreView {
   readonly #relatedPage = new Map<string, number>();
   #related: { key: string; kind: KindInfo; got: RelatedOutcome | Error } | null = null;
   #gen = 0;
+  // Issue #301: the plugin cards shown in lists (CARD_CACHE_MAX).
+  readonly #cards = new Map<string, CardContent | null>();
+  // The id the Code panel's last copy was of, and how it went.
+  #copied: { id: string; outcome: "copied" | "selected" | "by-hand" } | null = null;
 
   // Issue #288: the image fields of the form on the page.
   readonly #images: ImageFields;
@@ -245,6 +260,9 @@ export class StoreView {
           .then((r) => r.activity)
           .catch(() => null)
       : [];
+    // Issue #301: the plugin's cards for the things on the page, in one
+    // call per 50 not already kept.
+    const cards = k.list?.card && view !== "table" && list.length ? await this.loadCards(k, list) : null;
     const rows = list.map((t) =>
       h(
         "tr",
@@ -266,9 +284,13 @@ export class StoreView {
       k.description && !all.length ? h("p", { class: "muted" }, reveal(k.description)) : null,
       this.#statusBox(),
       tabs,
-      // A board keeps its lanes when empty: each shows only its header.
-      (rows.length && view !== "table") || (view === "board" && status)
-        ? this.#cardsOrBoard(k, view, list, columns, status, values, actions, activity, refs, mayWrite(me))
+      // Issue #301: the plugin's own empty state, while there is nothing in
+      // the kind, in a sealed frame.
+      !all.length && k.list?.empty
+        ? h("figure", { class: "kind-empty", id: "kind-empty" }, frameOr(`/api/plugins/${k.owner}/views/${k.list.empty}`, `Nothing here yet, from the plugin ${pluginLabel(k.owner) ?? k.owner}`, "empty-frame"))
+        : // A board keeps its lanes when empty: each shows only its header.
+          (rows.length && view !== "table") || (view === "board" && status)
+        ? this.#cardsOrBoard(k, view, list, columns, status, values, actions, activity, refs, mayWrite(me), cards)
         : rows.length
         ? h(
             "table",
@@ -344,20 +366,31 @@ export class StoreView {
   //
   // Issue #288: a card may start with its cover image (smaller on a board),
   // and show up to 3 meta chips and the people of `list.people`.
-  #cardsOrBoard(k: KindInfo, view: "board" | "cards", things: readonly ThingInfo[], columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, values: readonly string[], actions: readonly KindListAction[], activity: readonly ActivityInfo[] | null, refs: ThingRefs, writable = false): VNode {
+  //
+  // Issue #301: a kind with `list.card` shows the plugin's card in place of
+  // the cover, chips and columns, in a shadow root (vdom.ts pluginCard); the
+  // name stays the link that opens the thing (read by screen readers, shown
+  // by the card itself), and the status line, who made it and the buttons
+  // stay the app's, under the card. A card the kernel refused, or a failed
+  // call, shows the text card as before.
+  #cardsOrBoard(k: KindInfo, view: "board" | "cards", things: readonly ThingInfo[], columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, values: readonly string[], actions: readonly KindListAction[], activity: readonly ActivityInfo[] | null, refs: ThingRefs, writable = false, cards: ReadonlyMap<string, CardContent | null> | null = null): VNode {
     const shownColumns = (view === "board" ? columns.filter((f) => f.name !== status?.name) : columns).filter((f) => f.type !== "image");
     const icon = this.#o.iconOf?.(k.name) ?? "layers";
     const card = (t: ThingInfo) => {
       const people = peopleNode(k, t, refs);
       const meta = metaChips(k, t, refs);
-      return h(
-        "article",
-        { class: k.list?.cover ? "kanban-card thing-card has-cover" : "kanban-card thing-card", id: `row-${t.id}` },
+      const textCard = [
         coverNode(k, t, refs, icon, view === "board"),
-        h("strong", {}, h("a", { class: "card-link", href: storeHref(k.name, t.id) }, shown(t.name))),
-        rowActivity(t.id, activity),
         meta || people ? h("div", { class: "card-facts" }, meta, people) : null,
         shownColumns.length ? h("dl", { class: "meta" }, shownColumns.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, one(cellText(f, t.data[f.name])))])) : null,
+      ];
+      const drawn = cards?.get(t.id);
+      const link = h("a", { class: "card-link", href: storeHref(k.name, t.id) }, shown(t.name));
+      return h(
+        "article",
+        { class: drawn ? "kanban-card thing-card has-plugin-card" : k.list?.cover ? "kanban-card thing-card has-cover" : "kanban-card thing-card", id: `row-${t.id}` },
+        drawn ? [pluginCard(drawn, storeHref(k.name, t.id), [h("strong", {}, link), textCard]), h("span", { class: "sr-only" }, link)] : [textCard[0], h("strong", {}, link), textCard.slice(1)],
+        rowActivity(t.id, activity),
         h("small", { class: "muted" }, `${madeBy(t.owner)}, ${t.updatedAt.slice(0, 10)}`),
         actions.length ? this.#actionsCell(k, actions, t.id, "div") : null,
       );
@@ -377,6 +410,44 @@ export class StoreView {
           );
         }),
     );
+  }
+
+  // Issue #301: the plugin's cards for these things, from what is kept
+  // (by kind, thing, revision and plugin install) and one card call per 50
+  // things not kept. A card the kernel refused, or one the plugin did not
+  // draw, is null (the text card) and kept so; a call that failed keeps
+  // nothing, so the next visit asks again. Public so tests can count calls.
+  async loadCards(k: KindInfo, things: readonly ThingInfo[]): Promise<Map<string, CardContent | null>> {
+    const keyOf = (t: ThingInfo) => `${k.name}\n${t.id}\n${t.revision}\n${k.build ?? ""}`;
+    const out = new Map<string, CardContent | null>();
+    const missing: ThingInfo[] = [];
+    for (const t of things) {
+      const key = keyOf(t);
+      if (this.#cards.has(key)) {
+        const c = this.#cards.get(key)!;
+        // Used again: it moves to the end, the last to go.
+        this.#cards.delete(key);
+        this.#cards.set(key, c);
+        out.set(t.id, c);
+      } else missing.push(t);
+    }
+    for (let i = 0; i < missing.length; i += CARD_BATCH) {
+      const batch = missing.slice(i, i + CARD_BATCH);
+      let got;
+      try {
+        got = await this.#o.client.getCards(k.name, batch.map((t) => t.id));
+      } catch {
+        got = null;
+      }
+      for (const t of batch) {
+        const c = got && !got.error ? (Object.hasOwn(got.cards, t.id) ? got.cards[t.id] : null) : null;
+        out.set(t.id, c);
+        if (!got || got.error || got.build !== (k.build ?? got.build)) continue;
+        this.#cards.set(keyOf(t), c);
+        while (this.#cards.size > CARD_CACHE_MAX) this.#cards.delete(this.#cards.keys().next().value!);
+      }
+    }
+    return out;
   }
 
   // An image column: a small thumbnail, or a note when the file is gone.
@@ -628,6 +699,19 @@ export class StoreView {
       const x = kinds.find((y) => y.name === name);
       return x ? one(x.title) : "Item";
     };
+    // Issue #301: the fields behind the Code button, out of the layout.
+    const code = new Set(k.detail?.code ?? []);
+    const fields = this.#laidOut(k, input, nameField, t ? empty : null, nameValue.trim() === "", code);
+    // Issue #301: with a main view, a saved thing's fields fold behind
+    // Edit, open while something needs the person: a required field left
+    // empty, or what a failed save kept.
+    const view = t && k.detail?.view ? k.detail.view : null;
+    const editFold = (fields: Child[]): Child => {
+      if (!view) return fields;
+      const key = `${k.name}/edit`;
+      const needed = nameValue.trim() === "" || k.fields.some((f) => !code.has(f.name) && f.required === true && empty(f)) || keep !== null;
+      return hOn("details", { class: "group edit-fold", id: "detail-edit", open: needed || (this.#folds.get(key) ?? false) }, { toggle: (o) => void this.#folds.set(key, o) }, h("summary", {}, "Edit"), fields);
+    };
     // Issue #280: a detail screen is its header (the title and Save on the
     // right), the summary as a row of read-only facts, then the groups. The
     // form holds the header, so Save is its submit button.
@@ -640,7 +724,11 @@ export class StoreView {
       t && k.detail?.summary?.length ? this.#stats(k, saved, read?.refs) : null,
       // Issue #289: the kind's actions for this thing, under its facts.
       t && k.detail?.actions?.length ? this.#detailActions(k, t.id) : null,
-      this.#laidOut(k, input, nameField, t ? empty : null, nameValue.trim() === ""),
+      // Issue #301: the plugin's main view, right under the title and the
+      // actions, then the form behind Edit.
+      t && view ? this.#mainView(k, t.id) : null,
+      editFold(fields),
+      code.size ? this.#codePanel(k, valueOf, writable, empty, t ? { id: t.id, links: read?.links ?? [] } : null) : null,
       writable && t ? h("div", { class: "actions" }, hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete")) : null,
     );
     return h(
@@ -649,7 +737,6 @@ export class StoreView {
       form,
       // Issue #289: related records, under the detail groups.
       t && k.detail?.related?.length ? await this.#later(gen, this.#relatedBusy(k), () => this.#loadRelated(k, t.id)) : null,
-      k.preview ? this.#preview(k, t?.id ?? null) : null,
       read && read.links.length ? h("p", { class: "muted" }, "Uses: ", read.links.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, `${kindTitle(l.kind)} ${l.name ? shown(l.name) : "(gone)"}`)])) : null,
       read && read.linkedFrom.length ? h("p", { class: "muted" }, "Used by: ", read.linkedFrom.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, kindTitle(l.kind))])) : null,
     );
@@ -745,13 +832,16 @@ export class StoreView {
   // of facts above (#detail-stats), and its inputs, with the name, fold into
   // the first panel (#detail-summary), closed unless one of them is
   // required and empty. A new thing shows them open, first.
-  #laidOut(k: KindInfo, input: (f: KindFieldInfo) => VNode, nameField: VNode, empty: ((f: KindFieldInfo) => boolean) | null, nameEmpty = false): Child[] {
+  //
+  // Issue #301: the kind's code fields are left out here (the Code panel
+  // holds them).
+  #laidOut(k: KindInfo, input: (f: KindFieldInfo) => VNode, nameField: VNode, empty: ((f: KindFieldInfo) => boolean) | null, nameEmpty = false, code: ReadonlySet<string> = new Set()): Child[] {
     const d = k.detail;
     if (!d) return [nameField, k.fields.map(input)];
     const byName = new Map(k.fields.map((f) => [f.name, f]));
     const pick = (names: readonly string[]) => names.flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
     const named = new Set([...(d.summary ?? []), ...(d.groups ?? []).flatMap((g) => g.fields)]);
-    const rest = k.fields.filter((f) => !named.has(f.name));
+    const rest = k.fields.filter((f) => !named.has(f.name) && !code.has(f.name));
     const fold = (key: string, title: string, initial: boolean, fields: readonly KindFieldInfo[]) => {
       const id = `${k.name}/${key}`;
       return hOn("details", { class: "group", id: `detail-${key}`, open: fields.some((f) => f.required === true) || (this.#folds.get(id) ?? initial) }, { toggle: (o) => void this.#folds.set(id, o) }, h("summary", {}, one(title), h("small", { class: "muted" }, ` ${fields.length} field${fields.length === 1 ? "" : "s"}`)), fields.map(input));
@@ -794,16 +884,66 @@ export class StoreView {
     }));
   }
 
-  // The kind's preview View for the thing as saved, below the form, in one
-  // sealed frame (vdom.ts previewFrame) the full width of the content. The
-  // plugin decides everything inside it; the core adds no toggles or modes.
-  #preview(k: KindInfo, thingId: string | null): VNode {
+  // Issue #301: the kind's main View (detail.view) for the thing as saved,
+  // under its title and actions, in one sealed frame (vdom.ts previewFrame)
+  // the full width of the content. The plugin decides everything inside it;
+  // the core adds no toggles or modes. A new thing has no view: its form is
+  // the screen.
+  #mainView(k: KindInfo, thingId: string): VNode {
     return h(
       "figure",
-      { class: "thing-preview", id: "thing-preview" },
-      h("figcaption", {}, `Preview from ${pluginLabel(k.owner) ?? "the plugin"}${thingId ? ", as saved" : ""}`),
-      thingId ? frameOr(`/api/store/${k.name}/${thingId}/view`, `Preview by the plugin ${k.owner}`, "preview-frame") : h("p", { class: "muted" }, "Save it to see the preview."),
+      { class: "thing-preview", id: "thing-view" },
+      h("figcaption", { class: "muted small" }, `Shown by ${pluginLabel(k.owner) === null ? "a plugin" : `the plugin ${pluginLabel(k.owner)}`}, as saved`),
+      frameOr(`/api/store/${k.name}/${thingId}/view`, `The view by the plugin ${k.owner}`, "preview-frame"),
     );
+  }
+
+  // Issue #301: the kind's code fields behind the </> Code button: a
+  // monospace editor for each (html and json, or any field the kind names),
+  // in the form, so Save keeps them while the panel is closed; open while a
+  // required one is empty. A saved thing's id and the ids it links to, each
+  // with a copy button.
+  #codePanel(k: KindInfo, valueOf: (f: KindFieldInfo) => unknown, writable: boolean, empty: (f: KindFieldInfo) => boolean, saved: { id: string; links: readonly { field: string; id: string; kind: string }[] } | null): VNode {
+    const fields = (k.detail?.code ?? []).flatMap((n) => k.fields.filter((f) => f.name === n));
+    const key = `${k.name}/code`;
+    const editor = (f: KindFieldInfo) => {
+      const v = valueOf(f);
+      const text = v === undefined || v === null ? "" : typeof v === "string" ? v : JSON.stringify(v, null, 2);
+      return h("label", {}, [one(f.title), f.required ? " *" : null], h("textarea", { name: `f:${f.name}`, rows: f.type === "html" || f.type === "json" ? 16 : 4, class: "code", spellcheck: "false", disabled: !writable }, text));
+    };
+    const ids = saved ? [{ label: "This item's id", id: saved.id }, ...saved.links.map((l) => ({ label: `${one(l.field)} links to`, id: l.id }))] : [];
+    return hOn(
+      "details",
+      { class: "group code-panel", id: "detail-code", open: fields.some((f) => f.required === true && empty(f)) || (this.#folds.get(key) ?? false) },
+      { toggle: (o) => void this.#folds.set(key, o) },
+      h("summary", {}, h("span", { "aria-hidden": "true" }, "</> "), "Code", h("small", { class: "muted" }, ` ${fields.length} field${fields.length === 1 ? "" : "s"}`)),
+      fields.map((f) => (f.type === "boolean" || f.type === "choice" || f.type === "image" ? this.#field(f, valueOf(f), writable) : editor(f))),
+      ids.length ? h("dl", { class: "code-ids", id: "code-ids" }, ids.map((x, i) => this.#idRow(x.label, x.id, `code-id-${i}`))) : null,
+    );
+  }
+
+  // One id with its copy button. The copy runs inside the click; when the
+  // browser refuses, the id is selected to copy by hand (clipboard.ts).
+  #idRow(label: string, id: string, elId: string): Child {
+    const note = this.#copied?.id === elId ? this.#copied.outcome : null;
+    const copy = this.#o.copy;
+    return [
+      h("dt", {}, label),
+      h(
+        "dd",
+        {},
+        h("code", { id: elId }, one(id)),
+        " ",
+        copy
+          ? hOn("button", { type: "button", class: "small", id: `${elId}-copy`, "aria-label": `Copy ${label.toLowerCase()}` }, { click: async () => {
+              const outcome = await copy(id, elId);
+              this.#copied = { id: elId, outcome };
+              this.#o.onChange();
+            } }, "Copy")
+          : null,
+        note === "copied" ? h("span", { class: "muted small", role: "status" }, " Copied.") : note === "selected" ? h("span", { class: "muted small", role: "status" }, " Selected: copy it with your keyboard.") : null,
+      ),
+    ];
   }
 
   // The sender field: the channel's default (empty) or one of the identities

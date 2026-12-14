@@ -458,11 +458,6 @@
                 "minLength": 1,
                 "maxLength": 300
               },
-              "preview": {
-                "description": "The id of one of this plugin's View components in ui.json. The app shows that View below a saved thing's edit form, in one sealed frame the full width of the page, and its source action gets { id } (the thing's id). The View decides its own layout and any modes, with plain CSS (such as :target links to anchors in its document): no script runs there.",
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9-]{0,39}$"
-              },
               "stats": {
                 "description": "Added since 0.7 (issue #289): up to 4 ids of this plugin's StatCard components in ui.json, shown as stat cards above the kind's list. Each runs its source query as the signed-in person, as on Home.",
                 "type": "array",
@@ -588,6 +583,15 @@
                   "people": {
                     "description": "Added since 0.7 (issue #288): one of this kind's json fields holding a list of contact ids, shown as a stack of up to 3 avatars and +N, or a number field shown as a count.",
                     "$ref": "#/$defs/identifier"
+                  },
+                  "card": {
+                    "description": "Added since 0.7 (issue #301): one of this plugin's query actions, whose inputSchema has an ids property. It draws the kind's cards (cards and board views): the app calls it with { ids } (up to 50 thing ids, one call per page of the list) as the signed-in person, read-only, and it returns { cards: { <id>: { html } } }. The kernel checks each card: at most 20 KB; elements of text, lists, tables, details and img only (no script, event handlers, style attributes, forms, frames, base, meta or object); links only https:// or #/store/...; images only /api/files/<file id>; CSS only in <style> elements, scoped to the card, with no @import, no position fixed or sticky, url() only to /api/files/<file id>, and the theme's --os-* variables read with var() but never set. A card that fails, or a failed call, shows as the app's own text card.",
+                    "$ref": "#/$defs/identifier"
+                  },
+                  "empty": {
+                    "description": "Added since 0.7 (issue #301): the id of one of this plugin's View components in ui.json, shown in a sealed frame (no script) in place of the list when the kind has no things. Its source action gets {}.",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,39}$"
                   }
                 }
               },
@@ -707,6 +711,21 @@
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 4,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/$defs/identifier"
+                    }
+                  },
+                  "view": {
+                    "description": "Added since 0.7 (issue #301): the id of one of this plugin's View components in ui.json, the main content of a saved thing's screen, right under its title and actions, in one sealed frame (no script) the full width of the page; its source action gets { id } (the thing's id). The edit form moves behind an Edit button. The View decides its own layout and any modes, with plain CSS (such as :target links to anchors in its document).",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                  },
+                  "code": {
+                    "description": "Added since 0.7 (issue #301): up to 10 of this kind's fields that are in no group and not in the summary, such as raw html or json. They leave the form and are edited only behind a </> Code button, in a monospace editor, with copy buttons for the thing's id and the ids it links to.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
                     "uniqueItems": true,
                     "items": {
                       "$ref": "#/$defs/identifier"

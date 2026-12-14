@@ -7,6 +7,8 @@
 // This module has no DOM dependency, so `node --test` can render a whole page
 // and inspect the tree.
 
+import type { CardContent } from "./client.ts";
+
 export type FormValues = Record<string, string | boolean>;
 // Issue #262: the file chosen in each file input that has one, by name.
 export type FormFiles = Record<string, Blob>;
@@ -36,6 +38,8 @@ export type VElement = {
   readonly attrs: Readonly<Record<string, string>>;
   readonly on: Handlers;
   readonly children: readonly VNode[];
+  // Issue #301: only on the node pluginCard makes, the card it draws.
+  readonly card?: CardContent;
 };
 
 export type VText = { readonly kind: "text"; readonly text: string };
@@ -57,7 +61,7 @@ const TAGS = new Set([
 const ATTRS = new Set([
   "accept", "alt", "aria-activedescendant", "aria-autocomplete", "aria-busy", "aria-controls", "aria-current", "aria-expanded", "aria-haspopup", "aria-hidden", "aria-invalid", "aria-keyshortcuts", "aria-label", "aria-live", "aria-modal", "aria-pressed", "aria-selected", "autocomplete", "checked", "class", "colspan", "datetime", "disabled",
   "for", "formnovalidate", "hidden", "href", "id", "max", "min", "name", "open", "placeholder", "referrerpolicy", "rel", "required", "role",
-  "rows", "scope", "selected", "src", "step", "tabindex", "target", "title", "type", "value",
+  "rows", "scope", "selected", "spellcheck", "src", "step", "tabindex", "target", "title", "type", "value",
 ]);
 
 export type Attrs = Record<string, string | number | boolean | null | undefined>;
@@ -137,6 +141,19 @@ export function previewFrame(src: string, title: string, cls: string): VElement 
   return { kind: "el", tag: "iframe", attrs: { src, sandbox: "", title, class: cls, referrerpolicy: "no-referrer", loading: "lazy" }, on: {}, children: [] };
 }
 
+
+// Issue #301: a plugin's card, checked by the kernel, which dom.ts draws in
+// a shadow root (card-host.ts) with no HTML parsing. `open` is the thing's
+// address in the app, where a click on the card goes; the children are the
+// shell's own text card, shown when the card cannot be drawn. The card's
+// tree is a property of the node, never an attribute.
+export function pluginCard(content: CardContent, open: string, fallback: readonly Child[]): VElement {
+  if (!open.startsWith("#/store/")) throw new Error("shell: a card opens a thing of the store");
+  return { kind: "el", tag: "os-card", attrs: { href: open }, on: {}, children: flatten(fallback), card: content };
+}
+export function cardContent(node: VElement): CardContent | undefined {
+  return node.tag === "os-card" ? node.card : undefined;
+}
 
 // href and src: only http(s) URLs and same-origin absolute paths. Anything
 // else (javascript:, data:, protocol-relative //host) is dropped.
