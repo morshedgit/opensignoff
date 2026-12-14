@@ -41,7 +41,8 @@ import { SuppressionsView } from "./suppressions-view.ts";
 import { PluginView, settingsPageHref } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
-import { EMPTY_NAV, loadNavData, menuSections, layoutOf, runningCount, settingsHref, settingsTabs, sidebar, topBar, type Crumb, type MenuFrame, type NavData } from "./nav.ts";
+import { EMPTY_NAV, loadNavData, menuSections, layoutOf, runningCount, settingsHref, settingsTabs, sidebar, topBar, type Crumb, type MenuFrame, type NavData, type SettingsTab } from "./nav.ts";
+import { pluginIcon } from "./icon.ts";
 import { setPluginNames } from "./names.ts";
 import type { PaletteItem } from "./palette.ts";
 import { reveal } from "./visible.ts";
@@ -148,6 +149,21 @@ function hashOf(route: Route): string {
 }
 
 const one = (s: string) => reveal(s, { newlines: false });
+
+// The Settings tab bar: the app's own tabs, then the plugins' settings
+// pages apart, under "Plugins", each with its plugin's icon (issue #287).
+export function settingsTabBar(tabs: readonly SettingsTab[], current: string): VNode {
+  const tab = (t: SettingsTab) =>
+    h("a", { href: t.href, class: t.href === current ? "tab active" : "tab", "aria-current": t.href === current ? "page" : null, title: t.plugin ? `From the plugin ${one(t.plugin.displayName)} (${t.plugin.name})` : null }, t.plugin ? pluginIcon(t.plugin, "mini") : null, t.label);
+  const own = tabs.filter((t) => !t.plugin);
+  const plugins = tabs.filter((t) => t.plugin);
+  return h(
+    "nav",
+    { class: "tabs", id: "settings-tabs", "aria-label": "Settings" },
+    own.map(tab),
+    plugins.length ? h("div", { class: "tab-group", id: "settings-plugin-tabs", role: "group", "aria-label": "Plugins" }, h("span", { class: "tab-group-label" }, "Plugins"), plugins.map(tab)) : null,
+  );
+}
 
 // The breadcrumb of the open page (issue #280): where it sits in the menu,
 // then the page. A detail page (a thing, a contact, a plugin's page) ends
@@ -444,7 +460,7 @@ export class Shell {
     // other; plugins' settings pages are tabs there too (issue #287).
     const tabs = settingsTabs(me, nav.settings);
     const settings = tabs.some((t) => t.href === current)
-      ? h("nav", { class: "tabs", id: "settings-tabs", "aria-label": "Settings" }, tabs.map((t) => h("a", { href: t.href, class: t.href === current ? "tab active" : "tab", "aria-current": t.href === current ? "page" : null }, t.label)))
+      ? settingsTabBar(tabs, current)
       : null;
     const framed = frameTables(page);
     return h(

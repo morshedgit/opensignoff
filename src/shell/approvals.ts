@@ -1488,6 +1488,7 @@ export function pagePlacements(next: BundleFiles): VNode[] {
       "section",
       { class: "consent menu-decl", id: "settings-pages" },
       h("h3", {}, "Its pages under Settings"),
+      h("p", {}, "Each is a tab under Settings, among the plugins' tabs and named for this plugin. Only Owners and Marketers see Settings."),
       h("ul", {}, placed.map((p) => h("li", {}, one(p.title), " (", h("code", {}, one(p.id)), ")"))),
     ),
   ];

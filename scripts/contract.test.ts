@@ -18,6 +18,7 @@ import {
   layoutWarnings,
   MAX_UNGROUPED_FIELDS,
   missingEventScopes,
+  PAGE_CHECK_SKIPPED,
   pagePathProblem,
   SCOPES,
   validateBundle,
@@ -1080,6 +1081,51 @@ describe("pages manage the plugin (issue #287)", () => {
     const bare = { ...ex, "manifest.json": JSON.stringify(m) };
     assert.deepEqual(validateBundle(bare).errors, []);
     assert.deepEqual(validateBundle(bare).warnings.map((w) => w.code), ["ui.page-reads-kind"]);
+  });
+
+  test("the check stays linear on hostile worker.ts text (issue #287 review)", () => {
+    const timed = (extra: string, where: "end" | "handler" = "end") => {
+      const b = mutate((p) => (where === "end" ? worker(p, extra) : intoAction(p, CHECK_IN, extra)));
+      const t = performance.now();
+      const r = validateBundle(b);
+      return { ms: performance.now() - t, r };
+    };
+    const cases: [string, string, "end" | "handler"][] = [
+      ["an 80 KB unterminated string of escaped quotes", `const s = "${'\\"'.repeat(40_000)}`, "end"],
+      ['"go(" 20,000 times', "go(".repeat(20_000), "end"],
+      ["a handler with 40 KB of a( calls", "a(".repeat(20_000), "handler"],
+      ["a handler with 40 KB of a(); calls", "a();".repeat(10_000), "handler"],
+    ];
+    for (const [name, extra, where] of cases) {
+      const { ms } = timed(extra, where);
+      assert.ok(ms < 500, `${name}: ${ms.toFixed(0)} ms`);
+    }
+    // Functions nested inside each other would cost more than the budget:
+    // the check stops and says so, and the bundle is still judged as usual.
+    const depth = 3000;
+    const nested = Array.from({ length: depth }, (_, i) => `function f${i}() { f${i + 1}();`).join("\n") + "}".repeat(depth);
+    const { ms, r } = timed(`${nested}\nasync function deep(ctx: any) { f0(); }`, "end");
+    assert.ok(ms < 500, `nested: ${ms.toFixed(0)} ms`);
+    const deep = mutate((p) => {
+      worker(p, nested);
+      intoAction(p, CHECK_IN, "f0();");
+    });
+    const t = performance.now();
+    const skipped = validateBundle(deep);
+    assert.ok(performance.now() - t < 500, "nested from a handler");
+    assert.deepEqual(skipped.warnings.map((w) => w.code), ["ui.page-check-skipped"]);
+    assert.equal(skipped.warnings[0].message, PAGE_CHECK_SKIPPED);
+    assert.deepEqual(r.warnings, []);
+  });
+
+  test("a bundle refused as too large is not read for the page warnings", () => {
+    const b = mutate((p) => {
+      intoAction(p, CHECK_IN, "await ctx.env.STORE.save('event-checkin.thanks', { data: {} });");
+      worker(p, `// ${"x".repeat(1024 * 1024)}`);
+    });
+    const r = validateBundle(b);
+    assert.ok(r.errors.some((e) => e.code === "bundle.too-large"));
+    assert.deepEqual(r.warnings, []);
   });
 
   test("odd shapes give no warning, never a throw", () => {

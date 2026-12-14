@@ -2859,11 +2859,20 @@ describe("sidebar and Home (issue #154)", () => {
     const page = await shell.render(parseHash("#/settings/plugin/audiences/setup"));
     const tabs = byId(page, "settings-tabs");
     assert.deepEqual(links(tabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens", "#/settings/plugin/audiences/setup"]);
-    assert.equal(textContent(findAll(tabs, (e) => e.attrs["aria-current"] === "page")[0]), "Audiences");
-    // The page itself: the plugin's name, the page's title and its components.
+    // The plugin's tabs sit apart, under Plugins, each with its plugin's icon
+    // and named as the plugin's: a plugin cannot pass for the app's own tab.
+    const group = byId(tabs, "settings-plugin-tabs");
+    assert.deepEqual(links(group), ["#/settings/plugin/audiences/setup"]);
+    assert.match(textContent(group), /^Plugins/);
+    const mine = findAll(tabs, (e) => e.attrs["aria-current"] === "page")[0];
+    assert.match(textContent(mine), /Audiences$/);
+    assert.equal(mine.attrs.title, "From the plugin Audiences (audiences)");
+    assert.equal(findAll(mine, (e) => (e.attrs.class ?? "").includes("plugin-icon")).length, 1);
+    assert.equal(findAll(tabs, (e) => e.tag === "a" && e.attrs.href === "#/team" && (e.attrs.title ?? null) !== null).length, 0, "the app's own tabs name no plugin");
+    // The page itself: its title, whose it is, and its components.
     const shown = byId(page, "plugin-settings");
-    assert.equal(textContent(byTag(shown, "h1")[0]), "Audiences");
-    assert.equal(textContent(byTag(shown, "h2")[0]), "Connection");
+    assert.equal(textContent(byTag(shown, "h1")[0]), "Connection");
+    assert.equal(textContent(byId(shown, "plugin-settings-from")), "From the plugin Audiences (audiences)");
     assert.match(textContent(shown), /Segments synced/);
     // Its Form works from Settings: the action runs as the person who pressed it.
     const before = kernel.requests.length;
@@ -2972,7 +2981,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(card, /a tab for each value of status/);
     assert.match(card, /button that runs its action sendCampaign with the row's id/);
     // Issue #287: no page goes in the menu; a settings page is named.
-    assert.match(textContent(bundleView(null, audiences.files)), /Its pages under SettingsConnection \(setup\)/);
+    assert.match(textContent(bundleView(null, audiences.files)), /Its pages under SettingsEach is a tab under Settings, among the plugins' tabs and named for this plugin\. Only Owners and Marketers see Settings\.Connection \(setup\)/);
     assert.doesNotMatch(textContent(bundleView(null, campaigns.files)), /Its pages under Settings/);
   });
 

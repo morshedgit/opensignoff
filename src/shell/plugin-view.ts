@@ -128,7 +128,15 @@ export class PluginView {
     const checked = checkUi(plugin.ui);
     const page = checked.ok ? checked.pages.find((p) => p.id === pageId && p.settings === true) : undefined;
     if (!page) return null;
-    return h("section", { class: "plugin", id: "plugin-settings" }, h("h1", {}, plugin.displayName), h("h2", {}, page.title), await this.#renderComponents(page));
+    // Named as the plugin's, with its id, so a plugin called "Team" cannot
+    // pass for the app's own settings.
+    return h(
+      "section",
+      { class: "plugin", id: "plugin-settings" },
+      h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, page.title)),
+      h("p", { class: "muted small", id: "plugin-settings-from" }, `From the plugin ${plugin.displayName} (${plugin.name})`),
+      await this.#renderComponents(page),
+    );
   }
 
   // The plugin's own page carries what it may do, its log and the uninstall

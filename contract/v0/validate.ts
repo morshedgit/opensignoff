@@ -344,13 +344,15 @@ export function validateBundle(files: Bundle): BundleReport {
   for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
-  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui), manifest: manifestOk ? (manifest as Manifest) : undefined };
+  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui, bytes > MAX_BUNDLE_BYTES), manifest: manifestOk ? (manifest as Manifest) : undefined };
 }
 
 // Issue #259: a View that sets its own colours and fonts may not follow the
 // theme. Counted in worker.ts's text when ui.json has a View; a warning only.
-export function bundleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
-  return [...fixedStyleWarnings(files, ui), ...pageDataWarnings(files, ui)];
+// `tooLarge`: the bundle is already refused as bundle.too-large, so worker.ts
+// is not read for the page warnings (issue #287 review).
+export function bundleWarnings(files: Bundle, ui: unknown, tooLarge = false): BundleWarning[] {
+  return [...fixedStyleWarnings(files, ui), ...(tooLarge ? [] : pageDataWarnings(files, ui))];
 }
 
 function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
@@ -368,6 +370,12 @@ function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
 // is a kind, edited on the kind's own screens. A ui.json page with a menu
 // is refused (ui.page-menu) with this message.
 export const PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.";
+
+// How much reading the page check may do for one bundle, in characters
+// scanned. Every pass over worker.ts is linear; this bounds what nesting
+// could add. Past it the check stops and says so (ui.page-check-skipped).
+export const PAGE_CHECK_BUDGET = 8_000_000;
+export const PAGE_CHECK_SKIPPED = "The check for pages that edit or show this plugin's own kinds was skipped: worker.ts is too large or too intricate to read in time.";
 
 // Two warnings (never errors) for a page that edits or shows the plugin's
 // own kinds: a Form whose action saves or deletes one of them
@@ -394,143 +402,254 @@ function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   const kinds = obj(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj) : [];
   if (!kinds.length) return [];
   const exempt = new Set<unknown>(kinds.flatMap((k) => [k.preview, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined]).filter((x) => typeof x === "string"));
-  const code = stripJsComments(source);
   const out: BundleWarning[] = [];
-  for (const page of pages) {
-    if (!Array.isArray(page.components)) continue;
-    for (const c of pageComponents(page as { components: Record<string, unknown>[] })) {
-      const where = `${String(c.type)} "${String(c.id)}" on the page "${String(page.id)}"`;
-      if (c.type === "Form" && typeof c.action === "string") {
-        const kind = storeUse(code, c.action, m.name, "write");
-        if (kind !== null) out.push({ code: "ui.page-form-kind", file: "ui.json", message: `The ${where} saves ${kind ? `the kind "${kind}"` : "one of this plugin's kinds"} through ${c.action}. Edit this in the kind's detail screen; use a detail action with input.` });
-      } else if (typeof c.source === "string" && !(c.type === "View" && exempt.has(c.id)) && !(c.type === "StatCard" && c.home === true)) {
-        const kind = storeUse(code, c.source, m.name, "read");
-        if (kind) out.push({ code: "ui.page-reads-kind", file: "ui.json", message: `The ${where} shows the kind "${kind}" through ${c.source}. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.` });
+  try {
+    const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
+    for (const page of pages) {
+      if (!Array.isArray(page.components)) continue;
+      for (const c of pageComponents(page as { components: Record<string, unknown>[] })) {
+        const where = `${String(c.type)} "${String(c.id)}" on the page "${String(page.id)}"`;
+        if (c.type === "Form" && typeof c.action === "string") {
+          const kind = reader.storeUse(c.action, "write");
+          if (kind !== null) out.push({ code: "ui.page-form-kind", file: "ui.json", message: `The ${where} saves ${kind ? `the kind "${kind}"` : "one of this plugin's kinds"} through ${c.action}. Edit this in the kind's detail screen; use a detail action with input.` });
+        } else if (typeof c.source === "string" && !(c.type === "View" && exempt.has(c.id)) && !(c.type === "StatCard" && c.home === true)) {
+          const kind = reader.storeUse(c.source, "read");
+          if (kind) out.push({ code: "ui.page-reads-kind", file: "ui.json", message: `The ${where} shows the kind "${kind}" through ${c.source}. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.` });
+        }
       }
     }
+  } catch (err) {
+    if (err !== OUT_OF_BUDGET) throw err;
+    out.push({ code: "ui.page-check-skipped", file: "worker.ts", message: PAGE_CHECK_SKIPPED });
   }
   return out;
 }
 
-// Whether the handler of `action` (and the same-file functions it calls by
-// name) uses the store: for "write", a save or delete (the kind's short name,
-// or "" when it is not a literal); for "read", a list or get of a literal
-// "<plugin>.<kind>" (the short name). null when nothing is seen.
-function storeUse(code: string, action: string, plugin: string, use: "read" | "write"): string | null {
-  // String contents blanked, same length, so braces in text do not count.
-  const plain = code.replace(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g, (all, q: string, body: string) => q + body.replace(/[^\n]/g, " ") + q);
-  const seen = new Set<string>();
-  const queue = [action];
-  const prefix = `${plugin}.`;
-  const methods = use === "write" ? "save|delete" : "list|get";
-  const call = new RegExp(`\\bSTORE\\s*\\.\\s*(?:${methods})\\s*\\(\\s*(["'\`])([^"'\`]*)`, "g");
-  let found: string | null = null;
-  while (queue.length && seen.size < 32) {
-    const name = queue.shift()!;
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const body = functionBody(code, plain, name);
-    if (body === null) continue;
-    for (const mt of body.matchAll(call)) {
-      const literal = mt[2];
-      const short = literal.startsWith(prefix) ? literal.slice(prefix.length).replace(/[^A-Za-z0-9].*$/, "") : "";
-      if (use === "read" && (!literal.startsWith(prefix) || !short)) continue;
-      if (use === "write" && !short) {
-        found ??= "";
-        continue;
-      }
-      return short;
+const OUT_OF_BUDGET = Symbol("out of budget");
+const JS_KEYWORDS = new Set(["if", "for", "while", "switch", "catch", "return", "typeof", "await", "function", "new", "do", "with", "super", "void", "delete", "in", "of", "yield", "async"]);
+const OPENERS: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+// The most characters a return type or an expression body may take.
+const TYPE_MAX = 400;
+const EXPR_MAX = 2000;
+const LITERAL_MAX = 200;
+
+type Summary = { writes: string[]; reads: string[]; calls: string[] };
+
+// worker.ts indexed once, in linear passes: its text without comments, the
+// same with string contents blanked, each bracket's partner, and where each
+// named function, method or arrow's body is. Each body is then summarised
+// at most once: its STORE calls and the names it calls.
+class WorkerReader {
+  readonly #code: string;
+  readonly #plain: string;
+  readonly #pair: Int32Array;
+  readonly #defs = new Map<string, [number, number]>();
+  readonly #summaries = new Map<string, Summary | null>();
+  readonly #prefix: string;
+  #left: number;
+
+  constructor(source: string, plugin: string, budget: number) {
+    this.#left = budget;
+    this.#prefix = `${plugin}.`;
+    this.#spend(source.length * 3);
+    this.#code = stripJsComments(source);
+    this.#plain = blankStrings(this.#code);
+    this.#pair = bracketPairs(this.#plain);
+    this.#index();
+  }
+
+  #spend(n: number): void {
+    this.#left -= n;
+    if (this.#left < 0) throw OUT_OF_BUDGET;
+  }
+
+  // Only definitions: a name, then ( ... ), then a body. A call is found
+  // and dropped in constant work, since its ( has a known partner.
+  #index(): void {
+    const plain = this.#plain;
+    const head = /(?<![\w$.])(?:function\s*\*?\s*)?([A-Za-z_$][\w$]*)\s*(?:[:=]\s*(?:async\s*)?(?:function\s*\*?\s*[\w$]*\s*)?)?\(/g;
+    for (const mt of plain.matchAll(head)) {
+      this.#spend(mt[0].length);
+      const name = mt[1];
+      if (JS_KEYWORDS.has(name) || this.#defs.has(name)) continue;
+      const close = this.#pair[mt.index! + mt[0].length - 1];
+      if (close < 0) continue;
+      const body = this.#bodyAfter(close + 1);
+      if (body) this.#defs.set(name, body);
     }
-    // A save written with a kind that is not a literal still counts.
-    if (use === "write" && /\bSTORE\s*\.\s*(?:save|delete)\s*\(/.test(body)) found ??= "";
-    for (const mt of body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (!seen.has(mt[1]) && !JS_KEYWORDS.has(mt[1])) queue.push(mt[1]);
   }
-  return found;
-}
 
-const JS_KEYWORDS = new Set(["if", "for", "while", "switch", "catch", "return", "typeof", "await", "function", "new", "do", "with", "super", "void", "delete", "in", "of", "yield"]);
-
-// The text between the braces of the function, method or arrow named
-// `name`, or null when there is no definition by that name. `plain` is
-// `code` with string contents blanked.
-function functionBody(code: string, plain: string, name: string): string | null {
-  const esc = name.replace(/[$]/g, "\\$");
-  const head = new RegExp(`(?<![\\w$.])(?:function\\s*\\*?\\s*${esc}\\s*\\(|(?:async\\s+)?${esc}\\s*\\(|${esc}\\s*[:=]\\s*(?:async\\s*)?(?:function\\s*\\*?\\s*\\w*\\s*)?\\()`, "g");
-  for (const mt of plain.matchAll(head)) {
-    const open = mt.index! + mt[0].length - 1;
-    const close = matching(plain, open, "(", ")");
-    if (close < 0) continue;
-    const body = bodyAfter(code, plain, close + 1);
-    if (body !== null) return body;
-  }
-  return null;
-}
-
-// After a parameter list: an optional return type (which may hold braces,
-// as in Promise<{ rows: Row[] }>), then a { body }, or => and a body in
-// braces or one expression (up to a ; or a line end outside brackets).
-// null when what follows is not a function body (a call, say).
-function bodyAfter(code: string, plain: string, from: number): string | null {
-  let i = from;
-  const space = () => {
-    while (i < plain.length && /\s/.test(plain[i])) i++;
-  };
-  space();
-  if (plain[i] === ":") {
-    // A type: a { right after :, |, & or < opens a type literal; any other
-    // { at the top level, or =>, ends the type.
-    i++;
-    let typeStart = true;
-    while (i < plain.length) {
-      space();
+  // After a parameter list: an optional return type (which may hold braces,
+  // as in Promise<{ rows: Row[] }>), then a { body }, or => and a body in
+  // braces or one expression. null when what follows is not a body.
+  #bodyAfter(from: number): [number, number] | null {
+    const plain = this.#plain;
+    let i = from;
+    const limit = (n: number) => Math.min(plain.length, i + n);
+    const space = (max: number) => {
+      const stop = limit(max);
+      while (i < stop && /\s/.test(plain[i])) i++;
+      this.#spend(1 + (i - from));
+    };
+    space(TYPE_MAX);
+    if (plain[i] === ":") {
+      // A type: a { right after :, |, &, < or , opens a type literal; any
+      // other { at the top level, or =>, ends the type.
+      const stop = limit(TYPE_MAX);
+      i++;
+      let typeStart = true;
+      let angle = 0;
+      for (; ; ) {
+        while (i < stop && /\s/.test(plain[i])) i++;
+        if (i >= stop) return null;
+        const ch = plain[i];
+        if (ch === "=" && plain[i + 1] === ">" && angle === 0) break;
+        if (ch === "{" && !typeStart && angle === 0) break;
+        if (ch === ";" || ch === ")" || ch === "}" || ch === "]") return null;
+        if (OPENERS[ch]) {
+          const end = this.#pair[i];
+          if (end < 0 || end >= stop) return null;
+          i = end + 1;
+          typeStart = false;
+        } else {
+          if (ch === "<") angle++;
+          else if (ch === ">" && plain[i - 1] !== "=") angle = Math.max(0, angle - 1);
+          typeStart = ch === "|" || ch === "&" || ch === "," || ch === "<";
+          i++;
+        }
+      }
+      this.#spend(i - from);
+    }
+    space(TYPE_MAX);
+    let arrow = false;
+    if (plain[i] === "=" && plain[i + 1] === ">") {
+      arrow = true;
+      i += 2;
+      space(TYPE_MAX);
+    }
+    if (plain[i] === "{") {
+      const end = this.#pair[i];
+      return end > 0 ? [i + 1, end] : null;
+    }
+    if (!arrow) return null;
+    // An expression body, up to a ; , or line end outside brackets.
+    const start = i;
+    const stop = limit(EXPR_MAX);
+    while (i < stop) {
       const ch = plain[i];
-      if (ch === "=" && plain[i + 1] === ">") break;
-      if (ch === "{" && !typeStart) break;
-      if (ch === ";" || ch === undefined) return null;
-      if (ch === "{" || ch === "(" || ch === "[" || ch === "<") {
-        const end = matching(plain, i, ch, { "{": "}", "(": ")", "[": "]", "<": ">" }[ch]!);
-        if (end < 0) return null;
+      if (OPENERS[ch]) {
+        const end = this.#pair[i];
+        if (end < 0) break;
         i = end + 1;
-        typeStart = false;
-      } else {
-        typeStart = ch === "|" || ch === "&" || ch === ",";
-        i++;
+      } else if (ch === ";" || ch === "\n" || ch === "," || ch === ")" || ch === "}" || ch === "]") break;
+      else i++;
+    }
+    this.#spend(i - start);
+    return i > start ? [start, i] : null;
+  }
+
+  #summary(name: string): Summary | null {
+    if (this.#summaries.has(name)) return this.#summaries.get(name)!;
+    const at = this.#defs.get(name);
+    let s: Summary | null = null;
+    if (at) {
+      const [start, end] = at;
+      this.#spend(end - start);
+      const plain = this.#plain.slice(start, end);
+      s = { writes: [], reads: [], calls: [] };
+      for (const mt of plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
+        const write = mt[1] === "save" || mt[1] === "delete";
+        let short = "";
+        if (mt[2]) {
+          const q = start + mt.index! + mt[0].length;
+          const literal = this.#code.slice(q, q + LITERAL_MAX);
+          const text = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
+          if (text.startsWith(this.#prefix)) short = /^[A-Za-z0-9]*/.exec(text.slice(this.#prefix.length))![0];
+        }
+        if (write) s.writes.push(short);
+        else if (short) s.reads.push(short);
+      }
+      const calls = new Set<string>();
+      for (const mt of plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) calls.add(mt[1]);
+      s.calls = [...calls];
+    }
+    this.#summaries.set(name, s);
+    return s;
+  }
+
+  // Whether the handler of `action` (and the same-file functions it calls
+  // by name) uses the store: for "write", a save or delete (the kind's short
+  // name, or "" when it is not a literal); for "read", a list or get of a
+  // literal "<plugin>.<kind>" (the short name). null when nothing is seen.
+  storeUse(action: string, use: "read" | "write"): string | null {
+    const seen = new Set<string>();
+    const queue = [action];
+    let found: string | null = null;
+    while (queue.length) {
+      const name = queue.shift()!;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      this.#spend(1);
+      const s = this.#summary(name);
+      if (!s) continue;
+      const hits = use === "write" ? s.writes : s.reads;
+      const named = hits.find((k) => k !== "");
+      if (named) return named;
+      if (hits.length) found ??= "";
+      for (const c of s.calls) if (!seen.has(c)) queue.push(c);
+    }
+    return found;
+  }
+}
+
+// `code` with the text inside each string blanked to spaces (newlines kept),
+// the quotes left in place, so it keeps its length. One pass.
+function blankStrings(code: string): string {
+  let out = "";
+  let i = 0;
+  while (i < code.length) {
+    const c = code[i];
+    if (c !== '"' && c !== "'" && c !== "`") {
+      let j = i;
+      while (j < code.length && code[j] !== '"' && code[j] !== "'" && code[j] !== "`") j++;
+      out += code.slice(i, j);
+      i = j;
+      continue;
+    }
+    let j = i + 1;
+    while (j < code.length && code[j] !== c) {
+      if (code[j] === "\\") j++;
+      else if (c !== "`" && code[j] === "\n") break;
+      j++;
+    }
+    j = Math.min(j, code.length);
+    out += c + code.slice(i + 1, j).replace(/[^\n]/g, " ");
+    if (j < code.length && code[j] === c) {
+      out += c;
+      j++;
+    }
+    i = j;
+  }
+  return out;
+}
+
+// For each opening bracket, the index of its partner, or -1. One pass with a
+// stack; a closer that does not match the open bracket is skipped.
+function bracketPairs(text: string): Int32Array {
+  const pair = new Int32Array(text.length).fill(-1);
+  const stack: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "(" || ch === "[" || ch === "{") stack.push(i);
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      const top = stack[stack.length - 1];
+      if (top !== undefined && OPENERS[text[top]] === ch) {
+        pair[top] = i;
+        stack.pop();
       }
     }
   }
-  space();
-  let arrow = false;
-  if (plain[i] === "=" && plain[i + 1] === ">") {
-    arrow = true;
-    i += 2;
-    space();
-  }
-  if (plain[i] === "{") {
-    const end = matching(plain, i, "{", "}");
-    return end > 0 ? code.slice(i + 1, end) : null;
-  }
-  if (!arrow) return null;
-  // An expression body.
-  let depth = 0;
-  let j = i;
-  for (; j < plain.length; j++) {
-    const ch = plain[j];
-    if ("({[".includes(ch)) depth++;
-    else if (")}]".includes(ch)) {
-      if (depth === 0) break;
-      depth--;
-    } else if (depth === 0 && (ch === ";" || ch === "\n" || ch === ",")) break;
-  }
-  return code.slice(i, j);
-}
-
-function matching(text: string, at: number, open: string, close: string): number {
-  let depth = 0;
-  for (let i = at; i < text.length; i++) {
-    if (text[i] === open) depth++;
-    else if (text[i] === close && --depth === 0) return i;
-  }
-  return -1;
+  return pair;
 }
 
 function parseJson(text: string | undefined, file: string, errors: BundleError[]): unknown {

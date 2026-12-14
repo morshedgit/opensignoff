@@ -59,7 +59,8 @@ export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 // A plugin's settings page (issue #287): a tab under Settings named for the
 // plugin (and the page, when the plugin has more than one). Every string is
 // the plugin's text.
-export type SettingsPage = { readonly plugin: string; readonly page: string; readonly label: string; readonly href: string };
+export type SettingsTab = { readonly href: string; readonly label: string; readonly plugin?: { readonly name: string; readonly displayName: string; readonly icon?: string | null } };
+export type SettingsPage = { readonly plugin: string; readonly pluginName: string; readonly icon?: string | null; readonly page: string; readonly label: string; readonly href: string };
 
 export const EMPTY_NAV: NavData = { plugins: null, kinds: [], cards: [], settings: [], business: null };
 
@@ -94,7 +95,7 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
     const checked = checkUi(entry.ui.ui);
     if (!checked.ok) continue;
     const own = checked.pages.filter((page) => page.settings === true);
-    for (const page of own) settings.push({ plugin: entry.p.name, page: page.id, label: own.length > 1 ? `${entry.p.displayName}: ${page.title}` : entry.p.displayName, href: settingsPageHref(entry.p.name, page.id) });
+    for (const page of own) settings.push({ plugin: entry.p.name, pluginName: entry.p.displayName, icon: entry.p.icon ?? null, page: page.id, label: own.length > 1 ? `${entry.p.displayName}: ${page.title}` : entry.p.displayName, href: settingsPageHref(entry.p.name, page.id) });
     for (const page of checked.pages) {
       for (const c of flatComponents(page.components)) {
         if (c.ok && c.def.type === "Form") forms.push({ label: c.def.title ?? c.def.submitLabel ?? page.title, page: page.title, href: pageHref(entry.p.name, page.id), pluginName: entry.p.displayName });
@@ -224,14 +225,16 @@ export function settingsHref(me: WorkspaceUser): string | null {
 
 // The settings pages this person may open, in the order of the tabs: the
 // app's own, then plugins' settings pages (issue #287) for whoever sees
-// Settings at all (Owners and Marketers).
-export function settingsTabs(me: WorkspaceUser, plugins: readonly SettingsPage[] = []): readonly { href: string; label: string }[] {
+// Settings at all (Owners and Marketers). A plugin's tab carries the plugin,
+// so the tab bar shows it apart, under Plugins, with the plugin's icon: a
+// plugin named "Team" cannot pass for the app's own tab.
+export function settingsTabs(me: WorkspaceUser, plugins: readonly SettingsPage[] = []): readonly SettingsTab[] {
   const owner = me.role === "owner";
-  const tabs: { href: string; label: string }[] = [];
+  const tabs: SettingsTab[] = [];
   if (owner) tabs.push({ href: "#/settings/business", label: "Business" });
   if (owner || me.role === "marketer") tabs.push({ href: "#/settings/sending", label: "Sending limits" });
   if (owner) tabs.push({ href: "#/settings/appearance", label: "Appearance" }, { href: "#/team", label: "Team" }, { href: "#/tokens", label: "MCP tokens" });
-  if (settingsHref(me)) tabs.push(...plugins.map((p) => ({ href: p.href, label: one(p.label) })));
+  if (settingsHref(me)) tabs.push(...plugins.map((p) => ({ href: p.href, label: one(p.label), plugin: { name: p.plugin, displayName: p.pluginName, icon: p.icon } })));
   return tabs;
 }
 
