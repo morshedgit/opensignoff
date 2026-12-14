@@ -445,6 +445,19 @@ app.post("/consent", async (c) => {
   const { contactId, channel, basis } = await c.req.json<{ contactId: string; channel: string; basis: string }>();
   return c.json(await recordByUser(c.env, contactId, { channel, basis }, { id: "test-user", role: "owner" }));
 });
+// Issue #297: an express email agreement on a contact as stored, now,
+// whatever address it has (the app needs one; a merge test needs a contact
+// that agreed and has none).
+app.post("/consent/seed", async (c) => {
+  const { contactId } = await c.req.json<{ contactId: string }>();
+  const now = new Date().toISOString();
+  const db = await database(c.env);
+  await db
+    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'express', 'seeded by a test', 'core', NULL, ?, ?)")
+    .bind(crypto.randomUUID(), contactId, now, now)
+    .run();
+  return c.json({ ok: true });
+});
 app.get("/forms/consents", async (c) => {
   const db = await database(c.env);
   return c.json({ consents: (await db.prepare("SELECT * FROM consents WHERE contact_id = ? ORDER BY given_at").bind(c.req.query("contactId") ?? "").all()).results });

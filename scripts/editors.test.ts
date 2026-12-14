@@ -495,6 +495,10 @@ describe("contact editors", () => {
     assert.equal((await A.post(`/contacts/${other}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
     await new Promise((r) => setTimeout(r, 5));
     assert.equal((await A.post(`/contacts/${other}/consent`, { channel: "email", basis: "withdrawn" }, owner)).status, 200);
+    // The kept contact agreed after the other withdrew: without the
+    // merge-dated withdrawal, that agreement would open the withdrawn address.
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await k.post("/test/consent/seed", { contactId: keep })).status, 200);
     const merged = await A.post(`/contacts/${keep}/merge`, { other }, owner);
     assert.equal(merged.status, 200, JSON.stringify(merged.body));
     assert.equal(merged.body.contact.email, "di.b@example.com");
