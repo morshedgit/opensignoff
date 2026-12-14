@@ -303,7 +303,7 @@ const mayReceive = (m: Manifest, type: string, needs: readonly string[], causedB
 // The check again at the moment of delivery (issue #177): the subscriber list
 // is fixed at the find step, and an emitter or subscriber upgrade between
 // then and the handler call must not let the event through. Also the check
-// an automation's send makes (sends.ts).
+// a send under an item with a trigger makes (sends.ts).
 export async function mayReceiveNow(env: KernelEnv, m: Manifest, type: string, causedBy: string | null): Promise<boolean> {
   const installed = await installedPlugins(env);
   return mayReceive(m, type, eventReadScopes(type, installed.map((p) => p.manifest)), causedBy);

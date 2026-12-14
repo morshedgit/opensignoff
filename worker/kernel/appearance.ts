@@ -7,7 +7,7 @@
 // between the installed ones or back to the app's own.
 //
 // What is stored is only which plugin fills each slot (table `appearance`,
-// migration 0040_appearance). The values are read from the installed
+// schema.ts). The values are read from the installed
 // manifest (the D1 registry) each time, so an upgrade's new values apply
 // once it is approved, and a plugin that is uninstalled or no longer
 // declares one leaves its slot empty.

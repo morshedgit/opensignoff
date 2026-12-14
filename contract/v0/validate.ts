@@ -144,8 +144,8 @@ export type StoreKindDecl = { name: string; title: string; plural: string; descr
 // `sender` (issue #258): one of the kind's text fields, holding the address
 // of a sender identity; empty means the channel's default.
 export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; sender?: string };
-// Issue #276: the event an automation answers and the json field holding its
-// filter (for form.sent: a page path, a list of paths, or "*").
+// Issue #276: the event that fires an item's trigger and the json field
+// holding its filter (for form.sent: a page path, a list of paths, or "*").
 export type TriggerDecl = { event: "form.sent"; filter: string };
 export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
@@ -868,7 +868,8 @@ function checkStore(m: Manifest, add: Add): void {
       if (l.people !== undefined && typeOf(l.people) !== "json" && typeOf(l.people) !== "number") bad(`/kinds/${i}/list/people`, `people must name one of ${k.name}'s json fields (a list of contact ids) or number fields (a count)`);
     }
     // An approvable kind: its card lists its own fields, and it names either
-    // its audience (a json field) or the one event an automation answers.
+    // its audience (a json field) or its trigger (each time it fires, the item
+    // sends).
     const ap = k.approval;
     if (ap) {
       const at = `/kinds/${i}/approval`;
@@ -876,13 +877,13 @@ function checkStore(m: Manifest, add: Add): void {
       ap.card.fields.forEach((f, j) => {
         if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
       });
-      if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the trigger an automation answers)");
+      if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
       if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
       if (ap.sender !== undefined && k.fields.find((f) => f.name === ap.sender)?.type !== "text") bad(`${at}/sender`, `sender must name one of ${k.name}'s text fields`);
       // Only form.sent: the one event a person outside causes, so nothing the
-      // plugin or the kernel raises can set an automation off again and again.
+      // plugin or the kernel raises can fire a trigger again and again.
       // The filter (issue #276) is a json field: a path, a list, or "*".
-      if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the automation could never send`);
+      if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the trigger could never fire`);
       if (ap.on !== undefined && k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: a page path, a list of paths, or "*" for any form)`);
     }
     // A detail layout names the kind's own fields, each at most once.
@@ -924,7 +925,7 @@ export function eventReadScopes(type: string, emitters: readonly Manifest[]): st
   return emitter.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
 }
 
-// Issue #276: the most pages an automation's trigger may name, and what a
+// Issue #276: the most pages an item's trigger may name, and what a
 // frozen trigger says on its card: "the form on /spring-sale, published by
 // plugin pages" or "any form on your site". Paths are checked page paths and
 // plugin names identifiers, so this is plain text.

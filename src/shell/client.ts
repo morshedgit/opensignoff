@@ -41,9 +41,8 @@ export type ShellApprovalItem =
 // What the approver is asked to sign off, as raw material. The shell builds
 // every view from this and never shows a summary in its place (risk 3).
 export type ApprovalPayload =
-  // gate.send: one item of a plugin's approvable kind (a one-time email, a
-  // campaign, an automation). Approving it lets the plugin email each
-  // person it covers, once, with no further sign-off.
+  // gate.send: one item of a plugin's approvable kind. Approving it lets the
+  // plugin email each person it covers, once, with no further sign-off.
   | EmailItemPayload
   // Issue #258: a sender identity to add (kernel.sender, Owner only).
   | SenderAddPayload
@@ -87,7 +86,7 @@ export type EmailItemPayload = {
   readonly kind: "email_item";
   readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
   readonly purpose: "marketing" | "transactional";
-  // An automation's trigger as the ask froze it (issue #276): the contact
+  // The item's trigger as the ask froze it (issue #276): the contact
   // of each later form post that matches it. Null for an audience.
   readonly on: FrozenTrigger | null;
   // The fields the kind lists on the card, with their values as asked.

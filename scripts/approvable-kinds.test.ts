@@ -172,7 +172,7 @@ describe("automations", () => {
     assert.deepEqual((await stubOk(p, "GATE", "status", [item.id])).on, { event: "form.sent", filter: "*", plugin: p });
     const r = await stub(p, "GATE", "send", [{ under: item.id, to: id, subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks" }]);
     assert.equal(r.ok, false);
-    assert.match(r.error!, /it sends only while handling a form\.sent event that matches its trigger/);
+    assert.match(r.error!, /this item sends only when its trigger fires: while handling a form\.sent event that matches its trigger/);
   });
 
   test("the ask refuses a trigger that is empty, of another shape, or names a path with no live page", async () => {

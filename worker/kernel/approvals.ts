@@ -307,10 +307,8 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // Issue #163: a contact was deleted on request. Every ticket that holds its
   // data loses it, and every such ticket still pending is withdrawn first, so
   // nothing is ever performed from altered content.
-  // - A contact message to it (request.recipient.contactId) has its recipient
-  //   and its message replaced wholesale by the marker (types kept: strings
-  //   stay strings, the address fields become null). The template it was
-  //   written from, with the placeholder values (issue #159), is removed.
+  // - A send card's sample of recipients has the contact's entry replaced:
+  //   its id and email become the marker, its name null.
   // - Then every ticket's title, request, comment and result has each of
   //   `needles` (the contact id, its email and phone, exactly as stored)
   //   replaced by the marker. None of them, nor the marker, holds a quote or
@@ -321,7 +319,8 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     const terms = needles.filter((n) => n !== "");
     const match = terms.map(() => "(instr(title, ?) > 0 OR instr(request, ?) > 0 OR instr(COALESCE(comment, ''), ?) > 0 OR instr(COALESCE(result, ''), ?) > 0)").join(" OR ");
     const args = terms.flatMap((t) => [t, t, t, t]);
-    const ids = sql.exec<{ id: string }>(`SELECT id FROM approvals WHERE json_extract(request, '$.recipient.contactId') = ?${match ? ` OR ${match}` : ""}`, contactId, ...args).toArray().map((r) => r.id);
+    if (!match) return { withdrawn: [], scrubbed: 0 };
+    const ids = sql.exec<{ id: string }>(`SELECT id FROM approvals WHERE ${match}`, ...args).toArray().map((r) => r.id);
     if (ids.length === 0) return { withdrawn: [], scrubbed: 0 };
     const now = new Date().toISOString();
     const withdrawn: string[] = [];
@@ -330,17 +329,6 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     // half way.
     for (const id of ids) {
       if (sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", now, reason, id).rowsWritten > 0) withdrawn.push(id);
-      // The contact message itself.
-      sql.exec(`UPDATE approvals SET request = json_set(request, '$.message.subject', ?) WHERE id = ? AND json_extract(request, '$.recipient.contactId') = ? AND json_type(request, '$.message.subject') = 'text'`, marker, id, contactId);
-      sql.exec(
-        `UPDATE approvals SET request = json_remove(json_set(request, '$.recipient', json_object('contactId', ?, 'name', NULL, 'email', NULL, 'phone', NULL), '$.message.contactId', ?, '$.message.body', ?), '$.template')
-          WHERE id = ? AND json_extract(request, '$.recipient.contactId') = ?`,
-        marker,
-        marker,
-        marker,
-        id,
-        contactId,
-      );
       // A send card's sample of recipients.
       sql.exec(
         `UPDATE approvals SET request = json_set(request, '$.sample', (SELECT json_group_array(CASE WHEN json_extract(s.value, '$.contactId') = ? THEN json_object('contactId', ?, 'name', NULL, 'email', ?) ELSE json(s.value) END) FROM json_each(request, '$.sample') s))
@@ -524,7 +512,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
   const req = a.request as Record<string, unknown>;
   switch (a.scope) {
     // The item as it was asked for: the fields its kind lists on the card,
-    // its purpose, who it goes to (or the event an automation answers), and
+    // its purpose, who it goes to (or the trigger it sends on), and
     // whether the plugin's samples View shows it (a frame, outside the
     // payload). The digest covers all of it.
     case SEND_SCOPE: {

@@ -291,15 +291,15 @@ export type MessagePurpose = "marketing" | "transactional";
 // a person approved it.
 //
 // ask: freezes a digest of the item's fields, fixes who it may go to (the
-// contacts in its audience field, or for an automation the contact of each
-// later form post) and puts one card in the inbox.
+// contacts in its audience field, or for an item with a trigger the contact
+// of each later form post that fires it) and puts one card in the inbox.
 //
 // send: one email to one contact under an approved item. The plugin renders
 // each person's email itself ("Hi Ann"). Refused (it throws) unless the item
 // is approved, unchanged since, the contact is one it was approved for, the
 // plugin still holds gate.send, a channel is connected, the business is the
 // one approved, and this item was not already sent, or queued, to
-// this contact (an automation: for this form post); a skipped, failed or
+// this contact (an item with a trigger: for this form post); a skipped, failed or
 // cancelled email does not count. Then the kernel's checks
 // for each person apply: consent for marketing (none for an address on the
 // do-not-contact list), stops, the suppression list, the daily limit, and the
@@ -333,7 +333,7 @@ export interface SendResult {
   readonly reason?: string;
 }
 
-// Issue #276: an automation's trigger, frozen when approval is asked. For
+// Issue #276: an item's trigger, frozen when approval is asked. For
 // form.sent the filter is "*" (a post on any live page) or the paths it
 // names, each with the plugin that had the page live then; a post matches
 // only while that plugin still has that page live. `plugin` with "*": the
@@ -352,10 +352,10 @@ export interface ItemApprovalStatus {
   // same item took over.
   readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";
   readonly purpose: MessagePurpose;
-  // An automation's trigger as the ask froze it (issue #276); null for an
-  // item with an audience.
+  // The item's trigger as the ask froze it (issue #276); null for an item
+  // with an audience.
   readonly on: FrozenTrigger | null;
-  // How many contacts it was approved for (0 for an automation).
+  // How many contacts it was approved for (0 for an item with a trigger).
   readonly recipients: number;
   // Contacts it was approved for that have not been sent it yet.
   readonly unsent: readonly string[];

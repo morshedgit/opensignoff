@@ -251,8 +251,8 @@ export function sendEntry(r: SendRow): ActivityEntry {
   };
 }
 
-// Approvals that cover a list of people (automations have no end, so they
-// are not work), active or ended lately, with the people counted (a person
+// Approvals that cover a list of people (one with a trigger has no end, so
+// it is not work), active or ended lately, with the people counted (a person
 // can have more than one send row: a skipped one, then a sent one). `items`
 // keeps the approvals of those store things.
 const SETTLED = "('sent', 'skipped', 'failed', 'unknown', 'cancelled')";
