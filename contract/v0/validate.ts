@@ -1073,7 +1073,9 @@ function checkStore(m: Manifest, add: Add): void {
       // Only form.sent: the one event a person outside causes, so nothing the
       // plugin or the kernel raises can fire a trigger again and again.
       // The filter (issue #276) is a json field: a path, a list, or "*".
-      if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the trigger could never fire`);
+      // A flow's runs are started by the kernel, not by the plugin's handler,
+      // so a flow kind needs no subscription (issue #307).
+      if (ap.on !== undefined && ap.flow === undefined && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the trigger could never fire`);
       if (ap.on !== undefined && k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: a page path, a list of paths, or "*" for any form)`);
       // Issue #307: a flow runs for each person its trigger fires for, so it
       // needs a trigger; the flow itself is data in a json field, checked

@@ -994,12 +994,13 @@ async function flowEmailFrame(c: C): Promise<Response> {
   if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.flow) return apiError(404, "approval.unknown", "No such approval.");
   const s = req.flow.flow.steps.find((x) => x.id === c.req.param("step"));
   if (!s || !("send" in s)) return apiError(404, "approval.unknown", "This flow has no email at that step.");
-  const styles = "style-src * data: 'unsafe-inline'; font-src * data:";
   return new Response(s.send.html, {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
-      "content-security-policy": `sandbox; default-src 'none'; img-src * data:; media-src * data:; ${styles}; form-action 'none'; base-uri 'none'`,
+      // The app's sealed frame (frame-ancestors 'self'), with media as a
+      // publish ticket's document allows.
+      "content-security-policy": `${SEALED_FRAME_CSP}; media-src * data:`,
       "referrer-policy": "no-referrer",
       "cache-control": "no-store",
     },

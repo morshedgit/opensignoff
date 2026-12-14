@@ -1,24 +1,29 @@
 // Issue #307: automation flows end to end on a kernel, with real form posts
 // and the test time scale (a day is two seconds):
 // - the example flow (sign-up, email; after 2 days, if they did not engage,
-//   again; day 4, again; day 5, the offer) is asked for; the card shows every
-//   email, each step and at most 4 emails per person; the app offers Approve;
+//   again; day 4, again; day 5, the offer), its emails three template items,
+//   is asked for; the card shows every email as frozen from its template,
+//   each step and at most 4 emails per person per run; the app offers
+//   Approve; editing a template afterwards changes nothing sent;
 // - one person who clicks (an email.clicked recorded for them) gets one
 //   email and the run ends; one who does not gets 4, as many as the card says;
 // - the same event delivered again starts no second run and sends nothing
 //   more;
 // - a person who unsubscribes after the first email gets nothing more, and
 //   the run says why it stopped;
-// - the plugin cannot send under a flow item; a loop without max is refused
-//   at the ask; changing the flow ends the approval.
+// - the plugin cannot send under a flow item; a loop without max, or a
+//   template that is not one of the plugin's items, is refused at the ask;
+//   changing the flow ends the approval. The plugin does not subscribe to
+//   form.sent: the kernel runs the flow.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { approvalProblems, headline, itemSendParts } from "../src/shell/approvals.ts";
 import { findAll, textContent } from "../src/shell/vdom.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, probeWorker, setBusiness, type Session } from "./kit.ts";
-import { EXAMPLE } from "./fixtures/example-flow.ts";
+import { api, bundle, setBusiness, type Session } from "./kit.ts";
+import { COPY, exampleFlow, freeze } from "./fixtures/example-flow.ts";
+import type { Flow } from "../contract/v0/flow.ts";
 
 const ORIGIN = "https://example.com";
 let k: Started;
@@ -86,13 +91,16 @@ describe("an automation flow (issue #307)", () => {
   let item = "";
   let approvalId = "";
   let token = "";
+  let flow: Flow;
+  const templates: Record<string, string> = {};
 
   before(async () => {
     await install(bundle({ name: "pages-a", scopes: ["gate.publish"] }));
-    // The flow plugin subscribes to its trigger; the kernel runs the flow, so
-    // its handler does nothing.
-    const worker = probeWorker().replace("export default {\n  actions: {", 'export default {\n  events: { "form.sent"() {} },\n  actions: {');
-    await install(bundle({ name: "flow-b", scopes: ["gate.send", "events.subscribe", "forms.read", "crm.contacts.read"], flow: true, events: { subscribes: ["form.sent"] }, worker }));
+    // No subscription and no handler: the kernel runs the flow. forms.read
+    // and crm.contacts.read because the page is another plugin's.
+    await install(bundle({ name: "flow-b", scopes: ["gate.send", "forms.read", "crm.contacts.read"], flow: true }));
+    for (const [name, copy] of Object.entries(COPY)) templates[name] = (await stubOk("flow-b", "STORE", "save", ["flow-b.template", { name, data: copy }])).id;
+    flow = exampleFlow(templates as { welcome: string; again: string; offer: string });
     const html = `<form method="post" action="/_os/f${JOIN}"><input name="email" type="email"><button>Join</button></form>`;
     await approve((await stubOk("pages-a", "GATE", "publish", [{ path: JOIN, title: "Join", html }])).approvalId);
     // Three people who agreed to marketing email.
@@ -107,34 +115,43 @@ describe("an automation flow (issue #307)", () => {
   });
 
   test("negative: a loop without max is refused at the ask, and nothing is queued", async () => {
-    const f = structuredClone(EXAMPLE) as any;
+    const f = structuredClone(flow) as any;
     delete f.steps[4].max;
     const bad = (await stubOk("flow-b", "STORE", "save", ["flow-b.flow", { name: "Unbounded", data: { trigger: JOIN, flow: f } }])).id;
     const r = await stub("flow-b", "GATE", "ask", [{ item: bad }]);
     assert.equal(r.ok, false);
     assert.match(r.error!, /\/steps\/4\/max: every loop needs max/);
     assert.equal(await stubOk("flow-b", "GATE", "status", [bad]), null);
+    // A template that is not one of the plugin's own items.
+    const g = structuredClone(flow) as any;
+    g.steps[0].send.template = "no-such-item";
+    const other = (await stubOk("flow-b", "STORE", "save", ["flow-b.flow", { name: "Missing", data: { trigger: JOIN, flow: g } }])).id;
+    const r2 = await stub("flow-b", "GATE", "ask", [{ item: other }]);
+    assert.equal(r2.ok, false);
+    assert.match(r2.error!, /\/steps\/0\/send\/template: no-such-item is not an item of one of plugin flow-b's own kinds/);
   });
 
   test("the card shows every email, each step in plain words and at most 4 emails per person", async () => {
-    item = (await stubOk("flow-b", "STORE", "save", ["flow-b.flow", { name: "Welcome series", data: { trigger: JOIN, flow: EXAMPLE } }])).id;
+    item = (await stubOk("flow-b", "STORE", "save", ["flow-b.flow", { name: "Welcome series", data: { trigger: JOIN, flow } }])).id;
     approvalId = (await stubOk("flow-b", "GATE", "ask", [{ item }])).approvalId;
     const c = await card(approvalId);
     assert.equal(c.payload.flow.maxEmails, 4);
     assert.equal(c.payload.flow.maxDays, 5);
-    assert.deepEqual(c.payload.flow.flow, EXAMPLE, "the whole flow, every email in full");
+    assert.deepEqual(c.payload.flow.flow, freeze(flow, { [templates.welcome]: COPY.welcome, [templates.again]: COPY.again, [templates.offer]: COPY.offer }), "the whole flow, every email in full as its template was");
     assert.deepEqual(approvalProblems(c), [], "the app offers Approve");
-    assert.match(headline(c), /a flow of at most 4 marketing emails to each person who sends the form on \/join-\d+, published by plugin pages-a/);
+    assert.match(headline(c), /a flow of at most 4 marketing emails to each person per run \(each time the trigger fires\), started when someone sends the form on \/join-\d+, published by plugin pages-a/);
     const frame = await A.get(`/approvals/${approvalId}/flow/offer`, owner);
     assert.equal(frame.status, 200);
-    assert.match(frame.headers.get("content-security-policy") ?? "", /^sandbox;/);
+    const csp = frame.headers.get("content-security-policy") ?? "";
+    assert.match(csp, /^sandbox;/);
+    assert.ok(csp.includes("frame-ancestors 'self'") && csp.includes("media-src * data:"), csp);
     // A card whose maximum does not match its flow is not offered Approve.
     assert.deepEqual(approvalProblems({ ...c, payload: { ...c.payload, flow: { ...c.payload.flow, maxEmails: 3 } } }), ["The most emails one person can get does not match the flow."]);
     // The card as the app draws it: the maximum, every step in words, every
     // email's subject and text, and one sealed frame per email.
     const parts = itemSendParts(approvalId, c.payload);
     const lead = textContent(parts.lead);
-    assert.match(lead, /at most 4 emails per person/);
+    assert.match(lead, /at most 4 emails to each person per run \(each time the trigger fires\)/);
     assert.match(lead, /over at most 5 days/);
     assert.match(lead, /If the person clicked a link in an email \(an email of this flow\) since step welcome last ran \[event email\.clicked\], go to step done; otherwise go to step again\./);
     assert.match(lead, /Go back to step two-days, at most 1 time in one person's run; after that, go to step one-day\./);
@@ -146,6 +163,11 @@ describe("an automation flow (issue #307)", () => {
     const r = await stub("flow-b", "GATE", "send", [{ under: item, to: ids.quiet, subject: "Extra", html: "<p>Extra</p>", text: "Extra" }]);
     assert.equal(r.ok, false);
     assert.match(r.error!, /this item is a flow/);
+    // Editing a template now changes nothing approved: the approval holds,
+    // and the frozen copy is what goes out.
+    const t = await stubOk("flow-b", "STORE", "get", ["flow-b.template", templates.welcome]);
+    await stubOk("flow-b", "STORE", "save", ["flow-b.template", { id: templates.welcome, revision: t.revision, name: "welcome", data: { ...COPY.welcome, subject: "Edited later" } }]);
+    assert.equal((await stubOk("flow-b", "GATE", "status", [item])).state, "active");
   });
 
   test("one who clicks gets one email; one who does not gets 4; an event delivered twice sends once; a second post while in the flow starts nothing; an unsubscribe stops the run", async () => {
@@ -194,7 +216,7 @@ describe("an automation flow (issue #307)", () => {
 
   test("changing the flow ends the approval; it needs a new sign-off", async () => {
     const before = await stubOk("flow-b", "STORE", "get", ["flow-b.flow", item]);
-    const f = structuredClone(EXAMPLE) as any;
+    const f = structuredClone(flow) as any;
     f.steps[1].wait = "1 day";
     await stubOk("flow-b", "STORE", "save", ["flow-b.flow", { id: item, revision: before.revision, name: "Welcome series", data: { trigger: JOIN, flow: f } }]);
     assert.equal((await stubOk("flow-b", "GATE", "status", [item])).state, "changed");

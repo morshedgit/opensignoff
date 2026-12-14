@@ -9,7 +9,7 @@
 // once per step pass: its durable step is named after the pass, and the
 // kernel's send row is unique on item, step pass, person and triggering
 // event. The run never sends more emails than the card's maximum.
-import { flowLimits, loopTarget, waitMs, type Flow, type FlowCondition, type FlowStep } from "../../contract/v0/flow.ts";
+import { flowLimits, loopTarget, waitMs, type FlowCondition, type FrozenFlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 
 export type FlowIO = {
   // A durable step: its result is kept, so a replay returns it again
@@ -22,14 +22,14 @@ export type FlowIO = {
   // run started (for the flow's own exit events).
   stopReason(step: string, since: string): Promise<string | null>;
   // Sends the step's email for this pass ("again#2").
-  send(step: Extract<FlowStep, { send: unknown }>, pass: string): Promise<void>;
+  send(step: { id: string; send: FrozenFlowEmail }, pass: string): Promise<void>;
   // Whether a condition holds; `since` is when the step it names last ran.
   holds(c: FlowCondition, since: string): Promise<boolean>;
 };
 
 export type FlowOutcome = { outcome: "done"; sent: number } | { outcome: "exited"; step: string; reason: string; sent: number };
 
-export async function walkFlow(flow: Flow, io: FlowIO): Promise<FlowOutcome> {
+export async function walkFlow(flow: FrozenFlowSteps, io: FlowIO): Promise<FlowOutcome> {
   const limits = flowLimits(flow);
   if (!limits) return { outcome: "exited", step: flow.steps[0]?.id ?? "", reason: "the flow is too intricate to count", sent: 0 };
   const byId = new Map(flow.steps.map((s) => [s.id, s]));

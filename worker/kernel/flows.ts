@@ -24,13 +24,13 @@
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { effectiveScopes, triggerText } from "../../contract/v0/validate.ts";
-import type { Flow, FlowCondition } from "../../contract/v0/flow.ts";
+import type { FlowCondition, FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { consentFor, standingStop } from "./consent.ts";
 import { contactEventSince } from "./contact-events.ts";
 import { getOwnFields } from "./contact-fields.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
-import { mayReceiveNow, pluginLog, type StoredEvent } from "./events.ts";
+import { pluginLog, type StoredEvent } from "./events.ts";
 import { walkFlow, type FlowOutcome } from "./flow-walk.ts";
 import { database } from "./schema.ts";
 import { approvalHolds, sendFlowStep, triggerMatches, type FlowRunRef, type FrozenFlow } from "./sends.ts";
@@ -42,6 +42,10 @@ export type FlowRunParams = { flowRun: string };
 type RunRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; event_id: string; state: string };
 
 const ONCE: WorkflowStepConfig = { retries: { limit: 0, delay: 1000 } };
+// A running run older than its flow's longest path plus this is stale: its
+// Workflow is gone without settling the row (a crash the finally could not
+// record), so it no longer keeps the person out of the flow.
+const STALE_MARGIN_MS = 2 * 86_400_000;
 
 // ---------------------------------------------------------------------------
 // Start
@@ -57,10 +61,12 @@ async function eventMatches(env: KernelEnv, t: FrozenTrigger, ev: StoredEvent): 
 
 // The runs this event starts, one per active flow approval it fires: the
 // trigger matches, the event came after the approval, the plugin still holds
-// gate.send and may receive the event, and the event names a contact.
+// gate.send, and the event names a contact. The plugin need not subscribe:
+// the kernel runs the flow. As at the ask, a post on another plugin's page
+// counts only while the plugin holds forms.read and crm.contacts.read.
 export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<string[]> {
   const db = await database(env);
-  const rows = (await db.prepare("SELECT id, item_id, plugin, on_trigger, approved_at FROM item_approvals WHERE state = 'active' AND flow IS NOT NULL AND on_trigger IS NOT NULL").all<{ id: string; item_id: string; plugin: string; on_trigger: string; approved_at: string }>()).results;
+  const rows = (await db.prepare("SELECT id, item_id, plugin, on_trigger, flow, approved_at FROM item_approvals WHERE state = 'active' AND flow IS NOT NULL AND on_trigger IS NOT NULL").all<{ id: string; item_id: string; plugin: string; on_trigger: string; flow: string; approved_at: string }>()).results;
   const started: string[] = [];
   const contactId = (ev.event.payload.value as { contactId?: unknown }).contactId;
   if (typeof contactId !== "string" || contactId === "") return started;
@@ -69,12 +75,16 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
       const trigger = JSON.parse(r.on_trigger) as FrozenTrigger;
       if (trigger.event !== ev.event.type || ev.event.occurredAt < r.approved_at) continue;
       const m = await plugins(env, r.plugin).manifest();
-      if (!m || !effectiveScopes(m.scopes).includes("gate.send") || !(await mayReceiveNow(env, m, ev.event.type, ev.causedBy))) continue;
+      const scopes = m ? effectiveScopes(m.scopes) : [];
+      if (!scopes.includes("gate.send")) continue;
+      if (ev.causedBy !== r.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
       if (!(await eventMatches(env, trigger, ev))) continue;
-      const id = await startFlowRun(env, { approvalId: r.id, itemId: r.item_id, plugin: r.plugin, contactId, eventId: ev.event.eventId }, trigger);
+      const maxDays = (JSON.parse(r.flow) as FrozenFlow).maxDays;
+      const id = await startFlowRun(env, { approvalId: r.id, itemId: r.item_id, plugin: r.plugin, contactId, eventId: ev.event.eventId }, trigger, maxDays);
       if (id) started.push(id);
     } catch (err) {
       console.error(`could not start the flow of approval ${r.id}: ${errorMessage(err)}`);
+      await log(env, r.plugin, "flow.start_failed", "A flow could not start for a contact, so they got none of its emails. The error is in the details.", { item: r.item_id, approvalId: r.id, contactId, eventId: ev.event.eventId, error: errorMessage(err).slice(0, 500) });
     }
   }
   return started;
@@ -83,10 +93,15 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
 // One run: the row first (unique on item, event and person, and one running
 // per item and person), then the Workflow instance. A conflict means the run
 // exists, or the person is already in this flow: null.
-export async function startFlowRun(env: KernelEnv, ref: FlowRunRef, trigger: FrozenTrigger): Promise<string | null> {
+export async function startFlowRun(env: KernelEnv, ref: FlowRunRef, trigger: FrozenTrigger, maxDays: number): Promise<string | null> {
   const id = `f-${await sha256(`${ref.itemId}\n${ref.eventId}\n${ref.contactId}`)}`;
   const db = await database(env);
   const now = new Date().toISOString();
+  const staleBefore = new Date(Date.now() - maxDays * 86_400_000 - STALE_MARGIN_MS).toISOString();
+  await db
+    .prepare("UPDATE flow_runs SET state = 'exited', reason = 'the run stopped without finishing (stale)', updated_at = ? WHERE item_id = ? AND contact_id = ? AND state IN ('running', 'waiting') AND started_at < ?")
+    .bind(now, ref.itemId, ref.contactId, staleBefore)
+    .run();
   const ins = await db
     .prepare("INSERT OR IGNORE INTO flow_runs (id, approval_id, item_id, plugin, contact_id, event_id, state, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
     .bind(id, ref.approvalId, ref.itemId, ref.plugin, ref.contactId, ref.eventId, now, now)
@@ -121,7 +136,7 @@ async function setRun(env: KernelEnv, id: string, state: "running" | "waiting" |
 }
 
 // Why the run must stop before `step`, in the kernel's words, or null.
-export async function stopReason(env: KernelEnv, run: RunRow, flow: Flow, step: string, since: string): Promise<string | null> {
+export async function stopReason(env: KernelEnv, run: RunRow, flow: FrozenFlowSteps, step: string, since: string): Promise<string | null> {
   const holds = await approvalHolds(env, run.approval_id);
   if ("stop" in holds) return `the approval no longer holds (paused): ${holds.stop}`;
   const db = await database(env);
@@ -160,8 +175,31 @@ export async function conditionHolds(env: KernelEnv, run: RunRow, c: FlowConditi
 // Run
 // ---------------------------------------------------------------------------
 
+// The run, with its row settled however it ends: a run that throws anywhere
+// (loading, a step out of retries, the last write) is marked exited with an
+// attention line, so it never stays "running" and keeps the person out.
 export async function runFlow(env: KernelEnv, event: WorkflowEvent<FlowRunParams>, step: WorkflowStep): Promise<FlowOutcome> {
   const id = event.payload.flowRun;
+  let settled = false;
+  try {
+    const out = await runFlowSteps(env, id, step);
+    settled = true;
+    return out;
+  } finally {
+    if (!settled) {
+      try {
+        const db = await database(env);
+        const run = await db.prepare("SELECT plugin, item_id FROM flow_runs WHERE id = ?").bind(id).first<{ plugin: string; item_id: string }>();
+        await setRun(env, id, "exited", null, "the run failed before it finished");
+        if (run) await log(env, run.plugin, "flow.failed", "A flow failed for a contact before it finished, so it stopped.", { run: id, item: run.item_id });
+      } catch (err) {
+        console.error(`could not settle flow run ${id}: ${errorMessage(err)}`);
+      }
+    }
+  }
+}
+
+async function runFlowSteps(env: KernelEnv, id: string, step: WorkflowStep): Promise<FlowOutcome> {
   const loaded = await step.do("load run", async () => {
     const db = await database(env);
     const run = await db.prepare("SELECT * FROM flow_runs WHERE id = ?").bind(id).first<RunRow>();
@@ -169,7 +207,7 @@ export async function runFlow(env: KernelEnv, event: WorkflowEvent<FlowRunParams
     return run && a?.flow ? JSON.stringify({ run, flow: (JSON.parse(a.flow) as FrozenFlow).flow }) : null;
   });
   if (!loaded) return { outcome: "exited", step: "", reason: "the run or its approval is gone", sent: 0 };
-  const { run, flow } = JSON.parse(loaded) as { run: RunRow; flow: Flow };
+  const { run, flow } = JSON.parse(loaded) as { run: RunRow; flow: FrozenFlowSteps };
   const ref: FlowRunRef = { approvalId: run.approval_id, itemId: run.item_id, plugin: run.plugin, contactId: run.contact_id, eventId: run.event_id };
   // A send is never retried (a retry could send twice); a check or a
   // condition is, as plugin workflows retry their own checks. A run that

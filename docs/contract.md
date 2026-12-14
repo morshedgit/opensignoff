@@ -139,33 +139,34 @@ Adding or changing `detail.view` needs the Owner's consent again, as the kind's 
 
 #### `approval.flow` (added since 0.7, issue #307)
 
-An automation with a trigger may be a **flow**: `approval: { ..., on: { event, filter }, flow: "<one of the kind's json fields>" }`. The field holds a small graph the kernel runs for each person the trigger fires for, once per triggering event. The plugin sends nothing under a flow item itself (`GATE.send` is refused): the kernel sends each step's email exactly as the card showed it. A flow item takes no `card.samples` (the card shows every email). `contract/v0/flow.ts` holds the checks, the count and the plain words the kernel and the app share.
+An automation with a trigger may be a **flow**: `approval: { ..., on: { event, filter }, flow: "<one of the kind's json fields>" }`. The field holds a small graph the kernel runs for each person the trigger fires for, once per triggering event. The plugin sends nothing under a flow item itself (`GATE.send` is refused): the kernel sends each step's email exactly as the card showed it. A flow item takes no `card.samples` (the card shows every email). The kind needs no `events.subscribes` entry for its trigger and no handler: the kernel starts the runs (as at the ask, a post on another plugin's page counts only while the plugin holds `forms.read` and `crm.contacts.read`). `contract/v0/flow.ts` holds the checks, the count and the plain words the kernel and the app share.
 
 ```json
 {
   "steps": [
-    { "id": "welcome", "send": { "subject": "Welcome", "html": "<p>Hi {{first_name|there}}</p>", "text": "Hi {{first_name|there}}" }, "next": "two-days" },
+    { "id": "welcome", "send": { "template": "<id of a template item>" }, "next": "two-days" },
     { "id": "two-days", "wait": "2 days", "next": "engaged" },
     { "id": "engaged", "if": { "event": "email.clicked", "since": "welcome", "thisFlow": true }, "then": "done", "else": "again" },
-    { "id": "again", "send": { "subject": "...", "html": "...", "text": "..." }, "next": "back" },
+    { "id": "again", "send": { "template": "<id>" }, "next": "back" },
     { "id": "back", "loop": "two-days", "max": 1, "next": "one-day" },
     { "id": "one-day", "wait": "1 day", "next": "offer" },
-    { "id": "offer", "send": { "subject": "...", "html": "...", "text": "..." }, "next": "done" },
+    { "id": "offer", "send": { "template": "<id>" }, "next": "done" },
     { "id": "done", "end": true }
   ],
   "exits": [{ "event": "email.clicked", "thisFlow": true }]
 }
 ```
 
-- **Steps**, up to 50, each with an `id` (lowercase letters, digits and hyphens) and exactly one of: `send` (the email in full: `subject`, one line up to 200; `html`; `text`), then `next`; `wait` (minutes, hours, days or weeks, up to 365 days), then `next`; `if` (a condition), then `then` or `else`; `loop` (an earlier step), with `max`, then `next`; `end: true`. The run starts at the first step. `next`, `then` and `else` name a later step; only a loop goes back.
+- **Steps**, up to 50, each with an `id` (lowercase letters, digits and hyphens) and exactly one of: `send` (`{ template }`, the id of an item of one of the plugin's own kinds whose `subject`, one line up to 200, `html` and `text` are the email), then `next`; `wait` (minutes, hours, days or weeks, up to 365 days), then `next`; `if` (a condition), then `then` or `else`; `loop` (an earlier step), with `max`, then `next`; `end: true`. The run starts at the first step. `next`, `then` and `else` name a later step; only a loop goes back.
 - **Loops** go back at most `max` times (1 to 10) in one person's run, then on to `next`; the count never resets within a run.
-- **Conditions** are of two kinds only, never code: `{ event, since?, thisFlow? }`, an event of that type was recorded for the person since step `since` last ran (an earlier step; without it, since the run started), with `thisFlow` only one about this item (a click in an email of this flow); and `{ tag }` or `{ field, is? | in? }`, the contact has the tag, or one of the plugin's own contact fields (`<plugin>.<name>`) is the value, one of the list (up to 20), or set at all. The events are those the kernel records against a contact (docs/kernel.md section 30): `form.sent`, `email.sent` now, and others as they are added. Prefer `email.clicked` to `email.opened`: mail apps load images ahead of time.
+- **Conditions** are of two kinds only, never code: `{ event, since?, thisFlow? }`, an event of that type was recorded for the person since step `since` last ran (an earlier step; without it, since the run started), with `thisFlow` only one about this item (a click in an email of this flow); and `{ tag }` or `{ field, is? | in? }`, the contact has the tag, or one of the plugin's own contact fields (`<plugin>.<name>`) is the value, one of the list (up to 20), or set at all. The events are those the kernel records against a contact (docs/kernel.md section 30): `form.sent`, `email.sent`, and the contact events `crm.contact.created`, `crm.contact.tagged`, `crm.contact.untagged` and `crm.contact.field_changed`. Prefer `email.clicked` to `email.opened`: mail apps load images ahead of time.
 - **Exits.** Every run stops for good, before its next step, when the person unsubscribes or withdraws consent, the address bounces or complains, the contact is deleted, or the approval ends (withdrawn, changed, the plugin uninstalled or without `gate.send`). `exits` adds up to 10 events of the same shape as an event condition (`{ event, thisFlow? }`), each since the run started.
 - **Placeholders** in an email: `{{name}}` and `{{first_name}}`, each with an optional fallback (`{{first_name|there}}`), filled from the contact's name (HTML-escaped in the HTML). Nothing else.
-- **Refused at the ask** (`GATE.ask` throws, naming each problem with a JSON Pointer into the flow): a loop without `max` or over 10, a step that can never be reached, more than 50 steps, a `next`, `then` or `else` that goes back, a condition of another shape, an unknown placeholder, a flow with no email, a run that could take more than 300 steps (each costs up to 3 durable Workflow steps), or loops too intricate to count.
-- **The card** shows the trigger, every step in plain words, every email in full (the HTML in a sealed frame) and **the most emails one person can get**, counted over every branch and every pass the loops allow; the app counts it again itself and offers Approve only when it agrees. The run never sends more than that. Changing the flow is a change to the item, so it needs a new sign-off.
+- **Refused at the ask** (`GATE.ask` throws, naming each problem with a JSON Pointer into the flow): a loop without `max` or over 10, a step that can never be reached, more than 50 steps, a `next`, `then` or `else` that goes back, a condition of another shape, an unknown placeholder, a flow with no email, a template that is missing or not a valid email, a send step with anything but `template`, a run that could take more than 300 steps (each costs up to 3 durable Workflow steps), or loops too intricate to count.
+- **Templates are frozen at the ask.** `GATE.ask` reads each template and copies its subject, html and text into the step (`send: { template, subject, html, text }` in the ticket). A template that is missing, of another plugin's kind, or not a valid email (the checks above, the placeholders) is refused. Editing a template later changes nothing approved; to send the new copy, ask again.
+- **The card** shows the trigger, every step in plain words, every email in full as frozen (the HTML in a sealed frame) and **the most emails one person can get in one run** (each time the trigger fires), counted over every branch and every pass the loops allow; the app counts it again itself and offers Approve only when it agrees. The run never sends more than that. Changing the flow is a change to the item, so it needs a new sign-off.
 - **Sent once.** Each email is one send row keyed on the item, the step and its pass (`again#2`), the person and the triggering event: a second delivery of the same event starts no second run and sends nothing again. A person already in the flow is not started again by a later trigger until their run ends.
-- The flow is JSON in a `json` field, so it is at most 16 KiB with its emails.
+- The flow is JSON in a `json` field (at most 16 KiB); its emails are in the template items, each with the store's own limits.
 
 A field has `name`, `title`, `type`, and optionally `required`, `description`, `max`, `min`, `options`, `to`:
 

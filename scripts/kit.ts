@@ -92,6 +92,8 @@ function mailKinds(o: BundleOpts): unknown[] {
       ],
       approval: { purpose: "marketing", card: { fields: ["trigger"] }, on: { event: "form.sent", filter: "trigger" }, flow: "flow" },
     });
+    // The templates a flow's send steps name: "<name>.template" items.
+    kinds.push({ name: "template", title: "Template", plural: "Templates", fields: MAIL_FIELDS });
   }
   if (o.automation) kinds.push({ ...(kind("thanks", "transactional", { on: { event: "form.sent", filter: "trigger" } }, false) as object), fields: [...MAIL_FIELDS, { name: "trigger", title: "Trigger", type: "json", required: true }] });
   return kinds;

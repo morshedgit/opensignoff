@@ -50,7 +50,7 @@ import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
-import { exitWords, flowLimits, flowProblems, stepWords, type Flow } from "../../contract/v0/flow.ts";
+import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
 
 // "pending" and "all" list what the user may decide; "requested" lists what
@@ -503,7 +503,7 @@ function headlineOf(a: ShellApproval): HeadPart[] | string {
       const what: HeadPart[] = [{ plugin: one(p.item?.kindTitle) }, ' "', { plugin: one(p.item?.name) }, '"'];
       const email = p.purpose === "marketing" || p.purpose === "transactional" ? `${p.purpose} email` : "email";
       const from = isObj(p.sender) ? `, from ${senderLine(p.sender)}` : "";
-      if (p.on && isObj(p.flow)) return [...what, `: a flow of at most ${count(p.flow.maxEmails, email)} to each person who sends ${one(triggerText(p.on))}${from}, which opensignoff sends exactly as shown, requested by ${who}`];
+      if (p.on && isObj(p.flow)) return [...what, `: a flow of at most ${count(p.flow.maxEmails, email)} to each person per run (each time the trigger fires), started when someone sends ${one(triggerText(p.on))}${from}, which opensignoff sends exactly as shown, requested by ${who}`];
       return [...what, p.on
         ? `: a ${email} to each person who sends ${one(triggerText(p.on))}${from}, which the plugin may send each time one comes in, requested by ${who}`
         : `: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once approved, requested by ${who}`];
@@ -595,9 +595,9 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       // formed and counts the same most emails per person as the kernel.
       if (p.flow !== undefined && p.flow !== null) {
         const f = p.flow as unknown;
-        if (!isObj(f) || flowProblems(f.flow).length > 0) out.push("The flow it runs is not in a known shape.");
+        if (!isObj(f) || flowProblems(f.flow, { frozen: true }).length > 0) out.push("The flow it runs is not in a known shape.");
         else if (p.on === null) out.push("A flow without a trigger is not known.");
-        else if (flowLimits(f.flow as Flow)?.maxEmails !== f.maxEmails) out.push("The most emails one person can get does not match the flow.");
+        else if (flowLimits(f.flow as FrozenFlowSteps)?.maxEmails !== f.maxEmails) out.push("The most emails one person can get does not match the flow.");
       }
       return out;
     }
@@ -811,7 +811,7 @@ function senderLine(s: Record<string, unknown>): string {
 // ids, subjects, tags and values are the plugin's), every email in full (the
 // subject, the text, and the HTML in a sealed frame), and when a person's run
 // stops. payloadProblems has checked its shape.
-function flowView(approvalId: string, flow: Flow): VNode {
+function flowView(approvalId: string, flow: FrozenFlowSteps): VNode {
   return h(
     "div",
     { class: "flow", id: `flow-${approvalId}` },
@@ -865,8 +865,8 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           { class: "notice", id: `on-trigger-${approvalId}` },
           "If you approve, opensignoff runs the flow below for each person who sends ",
           h("strong", { id: `trigger-${approvalId}` }, one(triggerText(p.on))),
-          ", once per post: ",
-          h("strong", { id: `max-emails-${approvalId}` }, `at most ${count(flow.maxEmails, "email")} per person`),
+          ": ",
+          h("strong", { id: `max-emails-${approvalId}` }, `at most ${count(flow.maxEmails, "email")} to each person per run (each time the trigger fires)`),
           `, over at most ${count(flow.maxDays, "day")}. A person already in the flow is not started again until their run ends. It sends exactly the emails shown below, with no further sign-off; the plugin sends nothing else under it. Changing the flow needs a new approval.`,
         )
       : p.on
@@ -906,7 +906,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
       isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
     ),
     filesView(approvalId, p.files),
-    flow ? flowView(approvalId, flow.flow as Flow) : null,
+    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps) : null,
     p.samples
       ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Samples, made by the plugin"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
       : null,

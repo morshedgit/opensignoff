@@ -6,7 +6,7 @@
 // Writing: any part of the kernel that learns something about a contact
 // calls recordContactEvent with the event type (the same dotted name as the
 // event in the trigger catalogue: "form.sent", "email.sent",
-// "email.clicked", "contact.tagged", ...), the contact, and optionally the
+// "email.clicked", "crm.contact.tagged", ...), the contact, and optionally the
 // approvable item and the flow step it is about and the stored event's id.
 // Writers so far: form posts (form.sent) and delivered emails (email.sent).
 // A failure to record never fails the write that caused it.

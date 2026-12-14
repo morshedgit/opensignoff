@@ -26,7 +26,7 @@
 // footer unchanged, and the daily limit (what is over it waits for the next
 // UTC day). Marketing email gets the unsubscribe footer and headers, and
 // links to the business site get the os_s marker naming the message.
-import { flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail } from "../../contract/v0/flow.ts";
+import { emailProblems, flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { livePage, markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
 import { CORE_EVENTS, effectiveScopes, pagePathProblem, TRIGGER_PATHS_MAX, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
@@ -167,7 +167,7 @@ export type ItemTicket = {
   flow?: FrozenFlow | null;
 };
 
-export type FrozenFlow = { flow: Flow; maxEmails: number; maxDays: number };
+export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number };
 
 // The audience field: contact ids, or a contact search with the plugin's
 // own search rights. At most the workspace's recipient limit.
@@ -271,10 +271,36 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   let flow: FrozenFlow | null = null;
   if (ap.flow !== undefined) {
     const value = item.data[ap.flow];
-    const problems = flowProblems(value, { plugin: owner, fields: (m!.contactFields ?? []).map((f) => f.name) });
-    if (problems.length) bad(`the flow in ${ap.flow} is not valid: ${problems.slice(0, 5).map((p) => `${p.path || "/"}: ${p.message}`).join("; ")}. Nothing was queued.`);
-    const limits = flowLimits(value as Flow)!;
-    flow = { flow: value as Flow, maxEmails: limits.maxEmails, maxDays: limits.maxDays };
+    const own = { plugin: owner, fields: (m!.contactFields ?? []).map((f) => f.name) };
+    const notValid = (problems: { path: string; message: string }[]) =>
+      bad(`the flow in ${ap.flow} is not valid: ${problems.slice(0, 5).map((p) => `${p.path || "/"}: ${p.message}`).join("; ")}. Nothing was queued.`);
+    const problems = flowProblems(value, { own });
+    if (problems.length) notValid(problems);
+    // Each send step's template is read now and its copy frozen into the
+    // step: the card shows it, the run sends it, and a later edit to the
+    // template changes nothing approved.
+    const written = value as Flow;
+    const copies = new Map<string, FlowEmail>();
+    const missing: { path: string; message: string }[] = [];
+    for (const [i, s] of written.steps.entries()) {
+      if (!("send" in s) || copies.has(s.send.template)) continue;
+      const t = await getThing(env, s.send.template);
+      if (!t || !t.kind.startsWith(`${owner}.`)) {
+        missing.push({ path: `/steps/${i}/send/template`, message: `${s.send.template} is not an item of one of plugin ${owner}'s own kinds` });
+        continue;
+      }
+      const copy = { subject: t.data.subject, html: t.data.html, text: t.data.text };
+      const wrong = emailProblems(copy, `/steps/${i}/send (template ${s.send.template})`);
+      if (wrong.length) missing.push(...wrong);
+      else copies.set(s.send.template, copy as FlowEmail);
+    }
+    if (missing.length) notValid(missing);
+    const frozen: FrozenFlowSteps = {
+      ...written,
+      steps: written.steps.map((s) => ("send" in s ? { ...s, send: { template: s.send.template, ...copies.get(s.send.template)! } } : s)),
+    };
+    const limits = flowLimits(frozen)!;
+    flow = { flow: frozen, maxEmails: limits.maxEmails, maxDays: limits.maxDays };
   }
   const texts = [...Object.values(item.data), ...(flow ? flowTexts(flow.flow) : [])];
   const hidden = hiddenFileRefProblem(texts);
@@ -300,7 +326,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     flow,
   };
   const title = flow && on
-    ? `${kind.title} "${item.name}": a flow of up to ${flow.maxEmails} email${flow.maxEmails === 1 ? "" : "s"} to each person who sends ${triggerText(on)}`
+    ? `${kind.title} "${item.name}": a flow of at most ${flow.maxEmails} email${flow.maxEmails === 1 ? "" : "s"} to each person per run (each time the trigger fires), started when someone sends ${triggerText(on)}`
     : on ?`${kind.title} "${item.name}": an email to each person who sends ${triggerText(on)}` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
   const db = await database(env);

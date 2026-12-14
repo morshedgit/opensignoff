@@ -31,7 +31,7 @@ import { createRequestStateCodec, inputRequired, inputResponse, type RequestStat
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
 import { effectiveScopes, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
-import { exitWords, flowLimits, flowProblems, stepWords, type Flow } from "../../contract/v0/flow.ts";
+import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
 import { ToolError, type McpTool, type ToolContext } from "./mcp-shared.ts";
@@ -173,9 +173,9 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       // Issue #307: a flow, whole, in the same words as the app's card.
       const flow = p.flow as { flow?: unknown; maxEmails?: unknown; maxDays?: unknown } | null | undefined;
       if (flow) {
-        if (flowProblems(flow.flow).length || !p.on || flowLimits(flow.flow as Flow)?.maxEmails !== flow.maxEmails) return null;
-        const f = flow.flow as Flow;
-        lines.push(`A flow: once approved, opensignoff runs it for each person who sends ${triggerText(p.on as FrozenTrigger)}, once per post, and sends at most ${String(flow.maxEmails)} email(s) per person over at most ${String(flow.maxDays)} day(s), exactly as below; a person already in the flow is not started again until their run ends. The plugin sends nothing else under it.`);
+        if (flowProblems(flow.flow, { frozen: true }).length || !p.on || flowLimits(flow.flow as FrozenFlowSteps)?.maxEmails !== flow.maxEmails) return null;
+        const f = flow.flow as FrozenFlowSteps;
+        lines.push(`A flow: once approved, opensignoff runs it for each person who sends ${triggerText(p.on as FrozenTrigger)}, and sends at most ${String(flow.maxEmails)} email(s) to each person per run (each time the trigger fires) over at most ${String(flow.maxDays)} day(s), exactly as below; a person already in the flow is not started again until their run ends. The plugin sends nothing else under it.`);
         for (const s of f.steps) {
           lines.push("", `Step ${s.id}: ${stepWords(s)}`);
           if ("send" in s) lines.push(`Subject: ${s.send.subject}`, "Text:", s.send.text, "HTML:", s.send.html);

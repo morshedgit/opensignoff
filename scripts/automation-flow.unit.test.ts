@@ -8,9 +8,9 @@
 // did not engage, send again; day 4, again; day 5, the offer.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { flowLimits, flowProblems, renderFlowEmail, stepWords, type Flow, type FlowCondition } from "../contract/v0/flow.ts";
+import { conditionWords, flowLimits, flowProblems, renderFlowEmail, stepWords, type Flow, type FlowCondition } from "../contract/v0/flow.ts";
 import { walkFlow, type FlowIO } from "../worker/kernel/flow-walk.ts";
-import { EXAMPLE, mail } from "./fixtures/example-flow.ts";
+import { EXAMPLE, FROZEN, mail } from "./fixtures/example-flow.ts";
 
 const DAY = 86_400_000;
 
@@ -53,11 +53,14 @@ describe("the example flow (issue #307)", () => {
   test("it is valid, and the most one person can get is 4 emails over 5 days", () => {
     assert.deepEqual(flowProblems(EXAMPLE), []);
     assert.deepEqual(flowLimits(EXAMPLE), { maxEmails: 4, maxSteps: 13, maxDays: 5 });
+    // As frozen at the ask, with each template's copy in its step.
+    assert.deepEqual(flowProblems(FROZEN, { frozen: true }), []);
+    assert.deepEqual(flowLimits(FROZEN), flowLimits(EXAMPLE));
   });
 
   test("a person who does not engage gets 4 emails, on days 0, 2, 4 and 5, as many as the card says", async () => {
     const w = world();
-    const out = await walkFlow(EXAMPLE, w.io);
+    const out = await walkFlow(FROZEN, w.io);
     assert.deepEqual(out, { outcome: "done", sent: 4 });
     assert.deepEqual(w.sent.map((s) => [s.pass, s.day]), [["welcome#1", 0], ["again#1", 2], ["again#2", 4], ["offer#1", 5]]);
     assert.equal(w.sent.length, flowLimits(EXAMPLE)!.maxEmails);
@@ -65,26 +68,26 @@ describe("the example flow (issue #307)", () => {
 
   test("a person who clicks on day 1 gets the first email only, and the run ends", async () => {
     const w = world({ clicks: [1] });
-    assert.deepEqual(await walkFlow(EXAMPLE, w.io), { outcome: "done", sent: 1 });
+    assert.deepEqual(await walkFlow(FROZEN, w.io), { outcome: "done", sent: 1 });
     assert.deepEqual(w.sent.map((s) => s.pass), ["welcome#1"]);
   });
 
   test("a person who clicks on day 3 gets 2 emails", async () => {
     const w = world({ clicks: [3] });
-    assert.deepEqual(await walkFlow(EXAMPLE, w.io), { outcome: "done", sent: 2 });
+    assert.deepEqual(await walkFlow(FROZEN, w.io), { outcome: "done", sent: 2 });
   });
 
   test("a replay of the same run (a Workflow waking after a restart) sends nothing again", async () => {
     const w = world();
-    await walkFlow(EXAMPLE, w.io);
+    await walkFlow(FROZEN, w.io);
     const before = w.sent.length;
-    assert.deepEqual(await walkFlow(EXAMPLE, w.io), { outcome: "done", sent: 4 });
+    assert.deepEqual(await walkFlow(FROZEN, w.io), { outcome: "done", sent: 4 });
     assert.equal(w.sent.length, before);
   });
 
   test("an unsubscribe on day 3 stops the run before its next step, with the reason", async () => {
     const w = world({ stopAt: 3 });
-    const out = await walkFlow(EXAMPLE, w.io);
+    const out = await walkFlow(FROZEN, w.io);
     assert.deepEqual(out, { outcome: "exited", step: "engaged", reason: "the person unsubscribed or withdrew consent", sent: 2 });
     assert.deepEqual(w.sent.map((s) => s.day), [0, 2]);
   });
@@ -118,7 +121,7 @@ describe("the flow checks", () => {
 
   test("negative: an unreachable step is refused", () => {
     const f = structuredClone(EXAMPLE) as any;
-    f.steps.splice(8, 0, { id: "orphan", send: mail("never"), next: "done" });
+    f.steps.splice(8, 0, { id: "orphan", send: { template: "t-never" }, next: "done" });
     assert.deepEqual(codes(f), ["/steps/8: step orphan can never be reached from the first step"]);
   });
 
@@ -135,17 +138,28 @@ describe("the flow checks", () => {
     }
     const f = structuredClone(EXAMPLE) as any;
     f.steps[2].if = { field: "other.level", is: "gold" };
-    assert.match(flowProblems(f, { plugin: "auto", fields: ["level"] }).map((p) => p.message).join("\n"), /plugin auto's own contact fields/);
+    const own = { plugin: "auto", fields: ["level"] };
+    assert.match(flowProblems(f, { own }).map((p) => p.message).join("\n"), /plugin auto's own contact fields/);
     f.steps[2].if = { field: "auto.level", in: ["gold", "silver"] };
-    assert.deepEqual(flowProblems(f, { plugin: "auto", fields: ["level"] }), []);
+    assert.deepEqual(flowProblems(f, { own }), []);
     f.steps[2].if = { tag: "vip" };
     assert.deepEqual(flowProblems(f), []);
   });
 
-  test("negative: unknown placeholders, a flow with no email, unknown keys and a bad wait", () => {
+  test("negative: a send step names a template only; an email written inline is refused", () => {
     const f = structuredClone(EXAMPLE) as any;
+    f.steps[0].send = mail("inline");
+    const all = codes(f).join("\n");
+    assert.match(all, /\/steps\/0\/send\/subject: send has only template/);
+    assert.match(all, /\/steps\/0\/send\/template: template is the id of one of the plugin's own items/);
+    // A frozen flow without its copy is not in a known shape for the card.
+    assert.ok(flowProblems(EXAMPLE, { frozen: true }).some((p) => p.path === "/steps/0/send/subject"));
+  });
+
+  test("negative: unknown placeholders, a flow with no email, unknown keys and a bad wait", () => {
+    const f = structuredClone(FROZEN) as any;
     f.steps[0].send.text = "Hi {{contact.email}}";
-    assert.match(codes(f).join("\n"), /only placeholders are \{\{name\}\} and \{\{first_name\}\}/);
+    assert.match(flowProblems(f, { frozen: true }).map((p) => `${p.path}: ${p.message}`).join("\n"), /only placeholders are \{\{name\}\} and \{\{first_name\}\}/);
     assert.match(codes({ steps: [{ id: "a", wait: "1 day", next: "b" }, { id: "b", end: true }] }).join("\n"), /sends at least one email/);
     const g = structuredClone(EXAMPLE) as any;
     g.steps[1].wait = "forever";
@@ -158,9 +172,9 @@ describe("the flow checks", () => {
   test("the count follows the loops: two loops of max 2 around one email", () => {
     const f: Flow = {
       steps: [
-        { id: "a", send: mail("a"), next: "w" },
+        { id: "a", send: { template: "a" }, next: "w" },
         { id: "w", wait: "1 day", next: "b" },
-        { id: "b", send: mail("b"), next: "inner" },
+        { id: "b", send: { template: "b" }, next: "inner" },
         { id: "inner", loop: "w", max: 2, next: "outer" },
         { id: "outer", loop: "a", max: 2, next: "end" },
         { id: "end", end: true },
@@ -173,6 +187,8 @@ describe("the flow checks", () => {
 
   test("the plain words and the placeholders", () => {
     assert.equal(stepWords(EXAMPLE.steps[2]), "If the person clicked a link in an email (an email of this flow) since step welcome last ran [event email.clicked], go to step done; otherwise go to step again.");
+    assert.equal(stepWords(EXAMPLE.steps[0]), "Send the email below (as template t-welcome read when this was asked for), then go to step two-days.");
+    assert.equal(conditionWords({ event: "crm.contact.tagged" }), "the person was given a tag since this run started [event crm.contact.tagged]");
     assert.equal(stepWords(EXAMPLE.steps[4]), "Go back to step two-days, at most 1 time in one person's run; after that, go to step one-day.");
     const r = renderFlowEmail(mail("x"), { name: "Ada <b>Lovelace</b>" });
     assert.equal(r.text, "Hi Ada, x");
