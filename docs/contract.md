@@ -10,6 +10,7 @@ Every plugin uses this contract, whether a person or an AI client wrote it. The 
 | `contract/v0/types.ts` | TypeScript declarations for the core stubs and the `worker.ts` shape. Plugins import it as `@opensignoff/contract/v0`, type-only. |
 | `contract/v0/jsonschema.ts` | A small JSON Schema interpreter for the keyword subset the contract uses |
 | `contract/v0/validate.ts` | `validateBundle(files)` and `validateUpgrade(installed, next)` |
+| `contract/v0/flow.ts` | Automation flows (section 3, `approval.flow`): the checks, the most one person's run can send, and the plain words the kernel and the app share |
 | `contract/v0/icon.ts` | The icon checks (`icon.svg`, `icon.png`) the validator, the kernel and the app share (section 2) |
 | `contract/v0/types-check.ts` | Compile-time checks: `tsc` fails if the types ever let a plugin call a stub its scopes do not grant |
 | `contract/v0/example/` | The example plugin `notes`, which `get_contract` returns (section 11) |
@@ -135,6 +136,36 @@ Added since 0.7 (issue #295; docs/kernel.md section 27). User data appears only 
 Adding or changing `detail.view` needs the Owner's consent again, as the kind's `preview` did; the rest of `detail` (`code` included) is layout and needs none. A change to `list` needs consent, as before.
 
 `approval: { purpose?, card: { fields, samples? }, audience? | on?, sender? }` makes the kind approvable: what the plugin sends is an item of it (a one-time email, a campaign, an automation; the kernel does not know which). It needs the `gate.send` scope. `purpose` is `marketing` (the default) or `transactional`. `card.fields` are 1 to 12 of the kind's field names, shown on the approval card; `card.samples` is the id of one of the plugin's `View` components, shown on the card in a sealed frame with `{ "id": "<the item's id>" }` as its input, where the plugin shows the email as some of its people will get it. Exactly one of: `audience`, the name of a `json` field holding a list of contact ids or a contact search (the `searchContacts` shape, run with the plugin's own rights when approval is asked for); or `on: { event, filter }`, an automation that names its trigger (issue #276): `event` is a core event (`form.sent` only, so far) and `filter` the name of one of the kind's `json` fields holding the trigger's filter. For `form.sent` the filter is a page path (`"/spring-sale"`), a list of up to 20 paths, or `"*"` for any form on the site. Asking for approval freezes the trigger: each path must be a live page then (a plugin without `forms.read` and `crm.contacts.read` may name only its own pages, and its `"*"` is frozen as "any form on a page plugin X publishes"), and the card shows it with the plugin that published it ("when someone sends the form on /spring-sale, published by plugin pages"). Once approved, the plugin may email the contact of each later post that matches the frozen trigger, once per post: a post on a path the trigger names, on the page the plugin it was frozen with still has live (a page taken down stops matching), or for `"*"` a post on any live page. The trigger is in the item, so changing it ends the approval like any other change. `on.event` takes no other event (the plugin must subscribe to it), so nothing the plugin or the kernel raises can set an automation off again and again. Changed in 0.7 by issue #276 (nothing had shipped): `on` was the string `"form.sent"`, answering only posts on the plugin's own pages. A bad field or View name, both or neither of `audience` and `on`, a `filter` that is not a `json` field of the kind, or an `on.event` the plugin does not subscribe to is `manifest.store`; without `gate.send` it is `manifest.scope-missing`. Optional `sender`: the name of one of the kind's `text` fields, holding the address of a sender identity (docs/kernel.md section 23); the ask freezes it and the card shows it, every send under the item goes from it, and an empty field means the channel's default sender. A `sender` that is not a `text` field of the kind is `manifest.store`. docs/store.md section 9 has the whole flow.
+
+#### `approval.flow` (added since 0.7, issue #307)
+
+An automation with a trigger may be a **flow**: `approval: { ..., on: { event, filter }, flow: "<one of the kind's json fields>" }`. The field holds a small graph the kernel runs for each person the trigger fires for, once per triggering event. The plugin sends nothing under a flow item itself (`GATE.send` is refused): the kernel sends each step's email exactly as the card showed it. A flow item takes no `card.samples` (the card shows every email). `contract/v0/flow.ts` holds the checks, the count and the plain words the kernel and the app share.
+
+```json
+{
+  "steps": [
+    { "id": "welcome", "send": { "subject": "Welcome", "html": "<p>Hi {{first_name|there}}</p>", "text": "Hi {{first_name|there}}" }, "next": "two-days" },
+    { "id": "two-days", "wait": "2 days", "next": "engaged" },
+    { "id": "engaged", "if": { "event": "email.clicked", "since": "welcome", "thisFlow": true }, "then": "done", "else": "again" },
+    { "id": "again", "send": { "subject": "...", "html": "...", "text": "..." }, "next": "back" },
+    { "id": "back", "loop": "two-days", "max": 1, "next": "one-day" },
+    { "id": "one-day", "wait": "1 day", "next": "offer" },
+    { "id": "offer", "send": { "subject": "...", "html": "...", "text": "..." }, "next": "done" },
+    { "id": "done", "end": true }
+  ],
+  "exits": [{ "event": "email.clicked", "thisFlow": true }]
+}
+```
+
+- **Steps**, up to 50, each with an `id` (lowercase letters, digits and hyphens) and exactly one of: `send` (the email in full: `subject`, one line up to 200; `html`; `text`), then `next`; `wait` (minutes, hours, days or weeks, up to 365 days), then `next`; `if` (a condition), then `then` or `else`; `loop` (an earlier step), with `max`, then `next`; `end: true`. The run starts at the first step. `next`, `then` and `else` name a later step; only a loop goes back.
+- **Loops** go back at most `max` times (1 to 10) in one person's run, then on to `next`; the count never resets within a run.
+- **Conditions** are of two kinds only, never code: `{ event, since?, thisFlow? }`, an event of that type was recorded for the person since step `since` last ran (an earlier step; without it, since the run started), with `thisFlow` only one about this item (a click in an email of this flow); and `{ tag }` or `{ field, is? | in? }`, the contact has the tag, or one of the plugin's own contact fields (`<plugin>.<name>`) is the value, one of the list (up to 20), or set at all. The events are those the kernel records against a contact (docs/kernel.md section 30): `form.sent`, `email.sent` now, and others as they are added. Prefer `email.clicked` to `email.opened`: mail apps load images ahead of time.
+- **Exits.** Every run stops for good, before its next step, when the person unsubscribes or withdraws consent, the address bounces or complains, the contact is deleted, or the approval ends (withdrawn, changed, the plugin uninstalled or without `gate.send`). `exits` adds up to 10 events of the same shape as an event condition (`{ event, thisFlow? }`), each since the run started.
+- **Placeholders** in an email: `{{name}}` and `{{first_name}}`, each with an optional fallback (`{{first_name|there}}`), filled from the contact's name (HTML-escaped in the HTML). Nothing else.
+- **Refused at the ask** (`GATE.ask` throws, naming each problem with a JSON Pointer into the flow): a loop without `max` or over 10, a step that can never be reached, more than 50 steps, a `next`, `then` or `else` that goes back, a condition of another shape, an unknown placeholder, a flow with no email, a run that could take more than 500 steps, or loops too intricate to count.
+- **The card** shows the trigger, every step in plain words, every email in full (the HTML in a sealed frame) and **the most emails one person can get**, counted over every branch and every pass the loops allow; the app counts it again itself and offers Approve only when it agrees. The run never sends more than that. Changing the flow is a change to the item, so it needs a new sign-off.
+- **Sent once.** Each email is one send row keyed on the item, the step and its pass (`again#2`), the person and the triggering event: a second delivery of the same event starts no second run and sends nothing again.
+- The flow is JSON in a `json` field, so it is at most 16 KiB with its emails.
 
 A field has `name`, `title`, `type`, and optionally `required`, `description`, `max`, `min`, `options`, `to`:
 
@@ -363,6 +394,7 @@ From 0.6 (issue #244). `gate.send` changed in a way a 0.6 bundle breaks on, so t
 - **Added since, without a new version** (issue #258; optional, so every valid bundle and plugin stays valid): `approval.sender`, the field that holds an item's sender (section 3); `GATE.send`'s optional `from`, which must be the sender the item was approved with; and `from` in `GATE.status`. The MCP tool `list_senders`.
 - **Added since, without a new version** (issue #295; optional, so every valid bundle stays valid): `media.fields` and the scope `media.fields` with `MEDIA.getFileFields` and `MEDIA.setFileFields`, `media.actions` and `contacts.actions` (section 3); the errors `manifest.file-field` and `manifest.mount-action`. A kernel from before it refuses a bundle that uses them.
 - **Added since, without a new version** (issue #288; optional): the store field type `image`, and a kind's `list.cover`, `list.meta` and `list.people` (section 3). "Media" joins the app's own section names, which no menu area may take.
+- **Added since, without a new version** (issue #307; optional, so every valid bundle stays valid): `approval.flow`, a json field holding a flow the kernel runs for each person an automation's trigger fires for (section 3, `approval.flow`), and `contract/v0/flow.ts`. A kernel without this addition refuses a bundle that declares it (a schema error).
 - **Changed since, without a new version** (issue #294; wording only, nothing a bundle declares or a plugin calls): the core no longer names what a plugin builds. An item of a kind with `approval.on` is "an item that sends each time its trigger fires" in the approval card, the MCP summary, the validator's messages and the kernel's refusals; `gate.send`'s consent text says "the items it sends" in place of "its emails, campaigns and automations".
 
 ### What 0.6 changed
