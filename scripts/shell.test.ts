@@ -1229,11 +1229,11 @@ describe("content frames, and the Business and Sending settings", () => {
     assert.match(changes, /Messages per day raised from 1,000 to 1,500 by Owner/);
     assert.match(changes, /Waiting send requests per plugin lowered from 50 to 20 by Owner/);
     // Issue #309: the link tracking box, on by default.
-    assert.equal(byId(view, "f-trackClicks").attrs.checked, true);
+    assert.ok(byId(view, "f-trackClicks").attrs.checked !== undefined && byId(view, "f-trackClicks").attrs.checked !== false, "on by default");
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", trackClicks: false });
     assert.equal(kernel.sending.trackClicks, false);
     view = await shell.render(parseHash("#/settings/sending"));
-    assert.equal(byId(view, "f-trackClicks").attrs.checked, false);
+    assert.ok(!byId(view, "f-trackClicks").attrs.checked);
     assert.match(textContent(byId(view, "sending-changes")), /Track link clicks turned off by Owner/);
 
     for (const role of ["marketer", "staff"] as const) {

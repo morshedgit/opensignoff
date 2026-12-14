@@ -22,10 +22,10 @@ import { fakeD1 } from "./fake-d1.ts";
 const env = () => ({ DB: fakeD1() }) as any;
 const NOON = Date.parse("2026-12-11T12:00:00Z");
 
-test("defaults: 2,000 recipients per send, 1,000 messages a day, 50 waiting send requests per plugin", async () => {
+test("defaults: 2,000 recipients per send, 1,000 messages a day, 50 waiting send requests per plugin, link tracking on", async () => {
   const e = env();
   assert.deepEqual(DEFAULT_SENDING_SETTINGS, { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 });
-  assert.deepEqual(await sendingSettings(e), { ...DEFAULT_SENDING_SETTINGS, updatedAt: null, updatedBy: null });
+  assert.deepEqual(await sendingSettings(e), { ...DEFAULT_SENDING_SETTINGS, trackClicks: true, updatedAt: null, updatedBy: null });
   assert.deepEqual(await limitChanges(e), []);
 });
 

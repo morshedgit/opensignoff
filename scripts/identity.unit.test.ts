@@ -68,9 +68,10 @@ describe("schema (issue #294)", () => {
     await migrate(db as any);
     // 0043_schema did not run: everything it made is as it was; only the
     // later steps added tables, indexes and triggers of their own, and
-    // changed the two tables 0045_file_versions changes (issue #297).
+    // changed the two tables 0045_file_versions changes (issue #297) and the
+    // two 0046_email_engagement adds a column to (issue #309).
     const after = new Set((JSON.parse(master(db)) as unknown[]).map((r) => JSON.stringify(r)));
-    const changedLater = new Set(["files", "public_files"]);
+    const changedLater = new Set(["files", "public_files", "sending_settings", "item_approvals"]);
     for (const r of JSON.parse(before.master) as { name: string }[]) {
       if (changedLater.has(r.name)) continue;
       assert.ok(after.has(JSON.stringify(r)), `0043_schema did not run: ${JSON.stringify(r)}`);
