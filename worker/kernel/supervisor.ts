@@ -18,6 +18,7 @@ import { activateOnInstall } from "./appearance.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
 import { deletePluginThings, getThings } from "./store.ts";
 import { actionInputProblems, withoutEmptyInputs } from "./kinds.ts";
+import { notRasterImages, notRasterMessage } from "./media.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -655,6 +656,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         const found = new Map((await getThings(this.env, links.map((l) => l.id))).map((t) => [t.id, t.kind]));
         for (const l of links) if (found.get(l.id) !== l.to) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} that exists` });
       }
+      // Issue #288: an image input is a raster image the workspace keeps, the
+      // check of a thing's image field. Files are the workspace's, so a
+      // preview checks them too.
+      const images = def.input.filter((f) => f.type === "image" && typeof values[f.name] === "string").map((f) => ({ field: f.name, id: values[f.name] as string }));
+      for (const field of await notRasterImages(this.env, images)) problems.push({ path: `/${field}`, message: notRasterMessage(field) });
       if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
     }
     // An action a person runs gets stubs that know who ran it, so a sign-off

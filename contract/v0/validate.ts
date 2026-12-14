@@ -68,7 +68,7 @@ type Action = { name: string; kind: "query" | "command"; inputSchema: Record<str
 // Issue #289: what a person gives when they run an action from a kind's row
 // or detail screen, as fields of a kind's types. Its own type list, so a type
 // added to kinds is not an input type until the app can ask for it.
-export type ActionInputType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
+export type ActionInputType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
 export type ActionInputDecl = { name: string; title: string; type: ActionInputType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 // `header` and `scheme` say how the gateway sends the secret. Both omitted:
 // `Authorization: Bearer <secret>`.
@@ -134,7 +134,9 @@ export type Manifest = {
 };
 
 // The kinds a plugin declares (docs/store.md).
-export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
+// `image` (added since 0.7, issue #288): the id of a raster image in the
+// workspace's files.
+export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
@@ -150,7 +152,13 @@ export type StoreDecl = { kinds: StoreKindDecl[] };
 export type MenuDecl = { section: string; order?: number };
 // What a kind's list shows besides the name (docs/store.md section 1).
 // `view` (issue #259): table (the default), board (lanes by `status`) or cards.
-export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView };
+// Issue #288 (added since 0.7): `cover`, an image field shown at the top of
+// each card; `meta`, up to 3 fields (choice, date, number, link) shown as
+// chips; `people`, a json field holding contact ids (avatars) or a number
+// field (a count).
+export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView; cover?: string; meta?: string[]; people?: string };
+// The field types a card's meta chips show.
+export const META_FIELD_TYPES: readonly StoreFieldType[] = ["choice", "date", "number", "link"];
 // How the app lays out one thing's screen (issue #260, docs/store.md section 1):
 // summary fields first, then groups that fold, then the rest under "More".
 // Issue #289: `related`, tables of records a query action gives for the
@@ -161,7 +169,7 @@ export type RelatedDecl = { title: string; source: string; columns: { field: str
 // Why a menu section label cannot be used, or null. A label may hold no
 // character a reader cannot see (contract/v0/hidden.ts, the same set the
 // app shows as markers): one holding such a character could pass for another.
-export const KERNEL_SECTIONS: readonly string[] = ["home", "contacts", "approvals", "activity", "plugins", "settings"];
+export const KERNEL_SECTIONS: readonly string[] = ["home", "contacts", "media", "approvals", "activity", "plugins", "settings"];
 export function menuLabelProblem(label: string): string | null {
   if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
@@ -849,6 +857,15 @@ function checkStore(m: Manifest, add: Add): void {
         if (!actionNames.has(a)) bad(`/kinds/${i}/list/actions/${j}`, `no action named "${a}" in manifest.json`);
       });
       if (l.view === "board" && l.status === undefined) bad(`/kinds/${i}/list/view`, "a board groups the list by its status field: give list.status");
+      // Issue #288: a cover is an image field; meta chips are short values;
+      // people are contact ids (a json field) or a count (a number field).
+      const typeOf = (n: string) => k.fields.find((f) => f.name === n)?.type;
+      if (l.cover !== undefined && typeOf(l.cover) !== "image") bad(`/kinds/${i}/list/cover`, `cover must name one of ${k.name}'s image fields`);
+      (l.meta ?? []).forEach((n, j) => {
+        const t = typeOf(n);
+        if (!t || !META_FIELD_TYPES.includes(t)) bad(`/kinds/${i}/list/meta/${j}`, `meta must name ${k.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n}" is not one`);
+      });
+      if (l.people !== undefined && typeOf(l.people) !== "json" && typeOf(l.people) !== "number") bad(`/kinds/${i}/list/people`, `people must name one of ${k.name}'s json fields (a list of contact ids) or number fields (a count)`);
     }
     // An approvable kind: its card lists its own fields, and it names either
     // its audience (a json field) or the one event an automation answers.

@@ -5,8 +5,13 @@
 // runtime.
 import type { RelatedDecl, TriggerDecl } from "../../contract/v0/validate.ts";
 
-export type FieldType = "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json";
-export const FIELD_TYPES: readonly FieldType[] = ["text", "longtext", "html", "number", "boolean", "choice", "date", "link", "json"];
+// `image` (issue #288): the id of a raster image in the workspace's files
+// (media.ts); the app shows it, MEDIA.get resolves it.
+export type FieldType = "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json" | "image";
+export const FIELD_TYPES: readonly FieldType[] = ["text", "longtext", "html", "number", "boolean", "choice", "date", "link", "json", "image"];
+// A file's id, as media.ts writes it (FILE_ID there; kept here so this
+// module stays pure).
+export const IMAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export type FieldDecl = {
   name: string;
@@ -32,7 +37,10 @@ export type Kind = {
   menu?: { section: string; order?: number };
   // What its list shows besides the name: the plugin's actions resolved to
   // their titles and the roles that may run them (docs/store.md section 1).
-  list?: { columns: string[]; status?: string; actions: KindAction[]; view?: "table" | "board" | "cards" };
+  // Issue #288: `cover` (an image field shown at the top of each card),
+  // `meta` (up to 3 fields shown as chips) and `people` (a json field of
+  // contact ids shown as avatars, or a number shown as a count).
+  list?: { columns: string[]; status?: string; actions: KindAction[]; view?: "table" | "board" | "cards"; cover?: string; meta?: string[]; people?: string };
   // Its items need a sign-off before anything is sent under them
   // (docs/store.md section 9, sends.ts).
   approval?: KindApproval;
@@ -92,6 +100,8 @@ export function fieldProblem(f: FieldDecl, v: unknown): string | null {
       return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? null : `${f.name} must be a date, YYYY-MM-DD`;
     case "link":
       return typeof v === "string" && v.length > 0 && v.length <= 100 ? null : `${f.name} must be the id of a ${f.to ?? "thing"}`;
+    case "image":
+      return typeof v === "string" && IMAGE_ID.test(v) ? null : `${f.name} must be the id of an image in the workspace's files`;
     case "json":
       try {
         return new TextEncoder().encode(JSON.stringify(v)).length <= JSON_MAX_BYTES ? null : `${f.name} must be at most ${JSON_MAX_BYTES} bytes as JSON`;
@@ -155,6 +165,11 @@ export function withoutEmptyInputs(fields: readonly FieldDecl[], input: unknown)
   const out = { ...(input as Record<string, unknown>) };
   for (const f of fields) if (out[f.name] === "" || out[f.name] === null) delete out[f.name];
   return out;
+}
+
+// The image fields of a thing and the file ids they hold (issue #288).
+export function imagesOf(kind: Pick<Kind, "fields">, data: Record<string, unknown>): { field: string; id: string }[] {
+  return kind.fields.flatMap((f) => (f.type === "image" && typeof data[f.name] === "string" ? [{ field: f.name, id: data[f.name] as string }] : []));
 }
 
 // The link fields of a thing and the ids they hold.

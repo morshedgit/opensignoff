@@ -130,8 +130,9 @@ describe("the validator (issue #289)", () => {
     assert.deepEqual(codes(relate("crm.contact")), []);
     assert.deepEqual(codes(relate("nope")), ["manifest.action-input /actions/1/input/0/to"]);
     assert.deepEqual(codes(relate("Bad.Kind")), ["manifest.action-input /actions/1/input/0/to"]);
-    // Input types are their own list: image is not one yet.
-    assert.ok(codes(deals({ move: input([{ name: "stage", title: "Stage", type: "image", required: true }]) })).some((c) => c.startsWith("schema.")));
+    // Input types are their own list: image is one (issue #288), a made-up type is not.
+    assert.deepEqual(codes(deals({ move: input([{ name: "stage", title: "Stage", type: "image", required: true }]) })), []);
+    assert.ok(codes(deals({ move: input([{ name: "stage", title: "Stage", type: "photo", required: true }]) })).some((c) => c.startsWith("schema.")));
   });
 
   test("a change to stats or to a detail's related records and actions alone needs no consent", () => {

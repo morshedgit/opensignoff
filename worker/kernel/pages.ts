@@ -16,7 +16,7 @@ import type { ApprovalTicket, KeepRule, PublishRequest } from "../../contract/v0
 import { effectiveScopes, pagePathProblem } from "../../contract/v0/validate.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { approvalQueue, type Approval } from "./approvals.ts";
-import { filesUsed, publishFiles, type FileCard } from "./media.ts";
+import { filesUsed, missingFiles, missingFilesMessage, publishFiles, type FileCard } from "./media.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { database } from "./schema.ts";
@@ -157,6 +157,9 @@ export async function performPublish(env: KernelEnv, a: Approval): Promise<unkno
   const page = a.request as PublishTicket;
   const m = await plugins(env, a.plugin).manifest();
   if (!m || !effectiveScopes(m.scopes).includes(PUBLISH_SCOPE)) return failed(`Plugin ${a.plugin} no longer holds gate.publish, so nothing was published.`);
+  // Issue #288: every file the card showed must still be there.
+  const gone = await missingFiles(env, page.files);
+  if (gone.length) return failed(missingFilesMessage(gone, "nothing was published"));
   const db = await database(env);
   const at = new Date().toISOString();
   const r = await db
@@ -168,6 +171,13 @@ export async function performPublish(env: KernelEnv, a: Approval): Promise<unkno
     .bind(page.path, a.plugin, page.title, page.document, JSON.stringify(page.form), a.approvalId, at)
     .run();
   if ((r.meta.changes ?? 0) === 0) return failed(`The path ${page.path} now holds another plugin's page, so nothing was published.`);
+  // A file deleted between the check and the write: the live page now holds
+  // the rest, so none can go; this page is taken back down.
+  const lost = await missingFiles(env, page.files);
+  if (lost.length) {
+    await db.prepare("DELETE FROM published_pages WHERE path = ? AND approval_id = ?").bind(page.path, a.approvalId).run();
+    return failed(missingFilesMessage(lost, "nothing was published"));
+  }
   await publishFiles(env, page.files);
   await pluginLog(env, a.plugin, "page.published", `The page ${page.path} was published, approved in ${a.approvalId}.`, { path: page.path, approvalId: a.approvalId });
   return { ok: true, path: page.path };

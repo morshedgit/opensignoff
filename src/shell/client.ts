@@ -314,7 +314,8 @@ export type SetupInput = { readonly token: string; readonly email: string; reado
 // The store (docs/store.md). Text a person or a plugin wrote arrives
 // wrapped ({ kind: "untrusted_text" } or "untrusted_data").
 // A kind is named "<plugin>.<name>"; its titles are the plugin's text.
-export type KindFieldInfo = { name: string; title: string; type: "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json"; required?: boolean; options?: string[]; to?: string; description?: string };
+// `image` (issue #288): the id of a raster image in the workspace's files.
+export type KindFieldInfo = { name: string; title: string; type: "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json" | "image"; required?: boolean; options?: string[]; to?: string; description?: string };
 // `menu` places the kind in a top-level menu section; `list` is what its list
 // shows besides the name: field columns, a status field for filter tabs, and
 // the plugin's actions as a button on each row (docs/store.md section 1).
@@ -323,7 +324,9 @@ export type MenuPlace = { section: string; order?: number };
 export type KindListAction = { name: string; title: string; roles?: readonly string[]; input?: readonly KindFieldInfo[] };
 // `view` (issue #259): table, board (lanes by `status`) or cards; the kernel
 // resolves the active layout's choice into it.
-export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[]; view?: "table" | "board" | "cards" };
+// Issue #288: `cover` (an image field at the top of each card), `meta` (up
+// to 3 fields as chips) and `people` (contact ids as avatars, or a count).
+export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[]; view?: "table" | "board" | "cards"; cover?: string; meta?: readonly string[]; people?: string };
 // GET /api/appearance (issue #259): the active theme and layout (null: the
 // app's own), and the installed plugins that declare one, for the Owner.
 export type AppearanceInfo = {
@@ -340,10 +343,27 @@ export type KindInfo = { name: string; title: string; plural: string; owner: str
 export type KindDetail = { readonly summary?: readonly string[]; readonly groups?: readonly { readonly title: string; readonly fields: readonly string[]; readonly open?: boolean }[]; readonly related?: readonly KindRelated[]; readonly actions?: readonly KindListAction[] };
 export type KindRelated = { readonly title: string; readonly source: string; readonly columns: readonly { readonly field: string; readonly label: string; readonly format?: Format }[]; readonly empty?: string };
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
-export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[] };
+export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[]; refs?: ThingRefs };
+// Issue #288: what the kernel resolved for the things it answered with: each
+// image's file (a raster image still kept; one not here is gone), the names
+// of the things meta links point at, the people of `list.people` by name.
+export type ThingRefs = {
+  readonly files: Readonly<Record<string, { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number }>>;
+  readonly things: Readonly<Record<string, unknown>>;
+  readonly contacts: Readonly<Record<string, { readonly name: unknown }>>;
+};
+export type ThingList = { things: readonly ThingInfo[]; next: string | null; refs?: ThingRefs };
 
 // A file the kernel stored (POST /api/files, worker/kernel/media.ts).
 export type UploadedFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };
+// Issue #288: a file as the Media screen lists it (GET /api/files), and
+// where one is used (GET /api/files/:id/info).
+export type MediaFile = UploadedFile & { readonly source: "upload" | "import"; readonly plugin: string | null; readonly sourceUrl: string | null; readonly addedBy: string | null; readonly addedAt: string; readonly public: boolean };
+export type FileUses = {
+  readonly pages: readonly { readonly path: string; readonly title: unknown; readonly plugin: string }[];
+  readonly things: readonly { readonly id: string; readonly kind: string; readonly owner: string; readonly name: unknown; readonly approval: "pending" | "active" | null }[];
+  readonly inUse: string | null;
+};
 
 export interface KernelClient {
   // The signed-in user. Rejects with status 401 when nobody is signed in.
@@ -383,6 +403,12 @@ export interface KernelClient {
   // Issue #262, Owner or Marketer: adds a file to the workspace's files and
   // resolves with it (a plugin Form's file field passes its id on).
   uploadFile(file: Blob, name: string): Promise<UploadedFile>;
+  // Issue #288: the workspace's files, newest first (any role); one file
+  // with where it is used; and deleting one (Owner or Marketer), refused
+  // while a live page or an approved email uses it.
+  listFiles(o?: { text?: string; type?: string; after?: string; limit?: number }): Promise<{ files: readonly MediaFile[]; next: string | null }>;
+  fileInfo(id: string): Promise<{ file: MediaFile; uses: FileUses }>;
+  deleteFile(id: string): Promise<void>;
   // Query and command actions alike. Resolves with the action's result.
   runAction(plugin: string, action: string, input: Record<string, unknown>): Promise<unknown>;
   // Issue #266: a page's query actions in one request, each run with `{}`.
@@ -432,7 +458,7 @@ export interface KernelClient {
   // The store (docs/store.md): the kinds plugins declare, the same calls for
   // each. Anyone reads; an Owner or a Marketer saves and deletes.
   listKinds(): Promise<readonly KindInfo[]>;
-  listThings(kind: string, o?: { text?: string; after?: string }): Promise<{ things: readonly ThingInfo[]; next: string | null }>;
+  listThings(kind: string, o?: { text?: string; after?: string }): Promise<ThingList>;
   getThing(kind: string, id: string): Promise<ThingRead>;
   saveThing(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown>; revision?: number }): Promise<ThingRead>;
   deleteThing(kind: string, id: string): Promise<void>;
@@ -629,6 +655,21 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async uploadFile(file, name) {
       return (await call<{ file: UploadedFile }>("POST", `/files?name=${seg(name)}`, undefined, file)).file;
     },
+    async listFiles(o = {}) {
+      const q = new URLSearchParams();
+      if (o.text) q.set("text", o.text);
+      if (o.type) q.set("type", o.type);
+      if (o.after) q.set("after", o.after);
+      if (o.limit !== undefined) q.set("limit", String(o.limit));
+      const qs = q.toString();
+      return call<{ files: MediaFile[]; next: string | null }>("GET", `/files${qs ? `?${qs}` : ""}`);
+    },
+    async fileInfo(id) {
+      return call<{ file: MediaFile; uses: FileUses }>("GET", `/files/${seg(id)}/info`);
+    },
+    async deleteFile(id) {
+      await call("POST", `/files/${seg(id)}/delete`, {});
+    },
     async runAction(plugin, action, input) {
       return (await call<{ result: unknown }>("POST", `/plugins/${seg(plugin)}/actions/${seg(action)}`, { input })).result;
     },
@@ -714,7 +755,7 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       if (o.text) q.set("text", o.text);
       if (o.after) q.set("after", o.after);
       const qs = q.toString();
-      return call<{ things: ThingInfo[]; next: string | null }>("GET", `/store/${seg(kind)}${qs ? `?${qs}` : ""}`);
+      return call<ThingList>("GET", `/store/${seg(kind)}${qs ? `?${qs}` : ""}`);
     },
     async getThing(kind, id) {
       return call<ThingRead>("GET", `/store/${seg(kind)}/${seg(id)}`);

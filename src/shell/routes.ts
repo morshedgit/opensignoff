@@ -7,6 +7,7 @@
 //   #/contacts/do-not-contact   the do-not-contact list (Owner, issues #189, #221)
 //   #/contacts/suppressions     the suppression list (Owner, issue #218)
 //   #/contacts/<id>             one contact: details, consent per channel; Owner: delete on request (issues #163, #218)
+//   #/media[/<id>]              the workspace's files; one file's details (issue #288)
 //   #/approvals                 approvals waiting for a decision
 //   #/approvals/all             every approval
 //   #/approvals/requested       what you asked for, read only (issue #52)
@@ -47,6 +48,7 @@ import { setPluginNames } from "./names.ts";
 import type { PaletteItem } from "./palette.ts";
 import { reveal } from "./visible.ts";
 import { StoreView, storeHref } from "./store-view.ts";
+import { MediaView } from "./media-view.ts";
 import type { DialogHost } from "./dialog.ts";
 import { SendingView } from "./sending-view.ts";
 import { AppearanceView, type ModeStore } from "./appearance-view.ts";
@@ -64,6 +66,7 @@ export type Route =
   | { kind: "tokens" }
   | { kind: "contacts"; tab: ContactsTab }
   | { kind: "contact"; id: string }
+  | { kind: "media"; id?: string }
   | { kind: "store"; thingKind: string; id?: string }
   | { kind: "business" }
   | { kind: "sending" }
@@ -83,6 +86,8 @@ const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const STORE_KIND = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/;
 const STORE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
+// A file's id (worker/kernel/media.ts FILE_ID).
+const MEDIA_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#/, "");
@@ -105,6 +110,8 @@ export function parseHash(hash: string): Route {
   const tab = parts[0] === "contacts" && parts.length === 2 ? contactsTab(parts[1]) : null;
   if (tab) return { kind: "contacts", tab };
   if (parts[0] === "contacts" && CONTACT_ID.test(parts[1] ?? "") && parts.length === 2) return { kind: "contact", id: parts[1] };
+  if (parts[0] === "media" && parts.length === 1) return { kind: "media" };
+  if (parts[0] === "media" && MEDIA_ID.test(parts[1] ?? "") && parts.length === 2) return { kind: "media", id: parts[1] };
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
@@ -142,6 +149,8 @@ function hashOf(route: Route): string {
     case "contacts":
     case "contact":
       return "#/contacts";
+    case "media":
+      return "#/media";
     case "not-found":
       return "";
     default:
@@ -202,6 +211,12 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
       return [{ label: "Contacts" }];
     case "contact":
       return tail([{ label: "Contacts", href: "#/contacts" }, { label: heading() }]);
+    case "media": {
+      if (!route.id) return [{ label: "Media" }];
+      const details = findAll(page, (e) => e.attrs.id === "media-details")[0];
+      const h2 = details ? findAll(details, (e) => e.tag === "h2")[0] : undefined;
+      return tail([{ label: "Media", href: "#/media" }, { label: h2 ? textContent(h2) : "" }]);
+    }
     case "store": {
       const k = nav.kinds.find((x) => x.name === route.thingKind);
       const area = menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(route.thingKind)));
@@ -236,6 +251,10 @@ export type ShellOptions = {
   // A search box changes the list under it this way while the person types.
   // Without it the shell draws the whole page again.
   replace?: (node: VNode) => void;
+  // Issue #288: moves the keyboard focus to the element with this id once
+  // it is shown (an image field after a pick). Without it focus stays where
+  // the browser leaves it.
+  focus?: (id: string) => void;
   // Issue #266: like `replace`, for a plugin page's components filling in as
   // their data arrives. While the page is being drawn, the app keeps the
   // node and puts it in after (app.ts); it never draws the page again for
@@ -271,6 +290,7 @@ export class Shell {
   readonly #format?: FormatOptions;
   readonly #navigate: (hash: string) => void;
   readonly #replace?: (node: VNode) => void;
+  readonly #focus?: (id: string) => void;
   readonly #fill?: (node: VNode) => void;
   readonly #dialog?: DialogHost;
   readonly #after?: After;
@@ -290,6 +310,7 @@ export class Shell {
   #contact!: ContactView;
   #sending!: SendingView;
   #store!: StoreView;
+  #media!: MediaView;
   #plugins!: PluginsHome;
   #home!: HomeView;
   #nav: { at: number; data: NavData } | null = null;
@@ -311,6 +332,7 @@ export class Shell {
     // tables framed, as the whole page does.
     const replace = opts.replace;
     this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
+    this.#focus = opts.focus;
     const fill = opts.fill;
     this.#fill = fill ? (node) => fill(frameTables(node)) : undefined;
     this.#dialog = opts.dialog;
@@ -353,7 +375,8 @@ export class Shell {
     this.#contacts = this.#contactsView();
     this.#contact = new ContactView(o);
     this.#sending = new SendingView(o);
-    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format });
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind) });
+    this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace });
     this.#activity = new ActivityView(this.#client);
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
@@ -365,6 +388,13 @@ export class Shell {
       this.#themeChanged();
       this.#rerender();
     }, mode: this.#mode, redraw: () => this.#rerender() });
+  }
+
+  // Issue #288: the icon of the menu area a kind sits in, for a card with no
+  // cover image; a kind outside the areas gets a generic one.
+  #kindIcon(kind: string): string {
+    const nav = this.#nav?.data ?? EMPTY_NAV;
+    return menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(kind)))?.icon ?? "layers";
   }
 
   // The Contacts screen, with the part that draws its Suppression list tab.
@@ -409,6 +439,7 @@ export class Shell {
     this.#contact.leave(route.kind);
     this.#sending.leave(route.kind);
     this.#store.leave(route.kind);
+    this.#media.leave(route.kind);
     this.#plugins.leave(route.kind);
     // Data still on its way for the plugin page shown last is not filled in.
     this.#view?.view.leave();
@@ -554,6 +585,8 @@ export class Shell {
         return this.#contacts.render(me, route.tab);
       case "contact":
         return this.#contact.render(me, route.id);
+      case "media":
+        return this.#media.render(me, route.id);
       case "business":
         return this.#business.business(me);
       case "sending":
@@ -593,6 +626,7 @@ export class Shell {
     const items: PaletteItem[] = [
       { group: "Go to", label: "Home", href: "#/" },
       { group: "Go to", label: "Contacts", href: "#/contacts" },
+      { group: "Go to", label: "Media", href: "#/media" },
       { group: "Go to", label: "Approvals", href: "#/approvals" },
       { group: "Go to", label: "Activity", href: "#/activity" },
     ];

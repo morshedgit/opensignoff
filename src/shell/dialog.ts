@@ -7,7 +7,7 @@
 // the dimmed area closes it. Closing gives focus back to the control that
 // opened it, found again by its id, since the row it sat in may have been
 // drawn again in the meantime.
-import { mount, type DocLike } from "./dom.ts";
+import { mount, replaceById, type DocLike } from "./dom.ts";
 import type { VNode } from "./vdom.ts";
 
 export type DialogHost = {
@@ -17,6 +17,10 @@ export type DialogHost = {
   show(node: VNode, o: { back: string; onClose: () => void }): void;
   // Closes it, without onClose, and gives focus back.
   close(): void;
+  // Issue #288: puts a node in place of the dialog's element with its id
+  // (an image field's picker), leaving the rest as it is, so focus and what
+  // is typed stay. False when the dialog holds no such element.
+  replace(node: VNode): boolean;
 };
 
 // Where Tab moves inside the dialog: from the last control to the first,
@@ -100,5 +104,5 @@ export function installDialog(doc: Document, win: Window): DialogHost {
   });
   // A route change (a link, Back) closes it.
   win.addEventListener("hashchange", () => dismiss());
-  return { show, close };
+  return { show, close, replace: (node) => state !== null && replaceById(host as never, node, doc as DocLike) };
 }

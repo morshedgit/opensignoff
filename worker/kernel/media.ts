@@ -14,6 +14,8 @@
 //   public. They stay public: an email is read long after it is sent.
 // - A stored file never changes. A plugin that fetches a newer copy gets a
 //   new id, so anything that uses it needs a new approval.
+// - Delete (issue #288, media-use.ts): an Owner or a Marketer, refused while
+//   a live page or an active email approval uses the file.
 //
 // Folders, tags, search screens and sources (a CMS, a drive, a design tool)
 // are plugins over media.read and media.import.
@@ -26,9 +28,9 @@ import { database } from "./schema.ts";
 // Plain fields (no parameter properties), so Node's type stripping can load
 // this module in unit tests.
 export class MediaInputError extends Error {
-  readonly status: 400 | 404 | 413 | 415 | 503;
+  readonly status: 400 | 404 | 409 | 413 | 415 | 503;
   readonly code: string;
-  constructor(message: string, status: 400 | 404 | 413 | 415 | 503 = 400, code = "input.invalid") {
+  constructor(message: string, status: 400 | 404 | 409 | 413 | 415 | 503 = 400, code = "input.invalid") {
     super(message);
     this.status = status;
     this.code = code;
@@ -462,6 +464,25 @@ export async function getFile(env: Pick<KernelEnv, "DB">, id: string): Promise<F
   return r ? info(r) : null;
 }
 
+// Several files by id (issue #288: the images a page of things shows);
+// unknown ids are left out.
+export async function getFiles(env: Pick<KernelEnv, "DB">, ids: readonly string[]): Promise<FileInfo[]> {
+  const known = [...new Set(ids.filter((id) => FILE_ID.test(id)))];
+  if (known.length === 0) return [];
+  const db = await database(env);
+  return (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(known)).all<FileRow>()).results.map(info);
+}
+
+// Issue #288: values that must each be a raster image the workspace keeps
+// (an image field of a thing, an image input of an action): the field
+// names that are not.
+export async function notRasterImages(env: Pick<KernelEnv, "DB">, values: readonly { field: string; id: string }[]): Promise<string[]> {
+  if (values.length === 0) return [];
+  const files = new Map((await getFiles(env, values.map((v) => v.id))).map((f) => [f.id, f]));
+  return values.filter((v) => !RASTER_TYPES.includes(files.get(v.id)?.contentType ?? "")).map((v) => v.field);
+}
+export const notRasterMessage = (field: string) => `${field} must be the id of an image (PNG, JPEG, GIF, WebP or AVIF) in the workspace's files`;
+
 const TYPE_GROUPS: Record<string, string[]> = { image: FILE_TYPES.filter((t) => t.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
 
 // MEDIA.list: newest first. `text` matches the name; `type` is image, pdf,
@@ -569,6 +590,24 @@ export async function signViewImages(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, h
   return html.replace(PREVIEW_REF, (whole, id: string) => signed.get(id) ?? whole);
 }
 
+// Removes a file (issue #288): its row, then its public mark and its bytes.
+// The row goes in one statement only while `guard` (SQL that is true when
+// nothing holds the file, media-use.ts) holds, so a use that starts between
+// a check and the delete still stops it. The bytes go only when the row
+// did. False when no row was deleted (no such file, or the guard failed).
+export async function removeFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, guard: { sql: string; binds: unknown[] }): Promise<boolean> {
+  if (!FILE_ID.test(id)) return false;
+  const store = bucket(env);
+  const db = await database(env);
+  const [r] = await db.batch([
+    db.prepare(`DELETE FROM files WHERE id = ? AND ${guard.sql}`).bind(id, ...guard.binds),
+    db.prepare("DELETE FROM public_files WHERE file_id = ? AND NOT EXISTS (SELECT 1 FROM files WHERE id = ?)").bind(id, id),
+  ]);
+  if ((r.meta.changes ?? 0) === 0) return false;
+  await store.delete(objectKey(id));
+  return true;
+}
+
 // The bytes for the public router: only a public file, and only at its
 // exact name.
 export async function openPublicFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, name: string): Promise<{ file: FileInfo; body: ReadableStream } | null> {
@@ -592,6 +631,18 @@ export async function filesUsed(env: Pick<KernelEnv, "DB">, texts: unknown[]): P
   const byId = new Map(rows.map((r) => [r.id, r]));
   return ids.flatMap((id) => (byId.has(id) ? [fileCard(info(byId.get(id)!))] : []));
 }
+
+// The files a card showed that are no longer in the workspace (issue #288:
+// deleted after the card was drawn). A yes then publishes nothing: the
+// performers (pages.ts, sends.ts) check before and after their write.
+export async function missingFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string; name?: string }[] | undefined): Promise<string[]> {
+  const list = files ?? [];
+  if (list.length === 0) return [];
+  const have = new Set((await getFiles(env, list.map((f) => f.id))).map((f) => f.id));
+  return list.filter((f) => !have.has(f.id)).map((f) => f.name ?? f.id);
+}
+export const missingFilesMessage = (names: readonly string[], what: string) =>
+  `${names.length === 1 ? `The file ${names[0]} on the card is` : `The files ${names.join(", ")} on the card are`} no longer in Media, so ${what}. Ask for a new sign-off.`;
 
 // At an approval's yes: exactly the files its card showed become public.
 export async function publishFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string }[] | undefined): Promise<number> {

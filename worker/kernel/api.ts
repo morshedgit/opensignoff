@@ -49,7 +49,8 @@ import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
-import { fileHeaders, fileUrlSignatureValid, getFile, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, setMediaSettings, signViewImages, uploadRequest } from "./media.ts";
+import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, setMediaSettings, signViewImages, uploadRequest } from "./media.ts";
+import { deleteUnusedFile, fileUses } from "./media-use.ts";
 import { listNotifications, markRead } from "./team.ts";
 import { activitySummary, getActivity, listActivity } from "./activity.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
@@ -75,6 +76,7 @@ type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
 export type Access = "public" | readonly Role[];
 export const ANY_ROLE: readonly Role[] = ["owner", "marketer", "staff"];
 export const OWNER: readonly Role[] = ["owner"];
+const OWNER_MARKETER: readonly Role[] = ["owner", "marketer"];
 
 type Method = "GET" | "POST" | "DELETE";
 export type RouteInfo = { method: Method; path: string; access: Access };
@@ -851,9 +853,35 @@ async function serveFile(c: C, id: string): Promise<Response> {
 
 route("GET", "/files/:id", ANY_ROLE, (c) => serveFile(c, c.req.param("id")!), false, signedFile);
 
+// Issue #288: with where it is used (media-use.ts), for the Media screen.
 route("GET", "/files/:id/info", ANY_ROLE, async (c) => {
   const f = await getFile(c.env, c.req.param("id")!);
-  return f ? c.json({ file: f }) : apiError(404, "file.unknown", "No such file.");
+  return f ? c.json({ file: f, uses: await fileUses(c.env, f.id) }) : apiError(404, "file.unknown", "No such file.");
+});
+
+// Issue #288: the workspace's files for the Media screen and an image
+// field's picker, as MEDIA.list gives them to a plugin with media.read:
+// newest first, ?text= (the name), ?type= (image, pdf, text or one content
+// type), ?after= (the last id of the page before), ?limit= (1 to 100).
+route("GET", "/files", ANY_ROLE, async (c) => {
+  const q = c.req.query();
+  const limit = q.limit === undefined ? undefined : Number(q.limit);
+  try {
+    return c.json(await listFiles(c.env, { ...(q.text ? { text: q.text } : {}), ...(q.type ? { type: q.type } : {}), ...(q.after ? { after: q.after } : {}), ...(limit !== undefined ? { limit } : {}) }));
+  } catch (err) {
+    return mediaError(err);
+  }
+});
+
+// Issue #288: the same roles as an upload. Refused (409 file.in_use) while a
+// live page or an active email approval uses the file.
+route("POST", "/files/:id/delete", OWNER_MARKETER, async (c) => {
+  try {
+    await deleteUnusedFile(c.env, c.req.param("id")!);
+    return c.json({ ok: true });
+  } catch (err) {
+    return mediaError(err);
+  }
 });
 
 // The body is the file (application/octet-stream), with ?name= and an
@@ -888,7 +916,6 @@ route("POST", "/settings/files", OWNER, async (c) => {
 // live pages through the PublicSite entrypoint (#77), never through /api.
 // ---------------------------------------------------------------------------
 
-const OWNER_MARKETER: readonly Role[] = ["owner", "marketer"];
 
 route("GET", "/pages", ANY_ROLE, async (c) => {
   const pages = await livePages(c.env);

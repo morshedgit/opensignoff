@@ -143,6 +143,14 @@ export async function linkedFrom(env: Pick<KernelEnv, "DB">, id: string): Promis
   return (await db.prepare("SELECT t.id AS id, t.kind AS kind, t.name AS name, l.field AS field FROM thing_links l JOIN things t ON t.id = l.from_id WHERE l.to_id = ? ORDER BY t.kind, t.name LIMIT 100").bind(id).all<{ id: string; kind: string; name: string; field: string }>()).results;
 }
 
+// The things whose data holds `text` anywhere (an image field's file id, or a
+// file's address in an html field), newest change first: for a file's
+// "where it is used" (issue #288, media-use.ts).
+export async function thingsHolding(env: Pick<KernelEnv, "DB">, text: string, limit = 20): Promise<{ id: string; kind: string; owner: string; name: string }[]> {
+  const db = await database(env);
+  return (await db.prepare("SELECT id, kind, owner, name FROM things WHERE instr(data, ?) > 0 ORDER BY updated_at DESC, id DESC LIMIT ?").bind(text, limit).all<{ id: string; kind: string; owner: string; name: string }>()).results;
+}
+
 // A plugin's things and the values of its fields on other things, when its
 // data is deleted (supervisor #purge) or a clean install starts.
 export async function deleteOwnerThings(env: Pick<KernelEnv, "DB">, plugin: string): Promise<number> {

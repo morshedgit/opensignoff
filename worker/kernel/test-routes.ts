@@ -11,6 +11,7 @@ import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
 import { database } from "./schema.ts";
+import { removeFile } from "./media.ts";
 import { b64, hashPassword } from "./identity.ts";
 import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
@@ -384,6 +385,10 @@ app.post("/previews/:id/expire", async (c) => {
   await previewSupervisor(c.env, id).disposePreview();
   return c.json({ ok: true });
 });
+
+// Issue #288: a file gone between a card and its yes (a race the delete
+// guard cannot show in a test): its row goes whatever holds it.
+app.post("/files/:id/vanish", async (c) => c.json({ ok: await removeFile(c.env, c.req.param("id"), { sql: "1 = 1", binds: [] }) }));
 
 // Issue #76: what the pages store holds live at a path, as the public router
 // (#77) will read it.

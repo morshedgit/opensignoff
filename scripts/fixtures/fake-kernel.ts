@@ -391,6 +391,9 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     }
     if (!signedIn) return error(401, "auth.required", "Sign in first.");
     if (request.method === "GET" && path === "/api/me") return json(200, { user: users[0] });
+    // Issue #288: the Media screen and an image field's picker; the fixture
+    // keeps no files.
+    if (request.method === "GET" && path === "/api/files") return json(200, { files: [], next: null } as never);
     if (request.method === "POST" && path === "/api/logout") {
       signedIn = false;
       return json(200, { ok: true });

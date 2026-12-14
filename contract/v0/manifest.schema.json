@@ -570,6 +570,24 @@
                   },
                   "view": {
                     "$ref": "#/$defs/listView"
+                  },
+                  "cover": {
+                    "description": "Added since 0.7 (issue #288): one of this kind's image fields, shown at the top of each card (cards and board views).",
+                    "$ref": "#/$defs/identifier"
+                  },
+                  "meta": {
+                    "description": "Added since 0.7 (issue #288): up to 3 of this kind's choice, date, number or link fields, shown as small chips on each card.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 3,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/$defs/identifier"
+                    }
+                  },
+                  "people": {
+                    "description": "Added since 0.7 (issue #288): one of this kind's json fields holding a list of contact ids, shown as a stack of up to 3 avatars and +N, or a number field shown as a count.",
+                    "$ref": "#/$defs/identifier"
                   }
                 }
               },
@@ -1068,7 +1086,7 @@
   },
   "$defs": {
     "actionInput": {
-      "description": "An input of an action (issue #289), checked as a store field of the same type: text, longtext, html, json, number, boolean, date (YYYY-MM-DD), choice (one of options) or link (the id of a thing of kind to).",
+      "description": "An input of an action (issue #289), checked as a store field of the same type: text, longtext, html, json, number, boolean, date (YYYY-MM-DD), choice (one of options), link (the id of a thing of kind to) or image (the id of a raster image in the workspace's files; added since 0.7, issue #288).",
       "type": "object",
       "required": [
         "name",
@@ -1100,7 +1118,8 @@
             "boolean",
             "choice",
             "date",
-            "link"
+            "link",
+            "image"
           ]
         },
         "required": {
@@ -1164,7 +1183,8 @@
             "boolean",
             "choice",
             "date",
-            "link"
+            "link",
+            "image"
           ]
         },
         "required": {
