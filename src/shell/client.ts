@@ -110,6 +110,10 @@ export type EmailItemPayload = {
   readonly files?: readonly CardFile[];
   // Issue #309: whether its emails' links go through the click redirect.
   readonly trackClicks: boolean;
+  // Issue #307: the item's flow as the ask froze it, with the most emails one
+  // person can get and the most days it waits; null without one. The card
+  // shows every email in full and each step in plain words.
+  readonly flow?: { readonly flow: unknown; readonly maxEmails: number; readonly maxDays: number } | null;
 };
 // A file a page or an item uses, as the ticket froze it.
 export type CardFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };

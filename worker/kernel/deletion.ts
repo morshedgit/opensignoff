@@ -124,6 +124,10 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     db.prepare("DELETE FROM send_links WHERE send_id IN (SELECT id FROM sends WHERE contact_id = ?)").bind(contact.id),
     db.prepare("DELETE FROM send_engagement WHERE send_id IN (SELECT id FROM sends WHERE contact_id = ?)").bind(contact.id),
     db.prepare("DELETE FROM sends WHERE contact_id = ?").bind(contact.id),
+    // What happened to it, and the flows running for it (issue #307): a
+    // running flow finds the contact gone at its next step and ends.
+    db.prepare("DELETE FROM contact_events WHERE contact_id = ?").bind(contact.id),
+    db.prepare("DELETE FROM flow_runs WHERE contact_id = ?").bind(contact.id),
     db.prepare("INSERT INTO contact_deletions (id, deleted_by, deleted_at, event_id, counts) VALUES (?, ?, ?, NULL, ?)").bind(id, by.userId, now, JSON.stringify({ timelineEntries, consentRecords, approvalsWithdrawn: 0, sendsEnded, approvalsCleaned: 0 })),
     ...expected.map((e) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?)").bind(id, e.plugin, e.status, now)),
   ]);

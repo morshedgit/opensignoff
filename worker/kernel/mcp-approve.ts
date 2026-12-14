@@ -29,8 +29,9 @@
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
-import { effectiveScopes, linkTrackingText, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, knownTrigger, linkTrackingText, TRIGGER_FIRINGS_PER_DAY, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
+import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
 import { ToolError, type McpTool, type ToolContext } from "./mcp-shared.ts";
@@ -150,13 +151,9 @@ function filesLines(files: unknown): string[] {
   return ["", "Files it uses, public on your site once approved:", ...list.map((f) => `- ${String(f.name)} (${String(f.contentType)}, ${Number(f.size).toLocaleString("en-US")} bytes)`)];
 }
 
-// Issue #276: a frozen trigger as the kernel makes it (the shell's isTrigger).
-function isFrozenTrigger(t: unknown): t is FrozenTrigger {
-  const o = t as { event?: unknown; filter?: unknown; plugin?: unknown } | null;
-  if (!o || typeof o !== "object" || o.event !== "form.sent" || (o.plugin !== undefined && typeof o.plugin !== "string")) return false;
-  const f = o.filter;
-  return f === "*" || (Array.isArray(f) && f.length > 0 && f.every((x) => !!x && typeof x === "object" && typeof x.path === "string" && typeof x.plugin === "string"));
-}
+// Issues #276 and #308: a frozen trigger as the kernel makes it, one that
+// reads in plain words (the shell's isTrigger).
+const isFrozenTrigger = (t: unknown): t is FrozenTrigger => knownTrigger(t);
 
 export function cardSummary(a: Approval, payload: Record<string, unknown>): string | null {
   const p = payload as Record<string, unknown> & { kind?: string };
@@ -170,13 +167,24 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       if (p.on !== null && p.on !== undefined && !isFrozenTrigger(p.on)) return null;
       if (typeof p.trackClicks !== "boolean") return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
-      if (p.on) lines.push(`It sends each time its trigger fires: once approved, when someone sends ${triggerText(p.on as FrozenTrigger)}, the plugin may email that person, once per post, with no further sign-off.`);
+      // Issue #307: a flow, whole, in the same words as the app's card.
+      const flow = p.flow as { flow?: unknown; maxEmails?: unknown; maxDays?: unknown } | null | undefined;
+      if (flow) {
+        if (flowProblems(flow.flow, { frozen: true }).length || !p.on || flowLimits(flow.flow as FrozenFlowSteps)?.maxEmails !== flow.maxEmails) return null;
+        const f = flow.flow as FrozenFlowSteps;
+        lines.push(`A flow: once approved, opensignoff runs it for the person each time ${triggerText(p.on)}, and sends at most ${String(flow.maxEmails)} email(s) to each person per run (each time the trigger fires) over at most ${String(flow.maxDays)} day(s), exactly as below; a person already in the flow is not started again until their run ends. The plugin sends nothing else under it.`);
+        for (const s of f.steps) {
+          lines.push("", `Step ${s.id}: ${stepWords(s)}`);
+          if ("send" in s) lines.push(`Subject: ${s.send.subject}`, "Text:", s.send.text, "HTML:", s.send.html);
+        }
+        lines.push("", `A person's run stops when they unsubscribe or withdraw consent, their address bounces or complains, the contact is deleted, or the approval is withdrawn or ends${(f.exits ?? []).length ? `, or when ${(f.exits ?? []).map(exitWords).join(", or when ")}` : ""}.`);
+      } else if (p.on) lines.push(`It sends each time its trigger fires: once approved, when ${triggerText(p.on)}, the plugin may email that person, once ${(p.on as FrozenTrigger).event === "form.sent" ? "per post" : "each time"} and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off.`);
       else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
       if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
       if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);
       lines.push(`Purpose: ${String(p.purpose)}`);
       lines.push(linkTrackingText(p.trackClicks === true, p.purpose));
-      lines.push("The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
+      lines.push(flow ? "The plugin wrote these emails; opensignoff sends each exactly as shown, with {{name}} and {{first_name}} filled from the contact, and checks consent and the suppression list before each." : "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
       lines.push("The approval stays active until withdrawn; it does not expire.");
       for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
         const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);

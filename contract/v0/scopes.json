@@ -11,6 +11,7 @@
     "http",
     "kernel",
     "form",
+    "email",
     "opensignoff"
   ],
   "coreEvents": [
@@ -19,7 +20,13 @@
       "requires": [
         "crm.contacts.read"
       ],
-      "description": "A contact was added."
+      "description": "A contact was added. The payload is { contactId, by }.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [],
+        "any": "a contact is added",
+        "emittedBy": "the core, on every contact write: the app, MCP, plugin stubs, form posts, form keep rules and merges"
+      }
     },
     {
       "type": "crm.contact.updated",
@@ -27,6 +34,66 @@
         "crm.contacts.read"
       ],
       "description": "A contact's details changed."
+    },
+    {
+      "type": "crm.contact.tagged",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "description": "Tags were added to a contact, a new contact's tags included. The payload is { contactId, tags, by }: the tags one write added.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "tags",
+            "type": "string",
+            "list": true
+          }
+        ],
+        "any": "a tag is added to a contact",
+        "some": "the tag {} is added to a contact",
+        "emittedBy": "the core, on every contact write: the app, MCP, plugin stubs, form posts, form keep rules and merges"
+      }
+    },
+    {
+      "type": "crm.contact.untagged",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "description": "Tags were removed from a contact. The payload is { contactId, tags, by }: the tags one write removed.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "tags",
+            "type": "string",
+            "list": true
+          }
+        ],
+        "any": "a tag is removed from a contact",
+        "some": "the tag {} is removed from a contact",
+        "emittedBy": "the core, on every contact write: the app, MCP, plugin stubs, form posts, form keep rules and merges"
+      }
+    },
+    {
+      "type": "crm.contact.field_changed",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "description": "Fields of an existing contact changed: name, email, phone, notes, or a plugin's contact field as <plugin>.<name>. The payload is { contactId, fields, by }: the names of the fields one write changed, never their values.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "fields",
+            "type": "string",
+            "list": true
+          }
+        ],
+        "any": "a field of a contact changes",
+        "some": "the field {} of a contact changes",
+        "emittedBy": "the core, on every contact write: the app, MCP, plugin stubs, form posts, form keep rules and merges"
+      }
     },
     {
       "type": "crm.contact.deleted",
@@ -49,7 +116,19 @@
         "crm.contacts.read"
       ],
       "own": "gate.publish",
-      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend)."
+      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend).",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "path",
+            "type": "string"
+          }
+        ],
+        "any": "someone sends any form on your site",
+        "some": "someone sends the form on {}",
+        "emittedBy": "the core, when a visitor sends a form on a published page"
+      }
     },
     {
       "type": "email.clicked",
@@ -57,7 +136,19 @@
         "crm.contacts.read"
       ],
       "own": "gate.send",
-      "description": "A person clicked a tracked link in a marketing email the kernel sent (link tracking is a workspace setting, on by default). Sent once per link of each email; later clicks only count. Mail scanners may open links too. The plugin that sent the email gets it with gate.send alone; any other plugin needs crm.contacts.read. The payload is { contactId, item, step, sendId, approvalId, link: { index, url } } with url the address without its query; step is null until flows have steps. The best signal of engagement: use it for branches."
+      "description": "A person clicked a tracked link in a marketing email the kernel sent (link tracking is a workspace setting, on by default). Sent once per link of each email; later clicks only count. Mail scanners may open links too. The plugin that sent the email gets it with gate.send alone; any other plugin needs crm.contacts.read. The payload is { contactId, item, step, sendId, approvalId, link: { index, url } } with url the address without its query; step is the flow step the email was sent at, or null outside a flow. The best signal of engagement: use it for branches.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "item",
+            "type": "string"
+          }
+        ],
+        "any": "someone clicks a link in an email",
+        "some": "someone clicks a link in an email of the item {}",
+        "emittedBy": "the core, on the first click on each tracked link of a marketing email"
+      }
     },
     {
       "type": "email.delivered",
@@ -65,7 +156,19 @@
         "crm.contacts.read"
       ],
       "own": "gate.send",
-      "description": "The email provider reported that an email the kernel sent was delivered (a signed provider event naming its message id). Once per email. The payload is { contactId, item, step, sendId, approvalId }. Cloudflare Email Service sends no such events; a provider that does must be connected."
+      "description": "The email provider reported that an email the kernel sent was delivered (a signed provider event naming its message id). Once per email. The payload is { contactId, item, step, sendId, approvalId }. Cloudflare Email Service sends no such events; a provider that does must be connected.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "item",
+            "type": "string"
+          }
+        ],
+        "any": "an email is delivered",
+        "some": "an email of the item {} is delivered",
+        "emittedBy": "the core, when a connected email provider reports a delivery (signed)"
+      }
     },
     {
       "type": "email.bounced",
@@ -73,7 +176,19 @@
         "crm.contacts.read"
       ],
       "own": "gate.send",
-      "description": "The email provider reported that an email the kernel sent bounced (a signed provider event naming its message id). Once per email; a hard bounce also puts the address on the suppression list. The payload is { contactId, item, step, sendId, approvalId, bounce: \"hard\" or \"soft\" }."
+      "description": "The email provider reported that an email the kernel sent bounced (a signed provider event naming its message id). Once per email; a hard bounce also puts the address on the suppression list. The payload is { contactId, item, step, sendId, approvalId, bounce: \"hard\" or \"soft\" }.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "item",
+            "type": "string"
+          }
+        ],
+        "any": "an email bounces",
+        "some": "an email of the item {} bounces",
+        "emittedBy": "the core, when a connected email provider reports a bounce (signed)"
+      }
     },
     {
       "type": "email.opened",
@@ -81,7 +196,19 @@
         "crm.contacts.read"
       ],
       "own": "gate.send",
-      "description": "The email provider reported that an email the kernel sent was opened (a signed provider event naming its message id; the kernel has no open pixel of its own). Unreliable: mail apps load images ahead of time, or never, so an open can be reported for an email nobody read and missed for one that was read. Branch on email.clicked instead. The payload is { contactId, item, step, sendId, approvalId }."
+      "description": "The email provider reported that an email the kernel sent was opened (a signed provider event naming its message id; the kernel has no open pixel of its own). Unreliable: mail apps load images ahead of time, or never, so an open can be reported for an email nobody read and missed for one that was read. Branch on email.clicked instead. The payload is { contactId, item, step, sendId, approvalId }.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "item",
+            "type": "string"
+          }
+        ],
+        "any": "an email is reported opened (unreliable)",
+        "some": "an email of the item {} is reported opened (unreliable)",
+        "emittedBy": "the core, when a connected email provider reports an open (signed); unreliable"
+      }
     }
   ],
   "scopes": [

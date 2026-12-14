@@ -673,6 +673,57 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #307 (flows.ts, contact-events.ts, docs/kernel.md section 30):
+    // - contact_events: what happened to a contact, one row per thing, read
+    //   by a flow's conditions and exits ("event E happened for this person
+    //   since step S"). Any part of the kernel that records an event about
+    //   a contact writes here (recordContactEvent).
+    // - flow_runs: one row per person a flow runs for, unique on the item,
+    //   the triggering event and the contact, so a second delivery of the
+    //   same event starts no second run; and at most one running per item
+    //   and person.
+    // - item_approvals.flow: the flow the ask froze, as JSON; NULL for an
+    //   item without one.
+    // - sends.step: the flow step an email was sent at, with its pass
+    //   ("again#2"); NULL outside a flow.
+    name: "0046_flows",
+    statements: [
+      `CREATE TABLE contact_events (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        item_id TEXT,
+        step TEXT,
+        event_id TEXT,
+        at TEXT NOT NULL
+      )`,
+      `CREATE INDEX contact_events_contact ON contact_events (contact_id, type, at)`,
+      `CREATE TABLE flow_runs (
+        id TEXT PRIMARY KEY,
+        approval_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        contact_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('running', 'waiting', 'done', 'exited')),
+        step TEXT,
+        reason TEXT,
+        sent INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (item_id, event_id, contact_id)
+      )`,
+      // One running run per item and person: a person already in a flow is
+      // not started in it again until that run ends, so the card's "at most
+      // N emails per person" holds while they are in it.
+      `CREATE UNIQUE INDEX flow_runs_one ON flow_runs (item_id, contact_id) WHERE state IN ('running', 'waiting')`,
+      `CREATE INDEX flow_runs_contact ON flow_runs (contact_id)`,
+      `CREATE INDEX flow_runs_approval ON flow_runs (approval_id, state)`,
+      `ALTER TABLE item_approvals ADD COLUMN flow TEXT`,
+      `ALTER TABLE sends ADD COLUMN step TEXT`,
+    ],
+  },
+  {
     // Issue #309: email engagement (engagement.ts). The Owner's "track link
     // clicks" setting (on unless turned off), and whether an item's approval
     // was asked with it on (the card says so; delivery tracks only then).
@@ -683,7 +734,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // claim of its first click (one timeline entry). A provider event names
     // its message by the provider's id, sends.provider_ref, and matches only
     // a send whose sends.provider is that provider.
-    name: "0046_email_engagement",
+    name: "0047_email_engagement",
     statements: [
       `ALTER TABLE sending_settings ADD COLUMN track_clicks INTEGER NOT NULL DEFAULT 1`,
       `ALTER TABLE item_approvals ADD COLUMN track_clicks INTEGER NOT NULL DEFAULT 0`,

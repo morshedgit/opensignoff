@@ -59,7 +59,7 @@ export type Kind = {
   stats?: string[];
   fields: FieldDecl[];
 };
-export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; sender?: string };
+export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string };
 // `input` (issue #289): what a person gives when they run it, as fields.
 export type KindAction = { name: string; title: string; roles?: string[]; input?: FieldDecl[] };
 

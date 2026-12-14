@@ -135,7 +135,11 @@ export interface ContactInput {
   readonly phone?: string;
   readonly name?: string;
   readonly notes?: string;
+  // Added to the contact's tags.
   readonly tags?: string[];
+  // Added since 0.7 (issue #308): taken off the contact's tags, after
+  // `tags` are added. A tag in both stays off.
+  readonly removeTags?: string[];
 }
 
 export interface HistoryEntry {
@@ -231,6 +235,13 @@ export interface EventsEmit {
 //   every subscriber holding forms.read and crm.contacts.read, and the plugin
 //   that published the page (with gate.publish alone) for its own pages.
 //   `answers` is what the visitor typed, by field name.
+// - Added since 0.7 (issue #308): crm.contact.tagged and
+//   crm.contact.untagged, with { contactId, tags, by } (the tags one write
+//   added or removed; a new contact's tags are added), and
+//   crm.contact.field_changed, with { contactId, fields, by } (the names of
+//   the fields one write changed: name, email, phone, notes, or
+//   "<plugin>.<field>"; never values). The core raises them on every contact
+//   write, whoever made it. `by` is the plugin that wrote, or "core".
 // - email.clicked, email.delivered, email.bounced and email.opened (added
 //   since 0.7 was released, issue #309), with the payload { contactId, item,
 //   step, sendId, approvalId } (a click adds link: { index, url }, url without its query, a bounce
@@ -346,10 +357,19 @@ export interface SendResult {
 // names, each with the plugin that had the page live then; a post matches
 // only while that plugin still has that page live. `plugin` with "*": the
 // asking plugin lacks forms.read, so only its own pages count.
-export interface FrozenTrigger {
+// Added since 0.7 (issue #308): any other event of the trigger catalogue,
+// with the filter "*" or, by filter field, the values that match (an event
+// matches when, for every field, its payload value, or one of its values
+// for a list field, is one of them).
+export type FrozenTrigger = FrozenFormTrigger | FrozenEventTrigger;
+export interface FrozenFormTrigger {
   readonly event: "form.sent";
   readonly filter: "*" | readonly { readonly path: string; readonly plugin: string }[];
   readonly plugin?: string;
+}
+export interface FrozenEventTrigger {
+  readonly event: string;
+  readonly filter: "*" | { readonly [field: string]: readonly (string | number | boolean)[] };
 }
 
 export interface ItemApprovalStatus {

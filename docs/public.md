@@ -11,7 +11,7 @@ A plugin writes the page: its own HTML, CSS and scripts. The kernel freezes the 
 | `worker/kernel/public-site.ts` | The public router and its headers |
 | `worker/kernel/media.ts` | Public files (`/_os/m/<id>/v<n>/<name>`, docs/kernel.md section 25) |
 | `worker/kernel/unsubscribe.ts`, `suppression.ts` | The unsubscribe link and provider events (docs/kernel.md section 19) |
-| `worker/kernel/engagement.ts` | Tracked links in email and the click redirect (docs/kernel.md section 30) |
+| `worker/kernel/engagement.ts` | Tracked links in email and the click redirect (docs/kernel.md section 31) |
 
 Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin publishes a styled page with a form, posts make contacts, the visit is kept, keep rules fill contact fields, an approved thank-you automation thanks each visitor), `scripts/site-snippet.test.ts`, `scripts/deploy.test.ts`.
 
@@ -131,7 +131,7 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 | `POST /_os/f/*` | a visitor's post on the published page at the rest of the path |
 | `GET /_os/u/:token` | the unsubscribe page (changes nothing) |
 | `POST /_os/u/:token` | an unsubscribe, also the one-click `List-Unsubscribe-Post` target |
-| `GET /_os/c/:token` | a tracked link in an email: records the click and answers `302` to the link that was sent, with no referrer (docs/kernel.md section 30) |
+| `GET /_os/c/:token` | a tracked link in an email: records the click and answers `302` to the link that was sent, with no referrer (docs/kernel.md section 31) |
 | `POST /_os/p/:provider` | signed provider events (docs/kernel.md section 19) |
 | `GET /*` | the published page at exactly this path |
 

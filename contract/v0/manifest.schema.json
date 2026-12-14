@@ -196,6 +196,10 @@
                     "crm.timeline.read"
                   ]
                 }
+              },
+              "contact": {
+                "description": "Added since 0.7 (issue #308): the payload property holding the id of the contact this event is about, a required string property of payloadSchema. With it the event is in the trigger catalogue: another plugin's automation holding readScopes (which must then include crm.contacts.read) can name it as its trigger, filtered by the payload's top-level string, number and boolean properties.",
+                "$ref": "#/$defs/identifier"
               }
             }
           }
@@ -559,7 +563,7 @@
                     "$ref": "#/$defs/identifier"
                   },
                   "on": {
-                    "description": "The item's trigger (issue #276): the core event that fires it and the name of one of this kind's json fields holding the filter. For form.sent the filter is a page path, a list of up to 20 paths, or \"*\" for any form; asking freezes it with the plugin that published each page, and the card shows it.",
+                    "description": "The item's trigger (issue #276; any catalogue event since issue #308): the event that fires it, one of the trigger catalogue (form.sent, crm.contact.created, crm.contact.tagged, crm.contact.untagged, crm.contact.field_changed, or a plugin's event declared with a contact), and the name of one of this kind's json fields holding the filter. The filter is \"*\", a value or a list of values of the event's first filter field (for form.sent a page path, up to 20; for the tag events a tag; for field_changed a field name), or an object of filter fields to a value or a list. Asking freezes it, and the card shows it in plain words.",
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
@@ -568,14 +572,16 @@
                     ],
                     "properties": {
                       "event": {
-                        "enum": [
-                          "form.sent"
-                        ]
+                        "$ref": "#/$defs/eventType"
                       },
                       "filter": {
                         "$ref": "#/$defs/identifier"
                       }
                     }
+                  },
+                  "flow": {
+                    "description": "Added since 0.7 (issue #307): one of this kind's json fields holding a flow, { steps, exits? }, run by the kernel for each person the trigger (on) fires for. Steps: send (the email in full: subject, html, text), wait (\"2 days\"), if (a condition: { event, since?, thisFlow? }, { tag } or { field, is? | in? }; then, else), loop (back to an earlier step, with max 1 to 10), end. At most 50 steps; next, then and else name a later step; every step reachable. The card shows every email, each step in plain words and the most emails one person can get. The plugin sends nothing under a flow item itself.",
+                    "$ref": "#/$defs/identifier"
                   },
                   "sender": {
                     "$ref": "#/$defs/identifier"

@@ -463,7 +463,7 @@ describe("the slim core over MCP", () => {
     assert.equal(thanks[0].purpose, "transactional");
     assert.equal((await ok(ai, "list_approvals", { state: "all" })).approvals.length, before, "no new approval");
     const sentRows = await posts(4);
-    assert.match(sentRows.find((r) => r.email === "new2@example.com")!.sent, /^sent\|.*already sent for this form post/);
+    assert.match(sentRows.find((r) => r.email === "new2@example.com")!.sent, /^sent\|.*already sent for this form.sent event/);
     assert.equal((await outbound("site")).filter((m) => m.message.subject === "Again").length, 0);
 
     // Withdrawn: the next post sends nothing.

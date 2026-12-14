@@ -28,6 +28,8 @@ import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, testSleepMs } from "./time.ts";
 import { endGateTicket } from "./sends.ts";
+import { runFlow, startFlowsFor, type FlowRunParams } from "./flows.ts";
+import type { FlowOutcome } from "./flow-walk.ts";
 
 export { isWaitTimeout };
 
@@ -121,6 +123,9 @@ export type Step = { sleep: string } | { call: string };
 // #165): its call steps' gated sends record them as run_by. Absent for runs
 // an event handler or a cron started, and for runs started before this.
 export type PluginRunParams = { plugin: string; workflow: string; steps: Step[]; input: Record<string, unknown>; cause?: Cause | null; startedBy?: string | null };
+// Issue #307: the same Workflow class also runs one person's flow (flows.ts),
+// so a flow's waits are durable the way plugin workflow sleeps are.
+export type PluginWorkflowParams = PluginRunParams | FlowRunParams;
 type Phase = "running" | "sleeping" | "done";
 
 async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unknown): Promise<void> {
@@ -167,11 +172,13 @@ async function runLog(env: KernelEnv, plugin: string, kind: string, message: str
   }
 }
 
-export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginRunParams> {
-  async run(event: WorkflowEvent<PluginRunParams>, step: WorkflowStep): Promise<RunOutput> {
-    const { plugin, workflow, steps, input } = event.payload;
-    const cause = event.payload.cause ?? null;
-    const startedBy = event.payload.startedBy ?? null;
+export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflowParams> {
+  async run(event: WorkflowEvent<PluginWorkflowParams>, step: WorkflowStep): Promise<RunOutput | FlowOutcome> {
+    if ("flowRun" in event.payload) return runFlow(this.env, event as WorkflowEvent<FlowRunParams>, step);
+    const p = event.payload;
+    const { plugin, workflow, steps, input } = p;
+    const cause = p.cause ?? null;
+    const startedBy = p.startedBy ?? null;
     const id = event.instanceId;
     const n = steps.length;
     const where = (i: number) => `Workflow ${workflow}, step ${i + 1} of ${n}`;
@@ -323,6 +330,10 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
     // No echo: plugins whose handlers are already on the chain are left out,
     // and that is written to their log as a routine line, with no
     // notification (issue #23).
+    // Issue #307: the flows this event fires start before any plugin hears
+    // of it. A run is unique on item, event and person, so a retry or a
+    // second delivery starts none again.
+    await step.do("start flows", async () => (await startFlowsFor(this.env, ev)).length);
     const subs = await step.do("find subscribers", async () => {
       // form.sent goes to plugins holding forms.read, and to the plugin
       // whose page the form is on (issue #276).

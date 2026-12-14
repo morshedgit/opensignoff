@@ -1,4 +1,4 @@
-// Issue #309: email engagement (docs/kernel.md section 30). Tracked links in
+// Issue #309: email engagement (docs/kernel.md section 31). Tracked links in
 // marketing email go through the signed redirect /_os/c/<token>, a click
 // emits email.clicked once per link, and signed provider events become
 // email.delivered, email.bounced and email.opened. Public requests go to the

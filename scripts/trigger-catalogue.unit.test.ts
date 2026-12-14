@@ -1,0 +1,119 @@
+// Issue #308: the trigger catalogue, without a kernel. What the validator
+// accepts as an item's trigger, the catalogue row of each event, and the
+// plain words the card shows.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { CORE_EVENTS, knownTrigger, triggerEntry, triggerText, UNKNOWN_TRIGGER, validateBundle, type Bundle, type Manifest } from "../contract/v0/validate.ts";
+import { bundle } from "./kit.ts";
+
+// A plugin with one automation kind "t" on `event`, subscribed to it.
+function auto(event: string, scopes: string[], extra: (m: Record<string, any>) => void = () => {}): Bundle {
+  const b = bundle({ name: "auto", scopes: ["gate.send", "events.subscribe", ...scopes], automation: true, events: { subscribes: [event] } });
+  const m = JSON.parse(b["manifest.json"]);
+  m.store.kinds[0].approval.on.event = event;
+  extra(m);
+  return { ...b, "manifest.json": JSON.stringify(m) };
+}
+const codes = (b: Bundle) => validateBundle(b).errors.map((e) => `${e.code} ${e.path} ${e.message}`);
+
+const VISIT = { type: "shop.visit", description: "A visit.", payloadSchema: { type: "object", properties: { contactId: { type: "string" }, kind: { type: "string" }, count: { type: "integer" }, paid: { type: "boolean" }, items: { type: "array" } }, required: ["contactId"] }, readScopes: ["crm.contacts.read"], contact: "contactId" };
+const shop = { contractVersion: "0.7", name: "shop", version: "1.0.0", scopes: ["events.emit"], actions: [], events: { emits: [VISIT] } } as unknown as Manifest;
+
+describe("the validator: an item's trigger is an event of the catalogue", () => {
+  test("each core trigger event is accepted with crm.contacts.read", () => {
+    for (const e of ["crm.contact.created", "crm.contact.tagged", "crm.contact.untagged", "crm.contact.field_changed"]) assert.deepEqual(codes(auto(e, ["crm.contacts.read"])), [], e);
+  });
+
+  test("a missing read scope is refused", () => {
+    assert.ok(codes(auto("crm.contact.tagged", [])).some((c) => c.startsWith("manifest.scope-missing") && c.includes("crm.contacts.read")));
+  });
+
+  test("a core event with no trigger row is refused, naming the ones there are", () => {
+    const errs = codes(auto("crm.contact.deleted", ["crm.contacts.read"]));
+    assert.ok(errs.some((c) => /crm\.contact\.deleted is not a trigger event; the core's are crm\.contact\.created, crm\.contact\.tagged, crm\.contact\.untagged, crm\.contact\.field_changed, form\.sent/.test(c)), errs.join("\n"));
+  });
+
+  test("another plugin's event is accepted (checked at install and at the ask)", () => {
+    assert.deepEqual(codes(auto("shop.visit", [])), []);
+  });
+
+  test("the plugin's own event is refused: what it causes never fires its own items", () => {
+    const own = auto("auto.visit", ["events.emit", "crm.contacts.read"], (m) => {
+      m.events.emits = [{ ...VISIT, type: "auto.visit" }];
+    });
+    assert.ok(codes(own).some((c) => /is this plugin's own event/.test(c)), codes(own).join("\n"));
+  });
+
+  test("an event with a contact needs a required string property and crm.contacts.read in readScopes", () => {
+    const emit = (e: Record<string, unknown>) => {
+      const b = bundle({ name: "shop", scopes: ["events.emit"], events: { emits: [e] } });
+      return codes(b);
+    };
+    assert.deepEqual(emit(VISIT), []);
+    assert.ok(emit({ ...VISIT, contact: "kind", payloadSchema: { ...VISIT.payloadSchema, required: [] } }).some((c) => c.startsWith("manifest.event-contact /events/emits/0/contact")));
+    assert.ok(emit({ ...VISIT, readScopes: ["crm.timeline.read"] }).some((c) => c.startsWith("manifest.event-contact /events/emits/0/readScopes")));
+  });
+});
+
+describe("the catalogue rows", () => {
+  test("every core row with a trigger names its contact and words", () => {
+    const rows = CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type);
+    assert.deepEqual(rows, ["crm.contact.created", "crm.contact.tagged", "crm.contact.untagged", "crm.contact.field_changed", "form.sent", "email.clicked", "email.delivered", "email.bounced", "email.opened"]);
+    // Issue #309: the email rows filter on the item whose email it is.
+    assert.equal(triggerText({ event: "email.clicked", filter: { item: ["i-1"] } }), "someone clicks a link in an email of the item \"i-1\"");
+    for (const t of rows) {
+      const r = triggerEntry(t, [])!;
+      assert.equal(r.contact, "contactId");
+      assert.equal(r.emitter, "core");
+      assert.ok(r.requires.includes("crm.contacts.read"));
+    }
+    assert.equal(triggerEntry("crm.contact.deleted", []), null);
+    assert.equal(triggerEntry("crm.timeline.appended", []), null);
+  });
+
+  test("a plugin row: its read scopes, its contact, its scalar payload properties", () => {
+    assert.deepEqual(triggerEntry("shop.visit", [shop]), {
+      type: "shop.visit",
+      requires: ["crm.contacts.read"],
+      contact: "contactId",
+      fields: [{ name: "kind", type: "string" }, { name: "count", type: "number" }, { name: "paid", type: "boolean" }],
+      emitter: "shop",
+    });
+    assert.equal(triggerEntry("shop.other", [shop]), null, "an event the emitter does not declare");
+    assert.equal(triggerEntry("shop.visit", []), null, "an emitter not installed");
+  });
+});
+
+describe("the card's plain words", () => {
+  test("each event", () => {
+    assert.equal(triggerText({ event: "crm.contact.created", filter: "*" }), "a contact is added");
+    assert.equal(triggerText({ event: "crm.contact.tagged", filter: { tags: ["vip", "gold"] } }), 'the tag "vip" or "gold" is added to a contact');
+    assert.equal(triggerText({ event: "crm.contact.untagged", filter: { tags: ["vip"] } }), 'the tag "vip" is removed from a contact');
+    assert.equal(triggerText({ event: "crm.contact.tagged", filter: "*" }), "a tag is added to a contact");
+    assert.equal(triggerText({ event: "crm.contact.field_changed", filter: { fields: ["shop.level"] } }), 'the field "shop.level" of a contact changes');
+    assert.equal(triggerText({ event: "form.sent", filter: [{ path: "/join", plugin: "site" }] }), "someone sends the form on /join, published by plugin site");
+    assert.equal(triggerText({ event: "form.sent", filter: "*" }), "someone sends any form on your site");
+    assert.equal(triggerText({ event: "shop.visit", filter: { kind: ["class"], paid: [true] } }), 'plugin shop reports shop.visit about a contact, where kind is "class" and paid is true');
+    assert.equal(triggerText({ event: "shop.visit", filter: "*" }), "plugin shop reports shop.visit about a contact");
+  });
+
+  test("anything else reads as unknown", () => {
+    const unknown = [
+      null,
+      { event: "crm.contact.deleted", filter: "*" },
+      { event: "crm.contact.tagged", filter: { fields: ["x"] } },
+      { event: "crm.contact.tagged", filter: { tags: [] } },
+      { event: "crm.contact.tagged", filter: { tags: ["a​b"] } },
+      { event: "crm.contact.tagged", filter: { tags: [{}] } },
+      { event: "crm.contact.created", filter: { tags: ["x"] } },
+      { event: "core.secret", filter: "*" },
+      { event: "shop.visit", filter: "*", plugin: "shop" },
+      { event: "form.sent", filter: [{ path: "no-slash", plugin: "site" }] },
+      { event: "Bad Event", filter: "*" },
+    ];
+    for (const t of unknown) {
+      assert.equal(triggerText(t), UNKNOWN_TRIGGER, JSON.stringify(t));
+      assert.equal(knownTrigger(t), false);
+    }
+  });
+});

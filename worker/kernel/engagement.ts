@@ -1,4 +1,4 @@
-// Email engagement (issue #309, docs/kernel.md section 30): tracked link
+// Email engagement (issue #309, docs/kernel.md section 31): tracked link
 // clicks, and the deliveries, bounces and opens an email provider reports.
 //
 // Click tracking. When the Owner's setting "track link clicks" is on (the
@@ -38,7 +38,10 @@
 // that plugin receives it with gate.send alone (the `own` scope); any other
 // subscriber needs crm.contacts.read. The payload names ids, not text:
 // { contactId, item, step, sendId, approvalId } and for a click the link
-// { index, url }, the url without its query or fragment. `step` is null until flows have steps (issue #307).
+// { index, url }, the url without its query or fragment. `step` is the flow step the email was sent at
+// (sends.step, issue #307), or null outside a flow. Each is also recorded
+// against the contact (contact-events.ts), for flow conditions.
+import { recordContactEvent } from "./contact-events.ts";
 import { appendHistory } from "./crm.ts";
 import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
 import { emitCoreEvent } from "./events.ts";
@@ -241,7 +244,7 @@ export function redirectHeaders(location: string): Record<string, string> {
   return { location, "referrer-policy": "no-referrer", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 }
 
-type ClickRow = { url: string; first_clicked_at: string | null; last_clicked_at: string | null; plugin: string; item_id: string; contact_id: string; approval_id: string; status: string; subject: string };
+type ClickRow = { url: string; first_clicked_at: string | null; last_clicked_at: string | null; plugin: string; item_id: string; contact_id: string; approval_id: string; step: string | null; status: string; subject: string };
 
 // The redirect, or null for the router's 404. `record` is false for HEAD.
 export async function handleClick(env: KernelEnv, token: string, o: { record: boolean; now?: number }): Promise<Response | null> {
@@ -251,7 +254,7 @@ export async function handleClick(env: KernelEnv, token: string, o: { record: bo
   const db = await database(env);
   const row = await db
     .prepare(
-      "SELECT l.url, l.first_clicked_at, l.last_clicked_at, s.plugin, s.item_id, s.contact_id, s.approval_id, s.status, s.subject FROM send_links l JOIN sends s ON s.id = l.send_id WHERE l.send_id = ? AND l.idx = ?",
+      "SELECT l.url, l.first_clicked_at, l.last_clicked_at, s.plugin, s.item_id, s.contact_id, s.approval_id, s.step, s.status, s.subject FROM send_links l JOIN sends s ON s.id = l.send_id WHERE l.send_id = ? AND l.idx = ?",
     )
     .bind(who.sendId, who.index)
     .first<ClickRow>();
@@ -279,7 +282,8 @@ export async function handleClick(env: KernelEnv, token: string, o: { record: bo
       // The link's address without its query or fragment: enough to say
       // which link, without handing a token the sending plugin put in a
       // person's link to every other subscriber.
-      await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: linkWithoutQuery(row.url) } }, row.plugin, null);
+      const ev = await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: linkWithoutQuery(row.url) } }, row.plugin, null);
+      await recordAgainst(env, "email.clicked", row, ev?.eventId ?? null, at);
     }
   } catch (err) {
     // The reader still gets the link.
@@ -293,7 +297,15 @@ export function linkWithoutQuery(url: string): string {
   return `${u.origin}${u.pathname}`;
 }
 
-const base = (sendId: string, s: { contact_id: string; item_id: string; approval_id: string }) => ({ contactId: s.contact_id, item: s.item_id, step: null, sendId, approvalId: s.approval_id });
+type SendFacts = { contact_id: string; item_id: string; approval_id: string; step: string | null };
+const base = (sendId: string, s: SendFacts) => ({ contactId: s.contact_id, item: s.item_id, step: s.step, sendId, approvalId: s.approval_id });
+
+// Issue #307: the per-contact event record, which a flow's conditions and
+// exits read ("clicked a link in an email of this flow since step S"). It
+// is written whether or not the event itself went (a cut event is still a
+// click), once per link for a click and once per kind for a report.
+const recordAgainst = (env: KernelEnv, type: string, s: SendFacts, eventId: string | null, at: string) =>
+  recordContactEvent(env, { contactId: s.contact_id, type, itemId: s.item_id, step: s.step, eventId, at });
 
 // ---------------------------------------------------------------------------
 // Provider-reported delivery, bounce and open
@@ -311,14 +323,15 @@ export const MESSAGE_ID_MAX = 300;
 export async function recordProviderEngagement(env: KernelEnv, o: { provider: string; messageId: string; address: string; what: ProviderEngagement }, now = Date.now()): Promise<"new" | "repeat" | "unknown"> {
   const db = await database(env);
   const s = await db
-    .prepare("SELECT id, plugin, item_id, contact_id, approval_id, address FROM sends WHERE provider = ? AND provider_ref = ? AND status IN ('sent', 'unknown') ORDER BY created_at DESC LIMIT 1")
+    .prepare("SELECT id, plugin, item_id, contact_id, approval_id, step, address FROM sends WHERE provider = ? AND provider_ref = ? AND status IN ('sent', 'unknown') ORDER BY created_at DESC LIMIT 1")
     .bind(o.provider, o.messageId)
-    .first<{ id: string; plugin: string; item_id: string; contact_id: string; approval_id: string; address: string }>();
+    .first<SendFacts & { id: string; plugin: string; address: string }>();
   if (!s || s.address.toLowerCase() !== o.address) return "unknown";
   const key = o.what.type === "bounced" ? `bounced_${o.what.bounce ?? "soft"}` : o.what.type;
   const r = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, ?, ?)").bind(s.id, key, new Date(now).toISOString()).run();
   if (r.meta.changes === 0) return "repeat";
-  await emitCoreEvent(env, `email.${o.what.type}`, { ...base(s.id, s), ...(o.what.bounce ? { bounce: o.what.bounce } : {}) }, s.plugin, null);
+  const ev = await emitCoreEvent(env, `email.${o.what.type}`, { ...base(s.id, s), ...(o.what.bounce ? { bounce: o.what.bounce } : {}) }, s.plugin, null);
+  await recordAgainst(env, `email.${o.what.type}`, s, ev?.eventId ?? null, new Date(now).toISOString());
   return "new";
 }
 

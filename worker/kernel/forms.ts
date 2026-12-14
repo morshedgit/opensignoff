@@ -25,6 +25,7 @@ import { contactFieldProblem } from "../../contract/v0/validate.ts";
 import { stoppedOn } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
+import { recordContactEvent } from "./contact-events.ts";
 import { emitEvent } from "./events.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";
@@ -429,7 +430,9 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query);
   // To every subscriber holding forms.read and crm.contacts.read, and to the
   // page's plugin with gate.publish alone (events.ts: caused_by names it).
-  await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context }, page.plugin, null);
+  const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context }, page.plugin, null);
+  // The per-contact event record (issue #307): a flow's conditions read it.
+  await recordContactEvent(env as KernelEnv, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
   return thanks(page.form.thanksPath);
 }
 

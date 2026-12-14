@@ -45,7 +45,11 @@ test("subscribersOf: a plugin event declaring readScopes skips subscribers witho
 test("emitEvent: core events of writes outside a chain have their own budget; emits and chained writes keep the plugin limit", async () => {
   const created: string[] = [];
   const env = { DB: fakeD1(), EVENT_DELIVERY: { create: async (o: { id: string }) => void created.push(o.id) } } as any;
-  const chain: Cause = { rootId: "root-1", depth: 0, chain: ["other"] };
+  const chain: Cause = { rootId: "root-1", depth: 0, chain: ["other"], eventId: "root-1" };
+  // An event nobody subscribes to starts no EventWorkflow (issue #308).
+  assert.equal((await emitEvent(env, "core", "crm.contact.created", {}, null, null)).delivered, true);
+  assert.equal(created.length, 0, "no subscriber, no EventWorkflow");
+  await register(env, manifest("sub", ["events.subscribe", "crm.contacts.read"], ["crm.contact.created", "crm.contact.updated", "imp.ping"]), new Date().toISOString());
 
   // An import: WRITE_EVENT_LIMIT_PER_MINUTE core events, all delivered.
   for (let i = 0; i < WRITE_EVENT_LIMIT_PER_MINUTE; i++) {
@@ -54,7 +58,7 @@ test("emitEvent: core events of writes outside a chain have their own budget; em
   }
   const over = await emitEvent(env, "core", "crm.contact.created", { i: "over" }, "imp", null);
   assert.equal(over.delivered, false);
-  assert.match(over.cut!, /CRM writes of plugin imp caused more than 1000 events in a minute/);
+  assert.match(over.cut!, /Plugin imp made more than 1000 CRM writes in a minute/);
 
   // The same plugin's own emits are on the other budget, untouched by the import.
   for (let i = 0; i < EMIT_LIMIT_PER_MINUTE; i++) assert.equal((await emitEvent(env, "imp", "imp.ping", { i }, "imp", null)).delivered, true, `emit ${i}`);
@@ -74,6 +78,8 @@ test("emitEvent: core events of writes outside a chain have their own budget; em
 test("emitEvent: a 1,000-email run with deliveries and opens cuts neither the plugin's contact events nor its clicks", async () => {
   let created = 0;
   const env = { DB: fakeD1(), EVENT_DELIVERY: { create: async () => void created++ } } as any;
+  // A subscriber, so every event that goes starts its delivery.
+  await register(env, manifest("sub", ["events.subscribe", "crm.contacts.read"], ["crm.contact.updated", "email.delivered", "email.opened", "email.clicked", "email.bounced"]), new Date().toISOString());
   const went: Record<string, number> = {};
   const cutBy: Record<string, number> = {};
   const emit = async (type: string, i: number) => {

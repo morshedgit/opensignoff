@@ -37,7 +37,7 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
-import { CORE_EVENTS, SCOPES, linkTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, TRIGGER_FIRINGS_PER_DAY, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
@@ -50,6 +50,7 @@ import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
+import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
 
 // "pending" and "all" list what the user may decide; "requested" lists what
@@ -502,8 +503,9 @@ function headlineOf(a: ShellApproval): HeadPart[] | string {
       const what: HeadPart[] = [{ plugin: one(p.item?.kindTitle) }, ' "', { plugin: one(p.item?.name) }, '"'];
       const email = p.purpose === "marketing" || p.purpose === "transactional" ? `${p.purpose} email` : "email";
       const from = isObj(p.sender) ? `, from ${senderLine(p.sender)}` : "";
+      if (p.on && isObj(p.flow)) return [...what, `: a flow of at most ${count(p.flow.maxEmails, email)} to each person per run (each time the trigger fires), started each time ${one(triggerText(p.on))}${from}, which opensignoff sends exactly as shown, requested by ${who}`];
       return [...what, p.on
-        ? `: a ${email} to each person who sends ${one(triggerText(p.on))}${from}, which the plugin may send each time one comes in, requested by ${who}`
+        ? `: a ${email} to the person each time ${one(triggerText(p.on))}${from}, which the plugin may send each time it happens, requested by ${who}`
         : `: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once approved, requested by ${who}`];
     }
     case "page_publish":
@@ -562,12 +564,9 @@ export function approvalProblems(a: ShellApproval): string[] {
   return out;
 }
 
-// Issue #276: a frozen trigger as the kernel makes it.
-function isTrigger(t: unknown): boolean {
-  if (!isObj(t) || t.event !== "form.sent" || (t.plugin !== undefined && !isStr(t.plugin))) return false;
-  const f = t.filter as unknown;
-  return f === "*" || (Array.isArray(f) && f.length > 0 && f.every((x) => isObj(x) && isStr(x.path) && isStr(x.plugin)));
-}
+// Issues #276 and #308: a frozen trigger as the kernel makes it, one that
+// reads in plain words.
+const isTrigger = knownTrigger;
 
 export function payloadProblems(p: ApprovalPayload): string[] {
   if (!isObj(p)) return ["The request is missing."];
@@ -590,6 +589,14 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       }
       const fp = filesProblem(p.files);
       if (fp) out.push(fp);
+      // Issue #307: a flow is shown only when the app itself finds it well
+      // formed and counts the same most emails per person as the kernel.
+      if (p.flow !== undefined && p.flow !== null) {
+        const f = p.flow as unknown;
+        if (!isObj(f) || flowProblems(f.flow, { frozen: true }).length > 0) out.push("The flow it runs is not in a known shape.");
+        else if (p.on === null) out.push("A flow without a trigger is not known.");
+        else if (flowLimits(f.flow as FrozenFlowSteps)?.maxEmails !== f.maxEmails) out.push("The most emails one person can get does not match the flow.");
+      }
       return out;
     }
     case "page_publish": {
@@ -798,21 +805,77 @@ function senderLine(s: Record<string, unknown>): string {
 // footer), and the item's ids for Technical details. The plugin renders each
 // person's email; the kernel adds the footer and checks each person when it
 // goes.
+// Issue #307: a flow, whole: each step in the kernel's plain words (the step
+// ids, subjects, tags and values are the plugin's), every email in full (the
+// subject, the text, and the HTML in a sealed frame), and when a person's run
+// stops. payloadProblems has checked its shape.
+function flowView(approvalId: string, flow: FrozenFlowSteps): VNode {
+  return h(
+    "div",
+    { class: "flow", id: `flow-${approvalId}` },
+    h("h4", {}, `The flow, step by step (${count(flow.steps.length, "step")})`),
+    byPlugin(
+      "the step names and every email",
+      h(
+        "ol",
+        { class: "flow-steps" },
+        flow.steps.map((s) =>
+          h(
+            "li",
+            { id: `flow-step-${approvalId}-${s.id}` },
+            h("strong", {}, one(s.id)),
+            ": ",
+            one(stepWords(s)),
+            "send" in s
+              ? h(
+                  "div",
+                  { class: "flow-email" },
+                  h("dl", { class: "meta" }, h("dt", {}, "Subject"), h("dd", {}, one(s.send.subject)), h("dt", {}, "Text"), h("dd", {}, pre(s.send.text))),
+                  h("figure", { class: "frame-box" }, h("figcaption", {}, "HTML, as written"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/flow/${encodeURIComponent(s.id)}`, `The email at step ${one(s.id)}`, "email-frame")),
+                )
+              : null,
+          ),
+        ),
+      ),
+    ),
+    h(
+      "p",
+      { id: `flow-exits-${approvalId}` },
+      "A person's run stops for good, before its next step, when they unsubscribe or withdraw consent, their address bounces or complains, the contact is deleted, or this approval is withdrawn or ends",
+      (flow.exits ?? []).length ? [", or when ", (flow.exits ?? []).map((x) => one(exitWords(x))).join(", or when ")] : "",
+      ".",
+    ),
+  );
+}
+
 export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
   const sample = Array.isArray(p.sample) ? p.sample.filter(isObj) : [];
   const leftOut = isCount(p.leftOut) ? p.leftOut : 0;
   const missing = isCount(p.missing) ? p.missing : 0;
   const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
+  const flow = isObj(p.flow) ? p.flow : null;
   const lead = h(
     "div",
     { class: "payload email" },
-    p.on
+    p.on && flow
+      ? h(
+          "p",
+          { class: "notice", id: `on-trigger-${approvalId}` },
+          "If you approve, opensignoff runs the flow below for the person each time ",
+          h("strong", { id: `trigger-${approvalId}` }, one(triggerText(p.on))),
+          ": ",
+          h("strong", { id: `max-emails-${approvalId}` }, `at most ${count(flow.maxEmails, "email")} to each person per run (each time the trigger fires)`),
+          `, over at most ${count(flow.maxDays, "day")}. A person already in the flow is not started again until their run ends. It sends exactly the emails shown below, with no further sign-off; the plugin sends nothing else under it. Changing the flow needs a new approval.`,
+        )
+      : p.on
       ? h(
           "p",
           { class: "notice", id: `on-trigger-${approvalId}` },
           "If you approve, this item sends each time its trigger fires: ",
-          h("strong", { id: `trigger-${approvalId}` }, "when someone sends ", one(triggerText(p.on))),
-          ", the plugin may email that person, once per post, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.",
+          h("strong", { id: `trigger-${approvalId}` }, "when ", one(triggerText(p.on))),
+          isObj(p.on) && p.on.event === "form.sent"
+            ? `, the plugin may email that person, once per post and at most ${TRIGGER_FIRINGS_PER_DAY} posts a day, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.`
+            : `, the plugin may email that person, once each time and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off. Changing the trigger needs a new approval.`,
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} in Recipients below once, each email made for that person, and nobody else, with no further sign-off.`),
     h(
@@ -845,6 +908,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
       h("dd", { id: `links-${approvalId}` }, linkTrackingText(p.trackClicks === true, p.purpose)),
     ),
     filesView(approvalId, p.files),
+    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps) : null,
     p.samples
       ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Samples, made by the plugin"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
       : null,
@@ -852,7 +916,9 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
   const warnings = h(
     "div",
     { class: "warnings" },
-    h("p", { class: "notice", id: `trust-${approvalId}` }, "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."),
+    flow
+      ? h("p", { class: "notice", id: `trust-${approvalId}` }, "The plugin wrote these emails; opensignoff sends each exactly as shown, with {{name}} and {{first_name}} filled from the contact, and checks each person's consent and the suppression list before each one.")
+      : h("p", { class: "notice", id: `trust-${approvalId}` }, "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording."),
     !p.on && (leftOut || missing)
       ? h(
           "p",
