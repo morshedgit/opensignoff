@@ -44,7 +44,7 @@ import { EMPTY_NAV, loadNavData, runningCount, settingsTabs, sidebar, topBar, ty
 import { reveal } from "./visible.ts";
 import { StoreView, storeHref } from "./store-view.ts";
 import { SendingView } from "./sending-view.ts";
-import { AppearanceView } from "./appearance-view.ts";
+import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
 import { h, type VElement, type VNode } from "./vdom.ts";
 
@@ -214,6 +214,8 @@ export type ShellOptions = {
   // stylesheet again).
   areas?: AreaStore;
   themeChanged?: () => void;
+  // Issue #277: light or dark, the person's choice in this browser.
+  mode?: ModeStore;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -228,6 +230,7 @@ export class Shell {
   readonly #fill?: (node: VNode) => void;
   readonly #after?: After;
   readonly #areas?: AreaStore;
+  readonly #mode?: ModeStore;
   readonly #themeChanged: () => void;
   // The active theme as last read ("" for none), so a theme an Owner approved
   // elsewhere (an install) reloads the stylesheet when the menu is read again.
@@ -264,6 +267,7 @@ export class Shell {
     this.#fill = fill ? (node) => fill(frameTables(node)) : undefined;
     this.#after = opts.after;
     this.#areas = opts.areas;
+    this.#mode = opts.mode;
     this.#themeChanged = opts.themeChanged ?? (() => {});
     this.#polls = !!opts.timer;
     this.#poller = new ActivityPoller({
@@ -310,7 +314,7 @@ export class Shell {
       this.#themeKey = undefined;
       this.#themeChanged();
       this.#rerender();
-    } });
+    }, mode: this.#mode, redraw: () => this.#rerender() });
   }
 
   // The Contacts screen, with the part that draws its Suppression list tab.

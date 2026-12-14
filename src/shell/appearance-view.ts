@@ -11,12 +11,49 @@ import type { AppearanceInfo, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
-import { THEME_COLORS, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
+import { MODE_ATTR, OPTIONAL_COLORS, THEME_COLORS, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
 import type { BundleWarning, Manifest } from "../../contract/v0/validate.ts";
 
-export type AppearanceOptions = { client: KernelClient; onChange: () => void };
+// Light or dark for one person (issue #277): their choice, remembered in
+// this browser and put on the page's root as `data-mode` (shell.css and
+// /api/theme.css read it). Nothing chosen: the theme's default mode, else
+// the device's setting.
+export type PersonMode = "light" | "dark" | "system";
+const PERSON_MODES: readonly PersonMode[] = ["light", "dark", "system"];
+export type ModeStore = { get(): PersonMode | null; set(mode: PersonMode | null): void };
+const MODE_KEY = "opensignoff.mode";
+type Root = { setAttribute(name: string, value: string): void; removeAttribute(name: string): void };
+export function modeStore(storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null, root: Root | null): ModeStore {
+  const get = (): PersonMode | null => {
+    try {
+      const v = storage?.getItem(MODE_KEY) ?? null;
+      return PERSON_MODES.includes(v as PersonMode) ? (v as PersonMode) : null;
+    } catch {
+      return null;
+    }
+  };
+  const apply = (m: PersonMode | null) => (m ? root?.setAttribute(MODE_ATTR, m) : root?.removeAttribute(MODE_ATTR));
+  apply(get());
+  return {
+    get,
+    set(mode) {
+      try {
+        if (mode) storage?.setItem(MODE_KEY, mode);
+        else storage?.removeItem(MODE_KEY);
+      } catch {
+        // Not remembered; this page still shows it.
+      }
+      apply(mode);
+    },
+  };
+}
+
+// `mode`: the person's light or dark choice; `redraw` draws the page again
+// after it (only this browser changes).
+export type AppearanceOptions = { client: KernelClient; onChange: () => void; mode?: ModeStore; redraw?: () => void };
 const one = (s: unknown) => reveal(String(s), { newlines: false });
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MODE_NAMES: Record<PersonMode, string> = { light: "Light", dark: "Dark", system: "Follow this device" };
 
 export class AppearanceView {
   readonly #o: AppearanceOptions;
@@ -43,16 +80,43 @@ export class AppearanceView {
         h("div", { class: "field" }, h("label", { for: `f-${name}` }, title), h("select", { id: `f-${name}`, name: "plugin", disabled: me.role !== "owner" }, h("option", { value: "", selected: !active }, "The app's own"), choices.map((p) => h("option", { value: p.name, selected: active?.plugin === p.name }, `${one(p.displayName)} (plugin: ${one(p.name)})`))), h("small", { class: "muted" }, help)),
         me.role === "owner" ? h("button", { type: "submit", class: "primary", id: `save-${name}` }, `Use this ${name}`) : null,
       );
+    // Issue #277: light or dark, for this person in this browser; every role.
+    const store = this.#o.mode;
+    const chosen = store?.get() ?? null;
+    const themeMode = a.theme?.mode ?? "system";
+    const modeForm = store
+      ? hOn(
+          "form",
+          { class: "form card", id: "form-mode" },
+          { submit: (v) => this.#saveMode(store, v) },
+          h(
+            "div",
+            { class: "field" },
+            h("label", { for: "f-mode" }, "Light or dark"),
+            h("select", { id: "f-mode", name: "mode" }, h("option", { value: "", selected: !chosen }, `The ${a.theme ? "theme's" : "app's"} default (${MODE_NAMES[themeMode].toLowerCase()})`), PERSON_MODES.map((m) => h("option", { value: m, selected: chosen === m }, MODE_NAMES[m]))),
+            h("small", { class: "muted" }, "Your choice, remembered in this browser only."),
+          ),
+          h("button", { type: "submit", class: "primary", id: "save-mode" }, "Use in this browser"),
+        )
+      : null;
     return h(
       "section",
       { class: "account", id: "appearance" },
       h("h1", {}, "Appearance"),
       h("p", { class: "muted" }, "Themes and layouts come from plugins. Installing one makes it the active one; choose another here. Approvals and every other screen follow the theme: it changes colours, fonts and sizes, never what is shown."),
       status ? (status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, status.messages.join(" ")) : errorBox("Could not save.", status.messages)) : null,
+      modeForm,
       slot("theme", "Theme", a.themes.length ? "Colours, fonts, sizes and the logo." : "No installed plugin has a theme.", a.theme, a.themes),
       slot("layout", "Layout", a.layouts.length ? "The order and icons of menu areas, the Home cards and how lists are shown." : "No installed plugin has a layout.", a.layout, a.layouts),
-      me.role !== "owner" ? h("p", { class: "muted" }, "Only an Owner can change these.") : null,
+      me.role !== "owner" ? h("p", { class: "muted" }, "Only an Owner can change the theme and the layout.") : null,
     );
+  }
+
+  #saveMode(store: ModeStore, v: FormValues): void {
+    const m = PERSON_MODES.find((x) => x === v.mode) ?? null;
+    store.set(m);
+    this.#status = { kind: "ok", messages: [m ? `${MODE_NAMES[m]} is in use in this browser.` : "The default is in use in this browser."] };
+    (this.#o.redraw ?? this.#o.onChange)();
   }
 
   async #save(slot: "theme" | "layout", v: FormValues): Promise<void> {
@@ -102,10 +166,21 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
           "table",
           { id: "theme-palette" },
           h("thead", {}, h("tr", {}, h("th", {}, "Colour"), h("th", {}, "Light"), h("th", {}, "Dark"))),
-          h("tbody", {}, THEME_COLORS.map((c) => h("tr", {}, h("th", { scope: "row" }, c), h("td", {}, h("code", {}, one(t.colors?.light?.[c] ?? ""))), h("td", {}, h("code", {}, one(t.colors?.dark?.[c] ?? "")))))),
+          h("tbody", {}, [...THEME_COLORS, ...OPTIONAL_COLORS.filter((c) => t.colors?.light?.[c] !== undefined || t.colors?.dark?.[c] !== undefined)].map((c) => h("tr", {}, h("th", { scope: "row" }, c), h("td", {}, h("code", {}, one(t.colors?.light?.[c] ?? ""))), h("td", {}, h("code", {}, one(t.colors?.dark?.[c] ?? "")))))),
         ),
         t.fonts ? h("p", {}, "Fonts: ", h("code", {}, one([t.fonts.body, t.fonts.heading].filter(Boolean).join(" / ") || "the app's own")), t.fonts.google?.length ? ` (loaded from Google Fonts: ${t.fonts.google.map(one).join(", ")})` : "") : null,
-        t.radius ? h("p", {}, "Corner radius: ", h("code", {}, one(t.radius))) : null,
+        t.radius || t.radiusSmall ? h("p", {}, "Corner radius: ", h("code", {}, one(t.radius ?? "the app's own")), t.radiusSmall ? [", badges and inputs: ", h("code", {}, one(t.radiusSmall))] : null) : null,
+        // Issue #277: the rest of the skin, as words.
+        (() => {
+          const parts = [
+            t.mode === "dark" || t.mode === "light" ? `${t.mode === "dark" ? "Dark" : "Light"} by default (each person can switch in Settings, Appearance)` : null,
+            t.buttons?.primary === "ink" ? "primary buttons in the text colour" : null,
+            t.density === "compact" ? "compact rows, buttons and inputs" : null,
+            t.numbers === "tabular" ? "figures of equal width" : null,
+            t.tracking ? `letter-spacing: ${[t.tracking.heading ? `headings ${one(t.tracking.heading)}` : null, t.tracking.body ? `text ${one(t.tracking.body)}` : null].filter(Boolean).join(", ")}` : null,
+          ].filter((x): x is string => x !== null);
+          return parts.length ? h("p", { id: "theme-skin" }, `${parts.join("; ")}.`) : null;
+        })(),
         ok && isPreviewPath(src) ? previewFrame(src, "The theme in light and dark", "theme-sample") : null,
       ),
     );
